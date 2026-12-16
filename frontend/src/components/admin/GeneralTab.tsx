@@ -15,7 +15,7 @@ import { config as configApi, pricingConfig, fetchAPI, users as usersApi } from 
 import { useLicense } from '../../LicenseContext'
 import { getApprovalSetting, setApprovalSetting } from '../../api'
 import { getEducationMode, setEducationMode } from '../../api'
-import { Button, Input } from '../ui'
+import { Button, Input, Switch } from '../ui'
 import FarmTimeZoneSetting from './FarmTimeZoneSetting'
 import AttendedHoursSetting from './AttendedHoursSetting'
 import { browserTimeZone, timeZoneChoices } from '../../utils/farmTime'
@@ -241,10 +241,12 @@ export default function GeneralTab() {
   const canSetReporting = isSuperadmin && !phone
   const queryClient = useQueryClient()
   const lic = useLicense()
+  const canAutoPlan = lic.hasFeature('auto_planning')
   const canOrderByFinish = lic.hasFeature('attended_finish')
   const [settings, setSettings] = useState({
     spoolman_url: '',
     reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
+    autoPlan: false,
     jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
     gapSeconds: '0',
     blackout_start: '22:30',
@@ -265,6 +267,7 @@ export default function GeneralTab() {
       setSettings({
         spoolman_url: configData.spoolman_url || '',
         reporting: configData.spoolman_usage_reporting ?? 'legacy',
+        autoPlan: configData.scheduler_auto_plan ?? false,
         jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
         blackout_start: start,
@@ -319,10 +322,11 @@ export default function GeneralTab() {
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
     if (!validGap) return
-    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, ...times } = settings
+    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, autoPlan, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
+      ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
@@ -506,6 +510,19 @@ export default function GeneralTab() {
                 <a href="#settings-attended-hours" className="underline">Set attended hours</a>
               </span>
             )}
+          </p>
+        </div>
+        <div className="mb-4 max-w-md">
+          <Switch role="switch" label="Plan new jobs automatically" checked={settings.autoPlan}
+            aria-describedby="scheduler-auto-plan-help"
+            disabled={!isSuperadmin || !configData || (!canAutoPlan && !settings.autoPlan)}
+            onChange={e => setSettings(s => ({ ...s, autoPlan: e.target.checked }))} />
+          <p id="scheduler-auto-plan-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+            ODIN checks every minute for waiting jobs and places them as Run Scheduler does. If automatic sending is on, planned jobs can start without anyone pressing a button.
+            {!canAutoPlan && <span className="block mt-1">
+              <a href="https://runsodin.com/pricing" target="_blank" rel="noopener noreferrer" className="underline">{t('license.upgrade')}</a> to plan jobs automatically.
+              {settings.autoPlan && ' Automatic planning is paused.'}
+            </span>}
           </p>
         </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">

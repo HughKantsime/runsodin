@@ -8,11 +8,12 @@ import { MemoryRouter } from 'react-router-dom'
 import Jobs from './Jobs'
 import wire from '../../test-fixtures/certDops-bulk-jobs-wire.json'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), dispatch: vi.fn(), reorder: vi.fn() }))
+const h = vi.hoisted(() => ({ licensed: true, config: vi.fn().mockResolvedValue({}), list: vi.fn(), get: vi.fn(), dispatch: vi.fn(), reorder: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('../../api', async () => {
   const real = await vi.importActual<typeof import('../../api/printers')>('../../api/printers')
   return {
+    config: { get: h.config },
     jobs: { list: h.list, get: h.get, reorder: h.reorder, create: vi.fn(), update: vi.fn(), start: vi.fn(), complete: vi.fn(), cancel: vi.fn(), delete: vi.fn(), repeat: vi.fn(), dispatch: h.dispatch, recentTerminal: vi.fn().mockResolvedValue([]) },
     models: { list: vi.fn().mockResolvedValue([]) }, modelRevisions: { list: vi.fn().mockResolvedValue([]) },
     printers: { list: vi.fn().mockResolvedValue([]) },
@@ -22,6 +23,7 @@ vi.mock('../../api', async () => {
     approveJob: vi.fn(), rejectJob: vi.fn(), resubmitJob: vi.fn(), updateJobFailure: vi.fn(), timeline: { get: vi.fn() }, jobActions: { move: vi.fn() }, printJobs: { get: vi.fn() },
   }
 })
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature: (key: string) => h.licensed && key === 'auto_planning' }) }))
 vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ id: 3, role: 'admin' }), clearSensitiveBrowserState: vi.fn() }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: null }) }))
 
@@ -36,7 +38,7 @@ function show(url = '/jobs') {
   return render(<QueryClientProvider client={c}><MemoryRouter initialEntries={[url]}><Jobs /></MemoryRouter></QueryClientProvider>)
 }
 beforeEach(() => { vi.clearAllMocks(); h.list.mockResolvedValue(wire.jobs) })
-afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); h.licensed = true; delete document.documentElement.dataset.themeFamily; clients.forEach(c => c.clear()); clients.length = 0; vi.unstubAllGlobals() })
 
 describe('Jobs phone cards vs desktop table', () => {
   it('renders one card per job and no table under 640 px', async () => {
@@ -142,3 +144,26 @@ describe('Jobs phone cards vs desktop table', () => {
     expect(within(pending).queryByRole('button', { name: 'Filament check' })).not.toBeInTheDocument()
   })
 })
+
+it.each([
+  { family: 'classic', enabled: true, licensed: true, checked: true },
+  { family: 'foundry', enabled: true, licensed: true, checked: true },
+  { family: 'classic', enabled: true, licensed: true, checked: false },
+  { family: 'foundry', enabled: false, licensed: true, checked: false },
+  { family: 'classic', enabled: true, licensed: false, checked: true },
+])('shows the automatic planning state beside Run Scheduler $family $enabled $licensed $checked',
+  async ({ family, enabled, licensed, checked }) => {
+    document.documentElement.dataset.themeFamily = family
+    viewport(true)
+    h.licensed = licensed
+    const last = checked ? '2026-12-16T10:20:00Z' : null
+    h.config.mockResolvedValueOnce({ scheduler_auto_plan: enabled, scheduler_auto_plan_last_check: last })
+    show()
+    await screen.findAllByTestId('job-card')
+    expect(screen.getByRole('button', { name: 'Run Scheduler' })).toBeEnabled()
+    if (enabled && licensed) {
+      expect(await screen.findByText('Planned automatically')).toBeVisible()
+      if (last) expect(screen.getByText(/Last checked/).querySelector('time')).toHaveAttribute('datetime', last)
+      else expect(screen.getByText('Waiting for the first check')).toBeVisible()
+    } else expect(screen.queryByText('Planned automatically')).toBeNull()
+  })

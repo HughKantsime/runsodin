@@ -9,6 +9,7 @@ Ported from the Google Apps Script logic with improvements.
 
 from datetime import datetime, timedelta, timezone
 import math
+from threading import Lock
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
@@ -205,7 +206,8 @@ class Scheduler(SchedulerPlanning):
     Color matching is a PREFERENCE, not a requirement - jobs always get scheduled.
     """
     
-    def __init__(self, config: Optional[SchedulerConfig] = None):
+    def __init__(self, config: Optional[SchedulerConfig] = None, *, automatic_at=None):
+        self.automatic_at = automatic_at
         self.config = config or SchedulerConfig()
         self.slot_minutes = self.config.slot_duration_minutes
         
@@ -471,9 +473,12 @@ class Scheduler(SchedulerPlanning):
         reconcile_job_write(db, parents)
         return reset_count
 
-    @staticmethod
-    def _finish_run(db: Session, result: SchedulerResult, total_jobs: int, skipped, before_commit=None):
+    def _finish_run(self, db: Session, result: SchedulerResult, total_jobs: int, skipped, *, released, before_commit=None):
         from modules.notifications.alert_dispatcher import lock_queue_alert, stage_alert, deliver_staged_alert
+        from modules.jobs.auto_plan import planner
+        from modules.notifications.services import resolve_queue_skips
+        external_skips = {}
+        automatic = self.automatic_at is not None
         plans = []
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
             result.waiting_reasons.setdefault(job_id, SKIP_MESSAGES.get(reason, "The job could not be scheduled. It remains queued."))
@@ -488,17 +493,44 @@ class Scheduler(SchedulerPlanning):
             creator = row["charged_to_user_id"] or row["submitted_by"]
             if creator is None:
                 continue
-            plans.append(stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
+            if automatic and planner.external_skips.get(job_id) == (creator, reason):
+                external_skips[job_id] = (creator, reason)
+                continue
+            plan = stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
                 f"Job could not be scheduled: {row['item_name'] or 'Untitled'}",
                 result.waiting_reasons[job_id],
-                job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator]))
-        db.add(SchedulerRun(total_jobs=total_jobs, scheduled_count=result.scheduled_count,
-            skipped_count=result.skipped_count, setup_blocks=result.setup_blocks,
-            avg_match_score=result.avg_match_score, avg_job_duration=result.avg_duration,
-            notes="; ".join(result.errors[:5]) if result.errors else None))
+                job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator], automatic_skip=automatic,
+                superseded=job_id in planner.external_skips)
+            if plan is not None:
+                plans.append(plan)
+                if automatic and not plan.alerts_created:
+                    external_skips[job_id] = (creator, reason)
+        if result.assignments:
+            resolve_queue_skips(db, [a.job_id for a in result.assignments])
+        if not automatic or result.scheduled_count or released:
+            notes = "; ".join(result.errors[:5])
+            if automatic:
+                notes = "Automatic planning. " + notes
+            db.add(SchedulerRun(total_jobs=total_jobs, scheduled_count=result.scheduled_count,
+                skipped_count=result.skipped_count, setup_blocks=result.setup_blocks,
+                avg_match_score=result.avg_match_score, avg_job_duration=result.avg_duration,
+                notes=notes.strip() or None))
         if before_commit is not None:
             before_commit()  # after every row lock this run takes; may raise to discard the run
         db.commit()
+        # Only committed outcomes may suppress later automatic deliveries.
+        if automatic:
+            # A job left out of this run, such as a held one, keeps its record.
+            waiting = set(db.execute(text("SELECT id FROM jobs WHERE status='pending'")).scalars()) if planner.external_skips else ()
+            examined = {job_id for job_id, reason in skipped if reason not in ("job_busy", "printer_busy")}
+            kept = {i: skip for i, skip in planner.external_skips.items() if i in waiting and i not in examined}
+            planner.external_skips = {**kept, **external_skips}
+        elif planner.external_skips:
+            for assignment in result.assignments:
+                planner.external_skips.pop(assignment.job_id, None)
+            for job_id, reason in skipped:
+                if job_id in planner.external_skips and planner.external_skips[job_id][1] != reason:
+                    planner.external_skips.pop(job_id, None)
         for plan in plans:
             deliver_staged_alert(db, plan)
         return result
@@ -722,6 +754,18 @@ class Scheduler(SchedulerPlanning):
             state.last_end_slot = max(state.last_end_slot, ready_slot)
 
 
-def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
-    """Run the scheduler; without an explicit config it uses the saved blackout and attended hours."""
-    return Scheduler(config or SchedulerConfig.from_saved_settings(db)).run(db)
+_run_lock = Lock()
+
+
+def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None, *, automatic_at=None) -> Optional[SchedulerResult]:
+    """Serialize runs within the app worker. A background tick never waits for a run."""
+    if not _run_lock.acquire(blocking=False):
+        if automatic_at is not None:
+            return None
+        # Never wait while holding a transaction the running planner may need.
+        db.commit()
+        _run_lock.acquire()
+    try:
+        return Scheduler(config or SchedulerConfig.from_saved_settings(db), automatic_at=automatic_at).run(db)
+    finally:
+        _run_lock.release()

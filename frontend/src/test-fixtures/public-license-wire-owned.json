@@ -17,6 +17,7 @@
     "features": [
       "analytics",
       "attended_finish",
+      "auto_planning",
       "bom",
       "branding",
       "care_counters",

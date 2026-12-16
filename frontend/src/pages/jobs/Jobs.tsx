@@ -203,13 +203,21 @@ function JobQueue() {
   const requestedStatuses = statusesFor(statusFilter)
   const serverOrder = orderFor(statusFilter)
   const canReorder = canDo('jobs.edit') && sortField === 'queue' && serverOrder === 'queue'
-  const { data: farmConfig } = useQuery({ queryKey: ['config'], queryFn: () => config.get(), enabled: canReorder })
+  const canPlan = canDo('jobs.create')
+  const canAutoPlan = useLicense().hasFeature('auto_planning')
+  const { data: farmConfig } = useQuery({
+    queryKey: ['config'], queryFn: () => config.get(), enabled: canReorder || (canPlan && canAutoPlan),
+    refetchInterval: canPlan && canAutoPlan ? 60000 : false,
+  })
+  const autoPlan = canPlan && canAutoPlan && farmConfig?.scheduler_auto_plan
+  const lastCheck = farmConfig?.scheduler_auto_plan_last_check
   // The queue loads whole (the server's largest page); history pages 50 at a time.
   const pageSize = serverOrder === 'queue' ? 500 : 50
   const printerParam = /^\d+$/.test(printerFilter) ? Number(printerFilter) : null
   const listParams = { order: serverOrder, q: searchQuery, printerId: printerParam, unassigned: printerFilter === 'unassigned', held: heldOnly }
   const jobsQuery = useInfiniteQuery({
     queryKey: ['jobs', 'list', statusFilter, org.orgId, searchQuery, printerFilter, heldOnly],
+    refetchInterval: autoPlan && serverOrder === 'queue' ? 60000 : false,
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
       const box: { total: number | null } = { total: null }
@@ -420,7 +428,15 @@ function JobQueue() {
   return (
     <div className="p-4 md:p-6">
       <PageHeader icon={Briefcase} title="Jobs" subtitle="Manage print queue">
-        {canDo('jobs.create') && (
+        {autoPlan && (
+          <div className="w-full sm:w-auto text-xs text-[var(--brand-text-secondary)]">
+            <span className="block font-medium text-[var(--brand-text-primary)]">Planned automatically</span>
+            {lastCheck ? <span>Last checked <time dateTime={lastCheck}>
+              {parseServerDate(lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+            </time></span> : 'Waiting for the first check'}
+          </div>
+        )}
+        {canPlan && (
           <Button
             variant="secondary"
             icon={Zap}
@@ -432,7 +448,7 @@ function JobQueue() {
             {runScheduler.isPending ? 'Running...' : 'Run Scheduler'}
           </Button>
         )}
-        {canDo('jobs.create') && (
+        {canPlan && (
           <Button variant="primary" icon={Plus} onClick={() => setShowCreateModal(true)}>
             New Job
           </Button>

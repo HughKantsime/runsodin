@@ -33,6 +33,8 @@ export interface AttendedHoursWindowSummary {
 
 export interface AppConfig {
   spoolman_usage_reporting?: 'legacy' | 'all' | 'manual_only' | 'none';
+  scheduler_auto_plan?: boolean;
+  scheduler_auto_plan_last_check?: string | null;
   scheduler_job_order?: 'queue' | 'shortest_first' | 'attended_finish';
   auto_start_gap_seconds?: number;
   auto_dispatch_enabled?: boolean;

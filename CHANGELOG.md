@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- On Pro, Education and Enterprise, turn on **Plan new jobs automatically** in Settings → General to check for waiting jobs every minute. Automatic sending stays a separate choice.
 - On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
 - Choose print files from a mounted folder on the Upload page. ODIN saves a copy so you can still print when the folder is offline.
 - Bambu Lab P3C support is Experimental and for monitoring only. We have not tried it on a real P3C yet.
