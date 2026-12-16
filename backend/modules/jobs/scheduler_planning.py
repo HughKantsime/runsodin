@@ -51,14 +51,7 @@ def _attended_fits(waiting):
     """Each job's preferred fit that preserves the most starts at the earliest slot."""
     fits = [[fit for _, fit, _ in c.cache.values() if fit] for c in waiting]
     slot = min(f["job_start_slot"] for row in fits for f in row)
-    # When several maximum matchings exist, keep a sole compatible printer
-    # for a job that needs it. Equally restricted jobs still compete on standing.
-    sole = {row[0]["printer_id"] for row in fits if len(row) == 1 and row[0]["job_start_slot"] == slot}
-    options = {
-        i: {f["printer_id"]: f for f in row if f["job_start_slot"] == slot
-            and (len(row) == 1 or f["printer_id"] not in sole)}
-        for i, row in enumerate(fits)
-    }
+    options = {i: {f["printer_id"]: f for f in row if f["job_start_slot"] == slot} for i, row in enumerate(fits)}
     capacity = _slot_capacity(options)
     for i, choices in options.items():
         for fit in sorted(choices.values(), key=lambda f: f["score"], reverse=True):

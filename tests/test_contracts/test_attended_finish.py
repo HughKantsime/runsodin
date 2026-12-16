@@ -58,7 +58,11 @@ def test_plan(review_db, planner, mode, first, digest):
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
 @pytest.mark.parametrize("case,expected", [
     ("pinned", [(203, 204), (202, 201)]),
-    ("two_pins", [(202, 201), (201, 204)]),
+    # Two starts either way, so standing time decides, and an aged job is not overtaken by new pinned ones.
+    ("two_pins", [(203, 201), (201, 204)]),
+    ("aged", [(203, 201), (201, 204)]),
+    # B is busy until morning: one start is possible, and the print that ends in attended time takes it.
+    ("other_printer_later", [(203, 201)]),
     ("slow_clear", [(202, 201), (203, 204)]),
 ])
 def test_flexible_job_leaves_the_pinned_starts_free(review_db, planner, case, expected):
@@ -67,7 +71,14 @@ def test_flexible_job_leaves_the_pinned_starts_free(review_db, planner, case, ex
     db.execute(text("UPDATE printers SET is_active=TRUE,api_type='moonraker',shared=FALSE WHERE id=204"))
     db.execute(text("UPDATE jobs SET target_type='specific',target_filter='201' WHERE id=202"))
     db.execute(text("UPDATE jobs SET target_type='specific',target_filter='204',duration_hours=2,hold=:hold "
-                    "WHERE id=201"), {"hold": case != "two_pins"})
+                    "WHERE id=201"), {"hold": case not in ("two_pins", "aged")})
+    if case == "aged":
+        db.execute(text("UPDATE jobs SET duration_hours=CASE WHEN id=203 THEN 2 ELSE 9 END,created_at=CASE WHEN id=203 "
+                        "THEN :old ELSE :now END WHERE id IN (201,202,203)"), {"old": NOW - timedelta(days=3), "now": NOW})
+    if case == "other_printer_later":
+        db.execute(text("UPDATE jobs SET status='printing',printer_id=204,hold=FALSE,duration_hours=9,"
+                        "scheduled_start=:start,scheduled_end=:end,actual_start=:start WHERE id=201"),
+                   {"start": NOW, "end": NOW + timedelta(hours=9)})
     if case == "slow_clear":
         # A 04:45 finish on A waits less than a 06:00 finish on the fallback printer B.
         db.execute(text("UPDATE jobs SET duration_hours=7.75 WHERE id=202"))
