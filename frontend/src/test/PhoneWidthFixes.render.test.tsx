@@ -1412,6 +1412,32 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     }
   })
 
+  it.each(['classic', 'foundry'])('keeps the mail certificate warning and PEM field within 320px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url === '/api/smtp-config' ? { enabled: true, verify_certificate: null, ca_certificate: 'A'.repeat(64) } : []
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    }))
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } })
+    try {
+      mount(<main className="p-4"><NotificationsTab /></main>)
+      const check = await screen.findByRole('checkbox', { name: /Check the mail server/ })
+      await page.route('**/*', route => route.abort())
+      for (const element of [page.getByText(/ODIN is not checking/), page.getByLabel('Certificate authority certificate (PEM)')]) {
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body>${document.body.innerHTML}</body></html>`)
+        for (const field of [element, page.getByText(/Check the mail server/)]) {
+          const box = (await field.boundingBox())!
+          expect(box.x).toBeGreaterThanOrEqual(0)
+          expect(box.x + box.width).toBeLessThanOrEqual(320)
+        }
+        fireEvent.click(check)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
   it('classic: the password Show button fits the field at 390px and keeps its desktop size at 800px', async () => {
     document.documentElement.dataset.themeFamily = 'classic'
     vi.stubGlobal('fetch', vi.fn((url: string) => {

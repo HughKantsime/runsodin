@@ -488,6 +488,7 @@ def test_smtp_configuration_round_trip_and_password_encrypted(admin_api, notif_e
     assert shown == {'auth': 'password', 'tenant_id': '', 'client_id': '', 'client_secret_set': False,
                      'enabled': True, 'host': '127.0.0.1', 'port': smtp_peer.port, 'username': 'synthetic-user',
                      'password_set': True, 'from_address': 'odin@example.test', 'use_tls': False,
+                     'verify_certificate': True, 'ca_certificate': '',
                      'base_url': ''}  # cert-fix-F: reset-link base URL (unset here)
     # Saving again with a blank password keeps the stored secret.
     configure_smtp(admin_api, smtp_peer, username='synthetic-user')

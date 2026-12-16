@@ -496,6 +496,7 @@ async def get_smtp_config(
     if not config:
         return SmtpConfigResponse(base_url=base_url)
     smtp = config.value
+    microsoft = smtp.get("auth") == "microsoft365"
     return SmtpConfigResponse(
         enabled=smtp.get("enabled", False),
         host=smtp.get("host", ""),
@@ -508,6 +509,8 @@ async def get_smtp_config(
         password_set=bool(smtp.get("password")),
         from_address=smtp.get("from_address", ""),
         use_tls=smtp.get("use_tls", True),
+        verify_certificate=True if microsoft else smtp.get("verify_certificate"),
+        ca_certificate="" if microsoft else smtp.get("ca_certificate", ""),
         base_url=base_url,
     )
 
@@ -526,8 +529,18 @@ async def update_smtp_config(
     if (config and config.value.get("auth", "password") != "password" and "auth" not in data.model_fields_set):
         # A client that does not know the method must not silently replace it.
         raise HTTPException(400, "Choose how ODIN signs in to the mail server.")
+    previous = config.value if config else {}
+    settings = data.model_dump()
+    if config and previous.get("auth", "password") == data.auth == "password":
+        # An older client must preserve even the absence of a setting.
+        for field in ("verify_certificate", "ca_certificate"):
+            if field not in data.model_fields_set:
+                if field in previous:
+                    settings[field] = previous[field]
+                else:
+                    settings.pop(field)
     try:
-        smtp_data = prepare_config(data.model_dump(), config.value if config else {})
+        smtp_data = prepare_config(settings, previous)
     except MailError as exc:
         raise HTTPException(400, str(exc)) from None
     base_url = smtp_data.pop("base_url", None)
@@ -554,9 +567,12 @@ async def update_smtp_config(
     else:
         db.add(SystemConfig(key="smtp_config", value=smtp_data))
 
-    log_audit(db, "smtp_config_updated", "system", details={"auth": smtp_data["auth"], "enabled": smtp_data["enabled"],
-                                                           "host": smtp_data["host"],
-                                                           "base_url_changed": base_url is not None})
+    log_audit(db, "smtp_config_updated", "system", details={
+        "auth": smtp_data["auth"], "enabled": smtp_data["enabled"], "host": smtp_data["host"],
+        "verify_certificate": data.auth == "microsoft365" or smtp_data.get("verify_certificate"),
+        "ca_certificate_set": bool(smtp_data.get("ca_certificate")),
+        "base_url_changed": base_url is not None,
+    })
     db.commit()
     return {"status": "ok", "message": "SMTP configuration updated"}
 

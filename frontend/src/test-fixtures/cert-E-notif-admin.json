@@ -25,6 +25,8 @@
     "password_set": true,
     "from_address": "odin@example.test",
     "use_tls": true,
+    "verify_certificate": true,
+    "ca_certificate": "",
     "base_url": ""
   }
 }

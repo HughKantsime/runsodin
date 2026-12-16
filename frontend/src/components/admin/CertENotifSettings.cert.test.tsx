@@ -238,6 +238,72 @@ test.each([null, 1])('Private addresses checkbox for an administrator in group %
 
 // ---------------- SMTP UI ----------------
 
+const certificateLabel = "Check the mail server's certificate (recommended)"
+const pemLabel = 'Certificate authority certificate (PEM)'
+const warning = "ODIN is not checking your mail server's certificate, so someone on your network could pose as it and read the mail password."
+const lastSmtpSave = () => calls.filter(c => c.path === '/smtp-config' && c.method === 'PUT').pop()!.body
+
+test('new mail settings check certificates and let the administrator enter or clear a CA', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, enabled: false, host: '' },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  await screen.findByLabelText('SMTP Host')
+  fireEvent.click(screen.getByRole('switch', { name: 'Email notifications (SMTP)' }))
+  expect(screen.getByRole('checkbox', { name: certificateLabel })).toBeChecked()
+  const pem = screen.getByRole('textbox', { name: pemLabel })
+  expect(pem.tagName).toBe('TEXTAREA')
+  expect(pem).toHaveAccessibleDescription('Only needed if your mail server uses its own certificate.')
+  for (const value of ['first line\nsecond line', '']) {
+    fireEvent.change(pem, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+    await screen.findByText('SMTP saved!')
+    expect(lastSmtpSave().ca_certificate).toBe(value)
+  }
+})
+
+test.each([null, false])('unchecked certificate setting %s explains the risk and survives unrelated edits', async verify => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config,
+    verify_certificate: verify, ca_certificate: 'saved certificate' }, 'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const check = await screen.findByRole('checkbox', { name: certificateLabel })
+  expect(check).not.toBeChecked()
+  expect(check).toHaveAccessibleDescription(warning + (verify === null ? ' Turn the check on, save, and send a test email.' : ''))
+  expect(screen.queryByLabelText(pemLabel)).toBeNull()
+  fireEvent.change(screen.getByLabelText('SMTP Host'), { target: { value: 'other.example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  const body = lastSmtpSave()
+  expect(body).not.toHaveProperty('verify_certificate')
+  expect(body).not.toHaveProperty('ca_certificate')
+  fireEvent.click(check)
+  expect(screen.getByLabelText(pemLabel)).toHaveValue('saved certificate')
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave().verify_certificate).toBe(true)
+  fireEvent.click(check)
+  expect(check).toHaveAccessibleDescription(warning)
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave().verify_certificate).toBe(false)
+})
+
+test('saving Microsoft 365 resets the password method to system trust when switching back', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config,
+    verify_certificate: false, ca_certificate: 'previous CA' }, 'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const method = await screen.findByLabelText('Sign in with')
+  fireEvent.change(method, { target: { value: 'microsoft365' } })
+  fireEvent.click(screen.getByRole('switch', { name: 'Email notifications (SMTP)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave()).not.toHaveProperty('verify_certificate')
+  expect(lastSmtpSave()).not.toHaveProperty('ca_certificate')
+  fireEvent.click(screen.getByRole('switch', { name: 'Email notifications (SMTP)' }))
+  fireEvent.change(method, { target: { value: 'password' } })
+  expect(screen.getByLabelText(certificateLabel)).toBeChecked()
+  expect(screen.getByLabelText(pemLabel)).toHaveValue('')
+})
+
 test('CertENotif: SMTP card shows the stored configuration and saves without resending the password', async () => {
   wire({ 'GET /alert-preferences': [], 'GET /smtp-config': adminFixture.smtp_config,
          'PUT /smtp-config': { status: 'ok', message: 'SMTP configuration updated' } })
@@ -339,7 +405,7 @@ test('Microsoft 365 shows local setup commands and saves only the chosen method 
   expect(screen.queryByText(/end of December 2026/)).toBeNull()
   change('SMTP password', 'unused')
   change('Sign in with', 'microsoft365')
-  for (const label of ['SMTP Host', 'Port', 'SMTP password', 'Username']) expect(screen.queryByLabelText(label)).toBeNull()
+  for (const label of ['SMTP Host', 'Port', 'SMTP password', 'Username', certificateLabel, pemLabel]) expect(screen.queryByLabelText(label)).toBeNull()
   change('Directory (tenant) ID', 'company.example')
   change('Application (client) ID', applicationId)
   change('Client secret', 'synth-app')

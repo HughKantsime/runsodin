@@ -7,7 +7,7 @@ import { getCurrentUser } from '../../permissions'
 import toast from 'react-hot-toast'
 import { useLicense } from '../../LicenseContext'
 import type { SmtpConfig } from '../../types'
-import { Button, Input, Select, Card } from '../ui'
+import { Button, Input, Select, Card, Textarea } from '../ui'
 import TemperatureAlertsCard from './TemperatureAlertsCard'
 import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import OfflineAlertDelay from './OfflineAlertDelay'
@@ -163,8 +163,10 @@ export default function NotificationsTab() {
   // SMTP config state
   const [smtp, setSmtp] = useState<SmtpConfig>({
     auth: 'password', enabled: false, host: '', port: 587, use_tls: true, username: '', password: '',
+    verify_certificate: true, ca_certificate: '',
     tenant_id: '', client_id: '', client_secret: '', from_address: '', base_url: '',
   })
+  const [savedCertificate, setSavedCertificate] = useState({ verify: true as boolean | undefined, pem: '' })
   const [passwordSet, setPasswordSet] = useState(false)
   const [savedApp, setSavedApp] = useState<{ tenant: string; client: string } | null>(null)
   const [smtpDirty, setSmtpDirty] = useState(false)
@@ -182,6 +184,7 @@ export default function NotificationsTab() {
     const loadSmtp = async () => {
       try {
         const data = await smtpConfig.get()
+        setSavedCertificate({ verify: data.verify_certificate ?? undefined, pem: data.ca_certificate || '' })
         setPasswordSet(!!data.password_set)
         if (data.client_secret_set) setSavedApp({ tenant: data.tenant_id, client: data.client_id })
         setSmtp({
@@ -190,6 +193,8 @@ export default function NotificationsTab() {
           client_id: data.client_id || '',
           client_secret: '',
           use_tls: data.use_tls ?? true,
+          verify_certificate: data.verify_certificate ?? undefined,
+          ca_certificate: data.ca_certificate || '',
           enabled: data.enabled || false,
           host: data.host || '',
           port: data.port || 587,
@@ -223,19 +228,23 @@ export default function NotificationsTab() {
       setSmtpError(null)
       setSmtpTestResult(null)
       const { auth, enabled, username, from_address, base_url, host, port, use_tls, password,
-        tenant_id, client_id, client_secret } = smtp
+        tenant_id, client_id, client_secret, verify_certificate, ca_certificate } = smtp
       await smtpConfig.update({
         auth, enabled, username, from_address, base_url,
         ...(microsoft ? { tenant_id, client_id, client_secret: client_secret || undefined }
-          : { host, port, use_tls, password: password || undefined }),
+          : { host, port, use_tls, password: password || undefined,
+            verify_certificate: verify_certificate === savedCertificate.verify ? undefined : verify_certificate,
+            ca_certificate: ca_certificate === savedCertificate.pem ? undefined : ca_certificate }),
       })
       setPasswordSet(!microsoft && (!!password || passwordSet))
       const tenant = tenant_id.trim(), client = client_id.trim()
       setSavedApp(microsoft && (client_secret || secretSet) ? { tenant, client } : null)
       setSmtp(s => ({ ...s, password: '', client_secret: '',
         ...(microsoft ? { tenant_id: tenant, client_id: client, username: username.trim(),
+          use_tls: true, verify_certificate: true, ca_certificate: '',
           from_address: from_address.trim() === username.trim() ? '' : from_address.trim() }
           : { from_address: from_address.trim() || username.trim() }) }))
+      setSavedCertificate(microsoft ? { verify: true, pem: '' } : { verify: verify_certificate, pem: ca_certificate })
       setShowSmtpPassword(false)
       setSmtpDirty(false)
       setSmtpSaved(true)
@@ -586,6 +595,30 @@ export default function NotificationsTab() {
                       </div>
                     </div>
                   </div>
+                  {smtp.use_tls && (
+                    <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+                      <label className="flex min-h-11 items-center gap-2">
+                        <input type="checkbox" className="shrink-0" checked={!!smtp.verify_certificate}
+                          aria-describedby={smtp.verify_certificate ? undefined : `${descriptionId}-certificate`}
+                          onChange={e => editSmtp({ verify_certificate: e.target.checked })} />
+                        <span>Check the mail server's certificate (recommended)</span>
+                      </label>
+                      {smtp.verify_certificate ? (
+                        <>
+                          <Textarea label="Certificate authority certificate (PEM)" rows={4} spellCheck={false}
+                            aria-describedby={`${descriptionId}-pem`} className="font-mono"
+                            value={smtp.ca_certificate}
+                            onChange={e => editSmtp({ ca_certificate: e.target.value })} />
+                          <p id={`${descriptionId}-pem`}>Only needed if your mail server uses its own certificate.</p>
+                        </>
+                      ) : (
+                        <p id={`${descriptionId}-certificate`}>
+                          ODIN is not checking your mail server's certificate, so someone on your network could pose as it and read the mail password.
+                          {smtp.verify_certificate === undefined && ' Turn the check on, save, and send a test email.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {smtp.host.trim().toLowerCase() === 'smtp.office365.com' && (
                     <p className="text-sm">Microsoft is turning off password sign-in for mail from the end of December 2026. Use Microsoft 365 sign-in instead.</p>
                   )}

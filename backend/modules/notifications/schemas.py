@@ -2,6 +2,8 @@
 modules/notifications/schemas.py — Pydantic schemas for the notifications domain.
 """
 
+import re
+import ssl
 from datetime import datetime
 from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
@@ -138,6 +140,8 @@ class SmtpConfigBase(BaseModel):
     password: str = Field(default="", repr=False)
     from_address: str = ""
     use_tls: bool = True
+    verify_certificate: bool = True
+    ca_certificate: str = ""
     # Application URL used in emailed links (password reset). None leaves the
     # stored value unchanged; "" clears it.
     base_url: Optional[str] = None
@@ -150,8 +154,20 @@ class SmtpConfigBase(BaseModel):
         if not isinstance(data, dict) or any(not isinstance(data.get(k, ""), str)
                                              for k in ("password", "client_secret")):
             raise HTTPException(400, "Check the mail settings and enter the password or client secret as text.")
+        pem = data.get("ca_certificate", "")
+        if pem != "":
+            # OpenSSL can skip non-certificate blocks, including a private key
+            # pasted alongside a valid certificate. Accept only certificates.
+            try:
+                if not isinstance(pem, str) or len(pem) > 65536 or not re.fullmatch(
+                    r"\s*(?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+", pem
+                ):
+                    raise ValueError
+                ssl.create_default_context(cadata=pem)
+            except (ValueError, ssl.SSLError):
+                raise HTTPException(400, "The certificate must be in PEM format.") from None
         if data.get("auth") == "microsoft365":
-            return {k: v for k, v in data.items() if k not in ("host", "port", "use_tls")}
+            return {k: v for k, v in data.items() if k not in ("host", "port", "use_tls", "verify_certificate", "ca_certificate")}
         return data
 
 
@@ -168,4 +184,6 @@ class SmtpConfigResponse(BaseModel):
     password_set: bool = False
     from_address: str = ""
     use_tls: bool = True
+    verify_certificate: Optional[bool] = True
+    ca_certificate: str = ""
     base_url: str = ""
