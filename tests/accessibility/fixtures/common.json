@@ -27,6 +27,7 @@
     "currency": null,
     "currency_basis": null
   },
+  "GET /api/library/folders": { "configured": false, "folders": [] },
   "GET /api/license": {
     "features": [
       "rbac",

@@ -66,6 +66,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      # ODIN_LIBRARY_ROOT: /library
       DATABASE_URL: postgresql://odin@postgres:5432/odin
       DATABASE_PASSWORD_FILE: /run/secrets/postgres_app_password
       DATABASE_MAINTENANCE_URL: postgresql://odin_maintenance@postgres:5432/postgres
@@ -107,6 +108,7 @@ services:
       - "8000:8000"
     volumes:
       - odin-data:/data
+      # - /srv/print-library:/library:ro  # See docs/LIBRARY_FOLDERS.md
       - go2rtc-config:/app/go2rtc
     healthcheck:
       test: ["CMD", "curl", "--noproxy", "*", "-f", "http://localhost:8000/health/ready"]

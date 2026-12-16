@@ -24,8 +24,10 @@ services:
       - "8555:8555"   # go2rtc WebRTC (must remain on 0.0.0.0 for ICE candidates)
     volumes:
       - ./odin-data:/data
+      # - /srv/print-library:/library:ro  # See docs/LIBRARY_FOLDERS.md
       - ./odin-data/go2rtc:/app/go2rtc
     environment:
+      # - ODIN_LIBRARY_ROOT=/library
       # REQUIRED on first run — generate with:
       #   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}

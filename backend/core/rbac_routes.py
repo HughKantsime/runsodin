@@ -276,7 +276,10 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "spools.delete": [("DELETE", "/api/spools/{spool_id}")],
     "timeline.move": [("PATCH", "/api/jobs/{job_id}/move")],
     "models.plates": [("GET", "/api/models/{model_id}/plates")],
-    "upload.upload": [("POST", "/api/print-files/upload")],
+    "upload.upload": [
+        ("POST", "/api/print-files/upload"), ("GET", "/api/library/folders"),
+        ("GET", "/api/library/folders/{folder_id}/browse"), ("POST", "/api/library/folders/{folder_id}/files"),
+    ],
     "upload.schedule": [("POST", "/api/print-files/{file_id}/schedule")],
     "upload.delete": [("DELETE", "/api/print-files/{file_id}")],
     "maintenance.log": [("POST", "/api/maintenance/logs")],
@@ -451,6 +454,8 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
         ("PUT", "/api/config"), ("PUT", "/api/config/ip-allowlist"), ("PUT", "/api/config/mqtt-republish"),
         ("GET", "/api/config/timelapse-frames"), ("PUT", "/api/config/timelapse-frames"),
         ("GET", "/api/config/timelapse-frames/storage"),
+        ("POST", "/api/library/folders"), ("PATCH", "/api/library/folders/{folder_id}"),
+        ("DELETE", "/api/library/folders/{folder_id}"),
         ("GET", "/api/config/timelapse-archive"), ("PUT", "/api/config/timelapse-archive"),
         ("PUT", "/api/config/filament-check"),  # pre-dispatch filament check mode and margin, audited
         ("POST", "/api/config/mqtt-republish/test"), ("PUT", "/api/config/quiet-hours"), ("PUT", "/api/config/retention"),

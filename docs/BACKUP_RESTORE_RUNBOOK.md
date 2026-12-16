@@ -22,6 +22,18 @@ Older ODIN releases do not enforce paid device binding. Roll out the new ODIN ve
 - Record start/end timestamps, archive size/hash, operator, outcome, recovery action, and approved expiry. Do not copy row contents into the record.
 - RPO and RTO are measured drill results, not promises. Run `make test-database-parity CANDIDATE_PYTHON=python3.11` and retain its HTML report.
 
+## Library folders
+
+Migration 100 adds `library_folders` and `library_folder_files`. SQLite and PostgreSQL
+backups include folder settings and the links to copies. Older backups start with no
+folders. Keep backups of your uploaded files and the original share separately.
+
+Before restoring, check which organizations should be able to browse each folder.
+Mount the same content under the same relative paths. With the setting in place,
+a missing folder appears offline. Copies already saved in ODIN still work if you
+restore the upload storage as well. Without `ODIN_LIBRARY_ROOT`, browsing stays off
+and ODIN keeps the saved settings. See [Library folders](LIBRARY_FOLDERS.md).
+
 ## Timelapse archive
 
 ODIN keeps the original videos in this version. Archiving is off by default.

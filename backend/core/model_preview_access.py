@@ -54,19 +54,26 @@ def delete_generic_file_if_unchanged(db, row, *, parent_org_id, require_unrefere
     return True
 
 
-def accessible_preview_file(db, file_id, principal):
-    row = db.execute(text(
+def accessible_preview_file(db, file_id, principal, *, listing=False):
+    # A listing must neither fetch meshes nor commit a direct-access refusal
+    # while checking for an existing copy inside an upload transaction.
+    query = text("SELECT id,org_id,stored_path,model_id FROM print_files WHERE id=:id") if listing else text(
         "SELECT id,org_id,stored_path,original_filename,mesh_data,filaments_json,"
         "model_id,filename,printer_model,print_time_seconds,total_weight_grams,project_name,job_id,"
         "file_hash,created_by,layer_count,supports_used,bed_type,thumbnail_b64,filament_weight_grams,"
         "storage_bytes,blob_state,compatibility_facts_json,"
         "nozzle_diameter,layer_height,uploaded_at,bed_x_mm,bed_y_mm,compatible_api_types,plate_count "
         "FROM print_files WHERE id=:id"
-    ), {"id": file_id}).fetchone()
+    )
+    row = db.execute(query, {"id": file_id}).fetchone()
     if not row or not check_org_access(principal, row.org_id):
         raise preview_not_found()
-    from core.controlled_parts import assert_access
-    assert_access(db, 'file', file_id, principal)
+    from core.controlled_parts import allowed, assert_access
+    if listing:
+        if not allowed(db, 'file', file_id, principal):
+            raise preview_not_found()
+    else:
+        assert_access(db, 'file', file_id, principal)
     owned = is_education_owned_file(db, file_id, row.stored_path)
     if owned:
         provider = registry.get_provider("EducationPolicyProvider")

@@ -1,4 +1,6 @@
+import LibraryFolderPicker from '../../components/jobs/LibraryFolderPicker'
 import ControlledPart from '../../components/shared/ControlledPart'
+import { materialLabel } from '../../utils/shared'
 import { displayName } from '../../utils/displayName'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -95,7 +97,7 @@ function FilamentBadge({ filament }) {
   return (
     <div className="flex items-center gap-2 bg-[var(--brand-input-bg)] rounded-md px-3 py-2">
       <div className="w-4 h-4 rounded-full border border-[var(--brand-text-muted)]" style={{ backgroundColor: filament.color }} />
-      <span className="text-sm">{filament.type}</span>
+      <span className="text-sm">{materialLabel(filament.type)}</span>
       <span className="text-xs text-[var(--brand-text-muted)]">{filament.used_grams}g</span>
     </div>
   )
@@ -150,7 +152,7 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
                 )}
           </div>
 
-          <h2 className="text-xl md:text-2xl font-display font-bold mb-4">{displayName(data)}</h2>
+          <h2 className="text-xl md:text-2xl font-display font-bold mb-4 [overflow-wrap:anywhere]">{displayName(data)}</h2>
 
           <div className="grid grid-cols-2 gap-3 md:gap-4 mb-4">
             <div className="flex items-center gap-2 md:gap-3">
@@ -364,6 +366,19 @@ export default function Upload() {
   const userRole = getCurrentUser()?.role ?? null
   const showSubmitForApproval = approvalEnabled && userRole === 'viewer'
 
+  const finishUpload = (data: unknown) => {
+    setUploadedFile(data)
+    // Only a new model takes its sellable pieces from this upload; the server already stored the
+    // default checked count, so save only if the stored value differs. Variants never overwrite.
+    const upload = data as { model_id?: number; is_new_model?: boolean; quantity_per_bed?: number | null; objects?: { checked?: boolean }[] }
+    const checked = (upload?.objects || []).filter(o => o.checked).length
+    if (upload?.is_new_model === true && checked > 0 && upload.quantity_per_bed !== checked) saveQuantity(upload.model_id, upload.objects)
+    setUploadProgress(null)
+    queryClient.invalidateQueries({ queryKey: ['print-files'] })
+    queryClient.invalidateQueries({ queryKey: ['models'] })
+    toast.success('File uploaded successfully')
+  }
+
   const uploadMutation = useMutation({
     mutationFn: (file: File) => {
       setUploadProgress(0)
@@ -395,18 +410,7 @@ export default function Upload() {
         xhr.send(formData)
       })
     },
-    onSuccess: (data) => {
-      setUploadedFile(data)
-      // Only a new model takes its sellable pieces from this upload; the server already stored the
-      // default checked count, so save only if the stored value differs. Variants never overwrite.
-      const upload = data as { model_id?: number; is_new_model?: boolean; quantity_per_bed?: number | null; objects?: { checked?: boolean }[] }
-      const checked = (upload?.objects || []).filter(o => o.checked).length
-      if (upload?.is_new_model === true && checked > 0 && upload.quantity_per_bed !== checked) saveQuantity(upload.model_id, upload.objects)
-      setUploadProgress(null)
-      queryClient.invalidateQueries({ queryKey: ['print-files'] })
-      queryClient.invalidateQueries({ queryKey: ['models'] })
-      toast.success('File uploaded successfully')
-    },
+    onSuccess: finishUpload,
     onError: (err) => {
       setUploadProgress(null)
       toast.error(err.message || 'Upload failed')
@@ -453,6 +457,7 @@ export default function Upload() {
               <p className="text-red-400 text-sm">{uploadMutation.error?.message || 'Upload failed'}</p>
             </div>
           )}
+          <LibraryFolderPicker disabled={uploadMutation.isPending} targetPrinter={targetPrinter} onAdded={finishUpload} />
           <RecentUploads />
         </>
       )}

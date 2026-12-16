@@ -9,6 +9,7 @@ import BackupRestore from './BackupRestore'
 import TroubleshootingPanel from './TroubleshootingPanel'
 import DataRetentionSettings from './DataRetentionSettings'
 import TimelapseFrames from './TimelapseFrames'
+import LibraryFolders from './LibraryFolders'
 import TimelapseArchive from './TimelapseArchive'
 import ReportScheduleManager from './ReportScheduleManager'
 import ChargebackReport from './ChargebackReport'
@@ -540,6 +541,7 @@ export default function SystemTab() {
       </Card>
       <TimelapseFrames />
       <TimelapseArchive />
+      <LibraryFolders />
       {/* Data Retention */}
       <Card padding="lg" className="mb-4 md:mb-6">
         <DataRetentionSettings />

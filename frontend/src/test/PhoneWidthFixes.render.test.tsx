@@ -48,6 +48,8 @@ import AmsMappingEditor from '../components/shared/AmsMappingEditor'
 import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
+import { libraryFolders } from '../api/libraryFolders'
+import { FolderDialog } from '../components/jobs/LibraryFolderPicker'
 import ManualRun from '../components/jobs/ManualRun'
 import type { Job } from '../types'
 import ClassicPrinterCard from '../components/printers/PrinterCard'
@@ -179,6 +181,36 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('keeps library folder names and Add visible at 375 px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      const file = 'a'.repeat(190) + '.3mf'
+      const listing = {
+        entries: [{ name: file, path: file, folder: false, size: 12500000, mtime_ns: 1700000000000000000,
+          library: { state: 'changed' as const, print_file_id: 1, model_id: 1 } }], total: 201, truncated: true,
+      }
+      vi.spyOn(libraryFolders, 'browse').mockResolvedValue(listing)
+      client.setQueryData(['library-folder-entries', undefined, 7, '', 1], listing)
+      mount(<FolderDialog sources={[{ id: 7, name: 'A'.repeat(80), online: true, org_id: null, relpath: '', excludes: [] }]}
+        close={noop} onAdded={noop} />, client)
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body>${document.body.innerHTML}</body></html>`)
+      const dialog = page.getByRole('dialog')
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+      for (const name of ['Add ' + file, 'Next']) {
+        const button = dialog.getByRole('button', { name })
+        await button.scrollIntoViewIfNeeded()
+        const rect = await button.boundingBox()
+        expect(rect!.x).toBeGreaterThanOrEqual(0)
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(375)
+      }
+    } finally { await page.close(); vi.unstubAllGlobals() }
+  })
 
   it('shows the timelapse reason on phones and offers release on tablets', async () => {
     const { build } = await import('vite')

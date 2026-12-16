@@ -57,29 +57,35 @@ def toc():
     return '\n'.join(rows)
 
 
-@pytest.mark.parametrize('version', [95, 96, 97, 98, 99])
+@pytest.mark.parametrize('version', [95, 96, 97, 98, 99, 100])
 def test_power_restore_list_never_imports_observations(tmp_path, monkeypatch, version):
     from modules.system import pre026_restore_stage as stage
     table = 'power_operation_observations'
-    monkeypatch.setattr(backup, 'canonical_tables', lambda: frozenset({'orders', table, 'timelapse_archive_copies', 'store_order_lines', 'store_sync_state'}))
-    monkeypatch.setattr(backup, '_trusted_restore_foreign_keys', lambda c: [])
+    monkeypatch.setattr(backup, 'canonical_tables', lambda: frozenset({'orders', table, 'library_folders', 'library_folder_files', 'timelapse_archive_copies', 'store_order_lines', 'store_sync_state'}))
+    monkeypatch.setattr(backup, '_trusted_restore_foreign_keys', lambda c: [('library_folder_files', 'library_folders', False, False)])
     monkeypatch.setattr(stage, 'identify_contract', lambda *a: {
-        95: stage.POWER_GUARD_PRE096, 96: stage.POWER_GUARD_PRE097, 97: stage.POWER_GUARD_PRE098, 98: stage.ARCHIVE_PRE099, 99: None}[version])
+        95: stage.POWER_GUARD_PRE096, 96: stage.POWER_GUARD_PRE097, 97: stage.POWER_GUARD_PRE098, 98: stage.ARCHIVE_PRE099, 99: stage.LIBRARY_PRE100, 100: None}[version])
     entries = toc() + f'\n10004; 0 10004 TABLE DATA public {table} owner'
     entries += '\n10005; 0 10005 TABLE DATA public store_order_lines owner'
     entries += '\n10006; 0 10006 TABLE DATA public store_sync_state owner'
     entries += '\n10007; 0 10007 TABLE DATA public timelapse_archive_copies owner'
+    entries += '\n10008; 0 10008 TABLE DATA public library_folder_files owner'
+    entries += '\n10009; 0 10009 TABLE DATA public library_folders owner'
     source = '\n'.join(line for line in entries.splitlines()
                        if (version >= 97 or 'store_' not in line)
                        and (version >= 98 or table not in line)
-                       and (version >= 99 or 'timelapse_archive_copies' not in line))
+                       and (version >= 99 or 'timelapse_archive_copies' not in line)
+                       and (version >= 100 or 'library_folder' not in line))
     monkeypatch.setattr(backup, '_run_pg_tool', lambda *a: source)
-    if version < 99:
+    if version < 100:
         with pytest.raises(BackupValidationError, match='missing required'):
             backup.validate_archive_toc(source, allow_unresolved_structure=True)
     listing = backup._validated_restore_list(tmp_path/'archive.dump', 'postgresql://owned@pg/owned', None,
                                              tmp_path, trusted_prevalidated=True, data_connection=object())
     assert table not in listing.read_text()
+    assert ('TABLE DATA public library_folder_files' in listing.read_text()) == (version >= 100)
+    if version >= 100:
+        assert listing.read_text().index('library_folders') < listing.read_text().index('library_folder_files')
     assert ('TABLE DATA public timelapse_archive_copies' in listing.read_text()) == (version >= 99)
     assert ('TABLE DATA public store_order_lines' in listing.read_text()) == (version >= 97)
     assert 'TABLE DATA public orders' in listing.read_text()

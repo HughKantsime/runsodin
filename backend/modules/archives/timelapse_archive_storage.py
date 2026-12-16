@@ -10,11 +10,11 @@ import stat
 from time import monotonic
 import uuid
 
+from core.storage_folders import DIRECTORY, separate_folder
 from core.timelapse_rename import rename_noreplace, RenameUnavailable
 
 ENV = 'ODIN_TIMELAPSE_ARCHIVE_DIR'
 MARKER = '.odin-archive'
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 READ = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
 CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 
@@ -53,26 +53,9 @@ def folder(root, expected, *, pending=False):
     if not configured or not os.path.isabs(configured):
         raise ArchiveError('Set an absolute path for the archive folder.')
     path = Path(configured).resolve(strict=True)
-    primaries = {Path('/data'), Path(os.getenv('ODIN_DATA_DIR', '/data')), Path(root)}
-    for primary in primaries:
-        primary = primary.resolve()
-        if path.is_relative_to(primary) or primary.is_relative_to(path):
-            raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
-    fd = os.open('/', DIRECTORY)
-    try:
-        walked = []
-        for part in path.parts[1:]:
-            parent, fd = fd, os.open(part, DIRECTORY, dir_fd=fd)
-            os.close(parent)
-            walked.append(os.fstat(fd))
-        for primary in primaries:
-            with suppress(FileNotFoundError):
-                inside = primary.stat()  # A second mount of it may be any folder on the way.
-                if any(os.path.samestat(identity, inside) for identity in walked):
-                    raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
+    conflict = ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
+    with separate_folder(path, {Path(root)}, conflict) as (fd, _):
         yield fd, check_marker(fd, expected, pending=pending)
-    finally:
-        os.close(fd)
 
 
 class SameDisk(ArchiveError):

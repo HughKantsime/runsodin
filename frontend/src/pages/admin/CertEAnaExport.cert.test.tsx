@@ -41,6 +41,7 @@ vi.mock('../../components/admin/TroubleshootingPanel', () => ({ default: () => n
 vi.mock('../../components/admin/DataRetentionSettings', () => ({ default: () => null }))
 vi.mock('../../components/admin/TimelapseFrames', () => ({ default: () => null }))
 vi.mock('../../components/admin/TimelapseArchive', () => ({ default: () => null }))
+vi.mock('../../components/admin/LibraryFolders', () => ({ default: () => null }))
 vi.mock('../../components/admin/ReportScheduleManager', () => ({ default: () => null }))
 vi.mock('../../components/admin/ChargebackReport', () => ({ default: () => null }))
 vi.mock('../../components/shared/ProBadge', () => ({ default: () => null }))

@@ -93,6 +93,21 @@ def _validate_current_postgres_restore(
         )
         service.validate_archive_toc(canonical_toc, allow_unresolved_structure=True)
         allowed_structure = service._toc_inventory(canonical_toc).structure
+        if power_era is not None and power_era < 100:
+            for name in ('library_folders', 'library_folder_files'):
+                allowed_structure = allowed_structure - {
+                    f'TABLE public {name}', f'SEQUENCE public {name}_id_seq',
+                    f'SEQUENCE OWNED BY public {name}_id_seq', f'DEFAULT public {name} id',
+                    f'CONSTRAINT public {name} {name}_pkey',
+                }
+            allowed_structure = allowed_structure - {
+                'CONSTRAINT public library_folders uq_library_folder_name',
+                'CONSTRAINT public library_folder_files uq_library_print_file',
+                'FK CONSTRAINT public library_folders fk_library_org',
+                'FK CONSTRAINT public library_folder_files fk_library_folder',
+                'FK CONSTRAINT public library_folder_files fk_library_file',
+                'INDEX public ix_library_folder_path',
+            }
         if power_era is not None and power_era < 99:
             allowed_structure = allowed_structure - {
                 'TABLE public timelapse_archive_copies',

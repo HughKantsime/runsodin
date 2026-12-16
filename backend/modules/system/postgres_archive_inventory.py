@@ -49,6 +49,8 @@ def _toc_inventory(toc: str) -> service.PostgreSQLTOCInventory:
 
 def _archive_tables(contract, power_era):
     tables = service.canonical_tables() if contract is None else service.canonical_tables(_contract=contract)
+    if power_era is not None and power_era < 100:
+        tables = tables - {'library_folders', 'library_folder_files'}
     if power_era is not None and power_era < 99:
         tables = tables - {'timelapse_archive_copies'}
     if power_era in (95, 96, 97):
@@ -225,7 +227,7 @@ def _validated_restore_list(
     if (phase == 'data' and trusted_prevalidated and _contract is None
             and any(name in service.canonical_tables() and
                     'TABLE public ' + name not in service._toc_inventory(toc).structure
-                    for name in ('power_operation_observations', 'timelapse_archive_copies'))):
+                    for name in ('power_operation_observations', 'timelapse_archive_copies', 'library_folders'))):
         from modules.system.pre026_restore_stage import identify_contract, POWER_ERAS
         power_era = POWER_ERAS.get(identify_contract(archive, database_url, password_file, directory))
     service.validate_archive_toc(
@@ -266,7 +268,11 @@ def _validated_restore_list(
                 selected.append(line)
             if phase=='data':
                 tables = _archive_tables(_contract, power_era)
-                selected = service._ordered_restore_data(selected, tables, service._trusted_restore_foreign_keys(data_connection))
+                keys = service._trusted_restore_foreign_keys(data_connection)
+                if power_era is not None and power_era < 100:
+                    # The target has these child constraints, but the source predates both tables.
+                    keys = [key for key in keys if key[0] not in ('library_folders', 'library_folder_files')]
+                selected = service._ordered_restore_data(selected, tables, keys)
                 # Check the complete archive before omitting boot-local data.
                 if observations is not None:
                     selected.remove(observations)

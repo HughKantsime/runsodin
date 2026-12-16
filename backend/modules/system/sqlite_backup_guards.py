@@ -300,6 +300,21 @@ def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=Fals
 
 
 
+def validate_library_folders(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+    migration = importlib.import_module('core.schema.migrations.100_library_folders')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or migration.folders.name in columns or migration.links.name in columns:
+        for obj in (migration.folders, migration.links, migration.lookup):
+            ddl = CreateIndex(obj) if obj is migration.lookup else CreateTable(obj)
+            actual = connection.execute('SELECT sql FROM sqlite_master WHERE name=?', (obj.name,)).fetchone()
+            if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(ddl.compile(dialect=dialect())):
+                raise BackupValidationError('Backup has incomplete library folder information')
+
+
 def validate_archive_copies(connection, columns):
     from modules.system.backup_service import BackupValidationError
     from sqlalchemy.dialects.sqlite import dialect
