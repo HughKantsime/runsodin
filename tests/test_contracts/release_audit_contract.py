@@ -22,7 +22,8 @@ PROTOCOLS = {
     },
     (SQUARE, 'set_scopes'): {
         ORG + 'routes_sessions.py': ('set_scopes', {'set_square_setup_grant'}),
-        ORG + 'routes_users.py': ('revoke_owner_grants', {'update_user', 'delete_user'}),
+        ORG + 'routes_users.py': (('apply_user_updates', 'revoke_owner_grants'), {'update_user', 'delete_user'}),
+        ORG + 'routes_oidc.py': ('_resolve_oidc_user', {'_oidc_callback'}),
         ORG + 'gdpr_erasure.py': ('revoke_owner_grants', {'erase_user_data_sync'}),
     },
     (BIOMETRIC, '_audit'): {BIOMETRIC: ('_audit', {'_retry'})},
@@ -184,7 +185,8 @@ def caller_owned_audit_is_atomic(key, sources):
                     return True
             return False
         actual = set()
-        for call in _calls(tree, name):
+        names = (name,) if isinstance(name, str) else name
+        for call in (call for callee in names for call in _calls(tree, callee)):
             if not call.args or ast.unparse(call.args[0]) != 'db':
                 return False
             node = call

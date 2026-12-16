@@ -1,3 +1,4 @@
+import OIDCGroupSettings from './OIDCGroupSettings'
 import PageState from '../ui/PageState'
 import { useCallback, useEffect, useState } from 'react'
 import { ExternalLink, Eye, EyeOff, Save, ShieldCheck } from 'lucide-react'
@@ -7,6 +8,7 @@ import type { Organization } from '../../types'
 import { Button, Card, Input, Select, Switch } from '../ui'
 
 const DEFAULT_CONFIG: OIDCConfig = {
+  group_mapping: { claim: 'groups', rules: [], only_listed: false, update_roles: false },
   is_enabled: false,
   display_name: 'Microsoft Entra ID',
   client_id: '',
@@ -220,11 +222,16 @@ export default function OIDCSettings() {
       <Card className="border border-[var(--brand-card-border)]">
         <Switch
           label="Create new SSO users"
-          description={hasOrganizations ? "New identities are viewers in the selected ODIN tenant. Pre-rostered Google users are claimed only by verified Workspace email." : "New users are created as viewers"}
+          description={config.group_mapping.rules.length ? 'New users start as viewers unless a group rule assigns another role.'
+            : hasOrganizations ? 'New users start as viewers in the selected organization.' : 'New users are created as viewers'}
           checked={config.auto_create_users}
           onChange={(event) => change('auto_create_users', event.target.checked)}
         />
       </Card>
+
+      <OIDCGroupSettings mapping={config.group_mapping} onChange={value => change('group_mapping', value)}
+        organizations={hasOrganizations ? organizations : null}
+        organizationsReady={!refreshingOrganizations && !organizationError} />
 
       {message && (
         <div role={message.type === 'error' ? 'alert' : 'status'} className={`rounded-md border p-3 text-sm ${message.type === 'error' ? 'border-[var(--status-failed)] text-[var(--status-failed)]' : 'border-[var(--status-completed)] text-[var(--status-completed)]'}`}>

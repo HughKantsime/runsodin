@@ -20,6 +20,7 @@ from collections import OrderedDict
 from threading import Lock
 from time import monotonic as _cache_clock
 from core import itar
+from modules.organizations.oidc_groups import OIDCIdentityError
 from core.outbound_http import pinned_async_request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
@@ -103,6 +104,45 @@ def _state_db_cleanup():
             db.close()
     except Exception as e:
         log.debug(f"Failed to clean expired OIDC states: {e}")
+
+
+def _provider_identity(config: dict, claims: dict, user_info: dict) -> tuple[str, bool]:
+    """Validate provider policy and return a normalized email plus verification."""
+    provider_type = str(config.get("provider_type") or "microsoft").lower()
+    issuer = claims.get("iss")
+    if user_info.get("sub") and user_info.get("sub") != claims.get("sub"):
+        raise OIDCIdentityError("userinfo_subject_mismatch")
+
+    email = (
+        claims.get("email")
+        or user_info.get("email")
+        or user_info.get("mail")
+        or user_info.get("userPrincipalName")
+        or user_info.get("preferred_username")
+        or claims.get("preferred_username")
+    )
+    if not isinstance(email, str) or not email.strip() or "@" not in email:
+        raise OIDCIdentityError("missing_email")
+    email = email.strip().lower()
+
+    verified = claims.get("email_verified") is True or user_info.get("email_verified") is True
+    if provider_type == "google":
+        if issuer not in {"https://accounts.google.com", "accounts.google.com"}:
+            raise OIDCIdentityError("google_issuer_invalid")
+        if not verified:
+            raise OIDCIdentityError("google_email_unverified")
+        domains = {
+            part.strip().lower()
+            for part in str(config.get("allowed_domains") or "").split(",")
+            if part.strip()
+        }
+        if domains:
+            hosted_domain = claims.get("hd")
+            if not isinstance(hosted_domain, str) or hosted_domain.lower() not in domains:
+                raise OIDCIdentityError("google_hosted_domain_invalid")
+            if email.rsplit("@", 1)[1] not in domains:
+                raise OIDCIdentityError("google_email_domain_invalid")
+    return email, verified
 
 
 class MissingDiscoveryAddress(ValueError):
@@ -266,7 +306,7 @@ class OIDCHandler:
             raise Exception(f"Token exchange failed: {resp.text}")
         return resp.json()
 
-    async def get_user_info(self, access_token: str) -> Dict[str, Any]:
+    async def get_user_info(self, access_token: str, *, group_claim: str | None = None) -> Dict[str, Any]:
         """Fetch allowlisted standard identity claims from discovery userinfo."""
         from license_manager import require_feature
         require_feature("sso")
@@ -291,6 +331,8 @@ class OIDCHandler:
             "sub", "email", "email_verified", "name", "given_name",
             "family_name", "preferred_username", "mail", "userPrincipalName",
         }
+        if group_claim:
+            allowed.add(group_claim)
         return {key: raw[key] for key in allowed if key in raw}
     
     async def parse_id_token(self, id_token: str) -> Dict[str, Any]:

@@ -17,14 +17,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.db_compat import execute_insert_returning_id, sql
-from core.dependencies import get_current_user, log_audit
-from core.rbac import require_role, require_superadmin, require_interactive_session
+from core.db_compat import sql
+from core.dependencies import log_audit
+from core.rbac import require_superadmin, require_interactive_session
 import core.auth as auth_module
 from core.auth import create_access_token
 from core.config import settings as _settings
 from core.rate_limit import limiter
-from modules.organizations.oidc_handler import MissingDiscoveryAddress, effective_discovery_url
+from modules.organizations.oidc_handler import MissingDiscoveryAddress, effective_discovery_url, _provider_identity
+from modules.organizations.oidc_groups import (
+    OIDCIdentityError, SignInGroups, education_managed, load_mapping, save_mapping,
+)
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -88,52 +91,6 @@ def _delete_binding_cookies(response, request: Request) -> None:
         response.delete_cookie(OIDC_BINDING_COOKIE, path=path)
 
 
-class OIDCIdentityError(RuntimeError):
-    def __init__(self, code: str, username=None):
-        super().__init__(code)
-        self.code = code
-        self.username = username
-
-
-def _provider_identity(config: dict, claims: dict, user_info: dict) -> tuple[str, bool]:
-    """Validate provider policy and return a normalized email plus verification."""
-    provider_type = str(config.get("provider_type") or "microsoft").lower()
-    issuer = claims.get("iss")
-    if user_info.get("sub") and user_info.get("sub") != claims.get("sub"):
-        raise OIDCIdentityError("userinfo_subject_mismatch")
-
-    email = (
-        claims.get("email")
-        or user_info.get("email")
-        or user_info.get("mail")
-        or user_info.get("userPrincipalName")
-        or user_info.get("preferred_username")
-        or claims.get("preferred_username")
-    )
-    if not isinstance(email, str) or not email.strip() or "@" not in email:
-        raise OIDCIdentityError("missing_email")
-    email = email.strip().lower()
-
-    verified = claims.get("email_verified") is True or user_info.get("email_verified") is True
-    if provider_type == "google":
-        if issuer not in {"https://accounts.google.com", "accounts.google.com"}:
-            raise OIDCIdentityError("google_issuer_invalid")
-        if not verified:
-            raise OIDCIdentityError("google_email_unverified")
-        domains = {
-            part.strip().lower()
-            for part in str(config.get("allowed_domains") or "").split(",")
-            if part.strip()
-        }
-        if domains:
-            hosted_domain = claims.get("hd")
-            if not isinstance(hosted_domain, str) or hosted_domain.lower() not in domains:
-                raise OIDCIdentityError("google_hosted_domain_invalid")
-            if email.rsplit("@", 1)[1] not in domains:
-                raise OIDCIdentityError("google_email_domain_invalid")
-    return email, verified
-
-
 def _resolve_oidc_user(
     db: Session,
     config: dict,
@@ -163,15 +120,20 @@ def _resolve_oidc_user(
     email = email.strip().lower()
 
     provider = config.get("display_name", "oidc").lower().replace(" ", "_")
+    groups = SignInGroups(db, claims, user_info)
+    lock = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
     existing = db.execute(
         text(
-            "SELECT * FROM users WHERE oidc_issuer=:issuer AND oidc_subject=:subject"
+            "SELECT * FROM users WHERE oidc_issuer=:issuer AND oidc_subject=:subject" + lock
         ),
         {"issuer": issuer, "subject": subject},
     ).fetchone()
     if existing:
         if not bool(existing._mapping.get("is_active")):
             raise OIDCIdentityError("user_inactive", existing.username)
+        groups.require_allowed(existing)
+        resolved = dict(existing._mapping)
+        groups.synchronize(db, resolved)
         db.execute(
             text("UPDATE users SET last_login=:now, email=:email WHERE id=:id"),
             {
@@ -180,14 +142,13 @@ def _resolve_oidc_user(
                 "id": existing.id,
             },
         )
-        resolved = dict(existing._mapping)
         resolved["email"] = email
         return resolved
 
     legacy = db.execute(
         text(
             "SELECT * FROM users WHERE oidc_issuer IS NULL "
-            "AND oidc_subject=:subject AND oidc_provider=:provider ORDER BY id"
+            "AND oidc_subject=:subject AND oidc_provider=:provider ORDER BY id" + lock
         ),
         {"subject": subject, "provider": provider},
     ).fetchall()
@@ -197,6 +158,7 @@ def _resolve_oidc_user(
         row = legacy[0]
         if not bool(row._mapping.get("is_active")):
             raise OIDCIdentityError("user_inactive", row.username)
+        groups.require_allowed(row)
         try:
             changed = db.execute(
                 text(
@@ -219,6 +181,7 @@ def _resolve_oidc_user(
         bound["email"] = email
         return bound
 
+    groups.require_allowed()
     needs_group = get_license().has_feature("user_groups")
     group_id = config.get("default_group_id") if needs_group else None
     valid_group = group_id is not None and db.execute(
@@ -230,7 +193,7 @@ def _resolve_oidc_user(
         if needs_group and not valid_group:
             raise OIDCIdentityError("oidc_default_tenant_required")
         matches = db.execute(
-            text("SELECT * FROM users WHERE LOWER(email)=:email ORDER BY id"),
+            text("SELECT * FROM users WHERE LOWER(email)=:email ORDER BY id" + lock),
             {"email": email},
         ).fetchall()
         if matches:
@@ -247,8 +210,10 @@ def _resolve_oidc_user(
             has_mfa = bool(mapping.get("mfa_enabled"))
             if (
                 mapping.get("group_id") != group_id
-                # An organization-less admin is the platform superadmin.
-                or (not needs_group and mapping.get("role") == "admin")
+                # An organization-less admin is the platform superadmin. Group rules never reach an admin.
+                or (mapping.get("role") == "admin" and (not needs_group or bool(groups.mapping.rules)))
+                or (groups.rule and groups.rule.group_id not in (None, group_id))
+                or (groups.mapping.rules and education_managed(db, row.id))
                 or not bool(mapping.get("is_active"))
                 or mapping.get("oidc_issuer") is not None
                 or mapping.get("oidc_subject") is not None
@@ -291,6 +256,9 @@ def _resolve_oidc_user(
     if needs_group and not valid_group:
         raise OIDCIdentityError("oidc_default_tenant_required")
 
+    role = groups.rule.role if groups.rule else "viewer"
+    if groups.rule and groups.rule.group_id is not None:
+        group_id = groups.rule.group_id
     username = email.split("@", 1)[0]
     base_username = username
     counter = 1
@@ -302,7 +270,7 @@ def _resolve_oidc_user(
     try:
         from modules.organizations.user_creation import create_user_record
         user_id = create_user_record(db, username=username, email=email,
-            password_hash='', role='viewer', group_id=group_id,
+            password_hash='', role=role, group_id=group_id,
             oidc_subject=subject, oidc_provider=provider, oidc_issuer=issuer,
             last_login=datetime.now(timezone.utc).isoformat())
     except HTTPException as exc:
@@ -314,7 +282,7 @@ def _resolve_oidc_user(
         "id": user_id,
         "username": username,
         "email": email,
-        "role": "viewer",
+        "role": role,
         "is_active": True,
         "group_id": group_id,
         "oidc_subject": subject,
@@ -398,17 +366,26 @@ async def _oidc_callback(request: Request, code: str = None, state: str = None,
     try:
         tokens = await handler.exchange_code(code)
         id_token_claims = await handler.parse_id_token(tokens["id_token"])
-        user_info = await handler.get_user_info(tokens["access_token"])
-        email, verified_email = _provider_identity(config, id_token_claims, user_info)
-        id_token_claims = {**id_token_claims, "email": email}
+        mapping = load_mapping(db)
+        if mapping.rules:
+            user_info = await handler.get_user_info(tokens["access_token"], group_claim=mapping.claim)
+        else:
+            user_info = await handler.get_user_info(tokens["access_token"])
+        # Keep the signed claims intact. The resolver normalizes the email separately.
+        _, verified_email = _provider_identity(config, id_token_claims, user_info)
         resolved_user = _resolve_oidc_user(db, config, id_token_claims, user_info, verified_email=verified_email)
         request.state.oidc_audit_username = resolved_user["username"]
         user_id = resolved_user["id"]
         from core.license_lock import authorize_user
         authorize_user(db, user_id, issuance=True)
-        if resolved_user.get("_created"):
-            log_audit(db, "user.created", "user", user_id, {"role": "viewer"})
         user_role = resolved_user["role"]
+        if resolved_user.get("_created"):
+            log_audit(db, "user.created", "user", user_id, {"role": user_role})
+        elif resolved_user.get("_other_organization"):
+            log_audit(db, "oidc_group_other_organization", "user", user_id)
+        elif "_old_role" in resolved_user:
+            log_audit(db, "user.role_changed", "user", user_id,
+                      {"method": "oidc", "old_role": resolved_user["_old_role"], "new_role": user_role})
         username = resolved_user["username"]
 
         access_token = create_access_token(data={
@@ -554,6 +531,7 @@ _OIDC_FAILURE_CODES = frozenset({
     'invalid_state', 'license_user_limit_reached', 'login_required', 'missing_email',
     'missing_issuer', 'missing_params', 'missing_subject', 'oidc_default_tenant_required',
     'oidc_email_ambiguous', 'oidc_email_conflict', 'oidc_identity_ambiguous',
+    'oidc_group_not_allowed', 'oidc_groups_unavailable',
     'oidc_not_configured', 'oidc_role_configuration_invalid', 'server_error',
     'temporarily_unavailable', 'unauthorized_client', 'unsupported_response_type', 'user_inactive',
     'user_not_found', 'userinfo_subject_mismatch', 'sso_license_required',
@@ -622,6 +600,7 @@ async def get_oidc_config(current_user: dict = Depends(require_superadmin()), db
     if "client_secret_encrypted" in config:
         config["has_client_secret"] = bool(config["client_secret_encrypted"])
         del config["client_secret_encrypted"]
+    config["group_mapping"] = load_mapping(db).model_dump()
     return config
 
 
@@ -631,6 +610,8 @@ async def get_oidc_config(current_user: dict = Depends(require_superadmin()), db
 async def update_oidc_config(request: Request, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
     """Update OIDC configuration. Superadmin only."""
     data = await request.json()
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Check your single sign-on settings.")
     client_secret = data.get("client_secret")
     if client_secret:
         from core.crypto import encrypt
@@ -642,6 +623,11 @@ async def update_oidc_config(request: Request, current_user: dict = Depends(requ
         "discovery_url", "scopes", "auto_create_users", "default_role",
         "default_group_id", "provider_type", "allowed_domains", "is_enabled"
     ]
+    # The web client echoes read-only fields from GET. Reject typos in policy
+    # updates rather than silently ignoring a requested restriction.
+    metadata = {"id", "created_at", "updated_at", "has_client_secret", "configured", "client_secret"}
+    if data.keys() - set(allowed_fields) - metadata - {"group_mapping"}:
+        raise HTTPException(422, "Check the single sign-on settings for an unknown field.")
     provider_type = data.get("provider_type")
     if provider_type is not None and provider_type not in {"microsoft", "google", "generic"}:
         raise HTTPException(status_code=422, detail="OIDC provider type is invalid")
@@ -652,7 +638,7 @@ async def update_oidc_config(request: Request, current_user: dict = Depends(requ
         data["allowed_domains"] = ",".join(dict.fromkeys(domains))
     proposed_role = data.get("default_role")
     if proposed_role is not None and proposed_role != "viewer":
-        raise HTTPException(status_code=422, detail="New single sign-on users must be viewers.")
+        raise HTTPException(status_code=422, detail="The default role for single sign-on must be viewer.")
     if "default_group_id" in data and data["default_group_id"] is not None:
         if not db.execute(
             text("SELECT 1 FROM groups WHERE id=:id AND is_org IS TRUE"),
@@ -666,7 +652,8 @@ async def update_oidc_config(request: Request, current_user: dict = Depends(requ
             updates.append(f"{field} = :{field}")
             params[field] = data[field]
 
-    if updates:
+    mapping_changed = "group_mapping" in data and save_mapping(db, data["group_mapping"])
+    if updates or mapping_changed:
         # Fresh installs have no config row. Initialize without replacing an
         # existing row (which would erase the saved secret and omitted fields).
         # ON CONFLICT is supported by both SQLite and PostgreSQL.
@@ -691,8 +678,9 @@ async def update_oidc_config(request: Request, current_user: dict = Depends(requ
         (current.default_group_id is None and get_license().has_feature("user_groups"))
     ):
         db.rollback()
-        raise HTTPException(status_code=422, detail="New users must be viewers. Select a default organization when organizations are enabled.")
-    if updates:
-        log_audit(db, "oidc_config_updated", "system", details={"fields": list(params.keys())})
+        raise HTTPException(status_code=422, detail="Choose viewer as the default role and select a default organization when organizations are enabled.")
+    if updates or mapping_changed:
+        fields = list(params) + (["group_mapping"] if mapping_changed else [])
+        log_audit(db, "oidc_config_updated", "system", details={"fields": fields})
         db.commit()
     return {"success": True}

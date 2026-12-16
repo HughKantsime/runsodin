@@ -2,7 +2,21 @@ import { fetchAPI } from './client'
 
 export type OIDCProviderType = 'microsoft' | 'google' | 'generic'
 
+export interface OIDCGroupRule {
+  value: string
+  group_id: number | null
+  role: 'viewer' | 'operator'
+}
+
+export interface OIDCGroupMapping {
+  claim: string
+  rules: OIDCGroupRule[]
+  only_listed: boolean
+  update_roles: boolean
+}
+
 export interface OIDCConfig {
+  group_mapping: OIDCGroupMapping
   configured?: boolean
   is_enabled: boolean
   display_name: string

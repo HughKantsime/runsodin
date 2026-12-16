@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { oidc, orgs } from '../../api'
 import OIDCSettings from './OIDCSettings'
 
@@ -80,5 +81,59 @@ describe('first-time SSO setup', () => {
     await waitFor(() => expect(oidc.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ client_id: 'new-client' })))
     expect(await screen.findByRole('status')).toHaveTextContent('configuration saved')
     expect(screen.getByLabelText('OAuth client secret (configured)')).toHaveValue('')
+  })
+
+  it('saves ordered group rules and both sign-in choices', async () => {
+    orgs.list.mockResolvedValue([{ id: 3, name: 'School' }])
+    render(<OIDCSettings />)
+    expect(await screen.findByLabelText('Group claim name')).toHaveValue('groups')
+    fireEvent.change(screen.getByLabelText('Group claim name'), { target: { value: 'teams' } })
+    const add = screen.getByRole('button', { name: 'Add rule' })
+    fireEvent.click(add)
+    fireEvent.change(screen.getByLabelText('Group value'), { target: { value: 'Staff' } })
+    fireEvent.change(screen.getByLabelText('Organization'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'operator' } })
+    fireEvent.click(add)
+    fireEvent.change(screen.getAllByLabelText('Group value')[1], { target: { value: 'Guests' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move rule 2 up' }))
+    expect(screen.getAllByLabelText('Group value')[0]).toHaveValue('Guests')
+    fireEvent.click(screen.getByRole('button', { name: 'Move rule 1 down' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove rule 2' }))
+    fireEvent.click(screen.getByLabelText(/Only people in a listed group can sign in/))
+    fireEvent.click(screen.getByLabelText(/Update roles at every sign-in/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }))
+    await waitFor(() => expect(oidc.updateConfig).toHaveBeenCalledWith(expect.objectContaining({
+      group_mapping: { claim: 'teams', rules: [{ value: 'Staff', role: 'operator', group_id: 3 }],
+        only_listed: true, update_roles: true },
+    })))
+  })
+
+  it('keeps keyboard focus on the moved rule and offers role-only rules on Pro', async () => {
+    license.hasFeature.mockImplementation(feature => feature === 'sso')
+    const user = userEvent.setup()
+    render(<OIDCSettings />)
+    const add = await screen.findByRole('button', { name: 'Add rule' })
+    add.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByLabelText('Group value')).toHaveFocus())
+    expect(screen.queryByLabelText('Organization')).toBeNull()
+    await user.keyboard('Staff')
+    add.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getAllByLabelText('Group value')[1]).toHaveFocus())
+    await user.keyboard('Visitors')
+    screen.getByRole('button', { name: 'Move rule 2 up' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getAllByLabelText('Group value')[0]).toHaveFocus())
+    expect(screen.getAllByLabelText('Group value')[0]).toHaveValue('Visitors')
+  })
+
+  it('shows an unavailable organization without changing the saved rule', async () => {
+    oidc.getConfig.mockResolvedValue({ group_mapping: { claim: 'groups', only_listed: true, update_roles: false,
+      rules: [{ value: 'Staff', role: 'operator', group_id: 7 }] } })
+    render(<OIDCSettings />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/organization is no longer available/i)
+    expect(screen.getByLabelText('Organization')).toHaveValue('7')
+    expect(screen.queryByRole('option', { name: 'Admin' })).toBeNull()
   })
 })

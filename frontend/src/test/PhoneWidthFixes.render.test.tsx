@@ -1,3 +1,4 @@
+import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
 import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
@@ -324,6 +325,22 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       vi.unstubAllGlobals()
       await page.close()
     }
+  })
+
+  it.each(['classic', 'foundry'])('fits single sign-on group rules on a $family phone', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const view = mount(<OIDCGroupSettings organizationsReady organizations={[{ id: 9, name: 'Organization'.repeat(20) }]}
+      onChange={noop} mapping={{ claim: 'groups', rules: [{ value: 'x'.repeat(512), group_id: 9, role: 'operator' }],
+        only_listed: true, update_roles: false }} />)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main></html>`)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      const buttons = await page.getByRole('button').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().height))
+      expect(buttons).toHaveLength(4)
+      expect(Math.min(...buttons)).toBeGreaterThanOrEqual(44)
+    } finally { await page.close() }
   })
 
   it('keeps license choices and reorder controls usable at phone width', async () => {
