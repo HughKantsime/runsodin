@@ -67,10 +67,15 @@ def save_mapping(db, raw):
     return True
 
 
+def _held_elsewhere(claim, names):
+    """Microsoft lists a claim here when it was too large for the token. Other claims don't matter."""
+    return names is not None and (not isinstance(names, dict) or claim in names)
+
+
 def memberships(claim, token, info):
     if claim in token:
         raw = token[claim]
-    elif "hasgroups" in token or "_claim_names" in token:
+    elif "hasgroups" in token or _held_elsewhere(claim, token.get("_claim_names")):
         return None
     elif info.get("sub") == token["sub"]:
         raw = info.get(claim)

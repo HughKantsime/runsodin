@@ -18,7 +18,8 @@ export default function OIDCGroupSettings({ mapping, onChange, organizations, or
     onChange({ ...mapping, rules: rules.map((rule, i) => i === index ? { ...rule, ...change } : rule) })
   }
   const replace = (next: OIDCGroupRule[], focus: number) => {
-    onChange({ ...mapping, rules: next })
+    // Without a rule nobody could be listed, so the restriction goes with the last one.
+    onChange({ ...mapping, rules: next, only_listed: mapping.only_listed && next.length > 0 })
     requestAnimationFrame(() => (fields.current[focus] ?? add.current)?.focus())
   }
   const move = (index: number, to: number) => {
@@ -72,9 +73,9 @@ export default function OIDCGroupSettings({ mapping, onChange, organizations, or
         onClick={() => replace([...rules, { value: '', group_id: null, role: 'viewer' }], rules.length)}>Add rule</Button>
       <p className="text-sm text-[var(--brand-text-secondary)]">
         {organizations && 'The first match sets the organization for new users. “Any organization” uses the default. Existing users stay in their organization and follow the first rule that applies there. '}
-        These options apply only when you have at least one rule. Administrators are exempt.
+        Add at least one rule to use these options. Administrators are exempt.
       </p>
-      <Switch label="Only people in a listed group can sign in" checked={mapping.only_listed}
+      <Switch label="Only people in a listed group can sign in" checked={mapping.only_listed} disabled={!rules.length && !mapping.only_listed}
         onChange={event => onChange({ ...mapping, only_listed: event.target.checked })} />
       <Switch label="Update roles at every sign-in" checked={mapping.update_roles}
         description="If we can check the groups and none match, eligible users become viewers. Accounts with a local password, two-step verification or school roster access keep their roles."

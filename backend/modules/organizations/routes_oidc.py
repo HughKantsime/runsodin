@@ -26,7 +26,7 @@ from core.config import settings as _settings
 from core.rate_limit import limiter
 from modules.organizations.oidc_handler import MissingDiscoveryAddress, effective_discovery_url, _provider_identity
 from modules.organizations.oidc_groups import (
-    OIDCIdentityError, SignInGroups, education_managed, load_mapping, save_mapping,
+    OIDCIdentityError, SignInGroups, load_mapping, save_mapping,
 )
 
 log = logging.getLogger("odin.api")
@@ -212,8 +212,6 @@ def _resolve_oidc_user(
                 mapping.get("group_id") != group_id
                 # An organization-less admin is the platform superadmin. Group rules never reach an admin.
                 or (mapping.get("role") == "admin" and (not needs_group or bool(groups.mapping.rules)))
-                or (groups.rule and groups.rule.group_id not in (None, group_id))
-                or (groups.mapping.rules and education_managed(db, row.id))
                 or not bool(mapping.get("is_active"))
                 or mapping.get("oidc_issuer") is not None
                 or mapping.get("oidc_subject") is not None

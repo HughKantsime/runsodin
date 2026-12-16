@@ -108,6 +108,17 @@ describe('first-time SSO setup', () => {
     })))
   })
 
+  it('drops the sign-in restriction with the last rule', async () => {
+    oidc.getConfig.mockResolvedValue({ group_mapping: { claim: 'groups', only_listed: true, update_roles: false,
+      rules: [{ value: 'Staff', role: 'operator', group_id: null }] } })
+    render(<OIDCSettings />)
+    const restrict = await screen.findByLabelText(/Only people in a listed group can sign in/)
+    await waitFor(() => expect(restrict).toBeChecked())
+    fireEvent.click(screen.getByRole('button', { name: 'Remove rule 1' }))
+    expect(restrict).not.toBeChecked()
+    expect(restrict).toBeDisabled()
+  })
+
   it('keeps keyboard focus on the moved rule and offers role-only rules on Pro', async () => {
     license.hasFeature.mockImplementation(feature => feature === 'sso')
     const user = userEvent.setup()

@@ -162,6 +162,35 @@ def test_userinfo_requires_exact_subject_and_token_takes_priority(oidc_db):
     assert resolve(oidc_db, info=info)["role"] == "operator"
 
 
+def test_an_unrelated_distributed_claim_is_not_missing_group_information(oidc_db):
+    db = oidc_db
+    save(db, update_roles=True)
+    assert resolve(db)["role"] == "operator"
+    info = {"sub": _claims()["sub"], "groups": []}
+    assert resolve(db, None, info=info, _claim_names={"department": "src1"})["role"] == "viewer"
+    assert resolve(db)["role"] == "operator"
+    for names in ({"groups": "src1"}, "malformed"):
+        assert resolve(db, None, info=info, _claim_names=names)["role"] == "operator"
+
+
+@pytest.mark.parametrize("case", ["other_organization", "rostered"])
+def test_rules_do_not_block_linking_an_existing_account(oidc_db, case):
+    db = oidc_db
+    db.execute(text("INSERT INTO groups(id,name,is_org) VALUES(2,'Second',TRUE)"))
+    save(db, rules=[dict(RULE, group_id=2)], update_roles=True)
+    db.execute(text("INSERT INTO users(username,email,password_hash,role,group_id) "
+                    "VALUES('student','student@example.test','','viewer',1)"))
+    uid = db.execute(text("SELECT id FROM users WHERE username='student'")).scalar_one()
+    if case == "rostered":
+        from modules.organizations import oidc_groups
+        db.execute(text("INSERT INTO education_memberships(org_id,user_id) VALUES(1,:id)"), {"id": uid})
+        assert oidc_groups.education_managed(db, uid)
+    linked = resolve(db, "Staff", verified=True)
+    assert (linked["id"], linked["group_id"], linked["role"]) == (uid, 1, "viewer")
+    again = resolve(db, "Staff", verified=True)
+    assert (again["id"], again["group_id"], again["role"]) == (uid, 1, "viewer")
+
+
 def test_request_local_userinfo_allowlist(monkeypatch):
     from core import itar, outbound_http
     from modules.organizations.oidc_handler import OIDCHandler
