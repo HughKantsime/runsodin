@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -161,7 +162,11 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
     receipt['runtime_image'] = run('docker', 'image', 'inspect', '--format', '{{.Id}}', runtime_ref).strip()
     run('docker', 'network', 'create', '--label', label, '--internal', name)
     run('docker', 'run', '-d', '--label', label, '--name', database, '--network', name, '--network-alias', 'pg',
-        '--tmpfs', '/var/lib/postgresql/data:rw,size=1024m', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGE)
+        '--tmpfs', '/var/lib/postgresql/data:rw,size=1024m', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGE,
+        # Each proof unit has its own ordinary login. PostgreSQL refuses DROP DATABASE ... WITH (FORCE) from one while
+        # autovacuum is in that database, and the frozen validators for the oldest eras have no fallback. The current
+        # code's fallback is proved by test_drop_database_autovacuum_postgres.py.
+        '-c', 'autovacuum=off')
     deadline = time.monotonic() + 60
     # TCP readiness: the image's init-time server listens on the socket only and then restarts.
     while subprocess.run(['docker', 'exec', database, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'], capture_output=True, timeout=10).returncode:
@@ -205,11 +210,13 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
     receipt['baseline_archive_sha256'] = hashlib.sha256((source / 'baseline.dump').read_bytes()).hexdigest()
     receipt['durations']['baseline_backup_seconds'] = round(time.monotonic() - phase_started, 3)
     phase_started = time.monotonic()
+    remaining = signal.getitimer(signal.ITIMER_REAL)[0] or PROOF_TIMEOUT
     returncode, stdout = run_proof_steps(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime, '--platform', runtime_platform, '--network', name,
         '--user', '0', '--entrypoint', '/bin/sh', '-v', str(source) + ':/source:ro', '-e', 'PYTHONPATH=/source/backend:/source',  # /source: the proof imports ops.database_parity.audit_integrity_native
         '-e', 'PYTHONPYCACHEPREFIX=/tmp/odin-post027-bytecode', '-e', 'BASE_URL=http://127.0.0.1:9', '-e', 'ODIN_CONTAINER_EXEC=/usr/bin/false',
         '-e', 'DEBUG=false', '-e', 'COOKIE_SECURE=false', '-e', 'POST027_NATIVE_URL=postgresql+psycopg://postgres@pg/postgres',
         '-e', 'POST027_BASELINE_ERA='+str(baseline['schema_era']),
+        '-e', 'POST027_DEADLINE='+str(time.time() + remaining),
         '-e', 'POST027_RELEASED056_SOURCE=/source/released056/backend',
         '-e', 'POST027_RELEASED057_SOURCE=/source/released057/backend',
         '-e', 'POST027_RELEASED060_SOURCE=/source/released060/backend',

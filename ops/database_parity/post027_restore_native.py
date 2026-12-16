@@ -395,49 +395,59 @@ class SubstepTimings:
         sys.stdout.flush()
 
 
-def main():
-    with tempfile.TemporaryDirectory(prefix='post027-owned-') as folder, SubstepTimings() as timings:
-        root = Path(folder); root.chmod(0o700)
-        credential = root / 'credential'; credential.write_text(secrets.token_urlsafe(48)); credential.chmod(0o600)
-        maintenance_credential = root / 'maintenance'; maintenance_credential.write_text(secrets.token_urlsafe(48)); maintenance_credential.chmod(0o600)
-        raw = os.environ['POST027_NATIVE_URL']
-        maintenance = raw.replace('postgresql+psycopg://', 'postgresql://')
-        server = maintenance.rsplit('/', 1)[0]
-        target = server + '/post027_target'
-        os.environ.update(DATABASE_URL=target, DATABASE_PASSWORD_FILE=str(credential), ODIN_DATA_DIR=folder, JWT_SECRET_KEY=secrets.token_urlsafe(48))
-        from sqlalchemy import create_engine, inspect, text
-        import core
-        assert '/preserved029/' not in core.__file__
-        from core.database_config import create_database_engine
-        from core.schema import bootstrap_database
-        from core.schema.bootstrap import POST027_MIGRATIONS
-        from core.schema import preserved029
-        from modules.system import postgres_backup_service as b
-        from modules.system.backup_service import BackupValidationError
-        from modules.system.postgres_canonical_executables import validate_executables
-        from modules.system import restore_artifacts
-        admin = create_engine(raw, isolation_level='AUTOCOMMIT', hide_parameters=True)
-        post_ids = [migration_id for migration_id, _ in POST027_MIGRATIONS]
-        from core.quiet_hours_deferral_schema import TABLE as DEFERRED, EXPECTED_COLUMNS
-        from core.quiet_hours_deferral_schema import validate as validate_032
-        from core.timelapse_capture_tenancy_schema import TABLE as TENANCY, validate as validate_033
-        import importlib
-        _m034 = importlib.import_module('core.schema.migrations.034_alert_outbox')
-        OUTBOX, validate_034 = _m034.TABLE, _m034.validate
+def main(root, timings, unit=None):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    from sqlalchemy.engine import make_url
+    from ops.database_parity import restore_proof_units as jobs
+    from ops.database_parity.restore_proof_support import PROOF_TIMEOUT
 
-        def fresh(name):
-            with admin.connect() as c:
-                c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)'); c.exec_driver_sql('CREATE DATABASE ' + name)
-            return create_database_engine(server + '/' + name, role='restore', password_file=str(credential))
+    folder = str(root)
+    target_name = jobs.target_database(unit)
+    credential = root / 'credential'; credential.write_text(secrets.token_urlsafe(48)); credential.chmod(0o600)
+    maintenance_credential = root / 'maintenance'; maintenance_credential.write_text(secrets.token_urlsafe(48)); maintenance_credential.chmod(0o600)
+    raw = os.environ['POST027_NATIVE_URL']
+    maintenance = raw.replace('postgresql+psycopg://', 'postgresql://')
+    server = maintenance.rsplit('/', 1)[0]
+    target = server + '/' + target_name
+    os.environ.update(DATABASE_URL=target, DATABASE_PASSWORD_FILE=str(credential), ODIN_DATA_DIR=folder, JWT_SECRET_KEY=secrets.token_urlsafe(48))
+    from sqlalchemy import create_engine, inspect, text
+    import core
+    assert '/preserved029/' not in core.__file__
+    from core.database_config import create_database_engine
+    from core.schema import bootstrap_database
+    from core.schema.bootstrap import POST027_MIGRATIONS
+    from core.schema import preserved029
+    from modules.system import postgres_backup_service as b
+    from modules.system.backup_service import BackupValidationError
+    from modules.system.postgres_canonical_executables import validate_executables
+    from modules.system import restore_artifacts
+    admin = create_engine(raw, isolation_level='AUTOCOMMIT', hide_parameters=True)
+    post_ids = [migration_id for migration_id, _ in POST027_MIGRATIONS]
+    from core.quiet_hours_deferral_schema import TABLE as DEFERRED, EXPECTED_COLUMNS
+    from core.quiet_hours_deferral_schema import validate as validate_032
+    from core.timelapse_capture_tenancy_schema import TABLE as TENANCY, validate as validate_033
+    import importlib
+    _m034 = importlib.import_module('core.schema.migrations.034_alert_outbox')
+    OUTBOX, validate_034 = _m034.TABLE, _m034.validate
 
-        def has_index(engine):
-            # Migration 032's table, exactly shaped (name kept from the 030 proof's helper).
-            with engine.connect() as c:
-                validate_032(c)
-                validate_033(c)
-                validate_034(c)
-                return {r[0] for r in c.execute(text("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=:t"), {'t': DEFERRED})} == EXPECTED_COLUMNS
+    def fresh(name):
+        with admin.connect() as c:
+            c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)'); c.exec_driver_sql('CREATE DATABASE ' + name)
+        return create_database_engine(server + '/' + name, role='restore', password_file=str(credential))
 
+    def has_index(engine):
+        # Migration 032's table, exactly shaped (name kept from the 030 proof's helper).
+        with engine.connect() as c:
+            validate_032(c)
+            validate_033(c)
+            validate_034(c)
+            return {r[0] for r in c.execute(text("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=:t"), {'t': DEFERRED})} == EXPECTED_COLUMNS
+
+    current_era = int(post_ids[-1].split(':')[1][:3])
+    current_only = os.environ.get('POST027_CURRENT_ONLY') == '1'
+    units = (('era27',) if current_only else jobs.ERAS) + jobs.RELEASES + jobs.POWER + (jobs.PREVIOUS,)
+    if unit is None:
         # 1. Fresh PostgreSQL boot, twice.
         boot = fresh('post027_fresh')
         first = bootstrap_database(boot); second = bootstrap_database(boot)
@@ -458,68 +468,80 @@ def main():
         assert len(facts[25]['ledger']) == 50 and len(facts[26]['ledger']) == 51
         print('post027-native-preserved-sources-wrote-real-025-026-027-archives-pass', flush=True)
 
-        # 3. Target at the current schema, then validate, stage and apply each historical archive.
-        timings.start('era25-27-shared', 'create target database')
-        engine = fresh('post027_target')
-        timings.start('era25-27-shared', 'target bootstrap')
-        bootstrap_database(engine)
-        with engine.begin() as c:c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker','\"target\"')"))
-        timings.finish()
+    else:
+        assert unit in units
+        facts = {int(k): v for k, v in json.loads(os.environ['POST027_FIXTURES']).items()}
+        assert make_url(raw).username == jobs.owner(unit)
+        # Preserved supervisors snapshot pre-existing names before launching a
+        # child. The role boundary also prevents a foreign drop on collision.
+        restore_artifacts.existing_databases = lambda *args, **kwargs: jobs.validation_databases(admin, unit)
+        if unit != jobs.PREVIOUS:
+            timings.start(unit, 'create target database')
+            engine = fresh(target_name)
+            timings.start(unit, 'target bootstrap')
+            bootstrap_database(engine)
+            with engine.begin() as c:c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker','\"target\"')"))
+            timings.finish()
 
-        def marker():
-            # system_config.value is a JSON column: the driver returns the decoded string.
-            with engine.connect() as c:return c.execute(text("SELECT value FROM system_config WHERE key='historical_marker'")).scalar_one()
+    def marker():
+        # system_config.value is a JSON column: the driver returns the decoded string.
+        with engine.connect() as c:return c.execute(text("SELECT value FROM system_config WHERE key='historical_marker'")).scalar_one()
 
-        args = {'password_file': str(credential), 'maintenance_password_file': str(maintenance_credential), 'base_dir': root}
-        # A non-credential libpq parameter on the maintenance URL must not break historical restores.
-        maintenance = maintenance + '?sslmode=disable'
-        b.postgres_paths(root).backups.mkdir(parents=True, exist_ok=True)
+    args = {'password_file': str(credential), 'maintenance_password_file': str(maintenance_credential), 'base_dir': root}
+    # A non-credential libpq parameter on the maintenance URL must not break historical restores.
+    maintenance = maintenance + '?sslmode=disable'
+    backups = b.postgres_paths(root).backups
+    backups.mkdir(parents=True, exist_ok=True)
 
-        def leftover():
+    def leftover():
+        return len(jobs.validation_databases(admin, unit))
+
+    def release_sessions(pool):
+        # Closed sessions end asynchronously on the server, and an apply refuses any it still sees.
+        pool.dispose()
+        deadline = time.monotonic() + 30
+        while True:
             with admin.connect() as c:
-                return c.execute(text("SELECT count(*) FROM pg_database WHERE datname LIKE 'odin_validate_%'")).scalar_one()
+                active = c.execute(text('SELECT count(*) FROM pg_stat_activity WHERE datname=:name'), {'name': pool.url.database}).scalar_one()
+            if not active:
+                return
+            assert time.monotonic() < deadline, 'Sessions still open on ' + pool.url.database
+            time.sleep(.1)
 
-        def release_sessions(pool):
-            # Closed sessions end asynchronously on the server, and an apply refuses any it still sees.
-            pool.dispose()
-            deadline = time.monotonic() + 30
-            while True:
-                with admin.connect() as c:
-                    active = c.execute(text('SELECT count(*) FROM pg_stat_activity WHERE datname=:name'), {'name': pool.url.database}).scalar_one()
-                if not active:
-                    return
-                assert time.monotonic() < deadline, 'Sessions still open on ' + pool.url.database
-                time.sleep(.1)
-
-        if os.environ.get('POST027_CURRENT_ONLY') != '1':
-            for era in (25, 26, 27):
-                block = f'era{era}'
-                timings.start(block, 'validate')
-                archive = Path(facts[era]['archive'])
-                before = marker()
-                metadata = b.validate_postgres_restore(archive, target, maintenance, **args)
-                assert metadata['sha256'] == facts[era]['sha256'] and metadata['source_schema_version'] == era
-                assert metadata['prepared_schema_version'] == int(post_ids[-1].split(':')[1][:3]) and metadata['prepared_sha256'] != facts[era]['sha256']
-                assert marker() == before and b._sha256(archive) == facts[era]['sha256'] and leftover() == 0
-                timings.start(block, 'stage')
-                staged = b.stage_postgres_restore(archive, target, maintenance, **args)
-                assert staged['candidate_sha256'] == facts[era]['sha256']
-                timings.start(block, 'release sessions')
-                release_sessions(engine)
-                timings.start(block, 'apply')
-                result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=facts[era]['sha256'], **args)
-                assert result['status'] == 'restored' and marker() == f'source{era}'
-                timings.start(block, 'verify restored data')
-                with engine.connect() as c:
-                    ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
-                    assert set(facts[era]['ledger']) <= ids and set(post_ids) <= ids
-                    assert c.execute(text('SELECT count(*) FROM filament_library WHERE id IN (80,81)')).scalar_one() == 2
-                    validate_executables(c)
-                timings.start(block, 'check leftovers')
-                assert has_index(engine) and leftover() == 0
-                assert not list(b.postgres_paths(root).backups.glob('.odin-upgraded029-*'))
-                timings.finish()
-                print(f'post027-native-era{era}-archive-preserved029-stage-live-upgrade-validated-staged-applied-data-ledger-032-sslmode-query-pass', flush=True)
+    if unit in jobs.ERAS:
+        if not current_only:
+            era = int(unit[3:])
+            block = f'era{era}'
+            timings.start(block, 'validate')
+            archive = Path(facts[era]['archive'])
+            before = marker()
+            metadata = b.validate_postgres_restore(archive, target, maintenance, **args)
+            assert metadata['sha256'] == facts[era]['sha256'] and metadata['source_schema_version'] == era
+            assert metadata['prepared_schema_version'] == int(post_ids[-1].split(':')[1][:3]) and metadata['prepared_sha256'] != facts[era]['sha256']
+            assert marker() == before and b._sha256(archive) == facts[era]['sha256'] and leftover() == 0
+            timings.start(block, 'stage')
+            staged = b.stage_postgres_restore(archive, target, maintenance, **args)
+            assert staged['candidate_sha256'] == facts[era]['sha256']
+            timings.start(block, 'release sessions')
+            release_sessions(engine)
+            timings.start(block, 'apply')
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=facts[era]['sha256'], **args)
+            assert result['status'] == 'restored' and marker() == f'source{era}'
+            timings.start(block, 'verify restored data')
+            with engine.connect() as c:
+                ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
+                assert set(facts[era]['ledger']) <= ids and set(post_ids) <= ids
+                assert c.execute(text('SELECT count(*) FROM filament_library WHERE id IN (80,81)')).scalar_one() == 2
+                validate_executables(c)
+            timings.start(block, 'check leftovers')
+            assert has_index(engine) and leftover() == 0
+            assert not list(b.postgres_paths(root).backups.glob('.odin-upgraded029-*'))
+            timings.finish()
+            print(f'post027-native-era{era}-archive-preserved029-stage-live-upgrade-validated-staged-applied-data-ledger-032-sslmode-query-pass', flush=True)
+            if era != 27:
+                engine.dispose()
+                admin.dispose()
+                return
 
             # 4. Refusals: a changed 027-era ledger and an extra table are refused, target untouched.
             before = marker()
@@ -553,18 +575,27 @@ def main():
         archive034=root/'published034.dump'
         b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(archive034),'--dbname',server+'/post027_published034'],maintenance,str(credential),root)
         facts034=b.validate_postgres_restore(archive034,target,maintenance,**args)
-        current_era=int(post_ids[-1].split(':')[1][:3])
         assert facts034['source_schema_version']==34 and facts034['prepared_schema_version']==current_era
         assert leftover()==0
         print('post027-native-published034-frozen-stage-live-upgrade-validated-pass',flush=True)
 
+    from core.schema import bootstrap
+    from modules.system import pre026_restore_stage as stage
+
+    identify = stage.identify_contract
+    def identify_future(*a):
+        registry = bootstrap.POST027_MIGRATIONS + (('python:999-future-synthetic', 'core.schema.migrations.999_future'),)
+        with patch.object(bootstrap, 'POST027_MIGRATIONS', registry):
+            return identify(*a)
+
+    def dump_released(database, path):
+        b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
+
+    if unit == 'released060':
         # Release 2.3.0 writes an independent archive, then exercises the frozen 060 stage.
         # Before a later migration ships, simulate a future registry only for identification;
         # all schema validation, import, bootstrap, staging and application use real sources.
-        from contextlib import nullcontext
-        from unittest.mock import patch
-        from core.schema import bootstrap, preserved060
-        from modules.system import pre026_restore_stage as stage
+        from core.schema import preserved060
         released060 = os.environ['POST027_RELEASED060_SOURCE']
         block = 'released060'
         timings.start(block, 'create source database')
@@ -582,11 +613,6 @@ def main():
         timings.start(block, 'hash archive')
         sha060 = b._sha256(archive060)
         timings.start(block, 'identify archive')
-        identify = stage.identify_contract
-        def identify_future(*a):
-            registry = bootstrap.POST027_MIGRATIONS + (('python:999-future-synthetic', 'core.schema.migrations.999_future'),)
-            with patch.object(bootstrap, 'POST027_MIGRATIONS', registry):
-                return identify(*a)
         routing = patch.object(stage, 'identify_contract', identify_future) if set(ledger060) >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive060,target,str(credential),root) is stage.PRESERVED060
@@ -625,13 +651,13 @@ def main():
         timings.start(block, 'repeat bootstrap 2')
         assert bootstrap_database(engine)['schema_fingerprint']==again060['schema_fingerprint']
         timings.start(block, 'check leftovers')
-        backups = b.postgres_paths(root).backups
         assert b._sha256(archive060)==sha060 and leftover()==0 and has_index(engine)
         assert not list(backups.glob('.odin-preserved060-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved060-*'))
         timings.finish()
         print('post027-native-released060-independent-archive-frozen-stage-validated-staged-applied-catalogue-materials-files-preserved-no-leftovers-pass',flush=True)
 
+    if unit == 'released062':
         # Build the 2.4.0 archive independently of the bundle that must read it.
         from core.schema import preserved062
         released062 = os.environ['POST027_RELEASED062_SOURCE']
@@ -690,6 +716,7 @@ def main():
         timings.finish()
         print('post027-native-released062-independent-archive-frozen-stage-validated-staged-applied-filament-evidence-and-humidity-preserved-no-leftovers-pass', flush=True)
 
+    if unit == 'released065':
         # Build the 2.7.0 archive independently of the bundle that must read it.
         from core.schema import preserved065
         released065 = os.environ['POST027_RELEASED065_SOURCE']
@@ -747,6 +774,7 @@ def main():
         timings.finish()
         print('post027-native-released065-independent-archive-frozen-stage-validated-staged-applied-mfa-data-preserved-no-leftovers-pass', flush=True)
 
+    if unit == 'released066':
         # Build the 2.9.0 archive independently of the bundle that must read it.
         from core.schema import preserved066
         released066 = os.environ['POST027_RELEASED066_SOURCE']
@@ -804,6 +832,7 @@ def main():
         timings.finish()
         print('post027-native-released066-independent-archive-frozen-stage-validated-staged-applied-maintenance-targets-preserved-no-leftovers-pass', flush=True)
 
+    if unit == 'released086':
         # Build the 2.10.0 archive independently of the bundle that must read it.
         from core.schema import preserved086
         released086 = os.environ['POST027_RELEASED086_SOURCE']
@@ -861,13 +890,11 @@ def main():
         timings.finish()
         print('post027-native-released086-independent-archive-frozen-stage-validated-staged-applied-plate-clear-and-reservations-preserved-no-leftovers-pass', flush=True)
 
+    if unit == 'released057':
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.
         # Before a later migration ships, simulate a future registry only for identification;
         # all schema validation, import, bootstrap, staging and application use real sources.
-        from contextlib import nullcontext
-        from unittest.mock import patch
-        from core.schema import bootstrap, preserved057
-        from modules.system import pre026_restore_stage as stage
+        from core.schema import preserved057
         released057 = os.environ['POST027_RELEASED057_SOURCE']
         block = 'released057'
         timings.start(block, 'create source database')
@@ -885,11 +912,6 @@ def main():
         timings.start(block, 'hash archive')
         sha057 = b._sha256(archive057)
         timings.start(block, 'identify archive')
-        identify = stage.identify_contract
-        def identify_future(*a):
-            registry = bootstrap.POST027_MIGRATIONS + (('python:999-future-synthetic', 'core.schema.migrations.999_future'),)
-            with patch.object(bootstrap, 'POST027_MIGRATIONS', registry):
-                return identify(*a)
         routing = patch.object(stage, 'identify_contract', identify_future) if set(ledger057) >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive057,target,str(credential),root) is stage.PRESERVED057
@@ -924,13 +946,77 @@ def main():
         timings.start(block, 'repeat bootstrap 2')
         assert bootstrap_database(engine)['schema_fingerprint']==again057['schema_fingerprint']
         timings.start(block, 'check leftovers')
-        backups = b.postgres_paths(root).backups
         assert b._sha256(archive057)==sha057 and leftover()==0 and has_index(engine)
         assert not list(backups.glob('.odin-preserved057-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved057-*'))
         timings.finish()
         print('post027-native-released057-independent-archive-frozen-stage-validated-staged-applied-feed-policy-relationships-preserved-no-leftovers-pass',flush=True)
 
+    if unit in jobs.POWER:
+        assert current_era >= 98
+        version = int(unit[5:])
+        source_name = f'post027_power_source{version}'
+        restore_name = f'post027_power_restore{version}'
+        power_block = f'released056-power{version}'
+        timings.start(power_block, 'source bootstrap')
+        power_source = fresh(source_name)
+        bootstrap_database(power_source)
+        timings.start(power_block, 'seed power history')
+        query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
+        with power_source.begin() as c:
+            prepare_power_source(c, current_era, version, post_ids)
+            stage_power_history(c)
+            if version == 98:
+                historical_power_rows(c)
+                c.execute(text("""INSERT INTO power_operation_observations
+                    (operation_nonce,host_boot_id,first_seen_boottime_ns)
+                    SELECT operation_nonce,:boot,1234567890123 FROM power_target_operations
+                    WHERE printer_id IN (3,4)"""), dict(boot='a'*32))
+                c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
+                    outcome='operator_attested',attested_by=3,attested_by_name='admin',
+                    attested_at=now(),changed_at=now(),completed_at=now(),release_pending_at=now()
+                    WHERE printer_id=3"""))
+                assert c.scalar(text('SELECT count(*) FROM power_operation_observations')) == 1
+            originals = c.execute(query).all()
+        power_source.dispose()
+        archive = root / f'power{version}.dump'
+        timings.start(power_block, 'pg_dump')
+        dump_released(source_name, archive)
+        timings.start(power_block, 'validate')
+        assert b.validate_postgres_restore(archive, target, maintenance, **args)['restore_validated']
+        timings.start(power_block, 'target bootstrap')
+        restored = fresh(restore_name)
+        bootstrap_database(restored)
+        timings.start(power_block, 'restore archive')
+        b._restore_postgres_archive(archive, server + '/' + restore_name, str(credential), root)
+        timings.start(power_block, 'verify restored data')
+        with restored.connect() as c:
+            validate_executables(c)
+            rows = c.execute(query).all()
+            assert len(rows) == len(originals) == 6
+            for old, new in zip(originals, rows):
+                assert new.operation_nonce == old.operation_nonce
+                if old.printer_id == 2:
+                    assert new.state == 'complete' and new.outcome == 'not_sent'
+                elif old.printer_id in (1, 5) and new.state == 'complete':
+                    assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
+                else:
+                    assert new[:len(old)] == old
+            if version == 98:
+                from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
+                row = rows[2]
+                assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
+                assert not c.scalar(text('SELECT count(*) FROM power_operation_observations'))
+                try:
+                    _lookup_replay(c, PowerFacts(**{k: getattr(row, k) for k in PowerFacts.__dataclass_fields__}))
+                except PowerStorageError as error:
+                    assert 'cannot be replayed' in str(error)
+                else:
+                    raise AssertionError('Restored power command allowed replay')
+        restored.dispose()
+        timings.finish()
+
+    if unit == 'released056':
         # Released 056: the decisive proof that preserved056 runs. The archive is written by
         # the released commit's own sources, independent of the bundle being proved.
         from core.schema import preserved056
@@ -946,72 +1032,6 @@ def main():
         ledger056 = json.loads(made056.stdout.strip().splitlines()[-1])
         assert set(ledger056)==set(preserved056.ledger_ids()) and 'python:057-slot-feed-policy' not in ledger056
         timings.finish()
-        def dump_released(database, path):
-            b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
-        # Exercise both historical guards and attested rows via real data-only import.
-        power_cases = []
-        if current_era >= 98:
-            for version in (95, 96, 97, 98):
-                power_block = f'released056-power{version}'
-                timings.start(power_block, 'source bootstrap')
-                power_source = fresh('post027_power_source')
-                bootstrap_database(power_source)
-                timings.start(power_block, 'seed power history')
-                query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
-                with power_source.begin() as c:
-                    prepare_power_source(c, current_era, version, post_ids)
-                    stage_power_history(c)
-                    if version == 98:
-                        historical_power_rows(c)
-                        c.execute(text("""INSERT INTO power_operation_observations
-                            (operation_nonce,host_boot_id,first_seen_boottime_ns)
-                            SELECT operation_nonce,:boot,1234567890123 FROM power_target_operations
-                            WHERE printer_id IN (3,4)"""), dict(boot='a'*32))
-                        c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
-                            outcome='operator_attested',attested_by=3,attested_by_name='admin',
-                            attested_at=now(),changed_at=now(),completed_at=now(),release_pending_at=now()
-                            WHERE printer_id=3"""))
-                        assert c.scalar(text('SELECT count(*) FROM power_operation_observations')) == 1
-                    originals = c.execute(query).all()
-                power_source.dispose()
-                archive = root / f'power{version}.dump'
-                timings.start(power_block, 'pg_dump')
-                dump_released('post027_power_source', archive)
-                timings.start(power_block, 'validate')
-                assert b.validate_postgres_restore(archive, target, maintenance, **args)['restore_validated']
-                timings.start(power_block, 'target bootstrap')
-                restored = fresh('post027_power_restore')
-                bootstrap_database(restored)
-                timings.start(power_block, 'restore archive')
-                b._restore_postgres_archive(archive, server+'/post027_power_restore', str(credential), root)
-                timings.start(power_block, 'verify restored data')
-                with restored.connect() as c:
-                    validate_executables(c)
-                    rows = c.execute(query).all()
-                    assert len(rows) == len(originals) == 6
-                    for old, new in zip(originals, rows):
-                        assert new.operation_nonce == old.operation_nonce
-                        if old.printer_id == 2:
-                            assert new.state == 'complete' and new.outcome == 'not_sent'
-                        elif old.printer_id in (1, 5) and new.state == 'complete':
-                            assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
-                        else:
-                            assert new[:len(old)] == old
-                    if version == 98:
-                        from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
-                        row = rows[2]
-                        assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
-                        assert not c.scalar(text('SELECT count(*) FROM power_operation_observations'))
-                        try:
-                            _lookup_replay(c, PowerFacts(**{k: getattr(row, k) for k in PowerFacts.__dataclass_fields__}))
-                        except PowerStorageError as error:
-                            assert 'cannot be replayed' in str(error)
-                        else:
-                            raise AssertionError('Restored power command allowed replay')
-                restored.dispose()
-                timings.finish()
-                power_cases.append(version)
-        assert power_cases == [95, 96, 97, 98], 'Historical power restore cases did not all run'
 
         archive056 = root/'released056.dump'
         timings.start(block, 'pg_dump')
@@ -1022,7 +1042,6 @@ def main():
         print('post027-native-released056-archive-written-by-independent-source-pass',flush=True)
 
         def owned_files():
-            backups = b.postgres_paths(root).backups
             return (list(backups.glob('.odin-preserved056-*')) + list(backups.glob('.odin-upgraded029-*'))
                     + list(restore_artifacts.journal_dir(backups).glob('.odin-preserved056-*')))
 
@@ -1096,6 +1115,103 @@ def main():
         timings.finish()
         print('post027-native-released056-checksum-ledger-and-schema-refusals-target-untouched-pass',flush=True)
 
+    if unit == jobs.PREVIOUS:
+        # The recorded previous release produced this native backup with its own
+        # installed service. Restore it with candidate code, then compare the ledger
+        # with the live registry; the expected destination era is never a constant.
+        block = 'previous-release'
+        timings.start(block, 'create target database')
+        baseline_target = server + '/post027_baseline_target'
+        baseline_engine = fresh('post027_baseline_target')
+        timings.start(block, 'target bootstrap')
+        bootstrap_database(baseline_engine)
+        timings.start(block, 'hash archive')
+        baseline_archive = Path('/source/baseline.dump')
+        baseline_sha = b._sha256(baseline_archive)
+        timings.start(block, 'validate')
+        baseline_metadata = b.validate_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
+        baseline_era = int(os.environ['POST027_BASELINE_ERA'])
+        if baseline_era == current_era:
+            assert baseline_metadata['restore_validated']
+        else:
+            assert baseline_metadata['source_schema_version'] == baseline_era
+            assert baseline_metadata['prepared_schema_version'] == current_era
+        timings.start(block, 'stage')
+        b.stage_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
+        timings.start(block, 'release sessions')
+        release_sessions(baseline_engine)
+        timings.start(block, 'apply')
+        restored = b.apply_pending_postgres_restore(baseline_target, maintenance, acknowledgement=baseline_sha, **args)
+        assert restored['status'] == 'restored'
+        timings.start(block, 'verify restored data')
+        with baseline_engine.connect() as c:
+            assert c.execute(text("SELECT value FROM system_config WHERE key='historical_marker'")).scalar_one() == 'previous-release'
+            restored_ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
+            assert {migration_id for migration_id in restored_ids if migration_id.startswith('python:') and migration_id not in set(facts[27]['ledger'])} == set(post_ids)
+            validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
+        assert bootstrap_database(baseline_engine)['applied'] == []
+        timings.start(block, 'check leftovers')
+        assert leftover() == 0
+        assert b._sha256(baseline_archive) == baseline_sha
+        baseline_engine.dispose()
+        timings.finish()
+        print('post027-native-previous-release-backup-restored-current-registry-data-pass', flush=True)
+
+    if unit is not None:
+        assert leftover() == 0, unit
+        # Each unit has its own backups folder, so each must show that its validators removed their working copies.
+        kept = sorted(path.name for pattern in ('.odin-upgraded029-*', '.odin-preserved*-*') for path in backups.glob(pattern))
+        assert not kept, f'{unit} left {kept}'
+        admin.dispose()
+        return
+
+    # Each unit owns its databases on the disposable trust-authenticated server.
+    # A CREATEDB role cannot drop another owner's database, even on a stale sweep.
+    with admin.connect() as c:
+        limit = int(c.exec_driver_sql('SHOW max_connections').scalar_one())
+        for name in units:
+            c.exec_driver_sql('CREATE ROLE ' + jobs.owner(name) + ' LOGIN CREATEDB')
+
+    def environment(name, folder):
+        url = make_url(raw).set(username=jobs.owner(name))
+        return dict(jobs.unit_environment(folder, str(url)), POST027_FIXTURES=json.dumps(facts))
+
+    peak = 0
+    power_cases = []
+
+    def sample():
+        nonlocal peak
+        with admin.connect() as c:
+            peak = max(peak, c.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'")))
+
+    def finished(name):
+        # Free space on the small PostgreSQL tmpfs before reusing this slot.
+        if name in jobs.POWER:
+            power_cases.append(int(name[5:]))
+        with admin.connect() as c:
+            owned = c.execute(text("SELECT datname FROM pg_database WHERE datdba = "
+                                   "(SELECT oid FROM pg_roles WHERE rolname=:owner)"),
+                              {'owner': jobs.owner(name)}).scalars().all()
+            for database in owned:
+                if database.startswith('post027_') and database != 'post027_target':
+                    c.exec_driver_sql('DROP DATABASE ' + c.dialect.identifier_preparer.quote(database) + ' WITH (FORCE)')
+
+    # Account for image pulls, baseline preparation and boot time already spent
+    # under the host's alarm. Leave time to reap children and flush their logs.
+    deadline = float(os.environ.get('POST027_DEADLINE', time.time() + PROOF_TIMEOUT))
+    command = [sys.executable, '-u', str(Path(__file__).resolve()), '--unit']
+    with jobs.run_units(root, units, command, environment, timeout=deadline - time.time() - 10,
+                        sample=sample, finished=finished):
+        print(f'PostgreSQL client connections sampled peak {peak} of {limit}', flush=True)
+        assert sorted(power_cases) == [95, 96, 97, 98], 'Historical power restore cases did not all run'
+        assert leftover() == 0
+        from core.schema import preserved056
+        archive056 = root / 'released056' / 'released056.dump'
+        # The restore marker in this target was signed by the 056 worker.
+        os.environ['ODIN_AUDIT_KEY_DIR'] = str(root / 'released056' / 'audit')
+        engine = create_database_engine(target, role='restore', password_file=str(credential))
+        assert marker() == 'source56'
         from core.audit_integrity import verify
         from core.audit_receipts import seal
         from core.audit_heads import advance_head
@@ -1377,8 +1493,6 @@ def main():
 
         # 8. Kill each real validator with an owned database and an unconfirmed intent.
         from types import SimpleNamespace
-        from unittest.mock import patch
-        backups = b.postgres_paths(root).backups
         for module, victim in ((preserved029, Path(facts[26]['archive'])), (preserved056, archive056)):
             label = module.__name__.split('.')[-1]
             processes = []
@@ -1422,55 +1536,22 @@ def main():
             assert not dumps, f'Working dump remained: {evidence}'
         print('post027-native-killed-child-no-stage-or-validation-database-or-dump-left-pass', flush=True)
 
-        # The recorded previous release produced this native backup with its own
-        # installed service. Restore it with candidate code, then compare the ledger
-        # with the live registry; the expected destination era is never a constant.
-        block = 'previous-release'
-        timings.start(block, 'create target database')
-        baseline_target = server + '/post027_baseline_target'
-        baseline_engine = fresh('post027_baseline_target')
-        timings.start(block, 'target bootstrap')
-        bootstrap_database(baseline_engine)
-        timings.start(block, 'hash archive')
-        baseline_archive = Path('/source/baseline.dump')
-        baseline_sha = b._sha256(baseline_archive)
-        timings.start(block, 'validate')
-        baseline_metadata = b.validate_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
-        baseline_era = int(os.environ['POST027_BASELINE_ERA'])
-        if baseline_era == current_era:
-            assert baseline_metadata['restore_validated']
-        else:
-            assert baseline_metadata['source_schema_version'] == baseline_era
-            assert baseline_metadata['prepared_schema_version'] == current_era
-        timings.start(block, 'stage')
-        b.stage_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
-        timings.start(block, 'release sessions')
-        release_sessions(baseline_engine)
-        timings.start(block, 'apply')
-        restored = b.apply_pending_postgres_restore(baseline_target, maintenance, acknowledgement=baseline_sha, **args)
-        assert restored['status'] == 'restored'
-        timings.start(block, 'verify restored data')
-        with baseline_engine.connect() as c:
-            assert c.execute(text("SELECT value FROM system_config WHERE key='historical_marker'")).scalar_one() == 'previous-release'
-            restored_ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
-            assert {migration_id for migration_id in restored_ids if migration_id.startswith('python:') and migration_id not in set(facts[27]['ledger'])} == set(post_ids)
-            validate_executables(c)
-        timings.start(block, 'repeat bootstrap 1')
-        assert bootstrap_database(baseline_engine)['applied'] == []
-        timings.start(block, 'check leftovers')
-        assert leftover() == 0
-        assert b._sha256(baseline_archive) == baseline_sha
-        baseline_engine.dispose()
-        timings.finish()
-        print('post027-native-previous-release-backup-restored-current-registry-data-pass', flush=True)
-
-        preserved029.integrity.check_package()
-        with admin.connect() as c:
-            assert c.execute(text("SELECT count(*) FROM pg_database WHERE datname LIKE 'odin_validate_%'")).scalar_one() == 0
-            for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_released056', 'post027_released057', 'post027_released060', 'post027_released062', 'post027_released065', 'post027_released066', 'post027_released086', 'post027_published034', 'post027_baseline_target', 'post027_baseline'):c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
-        admin.dispose()
-    print('post027-native-pass', flush=True)
+    preserved029.integrity.check_package()
+    with admin.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM pg_database WHERE datname LIKE 'odin_validate_%'")).scalar_one() == 0
+        for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_baseline'):
+            c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
+        for name in units:
+            c.exec_driver_sql('DROP ROLE ' + jobs.owner(name))
+    admin.dispose()
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--unit':
+        from ops.database_parity.restore_proof_units import isolated_worker
+        with isolated_worker(Path.cwd()), SubstepTimings() as timings:
+            main(Path.cwd(), timings, sys.argv[2])
+    else:
+        with tempfile.TemporaryDirectory(prefix='post027-owned-') as folder, SubstepTimings() as timings:
+            main(Path(folder), timings)
+        print('post027-native-pass', flush=True)
