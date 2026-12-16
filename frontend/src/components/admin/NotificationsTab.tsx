@@ -12,11 +12,10 @@ import TemperatureAlertsCard from './TemperatureAlertsCard'
 import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import OfflineAlertDelay from './OfflineAlertDelay'
 import PauseRemindersCard from './PauseRemindersCard'
+import { microsoftMailCommands } from './microsoftMailCommands'
 
 function MicrosoftMailSetup({ clientId, mailbox }: { clientId: string; mailbox: string }) {
-  // Only interpolate safe PowerShell arguments into the copyable examples.
-  const app = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId) ? clientId : '<application ID>'
-  const address = /^[a-z0-9_+.][a-z0-9_.+-]*@[a-z0-9.-]+$/i.test(mailbox) ? mailbox : '<mailbox>'
+  const commands = microsoftMailCommands(clientId, mailbox)
   return (
     <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-semibold">Set up Microsoft 365</h3>
@@ -24,13 +23,13 @@ function MicrosoftMailSetup({ clientId, mailbox }: { clientId: string; mailbox: 
       <ol className="list-decimal pl-5 space-y-2">
         <li>Register an app in Microsoft Entra. Add the Office 365 Exchange Online application permission <code>SMTP.SendAsApp</code> and grant admin consent. Create a client secret and enter its value above.</li>
         <li>In Exchange Online PowerShell, register the app using the object ID from Enterprise applications.
-          <code className="block mt-1 whitespace-normal">{`New-ServicePrincipal -AppId ${app} -ObjectId <object ID from Enterprise applications>`}</code>
+          <code className="block mt-1 whitespace-normal">{commands.register}</code>
         </li>
         <li>Give the service principal access to the mailbox.
-          <code className="block mt-1 whitespace-normal">{`Add-MailboxPermission -Identity ${address} -User <service principal ID> -AccessRights FullAccess`}</code>
+          <code className="block mt-1 whitespace-normal">{commands.grant}</code>
         </li>
         <li>Allow SMTP for the mailbox.
-          <code className="block mt-1 whitespace-normal">{`Set-CASMailbox -Identity ${address} -SmtpClientAuthenticationDisabled $false`}</code>
+          <code className="block mt-1 whitespace-normal">{commands.allow}</code>
         </li>
       </ol>
     </div>
