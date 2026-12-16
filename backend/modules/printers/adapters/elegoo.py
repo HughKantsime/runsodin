@@ -225,6 +225,7 @@ class ElegooPrinter:
         self._transport_lock = threading.RLock()
         self._connection_ready = threading.Event()
         self._on_status_callback: Optional[Callable] = None
+        self.on_disconnect: Optional[Callable] = None
         # request_id -> [Event, {"ack": int}, cmd]: the command waiting for its sdcp/response
         self._replies: Dict[str, list] = {}
         self._reply_lock = threading.Lock()
@@ -362,6 +363,8 @@ class ElegooPrinter:
             ws = self._ws
             self._ws = None
             self._connected = False
+            if self.on_disconnect:
+                self.on_disconnect()
             self._connection_ready.set()
         if ws is not None:
             try:
@@ -390,6 +393,8 @@ class ElegooPrinter:
             if ws is None or ws is not self._ws:
                 return
             self._connected = False
+            if self.on_disconnect:
+                self.on_disconnect()
             self._connection_ready.set()
 
     def _on_error(self, ws, error):
@@ -397,6 +402,8 @@ class ElegooPrinter:
             if ws is None or ws is not self._ws:
                 return
             self._connected = False
+            if self.on_disconnect:
+                self.on_disconnect()
             self._connection_ready.set()
         log.warning("SDCP transport error")
 

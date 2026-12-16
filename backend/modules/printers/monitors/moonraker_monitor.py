@@ -24,6 +24,7 @@ if __name__ == "__main__":
     from core.supervised_log import setup_logging
     setup_logging()
 
+from modules.printers.monitors.live_state import interrupt, stage_idle
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
@@ -145,6 +146,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
     def disconnect(self):
         """Stop polling and disconnect."""
         with self._status_lock:
+            interrupt(self)
             self._retired = True
             self._running = False
         if self._thread and self._thread.is_alive():
@@ -171,6 +173,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 self._observe_control(status, observed_at=observed_at)
                 self._consecutive_failures = 0
             except Exception as e:
+                interrupt(self)
                 # A failed poll never refreshes the heartbeat; OFFLINE is
                 # persisted only after MAX_CONSECUTIVE_FAILURES in a row.
                 self._consecutive_failures = getattr(self, '_consecutive_failures', 0) + 1
@@ -242,6 +245,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         with self._status_lock:
             if self._retired:
                 return
+            stage_idle(self, status, 'moonraker')
             tracked = self._current_job_db_id
             filename = self._last_filename
             terminal = self._prev_state in ('RUNNING', 'PAUSE') and status.internal_state in ('IDLE', 'FAILED')

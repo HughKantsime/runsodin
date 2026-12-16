@@ -22,6 +22,7 @@ from modules.printers.support_levels import (
     dispatch_refusal, matches_protocol_target, normalize as normalize_api_type, printer_type_for_write,
 )
 from modules.printers.dispatch_loading import next_on_printers
+from modules.printers.idle_start import defer_bookings
 from modules.printers.dispatch_support import (
     automatic_dispatch_unsupported_reason,
     dispatch_unsupported_reason,

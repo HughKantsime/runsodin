@@ -1,6 +1,8 @@
 """Publish fresh state with per-monitor throttling and MQTT connection fencing."""
 import logging
+import time
 
+from core.license_monitor import connection_fingerprint
 from core.monitor_observations import ObservationPublisher, fresh_report
 from modules.printers.parsing.elegoo import elegoo_has_state
 
@@ -33,8 +35,39 @@ def publisher(owner, printer_id):
     return publishers[printer_id]
 
 
+def interrupt(owner):
+    """Revoke the previous report even if writing OFFLINE fails or is throttled."""
+    owner._idle_target = None
+    for source in getattr(owner, '_live_state_publishers', {}).values():
+        source.interrupt()
+
+
+def stage_idle(owner, status, protocol):
+    """Fence the previous observation before lifecycle processing or database I/O."""
+    from modules.printers.dispatch_readiness import raw_status_is_idle
+    raw = _mapping(getattr(status, 'raw_data', None))
+    if protocol == 'moonraker':
+        raw = {'result': {'status': raw}}
+    client = owner if protocol == 'moonraker' else getattr(owner, 'client', None)
+    if protocol == 'elegoo':
+        report = elegoo_report(status)
+        current = report.get('CurrentStatus')
+        detail = _mapping(report.get('PrintInfo')).get('Status')
+        idle = (current == [0] and type(current[0]) is int and type(detail) is int and detail == 0
+                and getattr(client, 'mainboard_id', None) == raw.get('MainboardID')
+                and bool(raw.get('MainboardID')))
+    else:
+        idle = raw_status_is_idle(protocol, raw)
+    if not idle:
+        interrupt(owner)
+        return
+    owner._idle_target = connection_fingerprint(
+        protocol, getattr(owner, 'host', None), getattr(client, 'port', None), getattr(client, 'mainboard_id', None))
+
+
 def reset_mqtt(monitor, runtime, *, clear_attention=True):
     """Caller holds the monitor lock; merged telemetry is never a new seed."""
+    interrupt(monitor)
     monitor._phantom_slot_evidence = None
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
@@ -66,6 +99,19 @@ def stage_mqtt(monitor, status, raw):
     retained = getattr(status, 'mqtt_retained', None) is True
     age = getattr(status, 'report_age_seconds', None)
     fresh = fresh_report(retained, age)
+    received = getattr(status, 'mqtt_received_at', None)
+    report_age = time.time() - received if received is not None else age
+    # A delta can sustain a fresh explicit seed on this connection only.
+    if (getattr(status, 'mqtt_retained', None) is not False or not fresh_report(False, report_age)
+            or not isinstance(raw, dict) or ('print_error' in raw and
+            (type(raw['print_error']) is not int or raw['print_error'] != 0))):
+        interrupt(monitor)
+    elif 'gcode_state' in raw:
+        if raw['gcode_state'] not in ('IDLE', 'FINISH'):
+            interrupt(monitor)
+        elif type(raw.get('print_error')) is int:
+            monitor._idle_target = connection_fingerprint('bambu', getattr(monitor, 'ip', None),
+                                                          80, getattr(monitor, 'serial', None))
     if not isinstance(raw, dict):
         return False
     if not fresh or 'gcode_state' in raw:
@@ -111,7 +157,8 @@ def observe_mqtt(monitor, status, raw, runtime):
     try:
         publisher(monitor, monitor.printer_id).publish(
             runtime.get_db, monitor.printer_id, state, dbapi=True,
-            report_age_seconds=getattr(status, 'report_age_seconds', None))
+            report_age_seconds=getattr(status, 'report_age_seconds', None),
+            idle_target=getattr(monitor, '_idle_target', None))
     except Exception:
         runtime.log.warning('[%s] Live state evidence persistence failed', monitor.name)
 
@@ -139,6 +186,6 @@ def observe_status(engine, printer_id, status, protocol, *, owner=None):
         return
     try:
         publisher(owner if owner is not None else engine, printer_id).publish(
-            engine.begin, printer_id, state)
+            engine.begin, printer_id, state, idle_target=getattr(owner, '_idle_target', None))
     except Exception:
         log.warning('Live state evidence persistence failed for printer %s', printer_id)

@@ -650,7 +650,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 26,
+      "line": 65,
       "path": "backend/core/monitor_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Live state JSON uses portable UPSERT with bound SQLAlchemy parameters or the shared monitor qmark DBAPI adapter.",

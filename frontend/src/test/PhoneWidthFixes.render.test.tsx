@@ -190,14 +190,16 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     try {
       await page.route('**/*', route => route.abort())
       const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-      client.setQueryData(['config'], { scheduler_job_order: 'attended_finish', attended_hours: { enabled: false } })
+      client.setQueryData(['config'], { scheduler_job_order: 'attended_finish', attended_hours: { enabled: false }, auto_dispatch_enabled: false })
       mount(<GeneralTab />, client)
       await screen.findByRole('link', { name: 'Set attended hours' })
       await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body class="p-4">${document.body.innerHTML}</body></html>`)
       const field = page.getByRole('combobox', { name: 'Job order' })
       await field.selectOption('attended_finish')
       for (const item of [field, page.getByRole('link', { name: 'Set attended hours' }),
-        page.getByText('Plan new jobs automatically'), page.locator('#scheduler-auto-plan-help')]) {
+        page.getByText('Plan new jobs automatically'), page.locator('#scheduler-auto-plan-help'),
+        page.getByText('Start planned jobs on printers that are already idle'), page.locator('#idle-start-help'),
+        page.getByText('Turn on automatic sending first.')]) {
         const box = await item.boundingBox()
         expect(box!.x).toBeGreaterThanOrEqual(0)
         expect(box!.x + box!.width).toBeLessThanOrEqual(375)

@@ -26,6 +26,22 @@ def _insert(conn):
     return dialect.insert(config)
 
 
+def idle_start_enabled(db):
+    return db.execute(select(config.c.value).where(config.c.key == "idle_start")).scalar_one_or_none() is True
+
+
+def settings(db):
+    from core.scheduler_settings import auto_dispatch_enabled
+    return {"idle_start": idle_start_enabled(db), "auto_start_gap_seconds": gap_seconds(db),
+            "auto_dispatch_enabled": auto_dispatch_enabled()}
+
+
+def set_idle_start(db, enabled):
+    conn = db.connection()
+    stmt = _insert(conn).values(key="idle_start", value=enabled)
+    conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key], set_={"value": stmt.excluded.value}))
+
+
 def set_gap_seconds(db, seconds):
     conn = db.connection()
     stmt = _insert(conn).values(key=GAP_KEY, value=seconds)
@@ -36,19 +52,24 @@ def marker_key(printer_id):
     return f"{MARKER_PREFIX}{printer_id}"
 
 
-def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False):
+def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idle_start=False):
     # updated_at is the FIRST deferral, including time spent waiting for quiet hours.
     # Keep that place in line as the reason, job or earliest retry changes.
     value = {"job_id": job_id, "revision": uuid4().hex}
     if after_plate_clear:
         value["after_plate_clear"] = True
+    if idle_start:
+        value["idle_start"] = True
     stmt = _insert(conn).values(key=marker_key(printer_id), value=value,
                                 updated_at=now_utc().replace(tzinfo=None))
-    conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key],
-                                            set_={"value": stmt.excluded.value}))
+    if idle_start and job_id is None:
+        # A booking must never replace a real idle or plate-clear transition.
+        conn.execute(stmt.on_conflict_do_nothing(index_elements=[config.c.key]))
+    else:
+        conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key], set_={"value": stmt.excluded.value}))
 
 
-def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate_clear=False):
+def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate_clear=False, idle_start=False):
     """Commit before any automatic hardware work. A manual send can only advance the clock."""
     with engine.begin() as conn:
         gap = gap_seconds(conn)
@@ -64,7 +85,7 @@ def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate
             where=eligible,
         ).returning(config.c.key)).scalar_one_or_none()
         if automatic and claimed_key is None:
-            mark_deferred(conn, printer_id, job_id, after_plate_clear=after_plate_clear)
+            mark_deferred(conn, printer_id, job_id, after_plate_clear=after_plate_clear, idle_start=idle_start)
             return False
     return True
 

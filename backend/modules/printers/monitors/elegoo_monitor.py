@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
+from modules.printers.monitors.live_state import interrupt, stage_idle
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
@@ -83,9 +84,11 @@ class ElegooMonitorThread(threading.Thread):
 
         # Register status callback on the adapter
         self.client.on_status(self._on_status_update)
+        self.client.on_disconnect = lambda: interrupt(self)
 
     def stop(self):
         with self._status_lock:
+            interrupt(self)
             self._retired = True
             self._running = False
         self.client.disconnect()
@@ -155,12 +158,14 @@ class ElegooMonitorThread(threading.Thread):
         try:
             self._process_status(status)
         except Exception as e:
+            interrupt(self)
             log.warning(f"[{self.name}] Status processing error: {e}")
 
     def _process_status(self, status):
         with self._status_lock:
             if self._retired:
                 return
+            stage_idle(self, status, 'elegoo')
             self._process_status_locked(status)
 
     def _process_status_locked(self, status):

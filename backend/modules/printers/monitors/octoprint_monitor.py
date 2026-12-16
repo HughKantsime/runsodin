@@ -27,6 +27,7 @@ import threading
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
+from modules.printers.monitors.live_state import interrupt, stage_idle
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
@@ -80,6 +81,7 @@ class OctoPrintMonitorThread(threading.Thread):
 
     def stop(self):
         with self._status_lock:
+            interrupt(self)
             self._retired = True
             self._running = False
 
@@ -99,6 +101,7 @@ class OctoPrintMonitorThread(threading.Thread):
                 self._consecutive_failures = 0
                 self._process_status(status)
             except Exception:
+                interrupt(self)
                 self._start_witnessed = False
                 self._consecutive_failures += 1
                 with self._status_lock:
@@ -149,6 +152,7 @@ class OctoPrintMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
+            stage_idle(self, status, 'octoprint')
             self._process_status_locked(status)
 
     def _process_status_locked(self, status):

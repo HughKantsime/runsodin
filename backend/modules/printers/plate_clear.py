@@ -43,7 +43,7 @@ class FinishedPrint(NamedTuple):
     job_id: Optional[int]
 
 
-def select_plate_clear(db, printer_ids, *, order=None, now=None):
+def select_plate_clear(db, printer_ids, *, order=None, now=None, strict=False):
     """One selection shared by the read and writer, batched across printers.
 
     Select before applying reader visibility: hiding the first waiting job must
@@ -94,6 +94,8 @@ def select_plate_clear(db, printer_ids, *, order=None, now=None):
     for pid, identifier, raw, print_id, job_id, archived_at in recent:
         ended = as_utc(raw)
         if ended is None:
+            if strict:
+                raise ValueError("Unknown print end")
             continue
         # Only the ordering key and a physical end survive archival.
         candidate = FinishedPrint(ended, identifier, print_id is not None, archived_at is not None,
@@ -103,7 +105,7 @@ def select_plate_clear(db, printer_ids, *, order=None, now=None):
     return waiting, latest, busy
 
 
-def current_plate_confirmations(db, printers, actor):
+def current_plate_confirmations(db, printers, actor, *, strict=False):
     """Current confirmations for the writer and physical state, without exposing job details."""
     from core.controlled_parts import any_read_restrictions
     from core.rbac import get_org_scope
@@ -133,7 +135,14 @@ def current_plate_confirmations(db, printers, actor):
         .bindparams(bindparam('ids', expanding=True)), {'ids': ids})
     for pid, raw in starts:
         begun = as_utc(raw)
-        if begun is not None and known.get(pid) is not None and begun > known[pid]:
+        confirmed = known.get(pid)
+        if confirmed is None:
+            continue
+        # Some starts are recorded to the second. Within that second the
+        # unattended path cannot prove which event happened first.
+        if strict and (begun is None or begun >= confirmed.replace(microsecond=0)):
+            del known[pid]
+        elif begun is not None and begun > confirmed:
             del known[pid]
     return known
 
@@ -260,4 +269,6 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
     if print_id is not None or job_id is not None:
         details.update(print_job_id=print_id, job_id=job_id)
     log_audit(db, "printer.plate_clear_confirmed", "printer", printer.id, details)
+    from modules.printers.idle_start import remember
+    remember(printer, actor, now)
     return now

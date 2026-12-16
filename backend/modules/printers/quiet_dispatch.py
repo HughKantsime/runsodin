@@ -36,17 +36,24 @@ def _delete_marker(key, observed=None):
 def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False):
     """Acknowledge a deferred transition only after the normal dispatch gates return."""
     from modules.printers.dispatch import attempt_dispatch
-    if not auto_dispatch_enabled():
+    if not auto_dispatch_enabled() and not replay:
         attempt_dispatch(printer_id)
         return
     key = deferred_key(printer_id)
+    idle_start = refused = False
     try:
         from core.db import engine
         with engine.connect() as conn:
-            marker = conn.execute(select(cast(config.c.value, Text), config.c.value["job_id"].as_integer(),
-                                         config.c.value["after_plate_clear"].as_boolean())
+            marker = conn.execute(select(cast(config.c.value, Text), config.c.value)
                                   .where(config.c.key == key)).first()
-            if marker and marker[1] is not None:
+            # Older quiet-hour markers may be a bare boolean.
+            saved = marker[1] if marker and isinstance(marker[1], dict) else {}
+            idle_start = replay and "idle_start" in saved
+            if idle_start:
+                from modules.printers.idle_start import refusal
+                refused = (saved["idle_start"] is not True or saved.get("after_plate_clear") is not True
+                           or refusal(conn, printer_id))
+            if not refused and saved.get("job_id") is not None:
                 due = retry_at(conn)
                 if due and due > auto_start_gap.now_utc():
                     return
@@ -56,11 +63,16 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False):
     # A concurrent worker may have saved a new deferral while this attempt ran.
     if replay and marker is None:
         return
-    if after_plate_clear or (replay and marker[2]):
+    if refused:
+        _delete_marker(key, marker[0])
+        return
+    if idle_start:
+        outcome = attempt_dispatch(printer_id, after_plate_clear=True, replay=True, idle_start=True)
+    elif after_plate_clear or (replay and saved.get("after_plate_clear")):
         outcome = attempt_dispatch(printer_id, after_plate_clear=True, replay=replay)
     else:
         outcome = attempt_dispatch(printer_id)
-    if outcome is not False and marker and auto_dispatch_enabled():
+    if outcome is not False and marker and (idle_start or auto_dispatch_enabled()):
         _delete_marker(key, marker[0])
 
 
@@ -83,6 +95,8 @@ def retry_quiet_dispatches():
         if enabled and printer_id is not None:
             pending.append(printer_id)
         else:
+            if not enabled:
+                log.info("Dispatch retry cancelled for printer %s (automatic_sending_off)", printer_id)
             _delete_marker(key)
     if not pending:
         return
