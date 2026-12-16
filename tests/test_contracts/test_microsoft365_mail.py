@@ -25,11 +25,11 @@ from tests.test_contracts.test_cert_E_notif_postgres import pg_engine  # noqa: F
 APP = "11111111-2222-3333-4444-555555555555"
 OTHER = "bbbbbbbb-aaaa-1111-2222-333333333333"
 M365 = dict(enabled=True, auth="microsoft365", tenant_id="company.example", client_id=APP,
-            client_secret="synthetic-app-value", username="alerts@example.test", from_address="",
+            client_secret="synth-app", username="alerts@example.test", from_address="",
             host="untrusted.example", port=25, use_tls=False)
 PASSWORD = dict(enabled=True, host="relay.example", username="alerts@example.test",
-                password="synthetic-relay-value", from_address="alerts@example.test")
-TOKEN = "synthetic-bearer-value"
+                password="synth-relay", from_address="alerts@example.test")
+TOKEN = "synth-token"
 RAW = "synthetic-private-server-response"
 MAILBOX_ERROR = ("Microsoft accepted the app, but not for this mailbox. Check that SMTP is "
                  "allowed for the mailbox and that the app has access to it.")

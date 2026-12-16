@@ -342,7 +342,7 @@ test('Microsoft 365 shows local setup commands and saves only the chosen method 
   for (const label of ['SMTP Host', 'Port', 'SMTP password', 'Username']) expect(screen.queryByLabelText(label)).toBeNull()
   change('Directory (tenant) ID', 'company.example')
   change('Application (client) ID', applicationId)
-  change('Client secret', 'synthetic-app-value')
+  change('Client secret', 'synth-app')
   change('Mailbox', mailbox)
   change('From address', '')
   expect(screen.getByLabelText('Client secret')).toHaveAttribute('type', 'password')
@@ -358,7 +358,7 @@ test('Microsoft 365 shows local setup commands and saves only the chosen method 
   await waitFor(() => expect(send).toBeEnabled())
   expect(calls.find(c => c.method === 'PUT')?.body).toEqual({
     enabled: true, auth: 'microsoft365', tenant_id: 'company.example', client_id: applicationId,
-    client_secret: 'synthetic-app-value', username: mailbox, from_address: '', base_url: window.location.origin,
+    client_secret: 'synth-app', username: mailbox, from_address: '', base_url: window.location.origin,
   })
   expect(screen.getByLabelText('Client secret')).toHaveValue('')
   fireEvent.click(send)
