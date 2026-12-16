@@ -38,6 +38,7 @@ def maintenance_url():
     try:
         started = _docker("run", "-d", "--name", name, "-p", "127.0.0.1::5432", "--tmpfs",
                           "/var/lib/postgresql/data:rw,size=256m", "-e", "POSTGRES_PASSWORD=" + password, IMAGE,
+                          "-c", "log_line_prefix=%p %d %e ",
                           "-c", "autovacuum_naptime=1", "-c", "autovacuum_vacuum_cost_delay=100",
                           "-c", "autovacuum_vacuum_cost_limit=1", "-c", "autovacuum_analyze_threshold=0",
                           "-c", "autovacuum_vacuum_insert_threshold=1", timeout=180)
