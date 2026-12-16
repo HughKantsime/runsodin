@@ -435,7 +435,7 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
-    *, operator_group=RESOURCE_SCOPE, handoff_source="direct",
+    *, operator_group=RESOURCE_SCOPE, handoff_source="direct", automatic_skip=False,
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -453,6 +453,16 @@ def stage_alert(
         if not lock_queue_alert(db, job_id, alert_type):
             return None
         db.flush()
+        if automatic_skip and alert_type == AlertType.QUEUE_SKIPPED:
+            # Only the latest obstacle matters, even if read or dismissed. An
+            # older unread A must not hide a new A after B or a booking.
+            previous = db.query(Alert.metadata_json).filter(
+                Alert.job_id == job_id, Alert.user_id.in_(target_user_ids),
+                stored_classification_matches(Alert.alert_type, alert_type)
+            ).order_by(Alert.id.desc()).limit(1).scalar()
+            if (isinstance(previous, dict) and not previous.get("planned")
+                    and previous.get("reason") == (metadata or {}).get("reason")):
+                return None
     try:
         eligible_users, _printer_org_id = resolve_alert_scope(
             db, printer_id=printer_id, job_id=job_id, spool_id=spool_id, operator_group=operator_group)
@@ -502,7 +512,7 @@ def stage_alert(
     for pref in preferences:
         # Shared destinations use every candidate's unread history. Personal email and
         # push follow that history only for recipients with in-app alerts enabled.
-        has_unread = _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id,
+        has_unread = not automatic_skip and _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id,
                                          metadata, message, in_app=True)
         if has_unread:
             history_duplicates += 1

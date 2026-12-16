@@ -58,6 +58,7 @@ import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import Visit from '../pages/printers/Visit'
+import Jobs from '../pages/jobs/Jobs'
 import GeneralTab from '../components/admin/GeneralTab'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
@@ -195,12 +196,32 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body class="p-4">${document.body.innerHTML}</body></html>`)
       const field = page.getByRole('combobox', { name: 'Job order' })
       await field.selectOption('attended_finish')
-      for (const item of [field, page.getByRole('link', { name: 'Set attended hours' })]) {
+      for (const item of [field, page.getByRole('link', { name: 'Set attended hours' }),
+        page.getByText('Plan new jobs automatically'), page.locator('#scheduler-auto-plan-help')]) {
         const box = await item.boundingBox()
         expect(box!.x).toBeGreaterThanOrEqual(0)
         expect(box!.x + box!.width).toBeLessThanOrEqual(375)
       }
       expect(await field.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true)
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('keeps automatic planning and Run Scheduler on screen at 375 px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      client.setQueryData(['config'], { scheduler_auto_plan: true, scheduler_auto_plan_last_check: '2026-12-16T13:00:00Z' })
+      mount(<Jobs />, client)
+      await screen.findByText('Planned automatically')
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body>${document.body.innerHTML}</body></html>`)
+      for (const item of [page.getByText('Planned automatically'), page.getByText(/Last checked/),
+        page.getByRole('button', { name: 'Run Scheduler' })]) {
+        const box = await item.boundingBox()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(375)
+      }
     } finally { await page.close() }
   })
 

@@ -1,7 +1,8 @@
 """System config routes — Spoolman URL and blackout hours (/config, /spoolman/test), IP allowlist, retention, quiet hours, MQTT republish, metrics, HMS lookup."""
 
 import asyncio
-from modules.jobs.services import deleting_job_links, JobLinkConflict
+from modules.jobs.services import auto_plan, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
+from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
 from sqlalchemy import inspect
 import json
 import time
@@ -605,7 +606,6 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
     """Get current configuration."""
     from core.auto_start_gap import gap_seconds
     from core.scheduler_settings import auto_dispatch_enabled, get_blackout, get_blackout_timezone
-    from modules.jobs.services import get_job_order, scheduler_material_mode as get_mode
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
     blackout_start, blackout_end = get_blackout(db)
@@ -622,6 +622,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "blackout_end": blackout_end,
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
+        **auto_plan.settings(db),
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         "auto_start_gap_seconds": gap_seconds(db),
@@ -653,10 +654,10 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
     if config.blackout_start is not None or config.blackout_end is not None or config.blackout_timezone is not None:
         from core.scheduler_settings import set_blackout
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
-
     mode_change = {}
+    if "scheduler_auto_plan" in config.model_fields_set:
+        auto_plan.set_enabled(db, config.scheduler_auto_plan)
     if "scheduler_job_order" in config.model_fields_set:
-        from modules.jobs.services import set_job_order
         set_job_order(db, config.scheduler_job_order)
     if "auto_start_gap_seconds" in config.model_fields_set:
         from core.auto_start_gap import set_gap_seconds
@@ -665,7 +666,6 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         from core.farm_time import get_farm_timezone, set_farm_timezone
         mode_change["farm_timezone"] = {"from": get_farm_timezone(db), "to": set_farm_timezone(db, config.farm_timezone)}
     if config.scheduler_material_mode is not None:
-        from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
         mode_change["scheduler_material_mode"] = {"from": get_mode(db), "to": set_mode(db, config.scheduler_material_mode)}
     if config.attended_hours is not None:
         attended = save_attendance(db, config.attended_hours)

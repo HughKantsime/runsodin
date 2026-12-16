@@ -76,6 +76,21 @@ def deliver_staged_alert(db, plan):
     return deliver(db, plan)
 
 
+def resolve_queue_skips(db, job_ids):
+    """A booking ends the current skip reason without changing the user's read state."""
+    from sqlalchemy import func, select
+    from core.base import AlertType
+    from modules.notifications.models import Alert, stored_classification_matches
+
+    latest = select(func.max(Alert.id)).where(
+        Alert.job_id.in_(job_ids), stored_classification_matches(Alert.alert_type, AlertType.QUEUE_SKIPPED)
+    ).group_by(Alert.job_id, Alert.user_id)
+    for alert in db.scalars(select(Alert).where(Alert.id.in_(latest))):
+        if isinstance(alert.metadata_json, dict):
+            alert.metadata_json = {**alert.metadata_json, "planned": True}
+    db.flush()
+
+
 def note_skipped_pause(db, printer_id, detection_id):
     from sqlalchemy import update
     from modules.notifications.models import Alert

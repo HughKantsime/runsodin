@@ -174,7 +174,7 @@ class SchedulerPlanning:
         from core import printer_reservations as calendar
         reservations = calendar.windows(db, raw_authorities, start_date, self._slot_to_time(total_slots, start_date))
         displaced = self._displaced_bookings(db, candidates, reservations)
-        self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
+        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -200,11 +200,16 @@ class SchedulerPlanning:
             # correction even when there is no printer available for new work.
             result.success = False
             result.errors.append("No active printers found")
+            from modules.jobs.not_before import sql_cutoff
+            cutoff = sql_cutoff(self.automatic_at, db.get_bind().dialect.name) if self.automatic_at else None
             eligible = list(db.execute(text("SELECT id FROM jobs WHERE status='pending' AND hold IS FALSE "
+                "AND (:manual OR not_before IS NULL OR not_before<=:cutoff) "
                 "AND (charged_to_user_id IS NOT NULL OR submitted_by IS NOT NULL) "
-                "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)")).scalars())
+                "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)"),
+                {"manual": cutoff is None, "cutoff": cutoff}).scalars())
             result.skipped_count = len(eligible)
-            return self._finish_run(db, result, len(eligible), [(jid, "no_active_printers") for jid in eligible])
+            return self._finish_run(db, result, len(eligible),
+                                    [(jid, "no_active_printers") for jid in eligible], released=released)
         
         # Initialize printer states
         printer_states: Dict[int, PrinterState] = {
@@ -244,6 +249,9 @@ class SchedulerPlanning:
             Job.hold.is_(False),
             Job.id.in_(candidates)
         ).order_by(ORM_QUEUE_ORDER).populate_existing()
+        if self.automatic_at is not None:
+            # Manual runs may book a future start. Automatic runs wait until it is due.
+            pending = pending.filter(Job.not_before.is_(None) | (Job.not_before <= self.automatic_at))
         postgres = db.get_bind().dialect.name == 'postgresql'
         if postgres:
             # Edits may commit during the unlocked fit search. Accept the fit
@@ -489,6 +497,10 @@ class SchedulerPlanning:
                     from modules.jobs.not_before import sql_cutoff
                     from core.scheduler_payload_authority import assignment_guard
                     payload_guard, payload_parameters = assignment_guard(candidate.payload_snapshot)
+                    # A concurrent start-time edit must also pass the automatic cutoff.
+                    latest_start = sql_cutoff(best_fit['start_time'], db.get_bind().dialect.name)
+                    if self.automatic_at is not None:
+                        latest_start = min(latest_start, sql_cutoff(self.automatic_at, db.get_bind().dialect.name))
                     from modules.jobs.state_machine import transition_job
                     changed = transition_job(db, job.id, JobStatus.SCHEDULED, "scheduler",
                         extra_fields={"printer_id": best_fit['printer_id'], "scheduled_start": best_fit['start_time'],
@@ -506,7 +518,7 @@ class SchedulerPlanning:
                             AND (p.org_id IS NULL OR p.org_id=jobs.charged_to_org_id OR p.shared=:enabled))
                           AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)""",
                         params={'printer':best_fit['printer_id'], **payload_parameters, 'id': job.id,
-                                'planned_start': sql_cutoff(best_fit['start_time'], db.get_bind().dialect.name),
+                                'planned_start': latest_start,
                                 'quantity':job.quantity, 'tenant':job.charged_to_org_id, 'enabled':True,
                                 'owner':printer_states[best_fit['printer_id']].authority['org_id'],
                                 'sharing':printer_states[best_fit['printer_id']].authority['stored_shared']}) or None
@@ -581,7 +593,7 @@ class SchedulerPlanning:
                 raise LicenseSelectionChanged()
         # Reconcile in the same transaction as all generic state writes.
         reconcile_job_write(db, production_orders)
-        return self._finish_run(db, result, len(pending_jobs), skipped,
+        return self._finish_run(db, result, len(pending_jobs), skipped, released=released,
                                 before_commit=license_recheck if result.assignments and license_lock.enabled() else None)
 
     def _printing_windows(self, db, printer_id=None):

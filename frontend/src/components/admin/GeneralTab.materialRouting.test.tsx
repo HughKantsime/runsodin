@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import GeneralTab from './GeneralTab'
 const api = vi.hoisted(() => ({ licensed: true, update: vi.fn(async (d: unknown) => d), config: {} as Record<string, unknown> }))
 vi.mock('../../permissions', async original => ({ ...await original(), getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: api.licensed ? 'pro' : 'community', isPro: api.licensed, max_printers: null, max_users: null, hasFeature: (key: string) => api.licensed && key === 'attended_finish' }) }))
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: api.licensed ? 'pro' : 'community', isPro: api.licensed, max_printers: null, max_users: null, hasFeature: (key: string) => api.licensed && ['attended_finish', 'auto_planning'].includes(key) }) }))
 vi.mock('../../api', async importOriginal => ({ ...await importOriginal(), pricingConfig: { get: async () => ({}) }, users: { list: async () => [] },
   config: { get: async () => api.config, update: api.update, getRemoteAccess: vi.fn().mockResolvedValue({configured:false,url:null,check_url:null}), getNetwork: async () => ({}), testSpoolman: vi.fn() } }))
 afterEach(() => { cleanup(); api.licensed = true; vi.clearAllMocks() })
@@ -120,4 +120,29 @@ it('keeps the saved choice after downgrade and allows switching back to queue or
   fireEvent.change(field, { target: { value: 'queue' } })
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_job_order: 'queue' })))
+})
+
+it('leaves automatic planning off until saved and explains automatic starts', async () => {
+  api.config = {}
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Plan new jobs automatically' })
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(field).not.toBeChecked()
+  expect(field).toHaveAccessibleDescription(/every minute.*Run Scheduler.*without anyone pressing a button/)
+  fireEvent.click(field)
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_auto_plan: true })))
+})
+
+it('links to the upgrade and allows turning off the saved choice after a downgrade', async () => {
+  api.licensed = false
+  api.config = { scheduler_auto_plan: true }
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Plan new jobs automatically' })
+  await waitFor(() => expect(field).toBeChecked())
+  expect(field).toHaveAccessibleDescription(/Upgrade to Pro.*paused/)
+  fireEvent.click(field)
+  expect(field).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_auto_plan: false })))
 })
