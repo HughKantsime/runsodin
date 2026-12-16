@@ -86,8 +86,12 @@ def licensed_destinations(engine):
     license = get_license()
     licensed = license.has_feature('siem_stream')
     deadline = license.expiry_deadline.timestamp() if licensed and license.expiry_deadline else 0
-    with engine.begin() as connection:
-        # Shared by every writer process on both providers; no trigger file I/O.
-        connection.execute(text('UPDATE audit_chain_state SET siem_until=:until WHERE id=1 AND siem_until!=:until'),
-                           {'until': deadline})
-        return list(connection.execute(text('SELECT id FROM audit_siem_destinations WHERE enabled=1')).scalars()) if licensed else []
+    with engine.connect() as connection:
+        current = connection.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar()
+        destinations = list(connection.execute(text('SELECT id FROM audit_siem_destinations WHERE enabled=1')).scalars()) if licensed else []
+    if current != deadline:
+        # Start fresh as a writer. Another worker may already have refreshed the deadline.
+        with engine.begin() as connection:
+            connection.execute(text('UPDATE audit_chain_state SET siem_until=:until WHERE id=1 AND siem_until!=:until'),
+                               {'until': deadline})
+    return destinations

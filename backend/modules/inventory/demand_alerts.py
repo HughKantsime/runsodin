@@ -7,6 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import OperationalError
 
 from core.db_compat import as_utc_datetime
 from core.recipient_policy import DEMAND_SHORT_TITLE
@@ -60,32 +61,52 @@ def _check_scope(db, org, prefix, previous):
     return current, deliveries
 
 
+def _write_refused(db, exc):
+    """SQLite never waits when an open reader turns writer: BUSY while another
+    writer is still open, BUSY_SNAPSHOT once it has committed."""
+    return (isinstance(exc, OperationalError) and db.get_bind().dialect.name == 'sqlite'
+            and getattr(exc.orig, 'sqlite_errorname', None) in ('SQLITE_BUSY', 'SQLITE_BUSY_SNAPSHOT'))
+
+
+def _scan(db, *, immediate=False):
+    # Keep released savepoints inside the state transaction on SQLite.
+    conn = db.connection()
+    if conn.dialect.name == 'sqlite' and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql('BEGIN IMMEDIATE' if immediate else 'BEGIN')
+    previous = read_config_mapping(db, STATE_KEY)
+    current, deliveries = {}, []
+    for org in _active_scopes(db):
+        prefix = f"{org if org is not None else 'global'}:"
+        try:
+            with db.begin_nested():
+                short, staged = _check_scope(db, org, prefix, previous)
+        except Exception as exc:
+            if _write_refused(db, exc):
+                raise
+            log.exception("Demand alert check failed for organization %s", org)
+            current.update((k, v) for k, v in previous.items() if k.startswith(prefix))
+            continue
+        current.update(short)
+        deliveries.extend(staged)
+    write_config_text(db, STATE_KEY, json.dumps(current, sort_keys=True))
+    db.commit()
+    return deliveries
+
+
 def check_demand(*, session_factory=None):
     if session_factory is None:
         from core.db import SessionLocal
         session_factory = SessionLocal
-    deliveries = []
     with session_factory() as db:
         with periodic_alert_lock(LOCK_PATH):
-            # Keep released savepoints inside the state transaction on SQLite.
-            conn = db.connection()
-            if conn.dialect.name == 'sqlite' and not conn.connection.driver_connection.in_transaction:
-                conn.exec_driver_sql('BEGIN')
-            previous = read_config_mapping(db, STATE_KEY)
-            current = {}
-            for org in _active_scopes(db):
-                prefix = f"{org if org is not None else 'global'}:"
-                try:
-                    with db.begin_nested():
-                        short, staged = _check_scope(db, org, prefix, previous)
-                except Exception:
-                    log.exception("Demand alert check failed for organization %s", org)
-                    current.update((k, v) for k, v in previous.items() if k.startswith(prefix))
-                    continue
-                current.update(short)
-                deliveries.extend(staged)
-            write_config_text(db, STATE_KEY, json.dumps(current, sort_keys=True))
-            db.commit()
+            try:
+                deliveries = _scan(db)
+            except OperationalError as exc:
+                if not _write_refused(db, exc):
+                    raise
+                # Start over with fresh data. Only the retry reserves the writer, and BEGIN IMMEDIATE waits for it.
+                db.rollback()
+                deliveries = _scan(db, immediate=True)
         for staged in deliveries:
             try:
                 deliver_staged_alert(db, staged)

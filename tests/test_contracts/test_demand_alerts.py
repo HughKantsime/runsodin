@@ -3,10 +3,11 @@ import asyncio
 import importlib
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from core.farm_time import set_farm_timezone
@@ -67,7 +68,10 @@ def test_transitions_persist_across_restart(stock, checker, monkeypatch):
     job(stock, 20, quantity=5)
     assert checker() == 0
     stock.execute(text("UPDATE jobs SET quantity=6, scheduled_start='2026-12-06 02:30:00' WHERE id=20"))
-    assert checker() == 1
+    with statements(stock) as sql:
+        assert checker() == 1
+    assert [q for q in sql if q.startswith('BEGIN')] == (['BEGIN'] if stock.get_bind().dialect.name == 'sqlite' else [])
+    assert len(checker.deliveries) == 1
     rows = alerts(stock)
     assert {r.user_id for r in rows} == {2, 3}
     for row in rows:
@@ -220,6 +224,113 @@ def test_failure_to_save_state_also_rolls_back_the_alerts(stock, checker, monkey
             checker()
     assert alerts(stock) == [] and state(stock) == {} and checker.deliveries == []
     assert checker() == 1 and len(alerts(stock)) == 2
+
+
+@pytest.fixture
+def writer(stock, checker):
+    job(stock, 20, quantity=6)
+    stock.commit()
+    with stock.get_bind().connect() as other:
+        assert other.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
+        other.commit()
+        yield other
+
+
+@pytest.mark.parametrize('inside_scope', [False, True])
+def test_stale_snapshot_restarts_entire_demand_scan(stock, checker, writer, monkeypatch, caplog, inside_scope):
+    stage = demand_alerts.stage_demand_shortage
+    attempts = []
+
+    def race(db, org, title, message, metadata):
+        attempts.append(metadata['shortfall_g'])
+        if len(attempts) == 1:
+            writer.execute(text('UPDATE jobs SET quantity=7 WHERE id=20'))
+            writer.commit()
+            if not inside_scope:
+                # A delivery with no database writes leaves the state save as the first write.
+                return object()
+        return stage(db, org, title, message, metadata)
+
+    monkeypatch.setattr(demand_alerts, 'stage_demand_shortage', race)
+    with statements(stock) as sql:
+        assert checker() == 1
+    assert [q for q in sql if q.startswith('BEGIN')] == ['BEGIN', 'BEGIN IMMEDIATE']
+    assert attempts == [200, 400]
+    assert 'failed for organization' not in caplog.text
+    assert state(stock) == {'1:PLA:BLACK': 'short'}
+    assert sorted((a.user_id, a.metadata_json['shortfall_g']) for a in alerts(stock)) == [(2, 400), (3, 400)]
+    delivered, = checker.deliveries
+    assert delivered.message == 'Short by 400 g. First job affected: Print 20.'
+    assert checker() == 0
+
+
+@pytest.mark.parametrize('inside_scope', [False, True])
+def test_a_writer_that_is_still_open_also_restarts_the_scan(stock, checker, writer, monkeypatch, caplog, inside_scope):
+    stage = demand_alerts.stage_demand_shortage
+    attempts = []
+
+    def race(db, *args):
+        attempts.append(1)
+        if len(attempts) == 1:
+            writer.exec_driver_sql('BEGIN IMMEDIATE')
+            if not inside_scope:
+                return object()
+        return stage(db, *args)
+
+    def release_writer(conn, cursor, sql, *args):
+        if sql == 'BEGIN IMMEDIATE' and conn is not writer:
+            writer.rollback()
+
+    monkeypatch.setattr(demand_alerts, 'stage_demand_shortage', race)
+    event.listen(stock.get_bind(), 'before_cursor_execute', release_writer)
+    try:
+        assert checker() == 1
+    finally:
+        event.remove(stock.get_bind(), 'before_cursor_execute', release_writer)
+    assert len(attempts) == 2 and 'failed for organization' not in caplog.text
+    assert state(stock) == {'1:PLA:BLACK': 'short'}
+    assert len(alerts(stock)) == 2 and len(checker.deliveries) == 1
+
+
+def test_retry_timeout_is_reported_once_without_delivery(stock, checker, writer, monkeypatch, caplog):
+    from modules.system.services import run_periodic_alert_check
+
+    def stage(*args):
+        writer.execute(text('UPDATE jobs SET quantity=7 WHERE id=20'))
+        writer.commit()
+        return object()
+
+    def hold_writer(conn, cursor, sql, *args):
+        if sql == 'BEGIN IMMEDIATE' and conn is not writer:
+            cursor.execute('PRAGMA busy_timeout=20')
+            writer.exec_driver_sql('BEGIN IMMEDIATE')
+
+    monkeypatch.setattr(demand_alerts, 'stage_demand_shortage', stage)
+    monkeypatch.setattr(asyncio, 'sleep', AsyncMock(side_effect=[None, asyncio.CancelledError]))
+    event.listen(stock.get_bind(), 'before_cursor_execute', hold_writer)
+    try:
+        with statements(stock) as sql, pytest.raises(asyncio.CancelledError):
+            asyncio.run(run_periodic_alert_check(checker, demand_alerts.log))
+    finally:
+        event.remove(stock.get_bind(), 'before_cursor_execute', hold_writer)
+        writer.rollback()
+    assert sql.count('BEGIN IMMEDIATE') == 2  # The competing writer and one retry.
+    failure, = [r for r in caplog.records if r.name == demand_alerts.log.name]
+    assert failure.message == 'Periodic alert check failed'
+    assert isinstance(failure.exc_info[1], OperationalError)
+    assert failure.exc_info[1].statement == 'BEGIN IMMEDIATE'
+    assert checker.deliveries == [] and alerts(stock) == [] and state(stock) == {}
+
+
+def test_unrelated_database_error_does_not_retry(stock, checker, monkeypatch):
+    job(stock, 20, quantity=6)
+    save = Mock(side_effect=lambda db, *args: db.execute(text('SELECT * FROM missing_table')))
+    monkeypatch.setattr(demand_alerts, 'write_config_text', save)
+    with pytest.raises(OperationalError, match='missing_table'):
+        checker()
+    save.assert_called_once()
+    assert checker.deliveries == [] and alerts(stock) == [] and state(stock) == {}
+
 
 def test_list_push_and_automation_hook_accept_spoolless_warning(stock, checker, monkeypatch):
     from modules.notifications.models import deliveries, hooks
