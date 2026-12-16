@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import SlotTile, { slotLabel, slotState } from './SlotTile'
 import PrinterCard from './PrinterCard'
-import PrinterRows from './PrinterRows'
+import PrinterRows, { Fleet } from './PrinterRows'
 import DensityToggle from './DensityToggle'
 import NeedsYouBanner, { mayResume } from './NeedsYouBanner'
 import CameraView from './CameraView'
@@ -67,6 +67,18 @@ describe('SlotTile', () => {
     expect(screen.queryByText('Loaded')).toBeNull()
   })
 })
+it('cards and rows name only the server choice and explain a waiting job', () => {
+  const queue = [
+    { id: 1, printer_id: 1, status: 'scheduled', display_name: 'Earlier' },
+    { id: 2, printer_id: 1, status: 'scheduled', display_name: 'Lid', next_on_printer: 'waiting',
+      hold: true, waiting_reason: { code: 'on_hold' } },
+  ] as Job[]
+  mount(<Fleet printers={[printer({ gcode_state: 'IDLE' })]} queue={queue} />)
+  expect(screen.getAllByText('Waiting: Lid')).toHaveLength(2)
+  expect(screen.getAllByText('On hold until it is released')).toHaveLength(2)
+  expect(screen.queryByText(/Earlier|Next:/)).toBeNull()
+})
+
 it('card uses reported progress/layers/temperatures, next mapping and HT tiles', async () => {
   mount(<PrinterCard printer={printer({ model: 'H2D', machine_type: 'H2D', filament_slots: [{ id: 1, slot_number: 17, filament_type: 'SUPPORT' }] })} job={print()} now={now} next={{ display_name: 'Fixture plate', ams_mapping: [4], hold: true } as Job} />)
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42')

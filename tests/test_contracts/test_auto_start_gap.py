@@ -233,14 +233,13 @@ def test_failed_education_start_and_fallback_leave_next_gap_free(farm, clock, mo
     engine, _, power, starts = farm
     configure(engine, 120)
     # Supply an Education head and a generic fallback to the real dispatch pipeline.
-    select_job = dispatch._get_next_scheduled_job
+    select_job = dispatch._scheduled_candidates
 
     def candidate(pid, **kwargs):
         if pid != 59:
             return select_job(pid, **kwargs)
-        if kwargs.get("generic_only"):
-            return {"id": 54, "item_name": "Fallback"}
-        return {"id": 53, "item_name": "Head", "education_submission_id": 1}
+        return [{"id": 53, "item_name": "Head", "education_submission_id": 1},
+                {"id": 54, "item_name": "Fallback"}]
 
     calls = []
     record = gap.record_start
@@ -249,7 +248,7 @@ def test_failed_education_start_and_fallback_leave_next_gap_free(farm, clock, mo
         calls.append((kwargs.get("job_id"), kwargs["automatic"], get_ident()))
         return record(engine, **kwargs)
 
-    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", candidate)
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", candidate)
     monkeypatch.setattr(gap, "record_start", observed_claim)
     monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", lambda *args: power[-1] != 59)
     thread = get_ident()

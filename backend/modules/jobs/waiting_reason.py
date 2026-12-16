@@ -5,6 +5,7 @@ One reason per job, the first that applies:
     awaiting_approval       status 'submitted'
     on_hold                 the job's hold flag
     scheduled_later         earliest start has not arrived (until: the start time)
+    dispatch_refused        a missing print file still blocks this job, even if a later job is running
     needs_filament_mapping  the last dispatch was refused for a missing AMS mapping and none is saved yet
     printer_offline         scheduled; the assigned printer is not reporting
     printer_busy            scheduled; the assigned printer is printing or paused (until: the print's estimated end)
@@ -15,7 +16,7 @@ One reason per job, the first that applies:
                             (detail: the missing tag or material, from the scheduler's own material plan)
 
 Printing and finished jobs have none. Reasons are computed only for the jobs the caller was already
-given, in a fixed number of reads however many jobs there are. A printer the caller may not read is
+given, in a fixed number of database reads plus a file check per distinct path. A printer the caller may not read is
 never identified: its reason carries no printer_id, no end time and no detail. Printer names are
 never included. The printers considered for no_printer_can_run_it are a superset of the scheduler's
 (it also drops claimed, held and unlicensed printers), so "no printer" stays true.
@@ -147,6 +148,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
     for job in jobs:
         status = _status(job)
         job.waiting_reason = None
+        job.print_file_missing = False
         if status == "submitted":
             job.waiting_reason = {"code": "awaiting_approval"}
         elif status in QUEUED and job.hold is True:
@@ -161,7 +163,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
     def visible(printer):
         return may_read(actor, "printers") and (check_org_access(actor, printer.org_id) or bool(printer.shared))
 
-    from modules.printers.services import latest_gate_refusals, printer_wait_states
+    from modules.printers.services import latest_gate_refusals, missing_print_files, printer_wait_states
     refusals = latest_gate_refusals(db, [job.id for job in undecided], actor)
     assigned = {job.printer.id: job.printer for job in undecided
                 if _status(job) == "scheduled" and job.printer_id is not None and job.printer is not None}
@@ -176,6 +178,11 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
             from modules.printers.models import Printer
             active_printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
         printer_ids.update(p.id for p in active_printers)
+    # Foundry also shows pending jobs pinned to a printer before the scheduler assigns them.
+    readable = {p.id for p in active_printers or [] if visible(p)}
+    readable.update(p.id for p in assigned.values() if visible(p))
+    missing = missing_print_files(db, [job.id for job in undecided
+                                      if job.model_id is not None and destinations[job.id] in readable])
     reservations = calendar.windows(db, printer_ids, now)
     members = calendar.memberships(db, undecided) if reservations else {}
     if reservations:
@@ -204,6 +211,16 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
     plate_wait = plate_waiting_jobs(db, assigned.values(), actor)
     for job in undecided:
         refused = refusals.get(job.id)
+        job.print_file_missing = job.id in missing
+        if job.print_file_missing and getattr(job, "next_on_printer", None) == "waiting":
+            from core.print_payload_snapshot import PrintFileProblem
+            job.waiting_reason = {"code": "dispatch_refused", "detail": PrintFileProblem.MISSING.value}
+            continue
+        if refused and refused[0] == "PRINT_FILE_MISSING" and refused[1] is not None:
+            if job.print_file_missing:
+                job.waiting_reason = {"code": "dispatch_refused", "detail": refused[1]}
+                continue  # A running fallback must not hide the problem with this job.
+            refused = None  # The file was restored.
         scheduled = _status(job) == "scheduled"
         state = states.get(job.printer_id) if scheduled else None
         if refused and refused[0] == MAPPING_REFUSAL and job.ams_mapping is None:

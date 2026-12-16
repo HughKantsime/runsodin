@@ -403,7 +403,7 @@ def test_unknown_identity_plain_start_and_automatic_dispatch_refuse(monkeypatch)
     monkeypatch.setenv('AUTO_DISPATCH','true')
     monkeypatch.setattr(dispatch,'_get_printer_info',lambda *a:dict(api_type='moonraker',model='Kobra S1'))
     monkeypatch.setattr(dispatch,'dispatch_job',lambda *a:pytest.fail('Automatic S1 dispatch forbidden'))
-    monkeypatch.setattr(dispatch,'_get_next_scheduled_job',lambda *a:pytest.fail('Automatic S1 selection forbidden'))
+    monkeypatch.setattr(dispatch,'_scheduled_candidates',lambda *a:pytest.fail('Automatic S1 selection forbidden'))
     assert dispatch.attempt_dispatch(1) is None
 
 

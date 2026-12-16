@@ -2,7 +2,7 @@
 
 Spec: .claude/specs/ha-print-floor.md (main section and Addendum; the Addendum wins).
 
-Everything here reads O.D.I.N.'s database. Nothing contacts a printer, an adapter
+This reads O.D.I.N.'s database and checks selected print files. Nothing contacts a printer, an adapter
 or a broker, and nothing writes. Every job surfaced passes the same predicates as
 ``queue_length`` (``visible_clauses``): a job the caller cannot list is never
 selected, so it cannot be named, counted or described.
@@ -35,6 +35,7 @@ from sqlalchemy import bindparam, text
 from modules.printers.ams_humidity import humidity_scale, reported_percent
 from core.print_outcomes import PRINT_DID_NOT_COMPLETE_SQL, print_outcome
 from core.physical_print import pause_identity
+from core.print_payload_snapshot import PrintFileProblem
 from core.display_names import display_names
 from core.hms_state import distinct_entries, hms_code_parts, is_notice
 from modules.printers.bambu_hms_bundle import credential_prefix
@@ -47,6 +48,7 @@ HELD_REASON = "Held, waiting for go"
 MAX_UNASSIGNED = 5
 
 REFUSAL_WORDS = {
+    "PRINT_FILE_MISSING": PrintFileProblem.MISSING,
     "AMS_MAPPING_REQUIRED": "No AMS mapping chosen for this job",
     "MATERIAL_MISMATCH": "Loaded filament does not match the job",
     "TRAY_MATERIAL_UNREPORTED": "An AMS tray has no filament type set",
@@ -481,15 +483,18 @@ def _clear_plate(db, actor, scope, controlled, printer_ids):
 
 
 def _refusals(db, job_ids):
-    """Jobs whose latest dispatch event (on their current printer) is a gate refusal."""
+    """Current file problems and the latest gate refusals on each job's printer."""
+    from modules.printers.services import missing_print_files
+    missing = missing_print_files(db, job_ids)
     sql = ("SELECT t.job_id, t.kind, t.code, t.occurred_at FROM job_timeline_events t "
            "JOIN jobs j ON j.id = t.job_id AND (t.printer_id IS NULL OR t.printer_id = j.printer_id) "
            "WHERE t.job_id IN :ids AND t.kind IN ('gate_refused','dispatch_uploading','dispatch_starting','dispatch_dispatched','dispatch_failed') "
            "AND t.occurred_at = (SELECT MAX(u.occurred_at) FROM job_timeline_events u "
            "WHERE u.job_id = t.job_id AND u.kind IN ('gate_refused','dispatch_uploading','dispatch_starting','dispatch_dispatched','dispatch_failed'))")
-    found = {}
+    # This feed shows the queue head even when held. Never label a missing file ready.
+    found = {job_id: ("PRINT_FILE_MISSING", None) for job_id in missing}
     for job_id, kind, code, at in db.execute(text(sql).bindparams(bindparam("ids", expanding=True)), {"ids": list(job_ids)}).all():
-        if kind == "gate_refused":
+        if kind == "gate_refused" and (code != "PRINT_FILE_MISSING" or job_id in missing):
             found[job_id] = (code, at)
     return found
 

@@ -32,6 +32,9 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- On the Classic dashboard, the label on a scheduled job is easier to read.
+- Foundry printer cards and rows now show the next job in send order and explain why a job is waiting when none can start.
+- If a print file is missing, ODIN explains why the job is waiting and automatically tries the next job without changing the queue order.
 - Restoring an older PostgreSQL backup no longer fails when PostgreSQL is busy cleaning up a temporary database.
 - In Foundry on phones, the emergency controls button and panel sit higher above the bottom navigation bar.
 - On a phone, the emergency controls button is smaller and no longer hides the end of a page.

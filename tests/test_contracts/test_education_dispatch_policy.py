@@ -288,8 +288,11 @@ def test_education_dispatch_rejects_unverified_contents_before_reservation(actua
     monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", forbidden)
     ok, reason = dispatch.dispatch_job(9, uploaded["job_id"])
     assert not ok
-    assert ("integrity" in reason or (obstacle == "directory" and "regular" in reason)
-            or (obstacle == "changed" and "payload changed" in reason))
+    if obstacle == "directory":
+        from core.print_payload_snapshot import PrintFileProblem
+        assert reason is PrintFileProblem.MISSING
+    else:
+        assert "integrity" in reason or (obstacle == "changed" and "payload changed" in reason)
     assert db.execute(text("SELECT count(*) FROM printer_dispatch_claims")).scalar_one() == 0
     assert db.execute(text("SELECT count(*) FROM education_monitor_claims")).scalar_one() == 0
 

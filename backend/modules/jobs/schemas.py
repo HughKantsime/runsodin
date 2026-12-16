@@ -162,6 +162,8 @@ class JobResponse(JobBase):
     outcome_correction_blocked: bool = False
     no_start_state: Optional[Literal["needs_check", "recorded"]] = None
     dispatch_unavailable: bool = False
+    print_file_missing: bool = False
+    next_on_printer: Optional[Literal["next", "waiting"]] = None
     experimental_manual_dispatch: bool = False
     experimental_dispatch_disabled_reason: Optional[str] = None
     printer_has_dispatch_claim: bool = False
@@ -176,6 +178,10 @@ class JobResponse(JobBase):
             result.pop('no_start_state', None)
         if not self.dispatch_unavailable:
             result.pop('dispatch_unavailable', None)
+        if self.next_on_printer is None:
+            result.pop('next_on_printer', None)
+        if not self.print_file_missing:
+            result.pop('print_file_missing', None)
         if not self.experimental_manual_dispatch:
             result.pop('experimental_manual_dispatch', None)
         if not self.experimental_dispatch_disabled_reason:

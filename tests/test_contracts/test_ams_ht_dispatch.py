@@ -568,12 +568,11 @@ def test_unreported_ht_at_job_start_paths(review_db, tmp_path, monkeypatch, capt
         assert result['phase'] == 'refused' and 'AMS slot 17 is not reported by the printer right now' in result['message']
     else:
         monkeypatch.setenv('AUTO_DISPATCH', 'true')
-        select = dispatch._get_next_scheduled_job
+        select = dispatch._scheduled_candidates
         if path == 'automatic_fallback':
             # A missing Education head takes the automatic fallback to the real generic job.
-            monkeypatch.setattr(dispatch, '_get_next_scheduled_job', lambda pid, generic_only=False:
-                select(pid, generic_only=True) if generic_only else
-                {'id': 999, 'item_name': 'Removed head', 'education_submission_id': 999})
+            monkeypatch.setattr(dispatch, '_scheduled_candidates', lambda pid: [
+                {'id': 999, 'item_name': 'Removed head', 'education_submission_id': 999}, *select(pid)])
         outcomes = []
         dispatch_job = dispatch.dispatch_job
         def record(printer_id, job_id):

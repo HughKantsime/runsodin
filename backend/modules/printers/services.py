@@ -21,6 +21,7 @@ from modules.printers.support_levels import (
     CC2_DISPATCH_REFUSAL, enrich_response_opt_ins,
     dispatch_refusal, matches_protocol_target, normalize as normalize_api_type, printer_type_for_write,
 )
+from modules.printers.dispatch_loading import next_on_printers
 from modules.printers.dispatch_support import (
     automatic_dispatch_unsupported_reason,
     dispatch_unsupported_reason,
@@ -482,6 +483,26 @@ def running_print_ends(db, printer_ids, now, actor, *, printing_only=False):
         if 0 <= minutes <= 60 * 24 * 30:
             ends[printer_id] = now + timedelta(minutes=minutes)
     return ends
+
+
+def missing_print_files(db, job_ids):
+    """Check the dispatcher's selected file for already-visible jobs, once per path."""
+    from sqlalchemy import bindparam
+    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
+    from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+    if not job_ids:
+        return set()
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant selection fragment and bound job ids
+    rows = db.execute(text(
+        "SELECT j.id, pf.stored_path FROM jobs j JOIN models m ON m.id=j.model_id "
+        "LEFT JOIN education_submissions s ON s.job_id=j.id "
+        f"JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL} WHERE j.id IN :ids "
+        "AND (m.org_id IS NULL OR m.org_id=j.charged_to_org_id) "
+        "AND (pf.org_id IS NULL OR pf.org_id=j.charged_to_org_id)"
+    ).bindparams(bindparam("ids", expanding=True)), {"ids": job_ids}).all()
+    missing = {path for path in {row.stored_path for row in rows}
+               if print_file_problem(path) is PrintFileProblem.MISSING}
+    return {row.id for row in rows if row.stored_path in missing}
 
 
 def latest_gate_refusals(db, job_ids, actor):

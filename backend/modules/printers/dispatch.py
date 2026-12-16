@@ -24,6 +24,7 @@ from contextvars import ContextVar
 import logging
 import time
 
+from core.print_payload_snapshot import PrintFileProblem, print_file_problem
 from modules.printers.telemetry.bambu.project_reply import ProjectRejected
 
 log = logging.getLogger("odin.dispatch")
@@ -536,6 +537,10 @@ def _notify_start_outcome(job: dict, reason: str, *, gate_refusal=None, message=
     creator = job.get("charged_to_user_id") or job.get("submitted_by")
     if creator is None:
         return
+    if reason == "print_file_missing":
+        from core.storage_space import print_file_storage_root
+        if not os.path.isdir(print_file_storage_root()):
+            return  # The whole store may be offline. Keep the timeline reason only.
     messages = {
         "adapter_rejected": "The printer did not confirm the requested print start. Check diagnostics before retrying.",
         "adapter_unknown": "Print start outcome is unknown. Explicit reconciliation is required before retrying.",
@@ -556,6 +561,11 @@ def _notify_start_outcome(job: dict, reason: str, *, gate_refusal=None, message=
                     or row["charged_to_org_id"] != job.get("charged_to_org_id")
                     or row["printer_id"] != job.get("printer_id")):
                 return
+            if reason == "print_file_missing":
+                # Claim once in the same transaction, even for read or external-only alerts.
+                from core.durable_config import insert
+                if not insert(db.connection(), f"missing_print_file_alert:{job['id']}", {"sent": True}):
+                    return
             plan = stage_alert(db, AlertType.QUEUE_FAILED_START, AlertSeverity.WARNING,
                 "Print start needs attention", message if gate_refusal else messages[reason], job_id=job["id"],
                 printer_id=job["printer_id"], metadata={"reason": reason, **({"gate_refusal_code": gate_refusal.code} if gate_refusal else {})}, target_user_ids=[creator])
@@ -588,8 +598,13 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
         return False, f"Job {job_id} is in '{job['status']}' status — cannot dispatch"
 
     stored_path = job.get("stored_path", "")
-    if not stored_path or not os.path.exists(stored_path):
-        return False, f"Print file not found on disk: {stored_path or 'none'}"
+    problem = print_file_problem(stored_path)
+    if problem:
+        if problem is PrintFileProblem.MISSING:
+            from modules.printers.dispatch_ams_gate import GateRefusal
+            _notify_start_outcome(job, "print_file_missing",
+                                  gate_refusal=GateRefusal("print_file_missing", problem), message=problem)
+        return False, problem
 
     from modules.printers.dispatch_payload_snapshot import hash_regular_payload,PayloadUnavailable
     try:payload_sha256=hash_regular_payload(stored_path)
@@ -880,56 +895,51 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
 
     from modules.jobs.services import not_before
     cutoff = not_before.now_utc()
-    job = _get_next_scheduled_job(printer_id)
-    if not job:
-        if _get_next_scheduled_job(printer_id, deferred=True, now=cutoff):
-            from modules.printers.quiet_dispatch import save_marker
-            save_marker(printer_id, after_plate_clear=after_plate_clear)
-            return False
-        log.info(f"[dispatch] No queued jobs with stored files for printer {printer_id}")
-        return
 
-    if _is_quiet_hours_now(printer_id=printer_id, after_plate_clear=after_plate_clear):
-        log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
-        return False
-
-    if wait_for_plate:
-        from core.db import engine
-        from modules.printers.plate_clear import automatic_plate_wait
-        with engine.connect() as conn:
-            waiting = automatic_plate_wait(conn, printer_id)
-        if waiting:
-            from modules.printers.quiet_dispatch import save_marker
-            save_marker(printer_id, after_plate_clear=after_plate_clear)
+    candidates = _scheduled_candidates(printer_id)
+    for index, job in enumerate(candidates):
+        if _is_quiet_hours_now(printer_id=printer_id, after_plate_clear=after_plate_clear):
+            log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
             return False
 
-    log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
-    token = _automatic.set("plate_clear" if after_plate_clear else "idle")
-    try:
-        return _dispatch_automatic_candidate(printer_id, job)
-    finally:
-        _automatic.reset(token)
+        if wait_for_plate:
+            from core.db import engine
+            from modules.printers.plate_clear import automatic_plate_wait
+            with engine.connect() as conn:
+                waiting = automatic_plate_wait(conn, printer_id)
+            if waiting:
+                from modules.printers.quiet_dispatch import save_marker
+                save_marker(printer_id, after_plate_clear=after_plate_clear)
+                return False
 
-
-def _dispatch_automatic_candidate(printer_id, job):
-    success, msg = dispatch_job(printer_id, job["id"])
-    if isinstance(msg, StaggeredStart):
-        return False
-    if success:
-        log.info(f"[dispatch] Auto-dispatch succeeded: {msg}")
-    else:
+        log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
+        token = _automatic.set("plate_clear" if after_plate_clear else "idle")
+        try:
+            success, msg = dispatch_job(printer_id, job["id"])
+        finally:
+            _automatic.reset(token)
+        if isinstance(msg, StaggeredStart):
+            return False
+        if success:
+            log.info(f"[dispatch] Auto-dispatch succeeded: {msg}")
+            return
         log.warning(f"[dispatch] Auto-dispatch failed: {msg}")
-        if job.get('education_submission_id') is not None:
-            # Refusal of an Education head cannot starve generic work. Every
-            # fallback still enters the complete dispatch gates and target lock;
-            # an uncertain send/claim therefore continues to block all sends.
-            fallback = _get_next_scheduled_job(printer_id, generic_only=True)
-            if fallback:
-                _, msg = dispatch_job(printer_id, fallback['id'])
-                if isinstance(msg, StaggeredStart):
-                    return False
+        if msg is PrintFileProblem.MISSING:
+            continue
+        # Only the Education head is eligible. Its normal fallback is generic work.
+        if (msg is PrintFileProblem.UNREADABLE or job.get('education_submission_id') is None
+                or index + 1 == len(candidates)):
+            return
 
-from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _is_quiet_hours_now, _load_job)
+    # With no due work left, keep the normal retry for a future start or reservation.
+    if _scheduled_candidates(printer_id, deferred=True, now=cutoff):
+        from modules.printers.quiet_dispatch import save_marker
+        save_marker(printer_id, after_plate_clear=after_plate_clear)
+        return False
+
+
+from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _scheduled_candidates,
+                                               _is_quiet_hours_now, _load_job)
 
 from modules.printers.dispatch_education import (_reconcile_education_denial, _authorize_education_hardware_action, _reserve_education_hardware_action, _cancel_education_reservation, _confirm_education_dispatch)
 

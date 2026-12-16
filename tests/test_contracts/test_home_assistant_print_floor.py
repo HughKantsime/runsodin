@@ -37,15 +37,31 @@ def _utc_text(moment):
 
 
 @pytest.fixture
-def ams(ha_client, review_db, monkeypatch):
+def ams(ha_client, review_db, monkeypatch, tmp_path):
     """Printer 9 (Bambu) with trays 1 PLA black and 2 PETG white; file 11 needs PLA then PETG."""
     import core.db as core_db
     monkeypatch.setattr(core_db, 'engine', review_db.get_bind())  # the AMS gate comparison opens its own connection
-    review_db.execute(text('UPDATE print_files SET plate_count=3, filaments_json=:f WHERE id=11'), {'f': json.dumps(FILAMENTS)})
+    path = tmp_path / 'gear.3mf'
+    path.touch()
+    review_db.execute(text('UPDATE print_files SET plate_count=3, filaments_json=:f, stored_path=:path WHERE id=11'),
+                      {'f': json.dumps(FILAMENTS), 'path': str(path)})
     review_db.execute(text("UPDATE filament_slots SET color='black' WHERE printer_id=9 AND slot_number=1"))
     review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,color) VALUES(9,2,'PETG','white')"))
     review_db.commit()
     return ha_client
+
+
+def test_missing_file_keeps_queue_position_but_is_not_ready(ams, review_db, tmp_path):
+    client, issue = ams
+    _job(review_db, 540, 'Bracket', 'scheduled', printer=9, model_id=12, ams_mapping='[0, 1]')
+    review_db.commit()
+    path = tmp_path / 'gear.3mf'
+    path.unlink()
+    printer = _printers(_get(client, issue))[9]
+    assert printer['next_job']['id'] == 540 and printer['next_job']['ready'] is False
+    assert str(path) not in str(printer)
+    path.touch()
+    assert _printers(_get(client, issue))[9]['next_job']['ready'] is True
 
 
 def test_schema_version_bumped_and_keys_are_additive(ha_client):

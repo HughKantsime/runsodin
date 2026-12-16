@@ -42,8 +42,7 @@ export function useCurrentFaultAlert(printer: { id: number }, enabled = true) {
   return currentFaultAlert(notices.data || [], printer.id, activePrint(printer as Printer, prints.data || []))
 }
 export function nextJob(printer: Printer, queue: Job[]) {
-  return queue.filter(job => (job.printer_id ?? job.pinned_printer_id) === printer.id && ['scheduled', 'pending'].includes(job.status))
-    .sort((a, b) => (utc(a.scheduled_start) || Infinity) - (utc(b.scheduled_start) || Infinity) || (a.queue_position ?? Infinity) - (b.queue_position ?? Infinity) || a.id - b.id)[0]
+  return queue.find(job => job.next_on_printer && (job.printer_id ?? job.pinned_printer_id) === printer.id)
 }
 export function useFleet(orgId: number | null = null, options: { enabled?: boolean } = {}) {
   const userId = getCurrentUser()?.id ?? null
@@ -52,15 +51,20 @@ export function useFleet(orgId: number | null = null, options: { enabled?: boole
 export async function readQueue(): Promise<Job[]> {
   const result: Job[] = []
   for (let offset = 0; ; offset += 100) {
-    const page = await fetchAPI<Job[]>(`/jobs?limit=100&offset=${offset}`)
+    const page = await fetchAPI<Job[]>(`/jobs?limit=100&offset=${offset}&include_next=true`)
     result.push(...page)
     if (page.length < 100) return result
   }
 }
+export function useFoundryQueue() {
+  const user = getCurrentUser()
+  const enabled = canAccessPage('jobs') || canAccessPage('timeline')
+  return useQuery({ queryKey: ['jobs', 'foundry', user?.id, user?.group_id, enabled], queryFn: readQueue, enabled, refetchInterval: 30000 })
+}
 export function useFloorData() {
   const fleet = useFleet()
   const prints = useQuery(runningPrintsQuery)
-  const queue = useQuery({ queryKey: ['jobs', 'foundry'], queryFn: readQueue, enabled: canAccessPage('jobs') || canAccessPage('timeline'), refetchInterval: 30000 })
+  const queue = useFoundryQueue()
   const notices = useQuery({ ...needsYouAlertsQuery, enabled: canAccessPage('alerts') })
   return { fleet, prints, queue, notices }
 }

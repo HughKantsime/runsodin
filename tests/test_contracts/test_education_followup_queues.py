@@ -242,8 +242,8 @@ def test_auto_education_refusal_does_not_starve_generic(queued, monkeypatch):
     queued.commit()
     monkeypatch.setenv('AUTO_DISPATCH','true')
     calls=[]
-    monkeypatch.setattr(dispatch,'_get_next_scheduled_job',lambda pid,**kw:
-        {'id':99,'item_name':'generic'} if kw.get('generic_only') else {'id':42,'item_name':'head','education_submission_id':52})
+    monkeypatch.setattr(dispatch,'_scheduled_candidates',lambda pid: [
+        {'id':42,'item_name':'head','education_submission_id':52}, {'id':99,'item_name':'generic'}])
     monkeypatch.setattr(dispatch,'dispatch_job',lambda pid,jid:(calls.append(jid) or False,'blocked'))
     dispatch.attempt_dispatch(9)
     assert calls == [42,99]

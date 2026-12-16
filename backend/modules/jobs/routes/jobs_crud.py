@@ -184,6 +184,7 @@ def list_jobs(
     q: Optional[str] = None,
     held: Optional[bool] = None,
     unassigned: bool = False,
+    include_next: bool = False,
     response: Response = None,
     # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
@@ -196,6 +197,7 @@ def list_jobs(
 
     The apps' Queue loads active statuses and, separately, jobs finished since local
     midnight (finished_since, order=recent), so neither is cut off by the default limit.
+    include_next marks the next job on each printer when it appears on this page.
     q searches visible jobs. X-Total-Count gives the number matching all filters.
     """
     from modules.jobs.list_query import list_job_rows
@@ -206,7 +208,9 @@ def list_jobs(
         response.headers["X-Total-Count"] = str(total)
     from core.display_names import name_jobs
     from modules.jobs.display_facts import enrich_job_facts
-    return enrich_job_facts(db, name_jobs(db, rows, current_user), current_user)
+    # list_job_rows applies the controlled job predicate before paging, including on the floor.
+    jobs = name_jobs(db, rows, current_user, visibility_checked=True)
+    return enrich_job_facts(db, jobs, current_user, include_next=include_next)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, tags=["Jobs"])

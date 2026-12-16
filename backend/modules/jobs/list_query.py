@@ -163,7 +163,8 @@ def list_job_rows(db, current_user, *, statuses, printer_id, unassigned, held, f
         ordering = (_instant(db, func.coalesce(Job.actual_end, Job.updated_at, Job.created_at)).desc(), Job.id.desc())
     else:
         ordering = (Job.effective_priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id)
-    rows = query.order_by(*ordering).offset(offset).limit(limit).all()
+    from sqlalchemy.orm import selectinload
+    rows = query.options(selectinload(Job.model)).order_by(*ordering).offset(offset).limit(limit).all()
     # A first page that is not full is the whole result; otherwise count the same filters.
     total = len(rows) if offset == 0 and len(rows) < limit else query.order_by(None).count()
     return rows, total

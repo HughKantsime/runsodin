@@ -187,73 +187,157 @@ def _is_quiet_hours_now(now=None, *, printer_id=None, after_plate_clear=False) -
     return quiet
 
 
-def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None, connection=None) -> Optional[dict]:
-    """Find the next scheduled job for this printer with a recorded file path."""
-    from modules.printers.dispatch_start_gates import person_start_refusal
-    from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_jobs, ordered_waiting, row_duration
-    from core.db import engine
-    from sqlalchemy import text
-    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
+def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None, connection=None, preview=False) -> Optional[dict]:
+    """Only a release preview omits missing files. Dispatch must record each refusal."""
+    from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+    jobs = _scheduled_candidates(printer_id, deferred=deferred, now=now, connection=connection)
+    return next((job for job in jobs if (not generic_only or job['education_submission_id'] is None)
+                 and (not preview or print_file_problem(job['stored_path']) is not PrintFileProblem.MISSING)), None)
 
+
+def _scheduled_candidates(printer_id: int, *, deferred=False, now=None, connection=None) -> list[dict]:
+    """The sender retains every attempt, including missing files and reservation retries."""
+    from core.db import engine
     try:
         with (nullcontext(connection) if connection is not None else engine.connect()) as conn:
             if deferred:
                 from core.printer_maintenance import hold_reason
                 if hold_reason(conn, printer_id):
-                    return None
-            now = now or not_before.now_utc()
-            cutoff = not_before.sql_cutoff(now, conn.dialect.name)
-            from core import printer_reservations as calendar
-            reservations = calendar.windows(conn, [printer_id], now).get(printer_id)
-            rows = conn.execute(
-                text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
-                    f"""
-                SELECT j.hold, j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
-                       j.duration_hours, m.build_time_hours, j.quantity, j.submitted_by, j.charged_to_user_id,
-                       s.id AS education_submission_id, pf.stored_path, pf.original_filename
-                FROM jobs j
-                LEFT JOIN education_submissions s ON s.job_id=j.id
-                JOIN models m ON j.model_id=m.id
-                JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
-                WHERE j.printer_id = :pid
-                  AND j.status = 'scheduled'
-                  AND j.hold IS NOT TRUE
-                  AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
-                       OR (:deferred AND (j.not_before > :now OR :has_reservations)
-                           AND EXISTS (SELECT 1 FROM printers p WHERE p.id=j.printer_id AND p.is_active IS TRUE)
-                           AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
-                           AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
-                                           AND busy.status IN ('printing', 'paused'))))
-                  AND pf.stored_path IS NOT NULL
-                  AND pf.stored_path != ''
-                ORDER BY {QUEUE_ORDER_SQL}
-                """),
-                {"pid": printer_id, "deferred": deferred, "now": cutoff, "has_reservations": bool(reservations)},
-            ).fetchall()
-            from core.controlled_parts import dispatch_refusal
-            members = calendar.memberships(conn, rows) if reservations else {}
-            candidates = []
-            for row in rows:
-                gate = person_start_refusal(row._mapping, now)
-                if gate not in (None, "not_before") or dispatch_refusal(conn, row.id, printer_id):
-                    continue
-                reserved = reservations and calendar.job_conflict(reservations, row, members, now, row_duration(row))
-                # Deferred picks are only used to retain the idle retry marker.
-                # Replay runs a fresh normal pick before it may send anything.
-                if bool(gate or reserved) == deferred:
-                    candidates.append(row)
-            candidates = ordered_jobs(conn, candidates,
-                {row.id for row in candidates if row.education_submission_id is not None},
-                now=now, duration=row_duration)
-            waiting = ordered_waiting(conn, printer_id)
-            head = waiting[0]['id'] if waiting and not waiting[0]['hold'] else None
-            # A blocked/pending head stalls Education only; generic candidates remain.
-            return next((dict(row._mapping) for row in candidates
-                if row.education_submission_id is None or (not generic_only and row.id == head)), None)
+                    return []
+            candidates, _ = _candidates_by_printer(conn, {printer_id}, deferred=deferred, now=now)
+            return [dict(row._mapping) for row in candidates.get(printer_id, [])]
     except Exception as e:
         log.error(f"[dispatch] Job lookup failed for printer {printer_id}: {e}")
-        return None
+        return []
 
+
+def _ordered_groups(conn, groups, now):
+    """Keep shortest-first and Education slots local to each printer, with one settings read."""
+    from modules.jobs.services import get_job_order, ordered_jobs, row_duration
+    mode = get_job_order(conn) if any(len(group) > 1 for group in groups.values()) else "queue"
+    for pid, group in groups.items():
+        education = {r.id for r in group if r.education_submission_id is not None}
+        yield pid, ordered_jobs(conn, group, education, now=now, duration=row_duration, mode=mode)
+
+
+def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False):
+    """Order eligible work separately per printer. Reservations affect starts, not the floor."""
+    from collections import defaultdict
+    from sqlalchemy import bindparam, text
+    from core import printer_reservations as calendar
+    from core.controlled_parts import refused_dispatch_jobs
+    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
+    from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_waiting_for_printers, row_duration
+    from modules.printers.dispatch_start_gates import person_start_refusal
+
+    now = now or not_before.now_utc()
+    reservations = {} if display else calendar.windows(conn, printer_ids, now)
+    rows = conn.execute(
+        text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant order and selected file fragments; values are bound
+            f"""
+        SELECT j.hold, j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
+               j.duration_hours, m.build_time_hours, j.quantity, j.submitted_by, j.charged_to_user_id,
+               s.id AS education_submission_id, pf.stored_path, pf.original_filename,
+               pf.id AS resolved_file, p.tags AS printer_tags
+        FROM jobs j
+        LEFT JOIN education_submissions s ON s.job_id=j.id
+        JOIN models m ON j.model_id=m.id
+        JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
+        LEFT JOIN printers p ON p.id=j.printer_id
+        WHERE j.printer_id IN :pids
+          AND j.status = 'scheduled'
+          AND j.hold IS NOT TRUE
+          AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
+               OR (:deferred AND (j.not_before > :now OR j.printer_id IN :reserved)
+                   AND p.is_active IS TRUE
+                   AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
+                   AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
+                                   AND busy.status IN ('printing', 'paused'))))
+        ORDER BY {QUEUE_ORDER_SQL}
+        """).bindparams(bindparam('pids', expanding=True), bindparam('reserved', expanding=True)),
+        {"pids": list(printer_ids), "deferred": deferred, "now": not_before.sql_cutoff(now, conn.dialect.name),
+         "reserved": list(reservations)},
+    ).all()
+    members = calendar.memberships(conn, rows) if reservations else {}
+    refused = refused_dispatch_jobs(conn, rows)
+    eligible = defaultdict(list)
+    for row in rows:
+        gate = person_start_refusal(row._mapping, now)
+        if gate not in (None, "not_before") or row.id in refused:
+            continue
+        windows = reservations.get(row.printer_id)
+        reserved = windows and calendar.job_conflict(windows, row, members, now, row_duration(row))
+        # Deferred picks only retain the idle retry marker. Replay makes a fresh normal pick.
+        if bool(gate or reserved) == deferred:
+            eligible[row.printer_id].append(row)
+
+    heads = {}
+    for job in ordered_waiting_for_printers(conn, printer_ids):
+        heads.setdefault(job['printer_id'], job)
+    result = {}
+    for pid, ordered in _ordered_groups(conn, eligible, now):
+        # A blocked/pending head stalls Education only. Generic candidates remain.
+        first = heads.get(pid)
+        head = first['id'] if first and not first['hold'] else None
+        result[pid] = [r for r in ordered if r.education_submission_id is None or r.id == head]
+    return result, heads
+
+
+def _preview_ids(groups):
+    """Unlike a send, a preview can skip a missing file without recording a refusal."""
+    from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+    picks = {}
+    for pid, candidates in groups.items():
+        for job in candidates:
+            if print_file_problem(job.stored_path) is not PrintFileProblem.MISSING:
+                picks[pid] = job.id
+                break
+    return picks
+
+
+def preview_jobs(conn, printer_ids):
+    candidates, _ = _candidates_by_printer(conn, printer_ids)
+    return _preview_ids(candidates)
+
+
+def next_on_printers(conn, printer_ids):
+    """Pick before visibility filtering. Only an already-visible job can receive a marker."""
+    from collections import defaultdict
+    from sqlalchemy import bindparam, text
+    from modules.jobs.services import QUEUE_ORDER_SQL, job_pin, not_before
+
+    if not printer_ids:
+        return {}
+    now = not_before.now_utc()
+    candidates, heads = _candidates_by_printer(conn, printer_ids, now=now, display=True)
+    picks = {pid: (jid, 'next') for pid, jid in _preview_ids(candidates).items()}
+    remaining = printer_ids - picks.keys()
+    if not remaining:
+        return picks
+
+    # A pending pin is stored in target_filter until assignment. Scheduled work takes precedence.
+    rows = conn.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant order and bound printer ids
+        f"""SELECT j.id,j.status,j.printer_id,j.target_type,j.target_filter,j.priority,j.queue_position,
+                   j.created_at,j.not_before,j.duration_hours,m.build_time_hours,j.quantity,s.id AS education_submission_id
+            FROM jobs j LEFT JOIN models m ON j.model_id=m.id
+            LEFT JOIN education_submissions s ON s.job_id=j.id
+            WHERE j.status IN ('scheduled','pending','submitted')
+              AND (j.printer_id IN :pids OR (j.printer_id IS NULL AND COALESCE(NULLIF(j.target_type, ''), 'specific') = 'specific' AND j.target_filter IS NOT NULL))
+            ORDER BY {QUEUE_ORDER_SQL}""").bindparams(bindparam('pids', expanding=True)), {'pids': list(remaining)})
+    waiting = defaultdict(list)
+    for row in rows:
+        pid = row.printer_id or job_pin(row)
+        if pid not in remaining:
+            continue
+        if (row.education_submission_id is not None and row.printer_id is not None
+                and row.status != 'submitted' and row.id != heads.get(pid, {}).get('id')):
+            continue
+        waiting[pid].append(row)
+    for pid, group in waiting.items():
+        waiting[pid] = [r for r in group if r.status == 'scheduled'] or group
+    for pid, ordered in _ordered_groups(conn, waiting, now):
+        picks[pid] = (ordered[0].id, 'waiting')
+    return picks
 
 
 def _load_job(job_id: int, *, connection=None) -> Optional[dict]:

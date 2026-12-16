@@ -1,19 +1,19 @@
 import { useState, type ReactNode } from 'react'
 import { isRackPrinter } from '../../utils/shared'
 import { useQuery } from '@tanstack/react-query'
-import { printJobs, jobs } from '../../api'
+import { printJobs } from '../../api'
 import { canAccessPage } from '../../permissions'
 import type { Printer } from '../../types'
 import PrinterCard from './PrinterCard'
 import PrinterRows from './PrinterRows'
-import { activePrint, nextJob, useNow, readQueue } from './data'
+import { activePrint, nextJob, useNow, useFoundryQueue } from './data'
 import useCameraList from '../../hooks/useCameraList'
 import CameraView from './CameraView'
 import PauseCause, { PauseCauseSuppressed } from '../printers/PauseCause'
 
 export function usePrinterJobs() {
   const prints = useQuery({ queryKey: ['print-jobs', 'foundry-running'], queryFn: () => printJobs.list({ status: 'running', limit: 1000 }), refetchInterval: 30000 })
-  const queue = useQuery({ queryKey: ['jobs', 'foundry'], queryFn: readQueue, enabled: canAccessPage('jobs') || canAccessPage('timeline'), refetchInterval: 30000 })
+  const queue = useFoundryQueue()
   return { prints: prints.data || [], queue: queue.data || [], error: prints.isError || queue.isError }
 }
 export function ManagedPrinter({ printer, children, selection }: { printer: Printer; children: ReactNode; selection?: ReactNode }) {

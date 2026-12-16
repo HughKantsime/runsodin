@@ -17,7 +17,7 @@
     "frontend/src/components/auth/APITokenManager.tsx": "a9675bcc697be57e1023e3b37c4fec2124bf1fb968d9d939203949c588947cbc",
     "frontend/src/components/auth/OIDCBootstrap.tsx": "83c2d1d576267472781f01f9c6fe96d58686e68e3df5f6c051a59c89a8f6cf2a",
     "frontend/src/components/auth/RoleGate.tsx": "6edc132c33b5cb752a1e23679768750b9afbc458ad3ec1f2414b2cdf12448c09",
-    "frontend/src/components/foundry/PrinterRows.tsx": "3d9968d35fa7f82f6111b7f2686f6658a48821ed3270077028513aad0632124d",
+    "frontend/src/components/foundry/PrinterRows.tsx": "4c6f38b43ffaac654a487d44a9bbd4913d6e135655f40d9eca4d35d25f2384ea",
     "frontend/src/components/inventory/BulkReceive.tsx": "5f109020a45b016b4d4ef0db586fb3762f24f61470ef363bcc558941e21b539a",
     "frontend/src/components/inventory/FilamentLibraryView.tsx": "d7dc7e788694fe040cc4b600d9f71beba2a4aac1f0b475dd25e30c70bc41c241",
     "frontend/src/components/inventory/SpoolmanLinkConflicts.tsx": "97125ef3561630e63a03bca338d6e1e7478085c65f763e3fb3b3996bb0379c91",
@@ -61,7 +61,7 @@
     "frontend/src/pages/analytics/Utilization.tsx": "ef1eef0b39accce6e94431d6d5c8134c84a435dc0bd8bd68adead07d1ab62c57",
     "frontend/src/pages/archives/Archives.tsx": "7033b3dac28eb5c10d90689fc10560648c8937d2372390707087c6c95b0368fd",
     "frontend/src/pages/archives/Timelapses.tsx": "dc972ce917f9ae7b3eb2ce50063d107b1d28b833592b6c255a30a6e41f6b934d",
-    "frontend/src/pages/dashboard/Dashboard.tsx": "d6899a9868f8837013d9b9c25b80c54711233d63ca8e94f2991818e8849bdee2",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "bec19999dea648aeabbda2673c416dfbe2819ca42f46db95c8a4b8d0a1aeade5",
     "frontend/src/pages/dashboard/Overlay.tsx": "71eb686443427599a0fc936642817735754e9715c0382b0ec8d07c32bf2fb488",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
@@ -98,7 +98,7 @@
     "reason": "These files changed in 2.0.42 and 2.0.43 (pause cause, tray settings, outcome correction, timelapse re-check, audit CSV notice, planned mappings). Their digests were re-pinned from the merged release; every other digest is unchanged from 3d372ba2. Classic is verified by pixel comparison against the pre-Foundry 2.0.43 frontend."
   },
   "printer_live_values_changes": {
-    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists. Use each card’s printer status for its controls. Offer Cancel only for scheduled and pending jobs.",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists. Use each card’s printer status for its controls. Offer Cancel only for scheduled and pending jobs. Give the scheduled label readable contrast.",
     "frontend/src/App.tsx": "Share the existing print control state between the floating panel, cards, and detail.",
     "frontend/src/components/printers/EmergencyStop.tsx": "Render the shared controls in the floating panel and respect each model’s unavailable commands. Pass the selected printer state to its controls.",
     "frontend/src/components/printers/PrinterCard.tsx": "Show the age of the last readings and use the card’s printer state to explain control availability.",

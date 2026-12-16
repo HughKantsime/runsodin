@@ -399,8 +399,8 @@ def test_b136_auto_dispatch_skips_during_quiet_hours_and_runs_outside(review_db,
     monkeypatch.setattr(dispatch, "_get_printer_info", lambda pid: {"api_type": "bambu"})
     monkeypatch.setattr(
         dispatch,
-        "_get_next_scheduled_job",
-        lambda pid, generic_only=False: {"id": 999, "item_name": "Night job"},
+        "_scheduled_candidates",
+        lambda pid: [{"id": 999, "item_name": "Night job"}],
     )
     dispatched = []
     monkeypatch.setattr(dispatch, "dispatch_job", lambda pid, jid: (dispatched.append((pid, jid)) or True, "ok"))
@@ -475,7 +475,7 @@ def test_b136_unreadable_quiet_hours_block_auto_dispatch(review_db, monkeypatch,
                           {"saved": saved})
         review_db.commit()
     monkeypatch.setattr(dispatch, "_get_printer_info", lambda pid: {"api_type": "bambu"})
-    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", lambda pid: {"id": 999, "item_name": "Part"})
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda pid: [{"id": 999, "item_name": "Part"}])
     monkeypatch.setattr(dispatch, "dispatch_job", lambda *args: pytest.fail("unexpected print start"))
     with caplog.at_level("WARNING"):
         dispatch.attempt_dispatch(9)
@@ -883,7 +883,7 @@ def test_fresh_idle_transition_consumes_existing_marker_after_dispatch(review_db
         return True, "ok"
 
     monkeypatch.setattr(dispatch, "_get_printer_info", lambda pid: {"api_type": "bambu"})
-    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", lambda pid: {"id": 999, "item_name": "Part"})
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda pid: [{"id": 999, "item_name": "Part"}])
     monkeypatch.setattr(dispatch, "dispatch_job", run_job)
     mqtt_printer.PrinterMonitor._try_dispatch(SimpleNamespace(printer_id=9, name="test"))
     quiet_dispatch.retry_quiet_dispatches()

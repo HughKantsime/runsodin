@@ -196,11 +196,7 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
         </div>
         <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
           {job.status === 'scheduled' && (
-            <span className={clsx('px-2 py-1 rounded-md text-xs font-medium',
-              job.status === 'scheduled' ? 'bg-blue-900/30 text-[var(--status-printing)]' :
-              job.status === 'pending' ? 'bg-amber-900/30 text-amber-400' :
-              'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]'
-            )}>{job.status}</span>
+            <span className="px-2 py-1 rounded-md text-xs font-medium bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)]">{job.status}</span>
           )}
           {canDo('jobs.complete') && job.status === 'printing' && (
             <button onClick={() => onComplete(job.id)} className="p-1.5 md:p-2 bg-green-600 hover:bg-green-500 rounded-md transition-colors" aria-label="Mark job complete">

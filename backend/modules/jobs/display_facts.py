@@ -42,7 +42,7 @@ def _recovery_printers(db, printers, actor):
     return result
 
 
-def enrich_job_facts(db, jobs, actor):
+def enrich_job_facts(db, jobs, actor, *, include_next=False):
     """Display facts for already-visible jobs: nozzle/slot selections and what each job waits for."""
     from sqlalchemy import or_
     from modules.printers.models import Printer
@@ -67,6 +67,17 @@ def enrich_job_facts(db, jobs, actor):
                 and (check_org_access(actor, p.org_id) or p.shared)]
     facts = read_facts(db, printers)
     visible = {p.id: p for p in printers}
+    # Pick from the complete queues, then mark only rows visible on this page.
+    # A hidden winner must never promote the next visible job.
+    if include_next:
+        from modules.printers.services import next_on_printers
+        targets = {job.id: job.printer_id or job_pin(job) for job in jobs
+                   if job.status in ('pending', 'scheduled', 'submitted')}
+        picks = next_on_printers(db.connection(), set(targets.values()) & visible.keys())
+        for job in jobs:
+            pick = picks.get(targets.get(job.id))
+            job.next_on_printer = pick[1] if pick and pick[0] == job.id else None
+
     from modules.jobs.no_start import no_start_states
     from modules.jobs.print_failure import jobs_with_completed_reject
     blocked = jobs_with_completed_reject(db, [j.id for j in jobs if j.status == 'failed'])
