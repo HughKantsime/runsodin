@@ -43,11 +43,11 @@ def observe(monitor, report, now):
     """
     inputs = dict(getattr(monitor, '_ams_inputs', {}))
     present = _present_units(report)
-    if present is None:
-        present = getattr(monitor, '_ams_present', None)
-    monitor._ams_present = present
     if isinstance(report, dict) and report.get('ams') == []:
         inputs = {}  # The printer says no AMS is attached.
+    elif present is None:
+        present = getattr(monitor, '_ams_present', None)
+    monitor._ams_present = present
     # Rack identity can arrive later in get_version.
     reported = set()
     for layout in (None, *RACK_LAYOUTS.values()):
@@ -92,12 +92,16 @@ def capture(monitor, runtime, rack, connection=None):
     samples = getattr(monitor, '_ams_zones' if rack else '_ams_plain', {})
     committed = getattr(monitor, '_ams_dry_status', {})
     changes = getattr(monitor, '_ams_dry_changes', {})
-    entries = []
+    before_reset = getattr(monitor, '_ams_dry_before_reset', set())
+    # A unit that is gone must not leave its last warning as the newest reading.
+    gone = [(index, dict.fromkeys(('humidity', 'temperature', 'humidity_percent')), {})
+            for index, status in committed.items() if index not in samples and status not in (None, 'off')]
+    entries = gone
     for index, (seen, sample, status_seen) in samples.items():
         drying = sample.get('drying', {})
         if rack and now - seen > 2 * AMS_ENV_INTERVAL and drying.get('status') not in ('error', 'heat_out_of_control'):
             continue
-        if sample.get('ends_only') and committed.get(index) in (None, 'off'):
+        if sample.get('ends_only') and committed.get(index) in (None, 'off') and index not in before_reset:
             continue
         # The minutes count down while drying, so a silent countdown is not current.
         # Other states, above all a fault, stay until the printer reports a change or disconnects.
@@ -142,6 +146,7 @@ def capture(monitor, runtime, rack, connection=None):
         if committed.get(index) != status and (index in committed or status not in (None, 'off')):
             monitor._ams_drying_changed = True
         committed[index] = status
+        before_reset.discard(index)
         if not regular:
             changes[index] = now
     monitor._ams_dry_status = committed

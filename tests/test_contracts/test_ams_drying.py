@@ -132,16 +132,31 @@ def test_unit_numbers_follow_the_units_that_exist(inventory, offline_store):
         assert numbers() == {0: 2, 1: 3}
     count = len(readings(offline_store))
     send({'ams': {'ams_exist_bits': '1', 'ams': units[:1]}}, 6600)
+    # The unplugged unit gets one empty row, which ends its 'drying'.
+    assert sorted(r[:3] for r in readings(offline_store)[count:]) == [(0, 2, None), (1, None, None)]
+    count = len(readings(offline_store))
+    send({'ams': {'ams_exist_bits': '1', 'ams': units[:1]}}, 6910)
     assert [r[:2] for r in readings(offline_store)[count:]] == [(0, 2)]
 
 
-def test_detached_ams_stops_writing_its_fault(inventory, offline_store):
-    send, _, _ = inventory
-    send({'fun2': '20', 'ams': {'ams': [{'id': '0', 'info': '63', 'humidity': '2'}]}})
+def test_detached_ams_clears_its_fault(inventory, offline_store):
+    send, view, _ = inventory
+    units = [{'id': '0', 'info': '03', 'humidity': '2'}, {'id': '128', 'info': '64', 'humidity': '3'}]
+    send({'fun2': '20', 'ams': {'ams_exist_bits': '11', 'ams': units}})
+    assert view()['ams_drying'][0]['unit'] == 1
+    send({'ams': {'ams_exist_bits': '1', 'ams': units[:1]}}, 2005)
+    assert 'ams_drying' not in view()
+    # Attached again with the same fault: shown after the 30 second limit, not at the next five-minute row.
+    send({'ams': {'ams_exist_bits': '11', 'ams': units}}, 2040)
+    assert view()['ams_drying'][0]['status'] == 'heat_out_of_control'
+    send({'ams': {'ams': []}}, 2080)
+    assert 'ams_drying' not in view()
     count = len(readings(offline_store))
-    for at in (2310, 2620):
-        send({'ams': {'ams': []}}, at)
+    send({'ams': {'ams': []}}, 2400)
     assert len(readings(offline_store)) == count
+    # A single HT afterwards is the first unit.
+    send({'ams': {'ams': units[1:]}}, 2440)
+    assert view()['ams_drying'][0]['unit'] == 0
 
 
 def test_fault_without_climate_readings_is_ended_by_off(inventory, offline_store):
@@ -158,27 +173,18 @@ def test_fault_without_climate_readings_is_ended_by_off(inventory, offline_store
     assert len(readings(offline_store)) == count
 
 
-def test_same_fault_is_written_at_once_after_a_reconnect():
-    from types import SimpleNamespace
-    from modules.printers.monitors import ams_environment
-    monitor = SimpleNamespace(_state={'fun2': '20'}, printer_id=199, name='x', _last_ams_env=1990)
-    written = []
-
-    class Connection:
-        def __enter__(self): return self
-        def __exit__(self, *exc): return False
-        def execute(self, sql, values=()): written.append(values)
-        def commit(self): pass
-        def rollback(self): pass
-
-    runtime = SimpleNamespace(time=SimpleNamespace(time=lambda: 2000), get_db=Connection,
-                              log=SimpleNamespace(debug=lambda *_: None))
-    fault = {'ams': [{'id': '0', 'info': '63', 'humidity': '2'}]}
-    for expected in (1, 1):
-        ams_environment.observe(monitor, fault, 2000)
-        ams_environment.capture(monitor, runtime, False)
-        assert len(written) == expected
-    monitor._ams_inputs, monitor._ams_dry_status, monitor._ams_dry_changes = {}, {}, {}  # as reset_mqtt does
-    ams_environment.observe(monitor, fault, 2000)
-    ams_environment.capture(monitor, runtime, False)
-    assert len(written) == 2
+@pytest.mark.parametrize('after', ['63', '03'])
+def test_reconnect_confirms_or_ends_a_stored_fault(inventory, offline_store, v2_offline_monitor, after):
+    from modules.printers.monitors.live_state import reset_mqtt
+    send, view, _ = inventory
+    monitor, _, runtime = v2_offline_monitor
+    unit = {'id': '0', 'humidity_raw': '0', 'temp': '0.0'}
+    send({'fun2': '20', 'ams': {'ams': [{**unit, 'info': '63'}]}})
+    count = len(readings(offline_store))
+    for _ in range(2):  # A second drop before the first report changes nothing.
+        reset_mqtt(monitor, runtime)
+    assert 'fun2' not in monitor._state and not monitor._ams_inputs and monitor._ams_present is None
+    send({'mc_percent': 0}, 2035)
+    send({'fun2': '20', 'ams': {'ams': [{**unit, 'info': after}]}}, 2036)
+    assert len(readings(offline_store)) == count + 1
+    assert bool(view().get('ams_drying')) is (after == '63')
