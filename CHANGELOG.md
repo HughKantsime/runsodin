@@ -23,19 +23,10 @@ All notable changes to O.D.I.N. are documented here.
 - Elegoo Centauri Carbon 2 (Experimental) now accepts manual sends of single-tool `.gcode` files on stock firmware. A platform administrator can turn on **Allow job sending (Experimental)** for each printer. It is off by default. Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.
 - On Pro, Education and Enterprise, the next visit list shows which plates to clear, which jobs are next and what filament to bring. On a phone you can check off items and confirm cleared plates.
 - Groundwork for choosing which printers and users stay active under license limits. This has no effect unless license enforcement is turned on.
-- Two-nozzle Bambu printers: each AMS slot shows which nozzle it feeds, in the web app and the API.
-- ODIN alerts administrators when the data disk is nearly full (under 10% or 2 GB free). The alert repeats at most once a day while space stays low, and a new drop counts as a new alert only after free space has recovered to at least 12% and 3 GB.
-- Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.
-- The filament library can be filtered by your filament custom fields, with the same controls as the Spools page.
 
 ### Changed
 
 - Send Test Email now tells you whether the mail server accepted the message and explains what went wrong if it did not.
-- When Spoolman does not confirm a new filament deduction, ODIN waits for an administrator to send it again, mark it as sent or set it aside. Check Settings or the spool to see which deliveries need attention. A deduction that Spoolman provably never received is retried automatically, and a queued deduction stays with the Spoolman server it was created for if you change the URL.
-- The low-filament alert is now called “Spool Low” everywhere, including in delivered alert titles. Update any automations that match the old title “Low Spool” or “Spool running low”.
-- On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a Klipper printer with one confirmed filament slot or a Bambu print that used one identified tray. Rack-fed Bambu H3C prints and controlled reprints can be settled by hand.
-- On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If filament use was already logged by hand on that spool since the print started, ODIN skips the automatic deduction and asks you to settle the print.
-- PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
 
 ### Fixed
 
@@ -55,14 +46,36 @@ All notable changes to O.D.I.N. are documented here.
 - A print’s measured energy and cost now survive an ODIN restart mid-print. If ODIN cannot tell whether a reading belongs to that print, it leaves the figure blank.
 - Interrupted timelapse recordings and edits no longer block deletion after a restart. Administrators can release a recording with missing or changed files and see which files ODIN left on disk.
 - A spool you weigh keeps that weight when the printer’s next AMS reading agrees with it, instead of being rounded to the AMS percentage.
+
+## [2.11.0] - 2026-12-15
+
+
+<!-- summary: Weekly train release. New: on two-nozzle Bambu printers each AMS slot shows the nozzle it feeds; an alert when the data disk is nearly full; an Export control for spools and the filament library (CSV or JSON, on plans that include export); the filament library can be filtered by custom fields. Changed: a Spoolman deduction that Spoolman does not confirm waits for an administrator; the low-filament alert is called Spool Low everywhere, so automations matching the old titles need updating; on installations without organisations, prints started at the printer can deduct measured filament. Fixed: alerts held in quiet hours always reach the digest; the all-printers live status no longer contacts each printer; Bambu Studio 2.09 plates for the H2D and H2S upload again; maintenance alerts follow the licence; several Bambu Lab H3C fixes for positions fed from outside the AMS (Experimental). Many smaller fixes. Four database migrations run on update; no setting to change. -->
+
+### Added
+
+- Two-nozzle Bambu printers: each AMS slot shows which nozzle it feeds, in the web app and the API.
+- ODIN alerts administrators when the data disk is nearly full (under 10% or 2 GB free). The alert repeats at most once a day while space stays low, and a new drop counts as a new alert only after free space has recovered to at least 12% and 3 GB.
+- Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.
+- The filament library can be filtered by your filament custom fields, with the same controls as the Spools page.
+
+### Changed
+
+- When Spoolman does not confirm a new filament deduction, ODIN waits for an administrator to send it again, mark it as sent or set it aside. Check Settings or the spool to see which deliveries need attention. A deduction that Spoolman provably never received is retried automatically, and a queued deduction stays with the Spoolman server it was created for if you change the URL.
+- The low-filament alert is now called “Spool Low” everywhere, including in delivered alert titles. Update any automations that match the old title “Low Spool” or “Spool running low”.
+- On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a Klipper printer with one confirmed filament slot or a Bambu print that used one identified tray. Rack-fed Bambu H3C prints and controlled reprints can be settled by hand.
+- On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If filament use was already logged by hand on that spool since the print started, ODIN skips the automatic deduction and asks you to settle the print.
+- PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
+
+### Fixed
+
 - Timeline: the Reserve label is no longer covered by the current-time line.
 - On two-nozzle Bambu printers, ODIN checks that a one-filament file’s AMS slot feeds the nozzle it needs. When ODIN chooses the tray, it prefers a matching spool on the correct nozzle.
 - Filament demand sets aside stock for printing and paused jobs first, then names the first job that will run short by scheduled start and shows its time in the farm’s time zone. Shortage alerts include that time when available and say when the shortage is for orders owed. Scanning on a device without a camera opens manual entry with a message explaining why. Order Profit & Loss identifies costs ODIN does not measure.
 - The camera address hint in the printer form now names every address type ODIN accepts for that printer.
 - On the Jobs page, a printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
 - Printer cards now say when Pause, Resume and Stop are hidden because of your role, or because ODIN cannot reach the server. The emergency panel also identifies commands a printer model does not support.
-- If you turn off a quiet-hours digest while it is being sent, ODIN skips the remaining deliveries. It also skips alerts that pass the 48-hour limit between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it.
-- Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries. Alerts held for more than 48 hours expire. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.
+- Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries, including the rest of a digest that is being sent. Alerts held for more than 48 hours expire, also between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.
 - The all-printers live status in the API uses the latest readings from ODIN’s monitors. Polling the fleet no longer opens a connection to each printer or waits for printers to respond. Each entry includes the time ODIN last heard from that printer. A printer’s job name appears only while a print is running.
 - A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.
 - Plates sliced with Bambu Studio 2.09 for the H2D and H2S are no longer refused at upload.
