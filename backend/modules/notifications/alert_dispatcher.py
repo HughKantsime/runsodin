@@ -435,7 +435,7 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
-    *, operator_group=RESOURCE_SCOPE, handoff_source="direct", automatic_skip=False,
+    *, operator_group=RESOURCE_SCOPE, handoff_source="direct", automatic_skip=False, superseded=False,
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -453,7 +453,8 @@ def stage_alert(
         if not lock_queue_alert(db, job_id, alert_type):
             return None
         db.flush()
-        if automatic_skip and alert_type == AlertType.QUEUE_SKIPPED:
+        # `superseded`: a newer reason went out without an in-app record, so this history is stale.
+        if automatic_skip and not superseded and alert_type == AlertType.QUEUE_SKIPPED:
             # Only the latest obstacle matters, even if read or dismissed. An
             # older unread A must not hide a new A after B or a booking.
             previous = db.query(Alert.metadata_json).filter(

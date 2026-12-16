@@ -211,6 +211,52 @@ def test_skip_without_in_app_history_is_staged_once(farm, monkeypatch):
     for minute in (0, 15, 30, 1500):
         planner.tick(db, now + timedelta(minutes=minute))
     assert len(staged) == 1
+    # Holding the job while another one is planned is not a new reason.
+    for hold, minute in ((True, 1501), (False, 1502)):
+        db.execute(text("UPDATE jobs SET hold=:hold WHERE id=901"), {"hold": hold})
+        add_jobs(db, 400 + minute)
+        planner.tick(db, now + timedelta(minutes=minute))
+    assert len(staged) == 1
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_an_old_in_app_alert_does_not_hide_a_returning_reason(farm, monkeypatch):
+    """The owner turns in-app alerts off; the reason changes by email only, then comes back."""
+    from modules.notifications import alert_dispatcher
+    planner, db = farm
+    db.add(AlertPreference(user_id=3, alert_type=AlertType.QUEUE_SKIPPED, in_app=True, email=True, browser_push=False))
+    db.execute(text("UPDATE jobs SET quantity=NULL,charged_to_user_id=3 WHERE id=901"))
+    db.commit()
+    staged = []
+    monkeypatch.setattr(alert_dispatcher, "deliver_staged_alert", lambda db, plan: staged.append(plan) if plan else None)
+    now = not_before.now_utc()
+    planner.tick(db, now)
+    db.execute(text("UPDATE alert_preferences SET in_app=FALSE"))
+    for minute, active in enumerate((False, True, True), 1):
+        db.execute(text("UPDATE printers SET is_active=:active"), {"active": active})
+        db.commit()
+        planner.tick(db, now + timedelta(minutes=20 * minute))
+    assert len(staged) == 3
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_a_waiting_manual_run_holds_no_transaction(farm):
+    _, db = farm
+    db.execute(text("UPDATE jobs SET item_name='Edited' WHERE id=901"))
+    scheduler._run_lock.acquire()
+    with ThreadPoolExecutor(1) as pool, Session(db.get_bind()) as other:
+        waiting = pool.submit(scheduler.run_scheduler, db)
+        try:
+            for _ in range(100):
+                seen = other.execute(text("SELECT item_name FROM jobs WHERE id=901")).scalar_one()
+                other.rollback()
+                if seen == "Edited":
+                    break
+                Event().wait(.02)
+        finally:
+            scheduler._run_lock.release()  # Always let the pool finish.
+        assert waiting.result(timeout=10).scheduled_count == 1
+        assert seen == "Edited", "The waiting run still holds its transaction"
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)

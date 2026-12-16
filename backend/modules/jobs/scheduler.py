@@ -499,7 +499,8 @@ class Scheduler(SchedulerPlanning):
             plan = stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
                 f"Job could not be scheduled: {row['item_name'] or 'Untitled'}",
                 result.waiting_reasons[job_id],
-                job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator], automatic_skip=automatic)
+                job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator], automatic_skip=automatic,
+                superseded=job_id in planner.external_skips)
             if plan is not None:
                 plans.append(plan)
                 if automatic and not plan.alerts_created:
@@ -519,7 +520,11 @@ class Scheduler(SchedulerPlanning):
         db.commit()
         # Only committed outcomes may suppress later automatic deliveries.
         if automatic:
-            planner.external_skips = external_skips
+            # A job left out of this run, such as a held one, keeps its record.
+            waiting = set(db.execute(text("SELECT id FROM jobs WHERE status='pending'")).scalars()) if planner.external_skips else ()
+            examined = {job_id for job_id, reason in skipped if reason not in ("job_busy", "printer_busy")}
+            kept = {i: skip for i, skip in planner.external_skips.items() if i in waiting and i not in examined}
+            planner.external_skips = {**kept, **external_skips}
         elif planner.external_skips:
             for assignment in result.assignments:
                 planner.external_skips.pop(assignment.job_id, None)
@@ -757,11 +762,8 @@ def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None, *, auto
     if not _run_lock.acquire(blocking=False):
         if automatic_at is not None:
             return None
-        # As in _run_once, never wait for a planner that may need the
-        # caller's license policy lock at commit.
-        from core import license_lock
-        if license_lock.enabled():
-            db.commit()
+        # Never wait while holding a transaction the running planner may need.
+        db.commit()
         _run_lock.acquire()
     try:
         return Scheduler(config or SchedulerConfig.from_saved_settings(db), automatic_at=automatic_at).run(db)
