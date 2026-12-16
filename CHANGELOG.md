@@ -97,6 +97,10 @@ All notable changes to O.D.I.N. are documented here.
 - Buttons in the audit integrity settings are styled like the rest of ODIN.
 - Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
 
+### Security
+
+- New email settings check the mail server's certificate by default when using TLS. Existing settings stay unchanged, with a notice in Settings → Notifications if the check is off.
+
 ## [2.10.0] - 2026-12-08
 
 

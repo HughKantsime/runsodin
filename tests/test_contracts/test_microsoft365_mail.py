@@ -66,6 +66,10 @@ def peers(monkeypatch):
             state.events.append(("tls", kw))
             if state.failure == "tls":
                 raise ssl.SSLError(RAW)
+            if state.failure == "certificate":
+                error = ssl.SSLCertVerificationError(RAW)
+                error.verify_code = 18
+                raise error
 
         def docmd(self, verb, args):
             scheme, data = args.split()
@@ -219,7 +223,7 @@ def test_reason_is_logged_without_secrets(peers, caplog):
 
 
 def test_legacy_password_defaults_and_anonymous_relay(peers):
-    mail.open_mail(dict(PASSWORD, use_tls=False))
+    mail.open_mail(dict(PASSWORD, use_tls=False, verify_certificate=True))
     mail.open_mail({"host": "relay.example"})
     assert peers.connections == [("relay.example", 25, {"timeout": 10}), ("relay.example", 587, {"timeout": 10})]
     assert peers.events == [("login", PASSWORD["username"], PASSWORD["password"]), ("tls", {})]
@@ -244,6 +248,7 @@ def check_settings(client, db, peers):
     shown = client.get("/smtp-config").json()
     assert shown == dict(enabled=True, auth="microsoft365", tenant_id=M365["tenant_id"], client_id=APP,
                          username=M365["username"], from_address=M365["username"], password_set=False,
+                         verify_certificate=True, ca_certificate="",
                          client_secret_set=True, host="smtp.office365.com", port=587, use_tls=True, base_url="")
     assert client.put("/smtp-config", json=blank).status_code == 200
     assert stored()["client_secret"] == secret
@@ -313,12 +318,19 @@ def test_diagnostics_and_itar(admin_api, notif_env, peers, monkeypatch):
     assert not peers.requests and not peers.connections
 
 
-@pytest.mark.parametrize("settings", [PASSWORD, M365], ids=["password", "microsoft365"])
+@pytest.mark.parametrize("settings", [
+    PASSWORD, dict(PASSWORD, verify_certificate=True), dict(PASSWORD, verify_certificate=False),
+    dict(M365, verify_certificate=False),
+], ids=["legacy", "checked", "unchecked", "microsoft365"])
 def test_all_five_senders(admin_api, notif_env, peers, settings):
     from modules.notifications import channels, alert_dispatcher
     from modules.organizations import routes_users, routes_auth
     from modules.reporting import report_runner
-    assert admin_api.put("/smtp-config", json=settings).status_code == 200
+    if settings is PASSWORD:
+        notif_env.add(SystemConfig(key="smtp_config", value=dict(PASSWORD, password=crypto.encrypt(PASSWORD["password"]))))
+        notif_env.commit()
+    else:
+        assert admin_api.put("/smtp-config", json=settings).status_code == 200
     for sender in (routes_users, routes_auth):
         assert sender._send_odin_email(notif_env, "admin@example.test", "Subject", "Body")
     assert report_runner.send_report_email(report_runner.get_smtp_config(notif_env), "admin@example.test", "Subject", "Body")
@@ -327,13 +339,31 @@ def test_all_five_senders(admin_api, notif_env, peers, settings):
     alert_dispatcher._deliver_email(notif_env, 3, "Subject", "Body", "info")
     assert peers.accepted.wait(timeout=5) and len(peers.sent) == 5
     assert all(msg["From"] == settings["username"] for msg in peers.sent)
-    if settings is PASSWORD:
+    if settings.get("auth") != "microsoft365":
         assert not peers.requests
-        assert peers.events == [("tls", {}), ("login", settings["username"], settings["password"])] * 5
+        login = ("login", settings["username"], settings["password"])
+        if settings.get("verify_certificate"):
+            assert len(peers.events) == 20
+            for i in range(0, 20, 4):
+                before, (tls, options), after, signed_in = peers.events[i:i+4]
+                assert (before, tls, after, signed_in) == ("ehlo", "tls", "ehlo", login)
+                assert options["context"].check_hostname and options["context"].verify_mode == ssl.CERT_REQUIRED
+        else:
+            assert peers.events == [("tls", {}), login] * 5
         assert peers.connections == [("relay.example", 587, {} if i == 2 else {"timeout": 10}) for i in range(5)]
     else:
         assert len(peers.requests) == 1
         assert len([ev for ev in peers.events if ev[0] == "AUTH"]) == 5
+
+
+def test_verification_failure_stops_before_auth_and_delivery(admin_api, peers, caplog):
+    assert admin_api.put("/smtp-config", json=PASSWORD).status_code == 200
+    peers.failure = "certificate"
+    response = admin_api.post("/alerts/test-email")
+    assert response.status_code == 502 and "does not recognise" in response.json()["detail"]
+    assert RAW not in response.text + caplog.text
+    assert len(peers.connections) == 1 and not peers.sent
+    assert [event[0] if isinstance(event, tuple) else event for event in peers.events] == ["ehlo", "tls"]
 
 
 def test_sign_in_errors(admin_api, peers, caplog):

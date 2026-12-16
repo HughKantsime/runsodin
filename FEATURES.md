@@ -633,7 +633,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 
 ### 13.1 Channels
 - **Browser Push** — standard Web Push with locally generated VAPID keys (no third-party push account or API key); delivery goes through each browser vendor's push service
-- **Email** — On Pro, Education and Enterprise, choose username and password or Microsoft 365 app sign-in under Settings → Notifications. Send Test Email checks whether the server accepts the message and explains failures. [Microsoft 365 setup](docs/MICROSOFT_365_MAIL.md)
+- **Email** — On Pro, Education and Enterprise, choose username and password or Microsoft 365 app sign-in under Settings → Notifications. New settings check the mail server's TLS certificate by default. Existing settings stay unchanged and show a notice if the check is off. Send Test Email checks whether the server accepts the message and explains failures. [Microsoft 365 setup](docs/MICROSOFT_365_MAIL.md) · [Password sign-in and certificates](docs/MICROSOFT_365_MAIL.md#password-sign-in-and-certificates)
 - **Webhooks** — Pro, Education and Enterprise support Discord, Slack, ntfy, Telegram, Pushover, WhatsApp and generic JSON. The event filter lists every alert type.
 - **ntfy** — lightweight push via HTTP POST
 - **Telegram** — Bot API integration

@@ -26,3 +26,13 @@ Allow outbound HTTPS to `login.microsoftonline.com` on port 443 for sign-in and 
 Enter the directory ID or tenant domain, application ID, client secret value and mailbox in ODIN. Leave **From address** blank to use the mailbox. A different address needs **Send As** permission. Choose **Save SMTP**, then **Send Test Email**. Acceptance by the mail server does not guarantee arrival in the inbox.
 
 Before the secret expires, create a replacement in Entra, save its value in ODIN and test it. Leaving the secret blank keeps the saved value only for the same tenant and application. Switching sign-in methods removes the previous credential.
+
+Microsoft 365 always checks the mail server's certificate using the system's trusted certificates.
+
+## Password sign-in and certificates
+
+For **Username and password** with STARTTLS, new settings check the mail server's certificate by default. Existing settings stay unchanged. If you see a notice in **Settings → Notifications**, turn on **Check the mail server's certificate (recommended)**. Use the name on the certificate for **SMTP Host**.
+
+If your mail server uses its own certificate, ask whoever runs it for the public certificate of the authority that issued it. Paste it into **Certificate authority certificate (PEM)**, including the begin and end lines. Never paste a private key. Clear the field to trust only the system's certificates.
+
+Choose **Save SMTP**, then **Send Test Email**. If the check fails, ODIN stops before sending the password or message. Ask the mail administrator to renew an expired certificate or confirm the server name and issuer.

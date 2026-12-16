@@ -262,6 +262,7 @@ ITAR_FILES = (
 LOCAL_FILES = {
     "core/remote_access.py": "no connection: looks up the names in ODIN_TRUSTED_PROXIES",
     "modules/system/routes_audit_integrity.py": "no connection: ssl only parses a CA bundle",
+    "modules/notifications/schemas.py": "no connection: ssl only parses the mail CA certificate",
     "modules/printers/monitor_commands.py": "Unix socket on this machine",
     "modules/printers/mdns_discovery.py":
         "local link only: one UDP query to the fixed mDNS group 224.0.0.251:5353, then it only listens; "

@@ -47,6 +47,8 @@ def prepare_config(config, previous):
     same_method = previous.get("auth", "password") == config["auth"]
     if microsoft:
         config.pop("password", None)
+        config.pop("verify_certificate", None)
+        config.pop("ca_certificate", None)
         config.update(host=MICROSOFT_HOST, port=587, use_tls=True)
         for field in ("tenant_id", "client_id", "username"):
             config[field] = config[field].strip()
@@ -160,6 +162,18 @@ def open_mail(config, *, timeout=10):
         raise
 
 
+def _certificate_error(code):
+    # OpenSSL X509_V_ERR_* codes, independent of the library's error text.
+    if code == 10:
+        return "The mail server's certificate has expired."
+    if code in (62, 64):  # Host name or IP address mismatch
+        return "The mail server's certificate is for a different name. Use the name on the certificate as the host."
+    if code in (2, 18, 19, 20, 21):  # Missing issuer, self-signed or unverifiable chain
+        return ("ODIN does not recognise who issued the mail server's certificate. "
+                "Add your certificate authority's certificate, or ask whoever runs the mail server.")
+    return "The mail server's certificate could not be checked."
+
+
 def _open_mail(config, timeout):
     microsoft = config.get("auth", "password") == "microsoft365"
     if microsoft:
@@ -175,9 +189,12 @@ def _open_mail(config, timeout):
         server = itar_connect.smtp_connection(host, port, **options)
         if tls:
             failure = "Could not start a secure connection to the mail server (TLS)."
-            if microsoft:
+            if microsoft or config.get("verify_certificate"):
+                context = ssl.create_default_context()
+                if not microsoft and config.get("ca_certificate"):
+                    context.load_verify_locations(cadata=config["ca_certificate"])
                 server.ehlo()
-                server.starttls(context=ssl.create_default_context())
+                server.starttls(context=context)
                 server.ehlo()
             else:
                 server.starttls()
@@ -194,6 +211,8 @@ def _open_mail(config, timeout):
                 server.close()
         if isinstance(exc, MailError):
             raise
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            failure = _certificate_error(getattr(exc, "verify_code", None))
         raise MailError(failure) from None
 
 
