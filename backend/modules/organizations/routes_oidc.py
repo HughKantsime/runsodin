@@ -123,7 +123,7 @@ def _resolve_oidc_user(
     groups = SignInGroups(db, claims, user_info)
     lock = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
     existing = db.execute(
-        text(
+        text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound; the only added text is the constant row lock)
             "SELECT * FROM users WHERE oidc_issuer=:issuer AND oidc_subject=:subject" + lock
         ),
         {"issuer": issuer, "subject": subject},
@@ -146,7 +146,7 @@ def _resolve_oidc_user(
         return resolved
 
     legacy = db.execute(
-        text(
+        text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound; the only added text is the constant row lock)
             "SELECT * FROM users WHERE oidc_issuer IS NULL "
             "AND oidc_subject=:subject AND oidc_provider=:provider ORDER BY id" + lock
         ),
@@ -193,7 +193,7 @@ def _resolve_oidc_user(
         if needs_group and not valid_group:
             raise OIDCIdentityError("oidc_default_tenant_required")
         matches = db.execute(
-            text("SELECT * FROM users WHERE LOWER(email)=:email ORDER BY id" + lock),
+            text("SELECT * FROM users WHERE LOWER(email)=:email ORDER BY id" + lock),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound; the only added text is the constant row lock)
             {"email": email},
         ).fetchall()
         if matches:
