@@ -700,7 +700,6 @@ def test_a_measured_mismatch_the_monitor_did_not_charge_stays_unresolved_on_an_s
 @pytest.mark.parametrize('setup,words', [
     pytest.param('no_mapping', 'Choose an ACE slot', id='no_mapping'),
     pytest.param('flagged', 'Feed fault', id='mapped_slot_flagged'),
-    pytest.param('file_gone', 'Payload cannot be read', id='file_gone'),
 ])
 def test_an_unstartable_s1_job_says_why_it_blocks_the_queue(s1, setup, words):
     uploaded = s1.upload(ONE_COLOUR)
@@ -710,8 +709,6 @@ def test_an_unstartable_s1_job_says_why_it_blocks_the_queue(s1, setup, words):
     with s1.engine.begin() as c:
         if setup == 'flagged':
             c.execute(text("UPDATE filament_slots SET do_not_feed=TRUE,do_not_feed_note='Feed fault' WHERE printer_id=59 AND slot_number=2"))
-        elif setup == 'file_gone':
-            Path(c.execute(text('SELECT stored_path FROM print_files WHERE id=:id'), {'id': uploaded['id']}).scalar_one()).unlink()
     body = s1.client.get('/api/printers/59/next-suggestion', headers=s1.auth()).json()
     assert body['job_id'] == made.json()['job_id']
     assert words in body['reason'] and 'hold it to start later jobs' in body['reason']
@@ -719,6 +716,25 @@ def test_an_unstartable_s1_job_says_why_it_blocks_the_queue(s1, setup, words):
     _, started = _start_next(s1)
     assert started.status_code == 200, started.text
     assert started.json()['state'] == 'refused', started.json()
+    assert s1.device.publishes == []
+
+
+def test_an_s1_job_with_a_missing_file_does_not_hold_the_queue(s1):
+    """Start next passes over it, and it takes its place again when the file is back."""
+    mapping = dict(ams_mapping=[{'source_slot': 1, 'target_slot': 2}])
+    uploaded = s1.upload(ONE_COLOUR)
+    first = _schedule(s1, uploaded, 'print-files', mapping).json()['job_id']
+    suggest = lambda: s1.client.get('/api/printers/59/next-suggestion', headers=s1.auth()).json()
+    with s1.engine.connect() as c:
+        stored = Path(c.execute(text('SELECT stored_path FROM print_files WHERE id=:id'), {'id': uploaded['id']}).scalar_one())
+    payload = stored.read_bytes()
+    stored.unlink()
+    assert suggest()['job_id'] is None
+    second = _schedule(s1, s1.upload(TWO_COLOUR), 'print-files', dict(ams_mapping=[
+        {'source_slot': 1, 'target_slot': 2}, {'source_slot': 2, 'target_slot': 3}])).json()['job_id']
+    assert suggest()['job_id'] == second
+    stored.write_bytes(payload)
+    assert suggest()['job_id'] == first
     assert s1.device.publishes == []
 
 
