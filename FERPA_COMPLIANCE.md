@@ -187,7 +187,7 @@ O.D.I.N. does not provide TLS termination natively. Institutions should deploy O
 
 ## 11. Third-Party Data Sharing
 
-License actions send the data described in Section 2 to the vendor, but no student records through those actions. Enabled integrations and push notifications can send data to their configured services. Opening the API documentation causes your browser to request assets from jsDelivr and FastAPI's website; ReDoc also requests Google Fonts. There are:
+License actions send the data described in Section 2 to the vendor, but no student records through those actions. Enabled integrations and push notifications can send data to their configured services. Your browser loads the API documentation directly from your ODIN server without contacting outside sites. There are:
 
 - No analytics services
 - No advertising networks

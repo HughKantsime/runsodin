@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { visualizer } from 'rollup-plugin-visualizer'
+import swaggerPath from 'swagger-ui-dist/absolute-path.js'
 import fs from 'fs'
 import path from 'path'
 
@@ -20,10 +21,27 @@ export function buildDependencyExclusion() {
   }
 }
 
+function apiDocsAssets() {
+  return {
+    name: 'api-docs-assets',
+    apply: 'build',
+    generateBundle() {
+      const dir = swaggerPath()
+      for (const name of ['swagger-ui-bundle.js', 'swagger-ui.css', 'swagger-ui-bundle.js.LICENSE.txt', 'LICENSE', 'NOTICE']) {
+        this.emitFile({ type: 'asset', fileName: 'assets/api-docs/' + name,
+          source: fs.readFileSync(path.join(dir, name)) })
+      }
+      this.emitFile({ type: 'asset', fileName: 'assets/api-docs/init.js',
+        source: fs.readFileSync(path.resolve(__dirname, 'api-docs-init.js')) })
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
     buildDependencyExclusion(),
+    apiDocsAssets(),
     process.env.ANALYZE &&
       visualizer({
         filename: 'dist/stats.html',

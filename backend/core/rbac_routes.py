@@ -26,6 +26,10 @@ Paths are the /api paths; the /api/v1 aliases share the same route handlers.
 # Slicer clients authenticate in the handler so refusals stay readable in the slicer.
 SLICER_ROUTES = (("GET", "/slicer/api/version"), ("POST", "/slicer/api/files/local"))
 
+# Documentation has the API perimeter check and no role requirement.
+API_DOCS_ROUTES = (("GET", "/api/docs"), ("GET", "/api/v1/docs"),
+                   ("GET", "/api/redoc"), ("GET", "/api/v1/redoc"))
+
 ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "education.training_read": [("GET", "/api/education/cost-centers/{center_id}/trainings"), ("GET", "/api/education/trainings/{training_id}/records")],
     "education.training_take": [("POST", "/api/education/trainings/{training_id}/quiz")],

@@ -56,7 +56,10 @@ def reaches(dep,seen):
         seen.add(id(d))
         if reaches(d,seen):return True
     return False
-routes=sorted({m+' '+r.path.replace('/api/v1/','/api/') for r in create_app().routes if isinstance(r,APIRoute) and not reaches(r.dependant,set()) for m in r.methods if m!='HEAD'})
+from core.rbac_routes import API_DOCS_ROUTES
+raw={(m,r.path) for r in create_app().routes if isinstance(r,APIRoute) and not reaches(r.dependant,set()) for m in r.methods if m!='HEAD'}
+assert set(API_DOCS_ROUTES) == {(m,p) for m,p in raw if p.endswith(('/docs','/redoc'))}
+routes=sorted({m+' '+p.replace('/api/v1/','/api/') for m,p in raw})
 print(json.dumps(routes))
 ''')
 
