@@ -36,6 +36,7 @@ const CASES: [string, unknown, string | null, number | null, string][] = [
   ['printer.deleted', { name: 'Test X1C', pinned_job_count: 0 }, 'ada', 3, 'ada removed printer Test X1C'],
   ['config.updated', { keys: ['spoolman_url', 'blackout_start'] }, 'ada', null, 'ada changed settings: spoolman_url, blackout_start'],
   ['branding.updated', { fields: ['app_name'] }, 'ada', null, 'ada changed branding: app_name'],
+  ['oidc_group_other_organization', {}, null, 5, 'A sign-in rule matched another organization. ODIN kept the organization and role for user 5'],
   ['oidc_config_updated', { fields: ['client_id', 'client_secret'] }, 'ada', null, 'ada changed single sign-on settings: client_id, client_secret'],
   ['smtp_config_updated', { enabled: true, host: 'mail.owned.invalid' }, 'ada', null, 'ada changed email (SMTP) settings'],
   ['ip_allowlist_updated', 'Enabled=True, 2 CIDRs', 'ada', null, 'ada changed the IP allowlist'],
@@ -67,6 +68,10 @@ test('every action in the table has a case', () => {
 describe('fallback and edges', () => {
   test.each(['create', 'square.stock_baseline', '', 'constructor', 'toString', null, undefined, 7])('unknown action %s has no sentence', action => {
     expect(auditSentence(action, { name: 'x' }, 'ada')).toBeNull()
+  })
+  test('names the role change made at sign-in', () => {
+    expect(auditSentence('user.role_changed', { method: 'oidc', old_role: 'operator', new_role: 'viewer' }, null, { entityId: 5 }))
+      .toBe('Single sign-on changed the role of user 5 from operator to viewer')
   })
   test('missing actor, details and names still read as a sentence', () => {
     expect(auditSentence('job.dispatched', null, null)).toBe('Someone sent a job to a printer')

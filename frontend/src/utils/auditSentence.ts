@@ -84,6 +84,7 @@ export const SENTENCES: Record<string, Writer> = {
   // Settings: the setting's name, never its value
   'config.updated': (d, who) => withNames(`${who} changed settings`, d.keys),
   'branding.updated': (d, who) => withNames(`${who} changed branding`, d.fields),
+  oidc_group_other_organization: (_, _who, ctx) => `A sign-in rule matched another organization. ODIN kept the organization and role for ${thing('user', ctx.entityId)}`,
   oidc_config_updated: (d, who) => withNames(`${who} changed single sign-on settings`, d.fields),
   smtp_config_updated: (_d, who) => `${who} changed email (SMTP) settings`,
   ip_allowlist_updated: (_d, who) => `${who} changed the IP allowlist`,
@@ -97,7 +98,9 @@ export const SENTENCES: Record<string, Writer> = {
   // Users and tokens
   'user.created': (d, who, ctx) => `${who} created ${named('user', d.username, ctx.entityId)}${text(d.role) ? ` as ${text(d.role)}` : ''}`,
   'user.deleted': (d, who, ctx) => `${who} deleted ${named('user', d.deleted_username, ctx.entityId)}`,
-  'user.role_changed': (d, who, ctx) => `${who} changed the role of ${thing('user', ctx.entityId)}${text(d.new_role) ? ` to ${text(d.new_role)}` : ''}`,
+  'user.role_changed': (d, who, ctx) => d.method === 'oidc'
+    ? `Single sign-on changed the role of ${thing('user', ctx.entityId)} from ${text(d.old_role)} to ${text(d.new_role)}`
+    : `${who} changed the role of ${thing('user', ctx.entityId)}${text(d.new_role) ? ` to ${text(d.new_role)}` : ''}`,
   'user.password_changed': (_d, who, ctx) => `${who} changed the password of ${thing('user', ctx.entityId)}`,
   'user.password_reset': (_d, _who, ctx) => `The password of ${thing('user', ctx.entityId)} was reset by email link`,
   api_token_created: (_d, who, ctx, raw) => `${who} created ${named('API token', between(raw, /^Token '(.*)' created$/), ctx.entityId)}`,

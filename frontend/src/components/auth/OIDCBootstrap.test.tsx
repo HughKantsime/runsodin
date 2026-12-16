@@ -144,3 +144,12 @@ it.each([0, 'enrolled'] as const)('hands MFA feedback %s to the signed-in docume
   expect(document.URL).toMatch(/\/$/)
   expect(reload).toHaveBeenCalledOnce()
 })
+
+it.each([
+  ['oidc_group_not_allowed', 'None of your groups can sign in'],
+  ['oidc_groups_unavailable', 'We could not check your groups'],
+])('explains group sign-in refusal %s', async (reason, message) => {
+  start('/?error=' + reason)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(request).not.toHaveBeenCalled()
+})

@@ -32,6 +32,7 @@ from core.models import SystemConfig
 from license_manager import require_feature
 from modules.organizations.square_setup_grants import revoke_owner_grants
 from modules.organizations.user_creation import create_user_record
+from modules.organizations.user_access import apply_user_updates
 
 log = logging.getLogger("odin.api")
 router = APIRouter(route_class=BoundedUploadRoute)
@@ -293,21 +294,7 @@ async def update_user(user_id: int, body: UserUpdateRequest, current_user: dict 
     email_changed = 'email' in updates and updates['email'] != current_recovery.email
     password_changed = 'password_hash' in updates
     role_changed = 'role' in updates
-    if changes_access and (not target.is_active or target.role != "admin"):
-        # Clear grants retained by older versions before restoring access.
-        revoke_owner_grants(db, user_id, current_user, "owner_previously_ineligible")
-    if updates:
-        set_clause = ", ".join(f"{k} = :{k}" for k in updates.keys())
-        updates['id'] = user_id
-        db.execute(text(f"UPDATE users SET {set_clause} WHERE id = :id"), updates)  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-        db.flush()
-    if "is_active" in updates and not updates["is_active"]:
-        revoke_owner_grants(db, user_id, current_user, "owner_deactivated")
-    elif role_changed and updates["role"] != "admin":
-        revoke_owner_grants(db, user_id, current_user, "owner_role_changed")
-    if any(k in updates for k in ('role', 'group_id', 'is_active')):
-        from modules.organizations.education_program_policy import deactivate_schedules
-        deactivate_schedules(db)
+    apply_user_updates(db, user_id, updates, current_user, target._mapping)
     if role_changed:
         log_audit(db, "user.role_changed", "user", user_id,
                   {"new_role": updates.get("role"), "actor_user_id": current_user["id"]})

@@ -95,3 +95,18 @@ def test_unreachable_commit_after_return_does_not_satisfy_audit_census(mutated_c
         sources[route] = sources[route].replace('def settle_filament(', 'async def settle_filament(')
     sources[route] = sources[route].replace(original, mutated_call, 1)
     assert not caller_owned_audit_is_atomic(key, sources)
+
+
+@pytest.mark.parametrize("path, function, callee", [
+    ("routes_oidc", "_resolve_oidc_user", "groups.synchronize"),
+    ("oidc_groups", "synchronize", "apply_user_updates"),
+    ("user_access", "apply_user_updates", "revoke_owner_grants"),
+])
+def test_group_role_change_keeps_the_callers_transaction(path, function, callee):
+    import ast
+    from tests.test_contracts.release_audit_contract import _calls
+    tree = ast.parse((ROOT / "modules/organizations" / (path + ".py")).read_text())
+    helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
+    calls = _calls(helper, callee)
+    assert calls and all(ast.unparse(call.args[0]) == "db" for call in calls)
+    assert not _calls(helper, "db.commit") and not _calls(helper, "db.rollback")
