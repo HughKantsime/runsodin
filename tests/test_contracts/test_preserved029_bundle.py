@@ -498,7 +498,7 @@ def test_killed_child_create_finishes_before_cleanup(restore_temp_root, tmp_path
         return p._supervised({}, kwargs["deadline"], journal=kwargs["journal"], work=work,
                              keep={name}, drop=kwargs["drop"], existing=kwargs["existing"])
 
-    monkeypatch.setattr(p, "restore_into_stage", restore_into_stage)
+    monkeypatch.setattr(stage, "_restore029_into_stage", restore_into_stage)
 
     drops = []
 

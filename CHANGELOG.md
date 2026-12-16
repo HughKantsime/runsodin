@@ -32,6 +32,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Restoring an older PostgreSQL backup no longer fails when PostgreSQL is busy cleaning up a temporary database.
 - In Foundry on phones, the emergency controls button and panel sit higher above the bottom navigation bar.
 - On a phone, the emergency controls button is smaller and no longer hides the end of a page.
 - ODIN no longer switches a smart plug off automatically while any printer on that plug is busy, asks before a manual power-off would cut a running print, and warns when a plug reports off during a print.
