@@ -80,10 +80,12 @@ def test_waiting_fallback_names_the_job_and_reason(pair, case, reason):
         assert job['waiting_reason']['detail'] == MESSAGE
 
 
-def test_pin_and_refresh_and_page_boundaries(pair):
+@pytest.mark.parametrize('kind', ['specific', '', None])
+def test_pin_and_refresh_and_page_boundaries(pair, kind):
     engine, client, _, _ = pair
     with engine.begin() as conn:
-        conn.execute(text("UPDATE jobs SET status='pending',printer_id=NULL,target_type='specific',target_filter='59' WHERE id=53"))
+        conn.execute(text("UPDATE jobs SET status='pending',printer_id=NULL,target_type=:kind,target_filter='59' WHERE id=53"),
+                     {'kind': kind})
     assert not floor(client, '&limit=1')
     assert [job['id'] for job in floor(client)] == [54]
     with engine.begin() as conn:

@@ -322,7 +322,7 @@ def next_on_printers(conn, printer_ids):
             FROM jobs j LEFT JOIN models m ON j.model_id=m.id
             LEFT JOIN education_submissions s ON s.job_id=j.id
             WHERE j.status IN ('scheduled','pending','submitted')
-              AND (j.printer_id IN :pids OR (j.printer_id IS NULL AND j.target_type = 'specific' AND j.target_filter IS NOT NULL))
+              AND (j.printer_id IN :pids OR (j.printer_id IS NULL AND COALESCE(NULLIF(j.target_type, ''), 'specific') = 'specific' AND j.target_filter IS NOT NULL))
             ORDER BY {QUEUE_ORDER_SQL}""").bindparams(bindparam('pids', expanding=True)), {'pids': list(remaining)})
     waiting = defaultdict(list)
     for row in rows:
