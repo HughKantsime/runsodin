@@ -135,11 +135,11 @@ def refused_dispatch_jobs(db, rows):
     direct, linked = defaultdict(list), defaultdict(list)
     for rule in db.execute(text('SELECT job_id,printer_tag FROM controlled_jobs WHERE job_id IN :ids')
                            .bindparams(bindparam('ids', expanding=True)), {'ids': [r.id for r in rows]}).mappings():
-        direct[rule.job_id].append(rule)
+        direct[rule['job_id']].append(rule)
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- shared rule SQL, bound file IDs
     query = text(_file_rules(':ids', include_file=True)).bindparams(bindparam('ids', expanding=True))
     for rule in db.execute(query, {'ids': list({r.resolved_file for r in rows})}).mappings():
-        linked[rule.file_id].append(rule)
+        linked[rule['file_id']].append(rule)
     refused = set()
     for row in rows:
         rules = direct[row.id] + linked[row.resolved_file]
