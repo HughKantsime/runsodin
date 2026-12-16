@@ -170,7 +170,7 @@ def test_invalid_pem_and_mixed_private_key_never_echoed(admin_api, notif_env, au
     private = authority[0].private_bytes(
         PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
     marker = private.splitlines()[1]
-    for bad in (marker, [marker], private, pem + private, private + pem, pem.ljust(65537),
+    for bad in (marker, [marker], private, pem + private, private + pem, pem.ljust(65537), pem + "\u00a0",
                 "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"):
         response = admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=bad))
         assert response.status_code == 400

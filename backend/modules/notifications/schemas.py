@@ -160,7 +160,7 @@ class SmtpConfigBase(BaseModel):
             # pasted alongside a valid certificate. Accept only certificates.
             try:
                 if not isinstance(pem, str) or len(pem) > 65536 or not re.fullmatch(
-                    r"\s*(?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+", pem
+                    r"\s*(?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+", pem, re.ASCII
                 ):
                     raise ValueError
                 ssl.create_default_context(cadata=pem)
