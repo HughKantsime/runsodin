@@ -61,7 +61,7 @@
     "frontend/src/pages/analytics/Utilization.tsx": "ef1eef0b39accce6e94431d6d5c8134c84a435dc0bd8bd68adead07d1ab62c57",
     "frontend/src/pages/archives/Archives.tsx": "7033b3dac28eb5c10d90689fc10560648c8937d2372390707087c6c95b0368fd",
     "frontend/src/pages/archives/Timelapses.tsx": "dc972ce917f9ae7b3eb2ce50063d107b1d28b833592b6c255a30a6e41f6b934d",
-    "frontend/src/pages/dashboard/Dashboard.tsx": "334da8a75f9584208202bd8bfa16fbbce2f3bb0a4472850934cabbe32509f4a2",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "bec19999dea648aeabbda2673c416dfbe2819ca42f46db95c8a4b8d0a1aeade5",
     "frontend/src/pages/dashboard/Overlay.tsx": "71eb686443427599a0fc936642817735754e9715c0382b0ec8d07c32bf2fb488",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
@@ -98,7 +98,7 @@
     "reason": "These files changed in 2.0.42 and 2.0.43 (pause cause, tray settings, outcome correction, timelapse re-check, audit CSV notice, planned mappings). Their digests were re-pinned from the merged release; every other digest is unchanged from 3d372ba2. Classic is verified by pixel comparison against the pre-Foundry 2.0.43 frontend."
   },
   "printer_live_values_changes": {
-    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists. Use each card’s printer status for its controls. Offer Cancel only for scheduled and pending jobs.",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists. Use each card’s printer status for its controls. Offer Cancel only for scheduled and pending jobs. Give the scheduled label readable contrast.",
     "frontend/src/App.tsx": "Share the existing print control state between the floating panel, cards, and detail.",
     "frontend/src/components/printers/EmergencyStop.tsx": "Render the shared controls in the floating panel and respect each model’s unavailable commands. Pass the selected printer state to its controls.",
     "frontend/src/components/printers/PrinterCard.tsx": "Show the age of the last readings and use the card’s printer state to explain control availability.",
