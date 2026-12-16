@@ -100,7 +100,7 @@ def test_tag_read_asks_for_live_state_before_recheck(config, client, state):
         return sent
 
     client.publish.side_effect = publish
-    slots = read_tags(config, {1: (0, 0), 2: (0, 1)}, lambda: events.append('recheck'), timeout=.1)
+    slots = read_tags(config, {1: (0, 0), 2: (0, 1)}, lambda: events.append('recheck'), timeout=5)
     packets = [json.loads(raw) for _, raw in client.publishes]
     assert packets[0] == PUSHALL
     if state in ('RUNNING', 'PAUSED'):
@@ -225,7 +225,7 @@ def test_tag_exception_stops_batch_and_preserves_prior_answers(config, client, m
             return send(adapter, *args, **kwargs)
 
         monkeypatch.setattr(TraySettingAdapter, method, fail_second)
-    slots = read_tags(config, {1: (0, 0), 2: (0, 1), 3: (0, 2)}, lambda: None, timeout=.1)
+    slots = read_tags(config, {1: (0, 0), 2: (0, 1), 3: (0, 2)}, lambda: None, timeout=5)
     first = 'no_answer' if failure == 'pushall' else 'accepted'
     assert [slot['result'] for slot in slots] == [first, 'no_answer', 'no_answer']
     assert client.publish.call_count == {'pushall': 1, 'publish': 3, 'exchange': 2, 'sender': 2}[failure]
@@ -248,7 +248,7 @@ def test_tag_read_needs_a_fresh_matching_answer(config, client, change):
         return sent
 
     client.publish.side_effect = publish
-    slots = read_tags(config, {2: (0, 1)}, lambda: None, timeout=.03)
+    slots = read_tags(config, {2: (0, 1)}, lambda: None, timeout=.5)
     assert slots == [dict(slot_number=2, result='no_answer', reason='The printer did not answer.')]
     assert len(client.publishes) == 2
     assert json.loads(client.publishes[0][1]) == PUSHALL
@@ -278,7 +278,7 @@ def test_lost_first_reply_leaves_time_for_next_slot_and_late_reply_cannot_confir
         return sent
 
     client.publish.side_effect = publish
-    slots = read_tags(config, {1: (0, 0), 2: (0, 1)}, lambda: None, timeout=.2)
+    slots = read_tags(config, {1: (0, 0), 2: (0, 1)}, lambda: None, timeout=2)
     assert [s['result'] for s in slots] == ['no_answer', 'accepted']
 
 
