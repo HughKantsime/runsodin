@@ -804,6 +804,28 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it.each(['classic', 'foundry'])('%s AMS drying readings fit at 320px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const printer = { id: 3, name: 'Printer', api_type: 'bambu', gcode_state: 'IDLE', filament_slots: [], tags: [],
+      ams_drying: [{ unit: 0, status: 'drying', minutes_left: 200, target_temp_c: 65, filament: 'X'.repeat(64) },
+        { unit: 1, status: 'heat_out_of_control' }] }
+    const card = family === 'foundry' ? <PrinterCard printer={printer as any} />
+      : <ClassicPrinterCard printer={printer as any} allFilaments={[]} spools={[]} onDelete={noop}
+          onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />
+    const view = mount(card)
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body class="p-4">${view.container.innerHTML}</body></html>`)
+      for (const message of ['Drying, 3 h 20 min left', 'The AMS cannot stop heating. Go to the printer now.']) {
+        const line = page.getByText(message)
+        expect(await line.isVisible()).toBe(true)
+        expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    } finally { await page.close() }
+  })
+
   it.each(['classic', 'fjord', 'foundry'])('%s: fault reason and print actions fit on phones', async family => {
     document.documentElement.dataset.themeFamily = family
     vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ role: 'operator', username: 'Operator' })

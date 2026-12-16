@@ -1,3 +1,4 @@
+import AmsDrying from './AmsDrying'
 import ReadTags from './ReadTags'
 import FaultActions from './FaultActions'
 import ActiveHms from './ActiveHms'
@@ -324,6 +325,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
         </div>
         {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">Filament Ledger is unavailable. Spool information could not be read.</p>}
         {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">Some slots could not be matched or read from Filament Ledger.</p>}
+        {!foundry && <AmsDrying units={printer.ams_drying} />}
         {rack ? <InstalledNozzles rack humidity={printer.ams_humidity} feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
           nozzles={printer.installed_nozzles} slots={printer.filament_slots} renderSlot={renderSlot} /> : (() => {
           const slots = printer.filament_slots || []

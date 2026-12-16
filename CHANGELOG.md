@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- See when a Bambu AMS is drying on printer cards and printer details. ODIN shows the time left, target temperature and filament when available, and warns you about drying faults. We have not seen it on a drying AMS yet.
 - You can now send email with Microsoft 365 sign-in without saving a mailbox password. We have not tried this with a real Microsoft 365 account yet.
 - On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
 - Use single sign-on groups to assign new users an organization and a viewer or operator role. You can also limit sign-in to listed groups and update roles at each sign-in.

@@ -28,6 +28,9 @@ it('retains H2D observations across omitted packets and applies measured zero to
  expect(updated[0].external_spools.left.remain_percent).toBeNull()
  expect(updated[0].external_spools.right.remain_percent).toBe(0)
  expect(updated[1]).toEqual(other)
+ expect(client.getQueryState(['printers'])?.isInvalidated).toBe(false)
+ receive({ ams_drying_changed: true })
+ expect(client.getQueryState(['printers'])?.isInvalidated).toBe(true)
 })
 it('updates list and detail attention with the state and falls back for older frames', async () => {
  let socket: any

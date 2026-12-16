@@ -300,6 +300,15 @@ class PendingControl(BaseModel):
     deadline_at: datetime
 
 
+class AmsDrying(BaseModel):
+    unit: int
+    label: Optional[str] = None
+    status: str
+    minutes_left: Optional[int]
+    target_temp_c: Optional[int]
+    filament: Optional[str]
+
+
 class PrinterResponse(PrinterBase):
     # Older edits accepted counts above the creation limit.
     slot_count: int = 4
@@ -348,6 +357,7 @@ class PrinterResponse(PrinterBase):
             return '[]' if self.api_type == 'bambu' else value
 
     feeding_slot: Optional[int] = None
+    ams_drying: Optional[list[AmsDrying]] = None
     ams_humidity: Optional[dict[str, int | None]] = None
     chamber_temp: Optional[float] = None
     plate_clear_confirmed_at: Optional[datetime] = None
@@ -387,6 +397,8 @@ class PrinterResponse(PrinterBase):
     @model_serializer(mode='wrap')
     def _optional_printer_settings(self, serialize):
         values = serialize(self)
+        if self.ams_drying is None:
+            values.pop('ams_drying', None)
         if self.ams_humidity is None:
             values.pop('ams_humidity', None)
         if self.plug_type is None:

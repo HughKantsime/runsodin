@@ -182,6 +182,7 @@ export default function useWebSocket() {
                 Array.isArray(old) ? old.map(updatePrinter) : old)
               queryClient.setQueriesData<Printer>({ queryKey: ['printer'] }, old =>
                 old ? updatePrinter(old) : old)
+              if (d.ams_drying_changed) refreshPrinters()
               // Update print jobs progress
               if ([d.progress, d.remaining_min, d.current_layer, d.total_layers].some(value => value != null)) {
                 queryClient.setQueryData(['print-jobs'], (old) => {

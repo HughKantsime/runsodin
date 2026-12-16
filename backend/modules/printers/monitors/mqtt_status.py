@@ -9,9 +9,9 @@ from core.monitor_observations import fresh_report
 from core.tray_grams import receipt_time
 from core.printer_identity_audit import observe_printer_identity
 from modules.printers.bambu_slots import latest_complete, reported_units_change
+from modules.printers.monitors import ams_environment
 
 RETAINED_REPORT_LOG_SECONDS = 3600
-AMS_ENV_INTERVAL = 300
 HEARTBEAT_INTERVAL = 10
 # Reconnecting can replace the monitor object for the same printer.
 _attention_warning_after = {}
@@ -224,15 +224,6 @@ def handle_status(self, status, generation, runtime):
             temperatures = p3c_temperatures(raw)
             if temperatures:
                 raw = {**raw, 'nozzle_temper': temperatures[0], 'nozzle_target_temper': temperatures[1]}
-        if isinstance(incoming_ams_report, dict) and 'ams' in incoming_ams_report:
-            # get_version may identify the rack after a partial zone update.
-            from modules.printers.monitors.mqtt_telemetry import parse_ams_env
-            zones = getattr(self, '_ams_zones', {})
-            for candidate in (layout,) if layout else RACK_LAYOUTS.values():
-                for sample in parse_ams_env(incoming_ams_report, layout=candidate):
-                    zones[sample['unit_idx']] = (runtime.time.time(), sample)
-            self._ams_zones = zones
-
         cached = getattr(self, '_inventory_ams_units', [])
         if isinstance(incoming_ams_report, dict) and (
                 'ams' in incoming_ams_report or ('tray_exist_bits' in incoming_ams_report and (not layout or cached))):
@@ -292,6 +283,8 @@ def handle_status(self, status, generation, runtime):
                 value = speed_fields['speed_level' if key == 'spd_lvl' else 'speed_percent']
             if value is not None:
                 self._state[key] = value
+        if 'fun2' in raw or (isinstance(incoming_ams_report, dict) and 'ams' in incoming_ams_report):
+            ams_environment.observe(self, incoming_ams_report, runtime.time.time())
         if raw.get('gcode_state') is not None:
             self._state_retained = getattr(status, 'mqtt_retained', None) is True
         gcode_state = self._state.get('gcode_state')
@@ -523,6 +516,8 @@ def handle_status(self, status, generation, runtime):
         heartbeat_due = new_p3c or regular_heartbeat_due or attention != getattr(self, '_heartbeat_attention', (False, None))
         staged = _stage_units(self, reported_units, bool(numbers), received_at) if reported_units else None
         retry_through = getattr(self, '_unit_retry_through', None)
+        if not heartbeat_due:
+            ams_environment.capture(self, runtime, layout or getattr(self, '_ams_env_rack', False))
         if not heartbeat_due and staged and retry_through is None:
             # Check without taking SQLite's writer lock, then recheck under lock.
             try:
@@ -712,36 +707,8 @@ def handle_status(self, status, generation, runtime):
                     identity = rack_model_identity(*models)
                     rack = identity if identity is not None else getattr(self, '_rack_rows_stored', False)
 
-                    # ---- AMS Environmental Data Capture ----
-                    if ((not identity or getattr(self, '_ams_zones', {}))
-                            and runtime.time.time() - getattr(self, '_last_ams_env', 0) >= AMS_ENV_INTERVAL):
-                        ams_capture_at = runtime.time.time()
-                        try:
-                            ams_raw_env = self._state.get('ams', {})
-                            if identity:
-                                entries = [sample for seen, sample in self._ams_zones.values()
-                                           if ams_capture_at - seen <= 2 * AMS_ENV_INTERVAL]
-                            else:
-                                entries = runtime.parse_ams_env(ams_raw_env, rack=rack)
-                            for entry in entries:
-                                conn.execute(
-                                    "INSERT INTO ams_telemetry (printer_id, ams_unit, humidity, temperature, humidity_percent) VALUES (?, ?, ?, ?, ?)",
-                                    (self.printer_id, entry['unit_idx'], entry['humidity'], entry['temperature'], entry['humidity_percent'])
-                                )
-                                if entry.get('label'):
-                                    label = {str(entry['unit_idx']): entry['label']}
-                                    conn.execute("INSERT INTO system_config(key,value) SELECT 'ams.zone.' || CAST(id AS TEXT) "
-                                                 "|| '.' || CAST(created_at AS TEXT) || '.' || ?, ? FROM printers WHERE id=? "
-                                                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                                                 (str(entry['unit_idx']), runtime.json.dumps(label), self.printer_id))
-                            conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- constant retention interval
-                                f"DELETE FROM ams_telemetry WHERE recorded_at < {runtime.sql.now_offset('-90 days')}"
-                            )
-                            conn.commit()
-                            self._last_ams_env = ams_capture_at
-                        except Exception as e:
-                            conn.rollback()
-                            runtime.log.debug(f"[{self.name}] AMS env capture: {e}")
+                    self._ams_env_rack = identity
+                    ams_environment.capture(self, runtime, identity, conn)
 
                     # ---- AMS Filament Slot Auto-Sync ----
                     pending_ams = getattr(self, '_pending_ams_report', None)
@@ -834,7 +801,10 @@ def handle_status(self, status, generation, runtime):
                     ws_payload['h2d_nozzles'] = h2d_nozzle_data
                 if external_spools:
                     ws_payload['external_spools'] = external_spools
+                if getattr(self, '_ams_drying_changed', False):
+                    ws_payload['ams_drying_changed'] = True
                 runtime.ws_push('printer_telemetry', ws_payload)
+                self._ams_drying_changed = False
 
             except AttentionUpdateFailed:
                 now = monotonic()
