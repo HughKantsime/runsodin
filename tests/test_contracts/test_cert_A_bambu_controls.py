@@ -16,6 +16,7 @@ from tests.test_contracts.test_cert_A_harness import (  # noqa: F401
 )
 
 REQUEST_TOPIC = f"device/{SERIAL}/request"
+PUSHALL = (REQUEST_TOPIC, {'pushing': {'sequence_id': '0', 'command': 'pushall'}})
 
 
 def gcode_state(db, printer_id=301):
@@ -214,6 +215,8 @@ def tray_broker(broker_socket, monkeypatch):
 
     def replied(sock, *args, **kwargs):
         result = publish(sock, *args, **kwargs)
+        if sock.published[-1] == PUSHALL:
+            sock.deliver({'print': {'gcode_state': 'IDLE'}})
         packet = sock.published[-1][1].get('print', {})
         if packet.get('command') in ('ams_filament_setting', 'ams_get_rfid'):
             sock.deliver({'print': {**packet, 'result': 'success', 'reason': None}})
@@ -228,7 +231,7 @@ def test_ams_slot_configuration_sends_ams_filament_setting(cert_app, tray_broker
     response = cert_app.put("/printers/301/ams/1/slots/2", headers=cert_app.roles["operator"],
                             json=TRAY_SETTINGS)
     assert response.status_code == 200, response.text
-    assert commands() == [(REQUEST_TOPIC, {"print": {
+    assert tray_broker.instances[0].published == [(REQUEST_TOPIC, {"print": {
         "sequence_id": "0", "command": "ams_filament_setting", "ams_id": 1, "tray_id": 2,
         "tray_info_idx": "GFG02", "tray_color": "FF5500FF", "nozzle_temp_min": 230, "nozzle_temp_max": 260,
         "tray_type": "PETG", "setting_id": ""}})]
@@ -460,9 +463,9 @@ def test_tag_read_wire(cert_app, tray_broker, review_db, body, addresses):
     assert len(tray_broker.instances) == 1
     sock = tray_broker.instances[0]
     assert sock.disconnected and sock.loop_stopped
-    ids = [data['print']['sequence_id'] for _, data in sock.published]
+    ids = [data['print']['sequence_id'] for _, data in sock.published[1:]]
     assert len(set(ids)) == len(addresses)
-    assert sock.published == [(REQUEST_TOPIC, {'print': dict(command='ams_get_rfid', sequence_id=seq,
+    assert sock.published == [PUSHALL] + [(REQUEST_TOPIC, {'print': dict(command='ams_get_rfid', sequence_id=seq,
                                                            ams_id=unit, slot_id=slot)})
                               for seq, (unit, slot) in zip(ids, addresses)]
     expected = [body['slot_number']] if body else [*range(1, 9), 17]
@@ -488,6 +491,54 @@ def test_no_tag_read_on_rack(cert_app, broker_socket, review_db, model):
     response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
     assert response.status_code == 409 and 'rack' in response.json()['detail']
     assert not broker_socket.instances
+
+
+@pytest.mark.parametrize('when', ['before', 'recheck'])
+@pytest.mark.parametrize('case', ['flag', 'nozzles', 'H3C-host', 'H3C-serial', 'P3C-host', 'P3C-serial'])
+def test_tag_read_refuses_stored_rack_identity(cert_app, tray_broker, review_db, monkeypatch, when, case):
+    from core import crypto
+    from modules.printers.models import Printer
+
+    idle_slots(review_db, [1])
+
+    def identify():
+        if case == 'flag':
+            # This is a derived printer attribute, not a column.
+            monkeypatch.setattr(Printer, 'unidentified_rack', True, raising=False)
+            return
+        with review_db.get_bind().begin() as conn:
+            if case == 'nozzles':
+                conn.execute(text("UPDATE printers SET model=NULL, machine_type=NULL, installed_nozzles=:rows "
+                                  "WHERE id=301"), {'rows': json.dumps([{'id': n} for n in (16, 17, 18)])})
+                return
+            model, match = case.split('-')
+            host = '192.0.2.31' if match == 'host' else '192.0.2.33'
+            serial = SERIAL if match == 'serial' else 'OTHER'
+            conn.execute(text("UPDATE printers SET api_type='bambu', model=:model, api_host=:host, api_key=:key "
+                              "WHERE id=302"), dict(model=model, host=host, key=crypto.encrypt(f'{serial}|other')))
+
+    if when == 'before':
+        identify()
+    else:
+        publish = tray_broker.publish
+
+        def change_during_status(sock, *args):
+            result = publish(sock, *args)
+            if sock.published[-1] == PUSHALL:
+                identify()
+            return result
+
+        monkeypatch.setattr(tray_broker, 'publish', change_during_status)
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'ODIN cannot read spool tags on a rack printer.'
+    assert refresh_audit(review_db) == [('printer.ams_reread_refused', {
+        'actor_token_id': None, 'reason': response.json()['detail'],
+        'slots': [dict(slot_number=1, result='refused', reason=response.json()['detail'])]})]
+    if when == 'before':
+        assert not tray_broker.instances
+    else:
+        assert [sock.published for sock in tray_broker.instances] == [[PUSHALL]]
 
 
 @pytest.mark.parametrize('change', ['state', 'job', 'report'])
@@ -520,6 +571,8 @@ def test_tag_read_results_and_no_tag_writes(cert_app, tray_broker, review_db, mo
 
     def answer(sock, payload):
         packet = payload['print']
+        if 'gcode_state' in packet:
+            return deliver(sock, payload)
         if case == 'refused' or packet['slot_id'] == 1:
             packet.update(result='fail', reason='private tag value')
         packet.update(tag_uid='private tag value', tray_type='ABS')
@@ -527,7 +580,7 @@ def test_tag_read_results_and_no_tag_writes(cert_app, tray_broker, review_db, mo
 
     def send(sock, *args):
         result = publish(sock, *args)
-        if case == 'starts_printing':
+        if case == 'starts_printing' and sock.published[-1] != PUSHALL:
             deliver(sock, {'print': {'gcode_state': 'RUNNING'}})
             deliver(sock, {'print': {'gcode_state': 'IDLE'}})
         return result
@@ -596,7 +649,7 @@ def test_tag_io_outside_transactions(request, dialect, tray_broker, monkeypatch,
             record(method)
         response = TestClient(app).post('/printers/10/ams/refresh')
         assert response.status_code == 200 and response.json()['success']
-        assert observed == [(method, 0) for method in ('connect', 'subscribe', 'publish', 'publish', 'disconnect')]
+        assert observed == [(method, 0) for method in ('connect', 'subscribe', 'publish', 'publish', 'publish', 'disconnect')]
 
 
 def test_only_currently_known_ams_units_are_addressed(cert_app, tray_broker, review_db):

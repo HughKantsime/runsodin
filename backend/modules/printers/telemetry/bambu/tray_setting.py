@@ -13,11 +13,16 @@ NO_ANSWER = 'The printer did not answer.'
 
 
 class TraySettingAdapter(BambuCommandAdapter):
+    # The session distinguishes transport exceptions from a negative broker ACK.
+    RAISE_PUBLISH_ERRORS = True
+
     def __init__(self, config):
         super().__init__(config)
         self.subscribed = threading.Event()
         self.replied = threading.Event()
         self.not_idle = threading.Event()
+        self.status_requested = False
+        self.status_received = threading.Event()
         self.disconnected = threading.Event()
         self.target = None
         self.sequence = None
@@ -37,6 +42,7 @@ class TraySettingAdapter(BambuCommandAdapter):
         # A reconnect could miss a state change. Never resume a batch on it.
         self.disconnected.set()
         self.subscribed.set()
+        self.status_received.set()
         self.replied.set()
 
     def _on_subscribe(self, client, userdata, mid, reason_codes, properties=None):
@@ -44,14 +50,17 @@ class TraySettingAdapter(BambuCommandAdapter):
             self.subscribed.set()
 
     def _on_message(self, client, userdata, message):
+        after_request = self.status_requested
         if getattr(message, 'retain', False):
             return
         try:
             packet = json.loads(message.payload).get('print', {})
-            if 'gcode_state' in packet:
-                state = packet['gcode_state']
-                if not isinstance(state, str) or not is_idle_state(state):
+            state = packet.get('gcode_state')
+            if isinstance(state, str):
+                if not is_idle_state(state):
                     self.not_idle.set()
+                if after_request:
+                    self.status_received.set()
             with self._lock:
                 if self.target is None or self.replied.is_set():
                     return
@@ -70,6 +79,29 @@ class TraySettingAdapter(BambuCommandAdapter):
         except (ValueError, TypeError, AttributeError, OverflowError):
             return
 
+    def _publish_message(self, topic, encoded):
+        if self.disconnected.is_set() or (self.sequence is not None and self.not_idle.is_set()):
+            return None
+        if self.target is None:
+            # Only pushall precedes the first exchange. Arm at the MQTT call
+            # because the report can arrive before publish() returns.
+            self.status_requested = True
+        return super()._publish_message(topic, encoded)
+
+    def request_state(self, deadline):
+        now = time.monotonic()
+        until = min(deadline, now + 5.0)
+        if until <= now:
+            return False
+        self.PUBLISH_TIMEOUT_SEC = until - now
+        try:
+            if not self.request_full_status():
+                return False
+        except Exception:
+            return False
+        return (self.status_received.wait(max(0, until - time.monotonic()))
+                and not self.disconnected.is_set() and time.monotonic() <= until)
+
     def exchange(self, deadline, target, send, *, sequence=None):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -86,8 +118,8 @@ class TraySettingAdapter(BambuCommandAdapter):
         return self.reply or {'result': None, 'reason': 'disconnected'}
 
     def refresh_ams_rfid(self, target, sequence):
-        # The batch rechecks the stored printer (including rack identity) once,
-        # after subscribing. Between slots only the live connection is consulted.
+        # The route checks stored rack identities before connecting and again
+        # after live idle confirmation. Here we check live activity and config only.
         if self.not_idle.is_set() or self._config.h3c:
             return False
         return self._publish_checked({'print': {
@@ -104,7 +136,8 @@ def _session(config, timeout):
         try:
             adapter.start()
             ready = adapter.subscribed.wait(max(0, deadline - time.monotonic()))
-            error = None if ready and adapter.is_connected() else 'subscription_timeout'
+            connected = ready and adapter.is_connected() and not adapter.disconnected.is_set()
+            error = None if connected else 'subscription_timeout'
         except Exception:
             error = 'transport_failed'
         yield adapter, deadline, error
@@ -120,18 +153,21 @@ def set_tray(config, ams_id, slot_id, preset_id, material, color, nozzle_temp_mi
     with _session(config, timeout) as (adapter, deadline, error):
         if error:
             return {'result': None, 'reason': error}
-        return adapter.exchange(deadline, (ams_id, slot_id), lambda: adapter.set_ams_filament(
-            ams_id, slot_id, preset_id, material, color, nozzle_temp_min, nozzle_temp_max))
+        try:
+            return adapter.exchange(deadline, (ams_id, slot_id), lambda: adapter.set_ams_filament(
+                ams_id, slot_id, preset_id, material, color, nozzle_temp_min, nozzle_temp_max))
+        except Exception:
+            return {'result': None, 'reason': 'transport_failed'}
 
 
 def read_tags(config, targets, recheck, *, timeout=15):
     """One subscription and one total time budget, shared by all requested slots."""
     slots = [{'slot_number': n, 'result': 'no_answer', 'reason': NO_ANSWER} for n in targets]
     with _session(config, timeout) as (adapter, deadline, error):
-        if error:
+        if error or (not adapter.not_idle.is_set() and not adapter.request_state(deadline)):
             return slots
         first_id = secrets.randbelow(2_000_000_000) + 1
-        refusal = recheck()
+        refusal = NOT_IDLE if adapter.not_idle.is_set() else recheck()
         for index, slot in enumerate(slots):
             if refusal or adapter.not_idle.is_set():
                 slot.update(result='refused', reason=refusal or NOT_IDLE)
@@ -143,8 +179,11 @@ def read_tags(config, targets, recheck, *, timeout=15):
             # Leave time for later slots even if a reply is lost.
             now = time.monotonic()
             until = now + (deadline - now) / (len(slots) - index)
-            reply = adapter.exchange(until, target, lambda: adapter.refresh_ams_rfid(target, sequence),
-                                     sequence=sequence)
+            try:
+                reply = adapter.exchange(until, target, lambda: adapter.refresh_ams_rfid(target, sequence),
+                                         sequence=sequence)
+            except Exception:
+                break  # Keep prior answers, leave this and remaining slots unanswered.
             if reply['result'] is None:
                 if adapter.not_idle.is_set() and reply['reason'] == 'publish_failed':
                     slot.update(result='refused', reason=NOT_IDLE)

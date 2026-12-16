@@ -142,7 +142,8 @@ BASELINE = {
     'skip-objects': (5, 200, {'success': True, 'outcome': 'accepted', 'sent': ['1'], 'already_skipped': [], 'message': 'Skip sent for 1 object. It shows as skipped in the list once the printer confirms.'}, ['monitor']),
     'sync-ams': (2, 503, {'detail': 'Offline'}, ['mqtt']),
     'bambu/sync-ams': (2, 503, {'detail': 'Offline'}, ['mqtt']),
-    'ams/refresh': (7, 200, {'success': True, 'slots': [TAG_SLOT],
+    # One more lookup for rack printers sharing a host or serial before opening the connection.
+    'ams/refresh': (8, 200, {'success': True, 'slots': [TAG_SLOT],
                              'message': 'The printer is reading slot 1 again. The spool details update when it reports back.'}, ['rfid']),
     'ams/0/slots/0': (7, 200, {'success': True, 'result': 'success'}, ['tray']),
     'plug/on': (1, 200, {'power_state': True}, ['power_on']),

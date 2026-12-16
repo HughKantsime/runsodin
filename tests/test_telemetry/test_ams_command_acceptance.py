@@ -11,7 +11,7 @@ def _loopback_device_peers(monkeypatch):
     from tests.support.loopback_devices import allow_loopback_devices
     allow_loopback_devices(monkeypatch)
 from tests.test_telemetry.test_telemetry_command_adapter import adapter, config
-from tests.test_telemetry.test_tray_setting_reply import client
+from tests.test_telemetry.test_tray_setting_reply import PUSHALL, client
 
 
 @pytest.mark.parametrize('ams_id,slot_id', [(0,0),(1,3),(2,2),(3,3)])
@@ -30,7 +30,8 @@ def test_ams_command_preserves_unit_slot_preset_temperatures_without_pressure_ad
 def test_rfid_refresh_requests_no_filament_switch(config, client):
     from modules.printers.telemetry.bambu.tray_setting import read_tags
     read_tags(config, {6: (1, 1)}, lambda: None, timeout=.05)
-    [(topic, encoded)] = client.publishes
+    [(status_topic, status), (topic, encoded)] = client.publishes
+    assert status_topic == topic and json.loads(status) == PUSHALL
     assert topic == 'device/TEST-SERIAL/request'
     sequence = json.loads(encoded)['print']['sequence_id']
     assert sequence.isdecimal() and sequence != '0'

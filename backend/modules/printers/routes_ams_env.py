@@ -27,15 +27,16 @@ log = logging.getLogger("odin.api")
 router = APIRouter()
 
 
-def _ams_printer(printer_id: int, db: Session, current_user: dict, *, write: bool = False):
+def _ams_printer(printer_id: int, db: Session, current_user: dict, *, write: bool = False, tag_read: bool = False):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
     if write:
         require_org_write(current_user, printer.org_id, "printer", operate=True)
         require_hardware(db, printer_id)
-        from modules.printers.support_levels import require_control_capable_model
-        require_control_capable_model(printer)
+        if not tag_read:  # Tag reads use the stricter, audited model check in _read_refusal.
+            from modules.printers.support_levels import require_control_capable_model
+            require_control_capable_model(printer)
     elif not (check_org_access(current_user, printer.org_id) or printer.shared):
         raise HTTPException(status_code=404, detail="Printer not found")
     return printer
@@ -161,9 +162,14 @@ def _read_targets(printer, number):
 
 
 def _read_refusal(db, printer):
-    from modules.printers.printer_models import is_rack_printer
-    if is_rack_printer(printer):
-        return "ODIN cannot read spool tags on a rack printer."
+    from core.printer_utils import get_printer_api_key
+    from modules.printers.printer_models import TAG_RACK_REFUSAL, rack_printer_refusal, stored_rack_refusal
+    if rack_printer_refusal(printer):
+        return TAG_RACK_REFUSAL
+    serial = (get_printer_api_key(printer) or '').partition('|')[0]
+    reason = stored_rack_refusal(printer.id, host=printer.api_host, serial=serial, tag_read_db=db)
+    if reason:
+        return reason
     state = (printer.gcode_state or "").strip().upper()
     if state in PRINTING_STATES + PAUSED_STATES or db.execute(text(
         "SELECT 1 FROM jobs WHERE printer_id=:id AND status IN ('printing', 'paused') LIMIT 1"
@@ -185,7 +191,7 @@ def refresh_ams_rfid(
     from modules.printers.telemetry.bambu.ams_configuration import load_ams_configuration, AMSConfigurationUnavailable
     from modules.printers.telemetry.bambu.tray_setting import read_tags
 
-    printer = _ams_printer(printer_id, db, current_user, write=True)
+    printer = _ams_printer(printer_id, db, current_user, write=True, tag_read=True)
     if printer.api_type != "bambu":
         raise HTTPException(status_code=400, detail="AMS refresh is only supported on Bambu printers")
     number = body.slot_number if body else None
@@ -201,10 +207,10 @@ def refresh_ams_rfid(
             reason = "ODIN cannot connect with the saved printer settings. Check the printer connection."
 
     def recheck():
-        # A fresh transaction after SUBACK sees changes during connection setup.
-        # Close it before the first publish, including on any authorization error.
+        # Check again after the live idle report. Close the transaction before
+        # the first tag request, including on any authorization error.
         with Session(engine) as fresh:
-            current = _ams_printer(printer_id, fresh, current_user, write=True)
+            current = _ams_printer(printer_id, fresh, current_user, write=True, tag_read=True)
             try:
                 if (load_ams_configuration(fresh, printer_id) != bound
                         or _read_targets(current, number) != targets):

@@ -52,6 +52,7 @@ class BambuCommandAdapter:
     )
 
     PUBLISH_TIMEOUT_SEC = 5.0
+    RAISE_PUBLISH_ERRORS = False
 
     def __init__(self, config: BambuAdapterConfig):
         self._config = config
@@ -132,25 +133,23 @@ class BambuCommandAdapter:
                 return False
             return self._publish_checked(payload)
         except Exception:
-            logger.exception("bambu command check failed: printer=%s", self._config.printer_id)
+            if self.RAISE_PUBLISH_ERRORS:
+                raise
+            logger.exception("bambu command publish error: printer=%s", self._config.printer_id)
             return False
 
     def _publish_checked(self, payload: dict[str, Any]) -> bool:
         """Send after checking the printer model, once per command or tray batch."""
         if self._client is None or not self._connected:
             return False
-        try:
-            result = self._client.publish(
-                self._config.topic_request,
-                json.dumps(payload),
-            )
-            if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                return False
-            result.wait_for_publish(timeout=self.PUBLISH_TIMEOUT_SEC)
-            return result.is_published()
-        except Exception:
-            logger.exception("bambu command publish error: printer=%s", self._config.printer_id)
+        result = self._publish_message(self._config.topic_request, json.dumps(payload))
+        if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
             return False
+        result.wait_for_publish(timeout=self.PUBLISH_TIMEOUT_SEC)
+        return result.is_published()
+
+    def _publish_message(self, topic, encoded):
+        return self._client.publish(topic, encoded)
 
     # ---- Command surface — byte-equivalent to legacy ----
 
