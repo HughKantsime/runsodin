@@ -15,6 +15,7 @@ vi.mock('./TroubleshootingPanel',()=>({default:()=>null}))
 vi.mock('./DataRetentionSettings',()=>({default:()=>null}))
 vi.mock('./TimelapseFrames',()=>({default:()=>null}))
 vi.mock('./TimelapseArchive',()=>({default:()=>null}))
+vi.mock('./LibraryFolders',()=>({default:()=>null}))
 vi.mock('recharts',()=>({ResponsiveContainer:({children}:any)=><div>{children}</div>,BarChart:({data,children}:any)=><div data-testid='energy-series'>{JSON.stringify(data)}{children}</div>,Bar:()=>null,XAxis:()=>null,YAxis:()=>null,CartesianGrid:()=>null,Tooltip:()=>null}))
 beforeEach(()=>{
  lic.features=['analytics','email_notifications']

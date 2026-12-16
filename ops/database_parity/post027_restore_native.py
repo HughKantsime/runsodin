@@ -294,9 +294,13 @@ def restore_pre096_power_guard(c):
 
 
 def prepare_power_source(c, current_era, version, post_ids):
-    """Build the exact source ledger before seeding the four power histories."""
+    """Build the exact source ledger before seeding the power histories."""
     from sqlalchemy import text
-    if current_era >= 99:
+    if current_era >= 100 and version < 100:
+        c.exec_driver_sql('DROP TABLE library_folder_files')
+        c.exec_driver_sql('DROP TABLE library_folders')
+        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:100-library-folders'"))
+    if current_era >= 99 and version < 99:
         c.exec_driver_sql('DROP TABLE timelapse_archive_copies')
         c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:099-timelapse-archive'"))
     if version == 95:
@@ -951,7 +955,7 @@ def main():
         # Exercise both historical guards and attested rows via real data-only import.
         power_cases = []
         if current_era >= 98:
-            for version in (95, 96, 97, 98):
+            for version in (95, 96, 97, 98, 99):
                 power_block = f'released056-power{version}'
                 timings.start(power_block, 'source bootstrap')
                 power_source = fresh('post027_power_source')
@@ -961,7 +965,7 @@ def main():
                 with power_source.begin() as c:
                     prepare_power_source(c, current_era, version, post_ids)
                     stage_power_history(c)
-                    if version == 98:
+                    if version >= 98:
                         historical_power_rows(c)
                         c.execute(text("""INSERT INTO power_operation_observations
                             (operation_nonce,host_boot_id,first_seen_boottime_ns)
@@ -997,7 +1001,7 @@ def main():
                             assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
                         else:
                             assert new[:len(old)] == old
-                    if version == 98:
+                    if version >= 98:
                         from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
                         row = rows[2]
                         assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
@@ -1011,7 +1015,7 @@ def main():
                 restored.dispose()
                 timings.finish()
                 power_cases.append(version)
-        assert power_cases == [95, 96, 97, 98], 'Historical power restore cases did not all run'
+        assert power_cases == [95, 96, 97, 98, 99], 'Historical power restore cases did not all run'
 
         archive056 = root/'released056.dump'
         timings.start(block, 'pg_dump')
@@ -1128,6 +1132,11 @@ def main():
             c.execute(text("INSERT INTO timelapse_ownership_anchors(operation_id,timelapse_id,printer_id,filename,owner_state,"
                            "ownership_source,capture_printer_shared) VALUES('roundtrip033',1,1,'roundtrip.mp4','unresolved','capture_unresolved',FALSE)"))
             c.execute(text("INSERT INTO " + TENANCY + "(operation_id,captured_single_tenant) VALUES('roundtrip033',TRUE)"))
+            c.execute(text("INSERT INTO print_files(id,filename) VALUES(990100,'tool.gcode')"))
+            c.execute(text("INSERT INTO library_folders(id,name,relpath,org_id,excludes) "
+                           "VALUES(990100,'Tools','parts',1,'[]')"))
+            c.execute(text("INSERT INTO library_folder_files(folder_id,relpath,print_file_id,size,mtime_ns) "
+                           "VALUES(990100,'tool.gcode',990100,32,1799999999999999999)"))
             # Migration 099: keep the receipt, but require verification on the restored mount.
             c.execute(text("INSERT INTO timelapse_archive_copies(nonce,timelapse_id,digest,byte_count,"
                            "relative_name,phase,verified_at) VALUES('roundtrip099',990099,:digest,123,"
@@ -1208,6 +1217,7 @@ def main():
             c.execute(text("UPDATE system_config SET value='\"after-backup\"' WHERE key='historical_marker'"))
             c.execute(text("DELETE FROM " + DEFERRED))
             c.execute(text("DELETE FROM " + TENANCY))
+            c.execute(text("DELETE FROM library_folders WHERE id=990100"))
             c.execute(text("DELETE FROM timelapse_archive_copies WHERE nonce='roundtrip099'"))
             c.execute(text("DELETE FROM " + OUTBOX))
             for table035 in ('production_stock_additions','production_acceptances','production_recipes'):
@@ -1225,6 +1235,10 @@ def main():
             assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at IS NOT NULL "
                                   "FROM timelapse_archive_copies WHERE nonce='roundtrip099'")).one() == (
                 990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', True)
+            assert c.execute(text("SELECT f.name,f.relpath,f.org_id,f.excludes,l.relpath,l.print_file_id,l.size,l.mtime_ns "
+                                  "FROM library_folders f JOIN library_folder_files l ON l.folder_id=f.id "
+                                  "WHERE f.id=990100")).one() == (
+                'Tools', 'parts', 1, '[]', 'tool.gcode', 990100, 32, 1799999999999999999)
             assert c.execute(text("SELECT external_id,density_g_cm3,multi_color_hexes,multi_color_direction,"
                                   "spoolman_filament_id,custom_fields FROM filament_library WHERE id=990046")).one() == (
                 'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046, {'batch': 'F-42'})

@@ -14,6 +14,7 @@ vi.mock('./TroubleshootingPanel',()=>({default:()=>null}))
 vi.mock('./DataRetentionSettings',()=>({default:()=>null}))
 vi.mock('./TimelapseFrames',()=>({default:()=>null}))
 vi.mock('./TimelapseArchive',()=>({default:()=>null}))
+vi.mock('./LibraryFolders',()=>({default:()=>null}))
 vi.mock('./ReportScheduleManager',()=>({default:()=>null}))
 vi.mock('./ChargebackReport',()=>({default:()=>null}))
 beforeEach(()=>{

@@ -170,6 +170,10 @@ POST027_RAW_TABLES = {
     "python:098-power-attested": {
         "power_operation_observations": frozenset("operation_nonce host_boot_id first_seen_boottime_ns".split()),
     },
+    "python:100-library-folders": {
+        "library_folders": frozenset("id name relpath org_id excludes created_at updated_at".split()),
+        "library_folder_files": frozenset("id folder_id relpath print_file_id size mtime_ns added_at".split()),
+    },
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.

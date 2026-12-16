@@ -23,8 +23,10 @@ services:
       - "${ODIN_WEBRTC_PORT:-8555}:8555" # go2rtc WebRTC
     volumes:
       - ${ODIN_DATA_PATH:-./odin-data}:/data
+      # - /srv/print-library:/library:ro  # See docs/LIBRARY_FOLDERS.md
       - ${ODIN_GO2RTC_DATA_PATH:-./odin-data/go2rtc}:/app/go2rtc
     environment:
+      # - ODIN_LIBRARY_ROOT=/library
       # These are auto-generated on first run if left blank.
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}

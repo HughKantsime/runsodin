@@ -65,10 +65,6 @@ def _parse_studio_profile_metadata(raw: Optional[str]) -> Optional[dict]:
     return parsed
 
 
-# ──────────────────────────────────────────────
-# Print Files (3MF upload & management)
-# ──────────────────────────────────────────────
-
 MESH_EXTRACTION_TIMEOUT_SECONDS = 30
 
 
@@ -105,7 +101,7 @@ async def upload_3mf(
                                   disk_checked_bytes=getattr(request.state, "disk_checked_bytes", 0))
 
 
-async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, disk_checked_bytes=0):
+async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, stage_link=None, disk_checked_bytes=0):
     from modules.models_library import print_file_meta as pfm
 
     from core.print_file_binding import bind_file, clear_binding
@@ -290,6 +286,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_link is not None:
+                log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:
                 stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
@@ -301,7 +299,6 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             db.commit()
             if required_scope == "submit:slicer":
                 return {"id": file_id, "model_id": model_id, "model_name": normalized_name}
-
 
             return {
                 "id": file_id,
@@ -404,6 +401,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_link is not None:
+                log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:
                 stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})

@@ -180,7 +180,7 @@ def _variants(tmp_path, archive, monkeypatch, current, check_released=True):
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED066
             elif (base_name == '027' and prefix and prefix[-1] in (
                     'python:095-ams-reported-units', 'python:096-power-unsent',
-                    'python:097-store-orders', 'python:098-power-attested')):
+                    'python:097-store-orders', 'python:098-power-attested', 'python:099-timelapse-archive')):
                 from modules.system.pre026_restore_stage import POWER_ERAS
                 contract = identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path)
                 assert POWER_ERAS[contract] == int(prefix[-1].split(':')[1][:3])
