@@ -217,6 +217,27 @@ def test_siem_sweeper_refreshes_shared_license_deadline(provider, request, tier_
         assert c.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar_one() == 0
 
 
+def test_a_destination_disabled_while_the_deadline_refresh_waits_is_not_returned(engine, tier_license):
+    tier_license('enterprise')
+    destination(engine)
+    with engine.begin() as c:
+        c.execute(text('UPDATE audit_chain_state SET siem_until=0'))
+
+    def disable(dbapi_connection, record, proxy):
+        # The second checkout is the refresh: its read of the deadline is over.
+        checkouts.append(1)
+        if len(checkouts) == 2:
+            with engine.begin() as other:
+                other.execute(text('UPDATE audit_siem_destinations SET enabled=0'))
+
+    checkouts = []
+    event.listen(engine, 'checkout', disable)
+    try:
+        assert licensed_destinations(engine) == []
+    finally:
+        event.remove(engine, 'checkout', disable)
+
+
 def test_unchanged_siem_deadline_never_contends_with_writer(engine, tier_license):
     tier_license('enterprise')
     destination(engine)

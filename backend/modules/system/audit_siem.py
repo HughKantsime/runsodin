@@ -88,10 +88,13 @@ def licensed_destinations(engine):
     deadline = license.expiry_deadline.timestamp() if licensed and license.expiry_deadline else 0
     with engine.connect() as connection:
         current = connection.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar()
-        destinations = list(connection.execute(text('SELECT id FROM audit_siem_destinations WHERE enabled=1')).scalars()) if licensed else []
     if current != deadline:
         # Start fresh as a writer. Another worker may already have refreshed the deadline.
         with engine.begin() as connection:
             connection.execute(text('UPDATE audit_chain_state SET siem_until=:until WHERE id=1 AND siem_until!=:until'),
                                {'until': deadline})
-    return destinations
+    if not licensed:
+        return []
+    # Read last: a destination switched off while the write waited must not come back.
+    with engine.connect() as connection:
+        return list(connection.execute(text('SELECT id FROM audit_siem_destinations WHERE enabled=1')).scalars())
