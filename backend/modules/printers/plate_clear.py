@@ -165,7 +165,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
             from core.printer_maintenance import hold_reason
             conn = db.connection()
             if not hold_reason(conn, pid):
-                job = _get_next_scheduled_job(pid, connection=conn)
+                job = _get_next_scheduled_job(pid, connection=conn, preview=True)
                 if job:
                     waiting[pid] = job["id"]
 

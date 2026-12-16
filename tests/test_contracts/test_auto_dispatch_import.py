@@ -49,7 +49,7 @@ def test_attempt_dispatch_is_a_no_op_with_auto_dispatch_off(monkeypatch):
     from modules.printers import dispatch
     monkeypatch.delenv("AUTO_DISPATCH", raising=False)
     looked_up = []
-    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", lambda *a, **k: looked_up.append(a) or None)
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda *a, **k: looked_up.append(a) or [])
     monkeypatch.setattr(dispatch, "dispatch_job", lambda *a, **k: pytest.fail("dispatched with AUTO_DISPATCH off"))
     dispatch.attempt_dispatch(42)
     assert looked_up == []
@@ -60,7 +60,7 @@ def test_attempt_dispatch_honours_the_flag_value(monkeypatch, value, expected):
     from modules.printers import dispatch
     monkeypatch.setenv("AUTO_DISPATCH", value)
     looked_up = []
-    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", lambda *a, **k: looked_up.append(a) or None)
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda *a, **k: looked_up.append(a) or [])
     monkeypatch.setattr(dispatch, "dispatch_job", lambda *a, **k: pytest.fail("no job was offered"))
     dispatch.attempt_dispatch(42)
     assert bool(looked_up) is expected

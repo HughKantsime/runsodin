@@ -17,7 +17,7 @@ from tests.test_contracts.test_private_attempt_valuation_route import private_at
 
 
 @pytest.fixture
-def queue(review_db, monkeypatch):
+def queue(review_db, monkeypatch, tmp_path):
     db=review_db
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
@@ -26,7 +26,9 @@ def queue(review_db, monkeypatch):
     db.execute(text("INSERT INTO groups(id,name) VALUES(99,'Other org')"))
     db.execute(text("INSERT INTO printers(id,name,api_type,is_active,org_id,shared) VALUES(201,'Queue printer','moonraker',TRUE,NULL,FALSE)"))
     db.execute(text("INSERT INTO models(id,name,default_filament_type,build_time_hours,color_requirements) VALUES(201,'Queue model','PLA',1,'{}')"))
-    db.execute(text("INSERT INTO print_files(id,model_id,filename,stored_path,org_id) VALUES(201,201,'queue.gcode','/synthetic/queue.gcode',NULL)"))
+    path = tmp_path / 'queue.gcode'
+    path.write_bytes(b'G90\n')
+    db.execute(text("INSERT INTO print_files(id,model_id,filename,stored_path,org_id) VALUES(201,201,'queue.gcode',:path,NULL)"), {'path': str(path)})
     for jid in (201,202,203):
         db.execute(text("INSERT INTO jobs(id,item_name,model_id,print_file_id,printer_id,payload_sha256,plate_index,status,quantity,hold,priority,queue_position,created_at,updated_at,colors_required,filament_type) VALUES(:id,'Queue job',201,201,201,:sha,0,'pending',1,FALSE,3,:position,'2026-10-01','2026-10-01','black','PLA')"),{'id':jid,'position':None if jid==201 else jid-201,'sha':'a'*64})
     db.commit()
@@ -39,6 +41,18 @@ def queue(review_db, monkeypatch):
 
 
 def advice(db,printer,**kw):return service.next_suggestion(db,printer,**kw)
+
+
+def test_start_next_skips_missing_file_until_restored(queue, review_db, tmp_path):
+    path = tmp_path / 'missing.gcode'
+    review_db.execute(text("INSERT INTO print_files(id,model_id,filename,stored_path) "
+                           "VALUES(202,201,'missing.gcode',:path)"), {'path': str(path)})
+    review_db.execute(text("UPDATE jobs SET print_file_id=202 WHERE id=202"))
+    review_db.commit()
+    assert advice(review_db, queue)['job_id'] == 203
+    path.write_bytes(b'G90\n')
+    assert advice(review_db, queue)['job_id'] == 202
+
 
 @pytest.mark.parametrize('loaded_filaments,expected_slots,file_note', [
     pytest.param((2, 3, 1, 5, 4), [3, 1, 2, 5, 4], None, id='by-loaded-colour'),

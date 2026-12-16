@@ -16,7 +16,7 @@ CLAIM = ("With automatic dispatch on, confirming the cleared bed releases the ne
 
 
 @pytest.fixture
-def queued(plate_client, monkeypatch):
+def queued(plate_client, monkeypatch, tmp_path):
     from core import db as database
     from modules.printers import dispatch
     client, issue, db = plate_client
@@ -24,8 +24,10 @@ def queued(plate_client, monkeypatch):
     monkeypatch.setenv("AUTO_DISPATCH", "true")
     db.execute(text("UPDATE printers SET api_type='moonraker', wait_for_plate_clear=TRUE, "
                     "last_seen=CURRENT_TIMESTAMP WHERE id=199"))
+    path = tmp_path / 'part.gcode'
+    path.write_bytes(b'G90\n')
     db.execute(text("INSERT INTO print_files(id,filename,original_filename,stored_path) "
-                    "VALUES(811,'part.gcode','part.gcode','/parts/part.gcode')"))
+                    "VALUES(811,'part.gcode','part.gcode',:path)"), {'path': str(path)})
     db.execute(text("INSERT INTO models(id,name,print_file_id) VALUES(812,'Part',811)"))
     db.execute(text("UPDATE print_files SET model_id=812 WHERE id=811"))
     db.execute(text("INSERT INTO jobs(id,model_id,item_name,printer_id,charged_to_org_id,status) "

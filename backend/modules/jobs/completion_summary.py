@@ -163,7 +163,7 @@ def eligible(db, job, printer, now=None):
     file_id = job_file_id(db, job.model_id, job.print_file_id)
     file_row = db.execute(text('SELECT * FROM print_files WHERE id=:id'), {'id': file_id}).mappings().first() if file_id else None
     file = SimpleNamespace(**dict(file_row)) if file_row else None
-    if not file or not file.stored_path or target_printer(db, file_id) not in (None, printer.id):
+    if not file or target_printer(db, file_id) not in (None, printer.id):
         return False
     if ownership_refusal({'charged_to_org_id': job.charged_to_org_id, 'model_org_id': job.model.org_id,
                           'print_file_org_id': file.org_id},
@@ -193,6 +193,9 @@ def eligible(db, job, printer, now=None):
         except HTTPException: return False
         if is_education_owned_file(db, file_id, file.stored_path):
             return False
+    from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+    if print_file_problem(file.stored_path) is PrintFileProblem.MISSING:
+        return False
     required_model = getattr(file, 'printer_model', None)
     if required_model and not _same_printer_model(_printer_identity(printer), required_model):
         return False

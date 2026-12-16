@@ -2,7 +2,8 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useFloorData } from './data'
+import type { Job, Printer } from '../../types'
+import { nextJob, useFloorData } from './data'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../../api/client', () => ({ fetchAPI: (...args: unknown[]) => mocks.request(...args) }))
@@ -13,6 +14,16 @@ vi.mock('../../api', async () => ({
 }))
 vi.mock('../../permissions', () => ({ getCurrentUser: () => null, canAccessPage: (page: string) => page === 'alerts' }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+it('skips a missing print file on printer cards and rows until the file returns', () => {
+  const printer = { id: 4 } as Printer
+  const first = { id: 1, printer_id: 4, status: 'scheduled', print_file_missing: true } as Job
+  const second = { id: 2, printer_id: 4, status: 'scheduled' } as Job
+  expect(nextJob(printer, [first, second])).toBe(second)
+  expect(nextJob(printer, [first])).toBeUndefined()
+  first.print_file_missing = false
+  expect(nextJob(printer, [first, second])).toBe(first)
+})
 
 it('fetches floor notices once per refresh with 2,500 alerts available and keeps every paused printer', async () => {
   const history = Array.from({ length: 2500 }, (_, index) => ({

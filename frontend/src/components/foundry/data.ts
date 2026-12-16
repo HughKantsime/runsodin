@@ -42,7 +42,7 @@ export function useCurrentFaultAlert(printer: { id: number }, enabled = true) {
   return currentFaultAlert(notices.data || [], printer.id, activePrint(printer as Printer, prints.data || []))
 }
 export function nextJob(printer: Printer, queue: Job[]) {
-  return queue.filter(job => (job.printer_id ?? job.pinned_printer_id) === printer.id && ['scheduled', 'pending'].includes(job.status))
+  return queue.filter(job => !job.print_file_missing && (job.printer_id ?? job.pinned_printer_id) === printer.id && ['scheduled', 'pending'].includes(job.status))
     .sort((a, b) => (utc(a.scheduled_start) || Infinity) - (utc(b.scheduled_start) || Infinity) || (a.queue_position ?? Infinity) - (b.queue_position ?? Infinity) || a.id - b.id)[0]
 }
 export function useFleet(orgId: number | null = null, options: { enabled?: boolean } = {}) {

@@ -187,8 +187,16 @@ def _is_quiet_hours_now(now=None, *, printer_id=None, after_plate_clear=False) -
     return quiet
 
 
-def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None, connection=None) -> Optional[dict]:
-    """Find the next scheduled job for this printer with a recorded file path."""
+def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None, connection=None, preview=False) -> Optional[dict]:
+    """Only a release preview omits missing files. Dispatch must record each refusal."""
+    from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+    jobs = _scheduled_candidates(printer_id, deferred=deferred, now=now, connection=connection)
+    return next((job for job in jobs if (not generic_only or job['education_submission_id'] is None)
+                 and (not preview or print_file_problem(job['stored_path']) is not PrintFileProblem.MISSING)), None)
+
+
+def _scheduled_candidates(printer_id: int, *, deferred=False, now=None, connection=None) -> list[dict]:
+    """One ordered snapshot per pass. Only the Education head may occupy an Education slot."""
     from modules.printers.dispatch_start_gates import person_start_refusal
     from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_jobs, ordered_waiting, row_duration
     from core.db import engine
@@ -200,7 +208,7 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
             if deferred:
                 from core.printer_maintenance import hold_reason
                 if hold_reason(conn, printer_id):
-                    return None
+                    return []
             now = now or not_before.now_utc()
             cutoff = not_before.sql_cutoff(now, conn.dialect.name)
             from core import printer_reservations as calendar
@@ -224,8 +232,6 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                            AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
                            AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
                                            AND busy.status IN ('printing', 'paused'))))
-                  AND pf.stored_path IS NOT NULL
-                  AND pf.stored_path != ''
                 ORDER BY {QUEUE_ORDER_SQL}
                 """),
                 {"pid": printer_id, "deferred": deferred, "now": cutoff, "has_reservations": bool(reservations)},
@@ -248,11 +254,11 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
             waiting = ordered_waiting(conn, printer_id)
             head = waiting[0]['id'] if waiting and not waiting[0]['hold'] else None
             # A blocked/pending head stalls Education only; generic candidates remain.
-            return next((dict(row._mapping) for row in candidates
-                if row.education_submission_id is None or (not generic_only and row.id == head)), None)
+            return [dict(row._mapping) for row in candidates
+                    if row.education_submission_id is None or row.id == head]
     except Exception as e:
         log.error(f"[dispatch] Job lookup failed for printer {printer_id}: {e}")
-        return None
+        return []
 
 
 

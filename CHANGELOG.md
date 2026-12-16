@@ -31,6 +31,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- If a print file is missing, ODIN explains why the job is waiting and automatically tries the next job without changing the queue order.
 - In Foundry on phones, the emergency controls button and panel sit higher above the bottom navigation bar.
 - On a phone, the emergency controls button is smaller and no longer hides the end of a page.
 - ODIN no longer switches a smart plug off automatically while any printer on that plug is busy, asks before a manual power-off would cut a running print, and warns when a plug reports off during a print.

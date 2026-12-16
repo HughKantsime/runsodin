@@ -1,6 +1,7 @@
 """Shared low-level private payload snapshots; no tenant or dispatch authority."""
 from contextlib import contextmanager
 from dataclasses import dataclass,field
+from enum import StrEnum
 import hashlib
 import hmac
 import logging
@@ -12,6 +13,25 @@ import tempfile
 from core.print_file_limits import MAX_COMPRESSED_BYTES as MAX_PAYLOAD_BYTES
 
 log=logging.getLogger('odin.dispatch')
+
+
+class PrintFileProblem(StrEnum):
+    MISSING = "The print file for this job is missing. Upload it again and add a new job."
+    UNREADABLE = "ODIN could not read the print file. Check the file storage and try again."
+
+
+def print_file_problem(path) -> PrintFileProblem | None:
+    """Only definite absence or a non-file lets automatic dispatch move on."""
+    if not path:
+        return PrintFileProblem.MISSING
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return PrintFileProblem.MISSING
+    except (FileNotFoundError, NotADirectoryError):
+        return PrintFileProblem.MISSING
+    except (OSError, TypeError, ValueError):
+        return PrintFileProblem.UNREADABLE
+    return None
 
 
 class PayloadUnavailable(RuntimeError):

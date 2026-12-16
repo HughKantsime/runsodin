@@ -27,6 +27,7 @@ export interface Job {
   manual_print_id?: number | null;
   manual_print_name?: string | null;
   dispatch_unavailable?: boolean;
+  print_file_missing?: boolean;
   experimental_manual_dispatch?: boolean;
   experimental_dispatch_disabled_reason?: string;
   move_printer_ids?: number[] | null;
