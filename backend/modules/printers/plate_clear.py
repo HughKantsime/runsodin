@@ -144,13 +144,14 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
     from modules.printers.integration_floor import visible_clauses
 
     from core.scheduler_settings import auto_dispatch_enabled, is_in_quiet_hours
-    from modules.printers.dispatch_loading import _get_next_scheduled_job
+    from modules.printers.dispatch_loading import preview_jobs
     from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
 
     legacy, latest, busy = selection or select_plate_clear(db, [p.id for p in printers])
     waiting = dict(legacy)
     cleared = current_plate_confirmations(db, printers, actor)
     needed = {}
+    preview = []
     for printer in printers:
         pid = printer.id
         active = (pid in busy or is_printing_state(printer.gcode_state)
@@ -161,13 +162,13 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
                        (confirmed is None or confirmed < last.ended)))
         if (include_candidate and needed[pid] and getattr(printer, "wait_for_plate_clear", False) and pid not in legacy
                 and printer.is_active and auto_dispatch_enabled()
-                and not automatic_dispatch_unsupported_reason(printer) and not is_in_quiet_hours(db)):
-            from core.printer_maintenance import hold_reason
-            conn = db.connection()
-            if not hold_reason(conn, pid):
-                job = _get_next_scheduled_job(pid, connection=conn, preview=True)
-                if job:
-                    waiting[pid] = job["id"]
+                and not automatic_dispatch_unsupported_reason(printer)):
+            preview.append(printer)
+    if preview and not is_in_quiet_hours(db):
+        from core.printer_maintenance import enrich_maintenance
+        ids = {p.id for p in enrich_maintenance(db, preview) if p.maintenance['state'] != 'hold'}
+        if ids:
+            waiting.update(preview_jobs(db.connection(), ids))
 
     visible = set()
     names = {}

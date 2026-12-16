@@ -7,7 +7,7 @@ Printer groups are the same exact, case-sensitive tags used by the scheduler.
 import json
 import re
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from core.controlled_policy_clock import deadline_sql
 
 # Use the same Education/explicit/model/latest-variant resolution as dispatch.
@@ -109,11 +109,15 @@ def dispatch_refusal(db, job_id, printer_id):
     rules = policies(db, 'job', job_id)
     if not rules:
         return None
+    raw = db.execute(text('SELECT tags FROM printers WHERE id=:id'), {'id': printer_id}).scalar()
+    return _tag_refusal(rules, raw)
+
+
+def _tag_refusal(rules, raw):
     from license_manager import get_license
     license_info = get_license()
     if not license_info.valid or license_info.tier != 'enterprise' or not license_info.has_feature('controlled_parts'):
         return 'controlled_part_feature_not_licensed'
-    raw = db.execute(text('SELECT tags FROM printers WHERE id=:id'), {'id': printer_id}).scalar()
     try:
         tags = json.loads(raw) if isinstance(raw, str) else raw
     except ValueError:
@@ -123,12 +127,37 @@ def dispatch_refusal(db, job_id, printer_id):
     return None
 
 
-def _file_rules(expression, *, multiple=False):
+def refused_dispatch_jobs(db, rows):
+    """Batch the direct and selected-file rules for live jobs with a resolved dispatch file."""
+    from collections import defaultdict
+    if not rows or not any_marks(db):
+        return set()
+    direct, linked = defaultdict(list), defaultdict(list)
+    for rule in db.execute(text('SELECT job_id,printer_tag FROM controlled_jobs WHERE job_id IN :ids')
+                           .bindparams(bindparam('ids', expanding=True)), {'ids': [r.id for r in rows]}).mappings():
+        direct[rule.job_id].append(rule)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- shared rule SQL, bound file IDs
+    query = text(_file_rules(':ids', include_file=True)).bindparams(bindparam('ids', expanding=True))
+    for rule in db.execute(query, {'ids': list({r.resolved_file for r in rows})}).mappings():
+        linked[rule.file_id].append(rule)
+    refused = set()
+    for row in rows:
+        rules = direct[row.id] + linked[row.resolved_file]
+        if rules and _tag_refusal(rules, row.printer_tags):
+            refused.add(row.id)
+    return refused
+
+
+def _file_rules(expression, *, multiple=False, include_file=False):
     from core.controlled_sql import inner_alias
     cp, marked, candidate = (inner_alias(name, expression) for name in ('cp', 'marked', 'candidate'))
     fields = ','.join(cp + '.' + name for name in
                      ('label', 'audience_id', 'printer_tag', 'retention_days', 'marked_at', 'purge_previewed_at'))
-    selection = f'IN ({expression})' if multiple else '=' + expression
+    if include_file:
+        fields = f'{candidate}.id AS file_id,' + fields
+        selection = 'IN ' + expression
+    else:
+        selection = f'IN ({expression})' if multiple else '=' + expression
     matching = (f' JOIN print_files {candidate} ON ({candidate}.id={marked}.id OR '
                 f'({candidate}.stored_path IS NOT NULL AND {candidate}.stored_path={marked}.stored_path)) '
                 f'WHERE {candidate}.id ' + selection)

@@ -212,6 +212,10 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
     for job in undecided:
         refused = refusals.get(job.id)
         job.print_file_missing = job.id in missing
+        if job.print_file_missing and getattr(job, "next_on_printer", None) == "waiting":
+            from core.print_payload_snapshot import PrintFileProblem
+            job.waiting_reason = {"code": "dispatch_refused", "detail": PrintFileProblem.MISSING.value}
+            continue
         if refused and refused[0] == "PRINT_FILE_MISSING" and refused[1] is not None:
             if job.print_file_missing:
                 job.waiting_reason = {"code": "dispatch_refused", "detail": refused[1]}

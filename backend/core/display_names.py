@@ -128,11 +128,11 @@ def name_payloads(db, kind, rows, user=None):
     return [dict(row, display_name=names.get(row['id'], human_name(row.get('item_name') or row.get('job_name') or row.get('print_name')))) for row in rows]
 
 
-def name_jobs(db, jobs, user=None):
+def name_jobs(db, jobs, user=None, *, visibility_checked=False):
     from core.controlled_parts import allowed
-    if user is not None:
+    if user is not None and not visibility_checked:
         jobs = [job for job in jobs if allowed(db, 'job', job.id, user)]
-    names = display_names(db, 'job', [job.id for job in jobs], user)
+    names = display_names(db, 'job', [job.id for job in jobs], user, visibility_checked=visibility_checked)
     for job in jobs:
         job._read_display_name = names.get(job.id, human_name(job.item_name))
     return jobs

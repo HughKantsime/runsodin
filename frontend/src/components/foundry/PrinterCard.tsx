@@ -14,6 +14,7 @@ import { printerTelemetry } from '../../api'
 import type { Printer, PrintJob, Job } from '../../types'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotTile, { slotLabel } from './SlotTile'
+import { waitingLine } from '../jobs/waitingLine'
 import { displayName } from '../../utils/displayName'
 import { ExperimentalOptIn, SupportLevelBadge } from '../printers/SupportLevel'
 import { isP3C, isActivePrintState, isDualNozzle, isRackPrinter, isPrintingState } from '../../utils/shared'
@@ -51,6 +52,14 @@ function feed(printer: Printer) {
   }
   return printer.api_type === 'anycubic_lan' && slots.length ? 'ACE' : ''
 }
+export function NextJobLabel({ job }: { job: Job }) {
+  const waiting = job.next_on_printer === 'waiting'
+  return <>
+    <p>{waiting ? 'Waiting' : 'Next'}: {displayName(job)}</p>
+    {job.waiting_reason && <p>{waitingLine(job.waiting_reason)}</p>}
+  </>
+}
+
 export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isRackPrinter(printer)
@@ -69,8 +78,7 @@ export default function PrinterCard({ printer, alertMessage, job, next, now, chi
       ? <FaultActions printer={printer} alertMessage={alertMessage} />
       : controlActivity(printer) && <PrintControls printer={printer} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
-    {next && <div className="f-next"><p>Next: {displayName(next)}</p>
-      {next.hold && <p>Waiting on you · job held</p>}
+    {next && <div className="f-next"><NextJobLabel job={next} />
       {Number.isFinite(utc(next.scheduled_start)) && <p className="f-mono">Scheduled {new Date(utc(next.scheduled_start)).toLocaleString()}</p>}
       {!!next.ams_slot_nozzles?.length && <p className="f-mono">{next.ams_slot_nozzles.map(({ source_index, slot_number, nozzle }) => <span key={source_index}>{nozzle ? `${nozzle === 'right' ? 'Right' : 'Left'} nozzle · ` : ''}{slotLabel(printer.api_type, slot_number)}{source_index < next.ams_slot_nozzles!.length - 1 ? ' · ' : ''}</span>)}</p>}
       {!next.ams_slot_nozzles?.length && next.ams_mapping?.length > 0 && <p className="f-mono">{next.ams_mapping.filter(n => Number.isInteger(n) && n >= 0 && n < 24).map(n => slotLabel('bambu', n + 1)).join(' · ')}</p>}

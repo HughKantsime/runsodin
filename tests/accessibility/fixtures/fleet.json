@@ -18,7 +18,17 @@
     }
   },
   "GET /api/filaments/combined": [],
-  "GET /api/jobs": [],
+  "GET /api/jobs": [
+    {
+      "id": 1,
+      "printer_id": 1,
+      "display_name": "Lid",
+      "status": "scheduled",
+      "hold": true,
+      "next_on_printer": "waiting",
+      "waiting_reason": { "code": "on_hold" }
+    }
+  ],
   "GET /api/jobs/1/dispatch-status": {
     "job_id": 1,
     "observation": null,
