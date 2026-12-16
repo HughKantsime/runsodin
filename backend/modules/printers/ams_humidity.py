@@ -1,7 +1,7 @@
 """Shared interpretation of stored AMS environment readings."""
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import DateTime, bindparam, text
 
 DRYING_MAX_AGE = timedelta(minutes=15)
 
@@ -78,7 +78,7 @@ def latest_readings(db, printer_ids, *, since=None):
         ) AS latest
         WHERE reading_rank = 1
         ORDER BY printer_id, ams_unit
-    """).bindparams(bindparam("ids", expanding=True)), {
+    """).bindparams(bindparam("ids", expanding=True), bindparam("since", type_=DateTime())), {
         "ids": list(printer_ids),
         "since": since.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)}).all()
 
