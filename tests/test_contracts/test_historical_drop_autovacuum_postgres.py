@@ -3,11 +3,20 @@
 Stop at the first schema dump, before any archive data is needed. Its deliberate
 failure must reach the parent even if PostgreSQL refuses the child's forced DROP.
 A successful *parent* cleanup alone would hide the regression.
+
+PostgreSQL gives the same refusal for an autovacuum worker and for a superuser's
+session. Autovacuum comes and goes by itself (test_drop_database_autovacuum_postgres
+covers a real worker), so here a superuser's session holds the database until the
+refusal is in the server log.
 """
+from concurrent.futures import ThreadPoolExecutor
+import importlib
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -23,6 +32,14 @@ from tests.test_contracts.test_drop_database_autovacuum_postgres import _docker,
 from tests.test_contracts.test_preserved029_bundle import _ledger_sql, isolated, runner_code
 
 
+@pytest.fixture(scope='module', autouse=True)
+def unpacked_old_sources():
+    """The process keeps one unpacked copy of each old release. Unpack them before a
+    test moves the temporary folder into its own, which pytest deletes after it."""
+    for path in sorted(Path(preserved029.__file__).parents[1].glob('preserved*/integrity.py')):
+        importlib.import_module('core.schema.' + path.parent.name + '.integrity').check_package()
+
+
 # The frozen child has a closed environment. Like pg_dump, take the database
 # from --dbname and use libpq's inherited authentication.
 _DUMP = """
@@ -30,19 +47,13 @@ from pathlib import Path
 import sys, time
 import psycopg
 
+here = Path(__file__)
 with psycopg.connect(sys.argv[sys.argv.index('--dbname') + 1], autocommit=True) as db:
-    db.execute("CREATE TABLE vacuum_probe AS SELECT g, md5(g::text) FROM generate_series(1,300000) g")
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        # An ordinary login cannot read another session's type or table, only its
-        # database. Nothing but autovacuum can be in this one besides ourselves.
-        if db.execute('''
-            SELECT 1 FROM pg_stat_activity
-            WHERE datname = current_database() AND pid <> pg_backend_pid()
-        ''').fetchone():
-            Path(__file__).with_name('vacuum').write_text(db.info.dbname)
-            break
-        time.sleep(0.1)
+    here.with_name('dumping.part').write_text(db.info.dbname)
+here.with_name('dumping.part').rename(here.with_name('dumping'))
+deadline = time.monotonic() + 60
+while not here.with_name('held').exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
 raise SystemExit(1)
 """
 
@@ -294,9 +305,37 @@ def test_stage_cleanup_after_postgres_refusal(maintenance_url, tmp_path, restore
         admin.dispose()
 
 
+def _wait(condition, seconds=60):
+    deadline = time.monotonic() + seconds
+    while not (value := condition()):
+        assert time.monotonic() < deadline, 'Timed out'
+        time.sleep(0.05)
+    return value
+
+
+def _hold_until_refused(container, folder):
+    """Keep a superuser in the stage's database from the dump until its DROP is refused."""
+    def psql(database, sql):
+        return _docker('exec', container, 'psql', '-U', 'postgres', '-d', database, '-tAc', sql)
+
+    _wait((folder / 'dumping').exists)
+    child = (folder / 'dumping').read_text()
+    holder = threading.Thread(target=psql, args=(child, 'SELECT pg_sleep(60)'))
+    holder.start()
+    sessions = f"FROM pg_stat_activity WHERE datname='{child}' AND usename='postgres'"
+    try:
+        _wait(lambda: psql('postgres', 'SELECT count(*) ' + sessions).stdout.strip() == '1')
+        (folder / 'held').touch()
+        _wait(lambda: _child_force_refused(_docker('logs', container).stderr, child), 30)
+    finally:
+        psql('postgres', 'SELECT pg_terminate_backend(pid) ' + sessions)
+        holder.join(30)
+    return child
+
+
 @pytest.mark.postgresql
 @pytest.mark.parametrize('era', [25, 26, 27])
-def test_historical_cleanup_preserves_dump_failure_under_autovacuum(
+def test_historical_cleanup_preserves_dump_failure_after_a_refused_drop(
     maintenance_url, restore_temp_root, tmp_path, monkeypatch, era,
 ):
     url, container = maintenance_url
@@ -309,24 +348,18 @@ def test_historical_cleanup_preserves_dump_failure_under_autovacuum(
     target = 'odin_validate_' + uuid.uuid4().hex[:20]
     engine = create_engine(url, isolation_level='AUTOCOMMIT')
     try:
-        with engine.connect() as conn:
+        with ThreadPoolExecutor(1) as pool, engine.connect() as conn:
             conn.exec_driver_sql(f'CREATE DATABASE "{target}"')
             inventory = text('SELECT datname, oid FROM pg_database ORDER BY datname')
             before = conn.execute(inventory).all()
+            holding = pool.submit(_hold_until_refused, container, tmp_path)
             with pytest.raises(backup.BackupValidationError) as error:
                 with stage.prepared_archive(archive, str(base.set(database=target)), str(base),
                                             str(app), str(maintenance), tmp_path):
                     pytest.fail('The schema dump was deliberately stopped')
             assert conn.execute(inventory).all() == before
             assert not restore_artifacts.journal_entries(tmp_path)
-            marker = tmp_path / 'vacuum'
-            assert marker.exists(), f'No vacuum observed during schema dump: {error.value}'
-            child = marker.read_text()
-            assert child != target
-            log = _docker('logs', container).stderr
-            if not _child_force_refused(log, child):
-                diagnostics = [line for line in log.splitlines() if ' 42501 ' in line or 'DROP DATABASE' in line]
-                pytest.fail('No matching child FORCE refusal for ' + child + '\n' + '\n'.join(diagnostics))
+            assert holding.result(60) != target
             assert isinstance(error.value, backup.PostgreSQLClientFailed), str(error.value)
             assert error.value.retryable and 'pg_dump' in str(error.value)
     finally:
