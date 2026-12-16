@@ -676,8 +676,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Pushes live printer telemetry, job and alert events to the frontend, supplementing periodic polling (pages keep refetch intervals as fallback; printer detail refreshes by 5 s polling)
 
 ### 14.4 REST API Documentation
-- Swagger UI at `/api/docs`
-- ReDoc at `/api/redoc`
+- Swagger UI at `/api/docs` works without internet access. The old `/api/redoc` link opens the same page.
 
 ### 14.5 Spoolman
 - Link O.D.I.N. spools to external Spoolman instance via `spoolman_spool_id`

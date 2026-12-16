@@ -30,6 +30,7 @@
     "react-hot-toast": "^2.6.0",
     "react-router-dom": "7.18.5",
     "recharts": "^3.7.0",
+    "swagger-ui-dist": "5.36.0",
     "three": "^0.170.0"
   },
   "devDependencies": {
@@ -54,5 +55,8 @@
   "overrides": {
     "zod": "4.6.7",
     "undici": "7.30.1"
+  },
+  "scarfSettings": {
+    "enabled": false
   }
 }

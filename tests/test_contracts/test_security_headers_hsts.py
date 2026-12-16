@@ -28,6 +28,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from fastapi import FastAPI, Request  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
+from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_slicer_receiver import production_client  # noqa: F401
 
 
 def _build_app_with_security_headers(*, with_auth_short_circuit: bool = False) -> FastAPI:
@@ -48,9 +50,6 @@ def _build_app_with_security_headers(*, with_auth_short_circuit: bool = False) -
 
     app = FastAPI()
 
-    _CSP_SKIP_PREFIXES = (
-        "/api/docs", "/api/redoc", "/api/v1/docs", "/api/v1/redoc", "/openapi.json"
-    )
     _CSP_DIRECTIVES = "default-src 'self'"
 
     if with_auth_short_circuit:
@@ -68,8 +67,7 @@ def _build_app_with_security_headers(*, with_auth_short_circuit: bool = False) -
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
-        if not any(request.url.path.startswith(p) for p in _CSP_SKIP_PREFIXES):
-            response.headers["Content-Security-Policy"] = _CSP_DIRECTIVES
+        response.headers["Content-Security-Policy"] = _CSP_DIRECTIVES
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "0"
@@ -162,3 +160,12 @@ def test_real_app_security_headers_match_contract() -> None:
     assert hsts is not None, "HSTS missing from real create_app() /health response"
     max_age = int(hsts.split("max-age=")[1].split(";")[0].strip())
     assert max_age >= 31_536_000
+
+
+def test_docs_and_schema_use_the_normal_content_security_policy(production_client):
+    policy = production_client.get("/").headers["content-security-policy"]
+    assert "script-src 'self'" in policy.split("; ")
+    for path in ("/api/docs", "/api/redoc", "/api/v1/docs", "/api/v1/redoc", "/openapi.json"):
+        response = production_client.get(path, follow_redirects=False)
+        assert response.status_code < 400
+        assert response.headers.get("content-security-policy") == policy, path

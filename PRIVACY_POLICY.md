@@ -82,7 +82,7 @@ A default installation contacts nothing outside your network by itself. Connecti
 - **Services an administrator connects:** email (SMTP), notification services (webhooks, Discord, Slack, ntfy, Telegram, Pushover, WhatsApp), an MQTT broker, smart-plug control (Home Assistant, Tasmota or MQTT), SIEM streaming, a single sign-on provider, class roster import (Google Classroom, or an LTI platform such as Canvas), Square, and Spoolman if you point O.D.I.N. at one. Each is off until configured.
 - **Push notifications**, only if a user turns them on: the browser vendor's push service, or Apple's push service where the server operator has set it up. The notification text, which can include a job or file name, passes through it.
 
-- **API documentation:** Opening the API documentation causes your browser to request assets from jsDelivr and FastAPI's website; ReDoc also requests Google Fonts.
+- **API documentation:** Your browser loads the API documentation directly from your ODIN server without contacting outside sites.
 
 Home Assistant and dashboards can read from O.D.I.N.; when smart-plug control is configured, O.D.I.N. also calls Home Assistant, Tasmota plugs or the configured MQTT broker.
 

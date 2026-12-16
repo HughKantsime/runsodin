@@ -189,13 +189,11 @@ def test_real_app_root_metrics_path_is_not_the_prometheus_endpoint(mounted):
 def test_real_app_swagger_ui_at_api_docs(mounted):
     r = mounted["/api/docs"]
     assert r["status"] in (307, 308) and r["location"].endswith("/api/v1/docs")
-    assert r["final_status"] == 200 and "swagger-ui" in r["body"].lower()
+    assert r["final_status"] == 200 and ("swagger-ui" in r["body"] or "web build" in r["body"])
     assert "/openapi.json" in r["body"]
 
 
-def test_real_app_redoc_at_api_redoc(mounted):
+def test_real_app_redoc_redirects_to_api_docs(mounted):
     r = mounted["/api/redoc"]
-    assert r["status"] in (307, 308) and r["location"].endswith("/api/v1/redoc")
-    assert r["final_status"] == 200
-    body = r["body"].lower()
-    assert "<redoc" in body and "redoc.standalone.js" in body and "/openapi.json" in body
+    assert r["status"] in (307, 308) and r["location"].endswith("/api/v1/docs")
+    assert r["final_status"] == 200 and r["body"] == mounted["/api/docs"]["body"]

@@ -127,9 +127,6 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
     from core.middleware.dry_run import dry_run_middleware
     from core.middleware.idempotency import idempotency_middleware
 
-    _CSP_SKIP_PREFIXES = (
-        "/api/docs", "/api/redoc", "/api/v1/docs", "/api/v1/redoc", "/openapi.json"
-    )
     _CSP_DIRECTIVES = "; ".join([
         "default-src 'self'",
         "script-src 'self'",
@@ -321,8 +318,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
             headers = {k: v for k, v in response.headers.items() if k not in ("content-type", "content-length")}
             response = PlainTextResponse(messages.get(response.status_code, "Try connecting to ODIN again later."),
                                          status_code=response.status_code, headers=headers)
-        if not any(request.url.path.startswith(p) for p in _CSP_SKIP_PREFIXES):
-            response.headers["Content-Security-Policy"] = _CSP_DIRECTIVES
+        response.headers["Content-Security-Policy"] = _CSP_DIRECTIVES
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "0"
@@ -613,20 +609,25 @@ def create_app() -> FastAPI:
         ),
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/v1/docs",
-        redoc_url="/api/v1/redoc",
+        docs_url=None,
+        redoc_url=None,
     )
 
     # Keep the advertised documentation entry points alongside versioned URLs.
     from starlette.responses import RedirectResponse
+    from core.app_docs import docs_page
+
+    _frontend_dist = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+    @app.api_route("/api/v1/docs", methods=["GET", "HEAD"], include_in_schema=False)
+    async def swagger_docs(request: Request):
+        return docs_page(request.scope.get("root_path", ""), _frontend_dist)
 
     @app.get("/api/docs", include_in_schema=False)
-    async def swagger_docs_alias(request: Request):
-        return RedirectResponse(request.scope.get("root_path", "") + "/api/v1/docs")
-
     @app.get("/api/redoc", include_in_schema=False)
-    async def redoc_docs_alias(request: Request):
-        return RedirectResponse(request.scope.get("root_path", "") + "/api/v1/redoc")
+    @app.api_route("/api/v1/redoc", methods=["GET", "HEAD"], include_in_schema=False)
+    async def swagger_docs_alias(request: Request):
+        return RedirectResponse(request.scope.get("root_path", "").rstrip("/") + "/api/v1/docs")
 
     from core.app_errors import register_error_handlers
     register_error_handlers(app)
@@ -769,8 +770,7 @@ def create_app() -> FastAPI:
                 log.error(f"Failed to register module {pkg!r}: {exc}", exc_info=True)
 
     # Production frontend serving (SPA fallback) — MUST be last route
-    _frontend_dist = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist")
-    if os.path.isdir(_frontend_dist):
+    if (_frontend_dist / "assets").is_dir():
         from fastapi.responses import FileResponse
 
         app.mount(
