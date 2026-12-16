@@ -65,11 +65,8 @@ def latest_readings(db, printer_ids, *, since=None):
     """Pick one whole row per unit, including when two inserts share a timestamp."""
     if not printer_ids:
         return []
-    cutoff = "AND recorded_at >= :since" if since else ""
-    params = {"ids": list(printer_ids)}
-    if since:
-        params["since"] = since.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
-    query = f"""
+    since = since or datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return db.execute(text("""
         SELECT * FROM (
             SELECT printer_id, ams_unit, humidity, temperature, recorded_at, humidity_percent,
                    dry_status, dry_minutes_left, dry_target_temp, dry_filament,
@@ -77,12 +74,13 @@ def latest_readings(db, printer_ids, *, since=None):
                        PARTITION BY printer_id, ams_unit ORDER BY recorded_at DESC, id DESC
                    ) AS reading_rank
             FROM ams_telemetry
-            WHERE printer_id IN :ids AND recorded_at IS NOT NULL {cutoff}
+            WHERE printer_id IN :ids AND recorded_at >= :since
         ) AS latest
         WHERE reading_rank = 1
         ORDER BY printer_id, ams_unit
-    """
-    return db.execute(text(query).bindparams(bindparam("ids", expanding=True)), params).all()
+    """).bindparams(bindparam("ids", expanding=True)), {
+        "ids": list(printer_ids),
+        "since": since.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)}).all()
 
 
 def drying_reading(row, now):
