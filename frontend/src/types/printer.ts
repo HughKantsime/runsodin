@@ -406,7 +406,8 @@ export interface AmsDryingReading {
   filament: string | null;
 }
 
-export type DryingControl = { stop: true } | {
+export type DryingControl = { stop: true; hardware_id?: number } | {
+  hardware_id: number
   stop?: false
   reason: string | null
   filament?: string

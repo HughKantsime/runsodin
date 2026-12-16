@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from modules.printers.ams_drying import limits, refusal
+from modules.printers.ams_drying import BUSY, MISMATCH, limits, live_materials, refusal, safety_changed
 from modules.printers.telemetry.bambu.tray_setting import control_drying
 from tests.test_telemetry.test_tray_setting_reply import client, config, report, PUSHALL
 
@@ -14,7 +14,8 @@ START = SimpleNamespace(temp_c=45, hours=12)
 
 def status(hardware=0):
     return {'gcode_state': 'IDLE', 'fun2': '10F7',
-            'ams': {'ams': [{'id': str(i), 'info': '10001F04' if i >= 128 else '03', 'dry_sf_reason': []}
+            'ams': {'ams': [{'id': str(i), 'info': '10001F04' if i >= 128 else '03', 'dry_sf_reason': [],
+                             'tray': [{'id': '0', 'tray_type': 'PA' if i >= 128 else 'PLA'}]}
                             for i in [0, 1, 128] if i <= hardware]}}
 
 
@@ -50,7 +51,7 @@ def test_exact_command(config, client, monkeypatch, hardware, number, starting):
     check = Mock(return_value=limits(3, ['PLA', 'TPU']) if starting else None)
     code, message = control_drying(config, number, START if starting else None, check, timeout=.5)
     assert code == 200 and f'AMS {number}' in message
-    check.assert_called_once_with(packet['ams']['ams'][-1], packet['ams'])
+    check.assert_called_once_with(packet['ams']['ams'][-1], packet)
     assert commands(client) == [PUSHALL, {'print': {
         'command': 'ams_filament_drying', 'sequence_id': '42', 'ams_id': hardware,
         'rotate_tray': False, 'close_power_conflict': False, 'humidity': 0,
@@ -151,7 +152,7 @@ def test_repeated_full_reports_do_not_hold_back_a_command(config, client, starti
 
 @pytest.mark.parametrize('change', [
     {'fun2': '10D7'}, {'ams': {'ams_exist_bits': '0'}}, {'ams': {'ams': [{'id': '0', 'info': '13'}]}},
-    {'ams': {'ams': [{'id': '0', 'dry_sf_reason': [2]}]}}, {'ams': {'ams': [{'id': '0', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]}},
+    {'ams': {'ams': [{'id': '0', 'dry_sf_reason': [2]}]}}, {'ams': {'ams': [{'id': '0', 'tray': [{'id': '0', 'tray_type': 'PA'}]}]}},
     {'ams': {'ams': 'x'}}, {'gcode_state': None}, {'gcode_state': 'IDLE', 'ams': {'ams': []}},
 ])
 def test_relevant_change_stops_a_start_but_not_a_stop(config, client, change):
@@ -246,3 +247,90 @@ def test_late_success_cannot_extend_the_command_deadline(config, client, monkeyp
     reply_to_command(client, late)
     assert control_drying(config, 1, START, lambda *_: limits(3, ['PLA']))[0] == 503
     assert len(commands(client)) == 2
+
+
+@pytest.mark.parametrize('missing', [None, '', '  ', 'empty', 42])
+def test_untyped_tray_needs_explicit_empty_bit_to_exclude_it(missing):
+    unit = {'id': 0, 'tray': [{'id': 0, 'tray_type': 'PA'}, {'id': 1, 'tray_type': missing}]}
+    assert limits(3, live_materials(unit, {})).temp_c == 45
+    assert limits(3, live_materials(unit, {'tray_exist_bits': '1'})).temp_c == 65
+    unit['tray'].pop(0)
+    assert live_materials(unit, {}) is None
+    assert live_materials(unit, {'tray_exist_bits': '2'}) == ['Unknown']
+    assert live_materials({'id': 0}, {}) is None
+
+
+@pytest.mark.parametrize('key', ['tag_uid', 'tray_uuid', 'tray_info_idx'])
+def test_same_material_replacement_stops_start(config, client, key):
+    before = status()
+    before['ams']['ams'][0]['tray'][0][key] = 'old'
+    client.answer_status = lambda: report(client, before)
+
+    def check(*args):
+        report(client, {'ams': {'ams': [{'id': 0, 'tray': [{'id': 0, key: 'new'}]}]}})
+        return limits(3, ['PLA'])
+
+    assert control_drying(config, 1, START, check, timeout=.5) == (409, MISMATCH)
+    assert commands(client) == [PUSHALL]
+
+
+def test_changed_full_tray_list_even_without_a_type():
+    one, two = status(), status()
+    two['ams']['ams'][0]['tray'].append({'id': '1'})
+    assert safety_changed(one, two) and safety_changed(two, one)
+    del one['gcode_state']
+    assert not safety_changed(two, one)
+
+
+@pytest.mark.parametrize('missing', ['fun2', 'info', 'dry_sf_reason', 'unit', 'gcode_state'])
+def test_waits_for_a_complete_start_report(config, client, missing):
+    first = status()
+    if missing == 'unit':
+        first['ams']['ams'] = []
+    elif missing in first:
+        del first[missing]
+    else:
+        del first['ams']['ams'][0][missing]
+    client.answer_status = lambda: (report(client, first), report(client, status()))
+    reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
+    assert control_drying(config, 1, START, lambda *_: limits(3, ['PLA']), timeout=.5)[0] == 200
+
+
+def test_stop_accepts_complete_partial_after_incomplete_full(config, client):
+    first = status()
+    del first['fun2']
+    last = {'fun2': '20', 'ams': {'ams': [{'id': '0', 'info': '03'}]}}
+    client.answer_status = lambda: (report(client, first), report(client, last))
+    reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
+    check = Mock()
+    assert control_drying(config, 1, None, check, timeout=.5)[0] == 200
+    check.assert_called_once_with(last['ams']['ams'][0], last)
+
+
+@pytest.mark.parametrize('count', [1, 20])
+def test_fallback_uses_latest_resolvable_of_last_twenty_without_merging(config, client, count):
+    first, second = status(), status()
+    del first['fun2']
+    del second['ams']['ams'][0]['dry_sf_reason']
+
+    def answer():
+        report(client, first)
+        report(client, second)
+        for _ in range(count):
+            report(client, {'ams': {'ams': []}})
+
+    client.answer_status = answer
+    from modules.printers.ams_drying import UNKNOWN
+    assert control_drying(config, 1, START, Mock(), timeout=.12) == (409, UNKNOWN if count == 1 else MISMATCH)
+    assert commands(client) == [PUSHALL]
+
+
+def test_busy_even_before_the_last_twenty_reports_blocks_start(config, client):
+    def answer():
+        report(client, {'gcode_state': 'RUNNING'})
+        for _ in range(21):
+            report(client, {'ams': {'ams': []}})
+        report(client, status())
+    client.answer_status = answer
+    assert control_drying(config, 1, START, Mock(), timeout=.5) == (409, BUSY)
+    assert commands(client) == [PUSHALL]

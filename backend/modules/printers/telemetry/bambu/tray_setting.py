@@ -3,6 +3,7 @@ import json
 import secrets
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 
 from core.printer_utils import is_idle_state
@@ -25,7 +26,12 @@ class TraySettingAdapter(BambuCommandAdapter):
         self.status_received = threading.Event()
         self.disconnected = threading.Event()
         self.drying_start = None
+        self.drying_unit = None
+        self.require_full_stop = False
+        self.incomplete = deque(maxlen=20)
         self.drying_report = None
+        self.lease_valid = None
+        self.cancelled = False
         self.report_changed = threading.Event()
         self.drying_sent = False
         self.target = None
@@ -53,6 +59,32 @@ class TraySettingAdapter(BambuCommandAdapter):
         if reason_codes and all(getattr(code, 'value', code) < 128 for code in reason_codes):
             self.subscribed.set()
 
+    def _drying_status(self, packet):
+        from modules.printers.ams_drying import RACK, resolve_unit, safety_changed
+        if self.drying_report is not None:
+            if self.drying_start and safety_changed(self.drying_report, packet):
+                self.report_changed.set()
+            return
+        unit, reason = resolve_unit(packet, self.drying_unit, self.drying_start)
+        full = isinstance(packet.get('gcode_state'), str)
+        ready = unit is not None and 'info' in unit and 'fun2' in packet
+        if self.drying_start:
+            ready = ready and full and 'dry_sf_reason' in unit
+        elif self.require_full_stop:
+            ready = ready and (full or 'ams_exist_bits' in packet['ams'])
+        if ready or reason == RACK:
+            self.drying_report = packet
+            self.status_received.set()
+        elif packet:
+            self.incomplete.append((packet, unit is not None))
+
+    def selected_report(self):
+        with self._lock:
+            if self.drying_report is None and self.incomplete:
+                self.drying_report = next((p for p, resolved in reversed(self.incomplete) if resolved),
+                                          self.incomplete[-1][0])
+            return self.drying_report
+
     def _on_message(self, client, userdata, message):
         after_request = self.status_requested
         if getattr(message, 'retain', False):
@@ -65,20 +97,9 @@ class TraySettingAdapter(BambuCommandAdapter):
                     self.not_idle.set()
                 if after_request and self.drying_start is None:
                     self.status_received.set()
-            if after_request and self.drying_start is not None and not self.drying_sent:
-                if not self.status_received.is_set():
-                    # Prefer a full report. A partial one is used only if nothing better comes.
-                    if 'ams' in packet and (self.drying_report is None or isinstance(state, str)):
-                        self.drying_report = packet
-                        if isinstance(state, str):
-                            self.status_received.set()
-                elif self.drying_start:
-                    # An H2D sends a full report every two seconds, so only a change counts.
-                    # A stop is never held back.
-                    from modules.printers.ams_drying import safety_changed
-                    if safety_changed(self.drying_report, packet):
-                        self.report_changed.set()
             with self._lock:
+                if after_request and self.drying_start is not None and not self.drying_sent:
+                    self._drying_status(packet)
                 if self.target is None or self.replied.is_set():
                     return
                 if self.drying_start is not None:
@@ -104,6 +125,9 @@ class TraySettingAdapter(BambuCommandAdapter):
             return
 
     def _publish_message(self, topic, encoded):
+        if self.target is not None and self.lease_valid and not self.lease_valid():
+            self.cancelled = True
+            return None
         if self.disconnected.is_set() or (
                 self.sequence is not None and self.drying_start is not False and self.not_idle.is_set()):
             return None
@@ -224,7 +248,8 @@ def read_tags(config, targets, recheck, *, timeout=15):
     return slots
 
 
-def control_drying(config, unit, body, recheck, *, timeout=15):
+def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None,
+                   require_full_stop=False, lease_valid=None):
     """One live report, one fresh database check and at most one heater command."""
     from modules.printers.ams_drying import BUSY, MISMATCH, RACK, live_unit, refusal
     starting = body is not None
@@ -233,19 +258,22 @@ def control_drying(config, unit, body, recheck, *, timeout=15):
     unavailable = (503, 'ODIN could not confirm the AMS status. No drying command was sent.')
     with _session(config, timeout) as (adapter, deadline, error):
         adapter.drying_start = starting
+        adapter.drying_unit = unit
+        adapter.require_full_stop = require_full_stop
+        adapter.lease_valid = lease_valid
         if error:
             return unavailable
-        if not adapter.request_state(deadline, timeout / 3) and (
-                adapter.drying_report is None or adapter.disconnected.is_set()):
+        adapter.request_state(deadline, timeout / 3)
+        packet = adapter.selected_report()
+        if packet is None or adapter.disconnected.is_set():
             return unavailable
-        packet = adapter.drying_report
-        target, reason = live_unit(packet, unit, starting)
+        target, reason = live_unit(packet, unit, starting, hardware_id)
         if reason:
             return 409, reason
         if starting and adapter.not_idle.is_set():
             return 409, BUSY
         hardware = int(target['id'])
-        profile = recheck(target, packet['ams'])
+        profile = recheck(target, packet)
         sequence = str(secrets.randbelow(2_000_000_000) + 1)
         command = {
             'sequence_id': sequence, 'command': 'ams_filament_drying', 'ams_id': hardware,
@@ -260,6 +288,8 @@ def control_drying(config, unit, body, recheck, *, timeout=15):
         except Exception:
             reply = {'result': None}
         if not adapter.drying_sent:
+            if adapter.cancelled:
+                return 409, 'Drying was stopped before it started.'
             if starting and adapter.not_idle.is_set():
                 return 409, BUSY
             return (409, MISMATCH) if adapter.report_changed.is_set() else unavailable

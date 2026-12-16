@@ -80,6 +80,13 @@ def limits(kind, materials):
                   min(60, min(_PROFILES[f][2] for f in families)))
 
 
+def combined_limits(stored, live):
+    limiting = min(stored, live, key=lambda profile: profile.temp_c)
+    maximum = min(stored.max_hours, live.max_hours)
+    return Limits(limiting.filament, limiting.temp_c, min(limiting.hours, maximum), maximum,
+                  min(stored.cooling_temp, live.cooling_temp))
+
+
 def dryer_info(hardware, fields, fun2):
     """Shared by the monitor's form hints and the independent command check."""
     from modules.printers.monitors.mqtt_telemetry import _hex
@@ -99,11 +106,10 @@ def dryer_info(hardware, fields, fun2):
     return {'id': hardware, 'kind': info & 15, 'reason': reason}
 
 
-def live_unit(packet, number, starting):
+def resolve_unit(packet, number, starting):
     """Resolve the displayed one-based rank using only IDs in this report."""
     from modules.printers.printer_models import rack_layout, rack_unit_layout
     from modules.printers.monitors.ams_environment import _present_units
-    from modules.printers.monitors.mqtt_telemetry import _hex
     root = packet.get('ams')
     units = root.get('ams') if isinstance(root, dict) else None
     if rack_layout(packet.get('printer_type'), packet.get('machine_type'), packet.get('model')):
@@ -130,8 +136,17 @@ def live_unit(packet, number, starting):
             return None, MISMATCH
     if number > len(present) or sorted(present)[number - 1] not in by_id:
         return None, MISMATCH
-    hardware = sorted(present)[number - 1]
-    unit = by_id[hardware]
+    return by_id[sorted(present)[number - 1]], None
+
+
+def live_unit(packet, number, starting, hardware_id=None):
+    from modules.printers.monitors.mqtt_telemetry import _hex
+    unit, reason = resolve_unit(packet, number, starting)
+    if reason:
+        return None, reason
+    hardware = int(unit['id'])
+    if hardware_id is not None and hardware_id != hardware:
+        return None, MISMATCH
     info = dryer_info(hardware, unit, packet.get('fun2'))
     if not info or not (_hex(packet.get('fun2')) or 0) & 32:
         return None, 'The printer did not confirm remote drying for this AMS.'
@@ -165,9 +180,13 @@ def _safety_facts(packet):
                 facts[name, 'info'] = _hex(unit['info'])
             if 'dry_sf_reason' in unit:
                 facts[name, 'reason'] = str(unit['dry_sf_reason'])
-            for tray in unit.get('tray', []):
-                if 'tray_type' in tray:
-                    facts[name, 'tray', str(tray.get('id'))] = str(tray['tray_type'])
+            trays = unit.get('tray', [])
+            if 'tray' in unit and ('gcode_state' in packet or not trays):
+                facts[name, 'trays'] = sorted(str(t['id']) for t in trays)
+            for tray in trays:
+                for key in ('tray_type', 'tag_uid', 'tray_uuid', 'tray_info_idx'):
+                    if key in tray or 'gcode_state' in packet:
+                        facts[name, 'tray', str(tray['id']), key] = tray.get(key)
     return facts
 
 
@@ -178,7 +197,7 @@ def safety_changed(checked, newer):
             return True
         before = _safety_facts(checked)
         return any(key not in before or before[key] != value for key, value in _safety_facts(newer).items())
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         return True
 
 
@@ -198,15 +217,11 @@ def live_materials(unit, root):
         if slot is None or slot in labels:
             raise ValueError
         raw = tray.get('tray_type')
-        labels[slot] = raw.strip() if isinstance(raw, str) else None
+        label = raw.strip() if isinstance(raw, str) else ''
+        labels[slot] = label if label.lower() != 'empty' else ''
     slots = [ams_slot_number(hardware, i) for i in range(1 if hardware >= 128 else 4)]
     if bits is not None:
-        loaded = [slot for slot in slots if tray_exists(bits, slot)]
-        if not loaded:
-            return None  # A stored load cannot override an explicit live unload.
-        for slot in loaded:
-            if not labels.get(slot) or labels[slot].lower() == 'empty':
-                labels[slot] = 'Unknown'
-    elif 'tray' in unit and not any(labels.values()):
+        return [labels.get(slot) or 'Unknown' for slot in slots if tray_exists(bits, slot)] or None
+    if not any(labels.values()):
         return None
-    return list(labels.values())
+    return [label or 'Unknown' for label in labels.values()]

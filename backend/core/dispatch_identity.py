@@ -54,6 +54,15 @@ def ownership_refusal(job,creds):
     return None
 
 
+def _target_key(target):
+    return hashlib.sha256(json.dumps(target, separators=(',', ':')).encode()).hexdigest()
+
+
+def serial_target_key(protocol, serial):
+    """Dispatch claims and commands on another row for the same serial share this key."""
+    return _target_key([protocol + '-serial', serial.upper()])
+
+
 def build_identity(creds,key,*,_recipe=False):
     """Return equality keys only; malformed inputs refuse without echoing them."""
     try:
@@ -76,8 +85,8 @@ def build_identity(creds,key,*,_recipe=False):
             if not isinstance(serial,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',serial):
                 return None
             config['serial']=serial
-            target=[protocol+'-serial',serial.upper()]
-        else:target=['http-origin',scheme,host,port]
+            target_key=serial_target_key(protocol,serial)
+        else:target_key=_target_key(['http-origin',scheme,host,port])
         for name in ('access_code','api_key','username','password'):
             value=creds.get(name,'maker' if name=='username' and protocol=='prusalink' else '')
             if not isinstance(value,str):return None
@@ -127,7 +136,7 @@ def build_identity(creds,key,*,_recipe=False):
                 config.pop(name,None)
         label=b'ODIN recipe configuration' if _recipe else b'ODIN dispatch configuration'
         purpose_key=hmac.digest(key,label+b' key v1','sha256')
-        return DispatchIdentity(hashlib.sha256(encode(target)).hexdigest(),
+        return DispatchIdentity(target_key,
             hmac.digest(purpose_key,label+b' v1\x00'+encode(config),'sha256').hex())
     except Exception:
         return None

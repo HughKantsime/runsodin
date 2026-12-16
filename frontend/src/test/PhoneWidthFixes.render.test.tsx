@@ -809,7 +809,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     document.documentElement.dataset.themeFamily = family
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
     client.setQueryData(['ams-current', 3], { units: [
-      { unit: 0, drying_control: { reason: null, filament: 'PETG', temp_c: 65, hours: 12, max_hours: 18 } },
+      { unit: 0, drying_control: { hardware_id: 0, reason: null, filament: 'PETG', temp_c: 65, hours: 12, max_hours: 18 } },
       { unit: 1, drying_control: { stop: true } },
     ] })
     const view = mount(<AmsDryingControls printer={{ id: 3, api_type: 'bambu' } as any} />, client)

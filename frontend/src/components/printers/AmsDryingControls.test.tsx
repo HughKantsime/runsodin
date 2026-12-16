@@ -1,5 +1,5 @@
-import { fireEvent, render, cleanup, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, cleanup, screen, waitFor } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import AmsDryingControls from './AmsDryingControls'
 import { fetchAPI } from '../../api/client'
@@ -9,10 +9,10 @@ const access = vi.hoisted(() => ({ edit: true }))
 vi.mock('../../permissions', () => ({ canDo: (action: string) => action === 'printers.edit' && access.edit }))
 vi.mock('../../api/client', () => ({ fetchAPI: vi.fn() }))
 const api = vi.mocked(fetchAPI)
-const ready = { reason: null, temp_c: 65, filament: 'PETG', hours: 12, max_hours: 18 }
+const ready = { hardware_id: 128, reason: null, temp_c: 65, filament: 'PETG', hours: 12, max_hours: 18 }
 const printer = { id: 9, api_type: 'bambu' } as Printer
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); access.edit = true })
+afterEach(() => { cleanup(); vi.useRealTimers(); onlineManager.setOnline(true); vi.resetAllMocks(); access.edit = true })
 
 function mount(control?: DryingControl, changes = {}, answer = async () => ({ message: 'The printer agreed.' })) {
   const data = { units: [{ unit: 0, drying_control: control }] }
@@ -20,6 +20,7 @@ function mount(control?: DryingControl, changes = {}, answer = async () => ({ me
   client.setQueryData(['ams-current', 9], data)
   api.mockImplementation(async (_, init) => init?.method === 'POST' ? answer() : data)
   render(<QueryClientProvider client={client}><AmsDryingControls printer={{ ...printer, ...changes }} /></QueryClientProvider>)
+  return client
 }
 
 it.each([{ model: 'H3C' }, { machine_type: 'P3C' }, { unidentified_rack: true }, { api_type: 'moonraker' }])(
@@ -41,7 +42,7 @@ it('hides stop without edit permission', () => {
 
 it('shows the reason even when the button cannot be focused', () => {
   const reason = 'Connect the AMS to its own power adapter.'
-  mount({ reason })
+  mount({ reason, hardware_id: 0 })
   const button = screen.getByRole('button', { name: 'Dry filament' })
   expect(button).toBeDisabled()
   expect(button).toHaveAccessibleDescription(reason)
@@ -76,9 +77,11 @@ it('submits whole numbers once using the visible AMS number and announces accept
   fireEvent.click(screen.getByText('Dry'))
   expect(await screen.findByText('The printer agreed.')).toHaveAttribute('role', 'status')
   expect(api).toHaveBeenCalledWith('/printers/9/ams/1/drying/start', {
-    method: 'POST', body: JSON.stringify({ temp_c: 54, hours: 12 }), quiet: true,
+    method: 'POST', body: JSON.stringify({ temp_c: 54, hours: 12, hardware_id: 128 }), quiet: true,
   })
-  expect(screen.queryByText('Stop drying')).toBeNull()
+  expect(screen.queryByText('Dry filament')).toBeNull()
+  fireEvent.click(screen.getByText('Stop drying'))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/printers/9/ams/1/drying/stop?hardware_id=128', { method: 'POST', quiet: true }))
 })
 
 it('stops with one press, without a body or confirmation', async () => {
@@ -89,14 +92,16 @@ it('stops with one press, without a body or confirmation', async () => {
 })
 
 it.each([
-  ['start', 'The AMS is updating.'],
-  ['start', 'The printer did not answer. It may still have started. Check the AMS.'],
-  ['stop', 'The printer did not answer. It may still be heating. Check the AMS.'],
-])('announces the %s refusal or missing answer and never retries', async (action, message) => {
+  ['start', 'The AMS is updating.', false],
+  ['start', 'The printer did not answer. It may still have started. Check the AMS.', true],
+  ['start', 'Network error. Check your connection and try again.', true],
+  ['stop', 'The printer did not answer. It may still be heating. Check the AMS.', true],
+] as const)('announces the %s refusal or missing answer and never retries', async (action, message, showStop) => {
   mount(action === 'start' ? ready : { stop: true }, {}, async () => { throw new Error(message) })
   if (action === 'start') fireEvent.click(screen.getByText('Dry filament'))
   fireEvent.click(screen.getByText(action === 'start' ? 'Dry' : 'Stop drying'))
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(!!screen.queryByText('Stop drying')).toBe(showStop)
   expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
 })
 
@@ -106,3 +111,60 @@ it.each(['checking', 'drying', 'cooling', 'error', 'heat_out_of_control'])(
     expect(screen.getByRole('button', { name: 'Stop drying' })).toBeEnabled()
     expect(screen.queryByText('Dry filament')).toBeNull()
   })
+
+it('closes the form if the displayed unit changes and does not reopen it', async () => {
+  const client = mount(ready)
+  fireEvent.click(screen.getByText('Dry filament'))
+  expect(screen.getByLabelText(/Temperature/)).toBeVisible()
+  const change = (id: number) => client.setQueryData(['ams-current', 9], {
+    units: [{ unit: 0, drying_control: { ...ready, hardware_id: id } }],
+  })
+  change(0)
+  await waitFor(() => expect(screen.queryByLabelText(/Temperature/)).toBeNull())
+  change(128)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  expect(screen.queryByLabelText(/Temperature/)).toBeNull()
+  expect(api).not.toHaveBeenCalled()
+})
+
+it('keeps a server stop and its hardware ID despite cached stopping telemetry', async () => {
+  mount({ stop: true, hardware_id: 0 }, { ams_drying: [{ unit: 0, status: 'stopping' }] })
+  fireEvent.click(screen.getByText('Stop drying'))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/printers/9/ams/1/drying/stop?hardware_id=0', { method: 'POST', quiet: true }))
+})
+
+it.each(['start', 'stop'])('fails an offline %s right away and never sends it on reconnect', async action => {
+  mount(action === 'start' ? ready : { stop: true })
+  onlineManager.setOnline(false)
+  if (action === 'start') fireEvent.click(screen.getByText('Dry filament'))
+  fireEvent.click(screen.getByText(action === 'start' ? 'Dry' : 'Stop drying'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('offline')
+  await act(async () => { onlineManager.setOnline(true) })
+  expect(api.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})
+
+it('offers stop for five minutes while the printer still reports off', async () => {
+  vi.useFakeTimers()
+  mount(ready)
+  fireEvent.click(screen.getByText('Dry filament'))
+  fireEvent.click(screen.getByText('Dry'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(299000) })
+  expect(screen.getByText('Stop drying')).toBeEnabled()
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+  expect(screen.queryByText('Stop drying')).toBeNull()
+  expect(screen.getByText('Dry filament')).toBeEnabled()
+})
+
+it('returns control to telemetry once the AMS has reported a new state', async () => {
+  const client = mount(ready)
+  fireEvent.click(screen.getByText('Dry filament'))
+  fireEvent.click(screen.getByText('Dry'))
+  expect(await screen.findByText('Stop drying')).toBeEnabled()
+  client.setQueryData(['ams-current', 9], { units: [{ unit: 0, drying: { status: 'drying' },
+    drying_control: { stop: true, hardware_id: 128 } }] })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  client.setQueryData(['ams-current', 9], { units: [{ unit: 0, drying: { status: 'off' }, drying_control: ready }] })
+  expect(await screen.findByText('Dry filament')).toBeEnabled()
+  expect(screen.queryByText('Stop drying')).toBeNull()
+})
