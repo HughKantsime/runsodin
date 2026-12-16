@@ -7,6 +7,7 @@ from collections import deque
 from contextlib import contextmanager
 
 from core.printer_utils import is_idle_state
+from modules.printers.ams_drying_lease import LeaseUnavailable
 from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
 
 NOT_IDLE = 'The printer is no longer idle. Wait until it is idle and try again.'
@@ -141,11 +142,9 @@ class TraySettingAdapter(BambuCommandAdapter):
                     return None
                 if self.disconnected.is_set() or self.not_idle.is_set() or self.report_changed.is_set():
                     return None
+                # Even an exception from publish can leave delivery uncertain.
+                self.lease.publish_attempted = True
             self.drying_sent = True
-            result = super()._publish_message(topic, encoded)
-            if self.lease and result.rc == 0:
-                self.lease.sent()
-            return result
         return super()._publish_message(topic, encoded)
 
     def request_state(self, deadline, limit=5.0):
@@ -288,9 +287,17 @@ def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None,
             'duration': body.hours if starting else 0, 'humidity': 0, 'rotate_tray': False,
             'cooling_temp': profile.cooling_temp if starting else 0, 'close_power_conflict': False,
         }
+
+        def send():
+            published = adapter._publish_checked({'print': command})
+            if published and lease:
+                lease.sent()
+            return published
+
         try:
-            reply = adapter.exchange(deadline, hardware, lambda: adapter._publish_checked({'print': command}),
-                                     sequence=sequence)
+            reply = adapter.exchange(deadline, hardware, send, sequence=sequence)
+        except LeaseUnavailable:
+            raise
         except Exception:
             reply = {'result': None}
         if not adapter.drying_sent:

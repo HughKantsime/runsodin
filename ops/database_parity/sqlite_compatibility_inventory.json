@@ -2897,6 +2897,30 @@
       "source": "r\"(?:FROM|JOIN|UPDATE|INTO|DELETE\\s+FROM)\\s+\""
     },
     {
+      "classification": "sqlite-provider-only",
+      "line": 33,
+      "path": "backend/modules/printers/ams_drying_lease.py",
+      "pattern": "PRAGMA",
+      "reason": "Drying reservations temporarily disable SQLite busy waits for bounded retries. PostgreSQL uses a transaction-local lock timeout.",
+      "source": "previous = conn.exec_driver_sql('PRAGMA busy_timeout').scalar_one()"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 34,
+      "path": "backend/modules/printers/ams_drying_lease.py",
+      "pattern": "PRAGMA",
+      "reason": "Drying reservations temporarily disable SQLite busy waits for bounded retries. PostgreSQL uses a transaction-local lock timeout.",
+      "source": "conn.exec_driver_sql('PRAGMA busy_timeout=0')"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 38,
+      "path": "backend/modules/printers/ams_drying_lease.py",
+      "pattern": "PRAGMA",
+      "reason": "Drying reservations temporarily disable SQLite busy waits for bounded retries. PostgreSQL uses a transaction-local lock timeout.",
+      "source": "conn.exec_driver_sql(f'PRAGMA busy_timeout={int(previous)}')"
+    },
+    {
       "classification": "dialect-neutral",
       "line": 185,
       "path": "backend/modules/printers/bambu_slots.py",

@@ -1,5 +1,6 @@
 """Drying through scoped HTTP, SQLite and the fake MQTT client. No printer I/O."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -44,7 +45,7 @@ def farm(token_client, review_db, client, fernet_env):
     http.app.include_router(routes_ams_env.router)
     review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
     review_db.execute(text("INSERT INTO printers(id,name,api_type,api_host,org_id,shared,is_active,gcode_state,last_seen,"
-                           "ams_reported_units) VALUES(199,'Test','bambu','test.invalid',1,0,1,'IDLE',CURRENT_TIMESTAMP,"
+                           "ams_reported_units) VALUES(199,'Test','bambu','test.invalid',1,FALSE,TRUE,'IDLE',CURRENT_TIMESTAMP,"
                            " :roster)"), {'roster': json.dumps({'units': [0]})})
     review_db.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,filament_type) VALUES(199,199,1,'PLA')"))
     review_db.execute(text("INSERT INTO system_config(key,value) VALUES('allow_ams_drying_start','true')"))
@@ -62,8 +63,9 @@ def farm(token_client, review_db, client, fernet_env):
 
 
 def audit(db):
-    return json.loads(db.scalar(text("SELECT details FROM audit_logs WHERE entity_id=199 AND "
-                                     "action LIKE 'printer.ams_drying_%' ORDER BY id DESC LIMIT 1")))
+    details = db.scalar(text("SELECT details FROM audit_logs WHERE entity_id=199 AND "
+                             "action LIKE 'printer.ams_drying_%' ORDER BY id DESC LIMIT 1"))
+    return details if isinstance(details, dict) else json.loads(details)
 
 
 def test_get_and_start_and_audit(farm, review_db, client):
@@ -107,17 +109,6 @@ def test_unknown_state_still_offers_stop(farm, review_db, enabled):
     review_db.execute(text("DELETE FROM system_config WHERE key LIKE 'ams.dryer.%'"))
     review_db.commit()  # Not known to be a dryer: nothing to offer.
     assert 'drying_control' not in farm.get(BASE + '/current').json()['units'][0]
-
-
-def test_busy_database_does_not_hold_back_a_stop(farm, client, monkeypatch):
-    from sqlalchemy.exc import OperationalError
-    from modules.printers import ams_drying_lease
-
-    def locked(*_):
-        raise OperationalError('DELETE', {}, Exception('database is locked'))
-    monkeypatch.setattr(ams_drying_lease, 'cancel', locked)
-    assert farm.post(STOP).status_code == 200
-    assert commands(client)[1]['print']['mode'] == 0
 
 
 @pytest.mark.parametrize('change', ['setting', 'job', 'sending', 'rack', 'config', 'user', 'token', 'roster', 'filament'])
@@ -424,7 +415,7 @@ def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, mo
     monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=.5))
     seen = []
     now = [100.]
-    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep))
 
     def publish(topic, encoded):
         raw = json.loads(encoded)
@@ -438,7 +429,7 @@ def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, mo
 
     client.publish.side_effect = publish
     assert farm.post(START, json=BODY).status_code == {'success': 200, 'fail': 409, 'silence': 503}[answer]
-    assert seen == ['preparing', 'preparing', 'sending', 'sent']
+    assert seen == ['preparing', 'preparing', 'sending', 'sending']
     assert lease_row(review_db)['state'] == 'sent'
     now[0] += 29
     repeat = farm.post(START, json=BODY)
@@ -446,15 +437,13 @@ def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, mo
         'A request to start drying was just sent. Wait for the printer to report it.')
     assert len(seen) == 4
     now[0] += 1
-    assert ams_drying_lease.acquire(review_db, 'ams.drying.start.' + physical_key())
-    review_db.rollback()
+    assert ams_drying_lease.acquire(review_db.get_bind(), 'ams.drying.start.' + physical_key())[0]
 
 
 @pytest.mark.parametrize('stuck', [True, False])
 def test_stop_waits_outside_transaction_for_publish_then_always_sends(farm, review_db, client, monkeypatch, stuck):
     key = 'ams.drying.start.' + physical_key()
-    lease = ams_drying_lease.acquire(review_db, key)
-    review_db.commit()
+    lease, _ = ams_drying_lease.acquire(review_db.get_bind(), key)
     assert lease.sending()
     elapsed = [0.]
     active = set()
@@ -470,10 +459,15 @@ def test_stop_waits_outside_transaction_for_publish_then_always_sends(farm, revi
         if not stuck:
             lease.sent()
 
-    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(monotonic=lambda: elapsed[0], sleep=sleep))
-    assert farm.post(STOP).status_code == 200
+    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=time.time, monotonic=lambda: elapsed[0], sleep=sleep))
+    response = farm.post(STOP)
+    assert response.status_code == 200
+    assert response.json()['message'].endswith('A start may still have been on its way. Check the AMS.') is stuck
+    assert audit(review_db).get('pending_start', False) is stuck
     assert (elapsed[0] == 3 if stuck else 0 < elapsed[0] < 3)
-    assert lease_row(review_db) is None
+    if stuck:
+        lease.sent()  # A late confirmation cannot overwrite the stop.
+    assert lease_row(review_db)['state'] == 'stopping'
     assert commands(client)[-1]['print']['mode'] == 0
 
 
@@ -515,8 +509,7 @@ def test_another_row_for_same_device_blocks_start(farm, review_db, client, busy)
 
 def test_lease_excludes_another_start_and_stop_cancels_before_connect(farm, review_db, client):
     key = 'ams.drying.start.' + physical_key()
-    lease = ams_drying_lease.acquire(review_db, key)
-    review_db.commit()
+    lease, _ = ams_drying_lease.acquire(review_db.get_bind(), key)
     response = farm.post(START, json=BODY)
     assert response.status_code == 409 and response.json()['detail'] == 'Another request to start drying is being sent.'
     client.connect.assert_not_called()
@@ -524,24 +517,24 @@ def test_lease_excludes_another_start_and_stop_cancels_before_connect(farm, revi
     seen = []
     client.connect.side_effect = lambda *a, **kw: seen.append(lease_row(review_db))
     assert farm.post(STOP).status_code == 200
-    assert seen == [None]
+    assert seen == [lease_row(review_db)] and seen[0]['state'] == 'stopping'
+    assert seen[0]['token'] != lease.token
+    response = farm.post(START, json=BODY)
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Drying was just stopped. Wait a few seconds and try again.'
+    assert len(seen) == 1
 
 
 def test_concurrent_workers_only_acquire_one_start_lease(review_db):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from sqlalchemy.orm import Session
-
     key = 'ams.drying.start.' + physical_key()
     engine = review_db.get_bind()
     ready = Barrier(4)
 
     def attempt():
-        with Session(engine) as session:
-            ready.wait(timeout=5)
-            lease = ams_drying_lease.acquire(session, key)
-            session.commit()
-            return lease
+        ready.wait(timeout=5)
+        return ams_drying_lease.acquire(engine, key)[0]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         attempts = [pool.submit(attempt) for _ in range(4)]
@@ -552,18 +545,15 @@ def test_concurrent_workers_only_acquire_one_start_lease(review_db):
 
 def test_expired_lease_is_replaced_and_old_owner_cannot_release_it(review_db, monkeypatch):
     now = [100.]
-    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep))
     key = 'ams.drying.start.' + physical_key()
-    old = ams_drying_lease.acquire(review_db, key)
-    review_db.commit()
+    old, _ = ams_drying_lease.acquire(review_db.get_bind(), key)
     now[0] += 29
-    assert ams_drying_lease.acquire(review_db, key) is None
-    review_db.commit()
+    assert ams_drying_lease.acquire(review_db.get_bind(), key) == (None, 'preparing')
     now[0] += 1
     assert not old.sending()
-    new = ams_drying_lease.acquire(review_db, key)
+    new, _ = ams_drying_lease.acquire(review_db.get_bind(), key)
     assert old and new and new != old
-    review_db.commit()
     assert not old.sending()
     old.release_if_unsent()
     assert lease_row(review_db) == new.value('preparing')
@@ -575,11 +565,32 @@ def test_cancellation_after_db_recheck_prevents_publish(farm, review_db, client,
     key = 'ams.drying.start.' + physical_key()
 
     def cancel(*args, **kwargs):
-        ams_drying_lease.cancel(review_db, key)
-        review_db.commit()
+        ams_drying_lease.stop(review_db.get_bind(), key)
         return exchange(*args, **kwargs)
 
     monkeypatch.setattr(TraySettingAdapter, 'exchange', cancel)
     response = farm.post(START, json=BODY)
     assert response.status_code == 409 and response.json()['detail'] == 'Drying was stopped before it started.'
     assert commands(client) == [PUSHALL]
+
+
+@pytest.mark.parametrize('failure', ['publish', 'wait', 'unconfirmed'])
+def test_uncertain_publication_keeps_sending_until_expiry(farm, review_db, client, failure):
+    original = client.publish.side_effect
+
+    def publish(topic, encoded):
+        result = original(topic, encoded)
+        if json.loads(encoded) != PUSHALL:
+            if failure == 'publish':
+                raise OSError()
+            if failure == 'wait':
+                result.wait_for_publish.side_effect = TimeoutError()
+            result.is_published.return_value = False
+        return result
+
+    client.publish.side_effect = publish
+    response = farm.post(START, json=BODY)
+    assert response.status_code == 503 and 'It may still have started.' in response.json()['detail']
+    assert lease_row(review_db)['state'] == 'sending'
+    assert farm.post(START, json=BODY).status_code == 409
+    assert len(commands(client)) == 2

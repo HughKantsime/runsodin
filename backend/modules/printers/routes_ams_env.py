@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel as PydanticBaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from modules.printers.ams_humidity import drying_reading, humidity_scale, latest_readings, reported_percent, zone_labels
@@ -546,12 +546,17 @@ def _drying_checks(db, printer_id, actor, starting):
         raise HTTPException(409, 'Check the saved printer connection settings.') from None
 
 
-def _audit_drying(db, actor, printer_id, unit, action, outcome, temp_c, hours):
+def _audit_drying(db, actor, printer_id, unit, action, outcome, temp_c, hours, pending_start=False):
     log_audit(db, f'printer.ams_drying_{action}_{outcome}', 'printer', printer_id, {
         'actor_token_id': actor.get('_token_id'), 'outcome': outcome, 'unit': unit,
         'temp_c': temp_c, 'hours': hours,
+        **({'pending_start': True} if pending_start else {}),
     })
-    db.commit()
+    try:
+        db.commit()
+    except OperationalError:
+        db.rollback()
+        log.error('Could not audit AMS drying %s (%s) for printer %s', action, outcome, printer_id)
 
 
 def _drying_actor(printer_id: int, unit: int, db: Session = Depends(get_db),
@@ -573,6 +578,7 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
     from core.dependencies import resolve_current_user_sync
     from modules.printers.telemetry.bambu.tray_setting import control_drying
     starting = body is not None
+    pending_start = False
     headers = None
     engine = db.get_bind()
 
@@ -618,24 +624,24 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
         hints = _dryer_hints(db, printer_id)
         roster = initial.ams_reported_units
         key = 'ams.drying.start.' + serial_target_key('bambu', bound.transport.serial)
+        db.commit()
         lease = None
         if starting:
             hardware_id = body.hardware_id
-            lease = ams_drying_lease.acquire(db, key)
+            lease, state = ams_drying_lease.acquire(engine, key)
             if not lease:
-                if ams_drying_lease.state(db, key) == 'sent':
+                if state == 'stopping':
+                    raise HTTPException(409, 'Drying was just stopped. Wait a few seconds and try again.')
+                if state == 'sent':
                     raise HTTPException(409, 'A request to start drying was just sent. Wait for the printer to report it.')
                 raise HTTPException(409, 'Another request to start drying is being sent.')
-            db.commit()
         else:
             if hardware_id is None:
                 hardware_id = _stop_id(roster, unit, hints)
             try:
-                ams_drying_lease.cancel(db, key)
-            except SQLAlchemyError:
-                # A busy database must not hold back a stop.
-                db.rollback()
-                log.warning('Could not clear a pending drying start for printer %s', printer_id)
+                pending_start = ams_drying_lease.stop(engine, key)
+            except ams_drying_lease.LeaseUnavailable:
+                pending_start = None  # Send the stop first and retry afterwards.
         try:
             code, message = control_drying(
                 bound.transport, unit, body, recheck, hardware_id=hardware_id, lease=lease,
@@ -643,13 +649,24 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
         finally:
             if lease:
                 lease.release_if_unsent()
+            elif pending_start is None:
+                # A start may have gone out between this stop and the late reservation.
+                pending_start = True
+                try:
+                    ams_drying_lease.stop(engine, key)
+                except ams_drying_lease.LeaseUnavailable:
+                    log.warning('Could not block AMS drying starts on printer %s after a stop', printer_id)
+        if pending_start and code == 200:
+            message += ' A start may still have been on its way. Check the AMS.'
+    except ams_drying_lease.LeaseUnavailable:
+        code, message = 503, 'ODIN could not reserve the AMS. No drying command was sent.'
     except HTTPException as exc:
         code, message = exc.status_code, exc.detail
         headers = exc.headers
     outcome = 'accepted' if code == 200 else 'failed' if code == 503 else 'refused'
     action = 'start' if starting else 'stop'
     _audit_drying(db, actor, printer_id, unit, action, outcome,
-                  body.temp_c if starting else 0, body.hours if starting else 0)
+                  body.temp_c if starting else 0, body.hours if starting else 0, pending_start)
     result = {'success': code == 200, 'message': message}
     if code != 200:
         return JSONResponse(status_code=code, headers=headers, content={**result, 'detail': message})
