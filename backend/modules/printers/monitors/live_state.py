@@ -35,11 +35,10 @@ def publisher(owner, printer_id):
     return publishers[printer_id]
 
 
-def interrupt(owner, *, revoke=True):
-    """Socket disconnect callbacks use revoke=False to avoid waiting for a database lock."""
+def interrupt(owner):
     owner._idle_target = None
     for source in tuple(getattr(owner, '_live_state_publishers', {}).values()):
-        source.interrupt(revoke=revoke)
+        source.interrupt()
 
 
 def stage_idle(owner, status, protocol):
@@ -67,7 +66,7 @@ def stage_idle(owner, status, protocol):
 
 def reset_mqtt(monitor, runtime, *, clear_attention=True):
     """Caller holds the monitor lock; merged telemetry is never a new seed."""
-    interrupt(monitor, revoke=False)  # The existing UNKNOWN write below replaces the report.
+    interrupt(monitor)
     monitor._phantom_slot_evidence = None
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
@@ -100,10 +99,11 @@ def stage_mqtt(monitor, status, raw):
     age = getattr(status, 'report_age_seconds', None)
     fresh = fresh_report(retained, age)
     received = getattr(status, 'mqtt_received_at', None)
-    report_age = time.time() - received if received is not None else age
+    report_age = time.time() - received if type(received) in (int, float) else None
     # A delta can sustain a fresh explicit seed on this connection only.
-    if (getattr(status, 'mqtt_retained', None) is not False or not fresh or not fresh_report(False, report_age)
-            or (report_age or 0) > MAX_IDLE_REPORT_AGE or (age or 0) > MAX_IDLE_REPORT_AGE
+    if (getattr(status, 'mqtt_retained', None) is not False or not fresh
+            or report_age is None or not 0 <= report_age <= MAX_IDLE_REPORT_AGE
+            or (age or 0) > MAX_IDLE_REPORT_AGE
             or not isinstance(raw, dict) or not raw or ('print_error' in raw and
             (type(raw['print_error']) is not int or raw['print_error'] != 0))):
         interrupt(monitor)
@@ -158,6 +158,7 @@ def observe_mqtt(monitor, status, raw, runtime):
     try:
         publisher(monitor, monitor.printer_id).publish(
             runtime.get_db, monitor.printer_id, state, dbapi=True,
+            received_at=getattr(status, 'mqtt_received_at', None),
             report_age_seconds=getattr(status, 'report_age_seconds', None),
             idle_target=getattr(monitor, '_idle_target', None))
     except Exception:

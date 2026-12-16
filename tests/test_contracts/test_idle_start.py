@@ -16,6 +16,7 @@ from modules.printers import dispatch, dispatch_acquisition, idle_start, quiet_d
 from modules.printers.adapters.moonraker import MoonrakerPrinter
 from modules.printers.monitors import live_state
 from tests.test_contracts.dispatch_test_support import configure_dispatch, join_background_threads
+from tests.test_contracts.test_education_dispatch_policy import actual_education_dispatch
 from tests.test_contracts.test_education_followup_queues import queued, order
 from tests.test_contracts.test_scheduler_auto_plan import client
 from tests.test_contracts.test_scheduler_job_order import native_engine, pg_engine, review_db
@@ -69,7 +70,28 @@ def configure_bookings(db, tmp_path, monkeypatch, protocol="moonraker"):
 
 
 @pytest.fixture
-def farm(review_db, tmp_path, monkeypatch, pro_license):
+def renewal(monkeypatch):
+    from core import monitor_observations
+
+    # Run the real polling loop and monitor publisher without sleeping for 15 seconds.
+    clock = SimpleNamespace(elapsed=0, tick=lambda: None, stopped=False, interval=monitor_observations.REFRESH_INTERVAL)
+
+    def wait(seconds):
+        assert 0 < seconds <= 1
+        clock.elapsed += seconds
+        clock.tick()
+        return clock.stopped
+
+    stop = SimpleNamespace(wait=wait, is_set=lambda: clock.stopped)
+    monkeypatch.setattr(idle_start, "shutdown", SimpleNamespace(get=lambda: stop))
+    base = time.monotonic()
+    monkeypatch.setattr(idle_start, "time", SimpleNamespace(monotonic=lambda: base + clock.elapsed))
+    monkeypatch.setattr(monitor_observations, "REFRESH_INTERVAL", 0)
+    return clock
+
+
+@pytest.fixture
+def farm(review_db, tmp_path, monkeypatch, pro_license, renewal):
     db = review_db
     engine = configure_bookings(db, tmp_path, monkeypatch)
     calls = []
@@ -78,6 +100,7 @@ def farm(review_db, tmp_path, monkeypatch, pro_license):
     owner = SimpleNamespace(host="127.0.0.1", port=80)
     confirmed = prepare(db, 59, owner)
     assert marker(db) is None and not calls
+    renewal.tick = lambda: observe(engine, owner) if owner._idle_target else None
     yield SimpleNamespace(db=db, calls=calls, engine=engine, owner=owner, confirmed=confirmed)
     join_background_threads()
     live_state.interrupt(owner)
@@ -181,7 +204,11 @@ def test_gate_at_booking_and_again_at_locked_admission(farm, name, when, monkeyp
     if when == "booking":
         change(farm, name, monkeypatch)
         idle_start.defer_bookings(farm.engine, [59])
-        assert marker(farm.db) is None
+        # A silent stop leaves the last committed row. It cannot renew at replay.
+        if name == "drop":
+            assert marker(farm.db)["idle_start"]
+        else:
+            assert marker(farm.db) is None
     else:
         plan(farm)
         assert marker(farm.db)["idle_start"]
@@ -221,7 +248,7 @@ def test_drop_during_upload_prevents_command(farm, monkeypatch):
 @pytest.mark.parametrize("protocol", ["moonraker", "prusalink", "octoprint", "elegoo", "bambu"])
 @pytest.mark.parametrize("change", ["drop", "outside_print", "still_idle"])
 def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
-        review_db, tmp_path, monkeypatch, pro_license, protocol, change):
+        review_db, tmp_path, monkeypatch, pro_license, protocol, change, renewal):
     from contextlib import nullcontext
     import json
     from unittest.mock import Mock
@@ -246,7 +273,8 @@ def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
     previous_print(db, 59, state)
     identity = {"elegoo": "board", "bambu": "SYNTHETICPRINTER"}.get(protocol)
     target = connection_fingerprint(protocol, "127.0.0.1", 3030 if protocol == "elegoo" else 80, identity)
-    ObservationPublisher().publish(engine.begin, 59, state, idle_target=target)
+    source = ObservationPublisher()
+    source.publish(engine.begin, 59, state, idle_target=target)
     confirmed = clear(db)
     assert scheduler.run_scheduler(db).scheduled_count == 1
     assert marker(db)["idle_start"]
@@ -255,6 +283,12 @@ def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
 
     events = []
     busy = change == "outside_print"
+
+    def renew():
+        events.append("renew")
+        source.publish(engine.begin, 59, state, idle_target=target)
+
+    renewal.tick = renew
 
     def upload(*args):
         events.append("upload")
@@ -339,12 +373,13 @@ def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
         expected.append("preflight")
     if protocol in ("bambu", "moonraker", "elegoo"):
         expected.append("upload")
-    expected.append("read")
+    expected.extend(["renew", "read"])
     if change == "still_idle":
         expected.append("command")
     assert events == expected
     assert marker(db) is None
-    assert db.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59))) == saved
+    latest = db.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59)))
+    assert latest["watch"] == saved["watch"] and latest["at"] > saved["at"]
     assert watched_idle(db, 59, target, state, confirmed.timestamp(), time.time())
     if change != "still_idle":
         assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
@@ -365,7 +400,7 @@ def test_quiet_night_replay_never_downgrades_to_an_ordinary_marker(farm, monkeyp
 
 
 @sqlite
-def test_stagger_keeps_source_and_replays_at_deadline(farm, monkeypatch):
+def test_stagger_keeps_source_and_replays_at_deadline(farm, monkeypatch, renewal):
     db = farm.db
     other = SimpleNamespace(host="second.test", port=80)
     db.execute(text("INSERT INTO printers(id,name,is_active,api_type,api_host,org_id,slot_count) "
@@ -373,6 +408,7 @@ def test_stagger_keeps_source_and_replays_at_deadline(farm, monkeypatch):
     db.execute(text("UPDATE jobs SET hold=FALSE,target_filter='60',printer_id=60 WHERE id=54"))
     gap.set_gap_seconds(db, 120)
     prepare(db, 60, other)
+    renewal.tick = lambda: (observe(farm.engine, farm.owner), observe(farm.engine, other, 60))
     assert scheduler.run_scheduler(db).scheduled_count == 2
     quiet_dispatch.retry_quiet_dispatches()
     assert len(farm.calls) == 1
@@ -548,7 +584,7 @@ def test_non_idle_packet_fences_a_previously_committed_report_even_before_the_ne
 
 
 @sqlite
-def test_separate_monitor_process_shares_only_committed_reports(review_db, tmp_path, monkeypatch, pro_license):
+def test_separate_monitor_process_shares_only_committed_reports(review_db, tmp_path, monkeypatch, pro_license, renewal, caplog):
     import subprocess
     import sys
     from contextlib import contextmanager
@@ -582,7 +618,7 @@ while True:
                     with engine.connect() as conn:
                         row = conn.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59)))
                     if row and row != previous:
-                        yield row
+                        yield row, process
                         return
                     time.sleep(0.02)
                 pytest.fail("Monitor did not commit its first report")
@@ -590,16 +626,39 @@ while True:
                 process.kill()
                 process.wait(timeout=10)
 
-    with monitor() as first:
+    with monitor() as (first, process):
         confirmed = clear(review_db)
         with engine.connect() as conn:
             assert idle_start.refusal(conn, 59) is None
+        assert scheduler.run_scheduler(review_db).scheduled_count == 1
+        calls = []
+
+        def kill_after_admission(*args):
+            process.kill()
+            process.wait(timeout=10)
+            calls.append("killed")
+            # Ten minutes pass, then wall time rolls back ten minutes.
+            renewal.elapsed += 601
+            wall = confirmed + timedelta(seconds=renewal.elapsed)
+            monkeypatch.setattr(idle_start, "now_utc", lambda: wall - timedelta(minutes=10))
+            return True
+
+        renewal.tick = lambda: None
+        caplog.set_level("INFO", logger="odin.dispatch")
+        monkeypatch.setattr(MoonrakerPrinter, "upload_file", kill_after_admission)
+        monkeypatch.setattr(MoonrakerPrinter, "start_print", lambda *args: calls.append("started") or True)
+        try:
+            quiet_dispatch.retry_quiet_dispatches()
+        finally:
+            join_background_threads()
+        assert calls == ["killed"] and "monitoring_not_renewed" in caplog.text
+        assert marker(review_db) is None
     # Advance the API clock to the exact expiry boundary after a hard kill.
     with engine.connect() as conn, monkeypatch.context() as patch:
         assert watched_idle(conn, 59, target, "STANDBY", confirmed.timestamp(), first["at"] + 30)
         patch.setattr(idle_start, "now_utc", lambda: confirmed + timedelta(seconds=30.001))
         assert idle_start.refusal(conn, 59)
-    with monitor(first) as second, engine.connect() as conn:
+    with monitor(first) as (second, _), engine.connect() as conn:
         assert second["watch"]["since"] > confirmed.timestamp()
         assert second["watch"]["id"] != first["watch"]["id"]
         assert idle_start.refusal(conn, 59)
@@ -625,11 +684,12 @@ def test_only_a_complete_idle_reading_can_sustain_a_watch(review_db, protocol, r
     assert watched_idle(review_db, 9, target, "IDLE", at, at)
     assert not watched_idle(review_db, 9, "different", "IDLE", at, at)
     live_state.stage_idle(owner, SimpleNamespace(raw_data={}), protocol)
-    assert not watched_idle(review_db, 9, target, "IDLE", at, at)
+    assert live_state.publisher(owner, 9)._watch is None
+    assert watched_idle(review_db, 9, target, "IDLE", at, at)  # No revocation write.
 
 
 @sqlite
-@pytest.mark.parametrize("loss", ["disconnect", "retained", "pause", "error", "empty", "delayed"])
+@pytest.mark.parametrize("loss", ["disconnect", "retained", "pause", "error", "empty", "delayed", "unknown_receipt"])
 def test_bambu_connection_and_report_fences(review_db, loss):
     from contextlib import closing
     from core.license_monitor import connection_fingerprint
@@ -639,7 +699,7 @@ def test_bambu_connection_and_report_fences(review_db, loss):
     monitor = SimpleNamespace(printer_id=9, ip="printer.test", serial="synthetic", _live_mqtt_generation=1,
                               _connection_generation=1)
     target = connection_fingerprint("bambu", monitor.ip, 80, monitor.serial)
-    fresh = SimpleNamespace(mqtt_retained=False)
+    fresh = SimpleNamespace(mqtt_retained=False, mqtt_received_at=time.time())
     live_state.observe_mqtt(monitor, fresh, {"gcode_state": "IDLE", "print_error": 0}, runtime)
     at = idle_start.now_utc().timestamp()
     assert watched_idle(review_db, 9, target, "IDLE", at, at)
@@ -651,9 +711,148 @@ def test_bambu_connection_and_report_fences(review_db, loss):
         live_state.stage_mqtt(monitor, fresh, {"gcode_state": "PAUSE"})
     elif loss == "empty":
         live_state.stage_mqtt(monitor, fresh, {})
-    elif loss == "delayed":
-        live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=False, report_age_seconds=31),
-                              {"gcode_state": "IDLE", "print_error": 0})
+    elif loss in ("delayed", "unknown_receipt"):
+        status = (SimpleNamespace(mqtt_retained=False, mqtt_received_at=time.time(), report_age_seconds=31)
+                  if loss == "delayed" else SimpleNamespace(mqtt_retained=False))
+        live_state.stage_mqtt(monitor, status, {"gcode_state": "IDLE", "print_error": 0})
     else:
         live_state.stage_mqtt(monitor, fresh, {"print_error": 1})
-    assert not watched_idle(review_db, 9, target, "IDLE", at, at)
+    assert live_state.publisher(monitor, 9)._watch is None
+    assert bool(watched_idle(review_db, 9, target, "IDLE", at, at)) == (loss != "disconnect")
+
+
+@sqlite
+@pytest.mark.parametrize("mode", ["during_upload", "instant", "dead", "shutdown", "replacement", "reverted"])
+def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
+    from core.monitor_observations import cache_key
+
+    caplog.set_level("INFO", logger="odin.dispatch")
+    plan(farm)
+    events = []
+    original = farm.db.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59)))
+    farm.db.rollback()
+    if mode == "instant":
+        from core import monitor_observations
+        monkeypatch.setattr(monitor_observations, "REFRESH_INTERVAL", renewal.interval)
+        monkeypatch.setattr(monitor_observations, "time", SimpleNamespace(time=lambda: original["at"] + renewal.elapsed))
+        monkeypatch.setattr(idle_start, "now_utc", lambda: farm.confirmed + timedelta(seconds=renewal.elapsed))
+
+    def upload(*args):
+        events.append("upload")
+        if mode == "during_upload":
+            observe(farm.engine, farm.owner)
+        elif mode == "replacement":
+            observe(farm.engine, SimpleNamespace(host="127.0.0.1", port=80))
+        return True
+
+    def tick():
+        events.append("wait")
+        assert farm.engine.pool.checkedout() == 0
+        if mode == "shutdown":
+            renewal.stopped = True
+        elif mode != "dead":
+            observe(farm.engine, farm.owner)
+
+    def read(*args):
+        events.append("read")
+        if mode == "reverted" and "upload" in events:
+            with farm.engine.begin() as conn:
+                conn.execute(gap.config.update().where(gap.config.c.key == cache_key(59)).values(value=original))
+        return True
+
+    renewal.tick = tick
+    monkeypatch.setattr(MoonrakerPrinter, "upload_file", upload)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", read)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert marker(farm.db) is None
+    assert events[:2] == ["read", "upload"]
+    if mode in ("during_upload", "instant"):
+        assert events[2:] == ["wait"] * (renewal.interval if mode == "instant" else 0) + ["read"]
+        assert len(farm.calls) == 1
+    else:
+        assert not farm.calls and "monitoring_not_renewed" in caplog.text
+        assert farm.db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
+        assert farm.db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
+        if mode == "dead":
+            assert renewal.elapsed == 25 and events.count("read") == 1
+        if mode == "shutdown":
+            assert renewal.elapsed == 1
+
+
+@sqlite
+@pytest.mark.parametrize("failure", ["admission", "live_read", "renewal", "quiet_hours"])
+def test_idle_refusal_ends_education_attempt(farm, monkeypatch, renewal, failure):
+    plan(farm)
+    candidates = [{"id": 53, "item_name": "Head", "education_submission_id": 52},
+                  {"id": 54, "item_name": "Generic"}]
+    monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda pid: candidates)
+    attempted = []
+    original = dispatch.dispatch_job
+
+    def send(pid, jid):
+        attempted.append(jid)
+        return original(pid, jid) if jid == 53 else (True, "unexpected fallback")
+
+    def read(*args):
+        if failure == "admission":
+            change(farm, "disabled", monkeypatch)
+        if failure == "quiet_hours":
+            monkeypatch.setattr(scheduler_settings, "is_in_quiet_hours", lambda *a: True)
+        return failure != "live_read" or renewal.elapsed == 0
+
+    if failure == "renewal":
+        renewal.tick = lambda: None
+    monkeypatch.setattr(dispatch, "dispatch_job", send)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", read)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert attempted == [53] and not farm.calls
+    assert bool(marker(farm.db)) == (failure == "quiet_hours")
+
+
+@sqlite
+def test_expired_education_attempt_releases_both_claims(actual_education_dispatch, renewal, monkeypatch):
+    from core.license_monitor import connection_fingerprint
+    from core.monitor_observations import ObservationPublisher
+    from modules.printers.adapters.bambu import BambuPrinter
+
+    db, uploaded = actual_education_dispatch
+    monkeypatch.setenv("AUTO_DISPATCH", "false")
+    scheduler_settings.disable_blackout(db)
+    gap.set_idle_start(db, True)
+    previous_print(db, 9, "IDLE")
+    info = dispatch._get_printer_info(9)
+    target = connection_fingerprint("bambu", info["ip"], info["port"], info["serial"])
+    ObservationPublisher().publish(db.get_bind().begin, 9, "IDLE", idle_target=target)
+    clear(db, 9)
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+    monkeypatch.setattr(BambuPrinter, "upload_file", lambda *a: True)
+    monkeypatch.setattr(BambuPrinter, "connect", lambda *a: pytest.fail("unexpected start"))
+    idle_start.defer_bookings(db.get_bind(), [9])
+    assert marker(db, 9)["idle_start"]
+    quiet_dispatch.retry_quiet_dispatches()
+    assert renewal.elapsed == 25 and marker(db, 9) is None
+    assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
+    assert db.scalar(text("SELECT count(*) FROM education_monitor_claims")) == 0
+    assert db.execute(text("SELECT s.status, j.status FROM education_submissions s JOIN jobs j ON j.id=s.job_id "
+                           "WHERE j.id=:id"), {"id": uploaded["job_id"]}).one() == ("scheduled", "scheduled")
+
+
+def test_cancel_replay_signals_the_waiting_thread(monkeypatch):
+    entered, stopped = Event(), Event()
+
+    def worker():
+        stop = idle_start.shutdown.get()
+        entered.set()
+        if stop.wait(3):
+            stopped.set()
+
+    async def cancel():
+        task = asyncio.create_task(quiet_dispatch.run())
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await asyncio.to_thread(stopped.wait, 1)
+
+    monkeypatch.setattr(quiet_dispatch, "retry_quiet_dispatches", worker)
+    asyncio.run(cancel())

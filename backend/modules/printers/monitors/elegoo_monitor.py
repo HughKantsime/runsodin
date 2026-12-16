@@ -84,7 +84,7 @@ class ElegooMonitorThread(threading.Thread):
 
         # Register status callback on the adapter
         self.client.on_status(self._on_status_update)
-        self.client.on_disconnect = lambda: interrupt(self, revoke=False)
+        self.client.on_disconnect = lambda: interrupt(self)
 
     def stop(self):
         with self._status_lock:

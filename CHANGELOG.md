@@ -35,7 +35,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Planned jobs can now start on idle printers when monitoring runs in a separate container. ODIN checks the printer again before starting. You can turn off idle starts even when automatic sending is off.
 - The API documentation now opens without internet access. Existing ReDoc links open the same offline viewer.
 - On the Classic dashboard, the label on a scheduled job is easier to read.
 - Foundry printer cards and rows now show the next job in send order and explain why a job is waiting when none can start.

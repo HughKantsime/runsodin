@@ -919,12 +919,17 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
                 return False
 
         log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
-        source = "plate_clear" if after_plate_clear else "idle"
-        token = _automatic.set("idle_start" if idle_start else source)
+        from modules.printers.idle_start import IdleAttempt
+        attempt = IdleAttempt() if idle_start else None
+        token = _automatic.set(attempt or ("plate_clear" if after_plate_clear else "idle"))
         try:
             success, msg = dispatch_job(printer_id, job["id"])
         finally:
             _automatic.reset(token)
+        if attempt and attempt.reason:
+            # A failed printer check applies to every candidate, including
+            # generic work behind the Education head.
+            return False if attempt.reason == "quiet_hours" else None
         if isinstance(msg, StaggeredStart):
             return False
         if success:

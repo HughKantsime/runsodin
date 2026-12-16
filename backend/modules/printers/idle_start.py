@@ -1,4 +1,7 @@
 """Eligibility for the scheduler's one deferred attempt on an already idle printer."""
+from contextvars import ContextVar
+from dataclasses import dataclass
+from threading import Event
 from datetime import datetime, timedelta, timezone
 import logging
 import time
@@ -8,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.auto_start_gap import idle_start_enabled, mark_deferred
 from core.license_monitor import connection_fingerprint
-from core.monitor_observations import IDLE_STATES, watch_id, watched_idle
+from core.monitor_observations import IDLE_STATES, WatchStamp, watch_id, watch_stamp, watched_idle
 from core.printer_presence import is_online
 from core.scheduler_settings import auto_dispatch_enabled
 from modules.printers.dispatch_loading import _get_printer_info
@@ -21,6 +24,35 @@ MAX_CLEAR_AGE = timedelta(hours=12)
 # cannot vouch for an earlier worker's confirmation. A rollback cannot match
 # the exact timestamp required from the committed plate history below.
 _confirmations = {}
+shutdown = ContextVar("idle_replay_shutdown", default=Event())
+
+
+@dataclass
+class IdleAttempt:
+    """One candidate, shared by admission, adapter gates and the replay loop."""
+    admitted: WatchStamp | None = None
+    reason: str | None = None
+
+    def refuse(self, printer_id, reason):
+        self.reason = reason
+        log.info("Idle start refused for printer %s (%s)", printer_id, reason)
+        return "The printer is no longer ready to start automatically. Check the printer and the plate."
+
+
+def _wait_for_renewal(engine, printer_id, admitted):
+    stop = shutdown.get()
+    deadline = time.monotonic() + 25
+    while admitted and not stop.is_set() and time.monotonic() < deadline:
+        with engine.connect() as conn:
+            current = watch_stamp(conn, printer_id)
+        remaining = deadline - time.monotonic()
+        if not current or current.id != admitted.id or current.at < admitted.at or remaining <= 0:
+            return False
+        if current.renews(admitted):
+            return not stop.is_set()
+        if stop.wait(min(1, remaining)):
+            break
+    return False
 
 
 def remember(db, printer, actor, at):
@@ -37,7 +69,7 @@ def now_utc():
     return datetime.now(timezone.utc)
 
 
-def _reason(db, printer_id):
+def _reason(db, printer_id, attempt, admitting):
     from modules.printers.models import Printer
     from modules.printers.plate_clear import current_plate_confirmations, select_plate_clear
 
@@ -77,24 +109,31 @@ def _reason(db, printer_id):
         return "unknown_printer"
     identity = info.get("api_key") if info["api_type"] == "elegoo" else info.get("serial")
     target = connection_fingerprint(info["api_type"], info["ip"], info["port"], identity)
-    if not period or not watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(),
-                                      now.timestamp(), expected_id=period):
+    stamp = watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(),
+                         now.timestamp(), expected_id=period)
+    if not period or not stamp:
         return "monitoring_interrupted"
+    if attempt is not None:
+        if admitting:
+            attempt.admitted = stamp
+        elif not stamp.renews(attempt.admitted):
+            return "monitoring_not_renewed"
+        if shutdown.get().is_set():
+            return "shutting_down"
 
 
-def refusal(conn, printer_id, *, starting=False):
+def refusal(conn, printer_id, *, attempt=None, admitting=False):
     try:
         with Session(bind=conn) as db:
-            reason = _reason(db, printer_id)
-            if starting and not reason:
+            reason = _reason(db, printer_id, attempt, admitting)
+            if attempt is not None and not reason:
                 from core.scheduler_settings import is_in_quiet_hours
                 if is_in_quiet_hours(conn):
                     reason = "quiet_hours"
     except Exception as exc:
         reason = "unverified_" + type(exc).__name__
     if reason:
-        log.info("Idle start refused for printer %s (%s)", printer_id, reason)
-        return "The printer is no longer ready to start automatically. Check the printer and the plate."
+        return (attempt or IdleAttempt()).refuse(printer_id, reason)
 
 
 def defer_bookings(engine, printer_ids):
@@ -112,10 +151,22 @@ def defer_bookings(engine, printer_ids):
             log.warning("Could not queue an idle start for printer %s (%s)", pid, type(exc).__name__)
 
 
-def start_gate(engine, printer_id, previous, creds):
+def start_gate(engine, printer_id, previous, creds, attempt):
     """Recheck after a potentially long upload, inside the existing license gate."""
     from modules.printers.dispatch_ams_gate import record_refusal
     from modules.printers.dispatch_acquisition import bounded_status_is_idle
+
+    def reject(reason):
+        return record_refusal(checked, "idle_start", attempt.refuse(printer_id, reason))
+
+    def prepare():
+        # Before license admission and Bambu's time-limited capability read.
+        try:
+            if not _wait_for_renewal(engine, printer_id, attempt.admitted):
+                return reject("monitoring_not_renewed")
+        except Exception:
+            return reject("monitoring_not_renewed")
+        return prior(getattr(previous, "prepare", None))
 
     def checked():
         try:
@@ -123,19 +174,15 @@ def start_gate(engine, printer_id, previous, creds):
             # after upload and checks its age again at the command.
             deadline = time.monotonic() + 10
             if creds["api_type"] != "bambu" and bounded_status_is_idle(creds, deadline) is not True:
-                log.info("Idle start refused for printer %s (live_read_failed)", printer_id)
-                return record_refusal(checked, "idle_start",
-                                      "ODIN could not confirm the printer is idle. Check the printer and the plate.")
+                return reject("live_read_failed")
             with engine.connect() as conn:
-                reason = refusal(conn, printer_id, starting=True)
-            if not reason and time.monotonic() >= deadline:
-                log.info("Idle start refused for printer %s (live_read_expired)", printer_id)
-                reason = "The printer check took too long. Check the printer and the plate."
+                message = refusal(conn, printer_id, attempt=attempt)
+            if message:
+                return record_refusal(checked, "idle_start", message)
+            if time.monotonic() >= deadline:
+                return reject("live_read_expired")
         except Exception as exc:
-            log.warning("Idle start check failed (%s)", type(exc).__name__)
-            reason = "ODIN could not check the printer. Check the printer and the plate."
-        if reason:
-            return record_refusal(checked, "idle_start", reason)
+            return reject("unverified_" + type(exc).__name__)
         return prior(previous)
 
     def prior(callback):
@@ -144,6 +191,6 @@ def start_gate(engine, printer_id, previous, creds):
         checked.refusal = getattr(previous, "refusal", None)
         return False
 
-    checked.prepare = lambda: prior(getattr(previous, "prepare", None))
+    checked.prepare = prepare
     checked.refusal = None
     return checked

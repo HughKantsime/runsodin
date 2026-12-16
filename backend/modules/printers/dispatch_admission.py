@@ -173,11 +173,11 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
             current_creds=dispatch._get_printer_info(job['printer_id'],connection=conn)
             automatic_source = dispatch._automatic.get()
             wait_for_plate = current_creds and current_creds.get("wait_for_plate_clear")
-            if automatic_source == "idle_start":
+            from modules.printers.idle_start import IdleAttempt, refusal
+            if isinstance(automatic_source, IdleAttempt):
                 if not current_job or current_job["status"] != "scheduled":
                     raise _Refused("The job is no longer planned.")
-                from modules.printers.idle_start import refusal
-                reason = refusal(conn, job["printer_id"], starting=True)
+                reason = refusal(conn, job["printer_id"], attempt=automatic_source, admitting=not already_admitted)
                 if reason:
                     raise _Refused(reason)
             if automatic_source == "plate_clear":

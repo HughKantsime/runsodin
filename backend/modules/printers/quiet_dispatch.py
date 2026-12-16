@@ -103,7 +103,10 @@ def retry_quiet_dispatches():
     with engine.connect() as conn:
         if is_in_quiet_hours(conn):
             return
+    from modules.printers.idle_start import shutdown
     for printer_id in pending:
+        if shutdown.get().is_set():
+            break
         try:
             dispatch_after_idle(printer_id, replay=True)
         except Exception as exc:
@@ -111,11 +114,22 @@ def retry_quiet_dispatches():
 
 
 async def run():
-    while True:
-        try:
-            await asyncio.to_thread(retry_quiet_dispatches)
-        except Exception as exc:
-            log.warning("Quiet-hours dispatch retry failed (%s)", type(exc).__name__)
-        if not auto_dispatch_enabled():
-            return
-        await asyncio.sleep(60)
+    from threading import Event
+    from modules.printers.idle_start import shutdown
+
+    # Cancelling to_thread does not stop the replay worker. The copied
+    # context keeps this run's event even if a new API lifespan begins.
+    stop = Event()
+    token = shutdown.set(stop)
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(retry_quiet_dispatches)
+            except Exception as exc:
+                log.warning("Quiet-hours dispatch retry failed (%s)", type(exc).__name__)
+            if not auto_dispatch_enabled():
+                return
+            await asyncio.sleep(60)
+    finally:
+        stop.set()
+        shutdown.reset(token)

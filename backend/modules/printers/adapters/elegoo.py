@@ -356,16 +356,22 @@ class ElegooPrinter:
             except Exception:
                 log.warning("SDCP runner socket close failed")
 
+    def _disconnected(self):
+        self._connected = False
+        self._connection_ready.set()
+        if self.on_disconnect:
+            try:
+                self.on_disconnect()
+            except Exception:
+                log.warning("SDCP disconnect callback failed")
+
     def _retire_socket(self, expected=None):
         with self._transport_lock:
             if expected is not None and self._ws is not expected:
                 return
             ws = self._ws
             self._ws = None
-            self._connected = False
-            if self.on_disconnect:
-                self.on_disconnect()
-            self._connection_ready.set()
+            self._disconnected()
         if ws is not None:
             try:
                 ws.close()
@@ -392,19 +398,13 @@ class ElegooPrinter:
         with self._transport_lock:
             if ws is None or ws is not self._ws:
                 return
-            self._connected = False
-            if self.on_disconnect:
-                self.on_disconnect()
-            self._connection_ready.set()
+            self._disconnected()
 
     def _on_error(self, ws, error):
         with self._transport_lock:
             if ws is None or ws is not self._ws:
                 return
-            self._connected = False
-            if self.on_disconnect:
-                self.on_disconnect()
-            self._connection_ready.set()
+            self._disconnected()
         log.warning("SDCP transport error")
 
     def _on_message(self, ws, message):

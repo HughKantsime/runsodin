@@ -155,11 +155,14 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
         if refusal:
             dispatch._notify_start_outcome(job, 'gate_refused', gate_refusal=refusal, message=refusal.detail)
             return False, f'{refusal.code}: {refusal.detail}'
-    if dispatch._automatic.get():
+    from modules.printers.idle_start import IdleAttempt
+    source = dispatch._automatic.get()
+    idle_start = isinstance(source, IdleAttempt)
+    if source:
         from core.auto_start_gap import record_start
         if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"],
-                            after_plate_clear=dispatch._automatic.get() in ("plate_clear", "idle_start"),
-                            idle_start=dispatch._automatic.get() == "idle_start"):
+                            after_plate_clear=idle_start or source == "plate_clear",
+                            idle_start=idle_start):
             return False, dispatch.StaggeredStart("Waiting for a staggered start")
     from modules.printers.dispatch_background import attempt_token
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
@@ -315,11 +318,11 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                     capability_facts=_staged_capability_facts(plate_num), **rack_options)
                             if is_kobra_s1(creds):
                                 options.s1_gate = before_start
-                            if dispatch._automatic.get() == "idle_start":
+                            if idle_start:
                                 from modules.printers.idle_start import start_gate as idle_gate
-                                before_start = idle_gate(engine, job["printer_id"], before_start, creds)
-                            # License admission is last: it runs after every other
-                            # check, immediately before the command (B2a; no-op while off).
+                                before_start = idle_gate(engine, job["printer_id"], before_start, creds, source)
+                            # The outer license gate delegates preparation first,
+                            # then admits before the final command checks.
                             from modules.printers.license_start_gate import create_license_gate
                             before_start = create_license_gate(engine, job=job, claim_token=claim.token,
                                                                previous=before_start)

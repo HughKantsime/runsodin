@@ -650,19 +650,11 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 74,
+      "line": 99,
       "path": "backend/core/monitor_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Live state JSON uses portable UPSERT with bound SQLAlchemy parameters or the shared monitor qmark DBAPI adapter.",
       "source": "conn.execute('INSERT INTO system_config(key,value) VALUES(?,?) '"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 116,
-      "path": "backend/core/monitor_observations.py",
-      "pattern": "qmark-parameter",
-      "reason": "Live state JSON uses portable UPSERT with bound SQLAlchemy parameters or the shared monitor qmark DBAPI adapter.",
-      "source": "conn.execute('UPDATE system_config SET value=? WHERE key=? AND CAST(value AS TEXT)=?',"
     },
     {
       "classification": "dialect-neutral",
