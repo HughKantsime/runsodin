@@ -515,7 +515,7 @@ class Scheduler(SchedulerPlanning):
         material_plan=None,
         attended_mask: Optional[List[bool]] = None,
         search_start: int = 0,
-        reservations=None, members=None, blocked_windows=None,
+        reservations=None, members=None, blocked_windows=None, fit_cache=None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -547,6 +547,18 @@ class Scheduler(SchedulerPlanning):
             reservations = calendar.windows(db, printer_states, start_date, self._slot_to_time(total_slots, start_date))
             members = calendar.memberships(db, [job]) if reservations else {}
         for printer_id, state in printer_states.items():
+            # Only a successful assignment changes capacity, colors or load. Cache
+            # negative results too, along with the windows that prevented a fit.
+            conflicts = blocked_windows
+            if fit_cache is not None:
+                cached = fit_cache.get(printer_id)
+                if cached and cached[0] == state.job_count:
+                    if cached[1] is not None:
+                        candidates.append(cached[1])
+                    blocked_windows.update(cached[2])
+                    continue
+                conflicts = {}
+                fit_cache[printer_id] = (state.job_count, None, conflicts)
             from core.controlled_scheduler import refusal
             if refusal(db, job.id, printer_id):
                 continue
@@ -604,13 +616,15 @@ class Scheduler(SchedulerPlanning):
                 total_slots=total_slots,
                 search_start=search_start,
                 bed_clear_minutes=state.printer.bed_clear_minutes,
-                reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=blocked_windows,
+                reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=conflicts,
                 group_id=members.get(calendar.job_user(job)), print_hours=job.effective_duration,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,
             )
             
+            if fit_cache is not None:
+                blocked_windows.update(conflicts)
             if start_slot is None:
                 continue  # No space on this printer
             
@@ -656,6 +670,8 @@ class Scheduler(SchedulerPlanning):
                 "match_score": color_score,
                 "score": score
             })
+            if fit_cache is not None:
+                fit_cache[printer_id] = (state.job_count, candidates[-1], conflicts)
         
         if not candidates:
             return None

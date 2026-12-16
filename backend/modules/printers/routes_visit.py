@@ -16,7 +16,7 @@ from core.printer_maintenance import enrich_maintenance
 from core.rbac import check_org_access, get_org_scope, require_role
 from license_manager import feature_gate
 from modules.inventory.services import visit_packing_list
-from modules.jobs.services import row_duration
+from modules.jobs.services import load_job_order, row_duration
 from modules.printers.dispatch_readiness import display_state
 from modules.printers.integration_floor import visible_clauses
 from modules.printers.plate_clear import plate_clear_states, select_plate_clear
@@ -87,9 +87,10 @@ def build_visit(db, actor, now):
 
     printers = enrich_maintenance(db, visible_printer_list_query(db, actor).all())
     ids = [p.id for p in printers]
-    selection = select_plate_clear(db, ids)
-    plates = plate_clear_states(db, printers, actor, selection=selection)
-    suggestions = {p.id: next_suggestion(db, p, actor=actor, at=now,
+    order = load_job_order(db, now, hours=config, zone=zone)
+    selection = select_plate_clear(db, ids, order=order, now=now)
+    plates = plate_clear_states(db, printers, actor, selection=selection, order=order, now=now)
+    suggestions = {p.id: next_suggestion(db, p, actor=actor, at=now, order=order,
                    visible=lambda job: check_org_access(actor, job.charged_to_org_id)) for p in printers}
     waits = printer_wait_states(db, [p for p in printers if p.is_active], now, actor, printing_only=True)
     durations, names = _job_facts(db, actor, suggestions)

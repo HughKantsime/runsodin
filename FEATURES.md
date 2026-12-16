@@ -799,7 +799,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 
 ### 20.1 License Tiers
 - Community (free, 5 printers, 1 user; browser push notifications, cost calculator and pricing configuration included)
-- Pro (Community features + unlimited printers/users, orders, analytics, CSV exports, SSO and usage reports)
+- Pro (Community features + unlimited printers/users, orders, analytics, CSV exports, SSO, usage reports and the option to prioritize prints that finish during attended hours)
 - Education (Pro features + job approval + user groups + quotas; unlimited printers and users)
 - Enterprise (Education features + tamper-evident audit log with SIEM streaming and CSV export, part traceability with certificates of conformance, controlled-part handling, and MQTT event republishing; unlimited printers and users; up to 3 Instances per licensed Site: production plus staging, test or disaster recovery). MFA, IP allowlist and GDPR export are included in every tier, including Community. Organization management requires the Education/Enterprise `user_groups` entitlement.
 

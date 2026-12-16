@@ -4,12 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import GeneralTab from './GeneralTab'
-const api = vi.hoisted(() => ({ update: vi.fn(async (d: unknown) => d), config: {} as Record<string, unknown> }))
+const api = vi.hoisted(() => ({ licensed: true, update: vi.fn(async (d: unknown) => d), config: {} as Record<string, unknown> }))
 vi.mock('../../permissions', async original => ({ ...await original(), getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: 'pro', isPro: true, max_printers: null, max_users: null, hasFeature: () => false }) }))
-vi.mock('../../api', async importOriginal => ({ ...await importOriginal(), pricingConfig: { get: async () => ({}) },
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: api.licensed ? 'pro' : 'community', isPro: api.licensed, max_printers: null, max_users: null, hasFeature: (key: string) => api.licensed && key === 'attended_finish' }) }))
+vi.mock('../../api', async importOriginal => ({ ...await importOriginal(), pricingConfig: { get: async () => ({}) }, users: { list: async () => [] },
   config: { get: async () => api.config, update: api.update, getRemoteAccess: vi.fn().mockResolvedValue({configured:false,url:null,check_url:null}), getNetwork: async () => ({}), testSpoolman: vi.fn() } }))
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); api.licensed = true; vi.clearAllMocks() })
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['stats'], { printers: { total: 1 } })
@@ -90,4 +90,34 @@ it('defaults to Queue order and saves Shortest job first with the scheduling set
   expect(field).toHaveDisplayValue('Shortest job first')
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_job_order: 'shortest_first' })))
+})
+
+it('saves Finish when someone is there and links to the disabled hours', async () => {
+  api.config = { attended_hours: { enabled: false } }
+  mount()
+  const field = await screen.findByRole('combobox', { name: 'Job order' })
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(field.querySelectorAll('option')).toHaveLength(3)
+  fireEvent.change(field, { target: { value: 'attended_finish' } })
+  expect(field).toHaveDisplayValue('Finish when someone is there')
+  expect(field).toHaveAccessibleDescription(/Among jobs with the same priority.*It never delays a start./)
+  const link = screen.getByRole('link', { name: 'Set attended hours' })
+  expect(link).toHaveAttribute('href', '#settings-attended-hours')
+  expect(document.getElementById('settings-attended-hours')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_job_order: 'attended_finish' })))
+})
+
+it('keeps the saved choice after downgrade and allows switching back to queue order', async () => {
+  api.licensed = false
+  api.config = { scheduler_job_order: 'attended_finish', attended_hours: { enabled: true } }
+  mount()
+  const field = await screen.findByRole('combobox', { name: 'Job order' })
+  await waitFor(() => expect(field).toHaveDisplayValue('Finish when someone is there'))
+  expect(screen.getByRole('option', { name: 'Finish when someone is there' })).toBeDisabled()
+  expect(field).toHaveAccessibleDescription(/Upgrade to Pro.*ODIN is using queue order/)
+  expect(screen.queryByText(/Attended hours are off/)).toBeNull()
+  fireEvent.change(field, { target: { value: 'queue' } })
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_job_order: 'queue' })))
 })

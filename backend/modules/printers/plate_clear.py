@@ -43,13 +43,13 @@ class FinishedPrint(NamedTuple):
     job_id: Optional[int]
 
 
-def select_plate_clear(db, printer_ids):
+def select_plate_clear(db, printer_ids, *, order=None, now=None):
     """One selection shared by the read and writer, batched across printers.
 
     Select before applying reader visibility: hiding the first waiting job must
     never make the control advertise a different job or promise nothing starts.
     """
-    from modules.jobs.services import QUEUE_ORDER_SQL, get_job_order, ordered_jobs, row_duration
+    from modules.jobs.services import QUEUE_ORDER_SQL, load_job_order, not_before, ordered_jobs, row_duration
 
     ids = list(printer_ids)
     if not ids:
@@ -57,18 +57,21 @@ def select_plate_clear(db, printer_ids):
     waiting = {}
     rows = db.execute(text(
             "SELECT j.id,j.printer_id,j.priority,j.queue_position,j.created_at,j.not_before,j.quantity,"
-            "j.duration_hours,m.build_time_hours,s.id AS education_submission_id "
-            "FROM jobs j LEFT JOIN models m ON m.id=j.model_id "
+            "j.duration_hours,m.build_time_hours,s.id AS education_submission_id,p.bed_clear_minutes "
+            "FROM jobs j LEFT JOIN models m ON m.id=j.model_id LEFT JOIN printers p ON p.id=j.printer_id "
             "LEFT JOIN education_submissions s ON s.job_id=j.id "
             "WHERE j.printer_id IN :ids AND CAST(j.status AS TEXT)='waiting_plate_clear' "
             "ORDER BY j.printer_id, " + QUEUE_ORDER_SQL)
             .bindparams(bindparam("ids", expanding=True)), {"ids": ids}).all()
-    mode = get_job_order(db) if len(rows) > 1 else "queue"
+    now = now or not_before.now_utc()
+    if rows and order is None:
+        order = load_job_order(db, now)
     for printer_id, group in groupby(rows, key=attrgetter("printer_id")):
         candidates = list(group)
         # Plate-clear historically used raw queue order even for Education jobs.
-        education_ids = {r.id for r in candidates if r.education_submission_id is not None} if mode == "shortest_first" else ()
-        waiting[printer_id] = ordered_jobs(db, candidates, education_ids, duration=row_duration, mode=mode)[0].id
+        education_ids = {r.id for r in candidates if r.education_submission_id is not None} if order.mode != "queue" else ()
+        waiting[printer_id] = ordered_jobs(db, candidates, education_ids, now=now, duration=row_duration,
+                                           order=order, bed_clear_minutes=candidates[0].bed_clear_minutes)[0].id
     busy = set(db.execute(text(
         "SELECT printer_id FROM jobs WHERE printer_id IN :ids AND status IN ('printing','paused') "
         "UNION SELECT printer_id FROM print_jobs WHERE printer_id IN :ids AND status='running'")
@@ -135,7 +138,7 @@ def current_plate_confirmations(db, printers, actor):
     return known
 
 
-def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True):
+def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None):
     """Reader-owned job visibility and names; physical plate state needs no job name."""
     from core.controlled_parts import any_read_restrictions
     from core.display_names import display_names
@@ -147,7 +150,11 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
     from modules.printers.dispatch_loading import preview_jobs
     from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
 
-    legacy, latest, busy = selection or select_plate_clear(db, [p.id for p in printers])
+    from modules.jobs.services import load_job_order, not_before
+    now = now or not_before.now_utc()
+    if selection is None and include_candidate and printers and order is None:
+        order = load_job_order(db, now)
+    legacy, latest, busy = selection or select_plate_clear(db, [p.id for p in printers], order=order, now=now)
     waiting = dict(legacy)
     cleared = current_plate_confirmations(db, printers, actor)
     needed = {}
@@ -168,7 +175,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
         from core.printer_maintenance import enrich_maintenance
         ids = {p.id for p in enrich_maintenance(db, preview) if p.maintenance['state'] != 'hold'}
         if ids:
-            waiting.update(preview_jobs(db.connection(), ids))
+            waiting.update(preview_jobs(db.connection(), ids, order=order, now=now))
 
     visible = set()
     names = {}

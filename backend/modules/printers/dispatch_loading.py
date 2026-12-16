@@ -211,16 +211,23 @@ def _scheduled_candidates(printer_id: int, *, deferred=False, now=None, connecti
         return []
 
 
-def _ordered_groups(conn, groups, now):
-    """Keep shortest-first and Education slots local to each printer, with one settings read."""
-    from modules.jobs.services import get_job_order, ordered_jobs, row_duration
-    mode = get_job_order(conn) if any(len(group) > 1 for group in groups.values()) else "queue"
+def _ordered_groups(conn, groups, now, order):
+    """Keep Education slots and printer clear times local to each printer."""
+    from modules.jobs.services import ordered_jobs, row_duration
+    clear_times = {}
+    if order.standing and groups:
+        # Waiting jobs may only name their printer via a parsed pin.
+        from sqlalchemy import select
+        from modules.printers.models import Printer
+        clear_times = dict(conn.execute(select(Printer.id, Printer.bed_clear_minutes)
+                                        .where(Printer.id.in_(list(groups)))).all())
     for pid, group in groups.items():
         education = {r.id for r in group if r.education_submission_id is not None}
-        yield pid, ordered_jobs(conn, group, education, now=now, duration=row_duration, mode=mode)
+        yield pid, ordered_jobs(conn, group, education, now=now, duration=row_duration, order=order,
+                                bed_clear_minutes=clear_times.get(pid))
 
 
-def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False):
+def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False, order=None):
     """Order eligible work separately per printer. Reservations affect starts, not the floor."""
     from collections import defaultdict
     from sqlalchemy import bindparam, text
@@ -275,7 +282,9 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
     for job in ordered_waiting_for_printers(conn, printer_ids):
         heads.setdefault(job['printer_id'], job)
     result = {}
-    for pid, ordered in _ordered_groups(conn, eligible, now):
+    from modules.jobs.services import load_job_order
+    order = order or load_job_order(conn, now)
+    for pid, ordered in _ordered_groups(conn, eligible, now, order):
         # A blocked/pending head stalls Education only. Generic candidates remain.
         first = heads.get(pid)
         head = first['id'] if first and not first['hold'] else None
@@ -295,8 +304,8 @@ def _preview_ids(groups):
     return picks
 
 
-def preview_jobs(conn, printer_ids):
-    candidates, _ = _candidates_by_printer(conn, printer_ids)
+def preview_jobs(conn, printer_ids, *, order=None, now=None):
+    candidates, _ = _candidates_by_printer(conn, printer_ids, order=order, now=now)
     return _preview_ids(candidates)
 
 
@@ -304,12 +313,13 @@ def next_on_printers(conn, printer_ids):
     """Pick before visibility filtering. Only an already-visible job can receive a marker."""
     from collections import defaultdict
     from sqlalchemy import bindparam, text
-    from modules.jobs.services import QUEUE_ORDER_SQL, job_pin, not_before
+    from modules.jobs.services import QUEUE_ORDER_SQL, job_pin, load_job_order, not_before
 
     if not printer_ids:
         return {}
     now = not_before.now_utc()
-    candidates, heads = _candidates_by_printer(conn, printer_ids, now=now, display=True)
+    order = load_job_order(conn, now)
+    candidates, heads = _candidates_by_printer(conn, printer_ids, now=now, display=True, order=order)
     picks = {pid: (jid, 'next') for pid, jid in _preview_ids(candidates).items()}
     remaining = printer_ids - picks.keys()
     if not remaining:
@@ -335,7 +345,7 @@ def next_on_printers(conn, printer_ids):
         waiting[pid].append(row)
     for pid, group in waiting.items():
         waiting[pid] = [r for r in group if r.status == 'scheduled'] or group
-    for pid, ordered in _ordered_groups(conn, waiting, now):
+    for pid, ordered in _ordered_groups(conn, waiting, now, order):
         picks[pid] = (ordered[0].id, 'waiting')
     return picks
 

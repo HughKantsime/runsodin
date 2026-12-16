@@ -16,6 +16,7 @@
     "max_users": 500,
     "features": [
       "analytics",
+      "attended_finish",
       "bom",
       "branding",
       "care_counters",
