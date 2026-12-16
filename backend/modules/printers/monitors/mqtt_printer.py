@@ -565,7 +565,6 @@ class PrinterMonitor:
             self._reset_pending_ams()
             if getattr(self, '_identified_h3c', False) or getattr(self, '_rack_layout', None):
                 self._inventory_ams_units = []
-            self._ams_zones = {}
             return self._connection_generation
 
     def _reset_live_connection(self, generation):

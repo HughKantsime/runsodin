@@ -654,6 +654,20 @@ def test_ams_humidity_is_the_latest_reading_per_unit_and_never_zero_for_no_senso
     assert printers[12]['ams'] == []
 
 
+def test_print_floor_drying_is_per_unit_fresh_and_scoped(ha_client, review_db):
+    now = datetime.now(timezone.utc)
+    for printer, unit, age in [(9, 0, 2), (9, 1, 16), (71, 0, 1)]:
+        review_db.execute(text("INSERT INTO ams_telemetry(printer_id,ams_unit,recorded_at,dry_status,"
+                               "dry_minutes_left,dry_target_temp,dry_filament) VALUES(:p,:u,:at,'drying',200,65,'PETG')"),
+                          {'p': printer, 'u': unit, 'at': _utc_text(now - timedelta(minutes=age))})
+    review_db.commit()
+    printers = _printers(_get(*ha_client))
+    assert 71 not in printers
+    first, second = printers[9]['ams']
+    assert first['drying'] == dict(status='drying', minutes_left=200, target_temp_c=65, filament='PETG')
+    assert second['drying'] is None
+
+
 def test_a_unit_without_a_humidity_sensor_is_not_recorded_as_dry():
     from modules.printers.monitors.mqtt_telemetry import parse_ams_env
     lite = {'ams': [{'id': '0', 'humidity': '5', 'humidity_raw': '0', 'temp': '0.0'}]}

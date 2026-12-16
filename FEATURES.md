@@ -32,6 +32,7 @@
 - Tagged rolls can show the printer’s own count of grams remaining and the age of the reading beside ODIN’s balance. The printer counts filament fed through the tray without weighing the roll.
 - AMS slot display with loaded filament colors and material types
 - AMS humidity and temperature monitoring (5-minute capture interval, 90-day retention; charts show up to 7 days)
+- When a Bambu AMS reports drying, printer cards and details show the time left, target temperature and filament when available. They also show preparation, cooling, stopping and faults. We have not seen it on a drying AMS yet.
 - AMS environment chart (Recharts) on printer detail panel
 - **H2D dual-nozzle support** — auto-detected via `machine_type` column; dual nozzle temps (L/R), dual AMS unit labels, H2D badge on printer cards, `GET /api/printers/{id}/nozzle-status` endpoint
 - **H2D external spools** — Ext-L / Ext-R spool positions parsed from the `vir_slot` MQTT field; material, color, and remaining percentage displayed on printer cards

@@ -296,6 +296,10 @@ def restore_pre096_power_guard(c):
 def prepare_power_source(c, current_era, version, post_ids):
     """Build the exact source ledger before seeding the power histories."""
     from sqlalchemy import text
+    if current_era >= 101 and version < 101:
+        for column in ('dry_status', 'dry_minutes_left', 'dry_target_temp', 'dry_filament'):
+            c.exec_driver_sql(f'ALTER TABLE ams_telemetry DROP COLUMN {column}')
+        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:101-ams-drying'"))
     if current_era >= 100 and version < 100:
         c.exec_driver_sql('DROP TABLE library_folder_files')
         c.exec_driver_sql('DROP TABLE library_folders')
@@ -1236,7 +1240,8 @@ def main(root, timings, unit=None):
             c.execute(text("INSERT INTO mfa_recovery_codes(id,user_id,code_salt,code_hash,created_at,used_at) "
                            "VALUES(990063,3,:salt,:digest,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"),
                       {"salt": "0" * 32, "digest": "0" * 64})
-            c.execute(text("INSERT INTO ams_telemetry(id,printer_id,ams_unit,humidity,humidity_percent) VALUES(990062,5,0,2,38)"))
+            c.execute(text("INSERT INTO ams_telemetry(id,printer_id,ams_unit,humidity,humidity_percent,"
+                           "dry_status,dry_minutes_left,dry_target_temp,dry_filament) VALUES(990062,5,0,2,38,'drying',200,65,'PETG')"))
             c.execute(text("INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,slot,payload) "
                            "VALUES(990089,:nonce,'tray',3,'{}')"), {"nonce": "c" * 32})
             c.execute(text("INSERT INTO print_filament_evidence(print_job_id,print_birth_nonce,kind,claim,source,spool_id,grams,used_at) VALUES(990061,'','usage',1,'backfill',990061,40,'2026-11-17 12:00:00')"))
@@ -1406,7 +1411,8 @@ def main(root, timings, unit=None):
             assert c.execute(text("SELECT failure_times FROM mfa_code_attempts WHERE user_id=3")).scalar_one() == '[100,101]'
             assert c.execute(text("SELECT user_id,code_salt,code_hash,used_at IS NOT NULL FROM mfa_recovery_codes "
                                   "WHERE id=990063")).one() == (3, "0" * 32, "0" * 64, True)
-            assert c.execute(text("SELECT humidity_percent FROM ams_telemetry WHERE id=990062")).scalar_one() == 38
+            assert c.execute(text("SELECT humidity_percent,dry_status,dry_minutes_left,dry_target_temp,dry_filament "
+                                  "FROM ams_telemetry WHERE id=990062")).one() == (38,'drying',200,65,'PETG')
             assert c.execute(text("SELECT id,legacy_tray_id_cutoff FROM print_jobs WHERE id IN (990070,990088) ORDER BY id")).all() == [
                 (990070, None), (990088, 990088)]
             assert c.execute(text("SELECT print_birth_nonce,kind,slot,payload FROM print_attempt_evidence "

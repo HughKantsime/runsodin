@@ -343,6 +343,8 @@ def slot_nozzles(observed):
 
 def enrich_printer_facts(db, printers, actor):
     from core.rbac import check_org_write
+    from modules.printers.ams_humidity import active_drying
+    drying = active_drying(db, printers)
     facts = read_facts(db, printers)
     cleared = plate_clear_times(db, [p.id for p in printers], actor)
     from modules.printers.plate_clear import plate_clear_states
@@ -357,6 +359,7 @@ def enrich_printer_facts(db, printers, actor):
         printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
         printer.feeding_slot = observed.get('feeding_slot')
         printer.ams_humidity = observed.get('ams_humidity')
+        printer.ams_drying = drying.get(printer.id)
         printer.chamber_temp = observed.get('chamber_temp')
         printer.plate_clear_confirmed_at = cleared.get(printer.id)
     return printers

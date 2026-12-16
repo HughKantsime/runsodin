@@ -1730,7 +1730,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 312,
+      "line": 313,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1738,7 +1738,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 699,
+      "line": 700,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1746,7 +1746,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 725,
+      "line": 726,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1754,7 +1754,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 727,
+      "line": 728,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1762,7 +1762,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 737,
+      "line": 738,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1770,7 +1770,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 752,
+      "line": 753,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1778,7 +1778,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 754,
+      "line": 755,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2922,6 +2922,22 @@
     },
     {
       "classification": "dialect-neutral",
+      "line": 84,
+      "path": "backend/modules/printers/monitors/ams_environment.py",
+      "pattern": "qmark-parameter",
+      "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
+      "source": "\"INSERT INTO ams_telemetry (printer_id, ams_unit, humidity, temperature, humidity_percent, \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 90,
+      "path": "backend/modules/printers/monitors/ams_environment.py",
+      "pattern": "qmark-parameter",
+      "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
+      "source": "conn.execute(\"INSERT INTO system_config(key,value) SELECT 'ams.zone.' || CAST(id AS TEXT) \""
+    },
+    {
+      "classification": "dialect-neutral",
       "line": 65,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
@@ -3274,7 +3290,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 767,
+      "line": 766,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3282,7 +3298,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 817,
+      "line": 816,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3290,7 +3306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 869,
+      "line": 868,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3306,7 +3322,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 561,
+      "line": 556,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3314,7 +3330,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 585,
+      "line": 580,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3322,7 +3338,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 598,
+      "line": 593,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3330,7 +3346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 700,
+      "line": 695,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3338,23 +3354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 728,
-      "path": "backend/modules/printers/monitors/mqtt_status.py",
-      "pattern": "qmark-parameter",
-      "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
-      "source": "\"INSERT INTO ams_telemetry (printer_id, ams_unit, humidity, temperature, humidity_percent) VALUES (?, ?, ?, ?, ?)\","
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 733,
-      "path": "backend/modules/printers/monitors/mqtt_status.py",
-      "pattern": "qmark-parameter",
-      "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
-      "source": "conn.execute(\"INSERT INTO system_config(key,value) SELECT 'ams.zone.' || CAST(id AS TEXT) \""
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 805,
+      "line": 772,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3362,7 +3362,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 877,
+      "line": 847,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3370,7 +3370,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 880,
+      "line": 850,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3378,7 +3378,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 885,
+      "line": 855,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3386,7 +3386,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 923,
+      "line": 893,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3394,7 +3394,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 930,
+      "line": 900,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3402,7 +3402,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 939,
+      "line": 909,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3410,7 +3410,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 953,
+      "line": 923,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3418,7 +3418,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 954,
+      "line": 924,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

@@ -5,7 +5,7 @@ import PrinterCard from './PrinterCard'
 import FoundryPrinterCard from '../foundry/PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import type { Printer } from '../../types/printer'
-import { ActiveJobPanel } from './PrinterPanels'
+import { ActiveJobPanel, FilamentSlotsPanel } from './PrinterPanels'
 import displayCases from '../../../../tests/fixtures/display_state_cases.json'
 import { printerStatusCases } from '../../test/printerStatusCases'
 import { needsYou } from '../../utils/fleetCounts'
@@ -18,7 +18,7 @@ const printer = {
  is_active: true, api_type: null, api_host: null, has_api_key: false,
  camera_url: null, bed_temp: null, bed_target_temp: null, nozzle_temp: null,
  nozzle_target_temp: null, gcode_state: 'OFFLINE', print_stage: 'Offline',
- lights_on: null, filament_slots: [], tags: [], machine_type: null,
+ lights_on: null, fan_speed: null, filament_slots: [], tags: [], machine_type: null,
  last_seen: '2026-10-11T11:59:59Z',
 }
 const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
@@ -182,6 +182,7 @@ it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in
  const synthetic = {
    id: 9, name: 'Synthetic', model: 'P3C', api_type: 'bambu', support_level: 'experimental',
    ams_humidity: { level: 2, percent: 36 },
+   ams_drying: [{ unit: 0, status: 'drying' as const, minutes_left: 200, target_temp_c: 65, filament: 'PETG' }],
    installed_nozzles: Array.from({ length: 7 }, (_, i) => ({
      side: 'rack', position: i + 1, nozzle_id: i + 16, mounted: i === 3, diameter: 0.4,
    })),
@@ -199,8 +200,14 @@ it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in
    else expect(row).toHaveTextContent(`#11223${i}`)
  })
  expect(rack).toHaveTextContent('Humidity level 2 · 36%')
+ expect(screen.getByText(/Drying, 3 h 20 min left/)).toBeInTheDocument()
  expect(rack.querySelectorAll('li')[3]).toHaveTextContent('In the tool head')
  expect(screen.getByText('Experimental')).toBeInTheDocument()
  expect(screen.getByText(/monitor the P3C.*cannot send prints/)).toBeInTheDocument()
  expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
+})
+
+it('shows drying on a printer detail panel even before the slot list arrives', () => {
+ render(<FilamentSlotsPanel printer={{ ...printer, ams_drying: [{ unit: 0, status: 'cooling' }] }} />)
+ expect(screen.getByRole('status')).toHaveTextContent('AMS 1 · Cooling after drying')
 })

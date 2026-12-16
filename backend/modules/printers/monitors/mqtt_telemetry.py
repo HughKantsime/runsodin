@@ -6,6 +6,7 @@ to keep that method focused on state management.
 """
 
 import math
+import re
 from typing import NamedTuple, Optional
 
 
@@ -61,18 +62,46 @@ def parse_lights(lights_report: list) -> Optional[bool]:
     return any(l.get('mode') == 'on' for l in lights_report)
 
 
-def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False, layout=None) -> list:
-    """
-    Extract AMS unit humidity and temperature from raw AMS payload.
-    Returns list of {unit_idx, humidity, humidity_percent, temperature} dicts.
-    Only includes units that have at least one non-None value.
-    """
-    results = []
+DRY_STATUSES = ('off', 'checking', 'drying', 'cooling', 'stopping', 'error', 'heat_out_of_control')
+
+
+def _dry_number(value, low, high):
+    if isinstance(value, str) and re.fullmatch(r'[0-9]{1,6}', value.strip()):
+        value = int(value)
+    return value if type(value) is int and low <= value <= high else None
+
+
+def _hex(value):
+    if isinstance(value, str) and re.fullmatch(r'[0-9a-fA-F]+', value):
+        return int(value[-2:], 16)  # Only the low byte is needed.
+
+
+def parse_ams_drying(unit, fun2=None):
+    """Decode only the AMS unit or zone itself, never a device or nozzle info field."""
+    unit = unit if isinstance(unit, dict) else {}
+    minutes = _dry_number(unit.get('dry_time'), 0, 100000)
+    status = None
+    info = _hex(unit.get('info'))
+    if (_hex(fun2) or 0) & 0x20 and info is not None:
+        code = info >> 4
+        if code < len(DRY_STATUSES):
+            status = DRY_STATUSES[code]
+    elif minutes is not None:
+        status = 'drying' if minutes else 'off'
+    setting = unit.get('dry_setting')
+    setting = setting if isinstance(setting, dict) else {}
+    filament = setting.get('dry_filament')
+    filament = filament.strip()[:64] if isinstance(filament, str) else ''
+    return {'status': status, 'minutes_left': minutes,
+            'target_temp': _dry_number(setting.get('dry_temperature'), 1, 120),
+            'filament': filament if filament and filament != '-1' and filament.isprintable() else None}
+
+
+def ams_sensors(ams_raw, *, rack=False, layout=None):
     ams_units = ams_raw.get('ams', []) if isinstance(ams_raw, dict) else []
     if not isinstance(ams_units, list):
         return []
     from modules.printers.printer_models import RACK_LAYOUTS
-    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     sensors = []
     for index, unit in enumerate(ams_units):
         if not isinstance(unit, dict):
@@ -89,6 +118,20 @@ def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False, layout=None) -> list:
                 sensors.append((0, unit))
         elif not (rack and any(str(unit.get('id')) == str(r.unit) for r in RACK_LAYOUTS.values())):
             sensors.append((index, unit))
+    return sensors
+
+
+def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False, layout=None, fun2=None) -> list:
+    """Read humidity, temperature and drying from plain AMS units or individual zones."""
+    if h3c:
+        from modules.printers.printer_models import RACK_LAYOUTS
+        layout = RACK_LAYOUTS['H3C']
+    sensors = ams_sensors(ams_raw, rack=rack, layout=layout)
+    return parse_ams_sensors(sensors, layout, fun2)
+
+
+def parse_ams_sensors(sensors, layout, fun2):
+    results = []
     for unit_idx, unit in sensors:
         humidity = unit.get('humidity')
         temperature = unit.get('temp')
@@ -122,13 +165,18 @@ def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False, layout=None) -> list:
             percent = float(raw)
         except (ValueError, TypeError, OverflowError):
             percent = None
+        drying = parse_ams_drying(unit, fun2)
         if percent == 0 and not temperature:
-            continue
+            if drying['status'] in (None, 'off'):
+                continue
+            humidity = temperature = percent = None
         humidity_percent = (percent if percent is not None and not isinstance(raw, bool)
                             and 0 <= percent <= 100 else None)
-        if humidity is not None or humidity_percent is not None or temperature is not None:
+        if any(v is not None for v in (humidity, humidity_percent, temperature, drying['status'])):
             results.append({'unit_idx': unit_idx, 'humidity': humidity, 'temperature': temperature,
                             'humidity_percent': humidity_percent})
+            if any(key in unit for key in ('dry_time', 'dry_setting', 'info')):
+                results[-1]['drying'] = drying
             if layout:
                 from modules.printers.ams_humidity import zone_label
                 results[-1]['label'] = zone_label(unit)

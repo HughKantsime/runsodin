@@ -13,7 +13,7 @@ from pydantic import BaseModel as PydanticBaseModel, Field, field_validator, mod
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from modules.printers.ams_humidity import humidity_scale, reported_percent, zone_labels
+from modules.printers.ams_humidity import drying_reading, humidity_scale, latest_readings, reported_percent, zone_labels
 from core.audit import log_audit
 from core.printer_presence import is_online
 from core.printer_utils import PAUSED_STATES, PRINTING_STATES, is_idle_state
@@ -98,33 +98,22 @@ async def get_ams_current(printer_id: int, db: Session = Depends(get_db),
     Other invalid levels have null index/grade and label Unknown.
     """
     _ams_printer(printer_id, db, current_user)
-    rows = db.execute(text("""
-        SELECT ams_unit, humidity, temperature, recorded_at, humidity_percent
-        FROM (
-            SELECT ams_unit, humidity, temperature, recorded_at, humidity_percent,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY ams_unit ORDER BY recorded_at DESC, id DESC
-                   ) AS reading_rank
-            FROM ams_telemetry
-            WHERE printer_id = :pid AND recorded_at IS NOT NULL
-        ) AS latest
-        WHERE reading_rank = 1
-        ORDER BY ams_unit
-    """), {"pid": printer_id}).fetchall()
-
+    rows = latest_readings(db, [printer_id])
+    now = datetime.now(timezone.utc)
     labels = zone_labels(db, [printer_id]).get(printer_id, {})
     units = []
     for row in rows:
-        hum = row[1]
-        _, index, grade, _ = humidity_scale(hum, row[2])
+        hum = row.humidity
+        _, index, grade, _ = humidity_scale(hum, row.temperature)
         missing = hum in (None, 0) or (hum == 5 and index is None)
         hum_label = {1: "Dry", 2: "Low", 3: "Moderate", 4: "High", 5: "Wet"}.get(index, "N/A" if missing else "Unknown")
         units.append({
-            **({"label": labels[str(row[0])]} if str(row[0]) in labels else {}),
-            "unit": row[0], "humidity": hum, "humidity_label": hum_label,
+            **({"label": labels[str(row.ams_unit)]} if str(row.ams_unit) in labels else {}),
+            "unit": row.ams_unit, "humidity": hum, "humidity_label": hum_label,
             "humidity_percent": reported_percent(row.humidity_percent),
             "humidity_index": index, "grade": grade,
-            "temperature": row[2], "recorded_at": row[3],
+            "temperature": row.temperature, "recorded_at": row.recorded_at,
+            "drying": drying_reading(row, now),
         })
 
     return {"printer_id": printer_id, "units": units}

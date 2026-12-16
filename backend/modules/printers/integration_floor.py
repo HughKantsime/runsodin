@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import bindparam, text
 
-from modules.printers.ams_humidity import humidity_scale, reported_percent
+from modules.printers.ams_humidity import drying_reading, humidity_scale, latest_readings, reported_percent, to_utc
 from core.print_outcomes import PRINT_DID_NOT_COMPLETE_SQL, print_outcome
 from core.physical_print import pause_identity
 from core.print_payload_snapshot import PrintFileProblem
@@ -73,18 +73,6 @@ REFUSAL_WORDS = {
     "CONTROLLED_PART_FEATURE_NOT_LICENSED": "Controlled-part handling is not licensed",
 }
 
-
-
-def to_utc(value):
-    """Database timestamps without a zone are UTC."""
-    if value is None:
-        return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def iso(value):
@@ -185,33 +173,27 @@ def ams_environment(db, printer_ids, now):
 
     Bambu reports a level from 5 (driest) to 1 (wettest); `humidity_index` turns it round
     (1 = dry ... 5 = wet) to match the A-E scale on the printer's screen, and `grade` is that
-    letter. Humidity percentage comes from the same reading when reported. Drying state
-    is unknown. Readings older than a day are excluded.
+    letter. Drying is current for 15 minutes. Readings older than a day are excluded.
     """
-    if not printer_ids:
-        return {}
-    rows = db.execute(text(
-        "SELECT t.printer_id, t.ams_unit, t.humidity, t.temperature, t.recorded_at, t.humidity_percent FROM ams_telemetry t "
-        "JOIN (SELECT printer_id, ams_unit, MAX(id) AS latest FROM ams_telemetry WHERE printer_id IN :pids "
-        "GROUP BY printer_id, ams_unit) m ON m.latest = t.id ORDER BY t.printer_id, t.ams_unit"
-    ).bindparams(bindparam("pids", expanding=True)), {"pids": list(printer_ids)}).all()
+    rows = latest_readings(db, printer_ids, since=now - AMS_READING_MAX_AGE)
     result = {}
     from modules.printers.ams_humidity import zone_labels
     labels = zone_labels(db, {r[0] for r in rows}) if rows else {}
-    for printer_id, unit, humidity, temperature, recorded_at, humidity_percent in rows:
-        at = to_utc(recorded_at)
+    for row in rows:
+        printer_id, unit = row.printer_id, row.ams_unit
+        at = to_utc(row.recorded_at)
         if at is None or now - at > AMS_READING_MAX_AGE:
             continue
-        level, index, grade, temperature = humidity_scale(humidity, temperature)
+        level, index, grade, temperature = humidity_scale(row.humidity, row.temperature)
         result.setdefault(printer_id, []).append({
             "unit": int(unit),
             **({"label": label} if (label := labels.get(printer_id, {}).get(str(unit))) else {}),
             "humidity_index": index,
             "grade": grade,
             "bambu_level": level,
-            "humidity_percent": reported_percent(humidity_percent),
+            "humidity_percent": reported_percent(row.humidity_percent),
             "temperature_c": round(float(temperature), 1) if isinstance(temperature, (int, float)) else None,
-            "drying": None,
+            "drying": drying_reading(row, now),
             "recorded_at": iso(at),
             "age_seconds": max(0, int((now - at).total_seconds())),
         })

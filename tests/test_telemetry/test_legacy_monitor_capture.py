@@ -19,7 +19,8 @@ def capture_store(tmp_path, monkeypatch):
           created_at TEXT DEFAULT(datetime('now')),model TEXT);
         INSERT INTO printers(id) VALUES(1);
         CREATE TABLE ams_telemetry(id INTEGER PRIMARY KEY,printer_id INTEGER,ams_unit INTEGER,
-          humidity INTEGER,temperature REAL,recorded_at TEXT DEFAULT(datetime('now')),humidity_percent REAL);
+          humidity INTEGER,temperature REAL,recorded_at TEXT DEFAULT(datetime('now')),humidity_percent REAL,
+          dry_status TEXT,dry_minutes_left INTEGER,dry_target_temp INTEGER,dry_filament TEXT);
         CREATE TABLE printer_telemetry(id INTEGER PRIMARY KEY,printer_id INTEGER,
           bed_temp REAL,nozzle_temp REAL,bed_target REAL,nozzle_target REAL,fan_speed REAL,
           recorded_at TEXT DEFAULT(datetime('now')));

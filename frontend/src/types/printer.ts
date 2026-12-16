@@ -103,6 +103,7 @@ export interface Printer {
   unavailable_controls?: PrintControlAction[];
   training_warnings?: string[];
   feeding_slot?: number | null;
+  ams_drying?: Array<AmsDryingReading & { unit: number; label?: string | null }>;
   ams_humidity?: { level: number | null; percent: number | null };
   chamber_temp?: number | null;
   last_print_outcome?: { print_id: number; answer: 'good' | 'reject' | null; by: string | null; at: string | null; allowed: boolean; reason_label?: string | null } | null;
@@ -398,8 +399,18 @@ export interface AmsEnvironmentData {
   }>>;
 }
 
+export interface AmsDryingReading {
+  status: 'off' | 'checking' | 'drying' | 'cooling' | 'stopping' | 'error' | 'heat_out_of_control';
+  minutes_left: number | null;
+  target_temp_c: number | null;
+  filament: string | null;
+}
+
 export interface AmsCurrentData {
   units: Array<{
+    drying?: AmsDryingReading | null;
+    recorded_at: string;
+    label?: string;
     unit: number;
     temperature: number | null;
     humidity: number | null;

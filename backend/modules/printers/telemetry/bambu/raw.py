@@ -97,11 +97,11 @@ class BambuAMSTray(_StrictBase):
 # ===== AMS unit (a single AMS hardware unit holding 4 trays) =====
 
 class BambuAMSDrySetting(_StrictBase):
-    """Filament drying config — only present on H2D."""
+    """Keep optional readings intact for independent validation by the AMS parser."""
 
-    dry_duration: Optional[int] = None
-    dry_filament: Optional[str] = None
-    dry_temperature: Optional[int] = None
+    dry_duration: JsonValue = None
+    dry_filament: JsonValue = None
+    dry_temperature: JsonValue = None
 
 
 class BambuAMSUnit(_StrictBase):
@@ -115,26 +115,23 @@ class BambuAMSUnit(_StrictBase):
     """
 
     id: str                                         # "0", "1", ...
-    info: Optional[str] = None                      # observed but opaque
+    info: JsonValue = None                          # AMS type and drying status bits
 
     # environmental sensors (h2d/x1c AMS 2, a1, p1s all emit these)
     humidity: Optional[str] = None                  # stringified number
     humidity_raw: JsonValue = None                  # parse_ams_env validates this optional reading
     temp: Optional[str] = None                      # chamber temp of the AMS itself
-    dry_time: Optional[int] = None
+    dry_time: JsonValue = None
 
     # hardware identity
     chip_id: Optional[str] = None                   # a1, p1s
     ams_id: Optional[str] = None                    # p1s only
     check: Optional[int] = None                     # a1, p1s
 
-    # drying (H2D only)
-    dry_setting: Optional[BambuAMSDrySetting] = None
-    # NOTE: empirically observed as `list` (always empty `[]` in captures).
-    # Bambu firmware documentation isn't public; this may be a reserved
-    # field for future reason codes. Keep as list; if int forms appear
-    # later we'll switch to Union.
-    dry_sf_reason: Optional[list] = None
+    dry_setting: Annotated[Optional[BambuAMSDrySetting], BeforeValidator(
+        lambda v: v if isinstance(v, (dict, BambuAMSDrySetting)) else None
+    )] = None
+    dry_sf_reason: JsonValue = None
 
     tray: list[BambuAMSTray] = Field(default_factory=list)
 

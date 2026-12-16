@@ -226,6 +226,10 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "sqlite-provider-only",
         "SQLite-only BEGIN IMMEDIATE protects additive DDL; timestamp SQL translates for PostgreSQL and adopted column shapes are checked before mutation",
     ),
+    "backend/modules/printers/monitors/ams_environment.py": (
+        "dialect-neutral",
+        "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
+    ),
     "backend/modules/printers/monitors/ams_inventory.py": (
         "dialect-neutral",
         "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",

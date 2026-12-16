@@ -1,3 +1,4 @@
+import AmsDrying from './AmsDrying'
 import PrinterGramReading from '../inventory/PrinterGramReading'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -116,18 +117,20 @@ function RackSlotEditors({ printer }: { printer: PrinterLike }) {
 export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: PrinterLike; rackDetail?: boolean }) {
   const foundry = useFoundry()
   const slots = printer.filament_slots || []
+  const drying = <AmsDrying units={printer.ams_drying} />
   if (rackDetail) {
-    if (printer.filament_source !== 'filament-ledger') return <RackSlotEditors printer={printer} />
-    return <InstalledNozzles rack humidity={printer.ams_humidity} slots={slots} nozzles={printer.installed_nozzles}
+    if (printer.filament_source !== 'filament-ledger') return <>{drying}<RackSlotEditors printer={printer} /></>
+    return <>{drying}<InstalledNozzles rack humidity={printer.ams_humidity} slots={slots} nozzles={printer.installed_nozzles}
       feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
-      renderSlot={slot => <SlotTile slot={slot} label={`Position ${slot.slot_number}`} />} />
+      renderSlot={slot => <SlotTile slot={slot} label={`Position ${slot.slot_number}`} />} /></>
   }
-  if (!slots.length) return null
-  if (foundry) return <section aria-label="Filament" className="f-slots">{slots.map(slot => <SlotTile key={slot.slot_number} slot={slot} apiType={printer.api_type} />)}</section>
+  if (!slots.length) return drying
+  if (foundry) return <>{drying}<section aria-label="Filament" className="f-slots">{slots.map(slot => <SlotTile key={slot.slot_number} slot={slot} apiType={printer.api_type} />)}</section></>
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
       <h3 className="text-sm font-medium text-[var(--brand-text-secondary)] mb-3">Filament</h3>
+      {drying}
       <div className="space-y-2">
         {slots.map((slot: any, idx: number) => {
           const appearance = classicSlotAppearance(slot)

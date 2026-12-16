@@ -170,6 +170,7 @@ POST027_RAW_TABLES = {
     "python:098-power-attested": {
         "power_operation_observations": frozenset("operation_nonce host_boot_id first_seen_boottime_ns".split()),
     },
+    "python:101-ams-drying": {},
     "python:100-library-folders": {
         "library_folders": frozenset("id name relpath org_id excludes created_at updated_at".split()),
         "library_folder_files": frozenset("id folder_id relpath print_file_id size mtime_ns added_at".split()),
@@ -235,7 +236,8 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     live_columns = {table: sorted(columns) for table, columns in RAW_REQUIRED_COLUMNS.items()}
     expected_columns = {**accepted["raw_columns"], **{table: sorted(columns) for table, columns in added.items()}}
     expected_columns["audit_logs"] = sorted(set(expected_columns["audit_logs"]) | {"prev_hash", "row_hash", "chain_seq", "hash_salt"})
-    expected_columns["ams_telemetry"] = sorted([*expected_columns["ams_telemetry"], "humidity_percent"])
+    expected_columns["ams_telemetry"] = sorted([*expected_columns["ams_telemetry"], "humidity_percent",
+                                                "dry_status", "dry_minutes_left", "dry_target_temp", "dry_filament"])
     expected_columns["users"] = sorted([*expected_columns["users"], "mfa_last_totp_step"])
     expected_columns["spool_usage"] = ["charged_printer_id"]
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
