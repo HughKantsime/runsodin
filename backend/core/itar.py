@@ -562,6 +562,10 @@ def collect_db_configured_urls() -> list[str]:
                         host = cfg.get("host")
                         port = cfg.get("port", 25)
                         enabled = cfg.get("enabled", True)
+                        if enabled and cfg.get("auth") == "microsoft365":
+                            from core.mail_transport import LOGIN, MICROSOFT_HOST
+                            urls.append(LOGIN)
+                            host, port = MICROSOFT_HOST, 587
                         if enabled and host:
                             urls.append(f"smtp://{host}:{int(port)}")
                     except Exception as exc:

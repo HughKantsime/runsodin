@@ -57,7 +57,7 @@ Other credentials have their own controls.
 The encryption key (Fernet) protects sensitive fields in the database:
 - MFA TOTP secrets (`users.mfa_secret`)
 - OIDC client secrets (`oidc_config.client_secret_encrypted`)
-- SMTP passwords
+- SMTP passwords and Microsoft 365 mail client secrets (`smtp_config.password` or `smtp_config.client_secret`)
 - OIDC access tokens
 - The Web Push (VAPID) private key (`system_config['vapid_keys'].private_key`)
 

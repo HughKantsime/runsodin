@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- You can now send email with Microsoft 365 sign-in without saving a mailbox password. We have not tried this with a real Microsoft 365 account yet.
 - On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
 - Use single sign-on groups to assign new users an organization and a viewer or operator role. You can also limit sign-in to listed groups and update roles at each sign-in.
 - With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. Turn it on in Settings → General.
@@ -29,6 +30,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Send Test Email now tells you whether the mail server accepted the message and explains what went wrong if it did not.
 - When Spoolman does not confirm a new filament deduction, ODIN waits for an administrator to send it again, mark it as sent or set it aside. Check Settings or the spool to see which deliveries need attention. A deduction that Spoolman provably never received is retried automatically, and a queued deduction stays with the Spoolman server it was created for if you change the URL.
 - The low-filament alert is now called “Spool Low” everywhere, including in delivered alert titles. Update any automations that match the old title “Low Spool” or “Spool running low”.
 - On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a Klipper printer with one confirmed filament slot or a Bambu print that used one identified tray. Rack-fed Bambu H3C prints and controlled reprints can be settled by hand.

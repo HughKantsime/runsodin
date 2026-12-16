@@ -9,7 +9,6 @@ import json
 from html import escape
 from functools import partial
 import logging
-import smtplib
 import threading
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
@@ -411,32 +410,11 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
         msg.attach(MIMEText(text_body, 'plain'))
         msg.attach(MIMEText(html_body, 'html'))
 
-        # Send email
-        host = smtp_config.get("host", "localhost")
-        port = int(smtp_config.get("port", 587))
-        username = smtp_config.get("username", "")
-        password = smtp_config.get("password", "")
-        use_tls = smtp_config.get("use_tls", True)
-
-        # Decrypt password if Fernet-encrypted
-        if password:
-            try:
-                password = crypto.decrypt(password)
-            except Exception:
-                pass  # already plaintext
-
-        # ITAR mode: one lookup, public refused, connected to the checked address.
-        from core.itar_connect import smtp_connection
-
-        if use_tls:
-            server = smtp_connection(host, port, timeout=10)
-            server.starttls()
-        else:
-            server = smtp_connection(host, port, timeout=10)
-
+        from core.mail_transport import open_mail
+        # This channel historically defaults to 587 even without TLS.
+        server = open_mail({**smtp_config, "host": smtp_config.get("host", "localhost"),
+                            "port": int(smtp_config.get("port", 587))})
         try:
-            if username and password:
-                server.login(username, password)
             server.send_message(msg)
             accepted = True
         finally:

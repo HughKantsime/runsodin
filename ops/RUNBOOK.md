@@ -63,7 +63,7 @@ images live in the GitHub Container Registry. Data lives in a mounted volume.
 | Printer monitors | background workers inside container | Bambu MQTT, Moonraker, PrusaLink, Elegoo poll loops |
 | go2rtc | port 1984 (loopback) + 8555 (WebRTC) | Camera stream proxy |
 | SQLite DB | `/data/odin.db` (mounted volume) | All application state |
-| Encryption key | `/data/.encryption_key` | Fernet key for SMTP / MQTT passwords + camera URLs |
+| Encryption key | `/data/.encryption_key` | Fernet key for SMTP / MQTT passwords, Microsoft 365 mail client secrets and camera URLs |
 | JWT secret | `/data/.jwt_secret` | Signs bearer tokens from `/api/auth/login` |
 | Uploaded models | `/data/uploads/` | 3MF / gcode files |
 | Logs | `/data/backend.log` | Uvicorn + application stdout/stderr |
@@ -627,7 +627,7 @@ Scoped tokens go in the `X-API-Key` header, not `Authorization: Bearer`.
 | What | Where | Why |
 |---|---|---|
 | Admin password | operator memory / password mgr | Login, token mint |
-| SMTP password | admin UI → encrypted in DB | Alert emails |
+| SMTP password or [Microsoft 365 client secret](../docs/MICROSOFT_365_MAIL.md) | admin UI → encrypted in DB | Notifications, account emails and reports |
 | MQTT passwords | admin UI per-printer → encrypted in DB | Bambu printer connections |
 | Camera URLs | admin UI per-printer → encrypted in DB | RTSP auth strings live here |
 | GitHub PATs | CI secrets only, never the running container | Workflows only |

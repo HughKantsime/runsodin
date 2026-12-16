@@ -3,9 +3,9 @@ modules/notifications/schemas.py — Pydantic schemas for the notifications doma
 """
 
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from core.base import AlertType, AlertSeverity
 
@@ -127,20 +127,40 @@ class PushSubscriptionCreate(BaseModel):
 # ============== SMTP Config Schemas ==============
 
 class SmtpConfigBase(BaseModel):
+    auth: Literal["password", "microsoft365"] = "password"
+    tenant_id: str = ""
+    client_id: str = ""
+    client_secret: str = Field(default="", repr=False)
     enabled: bool = False
     host: str = ""
     port: int = 587
     username: str = ""
-    password: str = ""
+    password: str = Field(default="", repr=False)
     from_address: str = ""
     use_tls: bool = True
     # Application URL used in emailed links (password reset). None leaves the
     # stored value unchanged; "" clears it.
     base_url: Optional[str] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _mail_settings(cls, data):
+        # FastAPI includes invalid field values in validation errors. Never echo credentials.
+        from fastapi import HTTPException
+        if not isinstance(data, dict) or any(not isinstance(data.get(k, ""), str)
+                                             for k in ("password", "client_secret")):
+            raise HTTPException(400, "Check the mail settings and enter the password or client secret as text.")
+        if data.get("auth") == "microsoft365":
+            return {k: v for k, v in data.items() if k not in ("host", "port", "use_tls")}
+        return data
+
 
 class SmtpConfigResponse(BaseModel):
-    """SMTP config response (password masked)."""
+    """SMTP config response without credentials."""
+    auth: str = "password"
+    tenant_id: str = ""
+    client_id: str = ""
+    client_secret_set: bool = False
     enabled: bool = False
     host: str = ""
     port: int = 587

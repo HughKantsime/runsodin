@@ -252,7 +252,7 @@ test('CertENotif: SMTP card shows the stored configuration and saves without res
   const put = calls.find(c => c.method === 'PUT')!
   expect(put.path).toBe('/smtp-config')
   // cert-fix-F: the SMTP card also saves the reset-link base URL (stored value, else this origin).
-  expect(put.body).toEqual({ enabled: true, host: 'mail.cert-e.test', port: 2525, username: 'odin', from_address: 'odin@example.test',
+  expect(put.body).toEqual({ auth: 'password', use_tls: true, enabled: true, host: 'mail.cert-e.test', port: 2525, username: 'odin', from_address: 'odin@example.test',
     base_url: window.location.origin })
 })
 
@@ -321,4 +321,65 @@ test.each(Object.entries(tiers))('%s channel controls match the server licence',
   expect((await screen.findByRole('button', { name: /^(Enabled|Disabled)$/ }) as HTMLButtonElement).disabled)
     .toBe(!features.includes('webhooks'))
   if (!features.includes('email_notifications')) expect(screen.getByText('Email alerts are not part of this plan.')).toBeVisible()
+})
+
+const applicationId = '11111111-2222-3333-4444-555555555555'
+const mailbox = 'alerts@example.test'
+
+test('Microsoft 365 shows local setup commands and saves only the chosen method before testing', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': adminFixture.smtp_config,
+    'PUT /smtp-config': { status: 'ok' }, 'POST /alerts/test-email': { status: 'ok', message: 'The mail server accepted the test email.' } })
+  render(<NotificationsTab />)
+  const method = await screen.findByRole('combobox', { name: 'Sign in with' })
+  expect(method).toHaveDisplayValue('Username and password')
+  const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  change('SMTP Host', 'smtp.office365.com')
+  expect(screen.getByText(/end of December 2026/)).toBeVisible()
+  change('SMTP Host', 'smtp-mail.outlook.com')
+  expect(screen.queryByText(/end of December 2026/)).toBeNull()
+  change('SMTP password', 'unused')
+  change('Sign in with', 'microsoft365')
+  for (const label of ['SMTP Host', 'Port', 'SMTP password', 'Username']) expect(screen.queryByLabelText(label)).toBeNull()
+  change('Directory (tenant) ID', 'company.example')
+  change('Application (client) ID', applicationId)
+  change('Client secret', 'synthetic-app-value')
+  change('Mailbox', mailbox)
+  change('From address', '')
+  expect(screen.getByLabelText('Client secret')).toHaveAttribute('type', 'password')
+  expect(screen.getByText('SMTP.SendAsApp')).toBeVisible()
+  expect(screen.getByText(/security defaults block SMTP/)).toBeVisible()
+  expect(screen.getByText(`New-ServicePrincipal -AppId ${applicationId} -ObjectId <object ID from Enterprise applications>`)).toBeVisible()
+  expect(screen.getByText(`Add-MailboxPermission -Identity ${mailbox} -User <service principal ID> -AccessRights FullAccess`)).toBeVisible()
+  expect(screen.getByText(`Set-CASMailbox -Identity ${mailbox} -SmtpClientAuthenticationDisabled $false`)).toBeVisible()
+  expect(calls.every(c => c.method === 'GET')).toBe(true)
+  const send = screen.getByRole('button', { name: 'Send Test Email' })
+  expect(send).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await waitFor(() => expect(send).toBeEnabled())
+  expect(calls.find(c => c.method === 'PUT')?.body).toEqual({
+    enabled: true, auth: 'microsoft365', tenant_id: 'company.example', client_id: applicationId,
+    client_secret: 'synthetic-app-value', username: mailbox, from_address: '', base_url: window.location.origin,
+  })
+  expect(screen.getByLabelText('Client secret')).toHaveValue('')
+  fireEvent.click(send)
+  expect(await screen.findByText('The mail server accepted the test email.')).toBeVisible()
+})
+
+test('Microsoft 365 keeps a saved secret private and shows a refused test message', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, auth: 'microsoft365',
+    username: mailbox, tenant_id: 'company.example', client_id: applicationId, client_secret_set: true, password_set: false },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  expect(await screen.findByLabelText('Sign in with')).toHaveDisplayValue('Microsoft 365')
+  expect(screen.getByLabelText('Client secret')).toHaveAttribute('placeholder', 'Leave blank to keep the saved secret')
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(calls.find(c => c.method === 'PUT')?.body).not.toHaveProperty('client_secret')
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Microsoft refused the sign-in (AADSTS999).' }),
+    { status: 502, headers: { 'Content-Type': 'application/json' } }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send Test Email' }))
+  expect(await screen.findByText('Microsoft refused the sign-in (AADSTS999).')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Directory (tenant) ID'), { target: { value: 'new.example' } })
+  expect(screen.getByLabelText('Client secret')).toHaveAttribute('placeholder', 'Enter the secret value')
+  expect(screen.queryByText(/Microsoft refused/)).toBeNull()
 })

@@ -18,7 +18,6 @@ from html import escape
 from modules.reporting.recipient_policy import normalize_recipients
 from modules.reporting.chargeback_sql import ARCHIVE_GRAMS_BY_JOB_SQL
 import logging
-import smtplib
 from threading import Thread
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
@@ -62,14 +61,6 @@ def get_smtp_config(session):
         return None
     if not config.get("enabled") or not config.get("host"):
         return None
-    # Decrypt password — migration-safe: crypto.decrypt() falls back to raw on failure
-    if config.get("password"):
-        try:
-            import core.crypto as crypto
-            config = dict(config)
-            config["password"] = crypto.decrypt(config["password"])
-        except Exception as e:
-            log.debug(f"Failed to decrypt SMTP password (using raw): {e}")
     return config
 
 
@@ -83,14 +74,8 @@ def send_report_email(smtp_config, recipient, subject, html_body):
         msg["To"] = recipient
         msg.attach(MIMEText(html_body, "html"))
 
-        # ITAR mode: one lookup, public refused, connected to the checked address.
-        from core.itar_connect import smtp_connection
-
-        with smtp_connection(smtp_config["host"], smtp_config.get("port", 587 if smtp_config.get("use_tls", True) else 25)) as server:
-            if smtp_config.get("use_tls", True):
-                server.starttls()
-            if smtp_config.get("username") and smtp_config.get("password"):
-                server.login(smtp_config["username"], smtp_config["password"])
+        from core.mail_transport import open_mail
+        with open_mail(smtp_config, timeout=None) as server:
             refused = server.send_message(msg, to_addrs=[recipient])
             if refused:
                 return False

@@ -218,8 +218,8 @@ ITAR_FILES = (
     "modules/orders/shopify_client.py",
     "modules/orders/square_client.py", "modules/orders/square_delivery_client.py",
     "modules/organizations/classroom_service.py", "modules/organizations/education_roster_providers.py",
-    "modules/organizations/routes_auth.py", "modules/organizations/routes_users.py",
-    "modules/push/apns.py", "modules/reporting/report_runner.py",
+    "core/mail_transport.py",
+    "modules/push/apns.py",
     "modules/system/audit_siem_transport.py", "modules/system/routes_health.py",
     "modules/system/troubleshooting.py", "modules/system/update_releases.py",
     # saved printers, cameras and smart plugs: the device destination functions

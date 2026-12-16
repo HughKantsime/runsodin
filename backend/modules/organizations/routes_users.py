@@ -58,7 +58,7 @@ def _check_org_admin_access(current_user: dict, target_group_id, db=None) -> boo
 
 def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     """Send an email using the configured SMTP settings. Returns True on success."""
-    import smtplib
+    from core.mail_transport import open_mail
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
@@ -69,14 +69,6 @@ def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     if not smtp.get("enabled") or not smtp.get("host"):
         return False
 
-    password = smtp.get("password", "")
-    if password:
-        try:
-            import core.crypto as crypto
-            password = crypto.decrypt(password)
-        except Exception as e:
-            log.debug("SMTP credential decryption unavailable; using existing compatibility value")
-
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = smtp.get("from_address", smtp.get("username", "odin@localhost"))
@@ -86,12 +78,7 @@ def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     server = None
     accepted = False
     try:
-        from core.itar_connect import smtp_connection  # ITAR mode: one lookup, connected to the checked address
-        server = smtp_connection(smtp["host"], smtp.get("port", 587 if smtp.get("use_tls", True) else 25), timeout=10)
-        if smtp.get("use_tls", True):
-            server.starttls()
-        if smtp.get("username") and password:
-            server.login(smtp["username"], password)
+        server = open_mail(smtp)
         refused = server.send_message(msg)
         accepted = type(refused) is dict and not refused
         server.quit()

@@ -485,7 +485,8 @@ def test_smtp_configuration_round_trip_and_password_encrypted(admin_api, notif_e
     stored = json.loads(stored) if isinstance(stored, str) else stored
     assert stored['password'].startswith('gAAAA') and 'synthetic-noncredential' not in json.dumps(stored)
     shown = admin_api.get('/smtp-config').json()
-    assert shown == {'enabled': True, 'host': '127.0.0.1', 'port': smtp_peer.port, 'username': 'synthetic-user',
+    assert shown == {'auth': 'password', 'tenant_id': '', 'client_id': '', 'client_secret_set': False,
+                     'enabled': True, 'host': '127.0.0.1', 'port': smtp_peer.port, 'username': 'synthetic-user',
                      'password_set': True, 'from_address': 'odin@example.test', 'use_tls': False,
                      'base_url': ''}  # cert-fix-F: reset-link base URL (unset here)
     # Saving again with a blank password keeps the stored secret.
