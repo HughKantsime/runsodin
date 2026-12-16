@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from typing import List, Optional
 import logging
 
-import core.crypto as crypto
+from core.mail_transport import MailError, deliver_test, prepare_config
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
@@ -501,6 +501,10 @@ async def get_smtp_config(
         host=smtp.get("host", ""),
         port=smtp.get("port", 587),
         username=smtp.get("username", ""),
+        auth=smtp.get("auth", "password"),
+        tenant_id=smtp.get("tenant_id", ""),
+        client_id=smtp.get("client_id", ""),
+        client_secret_set=bool(smtp.get("client_secret")),
         password_set=bool(smtp.get("password")),
         from_address=smtp.get("from_address", ""),
         use_tls=smtp.get("use_tls", True),
@@ -519,7 +523,13 @@ async def update_smtp_config(
     """Update SMTP configuration (superadmin only, interactive session only)."""
     from core.application_url import validate_base_url
     config = db.query(SystemConfig).filter(SystemConfig.key == "smtp_config").first()
-    smtp_data = data.dict()
+    if (config and config.value.get("auth", "password") != "password" and "auth" not in data.model_fields_set):
+        # A client that does not know the method must not silently replace it.
+        raise HTTPException(400, "Choose how ODIN signs in to the mail server.")
+    try:
+        smtp_data = prepare_config(data.model_dump(), config.value if config else {})
+    except MailError as exc:
+        raise HTTPException(400, str(exc)) from None
     base_url = smtp_data.pop("base_url", None)
     if base_url is not None:
         base_url = base_url.strip()
@@ -539,19 +549,13 @@ async def update_smtp_config(
         else:
             db.add(SystemConfig(key="base_url", value=base_url))
 
-    if not smtp_data.get("password") and config and config.value.get("password"):
-        smtp_data["password"] = config.value["password"]
-
-    # Encrypt password if a new plaintext value was provided
-    if smtp_data.get("password") and not crypto.is_encrypted(smtp_data["password"]):
-        smtp_data["password"] = crypto.encrypt(smtp_data["password"])
-
     if config:
         config.value = smtp_data
     else:
         db.add(SystemConfig(key="smtp_config", value=smtp_data))
 
-    log_audit(db, "smtp_config_updated", "system", details={"enabled": smtp_data.get("enabled"), "host": smtp_data.get("host"),
+    log_audit(db, "smtp_config_updated", "system", details={"auth": smtp_data["auth"], "enabled": smtp_data["enabled"],
+                                                           "host": smtp_data["host"],
                                                            "base_url_changed": base_url is not None})
     db.commit()
     return {"status": "ok", "message": "SMTP configuration updated"}
@@ -563,7 +567,9 @@ async def send_test_email(
     db: Session = Depends(get_db)
 ):
     """Send a test email to the current user (admin only)."""
-    from modules.notifications.alert_dispatcher import _get_smtp_config, _deliver_email
+    from email.mime.text import MIMEText
+    from starlette.concurrency import run_in_threadpool
+    from modules.notifications.alert_dispatcher import _get_smtp_config
 
     smtp = _get_smtp_config(db)
     if not smtp:
@@ -573,10 +579,15 @@ async def send_test_email(
 
     from core.branding_name import email_brand_name
     brand_name = email_brand_name(db)
-    _deliver_email(
-        db, current_user["id"],
-        f"Test Alert \u2014 {brand_name}",
-        "This is a test notification. If you received this, SMTP is configured correctly.",
-        "info"
-    )
-    return {"status": "ok", "message": f"Test email queued to {current_user['email']}"}
+    message = MIMEText("This is a test notification. If you received this, SMTP is configured correctly.")
+    message["Subject"] = f"Test Alert — {brand_name}"
+    message["From"] = smtp.get("from_address") or smtp.get("username")
+    message["To"] = current_user["email"]
+    db.close()  # Do not hold a connection while the mail server answers.
+    try:
+        await run_in_threadpool(deliver_test, smtp, message)
+    except MailError as exc:
+        raise HTTPException(502, str(exc)) from None
+    except Exception:
+        raise HTTPException(502, "The mail server did not confirm the test email.") from None
+    return {"status": "ok", "message": f"The mail server accepted the test email for {current_user['email']}."}

@@ -223,11 +223,11 @@ export const adminLogs = {
 
 export const smtpConfig = {
   get: (): Promise<SmtpConfigResponse> => fetchAPI('/smtp-config'),
-  update: (data: Partial<SmtpConfig>): Promise<SmtpConfigResponse> => fetchAPI('/smtp-config', {
+  update: (data: Partial<SmtpConfig>): Promise<{ status: 'ok'; message: string }> => fetchAPI('/smtp-config', {
     method: 'PUT',
     body: JSON.stringify(data),
   }),
-  testEmail: (): Promise<unknown> => fetchAPI('/alerts/test-email', { method: 'POST' }),
+  testEmail: (): Promise<{ status: 'ok'; message: string }> => fetchAPI('/alerts/test-email', { method: 'POST' }),
 };
 
 type FrameTotal = { count: number; bytes: number }

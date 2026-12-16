@@ -102,7 +102,7 @@ def test_report_smtp_outcome_cleanup_and_safe_logging(monkeypatch,caplog,outcome
             if outcome=='exception':raise RuntimeError('synthetic-private-marker')
             return {'synthetic@example.test':(550,b'Synthetic refused')} if outcome=='refused' else {}
         def quit(self):events.append('closed')
-    monkeypatch.setattr(report_runner.smtplib,'SMTP',Peer)
+    monkeypatch.setattr('smtplib.SMTP',Peer)
     result=report_runner.send_report_email({'host':'synthetic.invalid','use_tls':True},'synthetic@example.test','Synthetic subject','<p>Synthetic body</p>')
     assert result is (outcome=='accepted')
     assert events==['opened','tls','closed']

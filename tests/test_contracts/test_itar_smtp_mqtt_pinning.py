@@ -283,7 +283,8 @@ def _calls(name):
 @pytest.mark.parametrize("name", SMTP_CALLERS)
 def test_no_mail_caller_builds_its_own_smtp_client(name):
     calls = _calls(name)
-    assert "smtp_connection" in calls
+    assert "open_mail" in calls
+    assert "itar_connect.smtp_connection" in _calls("core/mail_transport.py")
     assert not [call for call in calls if call.endswith("SMTP") or call.endswith("SMTP_SSL")]
 
 

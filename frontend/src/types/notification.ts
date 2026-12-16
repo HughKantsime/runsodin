@@ -103,6 +103,10 @@ export interface PushSubscriptionCreate {
 // ---- SMTP ----
 
 export interface SmtpConfig {
+  auth: 'password' | 'microsoft365';
+  tenant_id: string;
+  client_id: string;
+  client_secret: string;
   enabled: boolean;
   host: string;
   port: number;
@@ -115,6 +119,10 @@ export interface SmtpConfig {
 }
 
 export interface SmtpConfigResponse {
+  auth: SmtpConfig['auth'];
+  tenant_id: string;
+  client_id: string;
+  client_secret_set: boolean;
   enabled: boolean;
   host: string;
   port: number;

@@ -541,7 +541,7 @@ class ResetPasswordRequest(PydanticBaseModel):
 
 def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     """Send an email using the configured SMTP settings. Returns True on success."""
-    import smtplib
+    from core.mail_transport import open_mail
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
@@ -552,14 +552,6 @@ def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     if not smtp.get("enabled") or not smtp.get("host"):
         return False
 
-    password = smtp.get("password", "")
-    if password:
-        try:
-            import core.crypto as crypto
-            password = crypto.decrypt(password)
-        except Exception as e:
-            log.debug(f"Failed to decrypt SMTP password (using raw): {e}")
-
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = smtp.get("from_address", smtp.get("username", "odin@localhost"))
@@ -567,21 +559,12 @@ def _send_odin_email(db, to_email: str, subject: str, html_body: str):
     msg.attach(MIMEText(html_body, "html"))
 
     try:
-        # ITAR mode: one lookup, public refused, connected to the checked address.
-        from core.itar_connect import smtp_connection
-
-        if smtp.get("use_tls", True):
-            server = smtp_connection(smtp["host"], smtp.get("port", 587), timeout=10)
-            server.starttls()
-        else:
-            server = smtp_connection(smtp["host"], smtp.get("port", 25), timeout=10)
-        if smtp.get("username") and password:
-            server.login(smtp["username"], password)
+        server = open_mail(smtp)
         server.send_message(msg)
         server.quit()
         return True
     except Exception as e:
-        log.error(f"SMTP send failed: {e}")
+        log.error("SMTP send failed (%s)", type(e).__name__)
         return False
 
 

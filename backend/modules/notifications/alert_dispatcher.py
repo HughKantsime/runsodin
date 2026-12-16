@@ -28,7 +28,6 @@ try:
     from modules.notifications.quiet_hours import should_suppress_notification
 except ImportError:
     def should_suppress_notification(org_id=None, db=None): return False
-import smtplib
 import threading
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
@@ -297,14 +296,6 @@ def _get_smtp_config(db):
     smtp = config.value
     if not smtp.get("enabled") or not smtp.get("host"):
         return None
-    # Decrypt password — migration-safe: crypto.decrypt() falls back to raw on failure
-    if smtp.get("password"):
-        try:
-            import core.crypto as crypto
-            smtp = dict(smtp)  # copy to avoid mutating the cached ORM value
-            smtp["password"] = crypto.decrypt(smtp["password"])
-        except Exception as e:
-            logger.debug(f"Failed to decrypt SMTP password (using raw): {e}")
     return smtp
 
 
@@ -352,19 +343,8 @@ Manage preferences in Settings > Notifications.
             msg["To"] = user_email
             msg.attach(MIMEText(body, "plain"))
 
-            # ITAR mode: smtp_connection looks the host up once, refuses a public answer
-            # and connects to the address it checked (never to the name again).
-            from core.itar_connect import smtp_connection
-
-            if smtp_config.get("use_tls", True):
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 587), timeout=10)
-                server.starttls()
-            else:
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 25), timeout=10)
-            
-            if smtp_config.get("username") and smtp_config.get("password"):
-                server.login(smtp_config["username"], smtp_config["password"])
-            
+            from core.mail_transport import open_mail
+            server = open_mail(smtp_config)
             server.send_message(msg)
             accepted = True
             server.quit()

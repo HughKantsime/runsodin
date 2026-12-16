@@ -6,11 +6,35 @@ import { alertPreferences, smtpConfig, pushKeys, pushTest, describePushTestDevic
 import { getCurrentUser } from '../../permissions'
 import toast from 'react-hot-toast'
 import { useLicense } from '../../LicenseContext'
-import { Button, Input, Card } from '../ui'
+import type { SmtpConfig } from '../../types'
+import { Button, Input, Select, Card } from '../ui'
 import TemperatureAlertsCard from './TemperatureAlertsCard'
 import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import OfflineAlertDelay from './OfflineAlertDelay'
 import PauseRemindersCard from './PauseRemindersCard'
+import { microsoftMailCommands } from './microsoftMailCommands'
+
+function MicrosoftMailSetup({ clientId, mailbox }: { clientId: string; mailbox: string }) {
+  const commands = microsoftMailCommands(clientId, mailbox)
+  return (
+    <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+      <h3 className="font-semibold">Set up Microsoft 365</h3>
+      <p>Ask your Microsoft 365 administrator to follow these steps. Microsoft’s security defaults block SMTP.</p>
+      <ol className="list-decimal pl-5 space-y-2">
+        <li>Register an app in Microsoft Entra. Add the Office 365 Exchange Online application permission <code>SMTP.SendAsApp</code> and grant admin consent. Create a client secret and enter its value above.</li>
+        <li>In Exchange Online PowerShell, register the app using the object ID from Enterprise applications.
+          <code className="block mt-1 whitespace-normal">{commands.register}</code>
+        </li>
+        <li>Give the service principal access to the mailbox.
+          <code className="block mt-1 whitespace-normal">{commands.grant}</code>
+        </li>
+        <li>Allow SMTP for the mailbox.
+          <code className="block mt-1 whitespace-normal">{commands.allow}</code>
+        </li>
+      </ol>
+    </div>
+  )
+}
 
 const supportLabels = {
   yes: 'Works on',
@@ -137,28 +161,44 @@ export default function NotificationsTab() {
   const normalizeType = (type) => type.toLowerCase()
 
   // SMTP config state
-  const [smtp, setSmtp] = useState({ enabled: false, host: '', port: 587, username: '', password: '', from_address: '', base_url: '' })
+  const [smtp, setSmtp] = useState<SmtpConfig>({
+    auth: 'password', enabled: false, host: '', port: 587, use_tls: true, username: '', password: '',
+    tenant_id: '', client_id: '', client_secret: '', from_address: '', base_url: '',
+  })
+  const [passwordSet, setPasswordSet] = useState(false)
+  const [savedApp, setSavedApp] = useState<{ tenant: string; client: string } | null>(null)
+  const [smtpDirty, setSmtpDirty] = useState(false)
+  const [smtpSaving, setSmtpSaving] = useState(false)
+  const microsoft = smtp.auth === 'microsoft365'
+  const secretSet = savedApp?.tenant === smtp.tenant_id.trim() && savedApp?.client === smtp.client_id.trim()
   const [smtpLoading, setSmtpLoading] = useState(true)
   const [smtpSaved, setSmtpSaved] = useState(false)
-  const [smtpError, setSmtpError] = useState(null)
+  const [smtpError, setSmtpError] = useState<string | null>(null)
   const [smtpTesting, setSmtpTesting] = useState(false)
-  const [smtpTestResult, setSmtpTestResult] = useState(null)
+  const [smtpTestResult, setSmtpTestResult] = useState<{ success: boolean; message: string } | null>(null)
   const [showSmtpPassword, setShowSmtpPassword] = useState(false)
 
   useEffect(() => {
     const loadSmtp = async () => {
       try {
         const data = await smtpConfig.get()
+        setPasswordSet(!!data.password_set)
+        if (data.client_secret_set) setSavedApp({ tenant: data.tenant_id, client: data.client_id })
         setSmtp({
+          auth: data.auth || 'password',
+          tenant_id: data.tenant_id || '',
+          client_id: data.client_id || '',
+          client_secret: '',
+          use_tls: data.use_tls ?? true,
           enabled: data.enabled || false,
           host: data.host || '',
           port: data.port || 587,
           username: data.username || '',
           password: '',
-          from_address: data.from_address || '',
+          // Blank means the mailbox itself, so a changed mailbox is not sent as the old one.
+          from_address: data.auth === 'microsoft365' && data.from_address === data.username ? '' : data.from_address || '',
           // Password-reset links need the address users open ODIN at; suggest this page's origin.
           base_url: data.base_url || window.location.origin,
-          _password_set: data.password_set || false,
         })
       } catch (err) {
         console.error('Failed to load SMTP config:', err)
@@ -169,22 +209,41 @@ export default function NotificationsTab() {
     loadSmtp()
   }, [])
 
+  const editSmtp = (changes: Partial<SmtpConfig>) => {
+    setSmtp(s => ({ ...s, ...changes }))
+    setSmtpDirty(true)
+    setSmtpSaved(false)
+    setSmtpTestResult(null)
+    setSmtpError(null)
+  }
+
   const saveSmtp = async () => {
     try {
+      setSmtpSaving(true)
       setSmtpError(null)
-      const payload = { ...smtp }
-      // Don't send empty password if one is already set (preserve existing)
-      if (!payload.password && payload._password_set) {
-        delete payload.password
-      }
-      delete payload._password_set
-      await smtpConfig.update(payload)
+      setSmtpTestResult(null)
+      const { auth, enabled, username, from_address, base_url, host, port, use_tls, password,
+        tenant_id, client_id, client_secret } = smtp
+      await smtpConfig.update({
+        auth, enabled, username, from_address, base_url,
+        ...(microsoft ? { tenant_id, client_id, client_secret: client_secret || undefined }
+          : { host, port, use_tls, password: password || undefined }),
+      })
+      setPasswordSet(!microsoft && (!!password || passwordSet))
+      const tenant = tenant_id.trim(), client = client_id.trim()
+      setSavedApp(microsoft && (client_secret || secretSet) ? { tenant, client } : null)
+      setSmtp(s => ({ ...s, password: '', client_secret: '',
+        ...(microsoft ? { tenant_id: tenant, client_id: client, username: username.trim(),
+          from_address: from_address.trim() === username.trim() ? '' : from_address.trim() }
+          : { from_address: from_address.trim() || username.trim() }) }))
+      setShowSmtpPassword(false)
+      setSmtpDirty(false)
       setSmtpSaved(true)
-      setSmtp(s => ({ ...s, _password_set: true }))
       setTimeout(() => setSmtpSaved(false), 3000)
     } catch (err) {
-      setSmtpError(err?.message ? `Failed to save SMTP configuration: ${err.message}` : 'Failed to save SMTP configuration')
-      console.error(err)
+      setSmtpError(err instanceof Error ? `Failed to save SMTP configuration: ${err.message}` : 'Failed to save SMTP configuration')
+    } finally {
+      setSmtpSaving(false)
     }
   }
 
@@ -195,7 +254,7 @@ export default function NotificationsTab() {
       const result = await smtpConfig.testEmail()
       setSmtpTestResult({ success: true, message: result.message || 'Test email sent!' })
     } catch (err) {
-      setSmtpTestResult({ success: false, message: err.message || 'Failed to send test email' })
+      setSmtpTestResult({ success: false, message: err instanceof Error ? err.message : 'Failed to send test email' })
     } finally {
       setSmtpTesting(false)
     }
@@ -443,8 +502,9 @@ export default function NotificationsTab() {
             role="switch"
             aria-checked={smtp.enabled}
             aria-label="Email notifications (SMTP)"
-            onClick={() => setSmtp(s => ({ ...s, enabled: !s.enabled }))}
-            className={`ml-auto w-10 h-5 rounded-full transition-colors relative ${smtp.enabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
+            disabled={smtpSaving || smtpTesting}
+            onClick={() => editSmtp({ enabled: !smtp.enabled })}
+            className={`ml-auto shrink-0 w-10 h-5 rounded-full transition-colors relative ${smtp.enabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
           >
             <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${smtp.enabled ? 'left-5' : 'left-0.5'}`} />
           </button>
@@ -459,58 +519,85 @@ export default function NotificationsTab() {
               {!smtp.enabled && ' Enable the toggle above to activate email delivery.'}
             </p>
 
-            <div {...(!smtp.enabled ? { inert: '' } : {})} className={`space-y-3 ${!smtp.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <Input
-                  label="SMTP Host"
-                  type="text"
-                  value={smtp.host}
-                  onChange={(e) => setSmtp(s => ({ ...s, host: e.target.value }))}
-                  placeholder="smtp.gmail.com"
-                />
-                <Input
-                  label="Port"
-                  type="number"
-                  value={smtp.port}
-                  onChange={(e) => setSmtp(s => ({ ...s, port: parseInt(e.target.value) || 587 }))}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <Input
-                  label="Username"
-                  type="text"
-                  value={smtp.username}
-                  onChange={(e) => setSmtp(s => ({ ...s, username: e.target.value }))}
-                  placeholder="your@email.com"
-                />
-                <div>
-                  <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Password</label>
-                  <div className="relative">
-                    <Input aria-label="SMTP password"
-                      type={showSmtpPassword ? 'text' : 'password'}
-                      value={smtp.password}
-                      onChange={(e) => setSmtp(s => ({ ...s, password: e.target.value }))}
-                      placeholder={smtp._password_set ? '--------  (saved)' : 'App password or SMTP password'}
-                      className="pr-16"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowSmtpPassword(!showSmtpPassword)}
-                      className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
-                    >
-                      {showSmtpPassword ? 'Hide' : 'Show'}
-                    </button>
-                  </div>
+            <div ref={node => { node?.toggleAttribute('inert', !smtp.enabled || smtpSaving || smtpTesting) }}
+              className={`space-y-3 ${!smtp.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
+              <Select label="Sign in with" value={smtp.auth} onChange={e => {
+                editSmtp({ auth: e.target.value === 'microsoft365' ? 'microsoft365' : 'password', password: '', client_secret: '' })
+                setShowSmtpPassword(false)
+              }}>
+                <option value="password">Username and password</option>
+                <option value="microsoft365">Microsoft 365</option>
+              </Select>
+              {microsoft ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <Input label="Directory (tenant) ID" value={smtp.tenant_id}
+                    onChange={e => editSmtp({ tenant_id: e.target.value })} />
+                  <Input label="Application (client) ID" value={smtp.client_id}
+                    onChange={e => editSmtp({ client_id: e.target.value })} />
+                  <Input label="Client secret" type="password" autoComplete="new-password" value={smtp.client_secret}
+                    placeholder={secretSet ? 'Leave blank to keep the saved secret' : 'Enter the secret value'}
+                    onChange={e => editSmtp({ client_secret: e.target.value })} />
+                  <Input label="Mailbox" type="email" value={smtp.username}
+                    onChange={e => editSmtp({ username: e.target.value })} />
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <Input
+                      label="SMTP Host"
+                      type="text"
+                      value={smtp.host}
+                      onChange={(e) => editSmtp({ host: e.target.value })}
+                      placeholder="smtp.gmail.com"
+                    />
+                    <Input
+                      label="Port"
+                      type="number"
+                      value={smtp.port}
+                      onChange={(e) => editSmtp({ port: parseInt(e.target.value) || 587 })}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <Input
+                      label="Username"
+                      type="text"
+                      value={smtp.username}
+                      onChange={(e) => editSmtp({ username: e.target.value })}
+                      placeholder="your@email.com"
+                    />
+                    <div>
+                      <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Password</label>
+                      <div className="relative">
+                        <Input aria-label="SMTP password"
+                          type={showSmtpPassword ? 'text' : 'password'}
+                          value={smtp.password}
+                          onChange={(e) => editSmtp({ password: e.target.value })}
+                          placeholder={passwordSet ? '--------  (saved)' : 'App password or SMTP password'}
+                          className="pr-16"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowSmtpPassword(!showSmtpPassword)}
+                          className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
+                        >
+                          {showSmtpPassword ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  {smtp.host.trim().toLowerCase() === 'smtp.office365.com' && (
+                    <p className="text-sm">Microsoft is turning off password sign-in for mail from the end of December 2026. Use Microsoft 365 sign-in instead.</p>
+                  )}
+                </>
+              )}
 
               <Input
-                label="From Address"
+                label={microsoft ? 'From address' : 'From Address'}
                 type="text"
                 value={smtp.from_address}
-                onChange={(e) => setSmtp(s => ({ ...s, from_address: e.target.value }))}
-                placeholder="odin@yourdomain.com"
+                onChange={(e) => editSmtp({ from_address: e.target.value })}
+                placeholder={microsoft ? 'Leave blank to use the mailbox' : 'odin@yourdomain.com'}
                 wrapperClassName="max-w-md"
               />
 
@@ -518,47 +605,51 @@ export default function NotificationsTab() {
                 label="Application URL (used in password-reset links)"
                 type="url"
                 value={smtp.base_url}
-                onChange={(e) => setSmtp(s => ({ ...s, base_url: e.target.value }))}
+                onChange={(e) => editSmtp({ base_url: e.target.value })}
                 placeholder="https://odin.example.com"
                 wrapperClassName="max-w-md"
               />
+              {microsoft && <MicrosoftMailSetup clientId={smtp.client_id.trim()} mailbox={smtp.username.trim()} />}
             </div>
 
             <div className="flex items-center gap-3 mt-4 flex-wrap">
-              <Button variant="primary" icon={Save} onClick={saveSmtp}>
+              <Button variant="primary" icon={Save} loading={smtpSaving} disabled={smtpTesting} onClick={saveSmtp}>
                 Save SMTP
               </Button>
               <Button
                 variant="tertiary"
                 icon={Mail}
                 loading={smtpTesting}
-                disabled={!smtp.enabled || !smtp.host}
+                disabled={!smtp.enabled || smtpDirty || smtpSaving || (!microsoft && !smtp.host)}
                 onClick={testEmail}
               >
                 Send Test Email
               </Button>
+              {smtpDirty && smtp.enabled && <span className="text-sm">Save changes before sending a test email.</span>}
               {smtpSaved && (
-                <span className="flex items-center gap-1 text-green-400 text-sm">
+                <span role="status" className="flex items-center gap-1 text-green-400 text-sm">
                   <CheckCircle size={14} /> SMTP saved!
                 </span>
               )}
               {smtpError && (
-                <span className="flex items-center gap-1 text-red-400 text-sm">
+                <span role="alert" className="flex items-center gap-1 text-red-400 text-sm">
                   <AlertTriangle size={14} /> {smtpError}
                 </span>
               )}
             </div>
 
             {smtpTestResult && (
-              <div className={`mt-3 p-3 rounded-md flex items-center gap-2 ${smtpTestResult.success ? 'bg-green-500/10 border border-green-500/30' : 'bg-red-500/10 border border-red-500/30'}`}>
+              <div role="status" className={`mt-3 p-3 rounded-md flex items-center gap-2 [overflow-wrap:anywhere] ${smtpTestResult.success ? 'bg-green-500/10 border border-green-500/30' : 'bg-red-500/10 border border-red-500/30'}`}>
                 {smtpTestResult.success ? <CheckCircle size={16} className="text-green-400 shrink-0" /> : <XCircle size={16} className="text-red-400 shrink-0" />}
                 <span className={`text-sm ${smtpTestResult.success ? 'text-green-200' : 'text-red-200'}`}>{smtpTestResult.message}</span>
               </div>
             )}
 
-            <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-              For Gmail, use an App Password (not your regular password). Go to Google Account → Security → App passwords.
-            </p>
+            {!microsoft && (
+              <p className="text-xs text-[var(--brand-text-muted)] mt-3">
+                For Gmail, use an App Password (not your regular password). Go to Google Account → Security → App passwords.
+              </p>
+            )}
           </>
         )}
       </Card>

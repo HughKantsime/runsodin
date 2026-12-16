@@ -1386,6 +1386,32 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it.each(['classic', 'foundry'])('keeps Microsoft 365 settings and commands within 320px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url === '/api/smtp-config' ? { enabled: true, auth: 'microsoft365', tenant_id: 'tenant.example',
+        client_id: '11111111-2222-3333-4444-555555555555', username: 'long-mailbox-for-print-notifications@example.test' } : []
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } })
+    try {
+      mount(<main className="p-4"><NotificationsTab /></main>)
+      await screen.findByLabelText('Client secret')
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body>${document.body.innerHTML}</body></html>`)
+      for (const element of [page.getByLabel('Sign in with'), page.getByLabel('Client secret'), page.getByLabel('Mailbox'),
+        page.getByText(/New-ServicePrincipal/), page.getByText(/Add-MailboxPermission/), page.getByText(/Set-CASMailbox/),
+        page.getByRole('button', { name: 'Send Test Email' })]) {
+        const box = (await element.boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(320)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
   it('classic: the password Show button fits the field at 390px and keeps its desktop size at 800px', async () => {
     document.documentElement.dataset.themeFamily = 'classic'
     vi.stubGlobal('fetch', vi.fn((url: string) => {

@@ -594,12 +594,12 @@ In Quotas & Restrictions, administrators can set a monthly budget for an organis
 - Policy cached per API worker for 2 s (`ODIN_IP_ALLOWLIST_CACHE_SECONDS`, 0–30; 0 disables): a change applies at once on the worker that saved it and within that bound on the others; an unreadable policy denies requests
 
 ### 12.3 Data Protection
-- Fernet encryption at rest for: printer API keys, SMTP passwords, MQTT republish passwords, HTTP(S) camera addresses and RTSP(S) camera URLs with recognized embedded credential formats, webhook URLs (Discord/Slack/Telegram/ntfy), org webhook settings, and the access token held behind single-use 2-minute OIDC exchange codes (v1.3.62–v1.3.67)
+- Fernet encryption at rest for: printer API keys, SMTP passwords, Microsoft 365 mail client secrets, MQTT republish passwords, HTTP(S) camera addresses and RTSP(S) camera URLs with recognized embedded credential formats, webhook URLs (Discord/Slack/Telegram/ntfy), org webhook settings, and the access token held behind single-use 2-minute OIDC exchange codes (v1.3.62–v1.3.67)
 - Ed25519 license key signing (production keys deployed, dev bypass removed)
 - SQL injection prevention: parameterized queries + column whitelist on user updates
 - Gitleaks pre-commit hook + gitleaks secret scan (redacted, fail-closed) in the Trusted Validation release gate
 - Bambu camera RTSP credentials never persisted to DB — generated on demand from the encrypted printer access code (v1.3.62); ODIN encrypts all manually entered HTTP(S) camera addresses and RTSP(S) addresses with recognized credentials
-- Printer API keys, smart-plug tokens, SMTP/MQTT passwords and OIDC client secret are never returned by the API (v1.3.57); webhook URLs are returned decrypted to admins for editing. New API-token secrets are returned once at creation; subsequent token listings omit them
+- Printer API keys, smart-plug tokens, SMTP/MQTT passwords, Microsoft 365 mail client secrets and the OIDC client secret are never returned by the API (v1.3.57); webhook URLs are returned decrypted to admins for editing. New API-token secrets are returned once at creation; subsequent token listings omit them
 
 ### 12.4 GDPR data rights (export and anonymization) (v1.3.0)
 - JSON export includes supported user records and file metadata; each audit-history selection is limited to 1,000 entries
@@ -632,7 +632,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 
 ### 13.1 Channels
 - **Browser Push** — standard Web Push with locally generated VAPID keys (no third-party push account or API key); delivery goes through each browser vendor's push service
-- **Email** — SMTP configuration on Pro, Education and Enterprise
+- **Email** — On Pro, Education and Enterprise, choose username and password or Microsoft 365 app sign-in under Settings → Notifications. Send Test Email checks whether the server accepts the message and explains failures. [Microsoft 365 setup](docs/MICROSOFT_365_MAIL.md)
 - **Webhooks** — Pro, Education and Enterprise support Discord, Slack, ntfy, Telegram, Pushover, WhatsApp and generic JSON. The event filter lists every alert type.
 - **ntfy** — lightweight push via HTTP POST
 - **Telegram** — Bot API integration
