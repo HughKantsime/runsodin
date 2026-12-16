@@ -30,7 +30,7 @@ shutdown = ContextVar("idle_replay_shutdown", default=Event())
 @dataclass
 class IdleAttempt:
     """One candidate, shared by admission, adapter gates and the replay loop."""
-    admitted: WatchStamp | None = None
+    admitted: WatchStamp | None = None  # replaced by the first report read after the upload
     reason: str | None = None
 
     def refuse(self, printer_id, reason):
@@ -39,10 +39,17 @@ class IdleAttempt:
         return "The printer is no longer ready to start automatically. Check the printer and the plate."
 
 
-def _wait_for_renewal(engine, printer_id, admitted):
+def _wait_for_renewal(engine, printer_id, attempt):
+    """A report committed during the upload proves nothing about its end. Start from a new baseline."""
     stop = shutdown.get()
     deadline = time.monotonic() + 25
-    while admitted and not stop.is_set() and time.monotonic() < deadline:
+    with engine.connect() as conn:
+        uploaded = watch_stamp(conn, printer_id)
+    if (not attempt.admitted or not uploaded or uploaded.id != attempt.admitted.id
+            or uploaded.at < attempt.admitted.at):
+        return False
+    attempt.admitted = admitted = uploaded
+    while not stop.is_set() and time.monotonic() < deadline:
         with engine.connect() as conn:
             current = watch_stamp(conn, printer_id)
         remaining = deadline - time.monotonic()
@@ -110,7 +117,7 @@ def _reason(db, printer_id, attempt, admitting):
     identity = info.get("api_key") if info["api_type"] == "elegoo" else info.get("serial")
     target = connection_fingerprint(info["api_type"], info["ip"], info["port"], identity)
     stamp = watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(),
-                         now.timestamp(), expected_id=period)
+                         now_utc().timestamp(), expected_id=period)
     if not period or not stamp:
         return "monitoring_interrupted"
     if attempt is not None:
@@ -162,7 +169,7 @@ def start_gate(engine, printer_id, previous, creds, attempt):
     def prepare():
         # Before license admission and Bambu's time-limited capability read.
         try:
-            if not _wait_for_renewal(engine, printer_id, attempt.admitted):
+            if not _wait_for_renewal(engine, printer_id, attempt):
                 return reject("monitoring_not_renewed")
         except Exception:
             return reject("monitoring_not_renewed")
@@ -181,6 +188,9 @@ def start_gate(engine, printer_id, previous, creds, attempt):
                 return record_refusal(checked, "idle_start", message)
             if time.monotonic() >= deadline:
                 return reject("live_read_expired")
+            # The staggered start was reserved before the upload and the wait. Count from here.
+            from core.auto_start_gap import record_start
+            record_start(engine, automatic=False)
         except Exception as exc:
             return reject("unverified_" + type(exc).__name__)
         return prior(previous)
@@ -189,6 +199,8 @@ def start_gate(engine, printer_id, previous, creds, attempt):
         if callback is None or callback() is True:
             return True
         checked.refusal = getattr(previous, "refusal", None)
+        # Any failed check of this printer ends the attempt for every candidate.
+        attempt.reason = attempt.reason or getattr(checked.refusal, "code", None) or "start_check_failed"
         return False
 
     checked.prepare = prepare

@@ -400,6 +400,18 @@ def test_quiet_night_replay_never_downgrades_to_an_ordinary_marker(farm, monkeyp
 
 
 @sqlite
+def test_stagger_counts_from_the_command_not_from_the_upload(farm, monkeypatch, renewal):
+    gap.set_gap_seconds(farm.db, 120)
+    farm.db.commit()
+    plan(farm)
+    start = gap.now_utc()
+    monkeypatch.setattr(gap, "now_utc", lambda: start + timedelta(seconds=renewal.elapsed))
+    quiet_dispatch.retry_quiet_dispatches()
+    assert len(farm.calls) == 1 and renewal.elapsed
+    assert gap.retry_at(farm.db) >= start + timedelta(seconds=120 + renewal.elapsed)
+
+
+@sqlite
 def test_stagger_keeps_source_and_replays_at_deadline(farm, monkeypatch, renewal):
     db = farm.db
     other = SimpleNamespace(host="second.test", port=80)
@@ -722,7 +734,7 @@ def test_bambu_connection_and_report_fences(review_db, loss):
 
 
 @sqlite
-@pytest.mark.parametrize("mode", ["during_upload", "instant", "dead", "shutdown", "replacement", "reverted"])
+@pytest.mark.parametrize("mode", ["during_upload", "instant", "dead", "dead_after_renewal", "shutdown", "replacement", "reverted"])
 def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
     from core.monitor_observations import cache_key
 
@@ -739,7 +751,7 @@ def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
 
     def upload(*args):
         events.append("upload")
-        if mode == "during_upload":
+        if mode in ("during_upload", "dead_after_renewal"):
             observe(farm.engine, farm.owner)
         elif mode == "replacement":
             observe(farm.engine, SimpleNamespace(host="127.0.0.1", port=80))
@@ -750,7 +762,7 @@ def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
         assert farm.engine.pool.checkedout() == 0
         if mode == "shutdown":
             renewal.stopped = True
-        elif mode != "dead":
+        elif mode not in ("dead", "dead_after_renewal"):
             observe(farm.engine, farm.owner)
 
     def read(*args):
@@ -767,7 +779,7 @@ def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
     assert marker(farm.db) is None
     assert events[:2] == ["read", "upload"]
     if mode in ("during_upload", "instant"):
-        assert events[2:] == ["wait"] * (renewal.interval if mode == "instant" else 0) + ["read"]
+        assert events[2:] == ["wait"] * (renewal.interval if mode == "instant" else 1) + ["read"]
         assert len(farm.calls) == 1
     else:
         assert not farm.calls and "monitoring_not_renewed" in caplog.text
@@ -780,7 +792,7 @@ def test_renewal_after_admission(farm, renewal, monkeypatch, caplog, mode):
 
 
 @sqlite
-@pytest.mark.parametrize("failure", ["admission", "live_read", "renewal", "quiet_hours"])
+@pytest.mark.parametrize("failure", ["admission", "live_read", "renewal", "adapter", "quiet_hours"])
 def test_idle_refusal_ends_education_attempt(farm, monkeypatch, renewal, failure):
     plan(farm)
     candidates = [{"id": 53, "item_name": "Head", "education_submission_id": 52},
@@ -802,6 +814,13 @@ def test_idle_refusal_ends_education_attempt(farm, monkeypatch, renewal, failure
 
     if failure == "renewal":
         renewal.tick = lambda: None
+    if failure == "adapter":  # Bambu's fresh read lives in the gate this one wraps.
+        gate = idle_start.start_gate
+
+        def refused():
+            return True
+        refused.prepare = lambda: False
+        monkeypatch.setattr(idle_start, "start_gate", lambda e, pid, previous, *rest: gate(e, pid, refused, *rest))
     monkeypatch.setattr(dispatch, "dispatch_job", send)
     monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", read)
     quiet_dispatch.retry_quiet_dispatches()
