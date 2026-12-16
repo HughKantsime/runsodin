@@ -133,37 +133,125 @@ async def get_ams_current(printer_id: int, db: Session = Depends(get_db),
 # AMS RFID Re-read & Slot Config (Bambu)
 # ====================================================================
 
+class AMSRefreshRequest(PydanticBaseModel, extra="forbid"):
+    slot_number: int | None = Field(default=None, strict=True)
+
+    @field_validator("slot_number")
+    @classmethod
+    def require_number_if_present(cls, value):
+        if value is None:
+            raise ValueError("Enter a slot number or leave the field out.")
+        return value
+
+
+def _read_targets(printer, number):
+    from modules.printers.bambu_slots import unreported_slots
+    from modules.printers.telemetry.bambu.ams_identity import unit_and_tray
+    missing = unreported_slots(printer)
+    targets = {}
+    for slot in printer.filament_slots:
+        n = slot.slot_number
+        if n in missing or (number is not None and number != n):
+            continue
+        try:
+            targets[n] = unit_and_tray(n)
+        except ValueError:
+            continue  # not a physical AMS position
+    return targets
+
+
+def _read_refusal(db, printer):
+    from modules.printers.printer_models import is_rack_printer
+    if is_rack_printer(printer):
+        return "ODIN cannot read spool tags on a rack printer."
+    state = (printer.gcode_state or "").strip().upper()
+    if state in PRINTING_STATES + PAUSED_STATES or db.execute(text(
+        "SELECT 1 FROM jobs WHERE printer_id=:id AND status IN ('printing', 'paused') LIMIT 1"
+    ), {"id": printer.id}).scalar():
+        return "Wait until the print has finished."
+    if not is_idle_state(state) or not is_online(state, printer.last_seen, datetime.now(timezone.utc)):
+        return "ODIN cannot confirm this printer is idle. Try again when it is connected."
+
+
 @router.post("/printers/{printer_id}/ams/refresh", tags=["AMS"])
-async def refresh_ams_rfid(
+def refresh_ams_rfid(
     printer_id: int,
+    body: AMSRefreshRequest | None = None,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
     db: Session = Depends(get_db),
 ):
-    """Trigger AMS RFID re-read on a Bambu printer."""
-    from modules.printers.route_utils import _bambu_command_direct
+    """Ask an idle Bambu printer to read one spool tag or all known AMS tags again."""
+    from fastapi.responses import JSONResponse
+    from modules.printers.telemetry.bambu.ams_configuration import load_ams_configuration, AMSConfigurationUnavailable
+    from modules.printers.telemetry.bambu.tray_setting import read_tags
+
     printer = _ams_printer(printer_id, db, current_user, write=True)
     if printer.api_type != "bambu":
         raise HTTPException(status_code=400, detail="AMS refresh is only supported on Bambu printers")
-    state = (printer.gcode_state or "").strip().upper()
-    reason = None
-    if state in PRINTING_STATES + PAUSED_STATES or db.execute(text(
-        "SELECT 1 FROM jobs WHERE printer_id=:id AND status IN ('printing', 'paused') LIMIT 1"
-    ), {"id": printer_id}).scalar():
-        reason = "Wait until the print has finished."
-    elif not is_idle_state(state) or not is_online(state, printer.last_seen, datetime.now(timezone.utc)):
-        reason = "ODIN cannot confirm this printer is idle. Try again when it is connected."
+    number = body.slot_number if body else None
+    targets = _read_targets(printer, number)
+    reason = _read_refusal(db, printer)
+    if not targets and (number is not None or not reason):
+        raise HTTPException(404, "AMS slot not found." if number is not None else "No AMS slots found for this printer.")
+
+    if not reason:
+        try:
+            bound = load_ams_configuration(db, printer_id)
+        except AMSConfigurationUnavailable:
+            reason = "ODIN cannot connect with the saved printer settings. Check the printer connection."
+
+    def recheck():
+        # A fresh transaction after SUBACK sees changes during connection setup.
+        # Close it before the first publish, including on any authorization error.
+        with Session(engine) as fresh:
+            current = _ams_printer(printer_id, fresh, current_user, write=True)
+            try:
+                if (load_ams_configuration(fresh, printer_id) != bound
+                        or _read_targets(current, number) != targets):
+                    return "The printer settings changed. Check the slots and try again."
+            except AMSConfigurationUnavailable:
+                return "ODIN can no longer confirm the printer settings. Check the printer connection."
+            return _read_refusal(fresh, current)
+
     if reason:
-        log_audit(db, "printer.ams_reread_refused", "printer", printer_id,
-                  {"actor_token_id": current_user.get("_token_id"), "reason": reason})
+        slots = [{"slot_number": n, "result": "refused", "reason": reason} for n in targets]
+    else:
+        # A synchronous FastAPI endpoint runs in the worker pool.
+        engine = db.get_bind()
         db.commit()
-        raise HTTPException(status_code=409, detail=reason)
-    sent = _bambu_command_direct(printer, "refresh_ams_rfid")
-    action = "printer.ams_reread_requested" if sent else "printer.ams_reread_failed"
-    log_audit(db, action, "printer", printer_id, {"actor_token_id": current_user.get("_token_id")})
+        slots = read_tags(bound.transport, targets, recheck)
+
+    accepted = sum(slot["result"] == "accepted" for slot in slots)
+    refused = [slot for slot in slots if slot["result"] == "refused"]
+    success = bool(slots) and accepted == len(slots)
+    if accepted:
+        action = "printer.ams_reread_requested"
+        if success:
+            which = f"slot {slots[0]['slot_number']}" if accepted == 1 else f"all {accepted} slots"
+            message = f"The printer is reading {which} again."
+        else:
+            message = f"The printer agreed to read {accepted} of {len(slots)} slots."
+            if refused:
+                message += " " + refused[0]["reason"]
+            if accepted + len(refused) < len(slots):
+                message += " Some slots had no answer."
+        message += " The spool details update when it reports back."
+    elif reason or refused:
+        action = "printer.ams_reread_refused"
+        message = reason or refused[0]["reason"]
+    else:
+        action = "printer.ams_reread_failed"
+        message = slots[0]["reason"]
+
+    details = {"actor_token_id": current_user.get("_token_id"), "slots": slots}
+    if not accepted:
+        details["reason"] = message
+    log_audit(db, action, "printer", printer_id, details)
     db.commit()
-    if sent:
-        return {"success": True, "message": "AMS RFID re-read triggered"}
-    raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
+    response = {"success": success, "message": message, "slots": slots}
+    if not accepted:
+        return JSONResponse(status_code=409 if reason or refused else 503, content={**response, "detail": message})
+    return response
 
 
 class AMSSlotConfigRequest(PydanticBaseModel):

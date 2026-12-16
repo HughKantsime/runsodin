@@ -53,6 +53,7 @@ import { FolderDialog } from '../components/jobs/LibraryFolderPicker'
 import ManualRun from '../components/jobs/ManualRun'
 import type { Job } from '../types'
 import ClassicPrinterCard from '../components/printers/PrinterCard'
+import TraySettings from '../components/printers/TraySettings'
 import App from '../App'
 import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
@@ -754,6 +755,36 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await page.locator('.emergency-controls-toggle').count()).toBe(0)
       expect(await padding()).toBe(0)
     } finally { vi.unstubAllGlobals(); await page.close() }
+  })
+
+  it.each(['classic', 'fjord', 'foundry'])('fits AMS tag controls and the pause reason on phones in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const printer = { id: 3, name: 'Printer', api_type: 'bambu', api_host: 'printer.test', has_api_key: true,
+      gcode_state: 'PAUSE', last_seen: new Date().toISOString(), filament_slots: [{ slot_number: 17, filament_type: 'PLA' }], tags: [] }
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue([printer])
+    const view = mount(<PrintControlsProvider>
+      <ClassicPrinterCard printer={printer as any} allFilaments={[]} spools={[]} onDelete={noop}
+        onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />
+      <TraySettings printerId={3} printer={printer} />
+    </PrintControlsProvider>)
+    const page = await browser.newPage()
+    try {
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 812 })
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${view.container.innerHTML}</body></html>`)
+        for (const name of ['Read all tags again', 'Read tag again']) {
+          const button = page.getByRole('button', { name, exact: true })
+          const box = (await button.boundingBox())!
+          expect(box.height).toBeGreaterThanOrEqual(44)
+          expect(box.width).toBeGreaterThanOrEqual(44)
+          expect(box.x).toBeGreaterThanOrEqual(0)
+          expect(box.x + box.width).toBeLessThanOrEqual(width)
+          expect(await button.isDisabled()).toBe(true)
+        }
+        expect(await page.getByText('The printer is paused. Wait until the print has finished.').count()).toBe(2)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      }
+    } finally { await page.close() }
   })
 
   it.each(['classic', 'fjord', 'foundry'])('%s: fault reason and print actions fit on phones', async family => {

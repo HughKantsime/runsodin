@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
 - With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. Turn it on in Settings → General.
 - On Pro, Education and Enterprise, turn on **Plan new jobs automatically** in Settings → General to check for waiting jobs every minute. Automatic sending stays a separate choice.
 - On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
@@ -35,6 +36,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - The API documentation now opens without internet access. Existing ReDoc links open the same offline viewer.
 - On the Classic dashboard, the label on a scheduled job is easier to read.
 - Foundry printer cards and rows now show the next job in send order and explain why a job is waiting when none can start.

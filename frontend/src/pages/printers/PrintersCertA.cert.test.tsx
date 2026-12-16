@@ -357,18 +357,20 @@ it.each(['H2D', 'H2D Pro', 'H2C'])('%s card shows left and right nozzle temperat
   expect(screen.getByTitle('Right Nozzle')).toHaveTextContent('R 190°')
 })
 
-it('no printer-card control reaches the AMS RFID re-read endpoint (claim says it is triggered from the UI)', async () => {
+it('a running printer disables tag reads while inventory sync stays available', async () => {
   const { default: PrinterCard } = await import('../../components/printers/PrinterCard')
   const urls: string[] = []
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => {}) }, configurable: true })
   vi.stubGlobal('fetch', vi.fn(async (url: string) => { urls.push(String(url)); return { ok: true, status: 200, json: async () => ({}) } }))
   const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
   renderCard(<PrinterCard printer={{ ...w.printers[0], ...{ gcode_state: 'RUNNING', mc_percent: 34 } }} {...props} />)
+  expect(screen.getByRole('button', { name: 'Read all tags again' })).toBeDisabled()
+  expect(screen.getByText('The printer is printing. Wait until the print has finished.')).toBeVisible()
   for (let pass = 0; pass < 2; pass++) {
     for (const button of screen.getAllByRole('button')) { await act(async () => { fireEvent.click(button) }) }
   }
   expect(state.api.fetchAPI.mock.calls.map(([p]) => String(p)).concat(urls).some(u => u.includes('/ams/refresh'))).toBe(false)
-  expect(props.onSyncAms).toHaveBeenCalled() // the card's AMS action is the inventory sync, not an RFID re-read
+  expect(props.onSyncAms).toHaveBeenCalled()
 })
 
 function renderCard(element: React.ReactElement) {

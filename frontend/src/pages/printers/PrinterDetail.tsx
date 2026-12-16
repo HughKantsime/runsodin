@@ -139,7 +139,7 @@ export default function PrinterDetail() {
       <PauseCause printer={printer} />
       {!foundry && <ActiveHms printer={printer} />}
       <PrinterDetectionLink printer={printer} />
-      {!isP3C(printer) && !printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} />}
+      {!isP3C(printer) && !printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} printer={printer} />}
       {foundry && <PrinterDetailOverview printer={printer} />}
       {(!foundry || rack) && <div className="mb-6"><FilamentSlotsPanel printer={printer} rackDetail={rack} /></div>}
       {!printer.unidentified_rack && online && controlActivity(printer) && printer.api_type === 'bambu'

@@ -35,7 +35,7 @@
 - AMS environment chart (Recharts) on printer detail panel
 - **H2D dual-nozzle support** — auto-detected via `machine_type` column; dual nozzle temps (L/R), dual AMS unit labels, H2D badge on printer cards, `GET /api/printers/{id}/nozzle-status` endpoint
 - **H2D external spools** — Ext-L / Ext-R spool positions parsed from the `vir_slot` MQTT field; material, color, and remaining percentage displayed on printer cards
-- **AMS RFID re-read** — trigger filament re-scan via `POST /api/printers/{id}/ams/refresh` (MQTT `ams_change_filament`); API only, no UI control
+- **Read AMS spool tags again** — On an idle Bambu printer, choose **Read tag again** for one slot on the printer details page or **Read all tags again** on the Printers page. Spool details update when the printer reports back. Requires permission to edit printers. Rack printers are excluded. We have not tried this on a real printer yet.
 - **AMS slot configuration** — set material type, color hex, and K-factor per slot via MQTT `ams_filament_setting` command
 - **AMS auto-sync** — filament slot data (material, color, remaining %) automatically synced from MQTT telemetry to inventory; creates missing slot rows on first detection (v1.5.9)
 - **SpoolRing visualization** — SVG circular arc indicator for filament visualization across all pages (color, material, fill level); dashed ring for empty, amber warning below 15% (v1.5.3+)
@@ -49,7 +49,7 @@
 - **Speed Adjustment** — switch print speed mode mid-print (Silent / Standard / Sport / Ludicrous) for Bambu printers via `POST /api/printers/{id}/speed` (operator/admin)
 - Speed slider with percentage display on printer cards during active prints
 - **Fan Speed Control** — set part cooling, auxiliary, and chamber fan speeds (0–255) for Bambu printers via `POST /api/printers/{id}/fan` (operator/admin)
-- **AMS RFID Re-read** — trigger AMS RFID re-scan via `POST /api/printers/{id}/ams/refresh` (operator/admin)
+- **AMS tag reads by API** — `POST /api/printers/{id}/ams/refresh` reads all known slots. Send `{"slot_number": 2}` to request just slot 2. The API previously asked the printer to unload filament by mistake. It now sends `ams_get_rfid` and reports whether the printer accepted, refused or did not answer for each slot.
 - **AMS Slot Configuration** — set material, color, and K-factor per AMS slot via `PUT /api/printers/{id}/ams/{ams_id}/slots/{slot_id}` (operator/admin)
 - **Plate Cleared Confirmation** — With automatic dispatch on, confirming the cleared bed releases the next queued job on printers set to wait. Otherwise it records the cleared bed. Operators and admins can confirm with `POST /api/printers/{id}/plate-cleared`. On supported printers, “Bed clear, start next” starts the suggested job after confirmation.
 

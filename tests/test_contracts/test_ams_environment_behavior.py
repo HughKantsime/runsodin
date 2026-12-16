@@ -15,7 +15,11 @@ def ams_client(token_client, review_db, monkeypatch):
     from modules.printers.telemetry.bambu import tray_setting, ams_configuration
     monkeypatch.setattr(ams_configuration, 'load_ams_configuration', lambda *args: SimpleNamespace(transport=None))
     monkeypatch.setattr(tray_setting, 'set_tray', lambda config, *args: (calls.append(('set_ams_filament', *args)) or {'result':'success', 'reason':None}))
-    monkeypatch.setattr(route_utils, '_bambu_command_direct', lambda *args: (calls.append(args[1:]) or True))
+    def read_tags(config, targets, recheck):
+        assert not recheck()
+        calls.append(('read_tags', targets))
+        return [dict(slot_number=n, result='accepted', reason=None) for n in targets]
+    monkeypatch.setattr(tray_setting, 'read_tags', read_tags)
     review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,shared) VALUES(199,'Synthetic foreign AMS','bambu',2,0)"))
     review_db.execute(text("INSERT INTO ams_telemetry(printer_id,ams_unit,humidity,temperature,humidity_percent) VALUES(199,0,3,24,38)"))
     review_db.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,filament_type,color) VALUES(199,199,1,'PLA','#000000')"))
@@ -182,7 +186,7 @@ def test_owned_rfid_refresh_reports_only_confirmed_command_result(own_ams_operat
     client, headers, calls = own_ams_operator
     response = client.post('/printers/199/ams/refresh', headers=headers)
     assert response.status_code == 200 and response.json()['success'] is True
-    assert calls == [('refresh_ams_rfid',)]
+    assert calls == [('read_tags', {1: (0, 0)})]
     import json
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='printer.ams_reread_requested' AND entity_id=199")).scalar_one()
     assert json.loads(details)['actor_token_id'] == review_db.execute(text("SELECT id FROM api_tokens WHERE user_id=3")).scalar_one()
@@ -198,7 +202,8 @@ def test_printing_education_job_refuses_refresh_without_job_details(own_ams_oper
 
     response = client.post('/printers/199/ams/refresh', headers=headers)
     assert response.status_code == 409
-    assert response.json() == {"detail": "Wait until the print has finished."}
+    assert response.json()['detail'] == "Wait until the print has finished."
+    assert response.json()['slots'] == [dict(slot_number=1, result='refused', reason=response.json()['detail'])]
     assert calls == []
 
 
@@ -213,9 +218,10 @@ def test_read_only_token_cannot_request_or_audit_refresh(ams_client, review_db):
 
 
 def test_failed_rfid_refresh_is_service_unavailable(own_ams_operator, monkeypatch):
-    from modules.printers import route_utils
+    from modules.printers.telemetry.bambu import tray_setting
     client, headers, calls = own_ams_operator
-    monkeypatch.setattr(route_utils, '_bambu_command_direct', lambda *args: False)
+    monkeypatch.setattr(tray_setting, 'read_tags', lambda *args: [
+        dict(slot_number=1, result='no_answer', reason='The printer did not answer.')])
     response = client.post('/printers/199/ams/refresh', headers=headers)
     assert response.status_code == 503 and calls == []
 
