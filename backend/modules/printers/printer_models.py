@@ -380,11 +380,12 @@ def rack_printer_refusal(printer):
 
 
 _CHECKED_START_REQUIRED = 'Send this job through the checked dispatch path.'
+TAG_RACK_REFUSAL = 'ODIN cannot read spool tags on a rack printer.'
 
 
 def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, allow_print_start=False,
-                        known_h3c=False, reported_model=None):
-    """Look up the row ID, or match the MQTT topic's serial at a standalone endpoint."""
+                        known_h3c=False, reported_model=None, tag_read_db=None):
+    """Check the row ID or standalone host/serial pair. Tag reads match either identifier."""
     print_fields = payload.get('print') if isinstance(payload, dict) else None
     start = isinstance(print_fields, dict) and print_fields.get('command') == 'project_file'
     if start and is_p3c(dict(serial=serial, reported_model=reported_model)):
@@ -405,15 +406,32 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
         return _CHECKED_START_REQUIRED
     if printer_id is not None or (host and serial):
         try:
-            return _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start)
+            return _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start, tag_read_db)
         except Exception:
+            if tag_read_db is not None:
+                return 'ODIN could not check the printer model. Try again.'
             return _CHECKED_START_REQUIRED if direct_start else None
     return _CHECKED_START_REQUIRED if direct_start else None
 
 
-def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start):
+def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start, tag_read_db=None):
+    from core.crypto import decrypt
     from core.db import engine
     from sqlalchemy import text
+
+    def matches_serial(row):
+        return serial and (decrypt(row['api_key']) or '').partition('|')[0] == serial
+
+    if tag_read_db is not None:
+        # Serials are encrypted with the access code. A rack may also be
+        # registered at a different address, so a host filter would miss it.
+        rows = tag_read_db.execute(text("SELECT id,api_type,model,machine_type,installed_nozzles,api_key,api_host "
+                                        "FROM printers WHERE lower(trim(coalesce(api_type,''))) IN ('','bambu')"))
+        for row in rows.mappings():
+            same_host = host and (row['api_host'] or '').lower() == host.lower()
+            if (row['id'] == printer_id or same_host or matches_serial(row)) and is_rack_printer(row):
+                return TAG_RACK_REFUSAL
+        return None
 
     def refusal(row):
         if start and is_p3c(row):
@@ -431,13 +449,12 @@ def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, star
             row = conn.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles,api_key FROM printers WHERE id=:id'),
                                {'id': printer_id}).mappings().first()
             return refusal(row) if row else None
-        from core.crypto import decrypt
         rows = conn.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles,api_key FROM printers '
                                  'WHERE lower(api_host)=lower(:host)'),
                             {'host': host}).mappings()
         for row in rows:
             reason = refusal(row)
-            if reason and serial and (decrypt(row['api_key']) or '').partition('|')[0] == serial:
+            if reason and matches_serial(row):
                 return reason
     return None
 

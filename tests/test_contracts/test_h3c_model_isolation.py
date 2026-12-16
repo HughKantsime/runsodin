@@ -119,7 +119,7 @@ def test_h2c_mixed_report_leaves_commands_and_dispatch_available(offline_store, 
     from core import db
     from modules.printers.dispatch_support import dispatch_unsupported_reason
     from modules.printers.telemetry.bambu.adapter import BambuAdapterConfig
-    from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
+    from modules.printers.telemetry.bambu.tray_setting import TraySettingAdapter
     monitor, _, _ = v2_offline_monitor
     offline_store.execute(text("UPDATE printers SET model='H2C' WHERE id=199"))
     offline_store.commit()
@@ -127,11 +127,12 @@ def test_h2c_mixed_report_leaves_commands_and_dispatch_available(offline_store, 
     monkeypatch.setattr(db, 'engine', offline_store.get_bind())
     target = offline_store.execute(text('SELECT model,api_type,installed_nozzles FROM printers WHERE id=199')).mappings().one()
     assert dispatch_unsupported_reason(target) is None
-    adapter = BambuCommandAdapter(BambuAdapterConfig('199', 'synthetic', monitor.ip, ''))
+    adapter = TraySettingAdapter(BambuAdapterConfig('199', 'synthetic', monitor.ip, ''))
     adapter._client, adapter._connected = Mock(), True
     adapter._client.publish.return_value.rc = 0
     adapter._client.publish.return_value.is_published.return_value = True
-    for send in (adapter.pause_print, adapter.stop_print, adapter.turn_light_on, adapter.refresh_ams_rfid, lambda: adapter.start_print('file.3mf')):
+    for send in (adapter.pause_print, adapter.stop_print, adapter.turn_light_on, lambda: adapter.refresh_ams_rfid((0, 0), "1"),
+                 lambda: adapter.start_print('file.3mf')):
         assert send() is True
     assert adapter._client.publish.call_count == 5
 

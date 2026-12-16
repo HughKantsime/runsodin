@@ -1,7 +1,7 @@
 """Group A: Bambu printer controls end-to-end to the MQTT wire.
 
 Real FastAPI routers, real auth (JWT role users), real bootstrapped schema,
-real Fernet decrypt, real route helper and real legacy BambuPrinter adapter
+real Fernet decrypt, real route helpers, real tray reply sessions and the legacy BambuPrinter adapter
 (the shipped default, ODIN_TELEMETRY_V2=0). Only paho's Client object is
 replaced, recording exactly what would be written to the printer's broker.
 """
@@ -10,11 +10,13 @@ import json
 import pytest
 from sqlalchemy import text
 
+from tests.test_contracts.test_controlled_postgres import native_pg  # noqa: F401
 from tests.test_contracts.test_cert_A_harness import (  # noqa: F401
     ACCESS, SERIAL, broker_socket, cert_app, cert_client, commands, fernet_env, review_db, wire_monitor,
 )
 
 REQUEST_TOPIC = f"device/{SERIAL}/request"
+PUSHALL = (REQUEST_TOPIC, {'pushing': {'sequence_id': '0', 'command': 'pushall'}})
 
 
 def gcode_state(db, printer_id=301):
@@ -34,30 +36,35 @@ CONTROL_CASES = [
      {"print": {"sequence_id": "0", "command": "gcode_line", "param": "M106 P2 S0"}}),
     ("fan", {"fan": "chamber", "speed": 128},
      {"print": {"sequence_id": "0", "command": "gcode_line", "param": "M106 P3 S128"}}),
-    ("ams/refresh", None,
-     {"print": {"sequence_id": "0", "command": "ams_change_filament", "target": 255, "curr_temp": 0, "tar_temp": 0}}),
+    ("ams/refresh", None, {"print": {"sequence_id": "1", "command": "ams_get_rfid", "ams_id": 0, "slot_id": 1}}),
 ]
 
 
 @pytest.mark.parametrize("role", ["operator", "admin"])
 @pytest.mark.parametrize("endpoint,body,wire", CONTROL_CASES)
-def test_operator_and_admin_controls_reach_bambu_mqtt_wire(cert_app, broker_socket, review_db, role, endpoint, body, wire):
+def test_operator_and_admin_controls_reach_bambu_mqtt_wire(cert_app, broker_socket, review_db, role, endpoint, body, wire, request, monkeypatch):
     if endpoint == "ams/refresh":
-        review_db.execute(text("UPDATE printers SET gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=301"))
-        review_db.commit()
+        request.getfixturevalue("tray_broker")
+        monkeypatch.setattr("modules.printers.telemetry.bambu.tray_setting.secrets.randbelow", lambda _: 0)
+        idle_slots(review_db, [2])
     response = cert_app.post(f"/printers/301/{endpoint}", headers=cert_app.roles[role], json=body)
     assert response.status_code == 200, response.text
     assert response.json()["success"] is True
     assert commands() == [(REQUEST_TOPIC, wire)]
     if endpoint == "ams/refresh":
-        assert refresh_audit(review_db) == [("printer.ams_reread_requested", {"actor_token_id": None})]
+        assert refresh_audit(review_db) == [("printer.ams_reread_requested", {
+            "actor_token_id": None, "slots": [{"slot_number": 2, "result": "accepted", "reason": None}]})]
     sock = broker_socket.instances[0]
     # Connection contract: printer LAN broker, MQTT over TLS 8883, MQTT v3.1.1,
     # username bblp + access code decrypted from the Fernet-encrypted credential.
     import paho.mqtt.client as paho
     assert sock.endpoint == ("192.0.2.31", 8883, 60)
     assert sock.protocol == paho.MQTTv311
-    assert sock.tls and sock.tls_insecure is True
+    assert sock.tls
+    if endpoint == "ams/refresh":
+        assert not sock.tls.check_hostname
+    else:
+        assert sock.tls_insecure is True
     assert sock.credentials == ("bblp", ACCESS)
     assert sock.subscriptions == [f"device/{SERIAL}/report"]
     assert sock.disconnected and sock.loop_stopped
@@ -84,13 +91,24 @@ def test_broker_refusal_returns_503_without_state_change(cert_app, broker_socket
     initial_state = "IDLE" if endpoint == "ams/refresh" else "RUNNING"
     review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=CURRENT_TIMESTAMP WHERE id=301"), {"state": initial_state})
     review_db.commit()
+    if endpoint == "ams/refresh":
+        idle_slots(review_db, [1])
     broker_socket.refuse = True
     response = cert_app.post(f"/printers/301/{endpoint}", headers=cert_app.roles["operator"], json=body)
     assert response.status_code == 503
     assert commands() == []
     assert gcode_state(review_db) == initial_state
     if endpoint == "ams/refresh":
-        assert refresh_audit(review_db) == [("printer.ams_reread_failed", {"actor_token_id": None})]
+        assert response.json()["slots"] == [dict(slot_number=1, result="no_answer", reason="The printer did not answer.")]
+        assert refresh_audit(review_db) == [("printer.ams_reread_failed", {
+            "actor_token_id": None, "slots": response.json()["slots"], "reason": response.json()["message"]})]
+
+
+def idle_slots(db, numbers):
+    db.execute(text("UPDATE printers SET gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=301"))
+    db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(301,:n,'PLA')"),
+               [{"n": n} for n in numbers])
+    db.commit()
 
 
 def refresh_audit(db):
@@ -114,6 +132,7 @@ IDLE_UNKNOWN = "ODIN cannot confirm this printer is idle. Try again when it is c
 ])
 def test_ams_refresh_requires_confirmed_idle(cert_app, broker_socket, review_db, state, heartbeat, job_status, reason):
     from datetime import datetime, timedelta, timezone
+    idle_slots(review_db, [1])
     now = datetime.now(timezone.utc)
     seen = {"fresh": now, "stale": now - timedelta(seconds=90), "future": now + timedelta(minutes=5), "missing": None}
     review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=:seen WHERE id=301"),
@@ -126,11 +145,13 @@ def test_ams_refresh_requires_confirmed_idle(cert_app, broker_socket, review_db,
     assert response.status_code == 409
     assert response.json()["detail"] == reason
     assert broker_socket.instances == []
-    assert refresh_audit(review_db) == [("printer.ams_reread_refused", {"actor_token_id": None, "reason": reason})]
+    assert refresh_audit(review_db) == [("printer.ams_reread_refused", {
+        "actor_token_id": None, "reason": reason, "slots": [dict(slot_number=1, result="refused", reason=reason)]})]
 
 
 @pytest.mark.parametrize("state", ["IDLE", "FINISH", "FINISHED", "STANDBY", "COMPLETE"])
-def test_ams_refresh_accepts_fresh_idle_states(cert_app, broker_socket, review_db, state):
+def test_ams_refresh_accepts_fresh_idle_states(cert_app, tray_broker, review_db, state):
+    idle_slots(review_db, [1])
     review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=CURRENT_TIMESTAMP WHERE id=301"),
                       {"state": state})
     review_db.execute(text("INSERT INTO jobs(item_name, printer_id, status) VALUES "
@@ -139,7 +160,8 @@ def test_ams_refresh_accepts_fresh_idle_states(cert_app, broker_socket, review_d
     response = cert_app.post("/printers/301/ams/refresh", headers=cert_app.roles["operator"])
     assert response.status_code == 200
     assert len(commands()) == 1
-    assert refresh_audit(review_db) == [("printer.ams_reread_requested", {"actor_token_id": None})]
+    assert refresh_audit(review_db) == [("printer.ams_reread_requested", {
+        "actor_token_id": None, "slots": [dict(slot_number=1, result="accepted", reason=None)]})]
 
 
 @pytest.mark.parametrize("endpoint,body", [
@@ -193,8 +215,10 @@ def tray_broker(broker_socket, monkeypatch):
 
     def replied(sock, *args, **kwargs):
         result = publish(sock, *args, **kwargs)
+        if sock.published[-1] == PUSHALL:
+            sock.deliver({'print': {'gcode_state': 'IDLE'}})
         packet = sock.published[-1][1].get('print', {})
-        if packet.get('command') == 'ams_filament_setting':
+        if packet.get('command') in ('ams_filament_setting', 'ams_get_rfid'):
             sock.deliver({'print': {**packet, 'result': 'success', 'reason': None}})
         return result
 
@@ -207,7 +231,7 @@ def test_ams_slot_configuration_sends_ams_filament_setting(cert_app, tray_broker
     response = cert_app.put("/printers/301/ams/1/slots/2", headers=cert_app.roles["operator"],
                             json=TRAY_SETTINGS)
     assert response.status_code == 200, response.text
-    assert commands() == [(REQUEST_TOPIC, {"print": {
+    assert tray_broker.instances[0].published == [(REQUEST_TOPIC, {"print": {
         "sequence_id": "0", "command": "ams_filament_setting", "ams_id": 1, "tray_id": 2,
         "tray_info_idx": "GFG02", "tray_color": "FF5500FF", "nozzle_temp_min": 230, "nozzle_temp_max": 260,
         "tray_type": "PETG", "setting_id": ""}})]
@@ -424,3 +448,217 @@ def test_clear_preserves_fault_reported_during_command(cert_app, review_db, monk
     assert response.status_code == 409
     assert review_db.execute(text("SELECT last_error_code FROM printers WHERE id=301")).scalar_one() == 'SECOND'
     assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action='printer.errors_cleared'")).scalar_one() == 0
+
+
+@pytest.mark.parametrize('body,addresses', [
+    (None, [(unit, tray) for unit in range(2) for tray in range(4)] + [(128, 0)]),
+    ({}, [(unit, tray) for unit in range(2) for tray in range(4)] + [(128, 0)]),
+    ({'slot_number': 7}, [(1, 2)]),
+    ({'slot_number': 17}, [(128, 0)]),
+])
+def test_tag_read_wire(cert_app, tray_broker, review_db, body, addresses):
+    idle_slots(review_db, [17, *range(8, 0, -1)])
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'], json=body)
+    assert response.status_code == 200 and response.json()['success']
+    assert len(tray_broker.instances) == 1
+    sock = tray_broker.instances[0]
+    assert sock.disconnected and sock.loop_stopped
+    ids = [data['print']['sequence_id'] for _, data in sock.published[1:]]
+    assert len(set(ids)) == len(addresses)
+    assert sock.published == [PUSHALL] + [(REQUEST_TOPIC, {'print': dict(command='ams_get_rfid', sequence_id=seq,
+                                                           ams_id=unit, slot_id=slot)})
+                              for seq, (unit, slot) in zip(ids, addresses)]
+    expected = [body['slot_number']] if body else [*range(1, 9), 17]
+    assert response.json()['slots'] == [dict(slot_number=n, result='accepted', reason=None) for n in expected]
+    assert refresh_audit(review_db)[0][1]['slots'] == response.json()['slots']
+
+
+@pytest.mark.parametrize('body,code', [
+    ({'slot_number': True}, 422), ({'slot_number': '2'}, 422), ({'slot_number': 2.0}, 422),
+    ({'slot_number': None}, 422), ({'slot': 2}, 422), ({'slot_number': 1}, 404),
+])
+def test_tag_read_only_known_slot_numbers(cert_app, broker_socket, review_db, body, code):
+    idle_slots(review_db, [2])
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'], json=body)
+    assert response.status_code == code
+    assert not broker_socket.instances
+
+
+@pytest.mark.parametrize('model', ['H3C', 'P3C'])
+def test_no_tag_read_on_rack(cert_app, broker_socket, review_db, model):
+    review_db.execute(text("UPDATE printers SET model=:model, machine_type=:model WHERE id=301"), {'model': model})
+    idle_slots(review_db, [1])
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
+    assert response.status_code == 409 and 'rack' in response.json()['detail']
+    assert not broker_socket.instances
+
+
+@pytest.mark.parametrize('when', ['before', 'recheck'])
+@pytest.mark.parametrize('case', ['flag', 'nozzles', 'H3C-host', 'H3C-serial', 'P3C-host', 'P3C-serial'])
+def test_tag_read_refuses_stored_rack_identity(cert_app, tray_broker, review_db, monkeypatch, when, case):
+    from core import crypto
+    from modules.printers.models import Printer
+
+    idle_slots(review_db, [1])
+
+    def identify():
+        if case == 'flag':
+            # This is a derived printer attribute, not a column.
+            monkeypatch.setattr(Printer, 'unidentified_rack', True, raising=False)
+            return
+        with review_db.get_bind().begin() as conn:
+            if case == 'nozzles':
+                conn.execute(text("UPDATE printers SET model=NULL, machine_type=NULL, installed_nozzles=:rows "
+                                  "WHERE id=301"), {'rows': json.dumps([{'id': n} for n in (16, 17, 18)])})
+                return
+            model, match = case.split('-')
+            host = '192.0.2.31' if match == 'host' else '192.0.2.33'
+            serial = SERIAL if match == 'serial' else 'OTHER'
+            conn.execute(text("UPDATE printers SET api_type='bambu', model=:model, api_host=:host, api_key=:key "
+                              "WHERE id=302"), dict(model=model, host=host, key=crypto.encrypt(f'{serial}|other')))
+
+    if when == 'before':
+        identify()
+    else:
+        publish = tray_broker.publish
+
+        def change_during_status(sock, *args):
+            result = publish(sock, *args)
+            if sock.published[-1] == PUSHALL:
+                identify()
+            return result
+
+        monkeypatch.setattr(tray_broker, 'publish', change_during_status)
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'ODIN cannot read spool tags on a rack printer.'
+    assert refresh_audit(review_db) == [('printer.ams_reread_refused', {
+        'actor_token_id': None, 'reason': response.json()['detail'],
+        'slots': [dict(slot_number=1, result='refused', reason=response.json()['detail'])]})]
+    if when == 'before':
+        assert not tray_broker.instances
+    else:
+        assert [sock.published for sock in tray_broker.instances] == [[PUSHALL]]
+
+
+@pytest.mark.parametrize('change', ['state', 'job', 'report'])
+def test_tag_read_rechecks_after_connect(cert_app, tray_broker, review_db, monkeypatch, change):
+    idle_slots(review_db, [1, 2])
+    subscribe = tray_broker.subscribe
+
+    def start_print(sock, *args):
+        result = subscribe(sock, *args)
+        if change == 'report':
+            sock.deliver({'print': {'gcode_state': 'RUNNING'}})
+        else:
+            with review_db.get_bind().begin() as conn:
+                conn.execute(text("UPDATE printers SET gcode_state='RUNNING' WHERE id=301" if change == 'state' else
+                                  "INSERT INTO jobs(item_name,printer_id,status) VALUES ('Started',301,'printing')"))
+        return result
+
+    monkeypatch.setattr(tray_broker, 'subscribe', start_print)
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
+    assert response.status_code == 409 and not commands()
+    assert [slot['result'] for slot in response.json()['slots']] == ['refused', 'refused']
+    assert refresh_audit(review_db)[0][0] == 'printer.ams_reread_refused'
+
+
+@pytest.mark.parametrize('case', ['refused', 'partial', 'starts_printing'])
+def test_tag_read_results_and_no_tag_writes(cert_app, tray_broker, review_db, monkeypatch, case):
+    idle_slots(review_db, [1, 2])
+    publish = tray_broker.publish
+    deliver = tray_broker.deliver
+
+    def answer(sock, payload):
+        packet = payload['print']
+        if 'gcode_state' in packet:
+            return deliver(sock, payload)
+        if case == 'refused' or packet['slot_id'] == 1:
+            packet.update(result='fail', reason='private tag value')
+        packet.update(tag_uid='private tag value', tray_type='ABS')
+        deliver(sock, payload)
+
+    def send(sock, *args):
+        result = publish(sock, *args)
+        if case == 'starts_printing' and sock.published[-1] != PUSHALL:
+            deliver(sock, {'print': {'gcode_state': 'RUNNING'}})
+            deliver(sock, {'print': {'gcode_state': 'IDLE'}})
+        return result
+
+    monkeypatch.setattr(tray_broker, 'deliver', answer)
+    monkeypatch.setattr(tray_broker, 'publish', send)
+    response = cert_app.post('/printers/301/ams/refresh', headers=cert_app.roles['operator'])
+    assert response.status_code == (409 if case == 'refused' else 200)
+    assert response.json()['success'] is False
+    assert len(commands()) == (1 if case == 'starts_printing' else 2)
+    assert [slot['result'] for slot in response.json()['slots']] == [
+        'refused' if case == 'refused' else 'accepted', 'refused']
+    audit = refresh_audit(review_db)
+    assert audit[0][1]['slots'] == response.json()['slots']
+    assert 'private tag value' not in str(audit) + response.text
+    assert review_db.execute(text("SELECT filament_type, tray_observation, assigned_spool_id "
+                                  "FROM filament_slots WHERE printer_id=301")).all() == [('PLA', None, None)] * 2
+
+
+@pytest.mark.parametrize('dialect', ['sqlite', 'postgres'])
+def test_tag_io_outside_transactions(request, dialect, tray_broker, monkeypatch, fernet_env):
+    from contextlib import nullcontext
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from core import crypto
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from modules.printers import routes_ams_env
+    from tests.test_contracts.test_education_review_workflow import review_session
+
+    source = (nullcontext(request.getfixturevalue('review_db')) if dialect == 'sqlite'
+              else review_session(request.getfixturevalue('native_pg')))
+    with source as db:
+        db.execute(text("UPDATE printers SET api_host='192.0.2.31', api_key=:key, shared=FALSE, "
+                        "gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=10"),
+                   {'key': crypto.encrypt(f'{SERIAL}|{ACCESS}')})
+        db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(10,2,'PLA')"))
+        db.commit()
+        engine = db.get_bind()
+
+        def database():
+            with Session(engine) as session:
+                yield session
+
+        app = FastAPI()
+        app.include_router(routes_ams_env.router)
+        app.dependency_overrides[get_db] = database
+        app.dependency_overrides[get_current_user] = lambda: dict(id=3, role='admin', group_id=1)
+        active = set()
+        event.listen(engine, 'begin', active.add)
+        event.listen(engine, 'commit', active.discard)
+        event.listen(engine, 'rollback', active.discard)
+        observed = []
+
+        def record(method):
+            original = getattr(tray_broker, method)
+
+            def wrapper(sock, *args, **kwargs):
+                observed.append((method, len(active)))
+                return original(sock, *args, **kwargs)
+            monkeypatch.setattr(tray_broker, method, wrapper)
+
+        for method in ('connect', 'subscribe', 'publish', 'disconnect'):
+            record(method)
+        response = TestClient(app).post('/printers/10/ams/refresh')
+        assert response.status_code == 200 and response.json()['success']
+        assert observed == [(method, 0) for method in ('connect', 'subscribe', 'publish', 'publish', 'publish', 'disconnect')]
+
+
+def test_only_currently_known_ams_units_are_addressed(cert_app, tray_broker, review_db):
+    review_db.execute(text("UPDATE printers SET ams_reported_units=:report WHERE id=301"),
+                      {'report': json.dumps({'units': [128]})})
+    idle_slots(review_db, [1, 17])
+    headers = cert_app.roles['operator']
+    assert cert_app.post('/printers/301/ams/refresh', headers=headers, json={'slot_number': 1}).status_code == 404
+    response = cert_app.post('/printers/301/ams/refresh', headers=headers)
+    assert response.status_code == 200
+    assert response.json()['slots'] == [dict(slot_number=17, result='accepted', reason=None)]
+    assert len(commands()) == 1

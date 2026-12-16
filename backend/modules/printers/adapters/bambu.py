@@ -383,21 +383,6 @@ class BambuPrinter:
         speed = max(0, min(255, speed))
         return self._send_gcode(f"M106 P{p} S{speed}")
 
-    def refresh_ams_rfid(self) -> bool:
-        """Trigger AMS RFID re-read for all trays."""
-        if not self._connected:
-            return False
-        payload = {
-            "print": {
-                "sequence_id": "0",
-                "command": "ams_change_filament",
-                "target": 255,  # 255 = trigger re-read without changing
-                "curr_temp": 0,
-                "tar_temp": 0
-            }
-        }
-        return self._publish(payload)
-
     def set_ams_filament(self, ams_id: int, slot_id: int, material: str,
                          color: str, k_factor: float = 0.0) -> bool:
         """Configure an AMS slot's filament settings via MQTT.

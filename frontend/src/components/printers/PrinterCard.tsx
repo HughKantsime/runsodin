@@ -1,3 +1,4 @@
+import ReadTags from './ReadTags'
 import FaultActions from './FaultActions'
 import ActiveHms from './ActiveHms'
 import PlateCleared from './PlateCleared'
@@ -319,6 +320,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           ) : (
             <span className="text-xs text-[var(--brand-text-muted)] ml-auto">{externallyManagedFilament ? 'Manage spools in Filament Ledger' : '(click to edit)'}</span>
           )}
+          {!externallyManagedFilament && hasBambuConnection && <ReadTags key={printer.id} printer={printer} />}
         </div>
         {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">Filament Ledger is unavailable. Spool information could not be read.</p>}
         {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">Some slots could not be matched or read from Filament Ledger.</p>}

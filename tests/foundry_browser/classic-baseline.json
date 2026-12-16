@@ -33,7 +33,7 @@
     "frontend/src/components/printers/HmsHistoryPanel.tsx": "bda2987c8eee769147fd6c6fd686901f7cd099445628f6b4ad23c9136a27dce2",
     "frontend/src/components/printers/InstalledNozzles.tsx": "b88c7f8e371f3ef9b12c9fd36709b5f780388f197193feb49d27ac6b949ed2a7",
     "frontend/src/components/printers/NozzleStatusCard.tsx": "829ffc24f6c22703767f8692765fbb3ae21df8f2e431e36b2366d0a9e2ef0f79",
-    "frontend/src/components/printers/PrinterCard.tsx": "cd8d5ced786999d5b77140f1a7f986441346a3d68d4045ec98947dedbe553d36",
+    "frontend/src/components/printers/PrinterCard.tsx": "33a62e4263595689a942c8306a61db56d370ad7d2d8f66003a709634ab02631e",
     "frontend/src/components/printers/PrinterPanels.tsx": "9f3f45185fd2ce18b5c004de441bdd3826ad593afff39c58e693c78eefcd1bdc",
     "frontend/src/components/printers/PrinterTelemetryChart.tsx": "81d8610ca655f27604bdc0fe6273c98b5d007c8379b77da316aa658a870c4545",
     "frontend/src/components/reporting/EnergyWidget.tsx": "d78e0e9b7fd4ddaf33e6bef81bb030de7351add3fbcfa241b8c69f44c7c718dd",
@@ -80,7 +80,7 @@
     "frontend/src/pages/printers/CameraDetail.tsx": "eaed3d199583256a468f08cbd80a2328537c8952d5687be1f3b5bf15823933f8",
     "frontend/src/pages/printers/Cameras.tsx": "b421eeb3c173998b13763ebb7e8515c7a64ced9710506dfd503a0ff61d5d4289",
     "frontend/src/pages/printers/Maintenance.tsx": "248af6f413a9b9a70ec1c73a132e0c3295560eeea7936143582844600774e3e3",
-    "frontend/src/pages/printers/PrinterDetail.tsx": "98b5f24f2f2794d8eed68115b0db3a2e7787ab10a1eaf2ee5980b3ee1adc8941",
+    "frontend/src/pages/printers/PrinterDetail.tsx": "5e2b08b72045a7110b2ed519b5d7b1a79c6b28f65ef1724cedef5c011961374c",
     "frontend/src/pages/printers/Printers.tsx": "cc7f02038e0e26ce131cadb52378d3295b11ef2ac6d8100c999561391797885b",
     "frontend/src/pages/vision/Detections.tsx": "4ff158ec4b2c770efa34c02c118764acba304118799d4842850d8040db67b1a8"
   },

@@ -52,6 +52,7 @@ class BambuCommandAdapter:
     )
 
     PUBLISH_TIMEOUT_SEC = 5.0
+    RAISE_PUBLISH_ERRORS = False
 
     def __init__(self, config: BambuAdapterConfig):
         self._config = config
@@ -130,17 +131,25 @@ class BambuCommandAdapter:
             if stored_rack_refusal(row_id, host=self._config.host, serial=self._config.serial, payload=payload,
                                    known_h3c=self._config.h3c, allow_print_start=self._config.allow_print_start):
                 return False
-            result = self._client.publish(
-                self._config.topic_request,
-                json.dumps(payload),
-            )
-            if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                return False
-            result.wait_for_publish(timeout=self.PUBLISH_TIMEOUT_SEC)
-            return result.is_published()
+            return self._publish_checked(payload)
         except Exception:
+            if self.RAISE_PUBLISH_ERRORS:
+                raise
             logger.exception("bambu command publish error: printer=%s", self._config.printer_id)
             return False
+
+    def _publish_checked(self, payload: dict[str, Any]) -> bool:
+        """Send after checking the printer model, once per command or tray batch."""
+        if self._client is None or not self._connected:
+            return False
+        result = self._publish_message(self._config.topic_request, json.dumps(payload))
+        if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
+            return False
+        result.wait_for_publish(timeout=self.PUBLISH_TIMEOUT_SEC)
+        return result.is_published()
+
+    def _publish_message(self, topic, encoded):
+        return self._client.publish(topic, encoded)
 
     # ---- Command surface — byte-equivalent to legacy ----
 
@@ -208,18 +217,6 @@ class BambuCommandAdapter:
             return False
         speed = max(0, min(255, speed))
         return self.send_gcode(f"M106 P{p} S{speed}")
-
-    def refresh_ams_rfid(self) -> bool:
-        """Trigger AMS RFID re-read for all trays — target=255 (no change)."""
-        return self._publish({
-            "print": {
-                "sequence_id": "0",
-                "command": "ams_change_filament",
-                "target": 255,
-                "curr_temp": 0,
-                "tar_temp": 0,
-            }
-        })
 
     def set_ams_filament(
         self,

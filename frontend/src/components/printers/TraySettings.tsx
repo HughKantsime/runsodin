@@ -1,3 +1,4 @@
+import ReadTags, { type TagPrinter } from './ReadTags'
 import { materialLabel } from '../../utils/shared'
 import { useEffect, useState } from 'react'
 import { fetchAPI } from '../../api/client'
@@ -5,7 +6,7 @@ import { canDo } from '../../permissions'
 
 type Preset = { preset_id: string; material: string; nozzle_temp_min: number; nozzle_temp_max: number }
 
-export default function TraySettings({ printerId, rack = false }: { printerId: number; rack?: boolean }) {
+export default function TraySettings({ printerId, rack = false, printer }: { printerId: number; rack?: boolean; printer?: TagPrinter }) {
   const [presets, setPresets] = useState<Preset[]>([])
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
@@ -23,6 +24,7 @@ export default function TraySettings({ printerId, rack = false }: { printerId: n
   }, [open, printerId])
   if (!canDo('printers.edit')) return null
   return <div className="my-3 text-sm">
+    {!rack && printer && <ReadTags printer={printer} single />}
     <button type="button" onClick={() => setOpen(!open)}>Configure AMS tray</button>
     {open && <form className="space-y-2 mt-2" onSubmit={async event => {
       event.preventDefault()

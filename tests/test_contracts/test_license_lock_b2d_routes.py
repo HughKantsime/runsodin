@@ -87,7 +87,7 @@ def setup_routes(db, monkeypatch, *, real_senders=False):
         monkeypatch.setattr(routes_controls, '_send_printer_command', transport('control', True))
         monkeypatch.setattr(monitor_commands, 'request_command', transport('monitor', 'accepted'))
     monkeypatch.setattr(routes_controls, '_bambu_command_direct', transport('direct', True))
-    monkeypatch.setattr(route_utils, '_bambu_command_direct', transport('rfid', True))
+    monkeypatch.setattr(tray_setting, 'read_tags', transport('rfid', [TAG_SLOT]))
     monkeypatch.setattr(print_objects, 'running_print_objects', lambda *a: dict(
         supported=True, objects=[dict(id=str(i), state='printing') for i in (1, 2)],
         print=dict(print_job_id=1, job_id=2), source='test'))
@@ -108,6 +108,8 @@ def use_klipper(db):
     db.execute(text("UPDATE printers SET api_type='moonraker',model='Klipper',machine_type=NULL WHERE id=10"))
     db.commit()
 
+
+TAG_SLOT = dict(slot_number=1, result='accepted', reason=None)
 
 # Recorded before adding the checks. SQL statement count, HTTP status, body, transport calls.
 BASELINE = {
@@ -140,7 +142,9 @@ BASELINE = {
     'skip-objects': (5, 200, {'success': True, 'outcome': 'accepted', 'sent': ['1'], 'already_skipped': [], 'message': 'Skip sent for 1 object. It shows as skipped in the list once the printer confirms.'}, ['monitor']),
     'sync-ams': (2, 503, {'detail': 'Offline'}, ['mqtt']),
     'bambu/sync-ams': (2, 503, {'detail': 'Offline'}, ['mqtt']),
-    'ams/refresh': (6, 200, {'success': True, 'message': 'AMS RFID re-read triggered'}, ['rfid']),
+    # One more lookup for rack printers sharing a host or serial before opening the connection.
+    'ams/refresh': (8, 200, {'success': True, 'slots': [TAG_SLOT],
+                             'message': 'The printer is reading slot 1 again. The spool details update when it reports back.'}, ['rfid']),
     'ams/0/slots/0': (7, 200, {'success': True, 'result': 'success'}, ['tray']),
     'plug/on': (1, 200, {'power_state': True}, ['power_on']),
     'plug/off': (2, 200, {'power_state': True}, ['power_off']),
@@ -199,7 +203,7 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
         ('printer.skip_objects_requested', 10, dict(print_job_id=1, job_id=2, source='test', object_ids=['1'],
                                                     object_ids_not_sent=[], already_skipped=[], outcome='accepted',
                                                     actor_token_id=None)),
-        ('printer.ams_reread_requested', 10, {'actor_token_id': None}),
+        ('printer.ams_reread_requested', 10, {'actor_token_id': None, 'slots': [TAG_SLOT]}),
         ('printer.tray_set_requested', 10, dict(printer_id=10, ams_id=0, slot_id=0, preset_id='PLA',
                                                 outcome={'result': 'success'})),
         ('printer.pause_requested', 10, {'actor_token_id': None}),

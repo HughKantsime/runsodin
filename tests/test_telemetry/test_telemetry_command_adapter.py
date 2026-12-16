@@ -192,17 +192,10 @@ class TestByteEquivalence:
         adapter.set_fan_speed("part_cooling", -5)
         assert _last_published_dict(adapter)["print"]["param"] == "M106 P1 S0"
 
-    def test_refresh_ams_rfid(self, adapter):
-        adapter.refresh_ams_rfid()
-        assert _last_published_dict(adapter) == {
-            "print": {
-                "sequence_id": "0",
-                "command": "ams_change_filament",
-                "target": 255,
-                "curr_temp": 0,
-                "tar_temp": 0,
-            }
-        }
+    def test_rfid_uses_only_the_reply_session(self, adapter):
+        from modules.printers.adapters.bambu import BambuPrinter
+        assert not hasattr(BambuPrinter, "refresh_ams_rfid")
+        assert not hasattr(adapter, "refresh_ams_rfid")
 
     def test_set_ams_filament_6char_color(self, adapter):
         adapter.set_ams_filament(0, 2, "GFA00", "PLA", "FF5500", 190, 220)
