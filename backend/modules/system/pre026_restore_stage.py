@@ -228,6 +228,19 @@ def historical_release_range(era):
     return versions[0]+' to '+versions[-1]
 
 
+def _restore029_into_stage(*args, **kwargs):
+    """Keep the frozen supervisor, changing only its isolated child entry point."""
+    from types import FunctionType
+    from core.schema import preserved029
+
+    # _BASE is used only for runner.py. Rebind the call chain in a private
+    # namespace so concurrent restores and the package integrity root are untouched.
+    namespace = dict(vars(preserved029), _BASE=Path(__file__).resolve().parent / 'historical029')
+    for function in (preserved029._bounded_child, preserved029._supervised, preserved029.restore_into_stage):
+        namespace[function.__name__] = FunctionType(function.__code__, namespace, function.__name__)
+    return namespace['restore_into_stage'](*args, **kwargs)
+
+
 @contextmanager
 def prepared_archive(archive,target_url,maintenance_url,password_file,maintenance_password_file,directory,*,_era=None):
     """Yield a current-format archive: the original, or a live-upgraded preserved029 stage dump."""
@@ -252,6 +265,9 @@ def prepared_archive(archive,target_url,maintenance_url,password_file,maintenanc
     maintenance_password_file=b._require_distinct_maintenance_secret(password_file,maintenance_password_file)
     original_sha=b._sha256(archive);original_size=archive.stat().st_size
     name='odin_validate_'+uuid.uuid4().hex[:20]
+    target_name = make_url(target_url).database if preserved is preserved029 else None
+    if name == target_name:
+        raise b.RestoreEnvironmentError('ODIN could not start checking this old backup. Try again.')
     _,cli=b._maintenance_urls(maintenance_url,target_url,name)
     from modules.system import restore_artifacts as artifacts
     artifacts.sweep_stale(directory,maintenance_url,maintenance_password_file)
@@ -261,6 +277,7 @@ def prepared_archive(archive,target_url,maintenance_url,password_file,maintenanc
     def defer_child_drop(names):
         # The supervisor has excluded pre-existing and unrelated names. Persist that
         # ownership so a failed drop can be retried even for an intent-only entry.
+        names = set(names) - {target_name, name}
         child_databases.update(names)
         for child_name in names:
             artifacts.record(directory, child_name, parent=name)
@@ -281,7 +298,8 @@ def prepared_archive(archive,target_url,maintenance_url,password_file,maintenanc
                 'Check its connection access to odin_validate_* databases.', retryable=True) from None
         with stage_connection as c:identity=tuple(c.execute(text('SELECT oid,datdba FROM pg_database WHERE datname=current_database()')).one())
         try:
-            era=preserved.restore_into_stage(engine,name,archive=archive,archive_sha256=original_sha,target_url=target_url,
+            restore = _restore029_into_stage if preserved is preserved029 else preserved.restore_into_stage
+            era=restore(engine,name,archive=archive,archive_sha256=original_sha,target_url=target_url,
                 password_file=password_file,maintenance_url=url,maintenance_password_file=maintenance_password_file,
                 directory=directory,journal=artifacts.journal_dir(directory),
                 drop=defer_child_drop,
@@ -289,6 +307,12 @@ def prepared_archive(archive,target_url,maintenance_url,password_file,maintenanc
                 deadline=monotonic()+STAGE_SECONDS)
         except (preserved029.Preserved029Refused, preserved034.Preserved034Refused, preserved035.Preserved035Refused, preserved036.Preserved036Refused, preserved037.Preserved037Refused, preserved038.Preserved038Refused, preserved039.Preserved039Refused, preserved040.Preserved040Refused, preserved043.Preserved043Refused, preserved044.Preserved044Refused, preserved045.Preserved045Refused, preserved046.Preserved046Refused, preserved053.Preserved053Refused, preserved055.Preserved055Refused, preserved056.Preserved056Refused, preserved057.Preserved057Refused, preserved060.Preserved060Refused, preserved062.Preserved062Refused, preserved065.Preserved065Refused, preserved066.Preserved066Refused, preserved086.Preserved086Refused) as refusal:
             # The child's exit code says whether the preserved sources judged the archive.
+            if isinstance(refusal, preserved029.Preserved029Refused) and refusal.kind == 'HistoricalCleanupFailed':
+                kind = refusal.detail if re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', refusal.detail or '') else 'DBAPIError'
+                logger.warning('Old backup validation database cleanup failed (%s)', kind)
+                raise b.PostgreSQLClientFailed(
+                    'ODIN could not finish checking this old backup. Your data was not changed. Try again.',
+                    retryable=True) from None
             detail=(refusal.detail or '')[:300]
             if refusal.category=='archive':raise b.ArchiveRefused(detail or 'Historical PostgreSQL archive refused ('+refusal.kind+')') from None
             if refusal.category=='retry':raise b.PostgreSQLClientFailed('Historical PostgreSQL archive stage hit a retryable failure'+(': '+detail if detail else ''),retryable=True) from None

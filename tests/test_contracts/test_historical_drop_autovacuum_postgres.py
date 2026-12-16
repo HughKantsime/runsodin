@@ -6,15 +6,19 @@ A successful *parent* cleanup alone would hide the regression.
 """
 import os
 import re
+import subprocess
 import sys
+import time
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ProgrammingError
 
 from core.schema import pre026_restore_contract as contracts, preserved029
 from modules.system import postgres_backup_service as backup, pre026_restore_stage as stage, restore_artifacts
+from modules.system.historical029 import runner
 from tests.test_contracts.test_drop_database_autovacuum_postgres import _docker, maintenance_url  # noqa: F401
 from tests.test_contracts.test_preserved029_bundle import _ledger_sql, isolated, runner_code
 
@@ -82,15 +86,212 @@ print(27 if contract is None else schema_version(contract))
     assert result.stdout.strip() == str(era)
 
 
-def _child_force_refused(container, name):
+def _child_force_refused(log, name):
     # Match the error and statement from the same backend on the *stage*.
     # The live parent's later DROP uses the postgres database instead.
-    output = _docker('logs', container)
-    prefix = r'(\d+ odin_validate_[0-9a-f]{20} 42501 )'
+    prefix = re.compile(r'^(\d+ odin_validate_[0-9a-f]{20}) (\w+) (ERROR|STATEMENT): +(.+)')
     statement = f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'
-    return bool(re.search(r'^' + prefix + r'ERROR: +permission denied to terminate process[^\n]*\n'
-                          r'(?:\1(?:DETAIL|HINT):[^\n]*\n)*\1STATEMENT: +' + re.escape(statement) + r'$',
-                          output.stderr, re.MULTILINE))
+    refused = set()
+    for line in log.splitlines():
+        match = prefix.match(line)
+        if not match:
+            continue
+        backend, state, kind, detail = match.groups()
+        if kind == 'STATEMENT' and backend in refused and detail == statement:
+            return True
+        refused.discard(backend)
+        if kind == 'ERROR' and state == '42501' and 'permission denied to terminate process' in detail:
+            refused.add(backend)
+    return False
+
+
+def test_refusal_matches_only_the_same_backend_despite_interleaved_logs():
+    name = 'odin_validate_' + 'b' * 20
+    stage_db = 'odin_validate_' + 'a' * 20
+    log = (f'10 {stage_db} 42501 ERROR:  permission denied to terminate process\n'
+           f'11 {stage_db} 00000 LOG:  unrelated\n'
+           f'10 {stage_db} 42501 HINT:  another role\n')
+    statement = f'{stage_db} 42501 STATEMENT:  DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'
+    assert not _child_force_refused(log + '11 ' + statement, name)
+    assert _child_force_refused(log + '10 ' + statement, name)
+
+
+def test_live_entry_point_keeps_the_frozen_control_check(tmp_path):
+    control = tmp_path / 'control'
+    control.write_text('{"action":"other"}')
+    control.chmod(0o600)
+    child = subprocess.run([sys.executable, '-I', runner.__file__, str(control)], cwd=tmp_path,
+                           capture_output=True, text=True, timeout=30)
+    assert child.returncode == 78 and not child.stdout
+    assert child.stderr == 'preserved029-refused:Preserved029Error:Preserved029 control shape differs\n'
+
+
+_CHILD = 'odin_validate_' + 'c' * 20
+_TARGET = 'odin_validate_' + 'd' * 20
+_CREATE = f'CREATE DATABASE "{_CHILD}"'
+_PLAIN = f'DROP DATABASE IF EXISTS "{_CHILD}"'
+_FORCE = _PLAIN + ' WITH (FORCE)'
+
+
+def _refuse(state):
+    error = RuntimeError('private driver detail')
+    error.sqlstate = state
+    raise ProgrammingError(None, None, error)
+
+
+@pytest.fixture
+def statements(monkeypatch):
+    # Use real SQLAlchemy dispatch, replacing only the final driver operation.
+    engine = create_engine('sqlite:///:memory:')
+    runner.install_cleanup(engine, dict(database=':memory:', target_url='postgresql://pg/' + _TARGET),
+                           restore_artifacts.drop_database)
+    seen = []
+    failures = []
+
+    @event.listens_for(engine, 'do_execute')
+    def driver(cursor, statement, parameters, context):
+        seen.append(statement)
+        if statement.startswith('DROP') and failures:
+            _refuse(failures.pop(0))
+        return True
+
+    monkeypatch.setattr(time, 'sleep', lambda seconds: None)
+    try:
+        with engine.connect() as connection:
+            yield connection.exec_driver_sql, seen, failures
+    finally:
+        engine.dispose()
+
+
+def test_successful_stage_survives_refusal_and_does_not_drop_twice(statements):
+    execute, seen, failures = statements
+    failures.extend(['42501', '55006', '42501'])
+    execute(_CREATE)
+    execute(_FORCE)
+    with pytest.raises(ValueError):
+        execute(_FORCE)
+    assert seen == [_CREATE, _FORCE, _PLAIN, _FORCE, _PLAIN]
+
+
+@pytest.mark.parametrize('name', ['customer', _TARGET, _CHILD, 'odin_validate_' + 'a' * 21])
+def test_unowned_or_invalid_drop_never_reaches_postgres(statements, name):
+    execute, seen, _ = statements
+    with pytest.raises(ValueError):
+        execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    assert not seen
+
+
+@pytest.mark.parametrize('state,attempts,expected', [
+    ('42501', 10, runner.HistoricalCleanupFailed), ('42601', 1, ProgrammingError),
+])
+def test_only_known_refusals_are_retried(statements, state, attempts, expected):
+    execute, seen, failures = statements
+    failures.extend([state] * 12)
+    execute(_CREATE)
+    with pytest.raises(expected) as error:
+        execute(_FORCE)
+    if expected is runner.HistoricalCleanupFailed:
+        assert str(error.value) == 'ProgrammingError'
+    assert seen == [_CREATE] + ([_FORCE, _PLAIN] * 5)[:attempts]
+
+
+def test_exhausted_cleanup_does_not_replace_an_earlier_failure(statements):
+    execute, seen, failures = statements
+    failures.extend(['42501'] * 10)
+    execute(_CREATE)
+    with pytest.raises(backup.BackupValidationError, match='pg_dump'):
+        try:
+            raise backup.BackupValidationError('pg_dump')
+        finally:
+            execute(_FORCE)
+    assert seen == [_CREATE] + [_FORCE, _PLAIN] * 5
+
+
+def test_parent_reports_exhausted_cleanup_without_driver_details(tmp_path, monkeypatch, caplog, restore_temp_root):
+    from unittest.mock import MagicMock
+    from core import database_config
+
+    engine = MagicMock()
+    engine.execution_options.return_value = engine
+    monkeypatch.setattr(database_config, 'create_database_engine', lambda *a, **kw: engine)
+    monkeypatch.setattr(stage, 'identify_contract', lambda *a: stage.PRESERVED029)
+    monkeypatch.setattr(backup, '_require_distinct_maintenance_secret', lambda *a: None)
+
+    def refused(engine, name, **kwargs):
+        kwargs['drop']({_CHILD, _TARGET})
+        raise preserved029.Preserved029Refused('HistoricalCleanupFailed', 'ProgrammingError')
+
+    monkeypatch.setattr(stage, '_restore029_into_stage', refused)
+    archive = tmp_path / 'archive'
+    archive.touch()
+    with pytest.raises(backup.PostgreSQLClientFailed) as error:
+        with stage.prepared_archive(archive, 'postgresql://app@pg/' + _TARGET, 'postgresql://test@pg/postgres',
+                                    None, None, tmp_path):
+            pytest.fail('A failed validation must not yield the archive')
+    assert str(error.value) == 'ODIN could not finish checking this old backup. Your data was not changed. Try again.'
+    assert 'ProgrammingError' in caplog.text and 'postgresql://' not in caplog.text
+    ddl = [call.args[0] for call in engine.connect.return_value.__enter__.return_value.exec_driver_sql.call_args_list]
+    assert ddl[-1] == _FORCE and all(_TARGET not in sql for sql in ddl)
+    assert not restore_artifacts.journal_entries(tmp_path)
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('persistent', [False, True])
+def test_stage_cleanup_after_postgres_refusal(maintenance_url, tmp_path, restore_temp_root, persistent):
+    url, container = maintenance_url
+    engine = create_engine(url, isolation_level='AUTOCOMMIT')
+    child = 'odin_validate_' + uuid.uuid4().hex[:20]
+    target = 'odin_validate_' + uuid.uuid4().hex[:20]
+    maintenance = tmp_path / 'maintenance'
+    maintenance.write_text(engine.url.password)
+    maintenance.chmod(0o600)
+    base = preserved029.credentialless(engine.url)
+    config = dict(database=base.database, target_url=str(base.set(database=target)))
+    runner.install_cleanup(engine, config, restore_artifacts.drop_database)
+
+    def change_owner(owner):
+        result = _docker('exec', container, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1',
+                         '-c', f'ALTER DATABASE "{child}" OWNER TO {owner}')
+        assert result.returncode == 0, result.stderr
+
+    admin = create_engine(url, isolation_level='AUTOCOMMIT')
+    try:
+        with admin.connect() as parent, engine.connect() as conn:
+            parent.exec_driver_sql(f'CREATE DATABASE "{target}"')
+            inventory = text('SELECT datname, oid FROM pg_database ORDER BY datname')
+            before = parent.execute(inventory).all()
+            conn.exec_driver_sql(f'CREATE DATABASE "{child}"')
+            restore_artifacts.record(tmp_path, child)
+            # Changing ownership gives a deterministic 42501 even on a quiet server.
+            # Release it for the first plain DROP, or only after the helper gives up.
+            plain = f'DROP DATABASE IF EXISTS "{child}"'
+            attempts = []
+
+            @event.listens_for(engine, 'do_execute')
+            def before_driver(cursor, statement, parameters, context):
+                attempts.append(statement)
+                if not persistent and statement == plain:
+                    change_owner('odin_maintenance')
+
+            change_owner('postgres')
+            force = plain + ' WITH (FORCE)'
+            if persistent:
+                try:
+                    with pytest.raises(runner.HistoricalCleanupFailed, match='^ProgrammingError$'):
+                        conn.exec_driver_sql(force)
+                finally:
+                    change_owner('odin_maintenance')
+            else:
+                conn.exec_driver_sql(force)
+                assert parent.execute(inventory).all() == before
+            assert attempts == [force, plain] * (5 if persistent else 1)
+            swept = restore_artifacts.sweep_stale(tmp_path, str(base), str(maintenance), older_than=0)
+            assert swept['databases'] == [child]
+            assert parent.execute(inventory).all() == before
+            assert not restore_artifacts.journal_entries(tmp_path)
+    finally:
+        engine.dispose()
+        admin.dispose()
 
 
 @pytest.mark.postgresql
@@ -121,7 +322,11 @@ def test_historical_cleanup_preserves_dump_failure_under_autovacuum(
             marker = tmp_path / 'vacuum'
             assert marker.exists(), f'No vacuum observed during schema dump: {error.value}'
             child = marker.read_text()
-            assert child != target and _child_force_refused(container, child)
+            assert child != target
+            log = _docker('logs', container).stderr
+            if not _child_force_refused(log, child):
+                diagnostics = [line for line in log.splitlines() if ' 42501 ' in line or 'DROP DATABASE' in line]
+                pytest.fail('No matching child FORCE refusal for ' + child + '\n' + '\n'.join(diagnostics))
             assert isinstance(error.value, backup.PostgreSQLClientFailed), str(error.value)
             assert error.value.retryable and 'pg_dump' in str(error.value)
     finally:
