@@ -1,7 +1,11 @@
 """Round-two adversaries: bounded cleanup, complete walks and external anchors."""
+import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
+from threading import Barrier
+from unittest.mock import AsyncMock, Mock
 from sqlalchemy import text, event
 from sqlalchemy.orm import Session
 import pytest
@@ -10,7 +14,10 @@ from core.audit_erasure import rewrite
 from core.audit_retention import retain
 from core.audit_receipts import seal, authentic
 from modules.system.audit_integrity_job import check_daily, health
+from modules.system.audit_siem import licensed_destinations
 from tests.test_contracts.test_audit_integrity_e1 import engine, client, append, destination
+from tests.test_contracts.test_controlled_request_fast_path import statements
+from tests.test_contracts.test_post027_migration_039 import pg_engine as native_pg
 
 
 def test_null_sequence_is_failure_and_excluded_from_known_break_export(client, engine):
@@ -179,19 +186,111 @@ def test_gap_is_explicitly_chained_without_recursive_triggers(engine, tier_licen
         assert verify(c)['ok']
 
 
-def test_siem_sweeper_refreshes_shared_sqlite_license_deadline(engine, tier_license):
-    from modules.system.audit_siem import licensed_destinations
-    tier_license('enterprise')
-    writes = []
+@pytest.mark.parametrize('provider', ['sqlite', 'postgres'])
+def test_siem_sweeper_refreshes_shared_license_deadline(provider, request, tier_license):
+    if provider == 'postgres':
+        from core.schema import bootstrap_database
+        engine = request.getfixturevalue('native_pg')
+        bootstrap_database(engine)
+    else:
+        engine = request.getfixturevalue('engine')
+    deadline = tier_license('enterprise').expiry_deadline.timestamp()
+    transactions = []
+
     def observe(c, cursor, sql, params, ctx, many):
         if 'siem_until' in sql:
-            writes.append(sql)
+            transactions.append((sql.split()[0], c.get_transaction()))
+
     event.listen(engine, 'before_cursor_execute', observe)
     try:
-        licensed_destinations(engine)
+        destination(engine)
+        assert licensed_destinations(engine) == ['owned']
     finally:
         event.remove(engine, 'before_cursor_execute', observe)
-    assert len(writes) == 1
+    assert [verb for verb, _ in transactions] == ['SELECT', 'UPDATE', 'SELECT']
+    assert transactions[0][1] is not transactions[1][1]
+    with engine.connect() as c:
+        assert c.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar_one() == deadline
+    tier_license(None)
+    assert licensed_destinations(engine) == []
+    with engine.connect() as c:
+        assert c.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar_one() == 0
+
+
+def test_a_destination_disabled_while_the_deadline_refresh_waits_is_not_returned(engine, tier_license):
+    tier_license('enterprise')
+    destination(engine)
+    with engine.begin() as c:
+        c.execute(text('UPDATE audit_chain_state SET siem_until=0'))
+
+    def disable(dbapi_connection, record, proxy):
+        # The second checkout is the refresh: its read of the deadline is over.
+        checkouts.append(1)
+        if len(checkouts) == 2:
+            with engine.begin() as other:
+                other.execute(text('UPDATE audit_siem_destinations SET enabled=0'))
+
+    checkouts = []
+    event.listen(engine, 'checkout', disable)
+    try:
+        assert licensed_destinations(engine) == []
+    finally:
+        event.remove(engine, 'checkout', disable)
+
+
+def test_unchanged_siem_deadline_never_contends_with_writer(engine, tier_license):
+    tier_license('enterprise')
+    destination(engine)
+    with engine.connect() as writer:
+        assert writer.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
+        with engine.connect() as reader:
+            reader.exec_driver_sql('PRAGMA busy_timeout=20')
+        writer.exec_driver_sql('BEGIN IMMEDIATE')
+        with Session(engine) as db, statements(db) as sql:
+            assert licensed_destinations(engine) == ['owned']
+        assert all(query.startswith('SELECT') for query in sql)
+
+
+def test_concurrent_siem_refresh_updates_once(engine, tier_license):
+    deadline = tier_license('enterprise').expiry_deadline.timestamp()
+    destination(engine)
+    with engine.begin() as c:
+        c.execute(text('UPDATE audit_chain_state SET siem_until=0'))
+    ready = Barrier(2, timeout=5)
+    reads, changes = [], []
+
+    def observe(c, cursor, sql, *args):
+        if sql.startswith('SELECT siem_until'):
+            reads.append(c)
+            ready.wait()
+        elif sql.startswith('UPDATE audit_chain_state'):
+            changes.append(cursor.rowcount)
+
+    event.listen(engine, 'after_cursor_execute', observe)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert list(pool.map(licensed_destinations, [engine, engine])) == [['owned'], ['owned']]
+    finally:
+        event.remove(engine, 'after_cursor_execute', observe)
+    assert len(set(reads)) == 2
+    assert sorted(changes) == [0, 1]
+    with engine.connect() as c:
+        assert c.execute(text('SELECT siem_until FROM audit_chain_state WHERE id=1')).scalar_one() == deadline
+
+
+@pytest.mark.parametrize('step', ['reading destinations', 'daily check'])
+def test_audit_loop_logs_only_step_and_type(step, monkeypatch, caplog):
+    from modules.system import audit_integrity_job, audit_siem
+    fail = Mock(side_effect=ValueError('private row data'))
+    monkeypatch.setattr('core.db.current_engine', lambda: None)
+    monkeypatch.setattr(audit_siem, 'licensed_destinations', fail if step == 'reading destinations' else lambda _: [])
+    monkeypatch.setattr(audit_integrity_job, 'check_daily', fail)
+    monkeypatch.setattr(asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(audit_integrity_job.run())
+    failure, = [r for r in caplog.records if r.name == audit_integrity_job.log.name]
+    assert step in failure.message and 'ValueError' in failure.message
+    assert failure.exc_info is None and 'private row data' not in caplog.text
 
 
 @pytest.mark.parametrize('tier,days,expected', [('enterprise', 30, 90), ('enterprise', 0, 0),

@@ -108,15 +108,17 @@ async def run():
 
     try:
         while True:
+            step = 'reading destinations'
             try:
                 destinations = set(await asyncio.to_thread(licensed_destinations, current_engine()))
                 for destination in destinations - workers.keys():
                     workers[destination] = asyncio.create_task(worker(destination))
                 for destination in workers.keys() - destinations:
                     workers.pop(destination).cancel()
+                step = 'daily check'
                 await asyncio.to_thread(check_daily, current_engine())
             except Exception as exc:
-                log.error('Audit maintenance unavailable (%s)', type(exc).__name__)
+                log.error('Audit maintenance failed during %s (%s)', step, type(exc).__name__)
             await asyncio.sleep(10)
     finally:
         for task in workers.values():
