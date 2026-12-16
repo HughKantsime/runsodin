@@ -3,6 +3,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 import hashlib
 import json
+from random import Random
 from time import perf_counter
 
 import pytest
@@ -12,7 +13,7 @@ from core.attended_hours import DAYS, set_attended_hours
 from core.farm_time import set_farm_timezone
 from modules.jobs import not_before
 from modules.jobs.models import Job
-from modules.jobs.scheduler import Scheduler, SchedulerConfig
+from modules.jobs.scheduler import SKIP_MESSAGES, Scheduler, SchedulerConfig
 from modules.jobs.scheduler_job_order import get_job_order, ordered_jobs, set_job_order
 from tests.test_contracts.test_attended_hours import _config_client
 from tests.test_contracts.test_education_followup_queues import queued
@@ -52,6 +53,60 @@ def test_plan(review_db, planner, mode, first, digest):
     if digest is not None:
         plan = json.dumps(asdict(result), sort_keys=True, default=str).encode()
         assert hashlib.sha256(plan).hexdigest() == digest
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("case,expected", [
+    ("pinned", [(203, 204), (202, 201)]),
+    ("two_pins", [(202, 201), (201, 204)]),
+    ("slow_clear", [(202, 201), (203, 204)]),
+])
+def test_flexible_job_leaves_the_pinned_starts_free(review_db, planner, case, expected):
+    db = review_db
+    set_job_order(db, "attended_finish")
+    db.execute(text("UPDATE printers SET is_active=TRUE,api_type='moonraker',shared=FALSE WHERE id=204"))
+    db.execute(text("UPDATE jobs SET target_type='specific',target_filter='201' WHERE id=202"))
+    db.execute(text("UPDATE jobs SET target_type='specific',target_filter='204',duration_hours=2,hold=:hold "
+                    "WHERE id=201"), {"hold": case != "two_pins"})
+    if case == "slow_clear":
+        # A 04:45 finish on A waits less than a 06:00 finish on the fallback printer B.
+        db.execute(text("UPDATE jobs SET duration_hours=7.75 WHERE id=202"))
+        db.execute(text("UPDATE printers SET bed_clear_minutes=60 WHERE id=204"))
+    result = planner.run(db, NOW)
+    starts = [(a.job_id, a.printer_id) for a in result.assignments if a.start_time == NOW]
+    assert starts == expected
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_first_slot_never_loses_starts_to_queue_order(review_db, planner):
+    db = review_db
+    rng = Random(135)
+    db.execute(text("INSERT INTO printers(id,name,api_type,is_active,shared) VALUES(:id,:name,'moonraker',TRUE,FALSE)"),
+               [{"id": i, "name": str(i)} for i in range(301, 305)])
+    db.execute(text("INSERT INTO jobs(id,item_name,model_id,print_file_id,status,quantity,hold,priority,created_at) "
+                    "VALUES(:id,'Print',201,201,'pending',1,FALSE,3,:now)"),
+               [{"id": i, "now": NOW} for i in range(204, 208)])
+    for _ in range(25):
+        printers = range(301, rng.randint(303, 305))
+        jobs = range(201, rng.randint(203, 208))
+        fits = {j: rng.sample(printers, rng.randint(1, len(printers))) for j in jobs}
+        db.execute(text("UPDATE printers SET is_active=FALSE"))
+        db.execute(text("UPDATE printers SET is_active=TRUE,tags=:tags WHERE id=:id"),
+                   [{"id": p, "tags": json.dumps([str(j) for j in jobs if p in fits[j]])} for p in printers])
+        db.execute(text("UPDATE jobs SET hold=TRUE WHERE id BETWEEN 201 AND 207"))
+        db.execute(text("UPDATE jobs SET hold=FALSE,queue_position=id,required_tags=:tags,duration_hours=:hours "
+                        "WHERE id=:id"), [{"id": j, "tags": json.dumps([str(j)]),
+                                          "hours": rng.choice([2, 4, 9])} for j in jobs])
+        starts = {}
+        for mode in ("queue", "attended_finish"):
+            db.execute(text("UPDATE jobs SET status='pending',printer_id=NULL,scheduled_start=NULL,"
+                            "scheduled_end=NULL,match_score=NULL WHERE id BETWEEN 201 AND 207"))
+            set_job_order(db, mode)
+            db.commit()
+            result = planner.run(db, NOW)
+            assert result.scheduled_count == len(jobs), result.errors
+            starts[mode] = sum(a.start_time == NOW for a in result.assignments)
+        assert starts["attended_finish"] >= starts["queue"], (fits, starts)
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
@@ -170,8 +225,13 @@ def test_setting_requires_admin_and_paid_feature(review_db, tier_license):
     tier_license(None)
     assert admin.put("/api/config", json={"farm_timezone": "UTC"}).status_code == 200
     assert admin.get("/api/config").json()[key] == "attended_finish"
+    assert admin.put("/api/config", json={**payload, "auto_start_gap_seconds": 30}).status_code == 200
+    saved = admin.get("/api/config").json()
+    assert (saved[key], saved["auto_start_gap_seconds"]) == ("attended_finish", 30)
     for free in ("shortest_first", "queue"):
         assert admin.put("/api/config", json={key: free}).status_code == 200
+        assert admin.put("/api/config", json=payload).status_code == 403
+        assert admin.get("/api/config").json()[key] == free
 
 
 @pytest.mark.parametrize("native_engine", DATABASES, indirect=True)
@@ -204,16 +264,54 @@ def test_planner_protects_queue_head(review_db, planner, tier_license, case):
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
-def test_education_keeps_its_slot_between_generic_jobs(queued, planner, tier_license):
+@pytest.mark.parametrize("education", [None, "after_skips", "before_skips"])
+def test_impossible_jobs_leave_room_for_attended_order(queued, planner, tier_license, education, monkeypatch):
     db = queued
     tier_license("education")
     set_job_order(db, "attended_finish")
+    db.execute(text("UPDATE jobs SET status='cancelled' WHERE id IN (41,42,201)"))
+    if education:
+        _education_slot(db)
+    first_position = -30
+    if education == "before_skips":
+        first_position = 3
+        db.execute(text("UPDATE jobs SET queue_position=34 WHERE id=203"))
+    db.execute(text("INSERT INTO jobs(id,item_name,model_id,print_file_id,status,quantity,hold,priority,created_at,"
+                    "duration_hours,queue_position,not_before) "
+                    "VALUES(:id,'Print',201,201,'pending',:quantity,FALSE,3,:now,2,:pos,:later)"),
+               [{"id": i, "quantity": i % 2 or None, "pos": position, "now": NOW, "later": NOW + timedelta(days=10)}
+                for position, i in enumerate(range(300, 330), first_position)])
+    searched = []
+    find = planner._find_best_fit
+
+    def observe(**kwargs):
+        searched.append(kwargs["job"].id)
+        return find(**kwargs)
+
+    monkeypatch.setattr(planner, "_find_best_fit", observe)
+    result = planner.run(db, NOW)
+    assert [a.job_id for a in result.assignments] == ([203, 13, 202] if education else [203, 202])
+    assert result.skipped_count == 30
+    for i in range(300, 330):
+        assert result.waiting_reasons[i] == SKIP_MESSAGES["no_fit" if i % 2 else "unknown_quantity"]
+        assert searched.count(i) == i % 2
+
+
+def _education_slot(db):
     db.execute(text("UPDATE printers SET api_type='bambu',is_active=TRUE WHERE id=9"))
     db.execute(text("UPDATE jobs SET status='pending',quantity=1,duration_hours=1,priority=3,"
                     "created_at=:now,queue_position=2 WHERE id=13"), {"now": NOW})
     db.execute(text("UPDATE education_submissions SET status='pending' WHERE job_id=13"))
-    db.execute(text("UPDATE jobs SET status='cancelled' WHERE id IN (41,42)"))
     db.execute(text("UPDATE jobs SET target_type='specific',target_filter='201',queue_position="
                     "CASE id WHEN 202 THEN 1 WHEN 203 THEN 3 ELSE 4 END WHERE printer_id=201"))
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_education_keeps_its_slot_between_generic_jobs(queued, planner, tier_license):
+    db = queued
+    tier_license("education")
+    set_job_order(db, "attended_finish")
+    _education_slot(db)
+    db.execute(text("UPDATE jobs SET status='cancelled' WHERE id IN (41,42)"))
     result = planner.run(db, NOW)
     assert [a.job_id for a in result.assignments] == [203, 13, 202, 201], result.errors

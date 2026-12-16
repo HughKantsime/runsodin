@@ -1,8 +1,6 @@
 """Capacity planning and guarded assignment for the scheduler."""
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from itertools import groupby, islice
-from operator import attrgetter
 from typing import Optional, Dict, Tuple
 from sqlalchemy import literal_column, text
 from sqlalchemy.orm import Session
@@ -29,44 +27,100 @@ class _Candidate:
     cache: dict = field(default_factory=dict)
 
 
+def _slot_capacity(options, taken_job=None, taken_printer=None):
+    """Maximum simultaneous starts, optionally after removing one job and printer."""
+    owners = {}
+
+    def place(job, seen):
+        for printer in options[job]:
+            if printer == taken_printer or printer in seen:
+                continue
+            seen.add(printer)
+            if printer not in owners or place(owners[printer], seen):
+                owners[printer] = job
+                return True
+        return False
+
+    for job in options:
+        if job != taken_job:
+            place(job, set())
+    return len(owners)
+
+
+def _attended_fits(waiting):
+    """Each job's preferred fit that preserves the most starts at the earliest slot."""
+    fits = [[fit for _, fit, _ in c.cache.values() if fit] for c in waiting]
+    slot = min(f["job_start_slot"] for row in fits for f in row)
+    # When several maximum matchings exist, keep a sole compatible printer
+    # for a job that needs it. Equally restricted jobs still compete on standing.
+    sole = {row[0]["printer_id"] for row in fits if len(row) == 1 and row[0]["job_start_slot"] == slot}
+    options = {
+        i: {f["printer_id"]: f for f in row if f["job_start_slot"] == slot
+            and (len(row) == 1 or f["printer_id"] not in sole)}
+        for i, row in enumerate(fits)
+    }
+    capacity = _slot_capacity(options)
+    for i, choices in options.items():
+        for fit in sorted(choices.values(), key=lambda f: f["score"], reverse=True):
+            if 1 + _slot_capacity(options, i, fit["printer_id"]) == capacity:
+                yield i, fit
+                break
+
+
 def _attended_candidates(jobs, education_ids, prepare, find_fit, standing, printer_states, now):
     """Fill only generic slots, one at a time, against the last accepted assignment."""
     from modules.jobs.scheduler_job_order import age_cutoff, age_key
 
     cutoff = age_cutoff(now)
 
-    def rank(candidate):
-        if candidate is None or not candidate.fit:
-            return (float("inf"),)
-        job, fit = candidate.job, candidate.fit
+    def rank(job, fit):
         clear = printer_states[fit["printer_id"]].printer.bed_clear_minutes
         hours = job.known_duration
-        return (fit["job_start_slot"], *age_key(job, cutoff), hours is None,
-                standing(fit["start_time"], hours, clear))
+        return (*age_key(job, cutoff), hours is None, standing(fit["start_time"], hours, clear))
 
-    def generic_slots():
-        generic = (job for job in jobs if job.id not in education_ids)
-        for _, group in groupby(generic, attrgetter("effective_priority")):
-            waiting = [prepare(job) for job in islice(group, 25)]
-            while waiting:
-                for candidate in waiting:
-                    if candidate is not None:
-                        find_fit(candidate)
-                winner = min(range(len(waiting)), key=lambda i: rank(waiting[i]))
-                yield waiting.pop(winner)
-                following = next(group, None)
-                if following is not None:
-                    waiting.append(prepare(following))
+    generic = (job for job in jobs if job.id not in education_ids)
+    following = next(generic, None)
+    waiting = []
+    skipped = set()
 
-    slots = generic_slots()
+    def window(priority):
+        nonlocal following
+        for candidate in waiting:
+            yield candidate.job, candidate
+        while following is not None and following.effective_priority == priority:
+            original = following
+            following = next(generic, None)
+            yield original, prepare(original)
+
     for job in jobs:
         if job.id in education_ids:
             candidate = prepare(job)
             if candidate is not None:
                 find_fit(candidate)
             yield candidate
-        else:
-            yield next(slots)
+            continue
+        if job.id in skipped:
+            continue
+        ready = []
+        for original, candidate in window(job.effective_priority):
+            if candidate is not None:
+                find_fit(candidate)
+            if candidate is None or not candidate.fit:
+                # Return skips immediately, but consume their own queue positions
+                # so a later skip cannot move an Education job ahead of this slot.
+                skipped.add(original.id)
+                yield candidate
+                continue
+            ready.append(candidate)
+            if len(ready) == 25:
+                break
+        waiting = ready
+        if job.id in skipped or not waiting:
+            continue
+        winner, fit = min(_attended_fits(waiting), key=lambda pair: rank(waiting[pair[0]].job, pair[1]))
+        candidate = waiting.pop(winner)
+        candidate.fit = fit
+        yield candidate
 
 
 class SchedulerPlanning:

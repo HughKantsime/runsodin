@@ -36,6 +36,8 @@ def set_job_order(db, mode):
         from fastapi import HTTPException
         from license_manager import get_license
         if not get_license().has_feature(mode):
+            if get_job_order(db) == mode:
+                return
             raise HTTPException(403, "Finish when someone is there requires Pro, Education or Enterprise.",
                                 headers={"X-ODIN-License-Feature": mode})
     dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
