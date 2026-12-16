@@ -1,5 +1,4 @@
 """Offline API viewer, including the advertised /api/docs entry point."""
-import os
 import re
 from pathlib import Path
 
@@ -74,42 +73,3 @@ def test_missing_web_build_links_to_schema(production_client):
     assert page.status_code == 200
     assert "web build" in page.text and 'href="/farm/openapi.json"' in page.text
     assert "<script" not in page.text and not EXTERNAL.search(page.text)
-
-
-@pytest.mark.skipif(os.getenv("ODIN_BROWSER_RENDER") != "1", reason="Requires Chromium and a web build")
-def test_offline_swagger_try_it_out(tmp_path):
-    """Run after npm run build with ODIN_BROWSER_RENDER=1."""
-    from playwright.sync_api import expect, sync_playwright
-    from tests.test_contracts.test_cert_F_00_live import LiveOdin
-
-    assert (ROOT / "frontend/dist/assets/api-docs/init.js").is_file()
-    with LiveOdin(tmp_path, env={"SPOOLMAN_URL": ""}, license_tier=None) as odin, sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        page = browser.new_page(service_workers="block")
-        errors = []
-
-        def local_only(route):
-            if route.request.url.startswith(odin.url + "/"):
-                return route.continue_()
-            errors.append(route.request.url)
-            route.abort()
-
-        page.route("**/*", local_only)
-        page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-        page.goto(odin.url + "/api/v1/docs")
-        # Swagger virtualizes long lists, so filter before locating an offscreen operation.
-        expect(page.locator(".opblock").first).to_be_visible(timeout=60000)
-        # /health itself is hidden from OpenAPI. This is the documented handler.
-        path = "/api/v1/health"
-        page.get_by_placeholder("Filter by tag or path").fill(path)
-        operation = page.locator(f'.opblock-get:has([data-path="{path}"])')
-        expect(operation).to_be_visible(timeout=60000)
-        operation.locator(".opblock-summary-control").click()
-        operation.get_by_role("button", name="Try it out").click()
-        with page.expect_response(odin.url + path) as response:
-            operation.get_by_role("button", name="Execute").click()
-        assert response.value.request.method == "GET" and response.value.status == 200
-        expect(operation.locator(".live-responses-table tbody .response-col_status")).to_have_text("200")
-        assert not errors
-        browser.close()

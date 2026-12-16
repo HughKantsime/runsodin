@@ -88,6 +88,46 @@ def serve_build(ctx, origin, build_dir):
     ctx.route(lambda url: url.startswith(origin) and "/api/" not in url and "/health" not in url, serve)
 
 
+def test_api_docs_work_without_internet_under_the_normal_policy(build_dir, tmp_path):
+    from core.app_docs import docs_page
+    expect, outside, errors = pw_sync.expect, [], []
+
+    with LiveOdin(tmp_path, env={"SPOOLMAN_URL": ""}, license_tier=None) as odin, pw_sync.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        ctx = browser.new_context(service_workers="block")
+        # Later routes win: block everything, then allow ODIN's own files and API.
+        ctx.route("**/*", lambda route: (outside.append(route.request.url), route.abort()))
+        serve_build(ctx, odin.url, build_dir)
+        ctx.route(lambda url: url.startswith((odin.url + "/api/", odin.url + "/openapi.json")), lambda route: route.continue_())
+
+        def viewer(route):
+            # The test server may have no web build. Keep its real headers, policy included.
+            live = route.fetch()
+            assert "script-src 'self';" in live.headers["content-security-policy"]
+            headers = {k: v for k, v in live.headers.items() if k not in ("content-length", "content-encoding")}
+            route.fulfill(status=live.status, headers=headers, body=docs_page("", build_dir).body)
+
+        ctx.route(odin.url + "/api/v1/docs", viewer)
+        page = ctx.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+        page.goto(odin.url + "/api/docs")
+        # The viewer virtualizes long lists, so filter before locating an offscreen operation.
+        expect(page.locator(".opblock").first).to_be_visible(timeout=60000)
+        path = "/api/v1/health"
+        page.get_by_placeholder("Filter by tag or path").fill(path)
+        operation = page.locator(f'.opblock-get:has([data-path="{path}"])')
+        expect(operation).to_be_visible(timeout=60000)
+        operation.locator(".opblock-summary-control").click()
+        operation.get_by_role("button", name="Try it out").click()
+        with page.expect_response(odin.url + path) as response:
+            operation.get_by_role("button", name="Execute").click()
+        assert response.value.request.method == "GET" and response.value.status == 200
+        expect(operation.locator(".live-responses-table tbody .response-col_status")).to_have_text("200")
+        assert not outside and not errors
+        browser.close()
+
+
 def test_recovery_dialog_survives_double_escape_in_account_and_enrollment(build_dir, tmp_path):
     import pyotp
     expect = pw_sync.expect
