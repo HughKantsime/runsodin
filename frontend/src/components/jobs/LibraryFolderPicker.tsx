@@ -4,6 +4,7 @@ import { FolderOpen } from 'lucide-react'
 import { libraryFolders, type LibraryFolder } from '../../api/libraryFolders'
 import { useLicense } from '../../LicenseContext'
 import { canDo, getCurrentUser } from '../../permissions'
+import { formatSize } from '../../utils/shared'
 import { Button, Modal } from '../ui'
 
 interface Props {
@@ -38,6 +39,7 @@ export function FolderDialog({ sources, close, onAdded }: {
   sources: LibraryFolder[]; close: () => void; onAdded: Props['onAdded']
 }) {
   const client = useQueryClient()
+  const license = useLicense()
   const trail = useRef<HTMLElement>(null)
   const [folderId, setFolderId] = useState(sources[0].id)
   const [path, setPath] = useState('')
@@ -63,7 +65,7 @@ export function FolderDialog({ sources, close, onAdded }: {
   return <Modal isOpen onClose={() => { if (!add.isPending) close() }} title="Choose a print file" size="xl">
     <div className="space-y-3 text-left text-sm [overflow-wrap:anywhere]">
       <p>ODIN saves a copy in your library.</p>
-      <p>Files you add are not marked controlled.</p>
+      {license.hasFeature('controlled_parts') && <p>Files you add are not marked controlled.</p>}
       <label className="block">Library folder
         <select value={folderId} disabled={add.isPending} className="mt-1 block w-full rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2"
           onChange={event => { setFolderId(Number(event.target.value)); move('') }}>
@@ -93,7 +95,7 @@ export function FolderDialog({ sources, close, onAdded }: {
                   onClick={() => move(entry.path)}><FolderOpen size={16} className="mr-2 inline" aria-hidden="true" />{entry.name}</button>
                   : <strong>{entry.name}</strong>}
                 <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-                  {!entry.folder && entry.size.toLocaleString() + ' bytes · '}{new Date(entry.mtime_ns / 1e6).toLocaleString()}
+                  {!entry.folder && formatSize(entry.size / 1048576) + ' · '}{new Date(entry.mtime_ns / 1e6).toLocaleString()}
                 </p>
                 {entry.library && <p>{entry.library.state === 'same' ? 'In library' : 'Changed since you added it'}</p>}
               </div>

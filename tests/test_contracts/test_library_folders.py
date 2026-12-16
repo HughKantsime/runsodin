@@ -244,6 +244,37 @@ def test_bounded_pool(library, monkeypatch):
         release.set()
 
 
+def test_a_blocked_folder_does_not_hold_up_shutdown():
+    import subprocess
+    import sys
+    code = ('import threading\n'
+            'from modules.models_library import library_folders as io\n'
+            'started = threading.Event()\n'
+            'io._submit(lambda: (started.set(), threading.Event().wait()))\n'
+            'assert started.wait(5)\n')
+    backend = Path(__file__).parents[2] / 'backend'
+    subprocess.run([sys.executable, '-c', code], cwd=backend, env={**os.environ, 'PYTHONPATH': str(backend)},
+                   check=True, timeout=30)
+
+
+def test_a_source_pointed_elsewhere_forgets_its_old_files(library):
+    root, client, url, actor, engine = library
+    for name, body in (('prototype', b'G1 X1'), ('production', b'G1 X2')):
+        (root / name).mkdir()
+        (root / name / 'part.gcode').write_bytes(body)
+        os.utime(root / name / 'part.gcode', ns=(10**18, 10**18))
+    assert client.patch(url, json={'relpath': 'prototype'}).status_code == 200
+    first = client.post(url + '/files', json={'path': 'part.gcode'}).json()
+    assert client.patch(url, json={'name': 'Renamed'}).status_code == 200
+    assert client.get(url + '/browse').json()['entries'][0]['library']['print_file_id'] == first['id']
+    assert client.patch(url, json={'relpath': 'production'}).status_code == 200
+    assert client.get(url + '/browse').json()['entries'][0]['library'] is None
+    second = client.post(url + '/files', json={'path': 'part.gcode'})
+    assert second.status_code == 200 and second.json()['id'] != first['id']
+    with engine.connect() as c:
+        assert c.scalar(text('SELECT count(*) FROM print_files')) == 2
+
+
 def test_validation_status_paging_and_truncation(library, monkeypatch):
     from modules.models_library import library_folders as io
     root, client, url, actor, engine = library

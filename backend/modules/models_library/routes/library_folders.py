@@ -94,6 +94,9 @@ def _save(db, body, source=None):
         if source:
             db.execute(text('UPDATE library_folders SET name=:name,relpath=:relpath,org_id=:org_id,'
                             'excludes=:excludes,updated_at=CURRENT_TIMESTAMP WHERE id=:id'), params)
+            if values['relpath'] != source['relpath']:
+                # The same name in another folder is another file.
+                db.execute(text('DELETE FROM library_folder_files WHERE folder_id=:id'), params)
             action = 'library_folder_changed'
         else:
             values['id'] = execute_insert_returning_id(db, 'INSERT INTO library_folders(name,relpath,org_id,excludes) '

@@ -1,13 +1,13 @@
-"""Read-only mounted library. All mount operations, including close, run on two dedicated workers."""
+"""Read-only mounted library. All mount operations, including close, run on at most two threads of their own."""
 import asyncio
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import asynccontextmanager, contextmanager, ExitStack
 from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 from queue import SimpleQueue
 import stat
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 
 from fastapi import HTTPException
 
@@ -23,7 +23,6 @@ LIST_TIMEOUT = 20
 READ_TIMEOUT = 60
 MAX_ENTRIES = 10_000
 PAGE_SIZE = 200
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='library-folder')
 _slots = BoundedSemaphore(2)
 
 
@@ -129,13 +128,28 @@ def list_directory(source, path, page):
 def _submit(fn, *args):
     if not _slots.acquire(blocking=False):
         raise HTTPException(504, TIMEOUT)
+    task = Future()
+    task.set_running_or_notify_cancel()
+
+    def run():
+        result = error = None
+        try:
+            result = fn(*args)
+        except BaseException as exc:
+            error = exc
+        # A timed-out syscall still owns its slot until it actually returns.
+        _slots.release()
+        if error is None:
+            task.set_result(result)
+        else:
+            task.set_exception(error)
+
     try:
-        task = _pool.submit(fn, *args)
+        # Daemon: a share that never answers must not hold up ODIN's shutdown, as a thread pool would.
+        Thread(target=run, name='library-folder', daemon=True).start()
     except BaseException:
         _slots.release()
         raise
-    # A timed-out syscall still owns its worker until it actually returns.
-    task.add_done_callback(lambda _: _slots.release())
     return task
 
 

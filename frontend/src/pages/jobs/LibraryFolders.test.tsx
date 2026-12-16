@@ -6,9 +6,9 @@ import Settings from '../../components/admin/LibraryFolders'
 import Upload from './Upload'
 import fixture from '../../test-fixtures/cert-C-upload-wire.json'
 
-const state = vi.hoisted(() => ({ tier: 'enterprise', group_id: null as number | null }))
+const state = vi.hoisted(() => ({ tier: 'enterprise', group_id: null as number | null, controlled: true }))
 vi.mock('../../permissions', () => ({ getCurrentUser: () => ({ role: 'admin', ...state }), canDo: () => true }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: state.tier, hasFeature: () => true }) }))
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: state.tier, hasFeature: () => state.controlled }) }))
 vi.mock('../../api', () => ({
   filaments: { combined: async () => [] }, printFiles: { list: async () => [] },
   getApprovalSetting: async () => ({ require_job_approval: false }), printers: { list: async () => [] },
@@ -32,7 +32,7 @@ function mount(view: React.ReactNode, data: unknown = { configured: true, folder
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>{view}</MemoryRouter></QueryClientProvider>)
   return fetch
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); state.tier = 'enterprise'; state.group_id = null })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); state.tier = 'enterprise'; state.group_id = null; state.controlled = true })
 
 it('hides both surfaces on Education', () => {
   state.tier = 'education'
@@ -112,6 +112,13 @@ it('keeps the chooser open on add failure', async () => {
   expect(screen.getByRole('dialog')).toBeInTheDocument()
 })
 
+it('mentions controlled parts only where the feature is on', async () => {
+  state.controlled = false
+  mount(<Upload />, undefined, async () => Response.json({ entries: [file], total: 1 }))
+  fireEvent.click(await screen.findByText(button))
+  expect(await screen.findByText(/^1 KB/)).toBeInTheDocument()
+  expect(screen.queryByText(/marked controlled/)).toBeNull()
+})
 it('shows no picker until there are sources', async () => {
   mount(<><Settings /><Upload /></>, { configured: true, folders: [] })
   expect(await screen.findByText('No folders added yet.')).toBeInTheDocument()
