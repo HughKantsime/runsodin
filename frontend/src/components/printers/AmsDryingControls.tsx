@@ -25,48 +25,59 @@ function UnitControl({ printerId, unit, control, active }: {
     return () => window.clearTimeout(timer)
   }, [waiting, active])
   const button = useRef<HTMLButtonElement>(null)
-  const send = useMutation({
-    networkMode: 'always',
-    mutationFn: async (body: DryingStart | { stop: true; hardware_id?: number }) => {
-      if (!onlineManager.isOnline() || !navigator.onLine) throw new Error('You are offline. No request was sent.')
-      return 'stop' in body ? stopAmsDrying(printerId, unit, body.hardware_id) : startAmsDrying(printerId, unit, body)
-    },
+  const options = {
+    networkMode: 'always' as const,
     retry: false,
+    onMutate: () => {
+      if (!onlineManager.isOnline() || !navigator.onLine) throw new Error('You are offline. No request was sent.')
+    },
+  }
+  const refresh = () => {
+    setEditing(null)
+    client.invalidateQueries({ queryKey: ['ams-current', printerId] })
+    client.invalidateQueries({ queryKey: ['printer', String(printerId)] })
+  }
+  const begin = useMutation({
+    ...options,
+    mutationFn: (body: DryingStart) => startAmsDrying(printerId, unit, body),
     onSettled: (data, error, body) => {
-      setEditing(null)
       const unanswered = error?.message.includes('It may still have started.') || error?.message.startsWith('Network error.')
-      if (!('stop' in body) && (data || unanswered)) {
-        setWaiting(body.hardware_id)
-      }
-      client.invalidateQueries({ queryKey: ['ams-current', printerId] })
-      client.invalidateQueries({ queryKey: ['printer', String(printerId)] })
+      if (data || unanswered) setWaiting(body.hardware_id)
+      refresh()
     },
   })
-  if (!control && send.isIdle) return null
+  const stop = useMutation({
+    ...options,
+    mutationFn: (hardwareId: number | undefined) => stopAmsDrying(printerId, unit, hardwareId),
+    onSettled: refresh,
+  })
+  // Stop supersedes an in-flight start, even if its reply arrives first.
+  const latest = stop.isIdle ? begin : stop
+  if (!control && latest.isIdle) return null
   const start = waiting == null && control && 'reason' in control ? control : null
   const complete = start?.hardware_id != null && start.temp_c && start.hours && start.max_hours && start.filament
   const reason = start?.reason || (start && !complete ? 'Wait for the printer to report the filament.' : null)
   const open = editing != null && editing === start?.hardware_id && !reason
-  const stopId = (control?.stop && control.hardware_id != null) ? control.hardware_id : waiting ?? undefined
-  const pending = send.isPending
+  const stopId = begin.isPending ? begin.variables.hardware_id : (control?.stop ? control.hardware_id : null) ?? waiting ?? undefined
+  const pending = begin.isPending || stop.isPending
   const inputId = `drying-${printerId}-${unit}`
   return (
     <section aria-label={`AMS ${unit} drying`} className="my-3 min-w-0 space-y-2 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-3 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-2">
         <strong>AMS {unit}</strong>
         <span className="rounded-full border border-amber-600/50 bg-amber-600/10 px-2 py-0.5 text-xs">Experimental</span>
-        {(control?.stop || waiting != null) && <Button variant="secondary" className="min-h-11 min-w-11" disabled={pending}
-          onClick={() => send.mutate({ stop: true, hardware_id: stopId })}>Stop drying</Button>}
+        {(control?.stop || waiting != null || pending) && <Button variant="secondary" className="min-h-11 min-w-11" disabled={stop.isPending}
+          onClick={() => stop.mutate(stopId)}>Stop drying</Button>}
         {start && <button type="button" ref={button} hidden={!!open} disabled={!!reason || pending}
           aria-describedby={reason ? inputId : undefined} className="min-h-11 min-w-11 rounded-md border px-3 disabled:opacity-60"
-          onClick={() => { send.reset(); setEditing(start.hardware_id) }}>Dry filament</button>}
+          onClick={() => { begin.reset(); stop.reset(); setEditing(start.hardware_id) }}>Dry filament</button>}
       </div>
       {reason && <p id={inputId}>{reason}</p>}
       {open && start && <form className="space-y-2" key={`${start.filament}-${start.temp_c}-${start.hours}-${start.max_hours}`}
         onSubmit={event => {
           event.preventDefault()
           const data = new FormData(event.currentTarget)
-          if (!pending) send.mutate({ temp_c: Number(data.get('temp_c')), hours: Number(data.get('hours')), hardware_id: editing })
+          if (!pending) begin.mutate({ temp_c: Number(data.get('temp_c')), hours: Number(data.get('hours')), hardware_id: editing })
         }}>
         <p>{materialLabel(start.filament)} sets the limit of {start.temp_c} °C.</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -85,8 +96,8 @@ function UnitControl({ printerId, unit, control, active }: {
             onClick={() => { setEditing(null); requestAnimationFrame(() => button.current?.focus()) }}>Cancel</Button>
         </div>
       </form>}
-      <p role="status">{pending ? 'Waiting for the printer…' : send.data?.message}</p>
-      {send.error && <p role="alert">{send.error.message}</p>}
+      <p role="status">{latest.isPending ? 'Waiting for the printer…' : latest.data?.message}</p>
+      {latest.error && <p role="alert">{latest.error.message}</p>}
     </section>
   )
 }
@@ -111,7 +122,7 @@ export default function AmsDryingControls({ printer }: { printer: Printer }) {
     if (reading.status === 'off') continue
     active.add(reading.unit)
     const currentControl = controls.get(reading.unit)
-    if (!currentControl?.stop) controls.set(reading.unit, reading.status === 'stopping'
+    if (!currentControl?.stop) controls.set(reading.unit, reading.status === 'stopping' || current.data?.can_stop_drying !== true
       ? undefined : { stop: true, hardware_id: currentControl?.hardware_id })
   }
   return <>{Array.from(controls, ([number, control]) => (

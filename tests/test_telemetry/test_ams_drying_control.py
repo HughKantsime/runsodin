@@ -49,7 +49,8 @@ def test_exact_command(config, client, monkeypatch, hardware, number, starting):
     client.answer_status = lambda: report(client, packet)
     reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
     check = Mock(return_value=limits(3, ['PLA', 'TPU']) if starting else None)
-    code, message = control_drying(config, number, START if starting else None, check, timeout=.5)
+    code, message = control_drying(config, number, START if starting else None, check,
+                                   hardware_id=hardware, timeout=.5)
     assert code == 200 and f'AMS {number}' in message
     check.assert_called_once_with(packet['ams']['ams'][-1], packet)
     assert commands(client) == [PUSHALL, {'print': {
@@ -147,13 +148,15 @@ def test_repeated_full_reports_do_not_hold_back_a_command(config, client, starti
         report(client, {'ams': {'ams': [{'id': '0', 'humidity': '4'}]}})
         return limits(3, ['PLA'])
 
-    assert control_drying(config, 1, START if starting else None, check, timeout=.5)[0] == 200
+    assert control_drying(config, 1, START if starting else None, check, hardware_id=0, timeout=.5)[0] == 200
 
 
 @pytest.mark.parametrize('change', [
     {'fun2': '10D7'}, {'ams': {'ams_exist_bits': '0'}}, {'ams': {'ams': [{'id': '0', 'info': '13'}]}},
     {'ams': {'ams': [{'id': '0', 'dry_sf_reason': [2]}]}}, {'ams': {'ams': [{'id': '0', 'tray': [{'id': '0', 'tray_type': 'PA'}]}]}},
     {'ams': {'ams': 'x'}}, {'gcode_state': None}, {'gcode_state': 'IDLE', 'ams': {'ams': []}},
+    {'printer_type': 'H3C'}, {'machine_type': 'P3C'}, {'model': 'H3C'}, {'reported_model': 'P3C'},
+    {'ams': {'ams': [{'id': '32'}]}}, {'ams': {'ams': [{'id': '033'}]}}, {'ams': None}, {'ams': []},
 ])
 def test_relevant_change_stops_a_start_but_not_a_stop(config, client, change):
     client.answer_status = lambda: report(client, status())
@@ -165,7 +168,7 @@ def test_relevant_change_stops_a_start_but_not_a_stop(config, client, change):
 
     assert control_drying(config, 1, START, check, timeout=.5)[0] == 409
     assert commands(client) == [PUSHALL]
-    assert control_drying(config, 1, None, check, timeout=.5)[0] == 200
+    assert control_drying(config, 1, None, check, hardware_id=0, timeout=.5)[0] == 200
 
 
 @pytest.mark.parametrize('case,expected', [('success', 200), ('refusal', 409), ('raw', 409),
@@ -186,7 +189,7 @@ def test_only_matching_replies_count(config, client, case, expected):
 
     reply_to_command(client, respond)
     code, message = control_drying(config, 1, None if case == 'stop_silence' else START,
-                                   lambda *_: limits(3, ['PLA']), timeout=.08)
+                                   lambda *_: limits(3, ['PLA']), hardware_id=0, timeout=.08)
     assert code == expected and len(commands(client)) == 2 and 'private' not in message
     if expected == 503:
         assert ('still be heating' if case == 'stop_silence' else 'still have started') in message
@@ -303,8 +306,33 @@ def test_stop_accepts_complete_partial_after_incomplete_full(config, client):
     client.answer_status = lambda: (report(client, first), report(client, last))
     reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
     check = Mock()
-    assert control_drying(config, 1, None, check, timeout=.5)[0] == 200
+    assert control_drying(config, 1, None, check, hardware_id=0, timeout=.5)[0] == 200
     check.assert_called_once_with(last['ams']['ams'][0], last)
+
+
+def test_missing_physical_trays_lower_the_limit_without_a_mask():
+    unit = {'id': 1, 'tray': [{'id': 2, 'tray_type': 'PA'}]}
+    load = live_materials(unit, {})
+    assert load == ['Unknown', 'Unknown', 'PA', 'Unknown']
+    assert limits(3, load).temp_c == 45
+    assert live_materials(unit, {'tray_exist_bits': '40'}) == ['PA']
+    assert live_materials({'id': 128, 'tray': [{'id': 0, 'tray_type': 'PA'}]}, {}) == ['PA']
+
+
+def test_stop_waits_for_the_known_id_even_when_its_rank_changes(config, client):
+    last = {'fun2': '20', 'ams': {'ams': [{'id': '128', 'info': '64'}]}}
+    client.answer_status = lambda: (report(client, status(1)), report(client, last))
+    reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
+    assert control_drying(config, 2, None, Mock(), hardware_id=128, timeout=.5)[0] == 200
+    assert commands(client)[1]['print']['ams_id'] == 128
+
+
+def test_unbound_stop_waits_for_the_mask_even_after_a_full_report(config, client):
+    last = {'fun2': '20', 'ams': {'ams_exist_bits': '10', 'ams': [{'id': '128', 'info': '64'}]}}
+    client.answer_status = lambda: (report(client, status()), report(client, last))
+    reply_to_command(client, lambda cmd: report(client, dict(cmd, result='success')))
+    assert control_drying(config, 1, None, Mock(), timeout=.5)[0] == 200
+    assert commands(client)[1]['print']['ams_id'] == 128
 
 
 @pytest.mark.parametrize('count', [1, 20])

@@ -14,8 +14,9 @@ const printer = { id: 9, api_type: 'bambu' } as Printer
 
 afterEach(() => { cleanup(); vi.useRealTimers(); onlineManager.setOnline(true); vi.resetAllMocks(); access.edit = true })
 
-function mount(control?: DryingControl, changes = {}, answer = async () => ({ message: 'The printer agreed.' })) {
-  const data = { units: [{ unit: 0, drying_control: control }] }
+function mount(control?: DryingControl, changes = {}, answer = async () => ({ message: 'The printer agreed.' }),
+  canStop: boolean | null = true) {
+  const data = { can_stop_drying: canStop ?? undefined, units: [{ unit: 0, drying_control: control }] }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(['ams-current', 9], data)
   api.mockImplementation(async (_, init) => init?.method === 'POST' ? answer() : data)
@@ -38,6 +39,37 @@ it('hides stop without edit permission', () => {
   access.edit = false
   mount({ stop: true })
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+it.each([false, null])('requires a positive server permission for a card-only stop (%s)', canStop => {
+  mount(undefined, { ams_drying: [{ unit: 0, status: 'error' }] }, undefined, canStop)
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+it.each(['success', 'failure'])('lets Stop interrupt a pending Start and keeps its message after late %s', async result => {
+  let finishStart!: () => void
+  let finishStop!: () => void
+  const started = new Promise<{ message: string }>((resolve, reject) => {
+    finishStart = () => result === 'success' ? resolve({ message: 'Started.' }) : reject(new Error('Start failed.'))
+  })
+  const stopped = new Promise<{ message: string }>(resolve => { finishStop = () => resolve({ message: 'Stopped.' }) })
+  const answer = vi.fn().mockReturnValueOnce(started).mockReturnValueOnce(stopped)
+  mount(ready, {}, answer)
+  fireEvent.click(screen.getByText('Dry filament'))
+  fireEvent.click(screen.getByText('Dry'))
+  const stop = await screen.findByRole('button', { name: 'Stop drying' })
+  expect(stop).toBeEnabled()
+  expect(screen.getByText('Dry')).toBeDisabled()
+  fireEvent.click(stop)
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/printers/9/ams/1/drying/stop?hardware_id=128', { method: 'POST', quiet: true }))
+  expect(stop).toBeDisabled()
+  expect(screen.getByText('Dry')).toBeDisabled()
+  finishStop()
+  expect(await screen.findByText('Stopped.')).toHaveAttribute('role', 'status')
+  await act(async () => { finishStart(); await started.catch(() => {}); await new Promise(resolve => setTimeout(resolve, 10)) })
+  expect(screen.getByRole('status')).toHaveTextContent('Stopped.')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(answer).toHaveBeenCalledTimes(2)
 })
 
 it('shows the reason even when the button cannot be focused', () => {

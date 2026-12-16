@@ -39,6 +39,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- You can stop AMS drying while a start request is still pending. ODIN also blocks repeat starts for 30 seconds and limits drying to 45 °C when the printer leaves a slot unaccounted for.
 - AMS drying checks the current filament and printer activity before starting. You can stop drying while waiting for the printer to confirm it started, even on a shared or inactive printer.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - On busy farms, filament shortage alerts are less likely to arrive an hour late because ODIN was saving something else at that moment.

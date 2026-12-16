@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from core.material_identity import canonical_reported_material
 from core.printer_utils import is_idle_state
+from modules.printers.printer_models import rack_layout, rack_unit_layout
 from modules.printers.telemetry.bambu.ams_identity import ams_slot_number, tray_exists
 
 # Bambu Studio idle profiles (DevDryer.cpp): AMS 2 Pro (°C, hours), HT, cooling °C.
@@ -103,16 +104,20 @@ def dryer_info(hardware, fields, fun2):
         reason = refusal(reasons[0])
     elif info >> 4:
         reason = 'The AMS is not off. Check the AMS before starting drying.'
-    return {'id': hardware, 'kind': info & 15, 'reason': reason}
+    return {'id': hardware, 'kind': info & 15, 'reason': reason, 'active': bool(info >> 4)}
 
 
-def resolve_unit(packet, number, starting):
-    """Resolve the displayed one-based rank using only IDs in this report."""
-    from modules.printers.printer_models import rack_layout, rack_unit_layout
+def _rack_model(packet):
+    return rack_layout(packet.get('printer_type'), packet.get('machine_type'), packet.get('model'),
+                       packet.get('reported_model'))
+
+
+def resolve_unit(packet, number, starting, hardware_id=None):
+    """A known stop target is independent of its rank in a partial report."""
     from modules.printers.monitors.ams_environment import _present_units
     root = packet.get('ams')
     units = root.get('ams') if isinstance(root, dict) else None
-    if rack_layout(packet.get('printer_type'), packet.get('machine_type'), packet.get('model')):
+    if _rack_model(packet):
         return None, RACK
     if not isinstance(units, list) or not 1 <= number <= 12:
         return None, MISMATCH
@@ -126,6 +131,11 @@ def resolve_unit(packet, number, starting):
         if ams_slot_number(hardware, 0) is None or hardware in by_id:
             return None, MISMATCH
         by_id[hardware] = unit
+    if not starting:
+        if hardware_id is not None:
+            return (by_id[hardware_id], None) if hardware_id in by_id else (None, MISMATCH)
+        if 'ams_exist_bits' not in root:
+            return None, MISMATCH
     present = set(by_id)
     if 'ams_exist_bits' in root:
         present = _present_units(root)
@@ -141,7 +151,7 @@ def resolve_unit(packet, number, starting):
 
 def live_unit(packet, number, starting, hardware_id=None):
     from modules.printers.monitors.mqtt_telemetry import _hex
-    unit, reason = resolve_unit(packet, number, starting)
+    unit, reason = resolve_unit(packet, number, starting, hardware_id)
     if reason:
         return None, reason
     hardware = int(unit['id'])
@@ -161,8 +171,9 @@ def live_unit(packet, number, starting, hardware_id=None):
 
 def _safety_facts(packet):
     from modules.printers.monitors.mqtt_telemetry import _hex
-    root = packet.get('ams')
-    root = root if isinstance(root, dict) else {}
+    root = packet.get('ams', {})
+    if not isinstance(root, dict) or _rack_model(packet):
+        raise ValueError
     facts = {}
     if 'fun2' in packet:
         facts['fun2'] = (_hex(packet['fun2']) or 0) & 32
@@ -176,6 +187,8 @@ def _safety_facts(packet):
             facts['units'] = sorted(str(u.get('id')) for u in units)
         for unit in units:
             name = str(unit.get('id'))
+            if rack_unit_layout(int(name)) or unit.get('zone_info'):
+                raise ValueError
             if 'info' in unit:
                 facts[name, 'info'] = _hex(unit['info'])
             if 'dry_sf_reason' in unit:
@@ -224,4 +237,4 @@ def live_materials(unit, root):
         return [labels.get(slot) or 'Unknown' for slot in slots if tray_exists(bits, slot)] or None
     if not any(labels.values()):
         return None
-    return [label or 'Unknown' for label in labels.values()]
+    return [labels.get(slot) or 'Unknown' for slot in slots]

@@ -1,5 +1,5 @@
 """AMS environment routes — AMS telemetry, current readings, RFID refresh, slot configuration."""
-from core.license_lock import require_hardware
+from core.license_lock import printer_allowed_now, require_hardware
 from core.base import FilamentType, slot_filament_value
 
 import logging
@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel as PydanticBaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from modules.printers.ams_humidity import drying_reading, humidity_scale, latest_readings, reported_percent, zone_labels
@@ -90,7 +91,7 @@ async def get_ams_environment(
 
 
 @router.get("/printers/{printer_id}/ams/current", tags=["AMS"])
-async def get_ams_current(printer_id: int, db: Session = Depends(get_db),
+async def get_ams_current(request: Request, printer_id: int, db: Session = Depends(get_db),
                           current_user: dict = Depends(require_role("viewer", scope="read:printers"))):
     """Get latest AMS environmental readings for a printer.
 
@@ -119,10 +120,10 @@ async def get_ams_current(printer_id: int, db: Session = Depends(get_db),
             "drying": drying_reading(row, now),
         })
 
-    if (printer.api_type == "bambu" and check_org_write(current_user, printer.org_id, operate=True)
-            and units):
+    can_stop = _can_stop_drying(request, db, printer, current_user)
+    if can_stop and units:
         _drying_options(db, printer, units)
-    return {"printer_id": printer_id, "units": units}
+    return {"printer_id": printer_id, "units": units, "can_stop_drying": can_stop}
 
 
 # ====================================================================
@@ -401,6 +402,16 @@ def _drying_rack(db, printer):
         printer.id, host=printer.api_host, serial=serial, tag_read_db=db)
 
 
+def _can_stop_drying(request, db, printer, actor):
+    if printer.api_type != 'bambu' or not check_org_write(actor, printer.org_id, operate=True):
+        return False
+    try:
+        require_action("printers.edit", scope="write:printers")(request, actor, db)
+    except HTTPException:
+        return False
+    return printer_allowed_now(db, printer.id) and not _drying_rack(db, printer)
+
+
 def _drying_busy(db, printer):
     from core.crypto import decrypt
     from core.printer_utils import get_printer_api_key
@@ -435,13 +446,22 @@ def _roster_id(roster, number):
         return ids[number - 1]
 
 
-def _matches_unit(roster, number, hardware, hints, *, allow_unbound=False):
+def _stop_id(roster, number, hints):
+    hardware = _roster_id(roster, number)
+    if hardware is not None:
+        return hardware
+    hint = hints.get(str(number - 1))
+    if isinstance(hint, dict) and type(hint.get('id')) is int:
+        return hint['id']
+
+
+def _matches_unit(roster, number, hardware, hints):
     hint = hints.get(str(number - 1))
     if hint is not None and (not isinstance(hint, dict) or type(hint.get('id')) is not int or hint['id'] != hardware):
         return False
     if roster is not None:
         return _roster_id(roster, number) == hardware
-    return hint is not None or allow_unbound
+    return hint is not None
 
 
 def _loaded_materials(printer, hardware):
@@ -479,17 +499,13 @@ def _drying_options(db, printer, units):
         return
     blocked = _start_refusal(db, printer)
     hidden = blocked and blocked[0] == 403
-    if _drying_rack(db, printer):
-        return
     for unit in units:
         status = unit['drying'] and unit['drying']['status']
         hint = hints.get(str(unit['unit']))
         dryer = isinstance(hint, dict) and hint.get('kind') in (3, 4)
-        if status not in (None, 'off') or (status is None and dryer):
+        if status not in (None, 'off') or (dryer and (status is None or hint.get('active') is True)):
             # Offer a stop whenever the heater could be on, including when its state is unknown.
-            hardware = hint.get('id') if isinstance(hint, dict) else None
-            if type(hardware) is not int:
-                hardware = _roster_id(printer.ams_reported_units, unit['unit'] + 1)
+            hardware = _stop_id(printer.ams_reported_units, unit['unit'] + 1, hints)
             unit['drying_control'] = {'stop': True, **({'hardware_id': hardware} if hardware is not None else {})}
             continue
         if hidden or not dryer:
@@ -569,18 +585,15 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
             printer, config = _drying_checks(fresh, printer_id, current, starting)
             if config != bound:
                 raise HTTPException(409, 'The printer settings changed. Check the printer and try again.')
-            hardware = int(target['id'])
-            root = packet['ams']
-            unbound = not starting and ('ams_exist_bits' in root or isinstance(packet.get('gcode_state'), str))
-            if (not _matches_unit(roster, unit, hardware, hints, allow_unbound=unbound)
-                    or not _matches_unit(printer.ams_reported_units, unit, hardware,
-                                         _dryer_hints(fresh, printer_id), allow_unbound=unbound)):
-                raise HTTPException(409, ams_drying.MISMATCH)
             if starting:
+                hardware = int(target['id'])
+                if (not _matches_unit(roster, unit, hardware, hints)
+                        or not _matches_unit(printer.ams_reported_units, unit, hardware, _dryer_hints(fresh, printer_id))):
+                    raise HTTPException(409, ams_drying.MISMATCH)
                 materials = _loaded_materials(printer, hardware)
                 kind = int(target['info'][-1], 16)
                 try:
-                    live = ams_drying.live_materials(target, root)
+                    live = ams_drying.live_materials(target, packet['ams'])
                 except ValueError:
                     raise HTTPException(409, ams_drying.UNKNOWN) from None
                 stored = ams_drying.limits(kind, materials)
@@ -595,30 +608,41 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
     try:
         if unexpected_body:
             raise HTTPException(422, 'Leave the request body empty to stop drying.')
+        if hardware_id is not None:
+            if not re.fullmatch('[0-9]{1,3}', hardware_id):
+                raise HTTPException(422, 'Enter the AMS hardware ID as a whole number.')
+            hardware_id = int(hardware_id)
         if not 1 <= unit <= 12 or str(unit) != request.path_params['unit']:
             raise HTTPException(422, 'Choose an AMS number from 1 to 12.')
         initial, bound = _drying_checks(db, printer_id, actor, starting)
         hints = _dryer_hints(db, printer_id)
         roster = initial.ams_reported_units
         key = 'ams.drying.start.' + serial_target_key('bambu', bound.transport.serial)
+        lease = None
         if starting:
-            token = ams_drying_lease.acquire(db, key)
-            if not token:
+            hardware_id = body.hardware_id
+            lease = ams_drying_lease.acquire(db, key)
+            if not lease:
+                if ams_drying_lease.state(db, key) == 'sent':
+                    raise HTTPException(409, 'A request to start drying was just sent. Wait for the printer to report it.')
                 raise HTTPException(409, 'Another request to start drying is being sent.')
+            db.commit()
         else:
-            ams_drying_lease.cancel(db, key)
-        db.commit()
+            if hardware_id is None:
+                hardware_id = _stop_id(roster, unit, hints)
+            try:
+                ams_drying_lease.cancel(db, key)
+            except SQLAlchemyError:
+                # A busy database must not hold back a stop.
+                db.rollback()
+                log.warning('Could not clear a pending drying start for printer %s', printer_id)
         try:
             code, message = control_drying(
-                bound.transport, unit, body, recheck,
-                hardware_id=body.hardware_id if starting else hardware_id,
-                require_full_stop=not starting and roster is None and hints.get(str(unit - 1)) is None,
-                lease_valid=(lambda: ams_drying_lease.held(engine, key, token)) if starting else None,
+                bound.transport, unit, body, recheck, hardware_id=hardware_id, lease=lease,
             )
         finally:
-            if starting:
-                ams_drying_lease.release(db, key, token)
-                db.commit()
+            if lease:
+                lease.release_if_unsent()
     except HTTPException as exc:
         code, message = exc.status_code, exc.detail
         headers = exc.headers
@@ -648,7 +672,7 @@ async def _has_stop_body(request: Request):
 @router.post("/printers/{printer_id}/ams/{unit}/drying/stop", tags=["AMS"])
 def stop_ams_drying(
     request: Request, printer_id: int, unit: int,
-    hardware_id: int | None = Query(default=None),
+    hardware_id: str | None = Query(default=None),
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
     db: Session = Depends(get_db), has_body=Depends(_has_stop_body),
 ):

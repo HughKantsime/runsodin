@@ -417,6 +417,7 @@ export type DryingControl = { stop: true; hardware_id?: number } | {
 }
 
 export interface AmsCurrentData {
+  can_stop_drying: boolean;
   units: Array<{
     drying?: AmsDryingReading | null;
     drying_control?: DryingControl;

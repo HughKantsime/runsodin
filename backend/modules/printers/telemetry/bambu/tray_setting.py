@@ -27,10 +27,10 @@ class TraySettingAdapter(BambuCommandAdapter):
         self.disconnected = threading.Event()
         self.drying_start = None
         self.drying_unit = None
-        self.require_full_stop = False
+        self.hardware_id = None
         self.incomplete = deque(maxlen=20)
         self.drying_report = None
-        self.lease_valid = None
+        self.lease = None
         self.cancelled = False
         self.report_changed = threading.Event()
         self.drying_sent = False
@@ -65,13 +65,11 @@ class TraySettingAdapter(BambuCommandAdapter):
             if self.drying_start and safety_changed(self.drying_report, packet):
                 self.report_changed.set()
             return
-        unit, reason = resolve_unit(packet, self.drying_unit, self.drying_start)
+        unit, reason = resolve_unit(packet, self.drying_unit, self.drying_start, self.hardware_id)
         full = isinstance(packet.get('gcode_state'), str)
         ready = unit is not None and 'info' in unit and 'fun2' in packet
         if self.drying_start:
             ready = ready and full and 'dry_sf_reason' in unit
-        elif self.require_full_stop:
-            ready = ready and (full or 'ams_exist_bits' in packet['ams'])
         if ready or reason == RACK:
             self.drying_report = packet
             self.status_received.set()
@@ -125,9 +123,6 @@ class TraySettingAdapter(BambuCommandAdapter):
             return
 
     def _publish_message(self, topic, encoded):
-        if self.target is not None and self.lease_valid and not self.lease_valid():
-            self.cancelled = True
-            return None
         if self.disconnected.is_set() or (
                 self.sequence is not None and self.drying_start is not False and self.not_idle.is_set()):
             return None
@@ -138,7 +133,19 @@ class TraySettingAdapter(BambuCommandAdapter):
         elif self.drying_start is not None:
             if self.report_changed.is_set() or self.drying_sent:
                 return None
+            if self.lease:
+                # Include the commit in the window. Stop waits at most three seconds.
+                before = time.monotonic()
+                if not self.lease.sending() or time.monotonic() - before >= 2:
+                    self.cancelled = True
+                    return None
+                if self.disconnected.is_set() or self.not_idle.is_set() or self.report_changed.is_set():
+                    return None
             self.drying_sent = True
+            result = super()._publish_message(topic, encoded)
+            if self.lease and result.rc == 0:
+                self.lease.sent()
+            return result
         return super()._publish_message(topic, encoded)
 
     def request_state(self, deadline, limit=5.0):
@@ -248,8 +255,7 @@ def read_tags(config, targets, recheck, *, timeout=15):
     return slots
 
 
-def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None,
-                   require_full_stop=False, lease_valid=None):
+def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None, lease=None):
     """One live report, one fresh database check and at most one heater command."""
     from modules.printers.ams_drying import BUSY, MISMATCH, RACK, live_unit, refusal
     starting = body is not None
@@ -259,8 +265,8 @@ def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None,
     with _session(config, timeout) as (adapter, deadline, error):
         adapter.drying_start = starting
         adapter.drying_unit = unit
-        adapter.require_full_stop = require_full_stop
-        adapter.lease_valid = lease_valid
+        adapter.hardware_id = hardware_id
+        adapter.lease = lease
         if error:
             return unavailable
         adapter.request_state(deadline, timeout / 3)

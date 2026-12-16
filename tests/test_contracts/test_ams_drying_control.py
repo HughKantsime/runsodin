@@ -1,5 +1,6 @@
 """Drying through scoped HTTP, SQLite and the fake MQTT client. No printer I/O."""
 import json
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, text
@@ -66,7 +67,9 @@ def audit(db):
 
 
 def test_get_and_start_and_audit(farm, review_db, client):
-    options = farm.get(BASE + '/current').json()['units'][0]['drying_control']
+    current = farm.get(BASE + '/current').json()
+    assert current['can_stop_drying'] is True
+    options = current['units'][0]['drying_control']
     assert options == dict(BODY, max_hours=12, filament='PLA', reason=None)
     response = farm.post(START, json=BODY)
     assert response.status_code == 200
@@ -104,6 +107,17 @@ def test_unknown_state_still_offers_stop(farm, review_db, enabled):
     review_db.execute(text("DELETE FROM system_config WHERE key LIKE 'ams.dryer.%'"))
     review_db.commit()  # Not known to be a dryer: nothing to offer.
     assert 'drying_control' not in farm.get(BASE + '/current').json()['units'][0]
+
+
+def test_busy_database_does_not_hold_back_a_stop(farm, client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from modules.printers import ams_drying_lease
+
+    def locked(*_):
+        raise OperationalError('DELETE', {}, Exception('database is locked'))
+    monkeypatch.setattr(ams_drying_lease, 'cancel', locked)
+    assert farm.post(STOP).status_code == 200
+    assert commands(client)[1]['print']['mode'] == 0
 
 
 @pytest.mark.parametrize('change', ['setting', 'job', 'sending', 'rack', 'config', 'user', 'token', 'roster', 'filament'])
@@ -162,6 +176,15 @@ def test_limits_and_validation(farm, review_db, client):
     assert all(p == PUSHALL for p in commands(client))
 
 
+@pytest.mark.parametrize('value', ['1.0', '0.5', 'true', '', '-1', 'private'])
+def test_invalid_stop_id_is_refused_and_audited(farm, review_db, client, value):
+    assert farm.post(STOP, params={'hardware_id': value}).status_code == 422
+    assert audit(review_db)['outcome'] == 'refused'
+    assert review_db.scalar(text("SELECT action FROM audit_logs WHERE entity_id=199 ORDER BY id DESC LIMIT 1")) == (
+        'printer.ams_drying_stop_refused')
+    assert commands(client) == []
+
+
 @pytest.mark.parametrize('mask', [True, False])
 def test_live_slots_can_only_reduce_the_cap(farm, review_db, client, mask):
     review_db.execute(text("UPDATE filament_slots SET filament_type='PA' WHERE id=199"))
@@ -182,7 +205,7 @@ def test_access_and_rack_guard(farm, review_db, client, token_client, case, monk
     elif case == 'scope':
         farm.headers.update(token_client[1](['read:printers']))
     elif case == 'org':
-        review_db.execute(text('UPDATE printers SET org_id=2 WHERE id=199'))
+        review_db.execute(text('UPDATE printers SET org_id=2, shared=1 WHERE id=199'))
     elif case == 'protocol':
         review_db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=199"))
     elif case == 'flag':
@@ -198,6 +221,9 @@ def test_access_and_rack_guard(farm, review_db, client, token_client, case, monk
     else:
         review_db.execute(text('UPDATE printers SET model=:model WHERE id=199'), {'model': case})
     review_db.commit()
+    current = farm.get(BASE + '/current').json()
+    assert current['can_stop_drying'] is False
+    assert 'drying_control' not in current['units'][0]
     for path, kwargs in [(START, {'json': BODY}), (STOP, {})]:
         response = farm.post(path, **kwargs)
         assert response.status_code == {'viewer': 403, 'scope': 403, 'org': 404, 'protocol': 400}.get(case, 409)
@@ -214,8 +240,20 @@ def test_monitor_supplies_reason_and_sparse_ht_identity(inventory, offline_store
     send(packet)
     hint = routes_ams_env._dryer_hints(offline_store, 199)['0']
     assert hint['id'] == 128 and hint['kind'] == 4 and 'adapter' in hint['reason']
+    assert hint['active'] is False
     send({'ams': {'ams': [{'id': '128', 'dry_sf_reason': []}]}}, 2001)
     assert routes_ams_env._dryer_hints(offline_store, 199)['0']['reason'] is None
+    send({'ams': {'ams': [{'id': '128', 'info': '10001F24'}]}}, 2002)
+    assert routes_ams_env._dryer_hints(offline_store, 199)['0']['active'] is True
+
+
+def test_active_hint_overrides_stored_off(farm, review_db):
+    review_db.execute(text("UPDATE system_config SET value=:data WHERE key LIKE 'ams.dryer.199.%'"),
+                      {'data': json.dumps({'0': dict(id=0, kind=3, active=True)})})
+    review_db.commit()
+    unit = farm.get(BASE + '/current').json()['units'][0]
+    assert unit['drying']['status'] == 'off'
+    assert unit['drying_control'] == {'stop': True, 'hardware_id': 0}
 
 
 def test_ht_is_the_only_unit_and_uses_slot_17(farm, review_db, client):
@@ -263,12 +301,27 @@ def test_stop_needs_no_loaded_filament_or_monitor_hints(farm, review_db, client,
     if evidence == 'mask':
         packet['ams']['ams_exist_bits'] = '10'
     client.answer_status = lambda: report(client, packet)
-    if evidence == 'neither':
+    if evidence != 'mask':
         response = farm.post(STOP)
         assert response.status_code == 409 and response.json()['detail'] == ams_drying.MISMATCH
         assert commands(client) == [PUSHALL]
         return
     assert farm.post(STOP).status_code == 200
+    assert commands(client)[-1]['print']['ams_id'] == 128
+
+
+@pytest.mark.parametrize('source', ['query', 'roster', 'hint'])
+def test_known_stop_id_takes_priority_over_rank_and_stale_sources(farm, review_db, client, source):
+    roster = None if source == 'hint' else json.dumps({'units': [0, 128 if source == 'roster' else 1]})
+    review_db.execute(text('UPDATE printers SET ams_reported_units=:roster WHERE id=199'), {'roster': roster})
+    hint = 128 if source == 'hint' else 0
+    review_db.execute(text("UPDATE system_config SET value=:data WHERE key LIKE 'ams.dryer.199.%'"),
+                      {'data': json.dumps({'1': dict(id=hint, kind=4 if hint == 128 else 3)})})
+    review_db.commit()
+    packet = {'fun2': '20', 'ams': {'ams': [{'id': '128', 'info': '64'}]}}
+    client.answer_status = lambda: report(client, packet)
+    params = {'hardware_id': 128} if source == 'query' else {}
+    assert farm.post(BASE + '/2/drying/stop', params=params).status_code == 200
     assert commands(client)[-1]['print']['ams_id'] == 128
 
 
@@ -357,6 +410,90 @@ def physical_key():
                           b'x' * 32).target_key
 
 
+def lease_row(db):
+    from core.models import SystemConfig
+    from sqlalchemy import select
+    with db.get_bind().connect() as conn:
+        return conn.scalar(select(SystemConfig.value).where(SystemConfig.key == 'ams.drying.start.' + physical_key()))
+
+
+@pytest.mark.parametrize('answer', ['success', 'fail', 'silence'])
+def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, monkeypatch, answer):
+    from modules.printers.telemetry.bambu import tray_setting
+    original = tray_setting.control_drying
+    monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=.5))
+    seen = []
+    now = [100.]
+    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0]))
+
+    def publish(topic, encoded):
+        raw = json.loads(encoded)
+        seen.append(lease_row(review_db)['state'])
+        if raw == PUSHALL:
+            report(client, status())
+        elif answer != 'silence':
+            report(client, dict(raw['print'], result=answer))
+        return SimpleNamespace(rc=0, wait_for_publish=lambda timeout: seen.append(lease_row(review_db)['state']),
+                               is_published=lambda: True)
+
+    client.publish.side_effect = publish
+    assert farm.post(START, json=BODY).status_code == {'success': 200, 'fail': 409, 'silence': 503}[answer]
+    assert seen == ['preparing', 'preparing', 'sending', 'sent']
+    assert lease_row(review_db)['state'] == 'sent'
+    now[0] += 29
+    repeat = farm.post(START, json=BODY)
+    assert repeat.status_code == 409 and repeat.json()['detail'] == (
+        'A request to start drying was just sent. Wait for the printer to report it.')
+    assert len(seen) == 4
+    now[0] += 1
+    assert ams_drying_lease.acquire(review_db, 'ams.drying.start.' + physical_key())
+    review_db.rollback()
+
+
+@pytest.mark.parametrize('stuck', [True, False])
+def test_stop_waits_outside_transaction_for_publish_then_always_sends(farm, review_db, client, monkeypatch, stuck):
+    key = 'ams.drying.start.' + physical_key()
+    lease = ams_drying_lease.acquire(review_db, key)
+    review_db.commit()
+    assert lease.sending()
+    elapsed = [0.]
+    active = set()
+    engine = review_db.get_bind()
+    event.listen(engine, 'begin', active.add)
+    event.listen(engine, 'commit', active.discard)
+    event.listen(engine, 'rollback', active.discard)
+
+    def sleep(seconds):
+        assert not active
+        assert lease_row(review_db)['state'] == 'sending'
+        elapsed[0] += seconds
+        if not stuck:
+            lease.sent()
+
+    monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(monotonic=lambda: elapsed[0], sleep=sleep))
+    assert farm.post(STOP).status_code == 200
+    assert (elapsed[0] == 3 if stuck else 0 < elapsed[0] < 3)
+    assert lease_row(review_db) is None
+    assert commands(client)[-1]['print']['mode'] == 0
+
+
+def test_paused_sender_loses_its_publish_window_and_releases(farm, review_db, client, monkeypatch):
+    from modules.printers.telemetry.bambu import tray_setting
+    clock = [0.]
+    monkeypatch.setattr(tray_setting, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    sending = ams_drying_lease.StartLease.sending
+
+    def pause(lease):
+        won = sending(lease)
+        clock[0] += 2
+        return won
+
+    monkeypatch.setattr(ams_drying_lease.StartLease, 'sending', pause)
+    response = farm.post(START, json=BODY)
+    assert response.status_code == 409 and response.json()['detail'] == 'Drying was stopped before it started.'
+    assert commands(client) == [PUSHALL] and lease_row(review_db) is None
+
+
 @pytest.mark.parametrize('busy', ['claim', 'scheduled', 'observed'])
 def test_another_row_for_same_device_blocks_start(farm, review_db, client, busy):
     review_db.execute(text("INSERT INTO printers(id,name,api_type,api_key) VALUES(299,'Other','bambu',:value)"),
@@ -378,16 +515,16 @@ def test_another_row_for_same_device_blocks_start(farm, review_db, client, busy)
 
 def test_lease_excludes_another_start_and_stop_cancels_before_connect(farm, review_db, client):
     key = 'ams.drying.start.' + physical_key()
-    token = ams_drying_lease.acquire(review_db, key)
+    lease = ams_drying_lease.acquire(review_db, key)
     review_db.commit()
     response = farm.post(START, json=BODY)
     assert response.status_code == 409 and response.json()['detail'] == 'Another request to start drying is being sent.'
     client.connect.assert_not_called()
-    assert ams_drying_lease.held(review_db.get_bind(), key, token)
+    assert lease_row(review_db) == lease.value('preparing')
     seen = []
-    client.connect.side_effect = lambda *a, **kw: seen.append(ams_drying_lease.held(review_db.get_bind(), key, token))
+    client.connect.side_effect = lambda *a, **kw: seen.append(lease_row(review_db))
     assert farm.post(STOP).status_code == 200
-    assert seen == [False]
+    assert seen == [None]
 
 
 def test_concurrent_workers_only_acquire_one_start_lease(review_db):
@@ -402,19 +539,18 @@ def test_concurrent_workers_only_acquire_one_start_lease(review_db):
     def attempt():
         with Session(engine) as session:
             ready.wait(timeout=5)
-            token = ams_drying_lease.acquire(session, key)
+            lease = ams_drying_lease.acquire(session, key)
             session.commit()
-            return token
+            return lease
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         attempts = [pool.submit(attempt) for _ in range(4)]
-        tokens = [job.result() for job in attempts]
-    assert tokens.count(None) == 3
-    assert ams_drying_lease.held(engine, key, next(token for token in tokens if token))
+        leases = [job.result() for job in attempts]
+    assert leases.count(None) == 3
+    assert lease_row(review_db) == next(lease for lease in leases if lease).value('preparing')
 
 
 def test_expired_lease_is_replaced_and_old_owner_cannot_release_it(review_db, monkeypatch):
-    from types import SimpleNamespace
     now = [100.]
     monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0]))
     key = 'ams.drying.start.' + physical_key()
@@ -422,12 +558,15 @@ def test_expired_lease_is_replaced_and_old_owner_cannot_release_it(review_db, mo
     review_db.commit()
     now[0] += 29
     assert ams_drying_lease.acquire(review_db, key) is None
+    review_db.commit()
     now[0] += 1
+    assert not old.sending()
     new = ams_drying_lease.acquire(review_db, key)
     assert old and new and new != old
-    ams_drying_lease.release(review_db, key, old)
     review_db.commit()
-    assert ams_drying_lease.held(review_db.get_bind(), key, new)
+    assert not old.sending()
+    old.release_if_unsent()
+    assert lease_row(review_db) == new.value('preparing')
 
 
 def test_cancellation_after_db_recheck_prevents_publish(farm, review_db, client, monkeypatch):
