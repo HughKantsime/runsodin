@@ -313,7 +313,9 @@ def test_live_state_branch_needs_a_classified_state_and_a_printer_status():
     published = []
 
     class Publisher:
-        def publish(self, begin, printer_id, state):
+        def publish(self, begin, printer_id, state, *, idle_target=None):
+            # An Ultimaker is never watched for an automatic start on an idle printer.
+            assert idle_target is None
             published.append(state)
     owner = SimpleNamespace(_live_state_publishers={1: Publisher()})
     engine = SimpleNamespace(begin=None)
