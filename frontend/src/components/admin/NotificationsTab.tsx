@@ -171,7 +171,7 @@ export default function NotificationsTab() {
   const [smtpDirty, setSmtpDirty] = useState(false)
   const [smtpSaving, setSmtpSaving] = useState(false)
   const microsoft = smtp.auth === 'microsoft365'
-  const secretSet = savedApp?.tenant === smtp.tenant_id && savedApp?.client === smtp.client_id
+  const secretSet = savedApp?.tenant === smtp.tenant_id.trim() && savedApp?.client === smtp.client_id.trim()
   const [smtpLoading, setSmtpLoading] = useState(true)
   const [smtpSaved, setSmtpSaved] = useState(false)
   const [smtpError, setSmtpError] = useState<string | null>(null)
@@ -196,7 +196,8 @@ export default function NotificationsTab() {
           port: data.port || 587,
           username: data.username || '',
           password: '',
-          from_address: data.from_address || '',
+          // Blank means the mailbox itself, so a changed mailbox is not sent as the old one.
+          from_address: data.auth === 'microsoft365' && data.from_address === data.username ? '' : data.from_address || '',
           // Password-reset links need the address users open ODIN at; suggest this page's origin.
           base_url: data.base_url || window.location.origin,
         })
@@ -230,8 +231,12 @@ export default function NotificationsTab() {
           : { host, port, use_tls, password: password || undefined }),
       })
       setPasswordSet(!microsoft && (!!password || passwordSet))
-      setSavedApp(microsoft ? { tenant: tenant_id, client: client_id } : null)
-      setSmtp(s => ({ ...s, password: '', client_secret: '', from_address: from_address.trim() || username.trim() }))
+      const tenant = tenant_id.trim(), client = client_id.trim()
+      setSavedApp(microsoft && (client_secret || secretSet) ? { tenant, client } : null)
+      setSmtp(s => ({ ...s, password: '', client_secret: '',
+        ...(microsoft ? { tenant_id: tenant, client_id: client, username: username.trim(),
+          from_address: from_address.trim() === username.trim() ? '' : from_address.trim() }
+          : { from_address: from_address.trim() || username.trim() }) }))
       setShowSmtpPassword(false)
       setSmtpDirty(false)
       setSmtpSaved(true)

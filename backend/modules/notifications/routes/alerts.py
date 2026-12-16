@@ -523,6 +523,9 @@ async def update_smtp_config(
     """Update SMTP configuration (superadmin only, interactive session only)."""
     from core.application_url import validate_base_url
     config = db.query(SystemConfig).filter(SystemConfig.key == "smtp_config").first()
+    if (config and config.value.get("auth", "password") != "password" and "auth" not in data.model_fields_set):
+        # A client that does not know the method must not silently replace it.
+        raise HTTPException(400, "Choose how ODIN signs in to the mail server.")
     try:
         smtp_data = prepare_config(data.model_dump(), config.value if config else {})
     except MailError as exc:

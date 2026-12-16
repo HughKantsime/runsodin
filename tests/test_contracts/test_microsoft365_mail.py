@@ -118,7 +118,7 @@ def test_exchange_protocol_cache_refresh_and_refusal(peers, monkeypatch):
     request, = peers.requests
     assert request.method == "POST"
     assert str(request.url) == "https://login.microsoftonline.com/company.example/oauth2/v2.0/token"
-    assert set(request.extensions["timeout"].values()) == {10}
+    assert set(request.extensions["timeout"].values()) == {1, 4, 5}
     assert request.headers["content-type"] == "application/x-www-form-urlencoded"
     assert parse_qs(request.content.decode()) == {
         "grant_type": ["client_credentials"], "client_id": [APP], "client_secret": [M365["client_secret"]],
@@ -188,13 +188,34 @@ def test_save_ignores_connection_overrides_and_never_echoes_bad_credentials(admi
     assert not peers.requests and not peers.connections
 
 
-def test_switch_to_password_needs_one_only_with_a_username():
-    previous = {"auth": "microsoft365", "client_secret": "stored", "tenant_id": "t", "client_id": "c"}
-    relay = {"auth": "password", "host": "relay.local", "username": "", "password": "", "from_address": "odin@farm.test"}
-    saved = mail.prepare_config(dict(relay), previous)
-    assert "client_secret" not in saved and not saved["password"]
-    with pytest.raises(mail.MailError, match="SMTP password"):
-        mail.prepare_config({**relay, "username": "odin"}, previous)
+def test_switching_and_turning_off(admin_api, notif_env, peers):
+    def stored():
+        with Session(notif_env.get_bind()) as db:
+            return db.get(SystemConfig, "smtp_config").value
+
+    put = lambda **body: admin_api.put("/smtp-config", json=body).status_code
+    relay = dict(auth="password", enabled=True, host="relay.example", from_address="odin@farm.test")
+    assert put(**M365) == 200
+    secret = stored()["client_secret"]
+    assert put(enabled=False) == 400 and stored()["client_secret"] == secret
+    assert put(**dict(M365, enabled=False, client_secret="")) == 200 and stored()["client_secret"] == secret
+    assert put(**relay, username="odin") == 400
+    assert put(**relay) == 200 and "client_secret" not in stored()
+    # Half-filled Microsoft settings can be saved switched off, never switched on.
+    assert put(auth="microsoft365", enabled=False) == 200
+    assert put(auth="microsoft365", enabled=True) == 400
+    assert put(**M365) == 200
+    restored = stored()
+    assert put(**restored) == 200 and stored()["client_secret"] == restored["client_secret"]
+    assert not peers.requests and not peers.connections
+
+
+def test_reason_is_logged_without_secrets(peers, caplog):
+    peers.response = httpx.Response(401, json={"error_codes": [7000222], "error_description": RAW})
+    with pytest.raises(mail.MailError):
+        mail.open_mail(M365)
+    assert "has expired" in caplog.text
+    assert all(value not in caplog.text for value in (RAW, M365["client_secret"], M365["username"]))
 
 
 def test_legacy_password_defaults_and_anonymous_relay(peers):
@@ -228,12 +249,12 @@ def check_settings(client, db, peers):
     assert stored()["client_secret"] == secret
     for changed in (dict(tenant_id=OTHER), dict(client_id=OTHER)):
         assert client.put("/smtp-config", json={**blank, **changed}).status_code == 400
-    assert client.put("/smtp-config", json=dict(PASSWORD, password="")).status_code == 400
+    assert client.put("/smtp-config", json=dict(PASSWORD, auth="password", password="")).status_code == 400
     result = client.post("/alerts/test-email")
     assert result.status_code == 200 and result.json()["status"] == "ok"
     assert peers.worker and peers.accepted.is_set() and "accepted" in result.json()["message"]
     assert peers.sent[0]["To"] == "admin@example.test"
-    assert client.put("/smtp-config", json=PASSWORD).status_code == 200
+    assert client.put("/smtp-config", json=dict(PASSWORD, auth="password")).status_code == 200
     assert "client_secret" not in stored() and "tenant_id" not in stored()
     assert client.post("/alerts/test-email").status_code == 200
     assert peers.events[-1] == ("login", PASSWORD["username"], PASSWORD["password"])

@@ -2,6 +2,7 @@
 import base64
 from contextlib import suppress
 import hashlib
+import logging
 import re
 import smtplib
 import ssl
@@ -11,6 +12,8 @@ import time
 import httpx
 
 from core import crypto, itar, itar_connect
+
+log = logging.getLogger("odin.mail")
 
 MICROSOFT_HOST = "smtp.office365.com"
 LOGIN = "https://login.microsoftonline.com"
@@ -47,7 +50,8 @@ def prepare_config(config, previous):
         config.update(host=MICROSOFT_HOST, port=587, use_tls=True)
         for field in ("tenant_id", "client_id", "username"):
             config[field] = config[field].strip()
-        _validate_microsoft(config)
+        if config["enabled"]:  # Turning email off never needs complete settings.
+            _validate_microsoft(config)
         same_method = same_method and all(config[k] == previous.get(k) for k in ("tenant_id", "client_id"))
         key = "client_secret"
     else:
@@ -58,14 +62,15 @@ def prepare_config(config, previous):
     if not config["from_address"].strip():
         config["from_address"] = config["username"]
     if config.get(key):
-        config[key] = crypto.encrypt(config[key])
+        if not crypto.is_encrypted(config[key]):  # A restored configuration carries ciphertext.
+            config[key] = crypto.encrypt(config[key])
     elif same_method and previous.get(key):
         config[key] = previous[key]
         if not crypto.is_encrypted(config[key]):
             config[key] = crypto.encrypt(config[key])
-    elif microsoft:
+    elif microsoft and config["enabled"]:
         raise MailError("Enter the client secret for this application.")
-    elif not same_method and config["username"].strip():
+    elif not microsoft and not same_method and config["enabled"] and config["username"].strip():
         raise MailError("Enter the SMTP password to switch to password sign-in.")
     # Existing relays can send without a username or password.
     return config
@@ -106,7 +111,8 @@ def _token(config):
         url = f"{LOGIN}/{tenant}/oauth2/v2.0/token"
         try:
             with itar.pin_for_request(url), httpx.Client(
-                timeout=10, follow_redirects=False, trust_env=itar.should_trust_env()
+                # Each phase has its own limit: at most 10 s to connect and answer.
+                timeout=httpx.Timeout(5, pool=1, write=1, connect=4), follow_redirects=False, trust_env=itar.should_trust_env()
             ) as http:
                 response = http.post(url, data={
                     "grant_type": "client_credentials", "client_id": client, "client_secret": secret,
@@ -147,6 +153,14 @@ def _exchange_login(server, mailbox, key, token):
 
 def open_mail(config, *, timeout=10):
     """Return a signed-in server. The caller owns delivery and shutdown."""
+    try:
+        return _open_mail(config, timeout)
+    except MailError as exc:
+        log.warning("Email not sent: %s", exc)  # Fixed text only, see MailError.
+        raise
+
+
+def _open_mail(config, timeout):
     microsoft = config.get("auth", "password") == "microsoft365"
     if microsoft:
         key, token = _token(config)

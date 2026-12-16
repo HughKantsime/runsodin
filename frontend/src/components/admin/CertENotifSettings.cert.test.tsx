@@ -361,16 +361,18 @@ test('Microsoft 365 shows local setup commands and saves only the chosen method 
     client_secret: 'synth-app', username: mailbox, from_address: '', base_url: window.location.origin,
   })
   expect(screen.getByLabelText('Client secret')).toHaveValue('')
+  expect(screen.getByLabelText('From address')).toHaveValue('')
   fireEvent.click(send)
   expect(await screen.findByText('The mail server accepted the test email.')).toBeVisible()
 })
 
 test('Microsoft 365 keeps a saved secret private and shows a refused test message', async () => {
   wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, auth: 'microsoft365',
-    username: mailbox, tenant_id: 'company.example', client_id: applicationId, client_secret_set: true, password_set: false },
+    username: mailbox, from_address: mailbox, tenant_id: 'company.example', client_id: applicationId, client_secret_set: true, password_set: false },
     'PUT /smtp-config': { status: 'ok' } })
   render(<NotificationsTab />)
   expect(await screen.findByLabelText('Sign in with')).toHaveDisplayValue('Microsoft 365')
+  expect(screen.getByLabelText('From address')).toHaveValue('')
   expect(screen.getByLabelText('Client secret')).toHaveAttribute('placeholder', 'Leave blank to keep the saved secret')
   fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
   await screen.findByText('SMTP saved!')
