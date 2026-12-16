@@ -167,8 +167,9 @@ def test_defaults_clear_and_method_switch(admin_api, authority, peers):
 
 def test_invalid_pem_and_mixed_private_key_never_echoed(admin_api, notif_env, authority, caplog):
     pem = authority[1].public_bytes(PEM).decode()
-    marker = "synthetic-private-content"
-    private = f"-----BEGIN PRIVATE KEY-----\n{marker}\n-----END PRIVATE KEY-----\n"
+    private = authority[0].private_bytes(
+        PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    marker = private.splitlines()[1]
     for bad in (marker, [marker], private, pem + private, private + pem, pem.ljust(65537),
                 "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"):
         response = admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=bad))
