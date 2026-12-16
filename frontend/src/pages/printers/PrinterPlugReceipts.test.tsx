@@ -153,7 +153,7 @@ it('asks before cutting power, allows cancellation and sends an explicit confirm
 
 it('explains where to cut power when a confirmed cut is refused', async () => {
  state.read.mockResolvedValue({ power_state: true })
- const message = 'ODIN cannot switch this plug. Cut power at the plug or printer.'
+ const message = 'Power command was not accepted. To cut power now, do it at the plug or printer.'
  state.off.mockRejectedValueOnce({ status: 409, detail: { code: 'plug_busy', busy_printers: ['North'], hidden_count: 0 } })
    .mockRejectedValueOnce({ status: 409, detail: { code: 'plug_cut_refused', message } })
  page({ plug_type: 'tasmota' })

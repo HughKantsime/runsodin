@@ -22,7 +22,7 @@ from tests.test_contracts.test_preserved029_bundle import _control
 
 
 @pytest.fixture
-def temp_root(tmp_path, monkeypatch):
+def temp_root(unpacked_old_sources, tmp_path, monkeypatch):
     root = tmp_path / "temp"
     root.mkdir(mode=0o700)
     monkeypatch.setenv("TMPDIR", str(root))
@@ -205,7 +205,9 @@ def test_parent_can_reuse_its_source_cache_after_a_later_sweep(tmp_path, temp_ro
 
     monkeypatch.setattr(preserved035.integrity, "_MATERIALIZED", None)
     assert identify(preserved035.ledger_ids()) is stage.PRESERVED035
-    source, = temp_root.glob("odin-preserved035-sources-*")
+    # Later bundles unpack their own copy of 035 on the way, so ask for the parent's.
+    source = Path(preserved035.integrity._MATERIALIZED.name)
+    assert source.parent.samefile(temp_root)
     os.utime(source, (1, 1))
     assert artifacts.sweep_stale(tmp_path, "unused", None)["files"] == []
     assert identify(preserved035.ledger_ids()) is stage.PRESERVED035

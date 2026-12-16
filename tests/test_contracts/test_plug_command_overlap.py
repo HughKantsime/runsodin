@@ -672,7 +672,10 @@ def test_refused_confirmed_cut_is_not_audited(plug, action):
     assert not plug.audits('plug_power_cut_confirmed')
     refused = plug.manual(A, action, json=body)
     assert refused.status_code == 409
-    assert 'ODIN cannot switch this plug. Cut power at the plug or printer.' in refused.text
+    assert refused.json()['detail'] == {
+        'code': 'plug_cut_refused',
+        'message': 'Power command was refused or its outcome is uncertain; reconcile before retrying. '
+                   'To cut power now, do it at the plug or printer.'}
     assert not plug.audits('plug_power_cut_confirmed')
     assert plug.on and not plug.journal()
 

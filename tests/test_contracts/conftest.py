@@ -32,8 +32,19 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_bootstrap: exercise the real schema migration path")
 
 
+@pytest.fixture(scope="module")
+def unpacked_old_sources():
+    """The process keeps one unpacked copy of each old release. Unpack them before a
+    test moves the temporary folder into its own, which pytest deletes after it."""
+    import importlib
+    from core.schema import preserved029
+
+    for path in sorted(Path(preserved029.__file__).parents[1].glob("preserved*/integrity.py")):
+        importlib.import_module(f"core.schema.{path.parent.name}.integrity").check_package()
+
+
 @pytest.fixture
-def restore_temp_root(tmp_path, monkeypatch):
+def restore_temp_root(unpacked_old_sources, tmp_path, monkeypatch):
     from modules.system import restore_artifacts
 
     root = tmp_path / "tmp"

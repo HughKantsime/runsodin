@@ -285,7 +285,8 @@ def _manual_cut(printer_id, request, current_user, db, body, *, toggle):
         if not confirmed or exc.status_code not in (400, 409):
             raise
         detail = dict(exc.detail) if isinstance(exc.detail, dict) else {}
-        detail.update(code='plug_cut_refused', message='ODIN cannot switch this plug. Cut power at the plug or printer.')
+        reason = str(detail.get('message') or exc.detail).rstrip('. ')
+        detail.update(code='plug_cut_refused', message=reason + '. To cut power now, do it at the plug or printer.')
         raise HTTPException(exc.status_code, detail) from exc
     if confirmed and not isinstance(result, smart_plug.ReplayedPower):
         log_audit(db, 'plug_power_cut_confirmed', 'printer', printer_id, {'busy_printers': confirmed})

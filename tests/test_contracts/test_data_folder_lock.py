@@ -186,10 +186,16 @@ def test_power_refusal_identifies_storage_or_conflict(runtime, token_client, rev
     review_db.rollback()
     conflict = 'Power command was refused or its outcome is uncertain; reconcile before retrying.'
     with refuse_lock(engine, key, mode, conflict) as sentence:
-        response = client.post(f'/printers/599/plug/{action}', headers=headers)
+        # The printer is busy, so confirm the power cut to reach the lock.
+        body = {'confirm_power_cut': True} if action == 'off' else None
+        response = client.post(f'/printers/599/plug/{action}', headers=headers, json=body)
         assert response.status_code == 409
         detail = response.json()['detail']
-        assert (detail['message'] if mode else detail) == sentence
+        if action == 'off':
+            assert detail['code'] == 'plug_cut_refused'
+            assert detail['message'] == sentence + ' To cut power now, do it at the plug or printer.'
+        else:
+            assert (detail['message'] if mode else detail) == sentence
         if mode:
             assert detail['storage_reason'] == 'folder_permissions'
     assert calls == []
