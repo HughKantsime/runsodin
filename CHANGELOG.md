@@ -48,6 +48,10 @@ All notable changes to O.D.I.N. are documented here.
 - Interrupted timelapse recordings and edits no longer block deletion after a restart. Administrators can release a recording with missing or changed files and see which files ODIN left on disk.
 - A spool you weigh keeps that weight when the printer’s next AMS reading agrees with it, instead of being rounded to the AMS percentage.
 
+### Security
+
+- New email settings check the mail server's certificate by default when using TLS. Existing settings stay unchanged, with a notice in Settings → Notifications if the check is off.
+
 ## [2.11.0] - 2026-12-15
 
 
@@ -96,10 +100,6 @@ All notable changes to O.D.I.N. are documented here.
 - Orders: the list shows each order's date.
 - Buttons in the audit integrity settings are styled like the rest of ODIN.
 - Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
-
-### Security
-
-- New email settings check the mail server's certificate by default when using TLS. Existing settings stay unchanged, with a notice in Settings → Notifications if the check is off.
 
 ## [2.10.0] - 2026-12-08
 
