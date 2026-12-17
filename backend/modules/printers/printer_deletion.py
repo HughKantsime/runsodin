@@ -88,6 +88,8 @@ def delete_printer(db, printer_id, current_user):
     db.execute(text("UPDATE print_archives SET printer_id=NULL, deleted_printer_name=COALESCE("
                     "(SELECT pj.printer_name FROM print_jobs pj WHERE pj.id=print_archives.print_job_id "
                     "AND pj.printer_id=:id), :name) WHERE printer_id=:id"), {"id": printer_id, "name": printer_name})
+    from modules.notifications.services import detach_group_outages
+    detach_group_outages(db, printer_id)
     db.delete(printer)
     db.flush()
     db.execute(text(

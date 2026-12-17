@@ -189,6 +189,9 @@ both = pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgre
 
 @pytest.fixture
 def outage(native_engine, monkeypatch):
+    from core import db_compat
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
+    monkeypatch.setattr(db_compat, "IS_POSTGRES", native_engine.dialect.name == "postgresql")
     bootstrap_database(native_engine)
     farm = SimpleNamespace(engine=native_engine, factory=sessionmaker(bind=native_engine), delivered=[])
     monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: False)
@@ -325,7 +328,7 @@ def test_generic_webhooks_include_members_only_for_groups(monkeypatch):
 
 
 @both
-def test_member_moving_out_of_scope_blocks_inbox_replay_and_automation(outage, monkeypatch):
+def test_member_moving_out_of_scope_redacts_inbox_and_blocks_replay_and_automation(outage, monkeypatch):
     import asyncio
     from modules.notifications import automation_hooks, automation_sender, external_handoffs
     from modules.notifications.models import hooks
@@ -344,7 +347,7 @@ def test_member_moving_out_of_scope_blocks_inbox_replay_and_automation(outage, m
     assert len(inbox()) == 1
     execute(outage, "INSERT INTO groups(id,name,is_org) VALUES(2,'Other',true)")
     execute(outage, "UPDATE printers SET org_id=2 WHERE id=3")
-    assert not inbox()
+    assert inbox()[0].title == "Several printers stopped reporting"
     rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='push'").scalar_one()
     now = datetime.now(timezone.utc) + timedelta(hours=1)
     assert not external_handoffs.replay(outage.engine, rid, now)
@@ -373,16 +376,123 @@ def test_replay_into_quiet_hours_keeps_membership_and_original_text(outage, monk
 
 
 @both
-def test_group_webhook_replay_preserves_fields_and_text(outage, monkeypatch):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_group_webhook_replay_preserves_fields_and_text(outage, monkeypatch, deleted):
     from modules.notifications import channels, external_handoffs
 
     execute(outage, "INSERT INTO webhooks(name,url,webhook_type,is_enabled) VALUES('Group','unused','generic',true)")
     assert check(outage, 600) == 1
     now = datetime.now(timezone.utc) + timedelta(hours=1)
-    contact(outage, [1], now)
+    if deleted:
+        delete_first(outage, monkeypatch)
+    else:
+        contact(outage, [1], now)
     rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='system_webhook'").scalar_one()
     calls = []
     monkeypatch.setattr(channels, "send_webhook", lambda *args, **kw: calls.append((args, kw)) or True)
     assert external_handoffs.replay(outage.engine, rid, now)
     (args, kw), = calls
-    assert args[2] == outage.delivered[0].message and kw["printer_ids"] == (1, 2, 3)
+    assert args[2] == outage.delivered[0].message
+    assert kw["printer_ids"] == ((2, 3) if deleted else (1, 2, 3))
+    assert kw["printer_id"] == kw["printer_ids"][0]
+
+
+def delete_first(outage, monkeypatch):
+    from core.registry import registry
+    from modules.organizations.services import EducationPolicyService
+    from modules.printers.printer_deletion import delete_printer
+
+    monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
+    with outage.factory() as db:
+        assert delete_printer(db, 1, dict(id=1, role="admin", group_id=None)).status_code == 204
+
+
+@both
+@pytest.mark.parametrize("change", ["deleted", "moved", "restricted", "authorized", "all_moved"])
+def test_group_stays_readable_and_export_uses_same_redaction(outage, monkeypatch, change):
+    import asyncio
+    from starlette.requests import Request
+    from modules.notifications.routes import alerts as routes
+    from modules.organizations.routes_sessions import export_user_data
+
+    with outage.engine.begin() as db:
+        record(db, 2, "1", now=BASE - timedelta(days=1))
+        record(db, 2, "2", now=BASE)
+    assert check(outage, 600) == 1
+    original, = alerts(outage)
+    assert "Printer 2" in original["message"]
+    if change == "deleted":
+        delete_first(outage, monkeypatch)
+        assert execute(outage, "SELECT printer_id FROM alerts").scalar_one() is None
+    elif change in ("moved", "all_moved"):
+        execute(outage, "INSERT INTO groups(id,name,is_org) VALUES(2,'Other',true)")
+        execute(outage, "UPDATE printers SET org_id=2 WHERE id<=:last", last=3 if change == "all_moved" else 1)
+    else:
+        execute(outage, "INSERT INTO controlled_audiences(id,name) VALUES(1,'Members')")
+        execute(outage, "INSERT INTO jobs(id,item_name,status,printer_id) VALUES(1,'Part','printing',2)")
+        execute(outage, "INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                        "VALUES(1,'CUI',1,'Secure',1,'fixture',CURRENT_TIMESTAMP)")
+        if change == "authorized":
+            execute(outage, "INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(1,1)")
+        from core.recipient_policy import outage_available
+        with outage.factory() as db:
+            assert not outage_available(db, [1, 2, 3], None, now=BASE + timedelta(minutes=12))
+
+    actor = dict(id=1, role="admin" if change == "all_moved" else "operator", group_id=None)
+    with outage.factory() as db:
+        def unread():
+            rows = asyncio.run(routes.list_alerts(current_user=actor, db=db, is_read=False))
+            assert asyncio.run(routes.get_unread_count(actor, db)) == {"unread_count": len(rows)}
+            return rows
+
+        alert, = unread()
+        exported, = asyncio.run(export_user_data(1, actor, db))["alerts"]
+        assert (alert.title, alert.message) == (exported["title"], exported["message"])
+        assert "metadata_json" not in exported
+        if change in ("deleted", "authorized"):
+            assert alert.message == original["message"]
+            assert alert.metadata_json["printer_ids"] == ([2, 3] if change == "deleted" else [1, 2, 3])
+        else:
+            assert alert.title == alert.message == "Several printers stopped reporting"
+            assert alert.printer_name is None and alert.printer_id is None
+            assert "examples" not in alert.metadata_json and "Printer" not in str(alert.metadata_json)
+        result = asyncio.run(routes.mark_alert_read(alert.id, Request({"type": "http"}), current_user=actor, db=db))
+        assert result["is_read"] and not unread()
+
+
+@both
+def test_deferred_group_survives_first_deletion_until_last_recovery(outage, monkeypatch):
+    from core.recipient_policy import resolve_deferred_scope
+    from modules.notifications import digest_queue
+
+    now = BASE + timedelta(minutes=12)
+    monkeypatch.setattr(digest_queue, "utc_now", lambda: now)
+    monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: True)
+    assert check(outage, 600) == 1
+    delete_first(outage, monkeypatch)
+    contact(outage, [2], now)
+    with outage.factory() as db:
+        rows = digest_queue.ready(db, "system", now)
+        claimed = digest_queue.claim(db, rows)
+        row, = claimed
+        assert row["printer_ids"] == [2, 3] and row["printer_id"] == 2
+        assert resolve_deferred_scope(db, row) == ({1}, None)
+        contact(outage, [3], now)
+        assert not digest_queue.delivery_window(db, claimed)[1]
+
+
+@both
+def test_pending_push_survives_first_deletion(outage, monkeypatch):
+    from modules.notifications import external_handoffs
+
+    assert check(outage, 600) == 1
+    rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='push'").scalar_one()
+    delete_first(outage, monkeypatch)
+    assert execute(outage, "SELECT printer_id FROM alert_external_handoffs WHERE id=:id", id=rid).scalar_one() is None
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    contact(outage, [2], now)
+    copies = []
+    monkeypatch.setattr(alert_dispatcher, "_deliver_browser_push", lambda db, user, title, message, severity:
+                        copies.append(message) or True)
+    assert external_handoffs.replay(outage.engine, rid, now)
+    assert copies == [outage.delivered[0].message]

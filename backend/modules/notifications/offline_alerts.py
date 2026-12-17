@@ -94,7 +94,7 @@ def single(db, item):
     return plan
 
 
-def group_alert(db, items, total, api, others, now):
+def group_alert(db, items, total, api, others, now, org):
     from modules.printers.services import recent_firmware_changes
 
     ids = [item.id for item in items]
@@ -120,7 +120,7 @@ def group_alert(db, items, total, api, others, now):
     return alert_dispatcher.stage_alert(
         db, AlertType.PRINTER_OFFLINE, AlertSeverity.CRITICAL if running else AlertSeverity.WARNING,
         f"{make} printers stopped reporting", " ".join(sentences), printer_id=ids[0],
-        metadata={"kind": "group_outage", "printer_ids": ids, "make": make, "total": total,
+        metadata={"kind": "group_outage", "org_id": org, "printer_ids": ids, "make": make, "total": total,
                   "minutes": minutes, "others": others, "running": running,
                   "changed": len(changes), "examples": examples})
 
@@ -168,7 +168,7 @@ def stage_group(db, key, fleet, now, grace, groups):
             others = "offline"
         elif None in other:
             others = "online"
-        yield group_alert(db, batch, len(members), api, others, now)
+        yield group_alert(db, batch, len(members), api, others, now, org)
         groups[key] = {"org": org, "api": api, "start": start.isoformat(), "sent": now.isoformat()}
         for item in batch:
             item.marker.update(alerted=True, group=True)

@@ -529,6 +529,9 @@ def test_elegoo_closed_socket_with_failed_reconnect_is_marked_offline(proto, ele
 
 
 def test_moonraker_records_klipper_from_existing_connect_reply(proto, moonraker):
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=401")) is None
+    moonraker.http.status = moonraker_status(state="standby")
+    moonraker.poll()
     assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=401")) == "v0.12.0-300"
     assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 1
 
@@ -552,13 +555,29 @@ def test_elegoo_attributes_do_not_advance_heartbeat(proto, elegoo):
     elegoo.push({"Topic": "sdcp/attributes/other", "Attributes": {"FirmwareVersion": "wrong"}})
     assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
     elegoo.push({"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "1.2.4"}})
-    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.4"
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
     assert row(proto.db, 403, "last_seen")["last_seen"] is None
+    elegoo.push(sdcp_frame(print_status=0, current=0))
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.4"
 
 
 def test_elegoo_attributes_cannot_supply_their_own_board_id(proto, elegoo):
     elegoo.push({"Topic": "sdcp/attributes/unknown", "MainboardID": "unknown",
                  "Attributes": {"MainboardID": "unknown", "FirmwareVersion": "unverified"}})
+    elegoo.push(sdcp_frame(print_status=0, current=0))
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+
+
+def test_elegoo_reconnect_discards_pending_attributes(proto, elegoo):
+    client = elegoo.monitor.client
+    client.mainboard_id = "synthetic-mainboard"
+    frame = {"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "old"}}
+    elegoo.push(frame)
+    client.disconnect()
+    assert client.connect()
+    elegoo.push(frame)
+    SdcpSocket.instances[-1].push(sdcp_frame(print_status=0, current=0))
+    assert row(proto.db, 403, "last_seen")["last_seen"]
     assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
 
 
@@ -569,7 +588,7 @@ def test_klipper_ready_again_refreshes_version_once_without_reconnecting(proto, 
     moonraker.poll()
     moonraker.http.version = "v0.13.0"
     hooks["state"] = "ready"
-    moonraker.poll(3)
+    moonraker.poll(3, step=11)
     assert sum(url.endswith("/server/info") for _, url in moonraker.http.requests) == 1
     assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 2
     assert proto.db.scalars(text("SELECT version FROM printer_firmware WHERE printer_id=401 "

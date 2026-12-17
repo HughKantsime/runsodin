@@ -44,7 +44,7 @@ from modules.printers.adapters.moonraker import MoonrakerPrinter, MoonrakerState
 from core.order_production import (prepare_job_write, reconcile_job_write, prepare_print_job_write,
                                    ProductionLinkageChanged, retry_production_linkage)
 # Resolved at use time: never a stale engine bound at import.
-from core.db import concrete_engine, live_engine as engine
+from core.db import live_engine as engine
 from core.db_compat import as_utc_datetime, execute_insert_returning_id, sql
 
 # WebSocket push (same as mqtt_monitor)
@@ -181,7 +181,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     self.printer.refresh_printer_info()
                     with self._status_lock:
                         if not self._retired:
-                            firmware.identity(concrete_engine(engine), self, self.printer.firmware_version)
+                            firmware.identity(self, self.printer.firmware_version)
                 self._process_status(status)
                 # A print start discovered by this poll counts against a pending Resume.
                 self._observe_control(status, observed_at=observed_at)
@@ -249,8 +249,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         with self._status_lock:
             if not self._retired:
                 self._klippy_unavailable = False
-                self._last_firmware = None
-                firmware.identity(concrete_engine(engine), self, getattr(self.printer, 'firmware_version', None))
+                firmware.reset(self)
+                firmware.identity(self, getattr(self.printer, 'firmware_version', None))
             self._current_job_db_id = None
             self._last_filename = ""
             self._prev_state = None
@@ -429,6 +429,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                      "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val,
                      "noz_dia": noz_dia, "pid": self.printer_id})
                 record_online_heartbeat(conn, self.printer_id, bed=bed_reading(bed_t))
+                observed = firmware.heartbeat(conn, self)
 
                 # ---- Timeseries telemetry (60s inserts during prints) ----
                 if gstate in ('RUNNING', 'PRINTING', 'PAUSE', 'PAUSED') and now - self._last_telemetry_insert >= TELEMETRY_INSERT_INTERVAL:
@@ -453,6 +454,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     except Exception as e:
                         log.debug(f"[{self.name}] Env telemetry insert: {e}")
 
+              self._last_firmware = observed
               live_state_allowed = True
               self._last_heartbeat = now
               self._marked_offline = False

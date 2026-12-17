@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from core.printer_presence import bed_reading, record_online_heartbeat
-from core.db import concrete_engine, live_engine as engine
+from core.db import live_engine as engine
 from core.db_compat import sql
 
 try:
@@ -45,6 +45,7 @@ try:
 except ImportError:
     _mqtt_republish = None
 
+from modules.printers import firmware
 from modules.printers.adapters.ultimaker import UltimakerPrinter, UltimakerState
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,7 @@ class UltimakerMonitorThread(threading.Thread):
                 if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                     log.info(f"[{self.name}] Connection recovered, re-registering camera...")
                     self._register_camera()
+                    self._log_identity()
                 self._consecutive_failures = 0
                 self._process_status(status)
             except Exception:
@@ -132,14 +134,17 @@ class UltimakerMonitorThread(threading.Thread):
 
     def _log_identity(self):
         """Log the printer's own variant and firmware (GET /system); best effort."""
+        with self._status_lock:
+            if self._retired:
+                return
+            firmware.reset(self)
         try:
             info = self.client.get_system()
             if info:
-                from modules.printers.firmware import identity
                 with self._status_lock:
                     if self._retired:
                         return
-                    identity(concrete_engine(engine), self, info["firmware"])
+                    firmware.identity(self, info["firmware"])
                 log.info("[%s] %s, firmware %s", self.name, info["variant"] or "Ultimaker", info["firmware"] or "unknown")
         except Exception:
             log.debug("Ultimaker identity read failed for printer %s", self.printer_id)
@@ -320,6 +325,7 @@ class UltimakerMonitorThread(threading.Thread):
                          "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val, "pid": self.printer_id}
                     )
                     record_online_heartbeat(conn, self.printer_id, bed=bed_reading(bed_t))
+                    observed = firmware.heartbeat(conn, self)
 
                     if gstate in ('PRINTING', 'PAUSED') and time.time() - self._last_telemetry_insert >= 60:
                         self._last_telemetry_insert = time.time()
@@ -332,6 +338,7 @@ class UltimakerMonitorThread(threading.Thread):
                         except Exception as e:
                             log.debug(f"[{self.name}] Telemetry insert: {e}")
 
+                self._last_firmware = observed
                 live_state_allowed = True
                 self._last_heartbeat = time.time()
                 self._marked_offline = False

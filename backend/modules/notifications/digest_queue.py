@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, text, update
 
 from core.db_compat import as_utc_datetime
-from core.recipient_policy import outage_available
+from core.recipient_policy import available_outage_ids
 from modules.notifications.alert_policy import group_fields, unpack_message
 from core.quiet_hours_deferral_schema import deferred_deliveries as deliveries
 from modules.notifications import deferred_deliveries, quiet_hours as quiet
@@ -97,9 +97,13 @@ def _eligibility(db, scope, rows, now):
             yield row, "digest_disabled"
         elif current:
             yield row, "quiet"
-        elif row.get("printer_ids") and not outage_available(db, row["printer_ids"], owner, now=now):
-            yield row, "outage_resolved_or_unavailable"
         else:
+            if row.get("printer_ids"):
+                remaining = available_outage_ids(db, row["printer_ids"], owner, now=now)
+                if not remaining:
+                    yield row, "outage_resolved_or_unavailable"
+                    continue
+                row = {**row, "printer_id": remaining[0], **group_fields(remaining)}
             ended = row.get("window_ended_at", now)
             bounds = _containing_window(configs[owner], created)
             if observed and created < observed[1]:

@@ -3,6 +3,8 @@
 Identity sets are computed once per request from the marked source graph. Text
 belonging to unrelated resources (even identical names) remains unchanged.
 """
+import json
+
 from sqlalchemy import text
 from core.controlled_parts import any_marks, selected_file_sql
 
@@ -82,6 +84,36 @@ REFERENCES = {'job_id': 'job', 'scheduled_job_id': 'job', 'print_job_id': 'print
               'model_id': 'model', 'file_id': 'file', 'print_file_id': 'file', 'product_id': 'product'}
 
 
+def _redact_outage(db, actor, alert):
+    from core.controlled_parts import allowed, any_controlled_data
+    from core.rbac import check_org_access
+    from core.recipient_policy import outage_members
+
+    meta = alert.get('metadata_json')
+    if isinstance(meta, str):  # SQLite raw export
+        meta = json.loads(meta)
+    if not isinstance(meta, dict) or meta.get('kind') != 'group_outage':
+        return
+    rows = outage_members(db, meta.get('printer_ids'))
+    # Older alerts did not record the original organization.
+    org = meta.get('org_id', rows[0].org_id if rows else None)
+    if (not check_org_access(actor, org) or any(row.org_id != org for row in rows)
+            or (any_controlled_data(db) and any(not allowed(db, 'printer_names', row.id, actor) for row in rows))):
+        alert['title'] = alert['message'] = 'Several printers stopped reporting'
+        # The UI recreates the localized copy from make, counts and examples.
+        alert['metadata_json'] = {'kind': 'group_outage'}
+        alert['printer_id'] = None
+        if 'printer_name' in alert:
+            alert['printer_name'] = None
+        return
+    ids = [row.id for row in rows]
+    if alert.get('printer_id') not in ids:
+        alert['printer_id'] = ids[0] if ids else None
+        if 'printer_name' in alert:
+            alert['printer_name'] = None
+    alert['metadata_json'] = {**meta, 'printer_ids': ids}
+
+
 def redact_export(db, actor, payload, *, resource_kind=None):
     denied = denied_ids(db, actor)
     from core.controlled_audit import audit_allowed
@@ -91,6 +123,8 @@ def redact_export(db, actor, payload, *, resource_kind=None):
         if not isinstance(value, dict):
             return value
         result = {k: walk(v, COLLECTIONS.get(k)) for k, v in value.items()}
+        if context == 'alert' and (value.get('alert_type') or '').lower() == 'printer_offline':
+            _redact_outage(db, actor, result)
         kind = value.get('entity_type') or value.get('resource_type')
         identifier = value.get('entity_id', value.get('resource_id'))
         if kind and (not audit_allowed(db, actor, 'job', identifier, value.get('id')) if kind == 'job' else identifier in denied.get(kind, ())):

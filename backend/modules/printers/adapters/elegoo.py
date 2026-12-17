@@ -226,6 +226,7 @@ class ElegooPrinter:
         self._connection_ready = threading.Event()
         self._on_status_callback: Optional[Callable] = None
         self.on_firmware: Optional[Callable] = None
+        self.on_connect: Optional[Callable] = None
         self.on_disconnect: Optional[Callable] = None
         # request_id -> [Event, {"ack": int}, cmd]: the command waiting for its sdcp/response
         self._replies: Dict[str, list] = {}
@@ -387,6 +388,9 @@ class ElegooPrinter:
         with self._transport_lock:
             current = ws is not None and ws is self._ws
             if current:
+                self._latest_status.firmware_version = ""
+                if self.on_connect:
+                    self.on_connect()
                 self._connected = True
                 self._connection_ready.set()
         if not current and ws is not None:

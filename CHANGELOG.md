@@ -40,7 +40,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- A printer that stops answering during a print now gets its own critical alert even when other printers have already gone offline together.
 - German, Spanish, Italian and Japanese now give clearer instructions for clearing the plate and sending jobs, and distinguish printers on hold from printers undergoing maintenance.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - On busy farms, filament shortage alerts are less likely to arrive an hour late because ODIN was saving something else at that moment.

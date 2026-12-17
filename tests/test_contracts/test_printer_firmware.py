@@ -71,25 +71,20 @@ def test_firmware_detail_and_visibility(review_db):
 
 
 def test_legacy_bambu_ota_only(wire_monitor, review_db):
-    monitor, socket, _, _ = wire_monitor
-    attempts = []
-
-    @event.listens_for(review_db.get_bind(), "before_cursor_execute")
-    def count_writers(conn, cursor, statement, *_):
-        if statement == "BEGIN IMMEDIATE":
-            attempts.append(statement)
-
+    monitor, socket, clock, _ = wire_monitor
     info = next(payload["info"] for _, payload in load_frames("bambu-h2d-recovery") if "info" in payload)
     ota = next(m for m in info["module"] if m["name"] == "ota")
     ota["new_ver"] = "01.03.01.00"
     socket.deliver({"info": info})
-    socket.deliver({"info": info})
-    assert len(attempts) == 1
+    assert not review_db.execute(firmware.latest(301)).first()
     monitor._reset_live_connection(monitor._connection_generation)
+    socket.deliver({"print": {"gcode_state": "IDLE"}})
+    assert not review_db.execute(firmware.latest(301)).first()
     socket.deliver({"info": info})
-    assert len(attempts) == 2
     ota["sw_ver"] = "stale"
     socket.deliver({"info": info}, retain=True)
+    clock[0] += 11
+    socket.deliver({"print": {"gcode_state": "IDLE"}})
     row = review_db.execute(firmware.latest(301)).one()
     assert (row.version, row.new_version) == ("01.03.00.00", "01.03.01.00")
 
@@ -186,9 +181,65 @@ def test_delete_route_cascades_history_with_product_engine(native_engine, monkey
 
 
 @both
-def test_identity_caches_only_commits_and_retries_busy_writer(native_engine, monkeypatch):
+def test_locked_at_identity_then_heartbeat_retries_until_commit(native_engine, monkeypatch, caplog):
+    from core import db_compat
+    from modules.printers.adapters.elegoo import ElegooStatus
+    from modules.printers.monitors import elegoo_monitor as module
+
+    bootstrap_database(native_engine)
+    with native_engine.begin() as db:
+        db.execute(text("INSERT INTO printers(id,name) VALUES(9,'Printer')"))
+    bind_engine(monkeypatch, native_engine)
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
+    monkeypatch.setattr(db_compat, "IS_POSTGRES", native_engine.dialect.name == "postgresql")
+    monkeypatch.setattr(module, "_mqtt_republish", None)
+    monkeypatch.setattr(module, "ws_push", lambda *a, **kw: None)
+    monitor = module.ElegooMonitorThread(9, "Printer", "192.0.2.9")
+    monitor._last_state = "IDLE"
+    status = ElegooStatus(internal_state="IDLE")
+
+    with native_engine.begin() as busy:
+        busy.execute(text("UPDATE printers SET name='Busy' WHERE id=9"))
+        with monkeypatch.context() as patch:
+            patch.setattr(native_engine, "connect", lambda: pytest.fail("identity opened a connection"))
+            monitor._on_firmware("1")
+        assert not busy.execute(firmware.latest(9)).first()
+    monitor._process_status(status)
+    with native_engine.connect() as db:
+        assert db.execute(firmware.latest(9)).one().version == "1"
+
+    def pulse():
+        monitor._last_heartbeat = 0
+        monitor._process_status(status)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("observation failed")
+
+    monitor._on_firmware("2")
+    with monkeypatch.context() as patch:
+        patch.setattr(firmware, "record", fail)
+        pulse()
+        pulse()
+        assert caplog.text.count("Could not save firmware") == 1
+        monitor._reset_firmware()
+        monitor._on_firmware("2")
+        pulse()
+        assert caplog.text.count("Could not save firmware") == 2
+    with native_engine.connect() as db:
+        assert db.execute(firmware.latest(9)).one().version == "1"
+    event.listen(native_engine, "commit", fail, once=True)
+    pulse()
+    with native_engine.connect() as db:
+        assert db.execute(firmware.latest(9)).one().version == "1"
+    pulse()
+    with native_engine.connect() as db:
+        assert [r.version for r in db.execute(firmware.latest(9))] == ["2", "1"]
+
+
+@both
+def test_mqtt_heartbeat_uses_same_transaction_and_caches_version_offer_day(native_engine, monkeypatch):
     from types import SimpleNamespace
-    from time import monotonic
+    from core.db_utils import _ConnectionAdapter
 
     bootstrap_database(native_engine)
     with native_engine.begin() as db:
@@ -196,24 +247,37 @@ def test_identity_caches_only_commits_and_retries_busy_writer(native_engine, mon
     clock = [BASE]
     monkeypatch.setattr(firmware, "datetime", SimpleNamespace(now=lambda zone: clock[0]))
     monitor = SimpleNamespace(printer_id=9)
-    transactions = []
-    event.listen(native_engine, "begin", lambda conn: transactions.append(True))
-    with native_engine.begin() as busy:
-        busy.execute(text("UPDATE printers SET name='Busy' WHERE id=9"))
-        start = monotonic()
-        firmware.identity(native_engine, monitor, "1", "2")
-        assert monotonic() - start < 1
-        assert not busy.execute(firmware.latest(9)).first()
-    transactions.clear()
-    firmware.identity(native_engine, monitor, "1", "2")
-    firmware.identity(native_engine, monitor, "1", "2")
-    assert len(transactions) == 1
-    firmware.identity(native_engine, monitor, "1", "3")
-    firmware.identity(native_engine, monitor, "2", "3")
+    calls = []
+    original = firmware.record
+
+    def record(*args, **kwargs):
+        calls.append(True)
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(firmware, "record", record)
+
+    def pulse():
+        raw = native_engine.raw_connection()
+        try:
+            conn = _ConnectionAdapter(raw, native_engine.dialect.name == "postgresql")
+            conn.execute("UPDATE printers SET gcode_state='IDLE' WHERE id=?", (9,))
+            marker = firmware.heartbeat(conn, monitor)
+            conn.commit()
+            monitor._last_firmware = marker
+        finally:
+            raw.close()
+
+    firmware.identity(monitor, "1", "2")
+    pulse()
+    pulse()
+    firmware.identity(monitor, "1", "3")
+    pulse()
+    firmware.identity(monitor, "2", "3")
+    pulse()
     clock[0] += timedelta(days=1, seconds=1)
-    firmware.identity(native_engine, monitor, "2", "3")
-    firmware.identity(native_engine, monitor, "2", "3")
-    assert len(transactions) == 4
+    pulse()
+    pulse()
+    assert len(calls) == 4
     with native_engine.connect() as db:
         current, older = db.execute(firmware.latest(9)).all()
         assert (current.version, current.new_version, older.new_version) == ("2", "3", "3")

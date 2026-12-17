@@ -35,7 +35,7 @@ from sqlalchemy import text
 from modules.printers.monitors.live_state import interrupt, stage_idle
 from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
-from core.db import concrete_engine, live_engine as engine
+from core.db import live_engine as engine
 from core.db_compat import sql
 
 # WebSocket push (same as all other monitors)
@@ -86,6 +86,7 @@ class ElegooMonitorThread(threading.Thread):
         # Register status callback on the adapter
         self.client.on_status(self._on_status_update)
         self.client.on_firmware = self._on_firmware
+        self.client.on_connect = self._reset_firmware
         self.client.on_disconnect = lambda: interrupt(self)
 
     def stop(self):
@@ -104,7 +105,6 @@ class ElegooMonitorThread(threading.Thread):
             if not self.client._connected:
                 log.info(f"[{self.name}] Connecting to {self.host}...")
                 self._start_witnessed = False
-                self._last_firmware = None
                 connected = self.client.connect()
                 if not connected:
                     # A closed socket that cannot reconnect still has to honour the
@@ -156,10 +156,14 @@ class ElegooMonitorThread(threading.Thread):
         except Exception as e:
             log.warning("Camera discovery failed for printer %s", self.printer_id)
 
+    def _reset_firmware(self):
+        with self._status_lock:
+            firmware.reset(self)
+
     def _on_firmware(self, version):
         with self._status_lock:
             if not self._retired:
-                firmware.identity(concrete_engine(engine), self, version)
+                firmware.identity(self, version)
 
     def _on_status_update(self, status: ElegooStatus):
         """Called by the adapter whenever a status WebSocket message arrives."""
@@ -173,6 +177,7 @@ class ElegooMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
+            firmware.identity(self, getattr(status, 'firmware_version', None))
             stage_idle(self, status, 'elegoo')
             self._process_status_locked(status)
 
@@ -317,8 +322,7 @@ class ElegooMonitorThread(threading.Thread):
                     reading = (getattr(status, 'bed_reading', None) if self.api_type == 'anycubic_lan'
                                else bed_reading(report.get('TempOfHotbed')))
                     record_online_heartbeat(conn, self.printer_id, bed=reading)
-                    observed = firmware.observe(conn, self.printer_id, getattr(status, 'firmware_version', None),
-                                                previous=getattr(self, "_last_firmware", None))
+                    observed = firmware.heartbeat(conn, self)
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

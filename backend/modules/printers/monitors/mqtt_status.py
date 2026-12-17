@@ -4,6 +4,7 @@ import logging
 from time import monotonic
 
 from core.printer_presence import bed_reading, record_online_heartbeat
+from modules.printers import firmware
 from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
 from core.tray_grams import receipt_time
@@ -602,7 +603,9 @@ def handle_status(self, status, generation, runtime):
                         conn.rollback()
                         raise AttentionUpdateFailed from exc
                     _write_units(self, conn, runtime.time.time(), staged, retry_through)
+                    observed = firmware.heartbeat(conn, self)
                     conn.commit()
+                    self._last_firmware = observed
                     self._pending_unit_reports = []
                     self._unit_retry_through = None
                     self._heartbeat_attention = attention

@@ -3,7 +3,10 @@ import logging
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 
-from sqlalchemy import select
+from sqlalchemy import text
+
+from core.db_compat import as_utc_datetime
+from core.dispatch_observation_executor import TransactionView
 
 history = import_module('core.schema.migrations.103_printer_firmware').history
 log = logging.getLogger(__name__)
@@ -36,32 +39,29 @@ def record(conn, printer_id, version, new_version=None, *, now=None):
     offer = new_version.strip() if valid(new_version) else None
     if offer == version:
         offer = None
-    # A heartbeat already holds the printer row. Standalone identity replies
-    # take the same lock before deciding whether to append a version.
-    if conn.dialect.name == 'postgresql':
-        parent = history.metadata.tables['printers']
-        conn.execute(select(parent.c.id).where(parent.c.id == printer_id).with_for_update())
+    # The heartbeat already holds the printer row. The MQTT transaction
+    # returns raw SQLite timestamps, while SQLAlchemy returns datetimes.
     rows = latest(printer_id)
-    current = conn.execute(rows.limit(1)).first()
-    if current and current.version == version:
+    current = conn.execute(rows.limit(1)).mappings().first()
+    if current and current['version'] == version:
         changes = {}
-        if now - current.last_seen_at >= timedelta(days=1):
+        if now - as_utc_datetime(current['last_seen_at']).replace(tzinfo=None) >= timedelta(days=1):
             changes['last_seen_at'] = now
-        if (valid(new_version) or new_version in (None, '')) and current.new_version != offer:
+        if (valid(new_version) or new_version in (None, '')) and current['new_version'] != offer:
             changes['new_version'] = offer
         if changes:
             conn.execute(history.update().where(history.c.printer_id == printer_id,
-                         history.c.first_seen_at == current.first_seen_at).values(**changes))
+                         history.c.first_seen_at == current['first_seen_at']).values(**changes))
         return
     if current:
-        now = max(now, current.first_seen_at + timedelta(microseconds=1))
+        now = max(now, as_utc_datetime(current['first_seen_at']).replace(tzinfo=None) + timedelta(microseconds=1))
     conn.execute(history.insert().values(printer_id=printer_id, version=version,
                  first_seen_at=now, last_seen_at=now, new_version=offer))
     if current:
-        oldest = conn.execute(rows.offset(19).limit(1)).first()
+        oldest = conn.execute(rows.offset(19).limit(1)).mappings().first()
         if oldest:
             conn.execute(history.delete().where(history.c.printer_id == printer_id,
-                                               history.c.first_seen_at < oldest.first_seen_at))
+                                               history.c.first_seen_at < oldest['first_seen_at']))
 
 
 def _observation(version, new_version, now):
@@ -72,42 +72,50 @@ def _observation(version, new_version, now):
     return version.strip(), offer, now.date()
 
 
-def observe(connection, printer_id, version, new_version=None, *, previous=None):
+def observe(connection, printer_id, version, new_version=None, *, previous=None, monitor=None):
     """Return the marker to keep only after the heartbeat transaction commits."""
     now = datetime.now(timezone.utc)
     key = _observation(version, new_version, now)
     if not key or key == previous:
         return previous
+    db = TransactionView(connection)
     try:
-        with connection.begin_nested():
-            record(connection, printer_id, version, new_version, now=now)
+        db.execute(text('SAVEPOINT firmware_observation'))
+        try:
+            record(db, printer_id, version, new_version, now=now)
+        except Exception:
+            db.execute(text('ROLLBACK TO SAVEPOINT firmware_observation'))
+            raise
+        finally:
+            db.execute(text('RELEASE SAVEPOINT firmware_observation'))
         return key
     except Exception:
-        log.warning('Could not save firmware for printer %s', printer_id)
+        if monitor is None or not getattr(monitor, '_firmware_warned', False):
+            log.warning('Could not save firmware for printer %s', printer_id)
+            if monitor is not None:
+                monitor._firmware_warned = True
         return previous
 
 
-def identity(engine, monitor, version, new_version=None):
-    """One committed observation per connection. Never queue behind another writer."""
-    now = datetime.now(timezone.utc)
-    key = _observation(version, new_version, now)
-    if not key or key == getattr(monitor, '_last_firmware', None):
-        return
-    try:
-        with engine.begin() as connection:
-            if connection.dialect.name == 'sqlite':
-                previous = connection.exec_driver_sql('PRAGMA busy_timeout').scalar_one()
-                try:
-                    connection.exec_driver_sql('PRAGMA busy_timeout=0')
-                    connection.exec_driver_sql('BEGIN IMMEDIATE')
-                finally:
-                    connection.exec_driver_sql(f'PRAGMA busy_timeout={int(previous)}')
-            else:
-                connection.exec_driver_sql("SET LOCAL lock_timeout = '1ms'")
-            record(connection, monitor.printer_id, version, new_version, now=now)
-        monitor._last_firmware = key
-    except Exception:
-        log.warning('Could not save firmware for printer %s', monitor.printer_id)
+def reset(monitor):
+    monitor._firmware_reading = None
+    monitor._last_firmware = None
+    monitor._firmware_warned = False
+
+
+def identity(monitor, version, new_version=None):
+    """Hold only the latest valid reading for this connection, including between heartbeats."""
+    if valid(version):
+        offer = new_version if valid(new_version) or new_version in (None, '') else False
+        monitor._firmware_reading = (version, offer)
+
+
+def heartbeat(connection, monitor):
+    reading = getattr(monitor, '_firmware_reading', None)
+    previous = getattr(monitor, '_last_firmware', None)
+    if not reading:
+        return previous
+    return observe(connection, monitor.printer_id, *reading, previous=previous, monitor=monitor)
 
 
 def enrich_detail(db, detail):

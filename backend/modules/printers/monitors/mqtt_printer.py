@@ -160,7 +160,6 @@ class PrinterMonitor:
             return False
 
     def _on_firmware(self, info, generation, retained):
-        from core.db import current_engine
         from modules.printers.firmware import identity
         modules = info.get('module') if isinstance(info, dict) else None
         if retained or not isinstance(modules, list) or info.get("command") != "get_version":
@@ -170,7 +169,7 @@ class PrinterMonitor:
                 return
             for module in modules:
                 if isinstance(module, dict) and module.get('name') == 'ota':
-                    identity(current_engine(), self, module.get('sw_ver'), module.get('new_ver'))
+                    identity(self, module.get('sw_ver'), module.get('new_ver'))
                     break
 
     def _on_product_name(self, product, generation, retained=False):
@@ -573,7 +572,6 @@ class PrinterMonitor:
     def _begin_connection(self):
         with self._lock:
             self._connection_generation += 1
-            self._last_firmware = None
             self._connection_retired = False
             self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
@@ -590,7 +588,6 @@ class PrinterMonitor:
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return False
-            self._last_firmware = None
             self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])

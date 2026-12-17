@@ -24,7 +24,7 @@ from core.controlled_events import external_copy
 from core.db_compat import as_utc_datetime
 from core.dispatch_connection import dispatch_transaction
 from core.interfaces.terminal_delivery import mobile_alert_copies
-from core.recipient_policy import resolve_plan_scope
+from core.recipient_policy import outage_members, resolve_plan_scope
 from modules.notifications.alert_policy import queued_message, unpack_message
 from core.registry import registry
 from modules.notifications.deferred_deliveries import org_webhook_key
@@ -262,11 +262,17 @@ def stage(db, plan, source):
     return pending
 
 
-def _plan(row):
+def _plan(db, row):
     from modules.notifications.alert_dispatcher import StagedAlert
     ids, message = unpack_message(row.alert_type, row.message)
+    printer_id = row.printer_id
+    if ids:
+        ids = tuple(member.id for member in outage_members(db, ids))
+        if not ids:
+            return None
+        printer_id = ids[0]
     return StagedAlert(0, False, AlertType(row.alert_type), AlertSeverity(row.severity), row.title, message,
-                       row.printer_id, row.job_id, row.spool_id, row.org_id, False, (), (),
+                       printer_id, row.job_id, row.spool_id, row.org_id, False, (), (),
                        (row.user_id,) if row.channel == "native" else (), admin_database_alert=bool(row.admin_database_alert),
                        operator_scoped=bool(row.operator_scoped), detection_id=row.detection_id, printer_ids=ids)
 
@@ -291,7 +297,7 @@ def _current(db, row, plan, now):
 
 def _handoff(engine, row, plan, claim):
     from modules.notifications import alert_dispatcher, alert_outbox, channels
-    scope = dict(printer_id=row.printer_id, job_id=row.job_id)
+    scope = dict(printer_id=plan.printer_id, job_id=row.job_id)
     if row.channel == "native":
         with Session(engine) as db:
             alert_outbox.deliver_mobile(db, plan)
@@ -358,9 +364,9 @@ def replay(engine, rid, now):
             if conn.execute(remove, params).rowcount:
                 logger.warning("External alert handoff %s exhausted %d replay attempts", rid, MAX_ATTEMPTS)
             return False
-        plan = _plan(row)
+        plan = _plan(conn, row)
         fresh = as_utc_datetime(row.created_at) >= now - timedelta(days=1)
-        current = fresh and _current(conn, row, plan, now)
+        current = fresh and plan is not None and _current(conn, row, plan, now)
         if current is False:
             conn.execute(remove, params)
             return False
