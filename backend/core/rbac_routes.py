@@ -462,6 +462,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
         ("GET", "/api/config/timelapse-frames/storage"),
         ("POST", "/api/library/folders"), ("PATCH", "/api/library/folders/{folder_id}"),
         ("DELETE", "/api/library/folders/{folder_id}"),
+        ("GET", "/api/config/timelapse-archive/unlisted"),
         ("GET", "/api/config/timelapse-archive"), ("PUT", "/api/config/timelapse-archive"),
         ("PUT", "/api/config/filament-check"),  # pre-dispatch filament check mode and margin, audited
         ("POST", "/api/config/mqtt-republish/test"), ("PUT", "/api/config/quiet-hours"), ("PUT", "/api/config/retention"),
@@ -558,6 +559,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/projects/import"): "operator role; projects have no matrix key",
     ("PUT", "/api/projects/{project_id}"): "operator role; projects have no matrix key",
     ("POST", "/api/projects/{project_id}/archives"): "operator role; projects have no matrix key",
+    ("POST", "/api/timelapses/{timelapse_id}/restore"): "operator role; timelapses have no matrix key",
     ("POST", "/api/timelapses/{timelapse_id}/speed"): "operator role; timelapses have no matrix key",
     ("POST", "/api/timelapses/{timelapse_id}/trim"): "operator role; timelapses have no matrix key",
     ("PATCH", "/api/vision/detections/{detection_id}"): "operator role; Vigil AI detection review has no matrix key",

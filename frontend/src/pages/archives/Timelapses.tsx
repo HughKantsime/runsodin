@@ -21,7 +21,9 @@ function durationLabel(seconds: number | null | undefined) {
   const whole = Math.floor(seconds)
   return `${Math.floor(whole / 60)}m ${whole % 60}s`
 }
-const provenance = 'Older recordings that ODIN cannot verify cannot be played or deleted. Trimming works on standard 30 fps recordings, and the original is always kept.'
+function archiveTag(row: Timelapse) { return inArchive(row) && row.archive_version ? `"${row.archive_version}"` : undefined }
+function inArchive(row: Timelapse) { return !!row.original && row.original !== 'present' }
+const provenance = 'Older recordings that ODIN cannot verify cannot be played or deleted. Trimming works on standard 30 fps recordings and keeps the previous version.'
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
 export default function Timelapses() {
   const foundry = useFoundry()
@@ -35,7 +37,9 @@ export default function Timelapses() {
   const [error, setError] = useState(''), [pending, setPending] = useState(false), [confirm, setConfirm] = useState(false)
   const generation = useRef(0), pendingRef = useRef(false), controller = useRef<AbortController | null>(null)
   const limit = 24
-  const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }) })
+  const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
+    refetchInterval: query => query.state.data?.timelapses.some(row => row.original === 'removing' || row.original === 'restoring') ? 5000 : false,
+  })
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
   const retire = () => { generation.current++; controller.current?.abort(); controller.current = null; pendingRef.current = false; setPending(false); setSelection(null); setPlaying(null); setConfirm(false) }
   useEffect(() => { retire(); setEditing(null); setError(''); setOffset(0); setPrinter(''); setStatus(''); return () => { generation.current++; controller.current?.abort() } }, [owner])
@@ -89,13 +93,46 @@ export default function Timelapses() {
       else setError((err?.message || 'Deletion could not be confirmed') + '. Retry uses the same verified lifetime; completion may already have occurred.')
     } finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
+  async function restore(row: Timelapse) {
+    const etag = archiveTag(row)
+    if (!etag || !current() || !canEdit || !canDo('printers.edit') || pendingRef.current) return
+    retire()
+    const epoch = generation.current
+    const abort = new AbortController()
+    controller.current = abort
+    pendingRef.current = true
+    setPending(true)
+    setError('')
+    try {
+      await timelapses.restore(row.id, etag, abort.signal)
+    } catch (err) {
+      if (current() && epoch === generation.current) setError(err instanceof Error ? err.message : 'Could not bring this recording back.')
+    } finally {
+      if (current() && epoch === generation.current) {
+        pendingRef.current = false
+        setPending(false)
+        client.invalidateQueries({ queryKey: ['timelapses', owner] })
+        client.invalidateQueries({ queryKey: ['timelapse-archive'] })
+      }
+    }
+  }
+  async function playbackError(player: NonNullable<typeof playing>) {
+    let message = 'Could not play this recording. Check your access and try again.'
+    try { await timelapses.checkMedia(player.row.id, undefined, archiveTag(player.row)) }
+    catch (error) { if (error instanceof Error) message = error.message }
+    if (current() && player.epoch === generation.current) {
+      setError(message)
+      client.invalidateQueries({ queryKey: ['timelapses', owner] })
+    }
+  }
   async function download(row: Timelapse) {
     if (!current() || pendingRef.current) return
     retire(); const epoch = generation.current; const abort = new AbortController(); controller.current = abort; pendingRef.current = true; setPending(true); setError('')
     try {
-      await timelapses.checkMedia(row.id, abort.signal)
+      if (archiveTag(row)) await timelapses.checkMedia(row.id, abort.signal, archiveTag(row))
+      else await timelapses.checkMedia(row.id, abort.signal)
       if (!current() || epoch !== generation.current) return
-      const anchor = document.createElement('a'); anchor.href = timelapses.downloadUrl(row.id); anchor.download = `odin_timelapse_${row.id}.mp4`; document.body.appendChild(anchor); anchor.click(); anchor.remove()
+      const anchor = document.createElement('a'); anchor.href = timelapses.downloadUrl(row.id, archiveTag(row)); anchor.download = `odin_timelapse_${row.id}.mp4`; document.body.appendChild(anchor); anchor.click(); anchor.remove()
     } catch (err) { if (current() && epoch === generation.current && !abort.signal.aborted) setError(err instanceof Error ? err.message : 'Download unavailable') }
     finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
@@ -116,17 +153,22 @@ export default function Timelapses() {
     {!rows.isLoading && !rows.isError && !items.length && <p>No recordings match these filters.</p>}
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2"><h2>{row.printer_name || `Printer ${row.printer_id}`}</h2><p>Recording {row.id}: {row.status}, {row.frame_count} frames</p>
       {row.needs_attention && <p className="text-sm [overflow-wrap:anywhere]"><strong>Needs attention.</strong> {row.attention_reason}</p>}
-      {row.archived_at && <p className="text-sm font-medium">Copied to archive · {parseServerDate(row.archived_at).toLocaleDateString()}</p>}
+      {row.archived_at && <p className="text-sm font-medium">{inArchive(row) ? 'In archive only' : 'Copied to archive'} · {parseServerDate(row.archived_at).toLocaleDateString()}</p>}
       {row.created_at && <p>{parseServerDate(row.created_at).toLocaleString()}</p>}
       {durationLabel(row.duration_seconds) !== null && <p>{durationLabel(row.duration_seconds)}</p>}
       {Number.isInteger(row.print_job_id) && (row.print_job_id ?? 0) > 0 && (row.print_name ? <p className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.print_name}<span className="block text-sm text-[var(--brand-text-muted)]">Job #{row.print_job_id}</span></p> : <p>Job #{row.print_job_id}</p>)}
       {row.status === 'ready' && <><button onClick={() => { retire(); setError(''); setPlaying({ row, owner, epoch: generation.current }) }}>Play recording {row.id}</button><button disabled={pending} onClick={() => download(row)}>Download recording {row.id}</button></>}
-      {canEdit && row.status === 'ready' && <button disabled={pending} onClick={() => { if (current()) { retire(); setEditing({ row, owner }) } }}>Edit recording {row.id}</button>}
+      {row.status === 'ready' && inArchive(row) && (canEdit || row.original !== 'removed') && <>
+        <p className="text-sm">{row.original === 'restoring' ? 'Bringing this recording back…' : row.original === 'removing' ? 'Freeing space in ODIN…' : 'Bring this recording back from the archive first.'}</p>
+        {row.original === 'restoring' && row.archive_reason && <p role="status">{row.archive_reason} ODIN will try again.</p>}
+        {canEdit && row.original === 'removed' && <button disabled={pending} onClick={() => restore(row)}>Bring back from archive</button>}
+      </>}
+      {canEdit && row.status === 'ready' && <button disabled={pending || inArchive(row)} onClick={() => { if (current()) { retire(); setEditing({ row, owner }) } }}>Edit recording {row.id}</button>}
       {canDelete && row.needs_attention && !phone && <button disabled={pending} onClick={() => prepare(row)}>Release recording {row.id}</button>}
       {canDelete && !row.needs_attention && ['ready', 'failed', 'deleting'].includes(row.status) && <button data-foundry-ui={foundry ? 'button' : undefined} data-foundry-variant={foundry ? 'danger' : undefined} disabled={pending} onClick={() => prepare(row)}>Delete recording {row.id}</button>}
     </article>)}</div>
     <div className="flex gap-4"><button disabled={!offset} onClick={() => { retire(); setOffset(Math.max(0, offset - limit)) }}>Previous</button><span>Page {Math.floor(offset / limit) + 1} of {Math.max(1, Math.ceil(total / limit))}</span><button disabled={offset + limit >= total} onClick={() => { retire(); setOffset(offset + limit) }}>Next</button></div>
-    {playing?.owner === owner && playing.epoch === generation.current && <section aria-label="Recording player"><button onClick={retire}>Close player</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id)} onError={() => { if (current() && playing.epoch === generation.current) setError('Playback unavailable. Check access and verified lifetime provenance, then retry playback.') }} /><button onClick={() => { if (current()) { const row = playing.row; retire(); setPlaying({ row, owner, epoch: generation.current }); setError('') } }}>Retry playback</button></section>}
+    {playing?.owner === owner && playing.epoch === generation.current && <section aria-label="Recording player"><button onClick={retire}>Close player</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id, archiveTag(playing.row))} onError={() => playbackError(playing)} /><button onClick={() => { if (current()) { const row = playing.row; retire(); setPlaying({ row, owner, epoch: generation.current }); setError('') } }}>Retry playback</button></section>}
     <TimelapseEditor row={editing?.owner === owner ? editing.row : null} onClose={() => setEditing(null)} onComplete={() => { if (current()) client.invalidateQueries({ queryKey: ['timelapses', owner] }) }} />
     <ConfirmModal open={confirm && !!active && !(phone && releasing)} pending={pending}
       title={releasing ? 'Release recording' : 'Delete recording'}

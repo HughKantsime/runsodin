@@ -1,5 +1,5 @@
 """Ready publication admission to a single owned readonly descriptor."""
-import os,hashlib,errno
+import os,hashlib,errno,fcntl
 from contextlib import ExitStack
 from sqlalchemy import select,text
 from sqlalchemy.orm import Session
@@ -26,7 +26,8 @@ def _publication_snapshot(db,media,*,lock=False):
     nonce=media.ownership_operation_id
     anchor=db.execute(text("SELECT timelapse_id,printer_id,filename,scheduled_job_id FROM timelapse_ownership_anchors WHERE operation_id=:n"),{"n":nonce}).first()
     if anchor is None or tuple(anchor)!=(media.id,media.printer_id,media.filename,media.print_job_id):_refuse("ownership_changed")
-    version=db.execute(select(versions).where(versions.c.version_nonce==nonce)).mappings().one()
+    version=db.execute(select(versions).where(versions.c.version_nonce==nonce)).mappings().one_or_none()
+    if version is None:_refuse('phase_uncertain')
     life=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==version['lifetime_nonce'])).mappings().one())
     ops=db.execute(select(publications).where(publications.c.result_nonce==nonce,publications.c.kind!='frame').limit(2)).mappings().all()
     if len(ops)!=1:_refuse('phase_uncertain')
@@ -48,50 +49,54 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
     """Check authority on both sides of hashing. Transfer the fd only after releasing the guard."""
     budget=VerificationBudget();fd=None
     try:
-        with acquire_media_guard(root,tid) as guard,ExitStack() as stack:
-            root_fd,identity=stack.enter_context(_root(root))
-            with Session(engine) as db:
-                fence_authorization(db);before=snapshot(db)
-                if expected_nonce is not None and before['media'][4]!=expected_nonce:
-                    from fastapi import HTTPException
-                    raise HTTPException(412,'Recording version changed')
-            stored_device = before['life']['root_device']
-            def live(row):
-                try:return root_relative_facts(row, stored_device, identity.device)
-                except ManifestUnavailable:_refuse('object_changed')
-            root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
-            # Reads are admitted by content: the digest below is taken from the served descriptor,
-            # so stored inode, mtime and ctime are not required here. Every writer still requires them.
-            if any(getattr(identity,k)!=root_facts[k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
-            guard.assert_root_identity(identity)
-            path=before['media'][3];parts=_parts(path)
-            known={}
-            for row in before['facts']:
-                if row['role']=='output_parent':known[row['relative_path']]=live(row)
-            for i in range(1,len(parts)):
-                if '/'.join(parts[:i]) not in known:_refuse('phase_uncertain')
-            parents={}
-            try:parent,name=stack.enter_context(_parent(root_fd,parts,identity,parents))
-            except FileNotFoundError:_missing()
-            for p,value in parents.items():
-                if any(getattr(value,k)!=known[p][k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
-            try:fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
-            except FileNotFoundError:_missing()
-            except OSError as error:
-                # A symlink at the stored name is never followed and never served.
-                if error.errno!=errno.ELOOP:raise
-                _refuse('object_changed')
-            os.set_inheritable(fd,False)
-            output=live(before['output']);value=_facts(path,os.fstat(fd))
-            keys=('device','uid','gid','mode','link_count','byte_count')
-            if any(getattr(value,k)!=output[k] for k in keys):_refuse('object_changed')
+        with ExitStack() as stack:
+            with acquire_media_guard(root,tid) as guard:
+                root_fd,identity=stack.enter_context(_root(root))
+                with Session(engine) as db:
+                    fence_authorization(db);before=snapshot(db)
+                    if expected_nonce is not None and before['media'][4]!=expected_nonce:
+                        from fastapi import HTTPException
+                        raise HTTPException(412,'Recording version changed')
+                stored_device = before['life']['root_device']
+                def live(row):
+                    try:return root_relative_facts(row, stored_device, identity.device)
+                    except ManifestUnavailable:_refuse('object_changed')
+                root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
+                # Reads are admitted by content: the digest below is taken from the served descriptor,
+                # so stored inode, mtime and ctime are not required here. Every writer still requires them.
+                if any(getattr(identity,k)!=root_facts[k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
+                guard.assert_root_identity(identity)
+                path=before['media'][3];parts=_parts(path)
+                known={}
+                for row in before['facts']:
+                    if row['role']=='output_parent':known[row['relative_path']]=live(row)
+                for i in range(1,len(parts)):
+                    if '/'.join(parts[:i]) not in known:_refuse('phase_uncertain')
+                parents={}
+                try:parent,name=stack.enter_context(_parent(root_fd,parts,identity,parents))
+                except FileNotFoundError:_missing()
+                for p,value in parents.items():
+                    if any(getattr(value,k)!=known[p][k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
+                try:fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+                except FileNotFoundError:_missing()
+                except OSError as error:
+                    # A symlink at the stored name is never followed and never served.
+                    if error.errno!=errno.ELOOP:raise
+                    _refuse('object_changed')
+                os.set_inheritable(fd,False)
+                # In-place release would change even an already admitted descriptor.
+                try:fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError:_refuse('writer_active')
+                output=live(before['output']);value=_facts(path,os.fstat(fd))
+                keys=('device','uid','gid','mode','link_count','byte_count')
+                if any(getattr(value,k)!=output[k] for k in keys):_refuse('object_changed')
             budget.consume(value.byte_count);digest=hashlib.sha256();position=0
             while position<value.byte_count:
                 budget.check();chunk=os.pread(fd,min(1<<20,value.byte_count-position),position)
                 if not chunk:_refuse('object_changed')
                 digest.update(chunk);position+=len(chunk)
             if digest.hexdigest()!=output['digest_sha256']:_refuse('object_changed')
-            with Session(engine) as db:
+            with acquire_media_guard(root,tid) as guard, Session(engine) as db:
                 fence_authorization(db)
                 if snapshot(db,lock=True)!=before:_refuse('ownership_changed')
                 budget.check();guard.assert_root_identity(identity)
@@ -107,9 +112,53 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
 
 def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
     if evidence.purpose!='read':_refuse('unknown_authority')
+    from .timelapse_archive import location, policy
+    from .timelapse_archive_read import admit
+    from core.timelapse_media_errors import RetirementUnavailable
+    from fastapi import HTTPException
     def snapshot(db,*,lock=False):
         return _snapshot(db,evidence,tid,lock=lock)
-    owned,size=_admitted_file(engine,root,tid,snapshot,expected_nonce)
+    with Session(engine) as db:
+        fence_authorization(db)
+        before = snapshot(db)
+        nonce = before['media'][4]
+        if expected_nonce is not None and nonce != expected_nonce:
+            raise HTTPException(412, 'Recording version changed')
+        row = location(db, before, include_check=True)
+        marker = policy(db)[2] if row else None
+    remote = None
+    if not row or row['original'] == 'present':
+        try:
+            owned, size = _admitted_file(engine, root, tid, snapshot, nonce)
+        except RetirementUnavailable as error:
+            if not row or error.reason != 'object_changed':
+                raise
+        else:
+            # Let the worker check the share later, even if it is offline now.
+            row = None
+    if row:
+        try:
+            owned, remote = admit(engine, root, snapshot, before, row, marker)
+            size = remote.st_size
+        except HTTPException as error:
+            if not error.headers or error.headers.get('X-Archive-Error') != 'changed':
+                raise
+            if row['phase'] == 'claimed' and row['reason']:
+                from .timelapse_original import transition
+                try:
+                    transition(engine, root, row, marker, None, None, action='check', evidence=evidence)
+                except (OSError, ValueError, RuntimeError):
+                    raise error from None
+            elif row['original'] not in ('restoring', 'removing'):
+                raise
+            try:
+                owned, size = _admitted_file(engine, root, tid, snapshot, nonce)
+            except HTTPException as refused:
+                if refused.status_code != 404:
+                    raise
+                raise error from None
+            except (OSError, RetirementUnavailable):
+                raise error from None
     from core.license_lock import enabled, authorize_user
     authorize = None
     if enabled():
@@ -117,5 +166,6 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
         def authorize():
             with Session(engine) as current:
                 authorize_user(current, user_id)
-    response=AdmittedFDResponse(owned,size=size,range_header=range_header,head=head,filename=filename,authorize=authorize)
+    response=AdmittedFDResponse(owned,size=size,range_header=range_header,head=head,filename=filename,authorize=authorize,remote=remote)
+    response.headers["ETag"] = f'"{nonce}"'
     return response

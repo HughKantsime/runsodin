@@ -299,6 +299,9 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
                 if lookup:raise HTTPException(404,'Edit operation not found')
                 if media.ownership_operation_id!=nonce:raise HTTPException(412,'Recording version changed')
                 snapshot=_snapshot(db,evidence,tid,lock=True);source_nonce=nonce
+                from .timelapse_archive import location
+                if location(db, snapshot):
+                    raise HTTPException(409, 'Bring this recording back from the archive first.')
         journal=EditJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,evidence=evidence,
             deadline=deadline,nonce=source_nonce,timelapse_id=tid,printer_id=media.printer_id)
         if found is not None:

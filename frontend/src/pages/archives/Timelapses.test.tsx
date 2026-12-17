@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, afterEach, expect, test, vi } from 'vitest'
 import Timelapses from './Timelapses'
-const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), remove: vi.fn(), release: vi.fn(), check: vi.fn(), edit: vi.fn(), receipt: vi.fn(), recheck: vi.fn(), allowed: true }))
-vi.mock('../../api', () => ({ auth: { me: vi.fn() }, printers: { list: vi.fn().mockResolvedValue([{ id: 9, name: 'Owned printer' }]) }, timelapses: { list: api.list, recheckFacts: api.recheck, detail: api.detail, delete: api.remove, release: api.release, checkMedia: api.check, edit: api.edit, editReceipt: api.receipt, streamUrl: (id: number) => `/api/timelapses/${id}/stream`, downloadUrl: (id: number) => `/api/timelapses/${id}/download` } }))
+const api = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), detail: vi.fn(), remove: vi.fn(), release: vi.fn(), check: vi.fn(), edit: vi.fn(), receipt: vi.fn(), recheck: vi.fn(), allowed: true }))
+vi.mock('../../api', async () => ({ auth: { me: vi.fn() }, printers: { list: vi.fn().mockResolvedValue([{ id: 9, name: 'Owned printer' }]) }, timelapses: { ...(await import('../../api/cameras')).timelapses, list: api.list, restore: api.restore, recheckFacts: api.recheck, detail: api.detail, delete: api.remove, release: api.release, checkMedia: api.check, edit: api.edit, editReceipt: api.receipt } }))
 vi.mock('../../permissions', () => ({ canDo: (action: string) => api.allowed && action === 'printers.edit' }))
 const row = { id: 17, printer_id: 9, printer_name: 'Owned printer', print_job_id: 212, print_name: null, status: 'ready', frame_count: 3 }
 const user = { id: 3, username: 'Owned admin', role: 'admin', group_id: 1 }
@@ -80,10 +80,10 @@ test('cache-only account switch removes old rows/player/modal and aborts old pen
   await act(async () => finish({ row, etag: '"old"' })); expect(screen.queryByRole('button', { name: 'Confirm deletion' })).not.toBeInTheDocument(); expect(api.remove).not.toHaveBeenCalled()
   await waitFor(() => expect(screen.queryByText('Recording 17: ready, 3 frames')).not.toBeInTheDocument())
 })
-test('viewer cannot delete and a refused playback gives useful provenance/retry message', async () => {
+test('viewer cannot delete and a refused playback offers a retry', async () => {
   const { container } = mount({ ...user, role: 'viewer' }); fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
   expect(screen.queryByRole('button', { name: 'Delete recording 17' })).not.toBeInTheDocument(); const old = container.querySelector('video')!; fireEvent.error(old)
-  expect(screen.getByRole('alert')).toHaveTextContent('verified lifetime provenance'); fireEvent.click(screen.getByRole('button', { name: 'Retry playback' })); expect(container.querySelector('video')).not.toBe(old)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not play this recording'); fireEvent.click(screen.getByRole('button', { name: 'Retry playback' })); expect(container.querySelector('video')).not.toBe(old)
 })
 test('unknown lifetime detail refusal remains visible and never sends deletion', async () => {
   api.detail.mockRejectedValueOnce(new Error('This recording has no verified lifetime precondition. Deletion is unavailable.'))
@@ -232,4 +232,40 @@ test('shows the verification date only on archived recordings', async () => {
   api.list.mockResolvedValue({ timelapses: [row, { ...row, id: 18, archived_at: '2026-11-15T12:00:00Z' }], total: 2 })
   mount()
   expect(await screen.findByText(/Copied to archive.*2026/)).toBeInTheDocument()
+})
+
+test.each(['operator', 'viewer'])('archive-only recording for %s', async role => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, original: 'removed', archive_version: 'exact',
+    archived_at: '2026-12-17T00:00:00Z' }], total: 1 })
+  mount({ ...user, role })
+  await screen.findByText(/In archive only/)
+  const bringBack = screen.queryByRole('button', { name: 'Bring back from archive' })
+  if (role === 'viewer') return expect(bringBack).toBeNull()
+  expect(screen.getByRole('button', { name: /Edit recording/ })).toBeDisabled()
+  expect(screen.getByText(/Bring this recording back/)).toBeInTheDocument()
+  fireEvent.click(bringBack!)
+  expect(api.restore).toHaveBeenCalledWith(17, '"exact"', expect.any(AbortSignal))
+})
+
+test.each(['present', 'removed'])('checks playback failure and refreshes a cached %s row', async original => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, original, archive_version: 'exact' }], total: 1 })
+  api.check.mockRejectedValueOnce(new Error('The archive folder is offline.'))
+  const { container } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
+  const video = container.querySelector('video')!
+  expect(video.getAttribute('src')).toBe('/api/timelapses/17/stream' + (original === 'present' ? '' : '?version=%22exact%22'))
+  fireEvent.error(video)
+  expect(await screen.findByRole('alert')).toHaveTextContent('archive folder is offline')
+  expect(api.check).toHaveBeenCalledWith(17, undefined, original === 'present' ? undefined : '"exact"')
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
+})
+
+test.each(['removing', 'restoring'])('shows progress for %s', async original => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, original, archive_version: 'exact',
+    archive_reason: 'There is not enough space.' }], total: 1 })
+  mount()
+  expect(await screen.findByText(original === 'removing' ? /Freeing space/ : /Bringing this recording back/)).toBeInTheDocument()
+  if (original === 'restoring') expect(screen.getByText(/not enough space/)).toHaveTextContent(/try again/i)
+  expect(screen.getByRole('button', { name: /Edit recording/ })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /Bring back from archive/ })).toBeNull()
 })

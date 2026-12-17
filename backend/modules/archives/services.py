@@ -57,9 +57,19 @@ def archive_status(db, root):
     return status(db, root)
 
 
-def configure_archive(db, root, enabled, days, *, same_disk=False):
+def configure_archive(db, root, enabled, days, *, same_disk=False, remove_original=False):
     from .timelapse_archive import configure
-    configure(db, root, enabled, days, same_disk=same_disk)
+    configure(db, root, enabled, days, same_disk=same_disk, remove_original=remove_original)
+
+
+def unlisted_archive_files(db, root):
+    from .timelapse_archive import unlisted
+    return unlisted(db, root)
+
+
+def restore_timelapse(engine, root, tid, evidence, nonce):
+    from .timelapse_original import bring_back
+    return bring_back(engine, root, tid, evidence, nonce)
 
 
 def timelapse_archive_badges(db, items):

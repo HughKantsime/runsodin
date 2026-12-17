@@ -167,6 +167,9 @@ export interface TimelapseList {
 
 export interface Timelapse {
   archived_at?: string;
+  original?: 'present' | 'removing' | 'removed' | 'restoring';
+  archive_version?: string;
+  archive_reason?: string;
   needs_attention?: boolean;
   attention_reason?: string;
   leftovers?: { relative_path: string; reason: string; byte_count: number | null }[];

@@ -50,7 +50,7 @@ def test_sqlite_preserves_schema_and_rows():
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_ledger_restart_and_previous_migration_adoption(native_engine):
-    assert POST027_MIGRATIONS[-23:] == (
+    assert POST027_MIGRATIONS[-24:] == (
         ("python:079-slicer-arrival", "core.schema.migrations.079_slicer_arrival"),
         (migration.MIGRATION_ID, migration.__name__),
         ("python:081-serial-sequences", "core.schema.migrations.081_serial_sequences"),
@@ -74,6 +74,7 @@ def test_ledger_restart_and_previous_migration_adoption(native_engine):
         ("python:099-timelapse-archive", "core.schema.migrations.099_timelapse_archive"),
         ("python:100-library-folders", "core.schema.migrations.100_library_folders"),
         ("python:101-ams-drying", "core.schema.migrations.101_ams_drying"),
+        ("python:102-timelapse-original", "core.schema.migrations.102_timelapse_original"),
     )
     assert migration.MIGRATION_ID in bootstrap_database(native_engine)["applied"]
     assert bootstrap_database(native_engine)["applied"] == []

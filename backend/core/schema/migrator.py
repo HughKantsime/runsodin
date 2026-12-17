@@ -162,6 +162,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.099_timelapse_archive",
         "core.schema.migrations.100_library_folders",
         "core.schema.migrations.101_ams_drying",
+        "core.schema.migrations.102_timelapse_original",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -586,6 +587,10 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         schema = inspect(connection)
         if schema.has_table("piece_serials") and any(c["name"] == "packed_order_id" for c in schema.get_columns("piece_serials")):
             table_successor = importlib.import_module("core.schema.migrations.084_serial_packing")
+    if migration_id == 'python:099-timelapse-archive':
+        archive = importlib.import_module('core.schema.migrations.102_timelapse_original')
+        if archive.expanded(connection):
+            table_successor = archive
     alert_successors = ()
     if dialect == 'postgresql' and migration_id in ('python:067-printer-offline-alert', 'python:080-first-layer-done-alert'):
         started = importlib.import_module('core.schema.migrations.093_print_started_alert')

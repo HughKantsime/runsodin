@@ -18,6 +18,7 @@ energy = import_module('core.schema.migrations.094_plug_energy_open')
 ams = import_module('core.schema.migrations.095_ams_reported_units')
 power = import_module('core.schema.migrations.096_power_unsent')
 store = import_module('core.schema.migrations.097_store_orders')
+original = import_module('core.schema.migrations.102_timelapse_original')
 drying = import_module('core.schema.migrations.101_ams_drying')
 library = import_module('core.schema.migrations.100_library_folders')
 archive = import_module('core.schema.migrations.099_timelapse_archive')
@@ -38,7 +39,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__) and apply_python_migration(db, name))
+                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__, original.__name__) and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
                       lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', energy.TABLE, store.lines.name, store.sync.name, attested.OBSERVATIONS, archive.copies.name, library.folders.name, library.links.name})
@@ -64,7 +65,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
             keys = references(db)
         before = db.exec_driver_sql('SELECT * FROM timelapse_publications').one()
     upgraded = bootstrap.bootstrap_database(engine)
-    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID]
+    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID]
     with engine.begin() as db:
         assert db.exec_driver_sql('SELECT * FROM timelapse_publications').one() == (*before, None, None)
         if sqlite:
@@ -77,8 +78,8 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
                            "abandoned_at=CURRENT_TIMESTAMP")
         MIGRATION_TABLE.drop(db)
     adopted = bootstrap.bootstrap_database(engine)
-    assert adopted['applied'][-12:] == [
-        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, 'orm-baseline:1',
+    assert adopted['applied'][-13:] == [
+        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID, 'orm-baseline:1',
     ]
     assert bootstrap.bootstrap_database(engine)['applied'] == []
     with pytest.raises(IntegrityError), engine.begin() as db:

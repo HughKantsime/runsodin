@@ -172,7 +172,7 @@ def remove_temp(fd, row, root, archive, marker):
         sync_directory(fd)
 
 
-def verified(fd, name, row, stop, *, delete_from=None):
+def verified(fd, name, row, stop, *, delete_from=None, retain=False):
     try:
         source = os.open(name, READ, dir_fd=fd)
     except FileNotFoundError:
@@ -192,6 +192,8 @@ def verified(fd, name, row, stop, *, delete_from=None):
         if (digest.hexdigest() != row['digest'] or not os.path.samestat(before, current)
                 or current.st_size != before.st_size or current.st_mtime_ns != before.st_mtime_ns):
             raise ArchiveError('The archive file does not match the recording.')
+        if retain:
+            return os.dup(source), before
         if delete_from:
             os.unlink(name, dir_fd=fd)
             sync_directory(fd)
@@ -230,3 +232,114 @@ def publish(fd, row, stop, root, archive, marker):
             raise
         remove_temp(fd, row, root, archive, marker)
     sync_directory(fd)
+
+
+class CopyChanged(ArchiveError):
+    pass
+
+
+class CopyMissing(CopyChanged):
+    pass
+
+
+def readable(fd, size, digest):
+    """Whether an open copy still gives the recorded bytes, whatever its name now holds."""
+    try:
+        return os.fstat(fd).st_size == size and hash_copy(fd, size) == digest
+    except (OSError, ArchiveError):
+        return False
+
+
+def check_copy(root, archive, marker, row, before):
+    recheck(root, archive, marker)
+    _, name = names(row)
+    with year_folder(archive, row) as year:
+        if year is None:
+            raise CopyMissing('The archive copy is missing.')
+        try:
+            current = os.stat(name, dir_fd=year, follow_symlinks=False)
+        except FileNotFoundError:
+            raise CopyMissing('The archive copy is missing.') from None
+        if (not os.path.samestat(current, before) or current.st_size != before.st_size
+                or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
+            raise CopyChanged('The archive copy has changed.')
+
+
+def inspect_copy(root, marker, row, verify=None):
+    """Open and recheck the named copy. Only transfer a descriptor after verification."""
+    if not marker:
+        raise ArchiveError('The archive folder is offline.')
+    with folder(root, marker) as (archive, _):
+        try:
+            _, name = names(row)
+            with year_folder(archive, row) as year:
+                if year is None:
+                    raise FileNotFoundError(errno.ENOENT, 'Missing archive year')
+                source = os.open(name, READ, dir_fd=year)
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+                recheck(root, archive, marker)
+                raise CopyMissing('The archive copy is missing or has changed.') from None
+            raise
+        try:
+            before = os.fstat(source)
+            if not stat.S_ISREG(before.st_mode) or before.st_size != row['byte_count']:
+                raise CopyChanged('The archive file has a different size.')
+            if verify:
+                verify(source, before)
+            check_copy(root, archive, marker, row, before)
+            if verify:
+                return os.dup(source), before
+        finally:
+            os.close(source)
+
+
+def hash_copy(fd, size, stop=None, progress=None):
+    digest = hashlib.sha256()
+    position = 0
+    while position < size:
+        if stop and stop.is_set():
+            raise InterruptedError()
+        chunk = os.pread(fd, min(1 << 20, size - position), position)
+        if not chunk:
+            raise CopyChanged('The archive copy has changed.')
+        if progress:
+            progress()
+        digest.update(chunk)
+        position += len(chunk)
+    return digest.hexdigest()
+
+
+def open_copy(root, marker, row, stop, verifier=None):
+    def verify(fd, info):
+        if verifier:
+            digest = verifier(fd, info)
+        else:
+            digest = hash_copy(fd, info.st_size, stop)
+        if digest != row['digest']:
+            raise CopyChanged('The archive file does not match the recording.')
+    return inspect_copy(root, marker, row, verify)
+
+
+def unlisted(root, marker, known):
+    if not marker:
+        raise ArchiveError('The archive folder is offline.')
+    with folder(root, marker) as (archive, _):
+        result = []
+        for name in os.listdir(archive):
+            if not re.fullmatch('[0-9]{4}', name):
+                if name.endswith(('.mp4', '.part')) and stat.S_ISREG(os.stat(
+                        name, dir_fd=archive, follow_symlinks=False).st_mode):
+                    result.append(name)
+                continue
+            year = os.open(name, DIRECTORY, dir_fd=archive)
+            try:
+                with os.scandir(year) as entries:
+                    for entry in entries:
+                        path = name + '/' + entry.name
+                        if path not in known and entry.is_file(follow_symlinks=False):
+                            result.append(path)
+            finally:
+                os.close(year)
+        recheck(root, archive, marker)
+        return sorted(result)
