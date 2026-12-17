@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../contexts/I18nContext'
 import { translator } from '../../i18n/translate'
 import { auditSentence, SENTENCES } from '../../utils/auditSentence'
-import Permissions from './Permissions'
+import AuditLogs from './AuditLogs'
+import Permissions, { formatName } from './Permissions'
 import RestoreSuperadmin from './RestoreSuperadmin'
 
 vi.mock('../../permissions', () => ({ refreshPermissions: vi.fn() }))
@@ -15,6 +16,18 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   localStorage.removeItem('odin-locale')
+})
+
+it('distinguishes rejecting a job from failing inspection in Japanese', () => {
+  const t = translator('ja')
+  expect(formatName('jobs.reject', t)).toBe('却下')
+  expect(t('outcome.reject')).toBe('不合格')
+})
+
+it('leaves the area prefix to the matrix for unfamiliar actions', () => {
+  expect(formatName('jobs.future_action', translator('en'))).toBe('Future action')
+  expect(formatName('jobs.future_action', translator('de'))).toBe('future_action')
+  expect(formatName('jobs.future_action.more', translator('ja'))).toBe('future_action.more')
 })
 
 for (const locale of ['de', 'ja'] as const) {
@@ -66,5 +79,10 @@ for (const locale of ['de', 'ja'] as const) {
     }
     expect(auditSentence('config.updated', { keys: ['key_name'] }, 'Ada', { t })).toContain('key_name')
     expect(auditSentence('future_event', {}, 'Ada', { t })).toBeNull()
+  })
+
+  it(`labels the model filter in ${locale} and preserves its audit code`, () => {
+    show(<AuditLogs />)
+    expect(screen.getByRole('option', { name: locale === 'ja' ? 'モデル' : 'Modell' })).toHaveValue('model')
   })
 }

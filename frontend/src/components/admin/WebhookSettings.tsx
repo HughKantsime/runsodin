@@ -1,20 +1,17 @@
+import { renderNamed } from '../../i18n/renderNamed'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useLicense } from '../../LicenseContext'
 import { getCurrentUser } from '../../permissions'
 import { fetchAPI } from '../../api/client'
 import catalog from './webhookCatalog.json'
 import PageState from '../ui/PageState'
-import { Fragment, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Webhook, Plus, Trash2, TestTube, Check, X, MessageSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const titleCase = (id: string) => String(id).toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
-function formatExample(message: string, ...codes: string[]) {
-  return message.split('{code}').map((part, index) => (
-    <Fragment key={index}>
-      {part}{codes[index] && <code className="text-[var(--brand-primary)]">{codes[index]}</code>}
-    </Fragment>
-  ))
+function exampleCode(value: string) {
+  return <code className="text-[var(--brand-primary)]">{value}</code>
 }
 
 const API_BASE = '/api';
@@ -290,13 +287,15 @@ export default function WebhookSettings() {
               <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('webhook.enter_your_ntfy_topic_url_a_self')}</p>
             )}
             {newWebhook.webhook_type === 'telegram' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_get_a_bot_token_from', { code: '{code}' }), 'bot_token|chat_id', '@BotFather', '@userinfobot')}</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{renderNamed(t('webhook.format_code_get_a_bot_token_from'), {
+                format: exampleCode('bot_token|chat_id'), botFather: exampleCode('@BotFather'), userInfoBot: exampleCode('@userinfobot'),
+              })}</p>
             )}
             {newWebhook.webhook_type === 'pushover' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_your_pushover_user_key_and', { code: '{code}' }), 'user_key|api_token')}</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{renderNamed(t('webhook.format_code_your_pushover_user_key_and'), { code: exampleCode('user_key|api_token') })}</p>
             )}
             {newWebhook.webhook_type === 'whatsapp' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_from_your_meta_whatsapp_business', { code: '{code}' }), 'phone_number_id|recipient_phone|access_token')}</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{renderNamed(t('webhook.format_code_from_your_meta_whatsapp_business'), { code: exampleCode('phone_number_id|recipient_phone|access_token') })}</p>
             )}
           </div>
 

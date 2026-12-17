@@ -1,3 +1,4 @@
+import { renderNamed } from '../../i18n/renderNamed'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -206,7 +207,6 @@ export default function CustomFieldsSettings() {
     updateMutation.mutate({ id: modal.field.id, data })
   }
 
-  const [beforeLabel, betweenFields, afterKey] = t('customFields.delete_custom_field_label_key', { label: '{label}', key: '{key}' }).split(/\{(?:label|key)\}/)
   const modalTitle =
     modal?.kind === 'create'
       ? (entity === 'spool' ? t('customFields.add_spool_custom_field') : t('customFields.add_filament_custom_field'))
@@ -503,7 +503,10 @@ export default function CustomFieldsSettings() {
             <div className="space-y-4 min-w-0">
               {formError && <p role="alert" className="text-sm text-red-400">{formError}</p>}
               <p className="text-sm text-[var(--brand-text-secondary)]">
-                {beforeLabel}<strong>{modal.field.label}</strong>{betweenFields}<code className="font-mono">{modal.field.key}</code>{afterKey}
+                {renderNamed(t('customFields.delete_custom_field_label_key'), {
+                  label: <strong>{modal.field.label}</strong>,
+                  key: <code className="font-mono">{modal.field.key}</code>,
+                })}
               </p>
               <p className="text-sm text-[var(--brand-text-muted)]">
                 {t('customFields.existing_spool_and_filament_records_are_not')}

@@ -335,7 +335,7 @@ it('resolves all literal translation calls and uses every new key', () => {
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue
-    walk(ts.createSourceFile(file, source, ts.ScriptTarget.Latest), node => {
+    walk(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true), node => {
       if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 't') return
       const key = node.arguments[0]
       if (!key || !ts.isStringLiteralLike(key)) return
@@ -344,7 +344,9 @@ it('resolves all literal translation calls and uses every new key', () => {
       // These tokens are replaced by React elements at render time.
       if (['general.apply_reporting', 'general.upgrade_finish', 'general.upgrade_real_times', 'general.upgrade_planning', 'notify.register_app',
         'rack.last', 'plate.at', 'jobs.unresolved', 'jobs.checked', 'upload.pieces', 'library.link_to_see_cost_and_price', 'library.actual_cost_over_count_prints'].includes(key.text)) return
-      const values = node.arguments[1]
+      const parent = node.parent
+      const values = ts.isCallExpression(parent) && parent.expression.getText() === 'renderNamed' && parent.arguments[0] === node
+        ? parent.arguments[1] : node.arguments[1]
       const supplied: string[] = []
       if (values) {
         if (!ts.isObjectLiteralExpression(values) || values.properties.some(ts.isSpreadAssignment)) return
@@ -368,6 +370,8 @@ it('resolves all literal translation calls and uses every new key', () => {
 
 // Theme and hardware names, units, version and count prefixes, priority and close glyph.
 const exceptions = new Set([
+  // The stored English branding defaults.
+  'Scheduler', 'System Online',
   // Literal activation examples and addresses, CSV headers, font specimens and code samples.
   'you@example.com', 'ODIN-XXXX-XXXX-XXXX', 'runsodin.com/portal/trial', 'O.D.I.N.', 'https://support.example.com',
   'username,email,password,role', 'Aa Bb Cc 0123456789', 'const printer = await connect("192.168.1.100")', 'printer.status = "idle"',
@@ -377,7 +381,7 @@ const exceptions = new Set([
   'bot_token|chat_id', 'user_key|api_token', 'phone_number_id|recipient_phone|access_token', '@BotFather', '@userinfobot',
   '· HTTP', 'purchase_order', 'admin@example.com',
   // Identity provider names, protocols, URL examples and callback paths.
-  'ctechigh.org', 'https://provider.example/.well-known/openid-configuration', 'https://...', 'Google Classroom', 'Canvas LTI 1.3',
+  'school.example.org', 'https://provider.example/.well-known/openid-configuration', 'https://...', 'Google Classroom', 'Canvas LTI 1.3',
   '/callback', '/login', '/launch', '/jwks', 'IP', 'Syslog TCP (RFC 5424)', 'https://siem.example/events', 'syslog://siem.example:6514',
   'SMTP.SendAsApp', 'Microsoft 365', 'http://192.168.1.100:7912', 'smtp.gmail.com', 'your@email.com', 'odin@yourdomain.com', 'https://odin.example.com',
   'Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',

@@ -193,7 +193,7 @@ export default function OIDCSettings() {
       )}
 
       {config.provider_type === 'google' && (
-        <Input label={t('oidc.allowed_google_workspace_domains')} value={config.allowed_domains} onChange={(event) => change('allowed_domains', event.target.value)} placeholder="ctechigh.org" className="font-mono" />
+        <Input label={t('oidc.allowed_google_workspace_domains')} value={config.allowed_domains} onChange={(event) => change('allowed_domains', event.target.value)} placeholder="school.example.org" className="font-mono" />
       )}
 
       <Input

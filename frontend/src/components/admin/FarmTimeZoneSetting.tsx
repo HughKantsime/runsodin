@@ -32,7 +32,7 @@ export default function FarmTimeZoneSetting({ config }: { config?: Record<string
     },
     onError: (err: any) => toast.error(t('general.save_failed_error', { error: err?.message || t('common.unknown_error') })),
   })
-  const source = effective?.source && (Object.prototype.hasOwnProperty.call(SOURCES, effective.source) ? SOURCES[effective.source] : effective.source)
+  const source = effective?.source && Object.prototype.hasOwnProperty.call(SOURCES, effective.source) ? SOURCES[effective.source] : undefined
   if (!config) return null
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">

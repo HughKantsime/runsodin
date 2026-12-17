@@ -101,7 +101,7 @@ function groupLabel(name: string, t: Translate) {
   }
 }
 
-function formatName(key: string, t: Translate) {
+export function formatName(key: string, t: Translate) {
   switch (key) {
     case 'dashboard': return t('nav.dashboard')
     case 'printers': return t('nav.printers')
@@ -158,7 +158,7 @@ function formatName(key: string, t: Translate) {
     case 'jobs.start': return t('permissions.start_job')
     case 'jobs.complete': return t('permissions.complete')
     case 'jobs.approve': return t('permissions.approve')
-    case 'jobs.reject': return t('outcome.reject')
+    case 'jobs.reject': return t('permissions.reject')
     case 'jobs.resubmit': return t('permissions.resubmit')
     case 'printers.answer_restart_question': return t('permissions.answer_restart_question')
     case 'printers.dispatch_recovery': return t('recover.title')
@@ -192,7 +192,12 @@ function formatName(key: string, t: Translate) {
     case 'maintenance.tasks': return t('permissions.tasks')
     case 'alerts.read': return t('permissions.read')
     case 'settings.edit': return t('common.edit')
-    default: return key
+    default: {
+      const action = key.slice(key.indexOf('.') + 1)
+      if (t.locale !== 'en') return action
+      const word = action.replace(/_/g, ' ')
+      return word.charAt(0).toUpperCase() + word.slice(1)
+    }
   }
 }
 

@@ -117,7 +117,7 @@ export default function ReportScheduleManager() {
               <label htmlFor="rs-type" className="text-xs text-[var(--brand-text-secondary)] block mb-1">{t('reportSchedule.report_type')}</label>
               <select id="rs-type" value={form.report_type} onChange={e => setForm(f => ({ ...f, report_type: e.target.value }))}
                 className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-                {availableTypes.map(t => <option key={t} value={t}>{reportLabel(t)}</option>)}
+                {availableTypes.map(type => <option key={type} value={type}>{reportLabel(type)}</option>)}
               </select>
             </div>
             <div>

@@ -97,7 +97,7 @@ function AuditCard({ log, sentence, expanded, onToggle }: { log: any; sentence: 
 
 export default function AuditLogs() {
   const { t, formatLocale } = useTranslation()
-  const entityLabels = { job: t('common.job'), printer: t('common.printer'), spool: t('stock.spool'), model: t('printers.model'), order: t('labels.order'), user: t('quota.user'), settings: t('nav.settings') }
+  const entityLabels = { job: t('common.job'), printer: t('common.printer'), spool: t('stock.spool'), model: t('auditLogs.model'), order: t('labels.order'), user: t('quota.user'), settings: t('nav.settings') }
   const actionLabels = { create: t('common.create'), update: t('failureReason.update'), delete: t('common.delete'), login: t('auditLogs.login'), schedule: t('jobs.schedule'), sync: t('auditLogs.sync') }
   const queryClient = useQueryClient()
   const compact = useMediaQuery('(max-width: 639px)')
@@ -201,11 +201,11 @@ export default function AuditLogs() {
         />
         <Select aria-label={t('auditLogs.entity_type')} value={entityType} onChange={e => { setEntityType(e.target.value); resetPagination() }} className="w-auto">
           <option value="">{t('printers.all_types')}</option>
-          {ENTITY_TYPES.map(type => <option key={type} value={type}>{entityLabels[type]}</option>)}
+          {ENTITY_TYPES.map(type => <option key={type} value={type}>{Object.prototype.hasOwnProperty.call(entityLabels, type) ? entityLabels[type] : type}</option>)}
         </Select>
         <Select aria-label={t('permissions.action')} value={action} onChange={e => { setAction(e.target.value); resetPagination() }} className="w-auto">
           <option value="">{t('auditLogs.all_actions')}</option>
-          {ACTIONS.map(a => <option key={a} value={a}>{actionLabels[a]}</option>)}
+          {ACTIONS.map(a => <option key={a} value={a}>{Object.prototype.hasOwnProperty.call(actionLabels, a) ? actionLabels[a] : a}</option>)}
         </Select>
         <input aria-label={t('auditLogs.from_date')} type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('auditLogs.from')} />
         <input aria-label={t('auditLogs.to_date')} type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('auditLogs.to')} />

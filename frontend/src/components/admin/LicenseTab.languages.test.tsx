@@ -1,7 +1,7 @@
 import '../../test/preloadLocales'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../contexts/I18nContext'
 import { translator } from '../../i18n/translate'
 import LicenseTab from './LicenseTab'
@@ -10,6 +10,10 @@ const lastRefresh = vi.hoisted(() => vi.fn())
 vi.mock('../../api/licenseRefresh', () => ({ licenseRefresh: { lastRefresh } }))
 const api = vi.hoisted(() => ({ get: vi.fn(), remove: vi.fn() }))
 vi.mock('../../api', () => ({ fetchAPI: async () => ({ language: localStorage.getItem('odin-locale') }), license: api }))
+
+beforeEach(() => {
+  lastRefresh.mockReset().mockResolvedValue({ license_sha256: 'same', last_refresh: null })
+})
 
 afterEach(() => {
   cleanup()
@@ -47,6 +51,7 @@ for (const locale of ['de', 'ja'] as const) {
     const status = await screen.findByTestId('license-trial-status')
     expect(status).toHaveTextContent(locale === 'de' ? 'Testphase beendet' : '試用期間が終了しました')
     expect(status).toHaveTextContent(t('license.pro_features_no_longer_accept_new_or'))
+    expect(screen.queryByTestId('license-renewal-banner')).toBeNull()
     expect(screen.getByRole('link', { name: t('license.buy_a_license') })).toHaveAttribute('href', 'https://runsodin.com/pricing')
   })
 
@@ -56,6 +61,7 @@ for (const locale of ['de', 'ja'] as const) {
     const status = await screen.findByTestId('license-trial-status')
     expect(status).toHaveTextContent(locale === 'de' ? 'Pro-Testphase – noch 1 Tag' : 'Pro 試用期間 — 残り1日')
     expect(status).toHaveTextContent(t('license.all_pro_features_are_on_until_the'))
+    expect(screen.queryByTestId('license-renewal-banner')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('license.remove_license_revert_to_community') }))
     expect(confirm).toHaveBeenCalledWith(t('license.remove_license_and_revert_to_community_tier'))
     expect(api.remove).not.toHaveBeenCalled()

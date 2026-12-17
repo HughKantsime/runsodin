@@ -179,7 +179,7 @@ export default function LogViewer() {
                 level === l ? 'bg-[var(--brand-primary)] text-white' : 'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)]'
               }`}
             >
-              {levelLabel(l)}
+              {levelLabel(l)}{t.locale !== 'en' && ` (${l})`}
             </button>
           ))}
         </div>

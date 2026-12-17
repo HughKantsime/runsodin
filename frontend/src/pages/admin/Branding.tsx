@@ -354,8 +354,8 @@ export default function Branding() {
               <Section title={t('branding.app_identity')}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <TextInput label={t('org.app_name')} value={draft.app_name} onChange={v => updateDraft("app_name", v)} placeholder="O.D.I.N." />
-                  <TextInput label={t('branding.subtitle')} value={draft.app_subtitle} onChange={v => updateDraft("app_subtitle", v)} placeholder={t('branding.scheduler')} />
-                  <TextInput label={t('branding.footer_text')} value={draft.footer_text} onChange={v => updateDraft("footer_text", v)} placeholder={t('branding.system_online')} />
+                  <TextInput label={t('branding.subtitle')} value={draft.app_subtitle} onChange={v => updateDraft("app_subtitle", v)} placeholder="Scheduler" />
+                  <TextInput label={t('branding.footer_text')} value={draft.footer_text} onChange={v => updateDraft("footer_text", v)} placeholder="System Online" />
                   <TextInput label={t('branding.support_url')} value={draft.support_url || ""} onChange={v => updateDraft("support_url", v)} placeholder="https://support.example.com" type="url" />
                 </div>
               </Section>

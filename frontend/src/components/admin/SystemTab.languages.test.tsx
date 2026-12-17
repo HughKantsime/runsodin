@@ -2,6 +2,7 @@ import '../../test/preloadLocales'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../contexts/I18nContext'
+import { renderNamed } from '../../i18n/renderNamed'
 import { translator } from '../../i18n/translate'
 import { adminLogs } from '../../api'
 import LogViewer from './LogViewer'
@@ -15,6 +16,15 @@ afterEach(() => {
   localStorage.removeItem('odin-locale')
 })
 
+it('places styled values by name when a translation reverses their order', () => {
+  const { container } = render(<p>{renderNamed('{key} — {label}', {
+    label: <strong>My {'{key}'}</strong>, key: <code>my_field</code>,
+  })}</p>)
+  expect(container).toHaveTextContent('my_field — My {key}')
+  expect(screen.getByText('my_field').tagName).toBe('CODE')
+  expect(screen.getByText('My {key}').tagName).toBe('STRONG')
+})
+
 for (const locale of ['de', 'ja'] as const) {
   const t = translator(locale)
   function show(child: React.ReactNode) {
@@ -26,7 +36,8 @@ for (const locale of ['de', 'ja'] as const) {
     vi.mocked(adminLogs.get).mockResolvedValue({ source: 'backend', lines: ['[ERROR] Unchanged'] })
     show(<LogViewer />)
     expect(await screen.findByText('[ERROR] Unchanged')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: t('logViewer.error') }))
+    expect(screen.getByRole('button', { name: locale === 'de' ? 'Warnung (WARNING)' : '警告 (WARNING)' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: `${t('logViewer.error')} (ERROR)` }))
     await waitFor(() => expect(adminLogs.get).toHaveBeenCalledWith('backend', 500, 'ERROR', null))
   })
 

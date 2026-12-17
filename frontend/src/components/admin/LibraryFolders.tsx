@@ -1,3 +1,4 @@
+import { renderNamed } from '../../i18n/renderNamed'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -49,8 +50,8 @@ function FolderSettings({ chooseOrg }: { chooseOrg: boolean }) {
     </h2>
     {list.isLoading && <p role="status">{t('libraryFolders.checking_folders')}</p>}
     {list.isError && <p role="alert">{t('libraryFolders.could_not_check_folders')} <Button variant="secondary" onClick={() => list.refetch()}>{t('common.try_again')}</Button></p>}
-    {list.data && (!list.data.configured ? <p>{t('libraryFolders.no_library_folder_is_mounted')} {guide}.</p> : <>
-      <p>{t('libraryFolders.choose_which_folders_people_can_browse_on')} {guide}.</p>
+    {list.data && (!list.data.configured ? <p>{renderNamed(t('libraryFolders.no_library_folder_is_mounted'), { guide })}</p> : <>
+      <p>{renderNamed(t('libraryFolders.choose_which_folders_people_can_browse_on'), { guide })}</p>
       {!list.data.folders.length && <p>{t('libraryFolders.no_folders_added_yet')}</p>}
       <ul className="divide-y divide-[var(--brand-card-border)]">
         {list.data.folders.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">

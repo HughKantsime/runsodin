@@ -38,6 +38,12 @@ it('with no farm zone saved, offers the browser zone unsaved and saves only on t
   await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ farm_timezone: 'America/Chicago' }))
 })
 
+it.each(['future_source', 'constructor'])('omits brackets for unknown farm zone source %s', async source => {
+  api.config = { ...quiet, farm_timezone: null, farm_timezone_effective: { zone: 'UTC', source } }
+  mount()
+  await waitFor(() => expect(screen.getByTestId('farm-timezone-status')).toHaveTextContent(/"today" follows UTC\.$/))
+})
+
 it('says which rule "today" follows until a zone is saved', async () => {
   api.config = { ...quiet, farm_timezone: null, farm_timezone_effective: { zone: 'America/New_York', source: 'server' } }
   mount()
