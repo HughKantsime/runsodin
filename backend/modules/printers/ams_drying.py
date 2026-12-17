@@ -81,6 +81,13 @@ def limits(kind, materials):
                   min(60, min(_PROFILES[f][2] for f in families)))
 
 
+def stored_limits(kind, materials):
+    """Someone must have set at least one filament; only then do unnamed loads count as PLA."""
+    if all(not m or m.strip().lower() in ('', 'empty', 'unknown') for m in materials):
+        return None
+    return limits(kind, materials)
+
+
 def combined_limits(stored, live):
     limiting = min(stored, live, key=lambda profile: profile.temp_c)
     maximum = min(stored.max_hours, live.max_hours)

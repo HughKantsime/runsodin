@@ -594,3 +594,42 @@ def test_uncertain_publication_keeps_sending_until_expiry(farm, review_db, clien
     assert lease_row(review_db)['state'] == 'sending'
     assert farm.post(START, json=BODY).status_code == 409
     assert len(commands(client)) == 2
+
+
+def test_a_load_nobody_has_named_needs_its_filament_set_first(farm, review_db, client):
+    review_db.execute(text("UPDATE filament_slots SET filament_type='Unknown' WHERE id=199"))
+    review_db.commit()
+    options = farm.get(BASE + '/current').json()['units'][0]['drying_control']
+    assert options == {'hardware_id': 0, 'reason': ams_drying.EMPTY}
+    response = farm.post(START, json=BODY)
+    assert response.status_code == 409 and response.json()['detail'] == ams_drying.EMPTY
+    assert len(commands(client)) == 1
+    # One named slot is enough: the unnamed one then counts as PLA.
+    review_db.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,filament_type) VALUES(200,199,2,'ABS')"))
+    review_db.commit()
+    assert farm.get(BASE + '/current').json()['units'][0]['drying_control']['temp_c'] == 45
+
+
+def test_a_lower_limit_from_the_printer_is_explained(farm, review_db, client):
+    review_db.execute(text("UPDATE filament_slots SET filament_type='ABS' WHERE id=199"))
+    review_db.commit()
+    assert farm.get(BASE + '/current').json()['units'][0]['drying_control']['temp_c'] == 65
+    response = farm.post(START, json=dict(BODY, temp_c=65))
+    assert response.status_code == 422
+    assert response.json()['detail'] == ('The printer reports a different or unknown filament in this AMS. '
+                                         'Choose a temperature from 45 to 45 °C.')
+    assert len(commands(client)) == 1
+
+
+def test_license_lock_stops_a_start_but_never_a_stop(farm, review_db, client, monkeypatch):
+    from core.license_lock import LicenseLockError
+
+    def locked(*_args, **_kwargs):
+        raise LicenseLockError('printer_locked', status=403, resource_type='printer')
+    monkeypatch.setattr(routes_ams_env, 'require_hardware', locked)
+    monkeypatch.setattr(routes_ams_env, 'printer_allowed_now', lambda *_: False, raising=False)
+    assert farm.post(START, json=BODY).status_code == 403
+    assert commands(client) == []
+    assert farm.get(BASE + '/current').json()['can_stop_drying'] is True
+    assert farm.post(STOP).status_code == 200
+    assert commands(client)[-1]['print']['mode'] == 0
