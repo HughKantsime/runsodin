@@ -25,6 +25,7 @@ CHANGED = 'The original recording has changed. Check the files before trying aga
 NO_SPACE = 'There is not enough space in ODIN to bring this recording back.'
 UNSUPPORTED = 'This disk cannot free the space of a file in place.'
 LOST = 'The archive copy changed while the original was being removed.'
+MISSING = 'The archive copy is missing or has changed.'
 BLOCK_WAIT = 15
 BUSY = 'This recording is in use. Try again shortly.'
 
@@ -62,9 +63,12 @@ def write_back(source, target, size):
     os.fsync(target)
 
 
-def freed_blocks(fd, blocks):
+def freed_blocks(fd, blocks, size, *, emptied):
+    # A restarted hole can still have ZFS metadata. Cap that allowance
+    # at 1/16 of the file so at least 93.75% of the recording is sparse.
+    limit = size // (16 * 512) if emptied else blocks - 1
     deadline = time.monotonic() + BLOCK_WAIT
-    while os.fstat(fd).st_blocks >= blocks:
+    while os.fstat(fd).st_blocks > limit:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
@@ -135,14 +139,15 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
             raise storage.ArchiveError(CHANGED)
         digest, zero = contents(fd, value.byte_count)
         intact = digest == row['digest'] and value.byte_count == size
-        if not resuming and not recovering and value.ctime_ns != before['op']['published_ctime_ns']:
+        if source is None and not intact:
+            raise storage.CopyChanged(MISSING)
+        # Only a stamped, interrupted restore may contain a partial write.
+        if not (intact or zero) and not (state == 'restoring' and resuming and not recovering):
             raise storage.ArchiveError(CHANGED)
-        if state != 'restoring' and not (intact or zero):
-            raise storage.ArchiveError(CHANGED)
-        if recovering and not intact and (source is None or not zero):
-            raise storage.ArchiveError(CHANGED)
-        if not resuming and not recovering and not (intact if release else zero):
-            raise storage.ArchiveError(CHANGED)
+        already_back = action == 'restore' and intact and value.mtime_ns == before['output']['mtime_ns']
+        if not (resuming or recovering or already_back):
+            if value.ctime_ns != before['op']['published_ctime_ns'] or (release and not intact):
+                raise storage.ArchiveError(CHANGED)
         blocks = os.fstat(fd).st_blocks
         output = before['output']
         path = before['media'][3]
@@ -151,13 +156,17 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
             if snapshot(db, True) != (before, references):
                 raise storage.ArchiveError(CHANGED)
 
+        # Only unwind a saved removal intent while the exact published file
+        # is still intact. A resumed hole must stay journaled as removing.
+        if release and intact and not recovering and value.ctime_ns == before['op']['published_ctime_ns']:
+            row['retry_present'] = True
         with acquire_media_guard(root, tid) as guard:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise storage.ArchiveError(BUSY) from None
             check(value, guard)
-            if not recovering and not resuming:
+            if not recovering and not resuming and not already_back:
                 with Session(engine) as db:
                     revalidate(db)
                     if release and not worker.can_remove(db, row):
@@ -250,6 +259,7 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
                     # With a verified name the journal can retry on the next
                     # pass. Without it, closing this descriptor could lose the
                     # last copy. Retain only the per-file lock between attempts.
+                    # This worker is a daemon. Shutdown does not wait for space.
                     try:
                         check_archive()
                     except (OSError, ValueError, RuntimeError):
@@ -261,10 +271,14 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
             finish('present', copy_verified=reason == UNSUPPORTED, reason=reason)
 
         if recovering:
-            finish('present' if intact else 'removed', copy_verified=source is not None)
+            reason = MISSING if source is None and row['phase'] == 'verified' else None
+            finish('present' if intact else 'removed', copy_verified=source is not None, reason=reason)
             return
 
         if not release:
+            if already_back:
+                finish('present')
+                return
             try:
                 check_archive()
                 with acquire_media_guard(root, tid) as guard, Session(engine) as db:
@@ -300,21 +314,28 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
                         return
                 check(value, guard)
                 touched = True
-                os.ftruncate(fd, 0)
+                try:
+                    os.ftruncate(fd, 0)
+                except OSError:
+                    # A failed call may still have emptied the file.
+                    touched = pinned() != value
+                    raise
                 os.ftruncate(fd, size)
                 sync()
                 check(pinned(), guard)
-            if (intact or blocks) and not freed_blocks(fd, blocks):
+            if not freed_blocks(fd, blocks, size, emptied=not intact):
                 raise storage.ArchiveError(UNSUPPORTED)
             finish('removed')
         except Exception as error:
+            if touched:
+                row.pop('retry_present', None)
             # A process crash leaves the intent. A live failure must recover from
             # the descriptor even if the mount or the last directory entry is gone.
             reason = str(error) if isinstance(error, storage.ArchiveError) else (
                 'Could not finish removing the original. Check the archive folder.')
             if not touched:
                 if intact:
-                    if resuming:
+                    if not isinstance(error, storage.CopyChanged):
                         raise
                     finish('present', copy_verified=False, reason=reason)
                     return
@@ -351,7 +372,7 @@ def bring_back(engine, root, tid, evidence, nonce):
     try:
         bounded(preflight)
     except storage.CopyChanged:
-        raise HTTPException(503, 'The archive copy is missing or has changed.') from None
+        raise HTTPException(503, MISSING) from None
     except (storage.ArchiveError, OSError, RuntimeError):
         raise HTTPException(503, OFFLINE) from None
     with Session(engine) as db:
@@ -367,6 +388,7 @@ def bring_back(engine, root, tid, evidence, nonce):
         ).values(original='restoring', original_changed_at=None, updated_at=worker.now(), attempts=0, next_attempt_at=None, reason=None))
         if changed.rowcount != 1:
             raise HTTPException(409, BUSY)
-        log_audit(db, 'timelapse.archive_restoring', 'timelapse', tid, {'version': nonce})
+        log_audit(db, 'timelapse.archive_restoring', 'timelapse', tid,
+                  {'version': nonce, 'actor_id': evidence.user_id, 'auth_kind': evidence.kind})
         db.commit()
     return {'original': 'restoring'}

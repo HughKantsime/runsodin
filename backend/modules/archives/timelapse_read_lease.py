@@ -113,7 +113,8 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
 def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
     if evidence.purpose!='read':_refuse('unknown_authority')
     from .timelapse_archive import location, policy
-    from .timelapse_archive_read import admit, verified_copy
+    from .timelapse_archive_read import admit
+    from core.timelapse_media_errors import RetirementUnavailable
     from fastapi import HTTPException
     def snapshot(db,*,lock=False):
         return _snapshot(db,evidence,tid,lock=lock)
@@ -126,30 +127,38 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
         row = location(db, before, include_check=True)
         marker = policy(db)[2] if row else None
     remote = None
-    if row:
-        primary = row['original'] == 'present'
+    if not row or row['original'] == 'present':
         try:
-            if primary:
-                # A pending restore check never authorizes archive playback by
-                # itself. A slow or offline share must still allow local reads.
-                candidate, _ = verified_copy(root, marker, row)
-                os.close(candidate)
-            else:
-                owned, remote = admit(engine, root, snapshot, before, row, marker)
-                size = remote.st_size
+            owned, size = _admitted_file(engine, root, tid, snapshot, nonce)
+        except RetirementUnavailable as error:
+            if not row or error.reason != 'object_changed':
+                raise
+        else:
+            # Let the worker check the share later, even if it is offline now.
+            row = None
+    if row:
+        try:
+            owned, remote = admit(engine, root, snapshot, before, row, marker)
+            size = remote.st_size
         except HTTPException as error:
-            changed = error.headers and error.headers.get('X-Archive-Error') == 'changed'
-            if changed and row['phase'] == 'claimed':
+            if not error.headers or error.headers.get('X-Archive-Error') != 'changed':
+                raise
+            if row['phase'] == 'claimed' and row['reason']:
                 from .timelapse_original import transition
                 try:
                     transition(engine, root, row, marker, None, None, action='check', evidence=evidence)
                 except (OSError, ValueError, RuntimeError):
-                    if not primary:
-                        raise error from None
-            elif not primary:
+                    raise error from None
+            elif row['original'] not in ('restoring', 'removing'):
                 raise
-    if remote is None:
-        owned,size=_admitted_file(engine,root,tid,snapshot,nonce)
+            try:
+                owned, size = _admitted_file(engine, root, tid, snapshot, nonce)
+            except HTTPException as refused:
+                if refused.status_code != 404:
+                    raise
+                raise error from None
+            except (OSError, RetirementUnavailable):
+                raise error from None
     from core.license_lock import enabled, authorize_user
     authorize = None
     if enabled():

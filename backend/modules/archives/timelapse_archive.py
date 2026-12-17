@@ -162,10 +162,18 @@ def match(snapshot, row):
         raise storage.ArchiveError('The saved copy details do not match the recording.')
 
 
+def pending_check():
+    # A restored receipt retains its timestamp (099). The restore scan can
+    # also create a fresh claim, with a retry date if the first check failed.
+    return ((copies.c.phase == 'claimed') & copies.c.reason.is_not(None)
+            & ((copies.c.reason == journal.CHECKING) | copies.c.verified_at.is_not(None)
+               | copies.c.next_attempt_at.is_not(None) | (copies.c.original != 'present')))
+
+
 def location(db, snapshot, *, include_check=False):
     needed = copies.c.original != 'present'
     if include_check:
-        needed |= (copies.c.phase == 'claimed') & copies.c.reason.is_not(None)
+        needed |= pending_check()
     row = db.execute(select(copies).where(copies.c.nonce == snapshot['media'][4], needed)).mappings().first()
     if row:
         from .timelapse_retirement import _refuse
@@ -326,7 +334,7 @@ def review_receipts(db):
 
 
 def recovery_plan(db, due):
-    checking = (copies.c.phase == 'claimed') & copies.c.reason.is_not(None)
+    checking = pending_check()
     row = db.execute(select(copies).where(due, checking | copies.c.original.in_(('removing', 'restoring')),
                      copies.c.phase.not_in(('deleted', 'delete_pending'))).limit(1)).mappings().first()
     if row:
@@ -438,13 +446,16 @@ def prove_primary(engine, root, row):
 
 def process(engine, root, archive, marker, row, enabled, stop):
     if row.get('action'):
-        from .timelapse_original import transition
+        from .timelapse_original import MISSING, transition
         try:
             source, info = storage.open_copy(root, marker, row, stop)
         except storage.CopyChanged:
-            if row['action'] != 'check' and row['phase'] != 'claimed':
+            if row['original'] not in ('removing', 'restoring') and row['phase'] != 'claimed':
                 raise
-            transition(engine, root, row, marker, None, None, action='check')
+            try:
+                transition(engine, root, row, marker, None, None, action='check')
+            except (ValueError, OSError, RuntimeError):
+                raise storage.CopyChanged(MISSING) from None
             return
         try:
             if not stop.is_set():
@@ -514,8 +525,10 @@ def run_once(engine, root, stop=None):
         if not marker:
             return False
         review_receipts(db)
+    opening = True
     try:
         with storage.folder(root, marker) as (archive, _):
+            opening = False
             with Session(engine) as db:
                 enabled, days, saved = policy(db)
                 if saved != marker or stop.is_set():
@@ -545,17 +558,23 @@ def run_once(engine, root, stop=None):
                     with engine.begin() as db:
                         db.execute(copies.update().where(copies.c.nonce == row['nonce'],
                             copies.c.original == row['original'], copies.c.phase == row['phase']).values(
+                            original='present' if row.get('retry_present') else row['original'],
                             reason=reason, attempts=attempts, updated_at=now(),
                             next_attempt_at=now() + timedelta(minutes=min(360, 2 ** min(9, attempts - 1)))))
                     return True
                 change(engine, row, phase, attempts=attempts, reason=reason,
                        next_attempt_at=now() + timedelta(minutes=min(360, 2 ** min(9, attempts - 1))))
     except (OSError, RuntimeError, storage.ArchiveError):
+        if not opening:
+            return False
         from .timelapse_archive_read import OFFLINE
-        with engine.begin() as db:
-            db.execute(copies.update().where(
-                copies.c.original == 'restoring', copies.c.phase == 'verified',
-                copies.c.reason.is_(None)).values(reason=OFFLINE, updated_at=now()))
+        try:
+            with engine.begin() as db:
+                db.execute(copies.update().where(
+                    copies.c.original == 'restoring', copies.c.phase == 'verified',
+                    copies.c.reason.is_(None)).values(reason=OFFLINE, updated_at=now()))
+        except Exception:
+            log.warning('Could not record that the timelapse archive is offline')
         return False
     return True
 

@@ -1,6 +1,6 @@
 """Bound both waiting time and the number of threads stuck on an offline share."""
 from collections import OrderedDict
-from time import monotonic
+from time import monotonic, time_ns
 from concurrent.futures import Future
 import os
 import threading
@@ -29,7 +29,7 @@ class Progress:
         self.last = monotonic()
 
 
-def bounded(operation, *, discard=None, progress=None, deadline=None):
+def _start(operation):
     if not SLOTS.acquire(blocking=False):
         raise TimeoutError
     future = Future()
@@ -47,6 +47,10 @@ def bounded(operation, *, discard=None, progress=None, deadline=None):
     except BaseException:
         SLOTS.release()
         raise
+    return future
+
+
+def _wait(future, *, discard=None, progress=None, deadline=None):
     try:
         if progress is None:
             return future.result(TIMEOUT)
@@ -54,7 +58,7 @@ def bounded(operation, *, discard=None, progress=None, deadline=None):
             now = monotonic()
             if now >= deadline:
                 raise SlowCheck
-            remaining = min(progress().last + TIMEOUT, deadline) - now
+            remaining = min(progress.last + TIMEOUT, deadline) - now
             if remaining <= 0:
                 raise TimeoutError
             try:
@@ -68,6 +72,10 @@ def bounded(operation, *, discard=None, progress=None, deadline=None):
         raise
 
 
+def bounded(operation, **kwargs):
+    return _wait(_start(operation), **kwargs)
+
+
 _cache = OrderedDict()
 _running = {}
 _lock = threading.Lock()
@@ -78,41 +86,66 @@ def verified_copy(root, marker, row):
     progress = Progress()
     stop = threading.Event()
 
-    def verify(fd, info):
-        nonlocal progress
-        key = (row['nonce'], info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-        with _lock:
-            cached = _cache.get(key)
-            if cached and cached[0] > monotonic():
-                _cache.move_to_end(key)
-                return cached[1]
-            pending = _running.get(key)
-            if not pending:
-                result = Future()
-                _running[key] = result, progress
-        if pending:
-            result, progress = pending
-            return result.result()
-        try:
+    recording = (root, marker, row['nonce'], row['relative_name'], row['digest'], row['byte_count'])
+
+    def identity(info):
+        return row['nonce'], info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def open_verified():
+        # A read-only POSIX mount exposes file times but no server clock.
+        # Sample before open, never after a potentially long hash.
+        opened = time_ns()
+
+        def verify(fd, info):
+            key = identity(info)
+            stable = max(info.st_mtime_ns, info.st_ctime_ns) <= opened - 2_000_000_000
+            if stable:
+                with _lock:
+                    cached = _cache.get(key)
+                    if cached and cached[0] > monotonic():
+                        _cache.move_to_end(key)
+                        return cached[1]
             digest = storage.hash_copy(fd, info.st_size, stop, progress.touch)
-            if digest == row['digest']:
+            if stable and digest == row['digest']:
                 with _lock:
                     _cache[key] = monotonic() + 600, digest
                     _cache.move_to_end(key)
                     if len(_cache) > 256:
                         _cache.popitem(last=False)
-            result.set_result(digest)
             return digest
-        except BaseException as error:
-            result.set_exception(error)
-            raise
-        finally:
-            with _lock:
-                del _running[key]
+
+        return storage.open_copy(root, marker, row, stop, verify)
+
+    def finished(future):
+        with _lock:
+            del _running[recording]
+
+    def close(result):
+        os.close(result[0])
 
     try:
-        return bounded(lambda: storage.open_copy(root, marker, row, stop, verify),
-                       discard=lambda result: os.close(result[0]), progress=lambda: progress, deadline=deadline)
+        with _lock:
+            pending = _running.get(recording)
+            if not pending:
+                future = _start(open_verified)
+                _running[recording] = future, progress
+        if not pending:
+            future.add_done_callback(finished)
+            return _wait(future, discard=close, progress=progress, deadline=deadline)
+
+        # Wait in the request, without a share thread or a slot. Only the
+        # first request owns its descriptor. Reopen and pin the same file.
+        future, shared = pending
+        _, checked = _wait(future, progress=shared, deadline=deadline)
+
+        def reuse(fd, info):
+            if identity(info) != identity(checked):
+                raise storage.CopyChanged('The archive copy has changed.')
+            return row['digest']
+
+        progress.touch()
+        return bounded(lambda: storage.open_copy(root, marker, row, stop, reuse),
+                       discard=close, progress=progress, deadline=deadline)
     except SlowCheck:
         raise HTTPException(503, {'code': 'timelapse_archive_slow',
                                   'message': 'This recording is taking too long to check. Try again shortly.'},
@@ -134,7 +167,7 @@ def admit(engine, root, snapshot, before, row, marker):
         with Session(engine) as db:
             fence_authorization(db)
             after = snapshot(db, lock=True)
-            if (after != before or location(db, after) != row or policy(db)[2] != marker):
+            if (after != before or location(db, after, include_check=True) != row or policy(db)[2] != marker):
                 raise HTTPException(409, 'The recording changed. Try again.')
         return fd, stat
     except BaseException:
