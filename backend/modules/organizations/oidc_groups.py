@@ -13,6 +13,7 @@ class OIDCIdentityError(RuntimeError):
         super().__init__(code)
         self.code = code
         self.username = username
+        self.demoted = None  # the refused account, when its stored role was lowered too
 
 
 class GroupRule(BaseModel):
@@ -116,12 +117,18 @@ class SignInGroups:
     def rule(self) -> GroupRule | None:
         return self.matches[0] if self.matches else None
 
-    def require_allowed(self, user=None):
+    def require_allowed(self, db, user=None):
         if user and user.role == "admin":
             return
         if self.mapping.rules and self.mapping.only_listed and not self.rule:
             reason = "oidc_group_not_allowed" if self.known else "oidc_groups_unavailable"
-            raise OIDCIdentityError(reason, user.username if user else None)
+            error = OIDCIdentityError(reason, user.username if user else None)
+            if user:
+                # The refusal alone would leave earlier sessions and tokens with the old role.
+                account = dict(user._mapping)
+                self.synchronize(db, account)
+                error.demoted = account if "_old_role" in account else None
+            raise error
 
     def synchronize(self, db, user):
         if (not self.mapping.rules or not self.mapping.update_roles or not self.known
