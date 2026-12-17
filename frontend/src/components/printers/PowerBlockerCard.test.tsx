@@ -87,6 +87,7 @@ it('keeps the submitted operation, revision and phrase when an offline request r
   await waitFor(() => expect(client.getMutationCache().getAll()[0].state.isPaused).toBe(true))
   client.setQueryData(key, [second])
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await act(async () => {}) // Let the old selection clear before the next click.
   fireEvent.click(screen.getByText('Clear this block'))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'CH' } })
   onlineManager.setOnline(true)

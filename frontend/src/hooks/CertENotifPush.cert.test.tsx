@@ -2,6 +2,8 @@
 // Push APIs (service worker / PushManager = device OS boundary). The server
 // contract is backend/modules/notifications/schemas.py PushSubscriptionCreate
 // {endpoint, p256dh_key, auth_key}, exercised in tests/test_contracts/test_cert_E_notif_push.py.
+import '../test/preloadLocales'
+import { I18nProvider } from '../contexts/I18nContext'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import usePushNotifications from './usePushNotifications'
@@ -27,7 +29,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({ status: 'ok' }))
   }) as any
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); localStorage.removeItem('odin-locale') })
 
 test('CertENotif: subscribe uses the server VAPID public key as applicationServerKey', async () => {
   const { result } = renderHook(() => usePushNotifications())
@@ -44,4 +46,22 @@ test('CertENotif: subscription body matches the backend PushSubscriptionCreate c
   await waitFor(() => expect(result.current.loading).toBe(false))
   await act(async () => { await result.current.subscribe() })
   expect(posted[0]).toEqual({ endpoint: 'https://push.cert-e.test/sub/1', p256dh_key: KEY, auth_key: AUTH })
+})
+
+test.each([
+  ['unsupported', 'Push-Benachrichtigungen werden nicht unterstützt'],
+  ['denied', 'Benachrichtigungen wurden nicht erlaubt'],
+  ['unconfigured', 'Push-Benachrichtigungen sind auf dem Server nicht eingerichtet'],
+])('explains %s push notifications in the selected language', async (cause, message) => {
+  localStorage.setItem('odin-locale', 'de')
+  if (cause === 'unsupported') delete (window as any).PushManager
+  if (cause === 'denied') vi.spyOn(Notification, 'requestPermission').mockResolvedValue('denied')
+  if (cause === 'unconfigured') vi.mocked(fetch).mockResolvedValueOnce(Response.json({ enabled: false }))
+  const { result } = renderHook(usePushNotifications, {
+    wrapper: ({ children }) => <I18nProvider localOnly>{children}</I18nProvider>,
+  })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await act(async () => { expect(await result.current.subscribe()).toBe(false) })
+  expect(result.current.error).toBe(message)
+  expect(posted).toEqual([])
 })

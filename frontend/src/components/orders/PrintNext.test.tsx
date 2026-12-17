@@ -262,3 +262,12 @@ describe.each([['Classic', undefined], ['Foundry', 'foundry']])('Dashboard card 
     expect(replenishment.list).toHaveBeenCalledTimes(2)
   })
 })
+
+it('keeps unknown stock sources and states visible and pluralizes the two timers separately', async () => {
+  const row = { ...base, status: 'future_state', on_hand: { ...base.on_hand!, source: 'future_source' } } as unknown as PrintNextRow
+  vi.mocked(replenishment.list).mockResolvedValue(list({ rows: [row], stock: { ...list().stock, cache_seconds: 60 } }))
+  render(<PrintNext />)
+  expect(await screen.findByText('future_state')).toBeVisible()
+  expect(screen.getByText('2 · future_source')).toBeVisible()
+  expect(screen.getByTestId('print-next-stock')).toHaveTextContent('every 1 minute; the next read is possible in about 100 seconds.')
+})

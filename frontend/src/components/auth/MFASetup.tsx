@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { ShieldCheck, Loader2, Copy, CheckCircle, AlertTriangle } from 'lucide-react'
 import { flushSync } from 'react-dom'
@@ -5,6 +6,7 @@ import RecoveryCodes from './RecoveryCodes'
 import { auth } from '../../api'
 
 export default function MFASetup({ principalKey }: { principalKey?: string | number } = {}) {
+  const { t } = useTranslation()
   const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
   const [redirecting, setRedirecting] = useState(false)
@@ -50,14 +52,14 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
           setRemaining(status.remaining)
         } catch (err) {
           if (mounted.current && generation === statusGeneration.current) {
-            setError(err instanceof Error ? err.message : 'Unable to load the number of recovery codes.')
+            setError(err instanceof Error ? err.message : t('access.count_failed'))
           }
         }
       }
     } catch (err) {
       if (mounted.current && generation === statusGeneration.current) {
         const serverRefusal = err instanceof Error && 'status' in err && [400, 401, 429].includes(Number(err.status))
-        setError(serverRefusal ? err.message : 'Unable to load MFA status. Retry before making changes.')
+        setError(serverRefusal ? err.message : t('access.status_failed'))
       }
     } finally {
       if (generation === statusGeneration.current) {
@@ -97,7 +99,7 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
       }
       setSetupData(data)
     } catch (err: any) {
-      setError(err.message || 'Failed to start MFA setup')
+      setError(err.message || t('access.start_failed'))
     } finally {
       setActionLoading(false)
     }
@@ -118,9 +120,9 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
       setMfaEnabled(true)
       setSetupData(null)
       setConfirmCode('')
-      setSuccess('MFA enabled successfully')
+      setSuccess(t('access.enabled'))
     } catch (err: any) {
-      setError(err.message || 'Invalid code')
+      setError(err.message || t('access.invalid'))
     } finally {
       setActionLoading(false)
     }
@@ -141,10 +143,10 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
         await auth.mfaDisable(accountCode)
         setMfaEnabled(false)
         setRemaining(null)
-        setSuccess('MFA disabled')
+        setSuccess(t('access.disabled'))
       }
     } catch (err: any) {
-      setError(err.message || 'Invalid code')
+      setError(err.message || t('access.invalid'))
     } finally {
       setAccountCode('')
       setActionLoading(false)
@@ -160,25 +162,25 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
   }
 
   if (redirecting) return null
-  if (loading) return <p role="status">Loading MFA status...</p>
+  if (loading) return <p role="status">{t('access.loading')}</p>
   if (mfaEnabled === null) return (
     <div>
-      <h3 className="text-lg font-semibold mb-4">Two-Factor Authentication</h3>
+      <h3 className="text-lg font-semibold mb-4">{t('login.mfa')}</h3>
       <p role="alert" className="text-sm text-red-400 mb-4">{error}</p>
       <button onClick={loadStatus} className="px-4 py-2 rounded bg-[var(--brand-input-bg)]">
-        Retry MFA status
+        {t('access.retry')}
       </button>
     </div>
   )
 
   return (
     <div>
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <ShieldCheck size={20} className="text-[var(--brand-primary)]" />
-        <h3 className="text-lg font-semibold">Two-Factor Authentication</h3>
+        <h3 className="text-lg font-semibold">{t('login.mfa')}</h3>
         {mfaEnabled && (
           <span className="text-xs px-2 py-0.5 rounded-full bg-green-900/40 text-green-400 border border-green-700">
-            Enabled
+            {t('access.active')}
           </span>
         )}
       </div>
@@ -199,17 +201,17 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
         regenerateButton.current?.focus()
       }} /> : mfaEnabled && !setupData ? (
         <div className="space-y-3">
-          <p className="text-sm text-[var(--brand-text-secondary)]">Your account is protected with two-factor authentication.</p>
+          <p className="text-sm text-[var(--brand-text-secondary)]">{t('access.protected')}</p>
           {remaining !== null ? <>
-            <p>{remaining} recovery {remaining === 1 ? 'code' : 'codes'} remaining.</p>
-            {remaining <= 3 && <p role="status">{remaining === 0 ? 'You have no recovery codes left.' : 'Your recovery codes are running low.'} Generate a new set while you still have access.</p>}
-          </> : <button type="button" className="underline" onClick={loadStatus}>Retry recovery code count</button>}
+            <p>{t('access.remaining', { count: remaining })}</p>
+            {remaining <= 3 && <p role="status">{remaining === 0 ? t('access.none') : t('access.low')} {t('access.generate')}</p>}
+          </> : <button type="button" className="underline" onClick={loadStatus}>{t('access.retry_count')}</button>}
           {!replacing && <button ref={regenerateButton} type="button" className="underline min-h-11" disabled={actionLoading}
-            onClick={() => { setReplacing(true); setAccountCode(''); setError(''); setSuccess('') }}>Regenerate recovery codes</button>}
-          {replacing && <p>Generating a new set will invalidate all your old recovery codes.</p>}
+            onClick={() => { setReplacing(true); setAccountCode(''); setError(''); setSuccess('') }}>{t('access.regenerate')}</button>}
+          {replacing && <p>{t('access.invalidate')}</p>}
           <form onSubmit={handleAccountCode} className="space-y-2">
             <label htmlFor="account-mfa-code" className="block text-sm">
-              Enter an authenticator or recovery code to {replacing ? 'generate a new set' : 'disable MFA'}
+              {replacing ? t('access.replace') : t('access.disable')}
             </label>
             <input id="account-mfa-code" type="text" autoComplete="off" spellCheck={false}
               value={accountCode} onChange={e => setAccountCode(e.target.value)}
@@ -217,10 +219,10 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
             <div className="flex flex-wrap gap-3">
               <button type="submit" disabled={actionLoading || !accountCode.trim()}
                 className="rounded px-4 py-2 bg-[var(--brand-primary)] text-[var(--brand-on-primary)] disabled:opacity-50">
-                {replacing ? 'Generate new codes' : 'Disable MFA'}
+                {replacing ? t('access.new_codes') : t('admin.disable_mfa')}
               </button>
               {replacing && <button type="button" disabled={actionLoading} className="underline"
-                onClick={() => { setReplacing(false); setAccountCode(''); setError('') }}>Cancel</button>}
+                onClick={() => { setReplacing(false); setAccountCode(''); setError('') }}>{t('common.cancel')}</button>}
             </div>
           </form>
         </div>
@@ -228,22 +230,22 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
         /* Setup in progress — show QR code and confirmation */
         <div>
           <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-            Scan the QR code with your authenticator app (Google Authenticator, Authy, etc.), then enter the 6-digit code to confirm.
+            {t('access.scan')}
           </p>
           <div className="flex flex-col items-center gap-4 mb-6">
-            <img src={setupData.qr_code} alt="MFA QR Code" className="w-48 h-48 rounded-md bg-white p-2" />
+            <img src={setupData.qr_code} alt={t('access.qr')} className="w-48 h-48 rounded-md bg-white p-2" />
             <div className="flex items-center gap-2">
               <code className="text-xs bg-[var(--brand-input-bg)] px-3 py-1.5 rounded font-mono text-[var(--brand-text-secondary)] select-all">
                 {setupData.secret}
               </code>
-              <button aria-label={secretCopied ? "Secret copied" : "Copy secret"} onClick={copySecret} className="p-1.5 rounded hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">
+              <button aria-label={secretCopied ? t('access.copied') : t('access.copy')} onClick={copySecret} className="p-1.5 rounded hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">
                 {secretCopied ? <CheckCircle size={14} className="text-green-400" /> : <Copy size={14} />}
               </button>
             </div>
           </div>
           <form onSubmit={handleConfirm} className="flex flex-wrap items-end gap-3">
             <div className="flex-1">
-              <label htmlFor="mfa-setup-code" className="block text-sm text-[var(--brand-text-secondary)] mb-1">Verification code</label>
+              <label htmlFor="mfa-setup-code" className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('access.verification')}</label>
               <input
                 type="text"
                 id="mfa-setup-code"
@@ -261,14 +263,14 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
               className="flex items-center gap-2 px-4 py-2 rounded bg-[var(--brand-primary)] hover:opacity-90 text-white text-sm disabled:opacity-50"
             >
               {actionLoading ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
-              Confirm
+              {t('common.confirm')}
             </button>
             <button
               type="button"
               onClick={() => { setSetupData(null); setConfirmCode(''); setError('') }}
               className="px-4 py-2 rounded bg-[var(--brand-input-bg)] hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] text-sm"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </form>
         </div>
@@ -276,7 +278,7 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
         /* MFA not enabled — show enable button */
         <div>
           <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-            Add an extra layer of security to your account. You will need an authenticator app on your phone.
+            {t('access.protect')}
           </p>
           <button
             onClick={handleSetup}
@@ -284,7 +286,7 @@ export default function MFASetup({ principalKey }: { principalKey?: string | num
             className="flex items-center gap-2 px-4 py-2 rounded bg-[var(--brand-primary)] hover:opacity-90 text-white text-sm disabled:opacity-50"
           >
             {actionLoading ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
-            Set Up Two-Factor Authentication
+            {t('access.setup')}
           </button>
         </div>
       )}

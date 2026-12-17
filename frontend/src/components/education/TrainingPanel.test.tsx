@@ -31,6 +31,11 @@ describe('student training', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Score: 100%. Status: instructor required.')
     expect(educationTraining.quiz).toHaveBeenCalledWith(training, [1])
   })
+  it('spaces an unfamiliar training status', async () => {
+    vi.mocked(educationTraining.list).mockResolvedValue({ can_manage: false, items: [{ ...training, status: 'pending_check' }] })
+    mount()
+    expect(await screen.findByText(/pending check/)).toBeVisible()
+  })
   it('shows named refusals without claiming completion', async () => {
     vi.mocked(educationTraining.quiz).mockRejectedValue(new Error('Training is archived'))
     mount(); fireEvent.click(await screen.findByRole('radio', { name: 'No' }))

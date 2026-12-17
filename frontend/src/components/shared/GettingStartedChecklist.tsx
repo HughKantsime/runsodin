@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 /**
  * GettingStartedChecklist — the dashboard's "Getting started" card.
  *
@@ -46,6 +47,7 @@ async function hasFileOrModel(orgId: number | null): Promise<boolean> {
 interface Line { id: string; label: string; done: boolean; to: string; allowed: boolean }
 
 export default function GettingStartedChecklist() {
+  const { t } = useTranslation()
   const user = getCurrentUser()
   const { orgId } = useOrg()
   const userId = user?.id ?? null
@@ -79,20 +81,20 @@ export default function GettingStartedChecklist() {
   const list = Array.isArray(fleet.data) ? fleet.data : null
   const lines: Line[] = []
   if (list) {
-    lines.push({ id: 'printer-added', label: 'Add a printer', done: list.length > 0, to: '/printers', allowed: canDo('printers.add') })
-    lines.push({ id: 'printer-online', label: 'See a printer online', done: list.some(p => isOnline(p)), to: '/printers', allowed: canAccessPage('printers') })
+    lines.push({ id: 'printer-added', label: t('dashboard.add'), done: list.length > 0, to: '/printers', allowed: canDo('printers.add') })
+    lines.push({ id: 'printer-online', label: t('frame.online'), done: list.some(p => isOnline(p)), to: '/printers', allowed: canAccessPage('printers') })
     // A fact that cannot be read is left out, not guessed.
     if (typeof files.data === 'boolean') {
       const uploadPage = canAccessPage('upload') && canDo('upload.upload')
-      lines.push({ id: 'file-uploaded', label: 'Upload a print file', done: files.data, to: uploadPage ? '/upload' : '/models', allowed: uploadPage || canDo('models.create') })
+      lines.push({ id: 'file-uploaded', label: t('frame.upload'), done: files.data, to: uploadPage ? '/upload' : '/models', allowed: uploadPage || canDo('models.create') })
     }
     lines.push({
-      id: 'filament-set', label: 'Set the filament in a printer slot',
+      id: 'filament-set', label: t('frame.filament'),
       done: list.some(p => (p.filament_slots || []).some(s => !!s.filament_type && s.filament_type !== 'empty')),
       to: '/printers', allowed: canDo('printers.slots'),
     })
     if (typeof sent.data === 'boolean') {
-      lines.push({ id: 'job-sent', label: 'Send your first job to a printer', done: sent.data, to: '/jobs', allowed: canAccessPage('jobs') && canDo('jobs.create') })
+      lines.push({ id: 'job-sent', label: t('frame.first'), done: sent.data, to: '/jobs', allowed: canAccessPage('jobs') && canDo('jobs.create') })
     }
   }
   const settled = !!list && !files.isLoading && !sent.isLoading
@@ -109,13 +111,13 @@ export default function GettingStartedChecklist() {
   const doneCount = lines.filter(line => line.done).length
 
   return (
-    <Card className="mb-6 border border-[var(--brand-card-border)]" role="region" aria-label="Getting started" data-testid="getting-started">
+    <Card className="mb-6 border border-[var(--brand-card-border)]" role="region" aria-label={t('frame.start')} data-testid="getting-started">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
-          <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Getting started</h2>
-          <p className="text-xs text-[var(--brand-text-muted)] mt-0.5">{doneCount} of {lines.length} done</p>
+          <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">{t('frame.start')}</h2>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-0.5">{t('frame.progress', { done: doneCount, total: lines.length })}</p>
         </div>
-        <Button variant="ghost" size="sm" onClick={remember}>Dismiss</Button>
+        <Button variant="ghost" size="sm" onClick={remember}>{t('frame.dismiss')}</Button>
       </div>
       <ul className="space-y-2">
         {lines.map(line => (
@@ -123,12 +125,12 @@ export default function GettingStartedChecklist() {
             {line.done
               ? <CheckCircle size={16} className="shrink-0 text-[var(--status-completed)]" aria-hidden="true" />
               : <Circle size={16} className="shrink-0 text-[var(--brand-text-muted)]" aria-hidden="true" />}
-            <span className="sr-only">{line.done ? 'Done:' : 'To do:'}</span>
+            <span className="sr-only">{line.done ? t('frame.done') : t('frame.todo')}</span>
             {line.done
               ? <span className="text-[var(--brand-text-muted)] line-through">{line.label}</span>
               : line.allowed
                 ? <Link to={line.to} className="text-[var(--brand-primary)] hover:underline">{line.label}</Link>
-                : <span className="text-[var(--brand-text-primary)]">{line.label} <span className="text-xs text-[var(--brand-text-muted)]">(ask an administrator)</span></span>}
+                : <span className="text-[var(--brand-text-primary)]">{line.label} <span className="text-xs text-[var(--brand-text-muted)]">{t('frame.ask')}</span></span>}
           </li>
         ))}
       </ul>

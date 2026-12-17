@@ -1,3 +1,4 @@
+import { english } from '../../i18n/translate'
 /**
  * Pure queue logic for the Vigil "Review pending" mode. No React, no I/O.
  *
@@ -133,6 +134,6 @@ export function isDone<T extends QueueItem>(queue: ReviewQueue<T>): boolean {
   return queue.index >= queue.items.length && !needsMore(queue)
 }
 
-export function progressText(p: QueueProgress): string {
-  return `${p.reviewed} of ${p.total} reviewed this session, ${p.left} left`
+export function progressText(p: QueueProgress, t = english): string {
+  return t('vis.progress', { reviewed: p.reviewed, total: p.total, left: p.left })
 }

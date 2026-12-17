@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import TrainingPanel from '../../components/education/TrainingPanel'
 import PageState from '../../components/ui/PageState'
 import { useEffect, useMemo, useState } from 'react'
@@ -31,6 +32,7 @@ import { Button, Card, EmptyState, PageHeader, StatCard, TabBar, Select } from '
 type WorkbenchTab = 'training' | 'overview' | 'submissions' | 'review' | 'jobs' | 'archive' | 'centers' | 'classroom' | 'classes' | 'portfolio' | 'retention'
 
 export default function EducationWorkbench() {
+  const { t } = useTranslation()
   const { data: principal } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const org = useOrg()
   const platformAdmin = principal?.role === 'admin' && principal?.group_id === null
@@ -96,24 +98,24 @@ export default function EducationWorkbench() {
 
   const tabs = useMemo(() => {
     const items: Array<{ key: WorkbenchTab; label: string; icon: typeof GraduationCap }> = [
-      { key: 'overview', label: 'Overview', icon: GraduationCap },
+      { key: 'overview', label: t('edu.overview'), icon: GraduationCap },
     ]
     if (license.hasFeature('classes')) {
-      items.push({ key: 'classes', label: 'Classes & assignments', icon: BookOpen })
-      items.push({ key: 'portfolio', label: 'My portfolio', icon: GraduationCap })
+      items.push({ key: 'classes', label: t('edu.classes_assignments'), icon: BookOpen })
+      items.push({ key: 'portfolio', label: t('edu.my_portfolio'), icon: GraduationCap })
     }
-    if (capabilities?.student) items.push({ key: 'submissions', label: 'My submissions', icon: FileUp })
+    if (capabilities?.student) items.push({ key: 'submissions', label: t('edu.my_submissions'), icon: FileUp })
     if (capabilities?.manager || capabilities?.tenant_admin) {
-      items.push({ key: 'review', label: 'Review queue', icon: ClipboardCheck })
-      items.push({ key: 'jobs', label: 'Job Queue', icon: Printer })
-      items.push({ key: 'archive', label: 'Archive', icon: BookOpenCheck })
+      items.push({ key: 'review', label: t('edu.review_queue'), icon: ClipboardCheck })
+      items.push({ key: 'jobs', label: t('edu.job_queue'), icon: Printer })
+      items.push({ key: 'archive', label: t('edu.archive_tab'), icon: BookOpenCheck })
     }
-    if (license.hasFeature('training_signoff')) items.push({ key: 'training', label: 'Training', icon: GraduationCap })
-    if (capabilities?.tenant_admin) items.push({ key: 'centers', label: 'Cost centers & rosters', icon: Building2 })
+    if (license.hasFeature('training_signoff')) items.push({ key: 'training', label: t('permissions.training'), icon: GraduationCap })
+    if (capabilities?.tenant_admin) items.push({ key: 'centers', label: t('edu.cost_centers_rosters'), icon: Building2 })
     if (capabilities?.tenant_admin) items.push({ key: 'classroom', label: 'Google Classroom', icon: BookOpen })
-    if (capabilities?.tenant_admin && license.hasFeature('term_retention')) items.push({ key: 'retention', label: 'Term retention', icon: ShieldCheck })
+    if (capabilities?.tenant_admin && license.hasFeature('term_retention')) items.push({ key: 'retention', label: t('edu.term_retention'), icon: ShieldCheck })
     return items
-  }, [capabilities, license])
+  }, [capabilities, license, t])
 
   useEffect(() => {
     if (capabilitiesQuery.isLoading || platformAdmin) return
@@ -129,18 +131,18 @@ export default function EducationWorkbench() {
     window.history.replaceState({}, '', url)
   }, [capabilities?.tenant_admin])
 
-  if (!audience) return <div className="p-4 md:p-6">Sign in to view Education.</div>
+  if (!audience) return <div className="p-4 md:p-6">{t('edu.sign_in_to_view_education')}</div>
 
   if (capabilitiesQuery.isLoading || modeQuery.isLoading || license.loading) {
-    return <PageState kind="loading" className="p-4 md:p-6 text-sm text-[var(--brand-text-secondary)]">Loading Education workspace…</PageState>
+    return <PageState kind="loading" className="p-4 md:p-6 text-sm text-[var(--brand-text-secondary)]">{t('edu.loading_education_workspace')}</PageState>
   }
 
   if (capabilitiesQuery.isError || modeQuery.isError || license.loadError) {
     return (
       <div className="p-4 md:p-6">
-        <PageHeader icon={GraduationCap} title="Education" subtitle="Classroom print review and cost-center access" />
-        <Card><EmptyState icon={ShieldCheck} title="Unable to load Education access"
-          description="Reload this page to try again. Your classroom access has not been changed." /></Card>
+        <PageHeader icon={GraduationCap} title="Education" subtitle={t('edu.classroom_print_review_and_cost_center_access')} />
+        <Card><EmptyState icon={ShieldCheck} title={t('edu.unable_to_load_education_access')}
+          description={t('edu.reload_this_page_to_try_again_your')} /></Card>
       </div>
     )
   }
@@ -148,32 +150,32 @@ export default function EducationWorkbench() {
   const installationEnabled = license.isEducation && license.hasFeature('education_workflows')
   if (installationEnabled && platformAdmin) {
     return <div className="p-4 md:p-6 space-y-4">
-      <PageHeader icon={GraduationCap} title="Education administration" subtitle="Manage a school without changing your platform account" />
-      <Select aria-label="School to administer" value={org.orgId ?? ''} onChange={event => org.switchOrg(event.target.value ? Number(event.target.value) : null)}>
-        <option value="">Select a school</option>
+      <PageHeader icon={GraduationCap} title={t('edu.education_administration')} subtitle={t('edu.manage_a_school_without_changing_your_platform')} />
+      <Select aria-label={t('edu.school_to_administer')} value={org.orgId ?? ''} onChange={event => org.switchOrg(event.target.value ? Number(event.target.value) : null)}>
+        <option value="">{t('edu.select_a_school')}</option>
         {org.orgs.map(school => <option key={school.id} value={school.id}>{school.name}</option>)}
       </Select>
-      <p>Use a school-level admin account for classroom review. Platform Super Admin accounts cannot hold Education grants.</p>
+      <p>{t('edu.use_a_school_level_admin_account_for')}</p>
       {org.orgId && modeQuery.data?.enabled && <>
         <CostCenterManager key={org.orgId} orgId={org.orgId} centers={centers} includeArchived={includeArchived} onIncludeArchivedChange={setIncludeArchived} loading={centersQuery.isLoading || centersQuery.isFetchingNextPage} />
         <ReadinessPanel orgId={org.orgId} />
-        <TabBar tabs={[{ key: 'review', label: 'Review queue' }, { key: 'jobs', label: 'Job Queue' }, { key: 'archive', label: 'Archive' }]} activeTab={activeTab} onTabChange={key => changeTab(key as WorkbenchTab)} />
+        <TabBar tabs={[{ key: 'review', label: t('edu.review_queue') }, { key: 'jobs', label: t('edu.job_queue') }, { key: 'archive', label: t('edu.archive_tab') }]} activeTab={activeTab} onTabChange={key => changeTab(key as WorkbenchTab)} />
         {(['review', 'jobs', 'archive'] as const).includes(activeTab as 'review' | 'jobs' | 'archive') && <EducationQueues key={`${org.orgId}-${activeTab}`} audience={audience} orgId={org.orgId} readOnly kind={activeTab as 'review' | 'jobs' | 'archive'} />}
       </>}
-      {!modeQuery.data?.enabled && <p>Enable Education mode in Settings to configure a school.</p>}
+      {!modeQuery.data?.enabled && <p>{t('edu.enable_education_mode_in_settings_to_configure')}</p>}
     </div>
   }
   if (!installationEnabled || !capabilities?.education_enabled) {
     return (
       <div className="p-4 md:p-6">
-        <PageHeader icon={GraduationCap} title="Education" subtitle="Classroom print review and cost-center access" />
+        <PageHeader icon={GraduationCap} title="Education" subtitle={t('edu.classroom_print_review_and_cost_center_access')} />
         <Card>
           <EmptyState
             icon={ShieldCheck}
-            title={installationEnabled ? 'Education access unavailable' : 'Education entitlement required'}
+            title={installationEnabled ? t('edu.education_access_unavailable') : t('edu.education_entitlement_required')}
             description={installationEnabled
-              ? 'The server has not enabled Education access for this account. Ask an administrator to check your organization assignment and the active server license. A global administrator without an organization assignment does not have a classroom workspace.'
-              : 'This installation does not currently report an active Education workflow entitlement. Education licensing applies to the installation, not individual users.'}
+              ? t('edu.the_server_has_not_enabled_education_access')
+              : t('edu.this_installation_does_not_currently_report_an')}
           />
         </Card>
       </div>
@@ -183,14 +185,14 @@ export default function EducationWorkbench() {
   if (!modeQuery.data?.enabled) {
     return (
       <div className="p-4 md:p-6">
-        <PageHeader icon={GraduationCap} title="Education" subtitle="Classroom print review and cost-center access" />
+        <PageHeader icon={GraduationCap} title="Education" subtitle={t('edu.classroom_print_review_and_cost_center_access')} />
         <Card>
           <EmptyState
             icon={BookOpenCheck}
-            title="Education mode is off"
+            title={t('edu.education_mode_is_off')}
             description={capabilities.tenant_admin
-              ? 'Enable Education mode in Settings to expose the classroom workflow.'
-              : 'Ask an administrator to enable Education mode for this installation.'}
+              ? t('edu.enable_education_mode_in_settings_to_expose')
+              : t('edu.ask_an_administrator_to_enable_education_mode')}
           />
         </Card>
       </div>
@@ -209,10 +211,10 @@ export default function EducationWorkbench() {
       <PageHeader
         icon={GraduationCap}
         title="Education"
-        subtitle="Classes, student submissions, teacher review, and authorized printers"
+        subtitle={t('edu.classes_student_submissions_teacher_review_and_authorized')}
       >
         {capabilities.student && studentCenters.length > 0 && (
-          <Button icon={FileUp} onClick={openUpload}>Submit print</Button>
+          <Button icon={FileUp} onClick={openUpload}>{t('edu.submit_print')}</Button>
         )}
       </PageHeader>
 
@@ -308,31 +310,32 @@ function Overview({
   onReview: () => void
   onManage: () => void
 }) {
+  const { t } = useTranslation()
   const activeGrants = activeCenters.reduce((sum, center) => sum + center.counts.active_grants, 0)
   const activePrinters = activeCenters.reduce((sum, center) => sum + center.counts.active_printers, 0)
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Active centers" value={activeCenters.length} icon={Building2} />
-        <StatCard label="Roster grants" value={activeGrants} icon={UsersRound} />
-        <StatCard label="Printer grants" value={activePrinters} icon={Printer} />
+      <div className={t.locale === 'en' ? 'grid grid-cols-2 gap-3 lg:grid-cols-4' : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-4'}>
+        <StatCard label={t('edu.active_centers')} value={activeCenters.length} icon={Building2} />
+        <StatCard label={t('edu.roster_grants')} value={activeGrants} icon={UsersRound} />
+        <StatCard label={t('edu.printer_grants')} value={activePrinters} icon={Printer} />
         <StatCard
-          label="Your access"
-          value={[capabilities.tenant_admin && 'Admin', capabilities.manager && 'Manager', capabilities.student && 'Student'].filter(Boolean).join(' + ') || 'No classroom access'}
+          label={t('edu.your_access')}
+          value={[capabilities.tenant_admin && t('nav.admin'), capabilities.manager && t('roster.manager'), capabilities.student && t('roster.student')].filter(Boolean).join(' + ') || t('edu.no_classroom_access')}
           icon={ShieldCheck}
         />
       </div>
 
       <p className="text-sm text-[var(--brand-text-secondary)]">
-        Classroom access is assigned separately from your application role. An Operator needs Manager access in each class to review its submissions. Ask an organization administrator to update the roster under Education → Cost centers &amp; rosters.
+        {t('edu.classroom_access_is_assigned_separately_from_your')}
       </p>
       <div className="grid gap-4 lg:grid-cols-3">
         {capabilities.student && (
           <ActionCard
             icon={FileUp}
-            title="Submit a sliced print"
-            description={`Upload a Bambu .3mf to ${studentCenters.length} available class${studentCenters.length === 1 ? '' : 'es or clubs'}.`}
-            action="Submit print"
+            title={t('edu.submit_a_sliced_print')}
+            description={t('edu.upload', { count: studentCenters.length })}
+            action={t('edu.submit_print')}
             onClick={onSubmit}
             disabled={studentCenters.length === 0}
           />
@@ -340,20 +343,20 @@ function Overview({
         {(capabilities.manager || capabilities.tenant_admin) && (
           <ActionCard
             icon={ClipboardCheck}
-            title="Review student work"
+            title={t('edu.review_student_work')}
             description={capabilities.tenant_admin
-              ? 'Review submissions across every active cost center.'
-              : `Review submissions for ${managedCenters.length} managed center${managedCenters.length === 1 ? '' : 's'}.`}
-            action="Open review queue"
+              ? t('edu.review_submissions_across_every_active_cost_center')
+              : t('edu.managed', { count: managedCenters.length })}
+            action={t('edu.open_review')}
             onClick={onReview}
           />
         )}
         {capabilities.tenant_admin && (
           <ActionCard
             icon={Building2}
-            title="Manage classes and clubs"
-            description="Assign students, managers, and authorized printers with revision-safe updates."
-            action="Manage cost centers"
+            title={t('edu.manage_classes_and_clubs')}
+            description={t('edu.assign_students_managers_and_authorized_printers_with')}
+            action={t('edu.manage')}
             onClick={onManage}
           />
         )}

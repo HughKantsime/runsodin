@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect } from 'react'
 import { Monitor, Smartphone, Globe, Trash2, LogOut, Loader2 } from 'lucide-react'
 import type { Session, AdminSession } from '../../types'
@@ -17,6 +18,7 @@ function parseUA(ua: string | null): { device: string; browser: string } {
 }
 
 export default function SessionManager({ admin = false }: { admin?: boolean } = {}) {
+  const { t, formatLocale } = useTranslation()
   const [sessionList, setSessionList] = useState<(Session | (AdminSession & {is_current: boolean}))[]>([])
   const [loading, setLoading] = useState(true)
   const [redirecting, setRedirecting] = useState(false)
@@ -43,14 +45,14 @@ export default function SessionManager({ admin = false }: { admin?: boolean } = 
         }
         setSessionList(rows)
       }
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to load sessions.') }
+    } catch (err) { setError(err instanceof Error ? err.message : t('sessions.load')) }
     setLoading(false)
   }
 
   useEffect(() => { load() }, [])
 
   const handleRevoke = async (id: number, current = false) => {
-    if (admin && !confirm(current ? 'Ending this session signs you out. Continue?' : 'End this session? The user will need to sign in again.')) return
+    if (admin && !confirm(current ? t('sessions.current') : t('sessions.other'))) return
     setError('')
     setRevoking(id)
     try {
@@ -61,29 +63,29 @@ export default function SessionManager({ admin = false }: { admin?: boolean } = 
         return
       }
       setSessionList(prev => prev.filter(s => s.id !== id))
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to end the session.') }
+    } catch (err) { setError(err instanceof Error ? err.message : t('sessions.failed')) }
     setRevoking(null)
   }
 
   const handleRevokeAll = async () => {
-    if (!confirm('Sign out of all other sessions?')) return
+    if (!confirm(t('sessions.confirm'))) return
     setRevoking('all')
     try {
       await sessions.revokeAll()
       await load()
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to end the session.') }
+    } catch (err) { setError(err instanceof Error ? err.message : t('sessions.failed')) }
     setRevoking(null)
   }
 
   if (redirecting) return null
-  if (loading) return <p role="status">Loading sessions...</p>
+  if (loading) return <p role="status">{t('sessions.loading')}</p>
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-3">
           <Globe size={20} className="text-[var(--brand-primary)]" />
-          <h3 className="text-lg font-semibold">Active Sessions</h3>
+          <h3 className="text-lg font-semibold">{t('sessions.active')}</h3>
         </div>
         {!admin && sessionList.length > 1 && (
           <button
@@ -92,14 +94,14 @@ export default function SessionManager({ admin = false }: { admin?: boolean } = 
             className="flex items-center gap-2 px-3 py-1.5 rounded bg-red-600/20 hover:bg-red-600/30 text-red-400 text-sm border border-red-700"
           >
             <LogOut size={14} />
-            {revoking === 'all' ? 'Signing out...' : 'Sign out everywhere else'}
+            {revoking === 'all' ? t('sessions.busy') : t('sessions.elsewhere')}
           </button>
         )}
       </div>
 
-      {error && <div role="alert" className="mb-3">{error} <button onClick={load} className="underline">Reload sessions</button></div>}
+      {error && <div role="alert" className="mb-3">{error} <button onClick={load} className="underline">{t('sessions.reload')}</button></div>}
       {sessionList.length === 0 ? (
-        !error && <p className="text-sm text-[var(--brand-text-muted)] italic">No active sessions.</p>
+        !error && <p className="text-sm text-[var(--brand-text-muted)] italic">{t('sessions.empty')}</p>
       ) : (
         <div className="space-y-2">
           {sessionList.map(s => {
@@ -112,25 +114,28 @@ export default function SessionManager({ admin = false }: { admin?: boolean } = 
                   <div>
                     {'username' in s && <p className="font-semibold">{s.username}</p>}
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium">{browser} on {device}</span>
+                      <span className="text-sm font-medium">{t('sessions.device', {
+                        browser: browser === 'Unknown' ? t('common.unknown') : browser,
+                        device: device === 'Mobile' ? t('sessions.mobile') : device === 'Desktop' ? t('sessions.desktop') : t('common.unknown'),
+                      })}</span>
                       {s.is_current && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-900/40 text-green-400 border border-green-700">
-                          This device
+                          {t('sessions.this')}
                         </span>
                       )}
                     </div>
                     <div className="text-[11px] text-[var(--brand-text-muted)] mt-0.5">
-                      {s.ip_address || 'Unknown address'} &middot; Last seen {s.last_seen_at ? parseServerDate(s.last_seen_at).toLocaleString() : 'unknown'}
+                      {s.ip_address || t('sessions.address')} · {t('sessions.last', { time: s.last_seen_at ? parseServerDate(s.last_seen_at).toLocaleString(formatLocale) : t('sessions.unknown') })}
                     </div>
                   </div>
                 </div>
                 {'username' in s ? (
-                  <button aria-label={`End session for ${s.username}`} onClick={() => handleRevoke(s.id, s.is_current)}
+                  <button aria-label={t('sessions.end_user', { name: s.username })} onClick={() => handleRevoke(s.id, s.is_current)}
                     disabled={revoking !== null} className="min-h-11 p-2 underline">
-                    {revoking === s.id ? 'Ending session...' : 'End session'}
+                    {revoking === s.id ? t('sessions.ending') : t('sessions.end')}
                   </button>
                 ) : !s.is_current && (
-                  <button aria-label="Revoke session" onClick={() => handleRevoke(s.id)}
+                  <button aria-label={t('sessions.revoke')} onClick={() => handleRevoke(s.id)}
                     disabled={revoking !== null}
                     className="min-h-11 min-w-11 p-2 rounded hover:bg-red-900/30 text-[var(--brand-text-muted)] hover:text-red-400">
                     {revoking === s.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}

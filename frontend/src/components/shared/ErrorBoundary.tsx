@@ -1,3 +1,6 @@
+import I18nContext from '../../contexts/I18nContext'
+import { english } from '../../i18n/translate'
+import type { ContextType } from 'react'
 import PageState from '../ui/PageState'
 import { Component, type ReactNode, type ErrorInfo } from 'react'
 import { diagnostics } from '../../api'
@@ -15,6 +18,18 @@ interface ErrorBoundaryState {
 }
 
 export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  static contextType = I18nContext
+  declare context: ContextType<typeof I18nContext>
+
+  // The failure itself may have come from the language provider.
+  private t = (key: string) => {
+    try {
+      return this.context?.t(key) || english(key)
+    } catch {
+      return english(key)
+    }
+  }
+
   constructor(props: ErrorBoundaryProps) {
     super(props)
     this.state = { hasError: false, error: null, showStack: false, downloading: false, downloadError: null }
@@ -29,11 +44,12 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
   }
 
   handleDownloadDiagnostics = async () => {
+    const { t } = this
     this.setState({ downloading: true, downloadError: null })
     try {
-      await diagnostics.download()
+      await diagnostics.download(t)
     } catch (err) {
-      this.setState({ downloadError: err instanceof Error ? err.message : 'Failed to download diagnostics' })
+      this.setState({ downloadError: err instanceof Error ? err.message : t('frame.download_failed') })
     } finally {
       this.setState({ downloading: false })
     }
@@ -41,6 +57,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
 
   render() {
     if (this.state.hasError) {
+      const { t } = this
       const { error, showStack, downloading, downloadError } = this.state
 
       return (
@@ -63,11 +80,11 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
           </svg>
 
           <h2 style={{ fontSize: '1.25rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-            Something went wrong
+            {t('frame.error')}
           </h2>
 
           <p style={{ fontSize: '0.875rem', color: 'var(--brand-text-muted, #888)', marginBottom: '0.5rem', maxWidth: '32rem' }}>
-            {error?.message || 'An unexpected error occurred.'}
+            {error?.message || t('frame.unexpected')}
           </p>
 
           {/* Collapsible stack trace */}
@@ -83,7 +100,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
               marginBottom: '0.5rem',
             }}
           >
-            {showStack ? 'Hide' : 'Show'} stack trace
+            {showStack ? t('frame.hide_trace') : t('frame.show_trace')}
           </button>
 
           {showStack && error?.stack && (
@@ -123,7 +140,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
                 cursor: 'pointer',
               }}
             >
-              Reload
+              {t('frame.reload')}
             </button>
 
             <button
@@ -143,7 +160,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
                 opacity: downloading ? 0.6 : 1,
               }}
             >
-              {downloading ? 'Downloading...' : 'Download Diagnostics'}
+              {downloading ? t('frame.downloading') : t('frame.diagnostics')}
             </button>
 
             <a
@@ -163,7 +180,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
                 textDecoration: 'none',
               }}
             >
-              Report Issue
+              {t('frame.report')}
             </a>
           </div>
 

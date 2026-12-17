@@ -147,7 +147,7 @@ test('wizard packs Bambu credentials for creation and keeps separate probe crede
  fireEvent.change(screen.getByPlaceholderText('e.g. X1C - Left Shelf'),{target:{value:'Fixture Bambu'}})
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'),{target:{value:'192.0.2.45'}})
  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'),{target:{value:'FIXTURE-SERIAL'}})
- fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'),{target:{value:'fixture-code'}})
+ fireEvent.change(screen.getByPlaceholderText('8-character code from printer'),{target:{value:'fixture-code'}})
  fireEvent.click(screen.getByRole('button',{name:'Test Connection'}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/printers/test-connection',expect.objectContaining({body:expect.any(String)})))
  fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
@@ -165,7 +165,7 @@ test.each([4, 8, 0, 5, 9])('wizard shows both tray counts and saves the standard
  fireEvent.change(screen.getByPlaceholderText('e.g. X1C - Left Shelf'),{target:{value:'Fixture Bambu'}})
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'),{target:{value:'192.0.2.45'}})
  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'),{target:{value:'FIXTURE-SERIAL'}})
- fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'),{target:{value:'fixture-code'}})
+ fireEvent.change(screen.getByPlaceholderText('8-character code from printer'),{target:{value:'fixture-code'}})
  const previousFetch = vi.mocked(fetch).getMockImplementation()!
  vi.mocked(fetch).mockImplementation(async (url, opts) => url === '/api/printers/test-connection'
    ? { ok: true, json: async () => ({ success: true, ams_slots: standard, ams_ht_slots: 1 }) } as Response
@@ -185,7 +185,7 @@ test('a failed connection test shows its sentence and never renders the error ob
  fireEvent.click(screen.getByRole('button',{name:'Start with Community'}))
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'),{target:{value:'192.0.2.45'}})
  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'),{target:{value:'FIXTURE-SERIAL'}})
- fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'),{target:{value:'fixture-code'}})
+ fireEvent.change(screen.getByPlaceholderText('8-character code from printer'),{target:{value:'fixture-code'}})
  const original=vi.mocked(fetch).getMockImplementation()!
  vi.mocked(fetch).mockImplementation(async(url,opts)=>url==='/api/printers/test-connection'
   ? {ok:false,status:403,json:async()=>({detail:'Not allowed here',error:{code:'permission_denied',detail:'Not allowed here',retriable:false}})} as Response
@@ -260,7 +260,7 @@ test.each([
  fireEvent.click(screen.getByRole('button',{name:'Start with Community'}))
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'),{target:{value:'192.0.2.45'}})
  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'),{target:{value:'FIXTURE-SERIAL'}})
- fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'),{target:{value:'fixture-code'}})
+ fireEvent.change(screen.getByPlaceholderText('8-character code from printer'),{target:{value:'fixture-code'}})
  const original=vi.mocked(fetch).getMockImplementation()!
  vi.mocked(fetch).mockImplementation(async(url,opts)=>url==='/api/printers/test-connection'
   ? {ok:true,status:200,json:async()=>({success:false,error:'Failed to connect. Check IP, serial, and access code.',reason})} as Response
@@ -320,7 +320,7 @@ test('Setup lists every declared Bambu option in order with its original label a
     .toEqual(coverage.map(({ model, label, slots }) => [model, label, slots]))
   fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
   fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'), { target: { value: 'fixture' } })
-  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-character code from printer'), { target: { value: 'fixture' } })
   vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, ams_slots: 4 }) } as Response)
   fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
   const connected = await screen.findByText(/^Connected!/)
@@ -349,7 +349,7 @@ test('setup follows the synthetic serial and replaces an inferred P3C on a new p
   const menu = screen.getByRole('combobox')
   const serial = screen.getByPlaceholderText('From printer settings or Bambu app')
   fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
-  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-character code from printer'), { target: { value: 'fixture' } })
   fireEvent.change(menu, { target: { value: 'A1 Mini' } })
   fireEvent.change(serial, { target: { value: 'SYNTHETIC' } })
   expect(menu).toHaveValue('A1 Mini')
@@ -378,7 +378,7 @@ test('setup restores a chosen model and its slot default after a temporary rack 
   const serial = screen.getByPlaceholderText('From printer settings or Bambu app')
   fireEvent.change(menu, { target: { value: 'P1P' } })
   fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
-  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-character code from printer'), { target: { value: 'fixture' } })
   fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
   fireEvent.change(serial, { target: { value: 'SYNTHETIC' } })
   expect(menu).toHaveValue('P1P')
@@ -398,7 +398,7 @@ test('BASE setup keeps the first suggested name and chosen model through an ordi
   fireEvent.change(menu, { target: { value: 'H3C' } })
   fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
   fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'), { target: { value: 'fixture' } })
-  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-character code from printer'), { target: { value: 'fixture' } })
   vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, model: 'A1', ams_slots: 4 }) } as Response)
   fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
   // BASE still displays the ordinary response if the host changes during the test.

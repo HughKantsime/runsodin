@@ -1,3 +1,6 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { translator } from '../../i18n/translate'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -23,7 +26,7 @@ beforeEach(() => {
       print_file_id: 4, payload_sha256: 'b'.repeat(64), plate_index: 0 } : {}),
   }))
 })
-afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); localStorage.removeItem('odin-locale'); client.clear(); vi.unstubAllGlobals() })
 function mount() {
   const close = vi.fn()
   render(<QueryClientProvider client={client}><ReviewDecisionModal submission={submission} onClose={close} /></QueryClientProvider>)
@@ -221,4 +224,26 @@ it('does not claim approval when the returned mapping differs', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Approve and queue' }))
   await screen.findByText('Approval result unconfirmed. Retry the same request or refresh the queue.')
   expect(close).not.toHaveBeenCalled()
+})
+
+it.each(['de', 'ja'] as const)('reviews a submission in %s without translating student work or changing the decision', async locale => {
+  localStorage.setItem('odin-locale', locale)
+  const t = translator(locale)
+  const item = { ...submission, item_name: 'Review {name}', submitter_username: 'Teacher' }
+  render(<QueryClientProvider client={client}><I18nProvider localOnly>
+    <ReviewDecisionModal submission={item} onClose={vi.fn()} />
+  </I18nProvider></QueryClientProvider>)
+  expect(await screen.findByText(locale === 'de' ? 'Einreichung prüfen' : '提出物を審査')).toBeVisible()
+  expect(screen.getByText(item.item_name)).toBeVisible()
+  expect(screen.getByText(t('edu.submitted_by', { name: 'Teacher', revision: 1 }))).toBeVisible()
+  await screen.findByRole('option', { name: /A1 · A1/ })
+  fireEvent.change(screen.getByLabelText(t('edu.authorized_printer')), { target: { value: '9' } })
+  expect(await screen.findByText(t('edu.file_and_printer_are_compatible'))).toBeVisible()
+  expect(screen.getByRole('button', { name: t('edu.approve_and_queue') })).toBeDisabled()
+  fireEvent.change(screen.getByLabelText(t('edu.filament_supply')), { target: { value: 'default' } })
+  expect(screen.getByRole('button', { name: t('edu.approve_and_queue') })).toBeEnabled()
+  expect(screen.getByText(t('edu.return_to_student'))).toBeVisible()
+  fireEvent.change(screen.getByLabelText(t('common.reason')), { target: { value: 'Feedback {name}' } })
+  fireEvent.click(screen.getByRole('button', { name: t('edu.reject_submission') }))
+  await waitFor(() => expect(api.rejectSubmission).toHaveBeenCalledWith(5, expect.objectContaining({ reason: 'Feedback {name}' })))
 })

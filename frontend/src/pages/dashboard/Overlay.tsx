@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import PageState from '../../components/ui/PageState'
 import { displayName } from '../../utils/displayName'
@@ -7,11 +9,33 @@ import { printActivity } from '../../utils/shared'
 
 const POLL_INTERVAL = 5000
 
-function formatETA(minutes) {
+function otherState(state: string, t: Translate) {
+  if (!state) return t('common.unknown')
+  if (t.locale === 'en') return state
+  switch (state.trim().toUpperCase()) {
+    case 'ATTENTION': return t('display.attention')
+    case 'OFFLINE': return t('printers.offline')
+    case 'ERROR': return t('common.error')
+    case 'FAILED': return t('jobs.failed')
+    case 'RUNOUT': return t('failureReason.filament_runout')
+    case 'STOPPING': return t('display.stopping')
+    case 'STOPPED': return t('display.stop')
+    case 'BUSY': return t('badge.busy')
+    case 'STANDBY': return t('display.standby')
+    case 'READY': return t('badge.ready')
+    case 'IDLE': return t('printers.idle')
+    case 'COMPLETE': case 'FINISH': case 'FINISHED': return t('display.complete')
+    case 'CANCELLED': return t('jobs.cancelled')
+    case 'UNKNOWN': return t('common.unknown')
+    default: return state
+  }
+}
+
+function formatETA(minutes: number, t: Translate) {
   if (!minutes || minutes <= 0) return '--'
   const h = Math.floor(minutes / 60)
   const m = Math.round(minutes % 60)
-  return h > 0 ? `${h}h ${m}m` : `${m}m`
+  return h > 0 ? t('detail.hours', { hours: h, minutes: m }) : t('detail.minutes', { minutes: m })
 }
 
 function TempGauge({ label, current, target }) {
@@ -30,6 +54,7 @@ function TempGauge({ label, current, target }) {
 }
 
 export default function Overlay() {
+  const { t } = useTranslation()
   const { printerId } = useParams()
   const [searchParams] = useSearchParams()
   const showCamera = searchParams.get('camera') !== 'false'
@@ -70,7 +95,7 @@ export default function Overlay() {
   if (error && !data) {
     return (
       <div className={`h-screen flex items-center justify-center ${bg}`}>
-        <p className={mutedText}>Printer not found or unavailable</p>
+        <p className={mutedText}>{t('display.missing')}</p>
       </div>
     )
   }
@@ -78,7 +103,7 @@ export default function Overlay() {
   if (!data) {
     return (
       <PageState kind="loading" className={`h-screen flex items-center justify-center ${bg}`}>
-        <p className={mutedText}>Loading...</p>
+        <p className={mutedText}>{t('common.loading')}</p>
       </PageState>
     )
   }
@@ -86,11 +111,11 @@ export default function Overlay() {
   const progress = data.print_progress ?? 0
   const activity = printActivity(data.gcode_state)
   const isPrinting = activity !== null
-  const statusLabel = activity === 'printing' ? 'Printing'
-    : activity === 'paused' ? 'Paused'
-    : data.gcode_state === 'FINISH' ? 'Complete'
-    : data.gcode_state === 'IDLE' ? 'Idle'
-    : data.gcode_state || 'Unknown'
+  const statusLabel = activity === 'printing' ? t('printers.printing')
+    : activity === 'paused' ? t('printers.paused')
+    : data.gcode_state === 'FINISH' ? t('display.complete')
+    : data.gcode_state === 'IDLE' ? t('printers.idle')
+    : otherState(data.gcode_state, t)
 
   const statusColor = activity === 'printing' ? 'text-[var(--status-completed)]'
     : activity === 'paused' ? 'text-yellow-400'
@@ -109,7 +134,7 @@ export default function Overlay() {
         <div className="flex-[7] relative bg-black flex items-center justify-center">
           <img
             src={cameraUrl}
-            alt="Camera stream"
+            alt={t('cameraView.camera_stream')}
             className="w-full h-full object-contain"
             onError={(e) => { e.currentTarget.style.display = 'none' }}
           />
@@ -129,11 +154,11 @@ export default function Overlay() {
         {isPrinting && (
           <div className={`rounded-md p-3 ${isDark ? 'bg-gray-800' : 'bg-white'}`}>
             {data.job_name && (
-              <p data-testid="overlay-job-name" className="text-sm font-medium truncate mb-2">{displayName(data)}</p>
+              <p data-testid="overlay-job-name" className="text-sm font-medium truncate mb-2">{displayName(data, t('common.unnamed_print'))}</p>
             )}
 
             {/* Progress bar */}
-            <div className={`h-3 rounded-full overflow-hidden ${barBg}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label="Print progress" aria-valuenow={Math.round(Math.min(progress, 100))}>
+            <div className={`h-3 rounded-full overflow-hidden ${barBg}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label={t('floor.progress')} aria-valuenow={Math.round(Math.min(progress, 100))}>
               <div
                 className="h-full rounded-full bg-[var(--status-completed)] transition-all duration-500"
                 style={{ width: `${Math.min(progress, 100)}%` }}
@@ -141,13 +166,13 @@ export default function Overlay() {
             </div>
             <div className="flex justify-between mt-1 text-xs">
               <span data-testid="overlay-progress" className={`font-mono ${mutedText}`}>{Math.round(progress)}%</span>
-              <span className={`font-mono ${mutedText}`}>ETA {formatETA(data.time_remaining_min)}</span>
+              <span className={`font-mono ${mutedText}`}>{t('display.eta', { time: formatETA(data.time_remaining_min, t) })}</span>
             </div>
 
             {/* Layer info */}
             {data.total_layers != null && data.total_layers > 0 && (
               <PrinterNumber as="p" className={`text-xs mt-2 ${mutedText}`}>
-                Layer {data.current_layer ?? 0} / {data.total_layers}
+                {t('display.layer', { current: data.current_layer ?? 0, total: data.total_layers })}
               </PrinterNumber>
             )}
           </div>
@@ -155,13 +180,13 @@ export default function Overlay() {
 
         {/* Temps */}
         <div className={`rounded-md p-3 space-y-2 ${isDark ? 'bg-gray-800' : 'bg-white'}`}>
-          <TempGauge label="Nozzle" current={data.nozzle_temp} target={data.nozzle_target_temp} />
-          <TempGauge label="Bed" current={data.bed_temp} target={data.bed_target_temp} />
+          <TempGauge label={t('printers.nozzle_temp')} current={data.nozzle_temp} target={data.nozzle_target_temp} />
+          <TempGauge label={t('printers.bed_temp')} current={data.bed_temp} target={data.bed_target_temp} />
         </div>
 
         {/* Branding watermark */}
         <div className={`mt-auto text-center text-[10px] ${mutedText} select-none`}>
-          Powered by O.D.I.N.
+          {t('login.powered')}
         </div>
       </div>
     </div>

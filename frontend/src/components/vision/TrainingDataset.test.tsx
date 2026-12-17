@@ -1,3 +1,6 @@
+import '../../test/preloadLocales'
+import I18nContext, { LANGUAGES } from '../../contexts/I18nContext'
+import { translator } from '../../i18n/translate'
 import React from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -71,4 +74,22 @@ it('wrong export MIME aborts the stream and never allocates a download', async (
   let signal: AbortSignal | undefined
   vi.stubGlobal('fetch', vi.fn(async (url, options) => { if (String(url).includes('/export')) { signal = options.signal; return new Response('not a dataset', { headers: { 'content-type': 'application/json' } }) } return new Response(ownedJpeg, { headers: { 'content-type': 'image/jpeg' } }) }))
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {}); mount(); fireEvent.click(await screen.findByRole('button', { name: 'Export training ZIP' })); await waitFor(() => expect(signal!.aborted).toBe(true)); expect(click).not.toHaveBeenCalled(); expect(screen.getByRole('alert')).toHaveTextContent('Expected a ZIP')
+})
+
+it('translates a pending preview failure without fetching the image again', async () => {
+  const pending = deferred()
+  vi.stubGlobal('fetch', vi.fn(() => pending.promise))
+  const client = new QueryClient()
+  client.setQueryData(['auth', 'me'], principal)
+  const preview = (locale: 'en' | 'de') => <QueryClientProvider client={client}>
+    <I18nContext.Provider value={{ locale, t: translator(locale), LANGUAGES, setLocale: async () => {} }}>
+      <BoundedVisionImage selected path="9/frame.jpg" audience={maintenanceAudience(principal as any)} alt="Preview" />
+    </I18nContext.Provider>
+  </QueryClientProvider>
+  const view = render(preview('en'))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  view.rerender(preview('de'))
+  pending.resolve(new Response('invalid', { headers: { 'content-type': 'text/plain' } }))
+  expect(await screen.findByText(translator('de')('vis.expected_a_jpeg_preview'))).toBeVisible()
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

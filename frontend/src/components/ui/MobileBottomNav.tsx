@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
@@ -23,32 +25,33 @@ import clsx from 'clsx'
 import { canAccessPage } from '../../permissions'
 import DialogSurface from './DialogSurface'
 
-const PRIMARY_TABS = [
-  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/printers', icon: Printer, label: 'Printers' },
-  { to: '/jobs', icon: ListTodo, label: 'Jobs' },
-  { to: '/cameras', icon: Video, label: 'Cameras' },
+const primaryTabs = (t: Translate) => [
+  { to: '/', icon: LayoutDashboard, label: t('nav.dashboard') },
+  { to: '/printers', icon: Printer, label: t('nav.printers') },
+  { to: '/jobs', icon: ListTodo, label: t('nav.jobs') },
+  { to: '/cameras', icon: Video, label: t('nav.cameras') },
 ]
 
-const MORE_ITEMS = [
-  { to: '/upload', icon: Upload, label: 'Upload' },
-  { to: '/timeline', icon: Calendar, label: 'Timeline' },
-  { to: '/orders', icon: ShoppingCart, label: 'Orders' },
-  { to: '/models', icon: Box, label: 'Models' },
-  { to: '/spools', icon: Circle, label: 'Spools' },
-  { to: '/alerts', icon: Bell, label: 'Alerts' },
-  { to: '/detections', icon: Eye, label: 'Detections' },
-  { to: '/archives', icon: Archive, label: 'Archives' },
-  { to: '/analytics', icon: BarChart3, label: 'Analytics' },
-  { to: '/maintenance', icon: Wrench, label: 'Maintenance' },
-  { to: '/settings', icon: Settings, label: 'Settings', page: 'settings' },
+const moreTabs = (t: Translate) => [
+  { to: '/upload', icon: Upload, label: t('nav.upload') },
+  { to: '/timeline', icon: Calendar, label: t('nav.timeline') },
+  { to: '/orders', icon: ShoppingCart, label: t('nav.orders') },
+  { to: '/models', icon: Box, label: t('nav.models') },
+  { to: '/spools', icon: Circle, label: t('nav.spools') },
+  { to: '/alerts', icon: Bell, label: t('nav.alerts') },
+  { to: '/detections', icon: Eye, label: t('nav.detections') },
+  { to: '/archives', icon: Archive, label: t('nav.archives') },
+  { to: '/analytics', icon: BarChart3, label: t('nav.analytics') },
+  { to: '/maintenance', icon: Wrench, label: t('nav.maintenance') },
+  { to: '/settings', icon: Settings, label: t('nav.settings'), page: 'settings' },
 ]
 
 export default function MobileBottomNav() {
+  const { t } = useTranslation()
   const [moreOpen, setMoreOpen] = useState(false)
   const { pathname } = useLocation()
 
-  const moreItems = MORE_ITEMS.filter(item => !item.page || canAccessPage(item.page))
+  const moreItems = moreTabs(t).filter(item => !item.page || canAccessPage(item.page))
 
   // Check if current path is in the "more" menu
   const isMoreActive = moreItems.some(item => pathname === item.to || pathname.startsWith(item.to + '/'))
@@ -63,13 +66,13 @@ export default function MobileBottomNav() {
             onEscape={() => setMoreOpen(false)}
             role="dialog"
             aria-modal="true"
-            aria-label="More navigation"
+            aria-label={t('frame.navigation_more')}
             className="absolute bottom-16 left-0 right-0 bg-[var(--brand-card-bg)] border-t border-[var(--brand-card-border)] rounded-t-xl p-3 max-h-[60vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3 px-1">
-              <span className="text-xs font-semibold text-[var(--brand-text-secondary)] uppercase tracking-wider">More</span>
-              <button onClick={() => setMoreOpen(false)} aria-label="Close more menu" className="p-1 text-[var(--brand-text-muted)]">
+              <span className="text-xs font-semibold text-[var(--brand-text-secondary)] uppercase tracking-wider">{t('frame.more')}</span>
+              <button onClick={() => setMoreOpen(false)} aria-label={t('frame.close_more')} className="p-1 text-[var(--brand-text-muted)]">
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
@@ -102,7 +105,7 @@ export default function MobileBottomNav() {
         style={{ touchAction: 'manipulation', paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="flex items-stretch justify-around h-14">
-          {PRIMARY_TABS.map(({ to, icon: Icon, label }) => (
+          {primaryTabs(t).map(({ to, icon: Icon, label }) => (
             <NavLink
               key={to}
               to={to}
@@ -128,7 +131,7 @@ export default function MobileBottomNav() {
             )}
           >
             <Menu size={20} />
-            <span className="text-[10px] font-medium">More</span>
+            <span className="text-[10px] font-medium">{t('frame.more')}</span>
           </button>
         </div>
       </nav>

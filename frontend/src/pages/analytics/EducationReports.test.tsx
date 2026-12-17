@@ -1,3 +1,5 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -11,11 +13,14 @@ vi.mock('recharts',async original=>{
   return {...actual,ResponsiveContainer:({children}:any)=>React.cloneElement(children,{width:800,height:300})}
 })
 const clients:QueryClient[]=[]
-function show(){
+function show(locale?: string){
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
-  return render(<QueryClientProvider client={client}><EducationReports/></QueryClientProvider>)
+  const report = <QueryClientProvider client={client}><EducationReports/></QueryClientProvider>
+  if (!locale) return render(report)
+  localStorage.setItem('odin-locale', locale)
+  return render(<I18nProvider localOnly>{report}</I18nProvider>)
 }
-afterEach(()=>{cleanup();clients.splice(0).forEach(c=>c.clear());vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals()})
+afterEach(()=>{cleanup();localStorage.removeItem('odin-locale');clients.splice(0).forEach(c=>c.clear());vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals()})
 function data(){return {
   summary:{total_users_active:1,total_print_hours:2,total_jobs:1,approval_rate:100,rejection_rate:0},
   users:[{user_id:1,username:'Student',email:'student@example.test',role:'viewer',total_jobs_submitted:1,total_jobs_approved:1,total_jobs_rejected:0,total_jobs_completed:1,total_jobs_failed:0,total_print_hours:2,estimated_filament_grams:10,accuracy:80,total_cost:null,approval_rate:100,success_rate:100,last_activity:null}],
@@ -90,4 +95,34 @@ it('prices users and resource groups as labeled estimates in the org currency', 
   expect(await screen.findByText('Est. EUR 5.00 (1 unpriced)')).toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: 'Usage by printer table' })).getByText('Est. EUR 5.00')).toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: 'Usage by model table' })).getByText('Unknown (currency not set)')).toBeInTheDocument()
+})
+
+it.each([
+  ['de', 'Geschätzt: EUR 1.234,50 (1 ohne Preis)', 'Genehmigungsquote', 'Unbekannt', 'CSV exportieren'],
+  ['ja', '見積額 EUR 1,234.50（価格不明 1 件）', '承認率', '不明', 'CSV をエクスポート'],
+])('localizes estimates in %s, defaults only the missing summary rate to zero and preserves CSV', async (locale, cost, rate, unknown, button) => {
+  const report = data()
+  Object.assign(report.users[0], { approval_rate: null, last_activity: '2026-01-01T12:00:00Z', total_cost: 1234.5, currency: 'EUR', unknown_cost_jobs: 1 })
+  Object.assign(report.summary, { approval_rate: null, rejection_rate: 0 })
+  api.get.mockResolvedValue(report)
+  const exported: string[] = []
+  vi.stubGlobal('Blob', class { constructor(parts: string[]) { exported.push(parts.join('')) } })
+  vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:report' } static revokeObjectURL() {} })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  show(locale)
+  expect(await screen.findByText(cost)).toBeVisible()
+  expect(screen.getByText(rate, { selector: 'div' }).previousElementSibling).toHaveTextContent(/^0%$/)
+  const row = screen.getAllByText('Student').map(node => node.closest('tr')).find(Boolean)!
+  expect(within(row).getByText(unknown)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: button }))
+  expect(exported[0]).toContain('"Est. EUR 1234.50 (1 unpriced)"')
+})
+
+it('defaults missing summary counts and rates to zero while keeping missing hours unknown', async () => {
+  api.get.mockResolvedValue({ ...data(), summary: {} })
+  show()
+  await screen.findByRole('heading', { name: 'Usage by User' })
+  for (const label of ['Active Users', 'Total Jobs']) expect(screen.getByText(label).previousElementSibling).toHaveTextContent(/^0$/)
+  for (const label of ['Approval Rate', 'Rejection Rate']) expect(screen.getByText(label).previousElementSibling).toHaveTextContent(/^0%$/)
+  expect(screen.getByText('Actual Print Hours').previousElementSibling).toHaveTextContent('Unknown')
 })

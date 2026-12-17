@@ -219,7 +219,7 @@ test('F10-10.1-01 unpriced and uncosted jobs show Unknown with their counts', as
   expect(card('Revenue')).toHaveTextContent('Unknown'); expect(card('Revenue')).toHaveTextContent('1 unpriced')
   expect(card('Total Cost')).toHaveTextContent('Unknown'); expect(card('Total Cost')).toHaveTextContent('2 jobs without a cost estimate')
   expect(card('Net Margin')).toHaveTextContent('margin unknown')
-  expect(card('Pipeline')).toHaveTextContent('1 pending jobs in the current queue')
+  expect(card('Pipeline')).toHaveTextContent('1 pending job in the current queue')
   for (const label of ['Revenue', 'Total Cost', 'Net Margin']) expect(card(label)).not.toHaveTextContent('EUR 0.00')
 })
 

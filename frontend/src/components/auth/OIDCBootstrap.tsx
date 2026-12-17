@@ -1,3 +1,5 @@
+import { I18nProvider, useTranslation } from '../../contexts/I18nContext'
+import type { Locale, Translate } from '../../i18n/translate'
 import PageState from '../ui/PageState'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import LoginContinuation, { readLoginAuthority, verifyLoginSession, type LoginAuthority, type MfaCompletion } from './LoginContinuation'
@@ -28,13 +30,13 @@ function readCallback() {
     (!roster || (/^[0-9a-f-]{36}$/.test(connection) && fragment.getAll('roster_connection').length === 1 && !fragment.has('oidc_code'))) ? codes[0].trim() : '' }
 }
 
-function failureMessage(error: string | null) {
+function failureMessage(error: string | null, t: Translate) {
   switch (error) {
-    case 'sso_license_required': return 'SSO needs an active license; use the local admin login.'
-    case 'roster_import_required': return 'Your class roster has not been imported. Ask your school administrator to import it, then launch again.'
-    case 'oidc_group_not_allowed': return 'None of your groups can sign in here. Ask your administrator about access.'
-    case 'oidc_groups_unavailable': return 'We could not check your groups. Try again or ask your administrator to check your sign-in settings.'
-    default: return 'SSO sign-in could not be completed. Please try again or contact your administrator.'
+    case 'sso_license_required': return t('access.license')
+    case 'roster_import_required': return t('access.roster')
+    case 'oidc_group_not_allowed': return t('access.denied')
+    case 'oidc_groups_unavailable': return t('access.groups')
+    default: return t('access.failed')
   }
 }
 
@@ -58,7 +60,7 @@ async function establishSession(code: string, endpoint: string) {
 }
 
 // Must wrap all providers: none may issue unauthenticated requests mid-callback.
-export default function OIDCBootstrap({ children }: { children: ReactNode }) {
+export default function OIDCBootstrap({ children, pendingLocale }: { children: ReactNode; pendingLocale?: Promise<Locale> }) {
   const [callback] = useState(readCallback)
   const [failed, setFailed] = useState(false)
   const [authority, setAuthority] = useState<LoginAuthority | null>(null)
@@ -77,6 +79,17 @@ export default function OIDCBootstrap({ children }: { children: ReactNode }) {
   }, [callback])
 
   if (!callback) return children
+  return <I18nProvider pendingLocale={pendingLocale} localOnly>
+    <CallbackStatus authority={authority} failed={failed} error={callback.error} />
+  </I18nProvider>
+}
+
+function CallbackStatus({ authority, failed, error }: {
+  authority: LoginAuthority | null
+  failed: boolean
+  error: string | null
+}) {
+  const { t } = useTranslation()
   return (
     <main className="min-h-screen flex items-center justify-center p-4"
       style={{ backgroundColor: 'var(--brand-content-bg)' }}>
@@ -84,13 +97,13 @@ export default function OIDCBootstrap({ children }: { children: ReactNode }) {
         <h1 className="mb-4" style={{ color: 'var(--brand-accent)' }}>O.D.I.N.</h1>
         {authority ? <LoginContinuation authority={authority}
           onComplete={oidcNavigation.finish} onRestart={() => window.location.replace('/login')} /> : failed ? <PageState kind="error" role="alert">
-          <p>{failureMessage(callback.error)}</p>
+          <p>{failureMessage(error, t)}</p>
           <a href="/login" className="inline-block mt-4 underline"
-            style={{ color: 'var(--brand-accent)' }}>Return to sign in</a>
+            style={{ color: 'var(--brand-accent)' }}>{t('access.back')}</a>
         </PageState> : <div role="status">
           <Loader2 aria-hidden="true" size={32} className="animate-spin mx-auto mb-4"
             style={{ color: 'var(--brand-accent)' }} />
-          <p>Completing sign-in...</p>
+          <p>{t('access.completing')}</p>
         </div>}
       </div>
     </main>

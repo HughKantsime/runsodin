@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage } from '../../utils/alertMessage'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
@@ -14,20 +16,21 @@ const SEVERITY_STYLES = {
   info: { dot: 'bg-green-500', text: 'text-green-400' },
 }
 
-function timeAgo(dateStr: string) {
+function timeAgo(dateStr: string, t: Translate) {
   const now = new Date()
   const date = parseServerDate(dateStr)
   const seconds = Math.floor((now - date) / 1000)
-  if (seconds < 60) return 'just now'
+  if (seconds < 60) return t('age.now')
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60) return t.locale === 'en' ? `${minutes}m ago` : t('age.minutes', { count: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return t.locale === 'en' ? `${hours}h ago` : t('age.hours', { count: hours })
   const days = Math.floor(hours / 24)
-  return `${days}d ago`
+  return t.locale === 'en' ? `${days}d ago` : t('age.days', { count: days })
 }
 
 export default function AlertBell() {
+  const { t, formatLocale } = useTranslation()
   const [unreadCount, setUnreadCount] = useState(0)
   const [recentAlerts, setRecentAlerts] = useState([])
   const [isOpen, setIsOpen] = useState(false)
@@ -85,7 +88,7 @@ export default function AlertBell() {
         setRecentAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, is_read: true } : a))
       }
     } catch (err: any) {
-      toast.error('Failed to mark alert as read')
+      toast.error(t('alerts.read_failed'))
     }
     setIsOpen(false)
     if (alert.job_id) navigate('/jobs')
@@ -101,7 +104,7 @@ export default function AlertBell() {
       setUnreadCount(0)
       setRecentAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
     } catch (err: any) {
-      toast.error('Failed to mark alerts as read')
+      toast.error(t('frame.read_failed'))
     }
   }
 
@@ -111,7 +114,7 @@ export default function AlertBell() {
         onClick={() => setIsOpen(!isOpen)}
         className="relative p-2 rounded-md transition-colors hover:bg-[var(--brand-surface)] max-sm:min-h-11 max-sm:min-w-11 max-sm:flex max-sm:items-center max-sm:justify-center"
         style={{ color: 'var(--brand-text-secondary)' }}
-        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+        aria-label={unreadCount > 0 ? t('frame.unread', { count: unreadCount }) : t('settings.notifications')}
         aria-expanded={isOpen}
         aria-haspopup="true"
       >
@@ -132,23 +135,23 @@ export default function AlertBell() {
           }}
         >
           <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--brand-sidebar-border)' }}>
-            <span className="text-sm font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Notifications</span>
+            <span className="text-sm font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('settings.notifications')}</span>
             {unreadCount > 0 && (
               <button
                 onClick={handleMarkAllRead}
                 className="text-xs transition-colors"
                 style={{ color: 'var(--brand-accent)' }}
               >
-                Mark all read
+                {t('alerts.read_all')}
               </button>
             )}
           </div>
 
           <div className="max-h-80 overflow-y-auto">
             {loading ? (
-              <PageState kind="loading" className="p-4 text-center text-sm" style={{ color: 'var(--brand-text-muted)' }}>Loading...</PageState>
+              <PageState kind="loading" className="p-4 text-center text-sm" style={{ color: 'var(--brand-text-muted)' }}>{t('common.loading')}</PageState>
             ) : recentAlerts.length === 0 ? (
-              <div className="p-4 text-center text-sm" style={{ color: 'var(--brand-text-muted)' }}>No notifications</div>
+              <div className="p-4 text-center text-sm" style={{ color: 'var(--brand-text-muted)' }}>{t('frame.none')}</div>
             ) : (
               recentAlerts.map(alert => {
                 const TypeIcon = alertTypeIcons[alert.alert_type]
@@ -173,11 +176,11 @@ export default function AlertBell() {
                         </div>
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
-                            {alertMessage(alert)}
+                            {alertMessage(alert, formatLocale)}
                           </div>
                         )}
                         <div className="text-[10px] mt-1" style={{ color: 'var(--brand-text-muted)' }}>
-                          {timeAgo(alert.created_at)}
+                          {timeAgo(alert.created_at, t)}
                         </div>
                       </div>
                       {!alert.is_read && <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-2" />}
@@ -194,7 +197,7 @@ export default function AlertBell() {
               className="text-xs font-medium transition-colors w-full text-center"
               style={{ color: 'var(--brand-accent)' }}
             >
-              View all alerts
+              {t('frame.alerts')}
             </button>
           </div>
         </div>

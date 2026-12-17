@@ -291,10 +291,10 @@ export const setLanguage = (lang: string): Promise<LanguageConfig> => fetchAPI('
 // ---- Diagnostics ----
 export const diagnostics = {
   fetch: (acknowledged = false): Promise<Record<string, unknown>> => fetchAPI('/v1/system/diagnostics', { method: 'POST', headers: acknowledged ? { 'X-ODIN-Controlled-Ack': 'true' } : {} }),
-  download: async (): Promise<void> => {
+  download: async (t: (key: string) => string = english): Promise<void> => {
     let data = await diagnostics.fetch()
     const omitted = (data.recent_logs as { omitted?: { code?: string } } | undefined)?.omitted
-    if (omitted?.code === 'controlled_part_acknowledgement_required' && window.confirm('Include application logs? They may contain controlled part names and details. Cancel to download diagnostics without controlled logs.')) {
+    if (omitted?.code === 'controlled_part_acknowledgement_required' && window.confirm(t('frame.include_logs'))) {
       data = await diagnostics.fetch(true)
     }
     const version = (data.odin_version as string) || 'unknown'

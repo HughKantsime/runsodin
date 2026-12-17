@@ -1,3 +1,6 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { detectionLabel, reviewStatus } from '../../components/vision/visionLabels'
+import { requestMessage } from '../../i18n/requestError'
 import CheckTarget from '../../components/ui/CheckTarget'
 import PageState from '../../components/ui/PageState'
 import { useState, useEffect, useRef } from 'react'
@@ -18,35 +21,35 @@ import { EmptyState } from '../../components/ui'
 import { DialogSurface } from '../../components/ui'
 
 const TYPE_META = {
-  spaghetti: { label: 'Spaghetti', color: 'text-red-400', bg: 'bg-red-500/20' },
-  first_layer: { label: 'First Layer', color: 'text-amber-400', bg: 'bg-amber-500/20' },
-  detachment: { label: 'Detachment', color: 'text-orange-400', bg: 'bg-orange-500/20' },
-  build_plate_empty: { label: 'Plate Ready', color: 'text-green-400', bg: 'bg-green-500/20' },
+  spaghetti: { color: 'text-red-400', bg: 'bg-red-500/20' },
+  first_layer: { color: 'text-amber-400', bg: 'bg-amber-500/20' },
+  detachment: { color: 'text-orange-400', bg: 'bg-orange-500/20' },
+  build_plate_empty: { color: 'text-green-400', bg: 'bg-green-500/20' },
   // Reported by a Bambu printer (source "printer").
-  nozzle_clump: { label: 'Nozzle Clumping', color: 'text-red-400', bg: 'bg-red-500/20' },
-  air_print: { label: 'Air Printing', color: 'text-red-400', bg: 'bg-red-500/20' },
-  shift_collapse: { label: 'Shift or Collapse', color: 'text-orange-400', bg: 'bg-orange-500/20' },
-  chute_pileup: { label: 'Waste Chute Full', color: 'text-amber-400', bg: 'bg-amber-500/20' },
+  nozzle_clump: { color: 'text-red-400', bg: 'bg-red-500/20' },
+  air_print: { color: 'text-red-400', bg: 'bg-red-500/20' },
+  shift_collapse: { color: 'text-orange-400', bg: 'bg-orange-500/20' },
+  chute_pileup: { color: 'text-amber-400', bg: 'bg-amber-500/20' },
 }
 
 const STATUS_META = {
-  pending: { label: 'Pending', color: 'text-yellow-400', bg: 'bg-yellow-500/15' },
-  confirmed: { label: 'Confirmed', color: 'text-red-400', bg: 'bg-red-500/15' },
-  dismissed: { label: 'Dismissed', color: 'text-[var(--brand-text-muted)]', bg: 'bg-[var(--brand-input-bg)]' },
-  auto_paused: { label: 'Auto-Paused', color: 'text-purple-400', bg: 'bg-purple-500/15' },
+  pending: { color: 'text-yellow-400', bg: 'bg-yellow-500/15' },
+  confirmed: { color: 'text-red-400', bg: 'bg-red-500/15' },
+  dismissed: { color: 'text-[var(--brand-text-muted)]', bg: 'bg-[var(--brand-input-bg)]' },
+  auto_paused: { color: 'text-purple-400', bg: 'bg-purple-500/15' },
   // Recorded without a picture (the printer has no camera in ODIN): never queued for review.
-  informational: { label: 'Informational', color: 'text-sky-400', bg: 'bg-sky-500/15' },
+  informational: { color: 'text-sky-400', bg: 'bg-sky-500/15' },
 }
 
-const SOURCE_LABEL = { printer: 'Printer', vigil: 'Vigil' }
-const sourceOf = (det): 'printer' | 'vigil' => det.source === 'printer' ? 'printer' : 'vigil'
+const sourceOf = (det) => det.source === 'printer' ? 'printer' : 'vigil'
 
 function SourceMarker({ det }) {
+  const { t } = useTranslation()
   const source = sourceOf(det)
-  const printerTitle = printerReport(det)?.fromExtruder ? 'Reported by the printer' : "Reported by the printer's own camera"
-  return <span data-source={source} title={source === 'printer' ? printerTitle : 'Detected by Vigil AI'}
+  const printerTitle = printerReport(det)?.fromExtruder ? t('vis.reported_by_the_printer') : t('vis.reported_by_the_printer_s_own_camera')
+  return <span data-source={source} title={source === 'printer' ? printerTitle : t('vis.detected_by_vigil_ai')}
     className="shrink-0 px-1.5 py-0.5 rounded-md text-xs font-medium border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]">
-    {SOURCE_LABEL[source]}
+    {source === 'printer' ? t('common.printer') : 'Vigil'}
   </span>
 }
 
@@ -59,25 +62,26 @@ function PrinterReport({ det }) {
 }
 
 function StatBar({ stats }: { stats: Awaited<ReturnType<typeof vision.getStats>> }) {
+  const { t, formatLocale } = useTranslation()
   if (!stats) return null
   const total = Object.values(stats.by_type || {}).reduce((a, b) => a + b, 0)
   return (
-    <div className="flex items-center gap-4 mb-4 p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] text-sm">
+    <div className={`flex items-center gap-4 mb-4 p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] text-sm${t.locale === 'en' ? '' : ' flex-wrap'}`}>
       <div>
-        <span className="text-[var(--brand-text-muted)]">Last {stats.days}d:</span>{' '}
-        <span className="font-medium">{total} detections</span>
+        <span className="text-[var(--brand-text-muted)]">{t('vis.last', { count: stats.days })}</span>{' '}
+        <span className="font-medium">{t('vis.count', { count: total })}</span>
       </div>
       {Object.entries(stats.by_type || {}).map(([type, count]) => (
         <div key={type} className="flex items-center gap-1.5">
-          <span className={TYPE_META[type]?.color || 'text-[var(--brand-text-muted)]'}>{TYPE_META[type]?.label || type}</span>
+          <span className={TYPE_META[type]?.color || 'text-[var(--brand-text-muted)]'}>{detectionLabel(type, t)}</span>
           <span className="text-[var(--brand-text-muted)]">{count}</span>
         </div>
       ))}
       {stats.accuracy_pct != null && !isNaN(stats.accuracy_pct) && (
         <div className="ml-auto">
-          <span className="text-[var(--brand-text-muted)]">Confirmed review rate:</span>{' '}
-          <span className="font-medium">{stats.accuracy_pct}%</span>
-          <span className="text-[var(--brand-text-muted)] text-xs ml-1">({stats.total_reviewed} reviewed)</span>
+          <span className="text-[var(--brand-text-muted)]">{t('vis.confirmed_review_rate')}</span>{' '}
+          <span className="font-medium">{formatLocale ? stats.accuracy_pct.toLocaleString(formatLocale) : stats.accuracy_pct}%</span>
+          <span className="text-[var(--brand-text-muted)] text-xs ml-1">{t('vis.reviewed', { count: stats.total_reviewed })}</span>
         </div>
       )}
     </div>
@@ -85,16 +89,17 @@ function StatBar({ stats }: { stats: Awaited<ReturnType<typeof vision.getStats>>
 }
 
 function FrameModal({ detection, audience, onClose, onReview, onLabel }) {
+  const { t, formatLocale } = useTranslation()
   const canReview = canDo('printers.edit')
   const [preview, setPreview] = useState(null)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={onClose}>
-      <DialogSurface role="dialog" aria-modal="true" aria-label={`Detection details: ${TYPE_META[detection.detection_type]?.label || detection.detection_type}`} className="bg-[var(--brand-content-bg)] rounded-xl border border-[var(--brand-card-border)] max-w-3xl w-full mx-4 overflow-hidden" onClick={e => e.stopPropagation()}>
+      <DialogSurface role="dialog" aria-modal="true" aria-label={t('vis.details', { type: detectionLabel(detection.detection_type, t) })} className="bg-[var(--brand-content-bg)] rounded-xl border border-[var(--brand-card-border)] max-w-3xl w-full mx-4 overflow-hidden" onClick={e => e.stopPropagation()}>
         {/* Frame */}
         <div className="relative bg-black aspect-video">
           {detection.frame_path ? (
-            <BoundedVisionImage path={detection.frame_path} audience={audience} selected alt="Detection frame" className="w-full h-full object-contain" onImage={setPreview} />
+            <BoundedVisionImage path={detection.frame_path} audience={audience} selected alt={t('vis.detection_frame')} className="w-full h-full object-contain" onImage={setPreview} />
           ) : (
             <div className="flex items-center justify-center h-full text-[var(--brand-text-muted)]">
               <Camera size={48} />
@@ -112,16 +117,16 @@ function FrameModal({ detection, audience, onClose, onReview, onLabel }) {
             <div className="flex flex-wrap items-center gap-3">
               <SourceMarker det={detection} />
               <span className={`px-2 py-0.5 rounded-md text-xs font-medium ${TYPE_META[detection.detection_type]?.bg} ${TYPE_META[detection.detection_type]?.color}`}>
-                {TYPE_META[detection.detection_type]?.label || detection.detection_type}
+                {detectionLabel(detection.detection_type, t)}
               </span>
               <span className={`px-2 py-0.5 rounded-md text-xs font-medium ${STATUS_META[detection.status]?.bg} ${STATUS_META[detection.status]?.color}`}>
-                {STATUS_META[detection.status]?.label || detection.status}
+                {reviewStatus(detection.status, t)}
               </span>
               {sourceOf(detection) === 'vigil' && <span className="text-sm font-mono text-[var(--brand-text-secondary)]">
                 {detection.confidence != null ? (detection.confidence * 100).toFixed(0) + '%' : '-'}
               </span>}
             </div>
-            <button onClick={onClose} aria-label="Close detection details" className="text-[var(--brand-text-muted)] hover:text-white">
+            <button onClick={onClose} aria-label={t('vis.close_detection_details')} className="text-[var(--brand-text-muted)] hover:text-white">
               <X size={20} aria-hidden="true" />
             </button>
           </div>
@@ -129,7 +134,7 @@ function FrameModal({ detection, audience, onClose, onReview, onLabel }) {
           <div className="text-sm text-[var(--brand-text-muted)] mb-3">
             <span className="font-medium text-[var(--brand-text-primary)]">{detection.printer_nickname || detection.printer_name}</span>
             <span className="mx-2">&middot;</span>
-            {formatDate(detection.created_at)}
+            {formatDate(detection.created_at, formatLocale)}
             <PrinterReport det={detection} />
           </div>
 
@@ -141,19 +146,19 @@ function FrameModal({ detection, audience, onClose, onReview, onLabel }) {
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded-md text-sm font-medium transition-colors"
               >
                 <AlertTriangle size={14} />
-                Confirm Issue
+                {t('vis.confirm_issue')}
               </button>
               <button
                 onClick={() => onReview(detection.id, 'dismissed')}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-border)] hover:opacity-80 rounded-md text-sm font-medium transition-colors"
               >
                 <X size={14} />
-                Dismiss
+                {t('vis.dismiss')}
               </button>
 
             </div>
           )}
-          {canReview && detection.frame_path && <button onClick={() => onLabel(detection.id)} className="rounded border px-3 py-1.5">Label for training</button>}
+          {canReview && detection.frame_path && <button onClick={() => onLabel(detection.id)} className="rounded border px-3 py-1.5">{t('vis.label_for_training')}</button>}
         </div>
       </DialogSurface>
     </div>
@@ -190,6 +195,7 @@ function BboxOverlay({ bbox, dimensions }) {
 
 
 export default function Detections() {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const { data: principal } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const audience = maintenanceAudience(principal)
@@ -251,7 +257,7 @@ export default function Detections() {
       setSelectedDetection(null)
     } catch (e) {
       if (!current() || epoch !== selectionGeneration.current) return
-      toast.error('Review failed: ' + (e.message || 'Unknown error'))
+      toast.error(t('vis.review_failed', { message: requestMessage(e, t) || t('common.unknown_error') }))
     }
   }
 
@@ -272,16 +278,16 @@ export default function Detections() {
       const acts = (res && res.actions) || []
       const printerAction = acts.find((a) => a.startsWith('printer:')) || ''
       if (printerAction === 'printer:resumed') {
-        toast.success('Dismissed and print resumed')
+        toast.success(t('vis.dismissed_and_print_resumed'))
       } else if (printerAction === 'printer:already_running') {
-        toast.success('Dismissed (printer was already running)')
+        toast.success(t('vis.dismissed_printer_was_already_running'))
       } else if (printerAction === 'printer:resume_failed') {
-        toast.error('Dismissed, but resume failed — check the printer')
+        toast.error(t('vis.dismissed_but_resume_failed_check_the_printer'))
       } else {
-        toast.success('Dismissed')
+        toast.success(t('vis.dismissed'))
       }
     } catch (e) {
-      toast.error('Action failed: ' + (e.message || 'Unknown error'))
+      toast.error(t('vis.action_failed', { message: requestMessage(e, t) || t('common.unknown_error') }))
     }
   }
 
@@ -294,10 +300,10 @@ export default function Detections() {
       queryClient.invalidateQueries({ queryKey: ['vision-detections'] })
       queryClient.invalidateQueries({ queryKey: ['vision-stats'] })
       setSelectedIds(new Set())
-      toast.success(`${selectedIds.size} detection(s) ${status}`)
+      toast.success(status === 'confirmed' ? t('vis.bulk_confirmed', { count: selectedIds.size }) : t('vis.bulk_dismissed', { count: selectedIds.size }))
     } catch (e) {
       if (!current()) return
-      toast.error('Bulk review failed: ' + (e.message || 'Unknown error'))
+      toast.error(t('vis.bulk_failed', { message: requestMessage(e, t) || t('common.unknown_error') }))
     }
   }
 
@@ -312,8 +318,8 @@ export default function Detections() {
   }
 
   useEffect(() => { closeDetection(); setSelectedIds(new Set()); setPage(0); setDataset(null); return () => imageBudget.clear(audience) }, [audience])
-  if (!audience) return <div className="p-4">Historical Vision records require platform maintenance access. Captured tenant ownership is unavailable.</div>
-  if (dataset?.audience === audience) return <div className="p-4 space-y-3"><button onClick={() => setDataset(null)}>Back to detections</button><TrainingDataset key={audience} initialId={dataset.initialId} /></div>
+  if (!audience) return <div className="p-4">{t('vis.historical_vision_records_require_platform_maintenance_access')}</div>
+  if (dataset?.audience === audience) return <div className="p-4 space-y-3"><button onClick={() => setDataset(null)}>{t('vis.back_to_detections')}</button><TrainingDataset key={audience} initialId={dataset.initialId} /></div>
   return (
     <div className="p-4 md:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -321,112 +327,112 @@ export default function Detections() {
           <div className="flex items-center gap-3">
             <Eye className="text-[var(--brand-primary)]" size={24} />
             <div>
-              <h1 className="text-xl md:text-2xl font-display font-bold">Vigil AI Detections</h1>
+              <h1 className="text-xl md:text-2xl font-display font-bold">{t('vis.vigil_ai_detections')}</h1>
               <p className="text-xs md:text-sm text-[var(--brand-text-muted)] mt-1">
-                AI-detected print failures from camera feeds
+                {t('vis.ai_detected_print_failures_from_camera_feeds')}
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      {total > 0 && <p className="text-xs text-[var(--brand-text-muted)]">Detections recorded before ODIN tracked who owns them are shown only to platform administrators.</p>}
-      <div className="flex gap-2 my-3"><button aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>Grid view</button><button aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>List view</button><button onClick={() => { if (current()) setDataset({ audience }) }}>Training dataset</button><PendingReview audience={audience} current={current} /></div>
+      {total > 0 && <p className="text-xs text-[var(--brand-text-muted)]">{t('vis.detections_recorded_before_odin_tracked_who_owns')}</p>}
+      <div className={t.locale === 'en' ? 'flex gap-2 my-3' : 'flex flex-wrap gap-2 my-3'}><button aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>{t('vis.grid_view')}</button><button aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>{t('vis.list_view')}</button><button onClick={() => { if (current()) setDataset({ audience }) }}>{t('vis.training_dataset')}</button><PendingReview audience={audience} current={current} /></div>
       <StatBar stats={statsData} />
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <select aria-label="Filter by detection type"
+        <select aria-label={t('vis.filter_by_detection_type')}
           value={typeFilter}
           onChange={e => { setTypeFilter(e.target.value); setPage(0) }}
           className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm focus:outline-hidden focus:border-[var(--brand-text-muted)]"
         >
-          <option value="">All Types</option>
-          <option value="spaghetti">Spaghetti</option>
-          <option value="first_layer">First Layer</option>
-          <option value="detachment">Detachment</option>
-          <option value="build_plate_empty">Plate ready</option>
-          <option value="nozzle_clump">Nozzle clumping</option>
-          <option value="air_print">Air printing</option>
-          <option value="shift_collapse">Shift or collapse</option>
-          <option value="chute_pileup">Waste chute full</option>
+          <option value="">{t('printers.all_types')}</option>
+          <option value="spaghetti">{t('vis.spaghetti')}</option>
+          <option value="first_layer">{t('vis.first_layer')}</option>
+          <option value="detachment">{t('vis.detachment')}</option>
+          <option value="build_plate_empty">{t('vis.plate_ready_label')}</option>
+          <option value="nozzle_clump">{t('vis.nozzle_clumping_label')}</option>
+          <option value="air_print">{t('vis.air_printing_label')}</option>
+          <option value="shift_collapse">{t('vis.shift_or_collapse_label')}</option>
+          <option value="chute_pileup">{t('vis.waste_chute_full_label')}</option>
         </select>
 
-        <select aria-label="Filter by status"
+        <select aria-label={t('order.filter_by_status')}
           value={statusFilter}
           onChange={e => { setStatusFilter(e.target.value); setPage(0) }}
           className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm focus:outline-hidden focus:border-[var(--brand-text-muted)]"
         >
-          <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="dismissed">Dismissed</option>
-          <option value="auto_paused">Auto-Paused</option>
-          <option value="informational">Informational</option>
+          <option value="">{t('order.all_statuses')}</option>
+          <option value="pending">{t('vis.pending')}</option>
+          <option value="confirmed">{t('vis.confirmed')}</option>
+          <option value="dismissed">{t('vis.dismissed')}</option>
+          <option value="auto_paused">{t('vis.auto_paused')}</option>
+          <option value="informational">{t('vis.informational')}</option>
         </select>
 
-        <select aria-label="Filter by printer"
+        <select aria-label={t('archive.filter_by_printer')}
           value={printerFilter}
           onChange={e => { setPrinterFilter(e.target.value); setPage(0) }}
           className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm focus:outline-hidden focus:border-[var(--brand-text-muted)]"
         >
-          <option value="">All Printers</option>
+          <option value="">{t('archive.all_printers')}</option>
           {(printersData || []).map(p => (
             <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
           ))}
         </select>
 
-        <select aria-label="Filter by source"
+        <select aria-label={t('vis.filter_by_source')}
           value={sourceFilter}
           onChange={e => { setSourceFilter(e.target.value); setPage(0) }}
           className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm focus:outline-hidden focus:border-[var(--brand-text-muted)]"
         >
-          <option value="">All Sources</option>
-          <option value="printer">Printer</option>
+          <option value="">{t('vis.all_sources')}</option>
+          <option value="printer">{t('common.printer')}</option>
           <option value="vigil">Vigil</option>
         </select>
 
         <span className="text-xs text-[var(--brand-text-muted)] ml-auto">
-          {total} detection{total !== 1 ? 's' : ''}
+          {t('vis.count', { count: total })}
         </span>
       </div>
 
       {/* Detection grid */}
       {isLoading && (
-        <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12 text-sm">Loading detections...</PageState>
+        <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12 text-sm">{t('vis.loading_detections')}</PageState>
       )}
 
       {!isLoading && items.length === 0 && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
           <EmptyState
             icon={Eye}
-            title="No detections found"
-            description="Detections will appear here when the vision monitor identifies issues"
+            title={t('vis.no_detections_found')}
+            description={t('vis.detections_will_appear_here_when_the_vision')}
           />
         </div>
       )}
 
       {/* Bulk action bar */}
       {selectedIds.size > 0 && canDo('printers.edit') && (
-        <div className="flex items-center gap-3 mb-4 p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-          <span className="text-sm text-[var(--brand-text-secondary)]">{selectedIds.size} selected</span>
+        <div className={`flex items-center gap-3 mb-4 p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]${t.locale === 'en' ? '' : ' flex-wrap'}`}>
+          <span className="text-sm text-[var(--brand-text-secondary)]">{t('vis.selected', { count: selectedIds.size })}</span>
           <button
             onClick={() => handleBulkReview('confirmed')}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded-md text-xs font-medium transition-colors"
           >
-            <AlertTriangle size={12} /> Confirm All
+            <AlertTriangle size={12} /> {t('vis.confirm_all')}
           </button>
           <button
             onClick={() => handleBulkReview('dismissed')}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-border)] hover:opacity-80 rounded-md text-xs font-medium transition-colors"
           >
-            <X size={12} /> Dismiss All
+            <X size={12} /> {t('vis.dismiss_all')}
           </button>
           <button
             onClick={() => setSelectedIds(new Set())}
             className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)] ml-auto"
           >
-            Clear selection
+            {t('vis.clear_selection')}
           </button>
         </div>
       )}
@@ -443,7 +449,7 @@ export default function Detections() {
                 {/* Thumbnail */}
                 <div className="relative aspect-video bg-black">
                   {det.frame_path ? (
-                    <BoundedVisionImage path={det.frame_path} audience={audience} alt="Detection thumbnail" className="w-full h-full object-cover" />
+                    <BoundedVisionImage path={det.frame_path} audience={audience} alt={t('vis.detection_thumbnail')} className="w-full h-full object-cover" />
                   ) : (
                     <div className="flex items-center justify-center h-full text-[var(--brand-text-muted)]">
                       <Camera size={24} />
@@ -458,7 +464,7 @@ export default function Detections() {
                     <div className="absolute top-2 left-2">
                       <CheckTarget><input
                         type="checkbox"
-                        aria-label={`Select ${det.detection_type} detection ${det.id}`}
+                        aria-label={t('vis.select', { type: t.locale === 'en' ? det.detection_type : detectionLabel(det.detection_type, t), id: det.id })}
                         checked={selectedIds.has(det.id)}
                         onChange={(e) => toggleSelect(det.id, e)}
                         onClick={(e) => e.stopPropagation()}
@@ -474,11 +480,11 @@ export default function Detections() {
                     <span className="flex min-w-0 items-center gap-1.5">
                       <SourceMarker det={det} />
                       <span className={`text-xs font-medium ${TYPE_META[det.detection_type]?.color}`}>
-                        {TYPE_META[det.detection_type]?.label || det.detection_type}
+                        {detectionLabel(det.detection_type, t)}
                       </span>
                     </span>
                     <span className={`px-1.5 py-0.5 rounded-md text-xs font-medium ${STATUS_META[det.status]?.bg} ${STATUS_META[det.status]?.color}`}>
-                      {STATUS_META[det.status]?.label || det.status}
+                      {reviewStatus(det.status, t)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs text-[var(--brand-text-muted)]">
@@ -489,7 +495,7 @@ export default function Detections() {
                     >
                       {det.printer_nickname || det.printer_name}
                     </Link>
-                    <span>{formatDate(det.created_at)}</span>
+                    <span>{formatDate(det.created_at, formatLocale)}</span>
                   </div>
                   <PrinterReport det={det} />
                   {/* Inline quick actions for pending items */}
@@ -499,13 +505,13 @@ export default function Detections() {
                         onClick={(e) => { e.stopPropagation(); handleReview(det.id, 'confirmed') }}
                         className="flex items-center gap-1 px-2 py-1 bg-red-900/40 hover:bg-red-900/60 rounded text-xs text-red-400 font-medium transition-colors"
                       >
-                        <AlertTriangle size={10} /> Confirm
+                        <AlertTriangle size={10} /> {t('common.confirm')}
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); handleReview(det.id, 'dismissed') }}
                         className="flex items-center gap-1 px-2 py-1 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded text-xs text-[var(--brand-text-muted)] font-medium transition-colors"
                       >
-                        <X size={10} /> Dismiss
+                        <X size={10} /> {t('vis.dismiss')}
                       </button>
                     </div>
                   )}
@@ -522,17 +528,17 @@ export default function Detections() {
                 disabled={page === 0}
                 className="px-3 py-1.5 bg-[var(--brand-input-bg)] rounded-md text-sm disabled:opacity-40 hover:bg-[var(--brand-card-border)] transition-colors"
               >
-                Previous
+                {t('common.previous')}
               </button>
               <span className="text-sm text-[var(--brand-text-muted)]">
-                Page {page + 1} of {Math.ceil(total / LIMIT)}
+                {t('vis.page', { page: page + 1, total: Math.ceil(total / LIMIT) })}
               </span>
               <button
                 onClick={() => setPage(p => p + 1)}
                 disabled={(page + 1) * LIMIT >= total}
                 className="px-3 py-1.5 bg-[var(--brand-input-bg)] rounded-md text-sm disabled:opacity-40 hover:bg-[var(--brand-card-border)] transition-colors"
               >
-                Next
+                {t('common.next')}
               </button>
             </div>
           )}

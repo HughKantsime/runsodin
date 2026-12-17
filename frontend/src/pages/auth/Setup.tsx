@@ -1,10 +1,13 @@
+import type { Translate } from '../../i18n/translate'
+import { connectionState } from '../../components/printers/printerLabels'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft, Loader2, AlertCircle, Printer, Tag, Hash, KeyRound, MonitorSmartphone, ArrowRight, Sparkles, Gift, FileKey, UploadCloud } from 'lucide-react'
 import { refreshPermissions } from '../../permissions'
 import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
-import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage, detectedBambuModel, isRackPrinter, P3C_MONITORING } from '../../utils/shared'
+import { bambuSlotCounts, connectionFailureMessage, detectedBambuModel, isRackPrinter } from '../../utils/shared'
 
 const STEPS = [
   { id: 'welcome', title: 'Welcome' },
@@ -62,6 +65,27 @@ const PRINTER_MODELS = {
 }
 
 
+// The original labels also seed printer names. Only localize the options.
+function modelLabel(type: string, model: { value: string; label: string }, t: Translate) {
+  if (type === 'moonraker' && model.value === 'Other') return t('wizard.klipper')
+  if (type === 'moonraker' && model.value === 'Kobra S1') return t('wizard.kobra')
+  if (type === 'elegoo' && model.value === 'Other') return t('wizard.elegoo')
+  if (type === 'elegoo' && model.value === 'Saturn 4 Ultra') return t('wizard.resin')
+  return model.label
+}
+
+function connectionSummary(result: { state?: string; ams_slots?: number; ams_ht_slots?: number }, rackSize: number | undefined, t: Translate) {
+  const state = result.state ? t('wizard.state', { state: connectionState(result.state, t) }) : ''
+  let hardware = ''
+  if (rackSize !== undefined) {
+    hardware = ' · ' + t('setupPrinter.count_rack_positions', { count: rackSize })
+  } else {
+    if (result.ams_slots !== undefined) hardware = t('wizard.ams', { count: result.ams_slots })
+    if (result.ams_ht_slots != null) hardware = t('wizard.ht', { slots: hardware, count: result.ams_ht_slots })
+  }
+  return t('wizard.connected', { state, hardware })
+}
+
 export function defaultSlotCount(printerType: string, printerModel: string): number {
   const model = PRINTER_MODELS[printerType]?.find(m => m.value === printerModel)
   return model?.slots ?? (['moonraker', 'prusalink', 'elegoo'].includes(printerType) ? 1 : 4)
@@ -79,6 +103,7 @@ export function errorText(value: unknown): string {
 }
 
 export default function Setup() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
   const [error, setError] = useState('')
@@ -198,15 +223,15 @@ export default function Setup() {
 
   const handleCreateAdmin = async () => {
     setError('')
-    if (!username.trim()) return setError('Username is required')
-    if (!email.trim()) return setError('Email is required')
-    if (!password) return setError('Password is required')
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter a valid email address')
-    if (password.length < 8) return setError('Password must be at least 8 characters')
-    if (!/[A-Z]/.test(password)) return setError('Password must contain at least one uppercase letter')
-    if (!/[a-z]/.test(password)) return setError('Password must contain at least one lowercase letter')
-    if (!/[0-9]/.test(password)) return setError('Password must contain at least one number')
-    if (password !== confirmPassword) return setError('Passwords do not match')
+    if (!username.trim()) return setError(t('wizard.username'))
+    if (!email.trim()) return setError(t('wizard.email'))
+    if (!password) return setError(t('wizard.password'))
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError(t('wizard.valid'))
+    if (password.length < 8) return setError(t('wizard.min'))
+    if (!/[A-Z]/.test(password)) return setError(t('wizard.upper_required'))
+    if (!/[a-z]/.test(password)) return setError(t('wizard.lower_required'))
+    if (!/[0-9]/.test(password)) return setError(t('wizard.digit_required'))
+    if (password !== confirmPassword) return setError(t('wizard.mismatch'))
 
     setIsLoading(true)
     try {
@@ -218,10 +243,15 @@ export default function Setup() {
       })
       if (!resp.ok) {
         const data = await resp.json()
-        throw new Error(data.detail || 'Failed to create admin')
+        throw new Error(data.detail || t('wizard.admin_failed'))
       }
       const data = await resp.json()
       setToken(data.access_token)
+      if (t.locale !== 'en') {
+        void fetch('/api/settings/language', {
+          ...apiOptions(data.access_token), method: 'PUT', body: JSON.stringify({ language: t.locale }),
+        }).catch(() => {})
+      }
       // Login to establish session cookie for subsequent setup steps
       const loginResp = await fetch('/api/auth/login', {
         method: 'POST',
@@ -246,9 +276,9 @@ export default function Setup() {
   const handleTestPrinter = async () => {
     setTestResult(null)
     setError('')
-    if (!printerIp.trim()) return setError('IP address is required')
+    if (!printerIp.trim()) return setError(t('wizard.ip'))
     if (printerType === 'bambu' && (!serial.trim() || !accessCode.trim())) {
-      return setError('Serial number and access code are required for Bambu printers')
+      return setError(t('wizard.bambu'))
     }
 
     const tested = connection.current
@@ -273,7 +303,7 @@ export default function Setup() {
       const detected = printerType === 'bambu' ? detectedBambuModel(serial, data?.model) : undefined
       if (staleP3C(detected)) return
       if (!resp.ok) {
-        setTestResult({ success: false, error: errorText(data?.detail) || `The connection test could not run (HTTP ${resp.status})` })
+        setTestResult({ success: false, error: errorText(data?.detail) || t('wizard.test_failed', { status: resp.status }) })
       } else {
         if (data?.success && detected && (detected === 'P3C' || tested.p3c)) {
           setPrinterModel(detected)
@@ -281,11 +311,11 @@ export default function Setup() {
         if (printerType === 'bambu' && data?.success && data.ams_slots > 0) {
           setReportedSlots({ host: printerIp.trim(), serial: serial.trim(), count: data.ams_slots })
         }
-        setTestResult(data && typeof data === 'object' ? data : { success: false, error: 'Connection failed' })
+        setTestResult(data && typeof data === 'object' ? data : { success: false, error: t('setupPrinter.connection_failed') })
       }
     } catch (err: any) {
       if (staleP3C()) return
-      setTestResult({ success: false, error: errorText(err?.message) || 'Connection failed' })
+      setTestResult({ success: false, error: errorText(err?.message) || t('setupPrinter.connection_failed') })
     } finally {
       setTestLoading(false)
     }
@@ -293,8 +323,8 @@ export default function Setup() {
 
   const handleAddPrinter = async () => {
     setError('')
-    if (!printerName.trim()) return setError('Printer name is required')
-    if (!printerIp.trim()) return setError('IP address is required')
+    if (!printerName.trim()) return setError(t('wizard.name'))
+    if (!printerIp.trim()) return setError(t('wizard.ip'))
 
     setIsLoading(true)
     try {
@@ -314,7 +344,7 @@ export default function Setup() {
       })
       if (!resp.ok) {
         const data = await resp.json()
-        throw new Error(data.detail || 'Failed to add printer')
+        throw new Error(data.detail || t('wizard.add_failed'))
       }
       const data = await resp.json()
       setPrinterAdded(true)
@@ -364,12 +394,12 @@ export default function Setup() {
       }
       const permissions = await refreshPermissions()
       if (!permissions) {
-        setError('Setup is saved, but permissions could not be loaded. Please try again.')
+        setError(t('wizard.permissions'))
         return
       }
       navigate('/')
     } catch {
-      setError('Could not confirm setup completion. Please try again.')
+      setError(t('wizard.completion'))
     } finally {
       finishInFlight.current = false
       setIsLoading(false)
@@ -419,27 +449,27 @@ export default function Setup() {
         <div className="inline-flex items-center justify-center w-20 h-20 rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 mb-4">
           <Sparkles size={36} className="text-amber-400" />
         </div>
-        <h1 className="text-3xl font-bold text-white mb-2">Welcome to O.D.I.N.</h1>
+        <h1 className="text-3xl font-bold text-white mb-2">{t('setup.welcome')}</h1>
         <p className="text-white/50 text-lg">Orchestrated Dispatch & Inventory Network</p>
       </div>
       <p className="text-white/60 mb-8 max-w-md mx-auto leading-relaxed">
-        Let's get your print farm set up. This wizard will walk you through creating your admin account and connecting your first printer. It takes about 2 minutes.
+        {t('wizard.welcome')}
       </p>
       <button onClick={() => setStep(1)} className={btnPrimary + " mx-auto"}>
-        Get Started <ArrowRight size={18} />
+        {t('wizard.start')} <ArrowRight size={18} />
       </button>
     </div>
   )
 
   const renderAdmin = () => (
     <div>
-      <h2 className="text-xl font-bold text-white mb-1">Create Admin Account</h2>
-      <p className="text-white/50 text-sm mb-6">This will be your primary login.</p>
+      <h2 className="text-xl font-bold text-white mb-1">{t('setup.create_admin')}</h2>
+      <p className="text-white/50 text-sm mb-6">{t('wizard.primary')}</p>
       {errorBar()}
 
       <div className="space-y-4">
         <div>
-          <label className={labelClass}>Username</label>
+          <label className={labelClass}>{t('login.username')}</label>
           <div className="relative">
             <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
             <input type="text" value={username} onChange={e => setUsername(e.target.value)} placeholder="admin" className={inputClass + " pl-10"} autoFocus />
@@ -447,7 +477,7 @@ export default function Setup() {
         </div>
 
         <div>
-          <label className={labelClass}>Email</label>
+          <label className={labelClass}>{t('notify.email')}</label>
           <div className="relative">
             <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
             <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className={inputClass + " pl-10"} />
@@ -455,51 +485,51 @@ export default function Setup() {
         </div>
 
         <div>
-          <label className={labelClass}>Password</label>
+          <label className={labelClass}>{t('login.password')}</label>
           <div className="relative">
             <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-            <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Min 8 characters (uppercase, lowercase, number)" className={inputClass + " pl-10"} />
+            <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder={t('wizard.hint')} className={inputClass + " pl-10"} />
           </div>
           {password && (
             <div className="mt-2 space-y-0.5 text-xs">
-              <p className={password.length >= 8 ? 'text-emerald-400' : 'text-white/30'}>{password.length >= 8 ? '\u2713' : '\u2717'} At least 8 characters</p>
-              <p className={/[A-Z]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[A-Z]/.test(password) ? '\u2713' : '\u2717'} One uppercase letter</p>
-              <p className={/[a-z]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[a-z]/.test(password) ? '\u2713' : '\u2717'} One lowercase letter</p>
-              <p className={/[0-9]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[0-9]/.test(password) ? '\u2713' : '\u2717'} One number</p>
+              <p className={password.length >= 8 ? 'text-emerald-400' : 'text-white/30'}>{password.length >= 8 ? '\u2713' : '\u2717'} {t('wizard.length')}</p>
+              <p className={/[A-Z]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[A-Z]/.test(password) ? '\u2713' : '\u2717'} {t('wizard.upper')}</p>
+              <p className={/[a-z]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[a-z]/.test(password) ? '\u2713' : '\u2717'} {t('wizard.lower')}</p>
+              <p className={/[0-9]/.test(password) ? 'text-emerald-400' : 'text-white/30'}>{/[0-9]/.test(password) ? '\u2713' : '\u2717'} {t('wizard.digit')}</p>
             </div>
           )}
         </div>
 
         <div>
-          <label className={labelClass}>Confirm Password</label>
+          <label className={labelClass}>{t('reset.confirm')}</label>
           <div className="relative">
             <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-            <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Repeat password" className={inputClass + " pl-10"}
+            <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder={t('wizard.repeat')} className={inputClass + " pl-10"}
               onKeyDown={e => e.key === 'Enter' && handleCreateAdmin()} />
           </div>
         </div>
 
         {/* Last: on the free tier this is a locked Pro option, and it should not be the first thing asked. */}
         <div className="border-t border-white/5 pt-4">
-          <label className={labelClass}>Instance Name</label>
+          <label className={labelClass}>{t('wizard.instance')}</label>
           <div className="relative">
             <Tag size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-            <input type="text" aria-label="Instance Name" value={brandingLicensed ? siteName : 'O.D.I.N.'} onChange={e => setSiteName(e.target.value)}
+            <input type="text" aria-label={t('wizard.instance')} value={brandingLicensed ? siteName : 'O.D.I.N.'} onChange={e => setSiteName(e.target.value)}
               placeholder="O.D.I.N." disabled={!brandingLicensed} aria-describedby="instance-name-note"
               className={inputClass + " pl-10" + (brandingLicensed ? "" : " opacity-50 cursor-not-allowed")} />
           </div>
           <p id="instance-name-note" className="text-white/30 text-xs mt-1">
-            {brandingLicensed ? 'Shown in header and login page' : 'Pro feature: a custom instance name needs a Pro license (set it later in Settings > Branding)'}
+            {brandingLicensed ? t('wizard.shown') : t('wizard.branding')}
           </p>
         </div>
       </div>
 
-      <div className="flex justify-between mt-8">
+      <div className="flex flex-wrap justify-between mt-8">
         <button onClick={() => setStep(0)} className={btnSecondary}>
-          <ChevronLeft size={16} /> Back
+          <ChevronLeft size={16} /> {t('common.back')}
         </button>
         <button onClick={handleCreateAdmin} disabled={isLoading} className={btnPrimary}>
-          {isLoading ? <><Loader2 size={16} className="animate-spin" /> Creating...</> : <>Create Account <ChevronRight size={16} /></>}
+          {isLoading ? <><Loader2 size={16} className="animate-spin" /> {t('archive.creating')}</> : <>{t('wizard.create')} <ChevronRight size={16} /></>}
         </button>
       </div>
     </div>
@@ -515,7 +545,7 @@ export default function Setup() {
   }
 
   const handleActivateKey = async () => {
-    if (!licenseKey.trim()) { setTierError('License key is required'); return }
+    if (!licenseKey.trim()) { setTierError(t('wizard.required')); return }
     setTierError(''); setTierLoading(true)
     try {
       const resp = await fetch('/api/license/activate', {
@@ -528,20 +558,20 @@ export default function Setup() {
       })
       const data = await resp.json()
       if (!resp.ok) {
-        setTierError(data.detail || 'Activation failed. Check the key and try again.')
+        setTierError(data.detail || t('wizard.activation_failed'))
         return
       }
       setTierResult({ tier: data.tier, licensee: data.licensee })
       setStep(3)
     } catch (err: any) {
-      setTierError(err.message || 'Network error reaching the license server.')
+      setTierError(err.message || t('wizard.network_error'))
     } finally {
       setTierLoading(false)
     }
   }
 
   const handleActivateOffline = async () => {
-    if (!offlineFile) { setTierError('Pick a signed-license JSON file'); return }
+    if (!offlineFile) { setTierError(t('wizard.pick')); return }
     setTierError(''); setTierLoading(true)
     try {
       const body = new FormData()
@@ -556,13 +586,13 @@ export default function Setup() {
       })
       const data = await resp.json()
       if (!resp.ok) {
-        setTierError(data.detail || 'Offline activation failed. Check the file signature.')
+        setTierError(data.detail || t('wizard.offline_failed'))
         return
       }
       setTierResult({ tier: data.tier, licensee: data.licensee })
       setStep(3)
     } catch (err: any) {
-      setTierError(err.message || 'Could not read the offline license file.')
+      setTierError(err.message || t('wizard.file_failed'))
     } finally {
       setTierLoading(false)
     }
@@ -570,11 +600,9 @@ export default function Setup() {
 
   const renderTier = () => (
     <div>
-      <h2 className="text-xl font-bold text-white mb-1">Pick a Tier</h2>
+      <h2 className="text-xl font-bold text-white mb-1">{t('wizard.tier')}</h2>
       <p className="text-white/50 text-sm mb-6">
-        Community is free forever (5 printers, 1 user). Pro unlocks
-        unlimited printers and users, orders, analytics, CSV export,
-        role permissions and single sign-on (SSO). You can upgrade later from Settings.
+        {t('wizard.tiers')}
       </p>
 
       {tierError && (
@@ -592,9 +620,9 @@ export default function Setup() {
           >
             <div className="flex items-center gap-2 mb-1">
               <Gift size={18} className="text-amber-500" />
-              <span className="text-white font-semibold">Community (free)</span>
+              <span className="text-white font-semibold">{t('wizard.free')}</span>
             </div>
-            <p className="text-white/50 text-sm">5 printers, 1 user. No activation, no license server, no phone-home.</p>
+            <p className="text-white/50 text-sm">{t('wizard.limits')}</p>
           </button>
 
           <button
@@ -603,9 +631,9 @@ export default function Setup() {
           >
             <div className="flex items-center gap-2 mb-1">
               <Sparkles size={18} className="text-amber-500" />
-              <span className="text-white font-semibold">Try Pro free</span>
+              <span className="text-white font-semibold">{t('wizard.trial')}</span>
             </div>
-            <p className="text-white/50 text-sm">Get a free trial key by email, then paste it here.</p>
+            <p className="text-white/50 text-sm">{t('wizard.by_email')}</p>
           </button>
 
           <button
@@ -614,9 +642,9 @@ export default function Setup() {
           >
             <div className="flex items-center gap-2 mb-1">
               <FileKey size={18} className="text-amber-500" />
-              <span className="text-white font-semibold">I have a license key</span>
+              <span className="text-white font-semibold">{t('wizard.have_license')}</span>
             </div>
-            <p className="text-white/50 text-sm">Paste your Pro / Education / Enterprise key. Activates against runsodin.com.</p>
+            <p className="text-white/50 text-sm">{t('wizard.activate_at')}</p>
           </button>
 
           <button
@@ -625,9 +653,9 @@ export default function Setup() {
           >
             <div className="flex items-center gap-2 mb-1">
               <UploadCloud size={18} className="text-amber-500" />
-              <span className="text-white font-semibold">Offline activation</span>
+              <span className="text-white font-semibold">{t('wizard.offline')}</span>
             </div>
-            <p className="text-white/50 text-sm">Upload a signed-license JSON for air-gapped / ITAR deployments.</p>
+            <p className="text-white/50 text-sm">{t('wizard.signed')}</p>
           </button>
         </div>
       )}
@@ -635,15 +663,14 @@ export default function Setup() {
       {tierChoice === 'trial' && (
         <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/5" data-testid="setup-trial">
           <p className="text-white/80 text-sm mb-3">
-            Request a trial key on the ODIN website. It arrives by email; come back here and paste it.
-            If you would rather set up first, start on Community and add the key later in Settings, License.
+            {t('wizard.request')}
           </p>
           <a href={TRIAL_URL} target="_blank" rel="noopener noreferrer"
-            className="inline-block mb-4 text-amber-400 underline text-sm">Request a trial key at runsodin.com (opens a new tab)</a>
+            className="inline-block mb-4 text-amber-400 underline text-sm">{t('wizard.request_link')}</a>
           <div className="flex flex-wrap items-center gap-3">
-            <button onClick={() => setTierChoice('')} className={btnSecondary}><ChevronLeft size={16} /> Back</button>
-            <button onClick={() => setTierChoice('key')} className={btnPrimary}>I have my key <ChevronRight size={16} /></button>
-            <button onClick={() => setTierChoice('community')} className={btnSecondary}>Start on Community for now</button>
+            <button onClick={() => setTierChoice('')} className={btnSecondary}><ChevronLeft size={16} /> {t('common.back')}</button>
+            <button onClick={() => setTierChoice('key')} className={btnPrimary}>{t('wizard.have_key')} <ChevronRight size={16} /></button>
+            <button onClick={() => setTierChoice('community')} className={btnSecondary}>{t('wizard.for_now')}</button>
           </div>
         </div>
       )}
@@ -651,16 +678,14 @@ export default function Setup() {
       {tierChoice === 'community' && (
         <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/5">
           <p className="text-white/80 text-sm mb-4">
-            You&apos;ll be on the Community tier: 5 printers, 1 user, full
-            monitoring, scheduling, cameras, and filament tracking. No
-            activation. You can upgrade any time from Settings.
+            {t('wizard.community')}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => setTierChoice('')} className={btnSecondary}>
-              <ChevronLeft size={16} /> Back
+              <ChevronLeft size={16} /> {t('common.back')}
             </button>
             <button onClick={handleChooseCommunity} className={btnPrimary}>
-              Start with Community <ChevronRight size={16} />
+              {t('wizard.start_free')} <ChevronRight size={16} />
             </button>
           </div>
         </div>
@@ -668,7 +693,7 @@ export default function Setup() {
 
       {tierChoice === 'key' && (
         <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/5">
-          <label className={labelClass}>License key</label>
+          <label className={labelClass}>{t('license.license_key')}</label>
           <input
             type="text"
             value={licenseKey}
@@ -678,12 +703,12 @@ export default function Setup() {
             autoComplete="off"
             spellCheck={false}
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => setTierChoice('')} className={btnSecondary} disabled={tierLoading}>
-              <ChevronLeft size={16} /> Back
+              <ChevronLeft size={16} /> {t('common.back')}
             </button>
             <button onClick={handleActivateKey} className={btnPrimary} disabled={tierLoading || !licenseKey.trim()}>
-              {tierLoading ? <><Loader2 size={16} className="animate-spin" /> Activating...</> : <>Activate <ChevronRight size={16} /></>}
+              {tierLoading ? <><Loader2 size={16} className="animate-spin" /> {t('wizard.activating')}</> : <>{t('wizard.activate')} <ChevronRight size={16} /></>}
             </button>
           </div>
         </div>
@@ -691,19 +716,19 @@ export default function Setup() {
 
       {tierChoice === 'offline' && (
         <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/5">
-          <label className={labelClass}>Signed license file (.json)</label>
+          <label className={labelClass}>{t('wizard.json')}</label>
           <input
             type="file"
             accept=".json,application/json"
             onChange={(e) => setOfflineFile(e.target.files?.[0] || null)}
             className="block text-sm text-white/70 mb-4 file:mr-3 file:py-1 file:px-3 file:rounded-md file:border-0 file:bg-amber-500/20 file:text-amber-200 hover:file:bg-amber-500/30"
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => setTierChoice('')} className={btnSecondary} disabled={tierLoading}>
-              <ChevronLeft size={16} /> Back
+              <ChevronLeft size={16} /> {t('common.back')}
             </button>
             <button onClick={handleActivateOffline} className={btnPrimary} disabled={tierLoading || !offlineFile}>
-              {tierLoading ? <><Loader2 size={16} className="animate-spin" /> Activating...</> : <>Activate <ChevronRight size={16} /></>}
+              {tierLoading ? <><Loader2 size={16} className="animate-spin" /> {t('wizard.activating')}</> : <>{t('wizard.activate')} <ChevronRight size={16} /></>}
             </button>
           </div>
         </div>
@@ -713,8 +738,8 @@ export default function Setup() {
 
   const renderPrinter = () => (
     <div>
-      <h2 className="text-xl font-bold text-white mb-1">Add a Printer</h2>
-      <p className="text-white/50 text-sm mb-6">Connect your first printer. You can add more later.</p>
+      <h2 className="text-xl font-bold text-white mb-1">{t('wizard.add')}</h2>
+      <p className="text-white/50 text-sm mb-6">{t('wizard.first')}</p>
       {errorBar()}
 
       {printerAdded ? (
@@ -722,18 +747,18 @@ export default function Setup() {
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-emerald-500/10 ring-1 ring-emerald-500/40 mb-4">
             <CheckCircle2 size={28} className="text-emerald-400" />
           </div>
-          <p className="text-white font-medium mb-1">Printer added!</p>
+          <p className="text-white font-medium mb-1">{t('wizard.added')}</p>
           {addedPrinters.length > 0 && (
             <div className="text-white/40 text-sm mb-6">
-              {addedPrinters.map(p => p.name).join(', ')}
+              {t.locale === 'en' ? addedPrinters.map(p => p.name).join(', ') : new Intl.ListFormat(t.locale).format(addedPrinters.map(p => p.name))}
             </div>
           )}
-          <div className="flex gap-3 justify-center">
+          <div className="flex flex-wrap gap-3 justify-center">
             <button onClick={handleAddAnother} className={btnSecondary}>
-              <Printer size={16} /> Add Another
+              <Printer size={16} /> {t('wizard.another')}
             </button>
             <button onClick={() => setStep(4)} className={btnPrimary}>
-              Finish Setup <ChevronRight size={16} />
+              {t('wizard.finish')} <ChevronRight size={16} />
             </button>
           </div>
         </div>
@@ -742,7 +767,7 @@ export default function Setup() {
           <div className="space-y-4">
             {/* Printer type toggle */}
             <div>
-              <label className={labelClass}>Printer Type</label>
+              <label className={labelClass}>{t('wizard.type')}</label>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setPrinterType('bambu')}
@@ -789,37 +814,37 @@ export default function Setup() {
 
             {/* Model selector */}
             <div>
-              <label className={labelClass}>Model</label>
+              <label className={labelClass}>{t('printers.model')}</label>
               <select value={printerModel} onChange={e => {
                 const detected = printerType === 'bambu' && detectedBambuModel(serial)
                 selectedModel.current = e.target.value
                 setPrinterModel(detected || e.target.value)
               }} className={inputClass}>
-                <option value="">Select model...</option>
+                <option value="">{t('wizard.select')}</option>
                 {(PRINTER_MODELS[printerType] || []).map(m => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
+                  <option key={m.value} value={m.value}>{modelLabel(printerType, m, t)}</option>
                 ))}
               </select>
-              {rack && printerModel === 'P3C' && <p role="note" className="text-sm text-amber-400">Experimental · {P3C_MONITORING}</p>}
+              {rack && printerModel === 'P3C' && <p role="note" className="text-sm text-amber-400">{t('wizard.experimental', { note: t('support.p3c') })}</p>}
             </div>
 
             {/* Name */}
             <div>
-              <label className={labelClass}>Display Name</label>
+              <label className={labelClass}>{t('setupPrinter.display_name')}</label>
               <div className="relative">
                 <Tag size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-                <input type="text" value={printerName} onChange={e => setPrinterName(e.target.value)} placeholder="e.g. X1C - Left Shelf" className={inputClass + " pl-10"} />
+                <input type="text" value={printerName} onChange={e => setPrinterName(e.target.value)} placeholder={t('wizard.example')} className={inputClass + " pl-10"} />
               </div>
             </div>
 
             {/* IP */}
             <div>
-              <label className={labelClass}>IP Address</label>
+              <label className={labelClass}>{t('detail.ip')}</label>
               <div className="relative">
                 <Wifi size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
                 <input type="text" value={printerIp} onChange={e => setPrinterIp(e.target.value)} placeholder="192.168.1.100" className={inputClass + " pl-10"} />
               </div>
-              {printerType === 'moonraker' && <p className="text-xs text-white/50 mt-1">Add the port if Moonraker is not on port 80, for example 192.168.1.50:7125.</p>}
+              {printerType === 'moonraker' && <p className="text-xs text-white/50 mt-1">{t('wizard.port')}</p>}
               {printerType === 'moonraker' && sessionReady && <MoonrakerDiscovery onPick={address => {
                 setPrinterIp(address)
                 setTestResult(null)
@@ -830,7 +855,7 @@ export default function Setup() {
             {printerType === 'bambu' && (
               <>
                 <div>
-                  <label className={labelClass}>Serial Number</label>
+                  <label className={labelClass}>{t('setupPrinter.serial_number')}</label>
                   <div className="relative">
                     <Hash size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
                     <input type="text" value={serial} onChange={e => {
@@ -841,28 +866,28 @@ export default function Setup() {
                         setReportedSlots(null)
                         setPrinterModel(detected || selectedModel.current)
                       }
-                    }} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
+                    }} placeholder={t('wizard.source')} className={inputClass + " pl-10"} />
                   </div>
                 </div>
                 <div>
-                  <label className={labelClass}>Access Code</label>
+                  <label className={labelClass}>{t('setupPrinter.access_code')}</label>
                   <div className="relative">
                     <KeyRound size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input type="text" value={accessCode} onChange={e => setAccessCode(e.target.value)} placeholder="8-digit code from printer" className={inputClass + " pl-10"} />
+                    <input type="text" value={accessCode} onChange={e => setAccessCode(e.target.value)} placeholder={t('wizard.code')} className={inputClass + " pl-10"} />
                   </div>
-                  <p className="text-xs text-white/50 mt-1">On the printer screen: Settings, Network, Access Code. The serial number is under Settings, Device Info.</p>
-                  <p className="text-xs text-white/60 mt-2" data-testid="bambu-lan-note">{BAMBU_LAN_NOTE}</p>
+                  <p className="text-xs text-white/50 mt-1">{t('wizard.path')}</p>
+                  <p className="text-xs text-white/60 mt-2" data-testid="bambu-lan-note">{t('setupPrinter.current_bambu_firmware_only_accepts_odin')}</p>
                 </div>
               </>
             )}
 
             {printerType === 'prusalink' && (
               <div>
-                <label htmlFor="setup-prusalink-key" className={labelClass}>PrusaLink API Key</label>
+                <label htmlFor="setup-prusalink-key" className={labelClass}>{t('wizard.prusa')}</label>
                 <input id="setup-prusalink-key" type="password" value={printerApiKey}
                   onChange={e => setPrinterApiKey(e.target.value)} autoComplete="off"
-                  placeholder="PrusaLink API key or username|password" className={inputClass} />
-                <p className="text-xs text-white/50 mt-1">Enter the API key from PrusaLink Settings, or username|password for Digest authentication.</p>
+                  placeholder={t('setupPrinter.prusalink_api_key_or_username_password')} className={inputClass} />
+                <p className="text-xs text-white/50 mt-1">{t('wizard.digest')}</p>
               </div>
             )}
 
@@ -876,12 +901,12 @@ export default function Setup() {
                 {testResult.success ? (
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={16} />
-                    <span>Connected! {testResult.state && `State: ${testResult.state}`} {rack && ` · ${counts[0]} rack positions`}{!rack && testResult.ams_slots !== undefined && `\u2022 ${testResult.ams_slots} AMS slots`}{!rack && testResult.ams_ht_slots != null && `, ${testResult.ams_ht_slots} AMS HT`}</span>
+                    <span>{connectionSummary(testResult, rack ? counts[0] : undefined, t)}</span>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
                     <AlertCircle size={16} />
-                    <span data-testid="connection-failure">{connectionFailureMessage(testResult.reason, printerType, errorText(testResult.error) || errorText(testResult.message) || 'Connection failed')}</span>
+                    <span data-testid="connection-failure">{connectionFailureMessage(testResult.reason, printerType, errorText(testResult.error) || errorText(testResult.message) || t('setupPrinter.connection_failed'), t)}</span>
                   </div>
                 )}
               </div>
@@ -890,20 +915,20 @@ export default function Setup() {
 
           <div className="flex items-center justify-between mt-8">
             <button onClick={() => setStep(2)} className={btnSecondary}>
-              <ChevronLeft size={16} /> Back
+              <ChevronLeft size={16} /> {t('common.back')}
             </button>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button onClick={handleTestPrinter} disabled={testLoading || !printerIp.trim()} className={btnPrimary}>
-                {testLoading ? <><Loader2 size={16} className="animate-spin" /> Testing...</> : <>Test Connection</>}
+                {testLoading ? <><Loader2 size={16} className="animate-spin" /> {t('setupPrinter.testing')}</> : <>{t('setupPrinter.test_connection')}</>}
               </button>
               <button onClick={handleAddPrinter} disabled={isLoading} className={btnSecondary}>
-                {isLoading ? <><Loader2 size={16} className="animate-spin" /> Adding...</> : <>Add Printer</>}
+                {isLoading ? <><Loader2 size={16} className="animate-spin" /> {t('wizard.adding')}</> : <>{t('printers.add')}</>}
               </button>
             </div>
           </div>
 
           <button onClick={() => setStep(4)} className="w-full mt-3 text-center text-white/30 hover:text-white/50 text-sm transition-colors">
-            Skip for now. I'll add printers later
+            {t('wizard.skip_printer')}
           </button>
         </>
       )}
@@ -921,7 +946,7 @@ export default function Setup() {
       })
       if (!resp.ok) {
         const data = await resp.json()
-        throw new Error(data.detail || 'Failed to save')
+        throw new Error(data.detail || t('archive.failed_to_save'))
       }
       setNetworkSaved(true)
     } catch (err: any) {
@@ -949,26 +974,26 @@ export default function Setup() {
     return (
       <div>
         <div className="text-center mb-6">
-          <h2 className="text-2xl font-bold text-white mb-2">Network Configuration</h2>
+          <h2 className="text-2xl font-bold text-white mb-2">{t('wizard.network')}</h2>
           <p className="text-white/50 text-sm max-w-sm mx-auto">
-            Set the IP address of this server so cameras can stream to your browser. This is the LAN IP where O.D.I.N. is running.
+            {t('wizard.host')}
           </p>
         </div>
         {errorBar()}
         <div className="space-y-4">
           <div>
-            <label className={labelClass}>Host IP Address</label>
-            <input type="text" value={hostIp} onChange={e => { setHostIp(e.target.value); setNetworkSaved(false) }} placeholder="e.g. 192.168.1.100" className={inputClass} />
-            {detectedIp && <p className="text-xs text-white/40 mt-1">Auto-detected: {detectedIp}</p>}
+            <label className={labelClass}>{t('general.host_ip_address')}</label>
+            <input type="text" value={hostIp} onChange={e => { setHostIp(e.target.value); setNetworkSaved(false) }} placeholder={t('general.e_g_192_168_1_100')} className={inputClass} />
+            {detectedIp && <p className="text-xs text-white/40 mt-1">{t('wizard.detected', { ip: detectedIp })}</p>}
           </div>
-          <p className="text-xs text-white/30">This is needed for WebRTC camera streaming. Use the LAN IP that your browser can reach — not 127.0.0.1 or a Docker internal IP.</p>
-          {networkSaved && <div className="p-3 bg-emerald-900/30 border border-emerald-700/50 rounded-md text-sm text-emerald-300 flex items-center gap-2"><CheckCircle2 size={16} /> Network configured successfully</div>}
-          <div className="flex gap-3 pt-2">
+          <p className="text-xs text-white/30">{t('wizard.webrtc')}</p>
+          {networkSaved && <div className="p-3 bg-emerald-900/30 border border-emerald-700/50 rounded-md text-sm text-emerald-300 flex items-center gap-2"><CheckCircle2 size={16} /> {t('wizard.success')}</div>}
+          <div className="flex flex-wrap gap-3 pt-2">
             <button onClick={handleSaveNetwork} disabled={!hostIp || isLoading} className={btnPrimary + " flex-1"}>
-              {isLoading ? 'Saving...' : networkSaved ? 'Saved' : 'Save Network Config'}
+              {isLoading ? t('jobForm.saving') : networkSaved ? t('heatAlert.saved') : t('wizard.save')}
             </button>
             <button onClick={() => setStep(step + 1)} className={btnSecondary}>
-              {networkSaved ? 'Continue' : 'Skip'}
+              {networkSaved ? t('wizard.continue') : t('wizard.skip')}
             </button>
           </div>
         </div>
@@ -982,17 +1007,17 @@ export default function Setup() {
         <div className="inline-flex items-center justify-center w-20 h-20 rounded-md bg-emerald-500/10 ring-1 ring-emerald-500/40 mb-4">
           <CheckCircle2 size={36} className="text-emerald-400" />
         </div>
-        <h2 className="text-2xl font-bold text-white mb-2">You're all set!</h2>
+        <h2 className="text-2xl font-bold text-white mb-2">{t('wizard.ready')}</h2>
         <p className="text-white/50 max-w-sm mx-auto">
           {addedPrinters.length > 0
-            ? `${addedPrinters.length} printer${addedPrinters.length > 1 ? 's' : ''} connected. Your dashboard is ready.`
-            : 'Your admin account is created. Add printers from the Printers page whenever you\'re ready.'}
+            ? t('wizard.dashboard', { count: addedPrinters.length })
+            : t('wizard.created')}
         </p>
       </div>
 
       {addedPrinters.length > 0 && (
         <div className="mb-6 p-4 rounded-md bg-white/5 border border-white/10 max-w-sm mx-auto">
-          <p className="text-white/50 text-xs uppercase tracking-wider mb-2">Connected Printers</p>
+          <p className="text-white/50 text-xs uppercase tracking-wider mb-2">{t('wizard.printers')}</p>
           {addedPrinters.map((p, i) => (
             <div key={i} className="flex items-center gap-2 text-white/80 text-sm py-1">
               <Printer size={14} className="text-emerald-400" /> {p.name}
@@ -1003,7 +1028,7 @@ export default function Setup() {
 
       {errorBar()}
       <button onClick={handleFinish} disabled={isLoading} className={btnPrimary + " mx-auto text-lg px-8 py-3"}>
-        {isLoading ? 'Opening Dashboard...' : 'Open Dashboard'} <ArrowRight size={18} />
+        {isLoading ? t('wizard.opening') : t('wizard.open')} <ArrowRight size={18} />
       </button>
     </div>
   )

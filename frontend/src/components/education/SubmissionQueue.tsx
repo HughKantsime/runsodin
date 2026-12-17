@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ClipboardCheck, Clock3, RefreshCw } from 'lucide-react'
@@ -21,26 +22,26 @@ interface SubmissionQueueProps {
   onRevise?: (submission: EducationSubmission) => void
 }
 
-const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: '', label: 'All statuses' },
-  { value: 'archived', label: 'Archived' },
-  { value: 'submitted', label: 'Awaiting review' },
-  { value: 'pending', label: 'Approved' },
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'printing', label: 'Printing' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'rejected', label: 'Rejected' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' },
-]
-
-const formatDate = (value: string | null) => {
-  if (!value) return 'Unknown time'
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.valueOf()) ? value : parsed.toLocaleString()
-}
-
 export default function SubmissionQueue({ centers, reviewable, reviewOnly = false, mineOnly = false, onRevise }: SubmissionQueueProps) {
+  const { t, formatLocale } = useTranslation()
+  const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: '', label: t('edu.all_statuses') },
+    { value: 'archived', label: t('library.archived') },
+    { value: 'submitted', label: t('edu.awaiting_review') },
+    { value: 'pending', label: t('jobs.approved') },
+    { value: 'scheduled', label: t('jobs.scheduled') },
+    { value: 'printing', label: t('printers.printing') },
+    { value: 'completed', label: t('jobs.completed') },
+    { value: 'rejected', label: t('jobs.rejected') },
+    { value: 'failed', label: t('jobs.failed') },
+    { value: 'cancelled', label: t('jobs.cancelled') },
+  ]
+
+  const formatDate = (value: string | null) => {
+    if (!value) return t('edu.unknown_time')
+    const parsed = new Date(value)
+    return Number.isNaN(parsed.valueOf()) ? value : parsed.toLocaleString(formatLocale)
+  }
   const queryClient = useQueryClient()
   const { data: principal } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const audience = educationAudience(principal)
@@ -76,19 +77,19 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
       {archiveError && <p role="alert">{archiveError}</p>}
       <div className="flex flex-col gap-3 sm:flex-row">
         <Select
-          aria-label="Filter submissions by status"
+          aria-label={t('edu.filter_submissions_by_status')}
           value={status}
           onChange={(event) => setStatus(event.target.value)}
           options={reviewOnly ? STATUS_OPTIONS.filter(option => option.value === 'submitted') : STATUS_OPTIONS}
           wrapperClassName="sm:w-52"
         />
         <Select
-          aria-label="Filter submissions by class or club"
+          aria-label={t('edu.filter_submissions_by_class_or_club')}
           value={centerId}
           onChange={(event) => setCenterId(event.target.value)}
           wrapperClassName="sm:w-64"
         >
-          <option value="">All classes and clubs</option>
+          <option value="">{t('edu.all_classes_and_clubs')}</option>
           {centers.map((center) => (
             <option key={center.id} value={center.id}>{center.name}</option>
           ))}
@@ -99,27 +100,27 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
           onClick={() => query.refetch()}
           loading={query.isFetching && !query.isFetchingNextPage}
         >
-          Refresh
+          {t('common.refresh')}
         </Button>
       </div>
 
       {query.isLoading ? (
         <Card className="flex min-h-48 items-center justify-center text-sm text-[var(--brand-text-secondary)]">
-          <RefreshCw size={16} className="mr-2 animate-spin" /> Loading submissions…
+          <RefreshCw size={16} className="mr-2 animate-spin" /> {t('edu.loading_submissions')}
         </Card>
       ) : query.error ? (
         <Card>
           <p role="alert" className="text-sm text-[var(--status-failed)]">{query.error.message}</p>
-          <Button className="mt-3" variant="secondary" onClick={() => query.refetch()}>Try again</Button>
+          <Button className="mt-3" variant="secondary" onClick={() => query.refetch()}>{t('common.try_again')}</Button>
         </Card>
       ) : submissions.length === 0 ? (
         <Card>
           <EmptyState
             icon={mineOnly ? Clock3 : ClipboardCheck}
-            title={mineOnly ? 'No submissions yet' : 'Review queue is clear'}
+            title={mineOnly ? t('edu.no_submissions_yet_label') : t('edu.review_queue_is_clear')}
             description={mineOnly
-              ? 'Your submitted prints and their approval status will appear here.'
-              : 'New student submissions will appear here when they need attention.'}
+              ? t('edu.your_submitted_prints_and_their_approval_status')
+              : t('edu.new_student_submissions_will_appear_here_when')}
           />
         </Card>
       ) : (
@@ -136,10 +137,10 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
                       <h3 className="truncate text-sm font-semibold text-[var(--brand-text-primary)]">
                         {submission.item_name}
                       </h3>
-                      <StatusBadge status={submission.status} variant="badge" />
+                      <StatusBadge label={t.locale === 'en' ? undefined : STATUS_OPTIONS.find(option => option.value === submission.status)?.label ?? submission.status} status={submission.status} variant="badge" />
                     </div>
                     <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-                      {centerNames[submission.cost_center_id] || `Cost center ${submission.cost_center_id}`}
+                      {centerNames[submission.cost_center_id] || t('edu.center', { id: submission.cost_center_id })}
                       {!mineOnly && ` · ${submission.submitter_username}`}
                       {' · '}{formatDate(submission.created_at)}
                     </p>
@@ -152,7 +153,7 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
                   </div>
                   {canRevise && onRevise && <Button variant="secondary" size="sm" onClick={() => {
                     if (educationAudience(currentPrincipal()) === audience && currentPrincipal()?.id === submission.submitted_by) onRevise(submission)
-                  }}>Revise and resubmit</Button>}
+                  }}>{t('edu.revise_and_resubmit')}</Button>}
                   {reviewable && status !== 'archived' && ['completed', 'failed', 'rejected', 'cancelled'].includes(submission.status) && <Button variant="secondary" size="sm" onClick={async () => {
                     if (educationAudience(currentPrincipal()) !== audience) return
                     try {
@@ -160,8 +161,8 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
                       setArchiveError('')
                       await queryClient.invalidateQueries({ queryKey: ['education-submissions'] })
                       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-                    } catch (error) { setArchiveError(error instanceof Error ? error.message : 'Archive failed') }
-                  }}>Archive</Button>}
+                    } catch (error) { setArchiveError(error instanceof Error ? error.message : t('edu.archive_failed')) }
+                  }}>{t('spools.archive')}</Button>}
                   {canReview && (
                     <Button
                       variant="secondary"
@@ -170,7 +171,7 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
                       className="w-full shrink-0 sm:w-auto"
                       onClick={() => { if (educationAudience(currentPrincipal()) === audience) setReviewTarget({ submission, audience }) }}
                     >
-                      Review
+                      {t('edu.review')}
                     </Button>
                   )}
                 </div>
@@ -187,7 +188,7 @@ export default function SubmissionQueue({ centers, reviewable, reviewOnly = fals
             onClick={() => query.fetchNextPage()}
             loading={query.isFetchingNextPage}
           >
-            Load more
+            {t('jobs.more')}
           </Button>
         </div>
       )}

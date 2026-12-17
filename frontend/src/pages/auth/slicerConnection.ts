@@ -1,3 +1,4 @@
+import { english } from '../../i18n/translate'
 import { education } from '../../api'
 import type { EducationCostCenter, User } from '../../types'
 
@@ -32,27 +33,27 @@ export type DownloadSlicer = keyof typeof verifiedDownloads
 export type Slicer = DownloadSlicer | 'Cura'
 export const slicers: Slicer[] = [...Object.keys(verifiedDownloads) as DownloadSlicer[], 'Cura']
 
-export function setupSteps(slicer: Slicer): string[] {
+export function setupSteps(slicer: Slicer, t = english): string[] {
   switch (slicer) {
     case 'OrcaSlicer': return [
-      'Select your printer. For a Bambu printer, turn on “Use 3rd-party print host” in its advanced settings and turn off printer agents if enabled.',
-      'Open the printer connection settings and choose Octo/Klipper.',
-      'Paste the address and API key, click Test, then save. Use Print for a non-Bambu profile or Print plate for a Bambu profile to send the sliced plate.',
+      t('slicerSetup.choose'),
+      t('slicerSetup.octo'),
+      t('slicerSetup.send'),
     ]
     case 'PrusaSlicer':
     case 'SuperSlicer': return [
-      'Open the printer preset menu and choose Add physical printer.',
-      'Choose the matching printer preset and set the host type to OctoPrint.',
-      'Paste the address and API key, click Test, then save. Select this physical printer when sending a file.',
+      t('slicerSetup.preset'),
+      t('slicerSetup.host'),
+      t('slicerSetup.physical'),
     ]
     case 'Bambu Studio': return [
-      'Select a non-Bambu printer profile. To send to a Bambu printer, use OrcaSlicer with its third-party print host setting.',
-      'Open the printer connection settings and choose OctoPrint.',
-      'Paste the address and API key, click Test, then save.',
+      t('slicerSetup.non_bambu'),
+      t('slicerSetup.octoprint'),
+      t('slicerSetup.test'),
     ]
     case 'Cura': return [
-      'Slice the plate in Cura and choose Save to Disk.',
-      'Open Upload in ODIN and select the saved G-code file.',
+      t('slicerSetup.disk'),
+      t('slicerSetup.upload'),
     ]
   }
 }

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 /**
  * HelpTooltip — inline contextual help for complex features.
  *
@@ -19,6 +20,7 @@ interface HelpTooltipProps {
 }
 
 export default function HelpTooltip({ text, docsPath, position = 'top', size = 14 }: HelpTooltipProps) {
+  const { t } = useTranslation()
   const [isOpen, setIsOpen] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -52,7 +54,7 @@ export default function HelpTooltip({ text, docsPath, position = 'top', size = 1
         onMouseEnter={() => setIsOpen(true)}
         onMouseLeave={() => setIsOpen(false)}
         className="inline-flex items-center justify-center text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
-        aria-label="Help"
+        aria-label={t('frame.help')}
       >
         <HelpCircle size={size} />
       </button>
@@ -72,7 +74,7 @@ export default function HelpTooltip({ text, docsPath, position = 'top', size = 1
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 mt-2 text-xs text-[var(--brand-primary)] hover:underline"
               >
-                Learn more <ExternalLink size={10} />
+                {t('frame.learn')} <ExternalLink size={10} />
               </a>
             )}
           </div>
