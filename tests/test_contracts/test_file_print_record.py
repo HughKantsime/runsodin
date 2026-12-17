@@ -78,12 +78,6 @@ def test_file_identity_counts_and_query_budget(review_db, read):
     check_record(review_db, read)
 
 
-@pytest.mark.postgresql
-def test_postgresql_file_record(pg_engine, read):
-    with review_session(pg_engine) as db:
-        check_record(db, read)
-
-
 def test_newest_visible_attempts_by_utc_time_and_retries(review_db, read):
     db = review_db
     seed(db)
@@ -298,18 +292,6 @@ def test_record_sql_error_leaves_detail_preview_and_transaction_usable(review_db
     check_sql_error(review_db, monkeypatch, caplog)
 
 
-@pytest.mark.postgresql
-def test_postgresql_record_sql_error(pg_engine, monkeypatch, caplog):
-    with review_session(pg_engine) as db:
-        check_sql_error(db, monkeypatch, caplog)
-
-
-@pytest.mark.postgresql
-def test_postgresql_record_reset(pg_engine, read):
-    with review_session(pg_engine) as db:
-        check_reset(db, read)
-
-
 def test_job_detail_audience_for_every_role_and_scope(token_client, review_db, read):
     from core.api_token_policy import VALID_SCOPES
     from core.auth import ROLE_HIERARCHY
@@ -413,12 +395,6 @@ def test_history_cost_and_query_plan(review_db, read):
     measure_history(review_db, read)
 
 
-@pytest.mark.postgresql
-def test_postgresql_history_cost_and_query_plan(pg_engine, read):
-    with review_session(pg_engine) as db:
-        measure_history(db, read)
-
-
 def test_unproven_reset_rows_cannot_displace_known_history(review_db, read):
     db = review_db
     seed(db)
@@ -428,3 +404,54 @@ def test_unproven_reset_rows_cannot_displace_known_history(review_db, read):
     for identifier in range(50, 160):
         attempt(db, identifier, job=22)
     assert read(db, VIEWER, [21])[21]['failed'] == 10
+
+
+def crowd(db, first, count, **job):
+    """Newer prints of other work, which must not push out this file's own."""
+    fields = dict(charged_to_org_id=1, model_id=None, print_file_id=None)
+    fields.update(job)
+    db.execute(text("""INSERT INTO jobs(id,item_name,status,charged_to_org_id,printer_id,model_id,print_file_id)
+        VALUES(:id,'Other','completed',:charged_to_org_id,9,:model_id,:print_file_id)"""),
+               [dict(fields, id=first + i) for i in range(count)])
+    db.execute(text("""INSERT INTO print_jobs(id,scheduled_job_id,printer_id,filename,status,started_at,ended_at)
+        VALUES(:id,:id,9,'clip.3mf','completed','2026-12-01 09:00:00','2026-12-01 10:00:00')"""),
+               [dict(id=first + i) for i in range(count)])
+
+
+def check_crowding(db, read):
+    seed(db)
+    db.execute(text("INSERT INTO models(id,name,org_id,print_file_id) VALUES(70,'Clip',1,23)"))
+    db.execute(text("UPDATE print_files SET model_id=70 WHERE id IN (21,23)"))
+    for identifier in (31, 32, 33):
+        attempt(db, identifier, 'failed')
+    expected = read(db, VIEWER, [21])
+    assert expected[21]['failed'] == 3
+    crowd(db, 2000, 200, model_id=70, print_file_id=23)
+    assert read(db, VIEWER, [21]) == expected
+    crowd(db, 3000, 200, charged_to_org_id=2, print_file_id=21)
+    assert read(db, VIEWER, [21]) == expected
+
+
+def test_other_versions_and_organizations_do_not_crowd_out_a_file(review_db, read):
+    check_crowding(review_db, read)
+
+
+def test_time_with_an_offset_sorts_by_its_utc_value(review_db, read):
+    db = review_db
+    seed(db)
+    for i in range(200):
+        attempt(db, 100 + i, end='2026-11-01 10:30:00')
+    assert read(db, VIEWER, [21]) == {}
+    attempt(db, 400, 'failed', end='2026-11-01 10:00:00.1-0100')
+    assert read(db, VIEWER, [21])[21]['failed'] == 1
+
+
+@pytest.mark.postgresql
+def test_postgresql_file_print_record(pg_engine, read, monkeypatch, caplog):
+    # The module shares one database, so each check is rolled back.
+    with review_session(pg_engine) as db:
+        for check in (check_record, check_reset, check_crowding, measure_history):
+            saved = db.begin_nested()
+            check(db, read)
+            saved.rollback()
+        check_sql_error(db, monkeypatch, caplog)

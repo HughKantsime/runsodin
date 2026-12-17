@@ -66,7 +66,8 @@ def _time_key(value):
 
 
 # Candidate links are a superset. Resolve dispatch precedence and permissions
-# only for those prints. Neither print_jobs.scheduled_job_id nor the archive
+# only for those prints. Work of other organizations, or of a job that names
+# another file, must not fill the shortlist. Neither print_jobs.scheduled_job_id nor the archive
 # links are indexed, so use set membership instead of correlated scans.
 _CANDIDATES = """
     matching_files AS MATERIALIZED (
@@ -75,7 +76,7 @@ _CANDIDATES = """
     matching_jobs AS (
         SELECT id FROM jobs WHERE print_file_id IN (SELECT id FROM matching_files)
             OR (payload_sha256 IS NOT NULL AND LOWER(TRIM(payload_sha256)) = :digest)
-            OR (model_id IS NOT NULL AND model_id IN (
+            OR (print_file_id IS NULL AND NULLIF(TRIM(payload_sha256),'') IS NULL AND model_id IN (
                 SELECT model_id FROM matching_files WHERE model_id IS NOT NULL
                 UNION ALL SELECT id FROM models WHERE print_file_id IN (SELECT id FROM matching_files)))
         UNION ALL SELECT job_id FROM matching_files WHERE job_id IS NOT NULL
@@ -86,6 +87,8 @@ _CANDIDATES = """
         WHERE (scheduled_job_id IN (SELECT id FROM matching_jobs)
             OR id IN (SELECT print_job_id FROM print_archives WHERE print_file_id IN (SELECT id FROM matching_files)))
           AND ended_at IS NOT NULL AND status IN ('completed','failed','cancelled')
+          AND (:all_orgs OR scheduled_job_id IS NULL OR scheduled_job_id NOT IN (
+              SELECT id FROM jobs WHERE charged_to_org_id IS NOT NULL AND charged_to_org_id<>:org))
     )
 """
 
@@ -127,14 +130,15 @@ def records(db, actor, job_ids, *, printer_id=None):
                           'WHERE cp.job_id=pj.scheduled_job_id')
     printers = PRINTER_VISIBLE if scoped else '1=1'
     digests = list({r.digest for r in requested})
-    params.update(prefix=print_failure.PREFIX, good_prefix=print_failure.GOOD_PREFIX)
+    params.update(all_orgs=not scoped, org=org if org is not None else -1, prefix=print_failure.PREFIX, good_prefix=print_failure.GOOD_PREFIX)
     sqlite = db.get_bind().dialect.name == 'sqlite'
     if sqlite:
         db.connection().connection.driver_connection.create_function('odin_record_time', 1, _time_key, deterministic=True)
         # Stored UTC timestamps sort directly at fixed precision. Parse offsets
         # and legacy encodings, and validate the final rows with the same parser.
         order = """CASE WHEN length(ended_at)=19 AND substr(ended_at,11,1)=' ' THEN ended_at || '.000000'
-                        WHEN length(ended_at)=26 AND substr(ended_at,11,1)=' ' THEN ended_at
+                        WHEN length(ended_at)=26 AND substr(ended_at,11,1)=' ' AND instr(substr(ended_at,20),'-')=0
+                             AND instr(substr(ended_at,20),'+')=0 THEN ended_at
                         ELSE odin_record_time(ended_at) END"""
     else:
         order = 'CASE WHEN isfinite(ended_at) THEN ended_at END'
@@ -169,7 +173,7 @@ def records(db, actor, job_ids, *, printer_id=None):
                OR TRIM(CAST(seq.value AS TEXT)) IN ('0','"0"'))
     """
 
-    statement = _history_statement(history, order, sqlite)
+    statement = _history_statement(history, order)
     by_file = defaultdict(dict)
     for row in (row for value in digests for row in db.execute(statement, dict(params, digest=value)).mappings()):
         if row['education_submission_id'] is None and any(
@@ -214,11 +218,10 @@ def records(db, actor, job_ids, *, printer_id=None):
     return result
 
 
-def _history_statement(history, order, sqlite):
-    valid = 'odin_record_time(ended_at) IS NOT NULL' if sqlite else 'isfinite(ended_at)'
+def _history_statement(history, order):
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed joins and shared policy fragments, bound digest
     return text(f"""WITH {_CANDIDATES}, picked AS MATERIALIZED (
-            SELECT id FROM candidates WHERE {valid} ORDER BY {order} DESC, id DESC LIMIT {CHECKED}
+            SELECT id FROM candidates WHERE {order} IS NOT NULL ORDER BY {order} DESC, id DESC LIMIT {CHECKED}
         ), {history}""")
 
 
