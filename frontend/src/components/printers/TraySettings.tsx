@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import ReadTags, { type TagPrinter } from './ReadTags'
 import { materialLabel } from '../../utils/shared'
@@ -41,7 +42,7 @@ export default function TraySettings({ printerId, rack = false, printer }: { pri
       } catch (error: any) {
         setMessage(error.detail?.reason != null
           ? t('tray.reason', { result: error.detail.result ?? t('tray.unknown'), reason: error.detail.reason })
-          : error.message || t('tray.failed'))
+          : requestMessage(error, t) || t('tray.failed'))
       }
       finally { setPending(false) }
     }}>

@@ -1,3 +1,4 @@
+import { RequestFallback } from '../i18n/requestError'
 import { fetchAPI } from './client'
 import type { FilamentType } from '../types'
 
@@ -222,7 +223,7 @@ export const modelRevisions = {
       credentials: 'include',
       body: formData,
     })
-    if (!res.ok) throw new Error('Failed to create revision')
+    if (!res.ok) throw new RequestFallback(t => t('library.revision_failed'))
     return res.json()
   },
   revert: (modelId: number, revNumber: number): Promise<unknown> => fetchAPI(`/models/${modelId}/revisions/${revNumber}/revert`, { method: 'POST' }),
@@ -270,13 +271,13 @@ export const profilesApi = {
   apply: (id: number, printerId: number): Promise<{ applied: boolean; outcome: string; commands_sent: number; commands_failed: number }> => fetchAPI(`/profiles/${id}/apply`, {
     method: 'POST', body: JSON.stringify({ printer_id: printerId }),
   }),
-  import: async (file: File): Promise<SlicerProfile> => {
+  import: async (file: File): Promise<{ imported: number; ids: number[] }> => {
     const formData = new FormData()
     formData.append('file', file)
     const res = await fetch('/api/profiles/import', { method: 'POST', body: formData, credentials: 'include' })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
-      throw new Error(err.detail || 'Import failed')
+      throw err.detail ? new Error(err.detail) : new RequestFallback(t => t('library.import_failed'))
     }
     return res.json()
   },

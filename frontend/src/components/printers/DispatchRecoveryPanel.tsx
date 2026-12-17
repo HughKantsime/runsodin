@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { printers, type DispatchRecoveryAction, type DispatchRecoveryInspection } from '../../api'
 import { canDo } from '../../permissions'
 import { Card, Button, Modal } from '../ui'
+import { jobStatusLabel } from '../jobs/jobUtils'
 import RestartQuestion from './RestartQuestion'
 
 export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { printerId: number; suppressQuiet?: boolean }) {
@@ -20,7 +21,16 @@ export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { pr
     accepted: t('recover.accepted'), uncertain: t('recover.uncertain'),
     education_reservation_retained: t('recover.reserved'),
   }
+  function stateLabel(value: string, fallback: string) {
+    if (Object.prototype.hasOwnProperty.call(states, value)) return states[value]
+    return value ? [value, fallback].join(' · ') : fallback
+  }
+  const reservations: Record<string, string> = {
+    reserved: t('setupPrinter.reserved'), awaiting: t('setupPrinter.awaiting'), running: t('setupPrinter.running'),
+  }
   const blockers: Record<string, string> = {
+    evidence_unavailable: t('recover.prerequisite'),
+    evidence_authority_unavailable: t('recover.prerequisite'),
     configuration_changed: t('recover.changed'),
     hold_required: t('recover.must_hold'),
     education_authority_unresolved: t('recover.edu_auth'),
@@ -54,7 +64,7 @@ export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { pr
       return printers.recoverDispatch(targetId, action, body)
     },
     onSuccess: async (result, { targetId }) => {
-      if (activePrinter.current === targetId) { setNotice(result.outcome === 'released' ? t('recover.released') : result.outcome === 'retained' ? t('recover.retained') : t('recover.held'))
+      if (activePrinter.current === targetId) { setNotice(result.outcome === 'released' ? t('recover.released') : result.outcome === 'retained' ? t('recover.retained') : result.outcome === 'held' ? t('recover.held') : result.outcome)
       setConfirmation(null) }
       await Promise.all([['dispatch-recovery', targetId], ['jobs'], ['printers'], ['printer', targetId]].map(queryKey => client.invalidateQueries({ queryKey })))
     },
@@ -111,16 +121,18 @@ export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { pr
       : data.state === 'investigation_required' ? <p>{data.guidance || t('recover.ask')}</p>
       : data.state === 'refresh_required' ? <p>{data.guidance || t('recover.wait')}</p> : data.state === 'no_retained_claim' ? <p>{t('recover.no_fence')}</p>
       : <div className="space-y-3 text-sm">
-        <p role="status">{t('recover.blocked', { state: states[data.state] || t('recover.investigate') })}</p>
-        <p>{t('recover.job', { printer: printerId, job: data.job_id ?? t('recover.scope') })} {data.job ? <>{t('recover.status', { status: data.job.status })} {data.job.held ? t('recover.on_hold') : t('recover.not_held')}</> : t('recover.unavailable')}</p>
+        <p role="status">{t('recover.blocked', { state: stateLabel(data.state, t('recover.investigate')) })}</p>
+        <p>{t('recover.job', { printer: printerId, job: data.job_id ?? t('recover.scope') })} {data.job ? <>{t('recover.status', { status: jobStatusLabel(data.job.status, t) })} {data.job.held ? t('recover.on_hold') : t('recover.not_held')}</> : t('recover.unavailable')}</p>
         {data.filament_slots_changed && <p>{t('recover.slots')}</p>}
         <p>{data.receipt_present ? t('recover.receipt') : t('recover.no_receipt')}</p>
-        <p>{data.observed_print ? t('recover.observed', { id: data.observed_print.id, status: data.observed_print.status }) : t('recover.no_observation')}</p>
-        {data.education && <p>{t('recover.education', { id: data.education.submission_id, status: data.education.status, reservation: data.education.reservation_state || t('recover.none') })}</p>}
+        <p>{data.observed_print ? t('recover.observed', { id: data.observed_print.id, status: jobStatusLabel(data.observed_print.status, t) }) : t('recover.no_observation')}</p>
+        {data.education && <p>{t('recover.education', { id: data.education.submission_id, status: jobStatusLabel(data.education.status, t),
+          reservation: !data.education.reservation_state ? t('recover.none') : Object.prototype.hasOwnProperty.call(reservations, data.education.reservation_state)
+            ? reservations[data.education.reservation_state] : data.education.reservation_state })}</p>}
         <p>{t('recover.safety')}</p>
         <p>{t('recover.external')}</p>
         {data.refresh_required&&<p>{data.guidance}</p>}
-        {(data.blockers || []).map(code => <p key={code}>{blockers[code] || t('recover.prerequisite')}</p>)}
+        {(data.blockers || []).map(code => <p key={code}>{Object.prototype.hasOwnProperty.call(blockers, code) ? blockers[code] : [code, t('recover.prerequisite')].join(' · ')}</p>)}
         {canWrite && data.attempt_handle && <div className="flex flex-wrap gap-2">
           {data.actions?.hold && <Button disabled={mutation.isPending} onClick={() => open('hold')}>{t('recover.hold')}</Button>}
           {data.actions?.reconcile_retain && <Button disabled={mutation.isPending} onClick={() => open('reconcile-retain')}>{t('recover.retain')}</Button>}
@@ -129,7 +141,7 @@ export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { pr
       </div>}
     <Modal closeLabel={t('common.close')} isOpen={!!confirmation} onClose={() => { if (!mutation.isPending) setConfirmation(null) }} title={confirmation?.action === 'release' ? t('recover.confirm_title') : t('recover.decision')} size="md">
       {confirmation && <div className="p-4 space-y-4 break-words">
-        <p>{t('recover.snapshot', { printer: printerId, job: confirmation.snapshot.job_id, state: states[confirmation.snapshot.state] || t('recover.evidence') })}</p>
+        <p>{t('recover.snapshot', { printer: printerId, job: confirmation.snapshot.job_id, state: stateLabel(confirmation.snapshot.state, t('recover.evidence')) })}</p>
         {confirmation.action === 'release' ? <>
           <p>{t('recover.release_warning')}</p>
           <fieldset className="space-y-3"><legend className="font-medium mb-2">{t('recover.attest')}</legend>

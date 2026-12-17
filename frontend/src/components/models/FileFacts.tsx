@@ -41,7 +41,16 @@ export function PrinterFitLine({ fit, className = '' }: { fit?: PrinterFit | nul
   )
 }
 
-const plateLabel = (value: string) => {
+const plateLabel = (value: string, t: Translate) => {
+  if (t.locale !== 'en') {
+    switch (value) {
+      case 'textured_plate': return t('library.textured_plate')
+      case 'smooth_plate': return t('library.smooth_plate')
+      case 'cool_plate': return t('library.cool_plate')
+      case 'hot_plate': return t('library.hot_plate')
+      default: return value
+    }
+  }
   const text = value.replace(/_/g, ' ').trim()
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : ''
 }
@@ -86,7 +95,7 @@ export function fileFactLabels(facts?: FileFacts | null, t: Translate = english)
   const labels: string[] = []
   if (typeof facts.nozzle_diameter === 'number' && facts.nozzle_diameter > 0) labels.push(t('fit.nozzle', { size: facts.nozzle_diameter }))
   if (typeof facts.layer_height === 'number' && facts.layer_height > 0) labels.push(t('fit.layers', { size: facts.layer_height }))
-  if (typeof facts.plate_type === 'string' && plateLabel(facts.plate_type)) labels.push(plateLabel(facts.plate_type))
+  if (typeof facts.plate_type === 'string' && facts.plate_type.trim()) labels.push(plateLabel(facts.plate_type, t))
   if (typeof facts.supports === 'boolean') labels.push(facts.supports ? t('fit.on') : t('fit.off'))
   const colors = new Set<string>()
   for (const hex of Array.isArray(facts.filament_colors) ? facts.filament_colors : []) {

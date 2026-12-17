@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { printers, spools as spoolApi } from '../../api'
@@ -28,7 +29,7 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
   const sealedIds = new Set(sealed.map(s => s.id))
   if (confirmed === observedState) return null
 
-  const confirm = async (decision: 'same' | 'new') => {
+  const confirmIdentity = async (decision: 'same' | 'new') => {
     setBusy(true)
     setError('')
     try {
@@ -43,7 +44,7 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
       setConfirmed(observedState)
       onConfirmed()
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('slot.failed'))
+      setError(err instanceof Error ? requestMessage(err, t) ?? '' : t('slot.failed'))
     } finally {
       setBusy(false)
     }
@@ -54,7 +55,7 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
     <p className="text-xs text-[var(--brand-text-muted)]">{t('slot.held')}</p>
     {canDo('printers.slots') && <>
       <div className="flex gap-3 mt-2">
-        <button disabled={busy || boundSpool == null} onClick={() => confirm('same')}>{t('slot.same')}</button>
+        <button disabled={busy || boundSpool == null} onClick={() => confirmIdentity('same')}>{t('slot.same')}</button>
         <button disabled={busy} onClick={() => setChoosing(true)}>{t('slot.new')}</button>
       </div>
       {choosing && <div className="space-y-2 mt-2">
@@ -74,7 +75,7 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
           </label>
           <label>{t('slot.initial')} <input aria-label={t('slot.initial')} type="number" min="1" value={weight} disabled={busy || created != null} onChange={e => setWeight(e.target.value)} className="bg-[var(--brand-input-bg)] w-24" /></label>
         </>}
-        <button disabled={busy || (!selected && !created && (!library || Number(weight) <= 0))} onClick={() => confirm('new')}>{busy ? t('common.saving') : t('slot.confirm_new')}</button>
+        <button disabled={busy || (!selected && !created && (!library || Number(weight) <= 0))} onClick={() => confirmIdentity('new')}>{busy ? t('common.saving') : t('slot.confirm_new')}</button>
       </div>}
     </>}
     {error && <p role="alert" className="text-red-400">{error}</p>}

@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, RotateCcw, ZoomIn, ZoomOut, Maximize2, Box } from 'lucide-react'
 import { fetchAPI } from '../../api'
@@ -10,6 +12,7 @@ import * as THREE from 'three'
  */
 
 export default function ModelViewer({ modelId, fileId, modelName, onClose }: { modelId?: number; fileId?: number; modelName?: string; onClose: () => void }) {
+  const { t, formatLocale } = useTranslation()
   const containerRef = useRef(null)
   const rendererRef = useRef(null)
   const sceneRef = useRef(null)
@@ -303,7 +306,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
         if (cancelled) return
         if (err.status !== 404) {
           console.error('3D viewer error:', err)
-          setError(err.message || 'Failed to load 3D model')
+          setError(requestMessage(err, t) || t('library.failed_to_load_3d_model'))
         }
         setLoading(false)
       }
@@ -338,10 +341,10 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--brand-card-border)] bg-[var(--brand-card-bg)]/80">
           <div className="flex items-center gap-3">
             <Box size={18} className="text-amber-400" aria-hidden="true" />
-            <h3 id="model-viewer-title" className="font-medium text-white">{modelName || '3D Preview'}</h3>
+            <h3 id="model-viewer-title" className="font-medium text-white">{modelName || t('library.3d_preview')}</h3>
             {meshInfo && (
               <span className="text-xs text-[var(--brand-muted)]">
-                {meshInfo.vertices.toLocaleString()} vertices · {meshInfo.triangles.toLocaleString()} triangles
+                {t('library.count_vertices', { count: meshInfo.vertices, number: meshInfo.vertices.toLocaleString(formatLocale) })} · {t('library.count_triangles', { count: meshInfo.triangles, number: meshInfo.triangles.toLocaleString(formatLocale) })}
               </span>
             )}
           </div>
@@ -350,22 +353,22 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
             <button
               onClick={() => setWireframe(!wireframe)}
               className={`px-2 py-1 text-xs rounded-md ${wireframe ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-transparent text-[var(--brand-text-secondary)] border border-[var(--brand-card-border)]'}`}
-              title="Toggle wireframe"
+              title={t('library.toggle_wireframe')}
             >
-              Wireframe
+              {t('library.wireframe')}
             </button>
             {/* Zoom controls */}
             <button
               onClick={() => controlsRef.current?.zoomIn()}
               className="p-1.5 bg-transparent hover:bg-white/10 rounded-md text-[var(--brand-text-secondary)]"
-              aria-label="Zoom in"
+              aria-label={t('planner.zoom_in')}
             >
               <ZoomIn size={14} />
             </button>
             <button
               onClick={() => controlsRef.current?.zoomOut()}
               className="p-1.5 bg-transparent hover:bg-white/10 rounded-md text-[var(--brand-text-secondary)]"
-              aria-label="Zoom out"
+              aria-label={t('planner.zoom_out')}
             >
               <ZoomOut size={14} />
             </button>
@@ -373,7 +376,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
             <button
               onClick={() => controlsRef.current?.reset()}
               className="p-1.5 bg-transparent hover:bg-white/10 rounded-md text-[var(--brand-text-secondary)]"
-              aria-label="Reset view"
+              aria-label={t('library.reset_view')}
             >
               <RotateCcw size={14} />
             </button>
@@ -381,7 +384,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
             <button
               onClick={onClose}
               className="p-1.5 bg-transparent hover:bg-red-600 rounded-md text-[var(--brand-text-secondary)]"
-              aria-label="Close 3D preview"
+              aria-label={t('library.close_3d_preview')}
             >
               <X size={14} />
             </button>
@@ -394,7 +397,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
                 <div className="animate-spin w-8 h-8 border-2 border-amber-400 border-t-transparent rounded-full mx-auto mb-3" />
-                <p className="text-[var(--brand-muted)] text-sm">Loading 3D model...</p>
+                <p className="text-[var(--brand-muted)] text-sm">{t('library.loading_3d_model')}</p>
               </div>
             </div>
           )}
@@ -402,7 +405,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
                 <Box size={48} className="text-[var(--brand-muted)] mx-auto mb-3" />
-                <p className="text-[var(--brand-muted)] text-sm">{error || 'No 3D preview available'}</p>
+                <p className="text-[var(--brand-muted)] text-sm">{error || t('library.no_3d_preview_available')}</p>
               </div>
             </div>
           )}
@@ -411,7 +414,7 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
         {/* Footer hint */}
         <div className="px-4 py-2 border-t border-[var(--brand-card-border)] bg-[var(--brand-card-bg)]/80">
           <p className="text-xs text-[var(--brand-muted)]">
-            Left-click drag to rotate · Right-click drag to pan · Scroll to zoom
+            {t('library.left_click_drag_to_rotate_right')}
           </p>
         </div>
       </div>

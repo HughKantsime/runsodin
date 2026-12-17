@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -53,7 +54,7 @@ function PlateControl({ printer }: Props) {
         queryClient.invalidateQueries({ queryKey: ['next-visit'] }),
       ])
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('plate.unconfirmed'))
+      setMessage(error instanceof Error ? requestMessage(error, t) ?? '' : t('plate.unconfirmed'))
       const refusal = error as { status?: number; detail?: { plate_clear?: Printer['plate_clear'] } }
       if (refusal?.status === 409 && refusal.detail?.plate_clear) {
         setConfirmation(refusal.detail.plate_clear)

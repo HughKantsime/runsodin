@@ -1,6 +1,6 @@
 import { english } from '../../i18n/translate'
 import type { Printer } from '../../types/printer'
-import { materialLabel } from '../../utils/shared'
+import { durationLabel, materialLabel } from '../../utils/shared'
 
 function timeLeft(minutes: number) {
   const hours = Math.floor(minutes / 60)
@@ -14,10 +14,10 @@ export default function AmsDrying({ units, t = english }: { units?: Printer['ams
     stopping: t('drying.stopping'), error: t('drying.error'), heat_out_of_control: t('drying.heat'),
   }
   return <>{units?.map(({ unit, label, status, minutes_left, target_temp_c, filament }) => {
-    if (!status || status === 'off' || !messages[status]) return null
+    if (!status || status === 'off') return null
     const warning = status === 'error' || status === 'heat_out_of_control'
     const message = status === 'drying' && minutes_left > 0
-      ? t('drying.remaining', { time: timeLeft(minutes_left) }) : messages[status]
+      ? t('drying.remaining', { time: t.locale === 'en' ? timeLeft(minutes_left) : durationLabel(minutes_left, t) }) : Object.prototype.hasOwnProperty.call(messages, status) ? messages[status] : status
     return <p key={unit} role={warning ? 'alert' : 'status'}
       className={`my-2 min-w-0 text-sm [overflow-wrap:anywhere] ${warning ? 'rounded border border-amber-500 p-2 font-semibold' : ''}`}>
       {label || `AMS ${unit + 1}`} · {message}

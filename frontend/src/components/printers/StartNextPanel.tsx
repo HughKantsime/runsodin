@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { RackSlotPreview } from '../shared/AmsMappingEditor'
 import { materialLabel } from '../../utils/shared'
@@ -24,19 +25,32 @@ export default function StartNextPanel({ printerId, active = true, children, vis
     setBusy(true);setError('')
     try{
       const result=await jobCompletion.start(printerId,{suggested_job_id:next.job_id,suggestion_fingerprint:next.fingerprint,request_id:request.current.id,bed_clear_confirmed:true,attestation:ownerInApp?'owner_in_app':'owner_confirmed_to_operator'})
-      if(result.success){setNotice(withColorWarnings(result.state==='dispatched'?t('start.sent'):t('start.admitted'), result.color_warnings));setConfirmed(null)}
-      else {setError(result.message||t('start.refused'));if(result.state==='refused')request.current=null}
+      const labels: Record<string, string> = {
+        dispatched: t('start.sent'), admitted: t('start.admitted'), uncertain: t('setupPrinter.unconfirmed'),
+        refused: t('start.refused'), preparing: t('setupPrinter.preparing'),
+      }
+      const status = Object.prototype.hasOwnProperty.call(labels, result.state) ? labels[result.state] : result.state
+      if (result.success) {
+        setNotice(withColorWarnings(status, result.color_warnings))
+        setConfirmed(null)
+      } else {
+        setError(result.message || status || t('start.error'))
+        if (result.state === 'refused') request.current = null
+      }
       if (visitJobId !== undefined && result.success) void client.invalidateQueries({ queryKey: ['next-visit'] })
       await refetch()
-    }catch(e){setError(e instanceof Error?e.message:t('start.error'));setConfirmed(null);await refetch()}
+    }catch(e){setError(e instanceof Error ? requestMessage(e, t) || t('start.error') : t('start.error'));setConfirmed(null);await refetch()}
     finally{setBusy(false)}
   }
   if (visitJobId !== undefined && next && next.job_id !== visitJobId) {
     return <p role={error ? 'alert' : 'status'}>{error || notice || t('start.changed')}</p>
   }
+  const filament = next?.filament === 'no_change' ? t('setupPrinter.no_change')
+    : next?.filament === 'change_needed' ? t('setupPrinter.change_needed')
+    : next?.filament === 'verify_needed' ? t('setupPrinter.verify_needed') : next?.filament
   const rackPreview = next?.inputs?.rack_preview
   return <>
-      {visitJobId === undefined && next&&<p>{next.job_id ? t('start.next', { id: next.job_id, reason: next.reason }) : t('floor.next', { name: next.reason })} · {next.filament.replace(/_/g,' ')}</p>}
+      {visitJobId === undefined && next&&<p>{next.job_id ? t('start.next', { id: next.job_id, reason: next.reason }) : t('floor.next', { name: next.reason })} · {filament}</p>}
       {rackPreview && <RackSlotPreview preview={rackPreview} />}
       {visitJobId === undefined && next?.load?.map((v,i)=><p key={i}>{t('start.load', { material: materialLabel(v.material), color: v.color, slot: v.slot })}</p>)}
     {children}

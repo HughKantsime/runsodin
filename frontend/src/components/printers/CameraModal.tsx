@@ -1,3 +1,5 @@
+import { cameraState } from './printerLabels'
+import { useTranslation } from '../../contexts/I18nContext'
 import PrinterNumber from '../ui/PrinterNumber'
 import { displayName } from '../../utils/displayName'
 import CameraFallback from './CameraFallback'
@@ -33,6 +35,7 @@ interface CameraModalProps {
 type ViewSize = 'small' | 'large' | 'fullscreen'
 
 export default function CameraModal({ printer, onClose }: CameraModalProps) {
+  const { t } = useTranslation()
   const { videoRef, fallback, status, retry: startWebRTC } = useWebRTC(printer?.id, { enabled: !!printer })
   const [size, setSize] = useState<ViewSize>('small')
 
@@ -81,24 +84,24 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           autoPlay
           playsInline
           muted
-          aria-label={`Live camera feed for ${p.name}`}
+          aria-label={t('cameraView.live_camera_feed_for_name', { name: p.name })}
           className="w-full h-full object-contain"
         />
       <CameraFallback cameraId={printer.id} active={!!fallback} />
         {status === 'connecting' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
             <Video size={32} className="text-[var(--brand-text-muted)] animate-pulse" />
-            <div className="text-[var(--brand-text-secondary)] text-sm animate-pulse">Connecting...</div>
+            <div className="text-[var(--brand-text-secondary)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
           </div>
         )}
         {(status === 'error' || status === 'disconnected') && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-            <div className="text-red-400 text-sm">Connection lost</div>
+            <div className="text-red-400 text-sm">{t('cameraView.connection_lost')}</div>
             <button
               onClick={startWebRTC}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-surface)] rounded-lg text-sm text-[var(--brand-text-secondary)] transition-colors"
             >
-              <RefreshCw size={14} /> Reconnect
+              <RefreshCw size={14} /> {t('cameraView.reconnect')}
             </button>
           </div>
         )}
@@ -108,7 +111,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
             <button
               onClick={() => setSize('large')}
               className="p-1.5 bg-black/40 backdrop-blur-sm rounded-md hover:bg-black/80 transition-colors"
-              aria-label="Expand camera view"
+              aria-label={t('cameraView.expand_camera_view')}
             >
               <Maximize2 size={14} />
             </button>
@@ -118,14 +121,14 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
               <button
                 onClick={() => setSize('small')}
                 className="p-1.5 bg-black/40 backdrop-blur-sm rounded-md hover:bg-black/80 transition-colors"
-                aria-label="Minimize camera view"
+                aria-label={t('cameraView.minimize_camera_view')}
               >
                 <Minimize2 size={14} />
               </button>
               <button
                 onClick={() => setSize('fullscreen')}
                 className="p-1.5 bg-black/40 backdrop-blur-sm rounded-md hover:bg-black/80 transition-colors"
-                aria-label="Enter fullscreen"
+                aria-label={t('cameraView.enter_fullscreen')}
               >
                 <Monitor size={14} />
               </button>
@@ -135,7 +138,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
             <button
               onClick={() => setSize('large')}
               className="p-1.5 bg-black/40 backdrop-blur-sm rounded-md hover:bg-black/80 transition-colors"
-              aria-label="Exit fullscreen"
+              aria-label={t('cameraView.exit_fullscreen')}
             >
               <Minimize2 size={14} />
             </button>
@@ -143,7 +146,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           <button
             onClick={onClose}
             className="p-1.5 bg-black/40 backdrop-blur-sm rounded-md hover:bg-black/80 transition-colors"
-            aria-label="Close camera"
+            aria-label={t('cameraView.close_camera')}
           >
             <X size={14} />
           </button>
@@ -155,12 +158,12 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           <div className={'w-1.5 h-1.5 rounded-full ' + dotColor} />
           <span className="font-medium text-sm">{p.name}</span>
         </div>
-        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{status}</span>
+        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{cameraState(status, t)}</span>
       </div>
       {/* Large mode: compact info bar — only visible when printing */}
       {size === 'large' && isPrinting && (
         <div className="flex items-center gap-4 px-3 py-2 border-t border-[var(--brand-card-border)] text-xs text-[var(--brand-text-secondary)] overflow-x-auto">
-          <span className="text-[var(--brand-text-secondary)] font-medium truncate max-w-[200px]">{displayName({ display_name: p.current_print_display_name, filename: p.gcode_file })}</span>
+          <span className="text-[var(--brand-text-secondary)] font-medium truncate max-w-[200px]">{displayName({ display_name: p.current_print_display_name, filename: p.gcode_file }, t('common.unnamed_print'))}</span>
           <PrinterNumber as="span" className="text-[var(--status-completed)] font-bold">{p.mc_percent || 0}%</PrinterNumber>
           {nozTemp != null && (
             <PrinterNumber as="span" className="flex items-center gap-1 whitespace-nowrap">
@@ -169,11 +172,11 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           )}
           {bedTemp != null && (
             <PrinterNumber as="span" className="flex items-center gap-1 whitespace-nowrap">
-              Bed {bedTemp}°C
+              {t('cameraView.bed_bedtemp_c', { bedTemp })}
             </PrinterNumber>
           )}
           {p.layer_num && p.total_layer_num && (
-            <PrinterNumber as="span" className="whitespace-nowrap">L{p.layer_num}/{p.total_layer_num}</PrinterNumber>
+            <PrinterNumber as="span" className="whitespace-nowrap">{t('cameraView.l_layer_num_total_layer_num', { layer_num: p.layer_num, total_layer_num: p.total_layer_num })}</PrinterNumber>
           )}
         </div>
       )}
@@ -183,7 +186,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
   // Small PIP mode
   if (size === 'small') {
     return (
-      <div className="fixed bottom-4 right-4 z-50" aria-label={`Camera feed for ${p.name}`}>
+      <div className="fixed bottom-4 right-4 z-50" aria-label={t('cameraView.camera_feed_for_name', { name: p.name })}>
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] shadow-xl w-96 flex flex-col">
           {videoSection}
         </div>
@@ -194,7 +197,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
   // Fullscreen mode
   if (size === 'fullscreen') {
     return (
-      <div className="fixed inset-0 z-[60] bg-black" role="dialog" aria-modal="true" aria-label={`Camera feed for ${p.name}`}>
+      <div className="fixed inset-0 z-[60] bg-black" role="dialog" aria-modal="true" aria-label={t('cameraView.camera_feed_for_name', { name: p.name })}>
         <div className="w-full h-full flex flex-row">
           {videoSection}
           <div className="w-80 bg-[var(--brand-card-bg)] border-l border-[var(--brand-card-border)] p-3 overflow-y-auto space-y-3 [&>*+*]:border-t [&>*+*]:border-[var(--brand-card-border)] [&>*+*]:pt-3">

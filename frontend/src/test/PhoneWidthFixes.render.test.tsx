@@ -71,6 +71,8 @@ import PrintLog from '../pages/analytics/PrintLog'
 import Visit from '../pages/printers/Visit'
 import Jobs from '../pages/jobs/Jobs'
 import Orders from '../pages/orders/Orders'
+import Models from '../pages/models/Models'
+import Archives from '../pages/archives/Archives'
 import GeneralTab from '../components/admin/GeneralTab'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
@@ -197,6 +199,65 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s models, archives and printer setup at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    vi.spyOn(apiModule.filaments, 'combined').mockResolvedValue([])
+    vi.spyOn(permissions, 'canDo').mockReturnValue(true)
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' && width < 640 }))
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          client.setQueryData(['models', '', null, {}], [{ id: 1, name: 'Bracket', default_filament_type: 'PLA' }])
+          client.setQueryData(['archives', 1, '', '', '', '', ''], { total: 1, items: [
+            { id: 1, print_name: 'Gear', printer_display: 'Synthetic', status: 'completed', tags: [] },
+          ] })
+          const library = mount(<I18nProvider><Models /></I18nProvider>, client, '/models')
+          const list = library.container.innerHTML
+          fireEvent.click(screen.getByText(t('library.add_model')))
+          const form = screen.getByRole('dialog').outerHTML
+          library.unmount()
+          const archive = mount(<I18nProvider><Archives /></I18nProvider>, client, '/archives')
+          const rows = archive.container.innerHTML
+          archive.unmount()
+          const setup = mount(<I18nProvider><PrinterModal isOpen onClose={noop} onSubmit={vi.fn()} /></I18nProvider>, client, '/printers')
+          const dialog = screen.getByRole('dialog').outerHTML
+          setup.unmount()
+          client.clear()
+          for (const [path, html, labels] of [
+            ['/models', list, [t('library.add_model'), 'Bracket']],
+            ['/models', form, [t('library.add_new_model'), t('library.model_name')]],
+            ['/archives', rows, [t('archive.print_archive'), 'Gear']],
+            ['/printers', dialog, [t('setupPrinter.add_new_printer'), t('setupPrinter.display_name')]],
+          ] as const) {
+            await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="${path}">${html}</main></body></html>`)
+            const context = `${family} ${width} ${labels[0]}`
+            for (const label of labels) {
+              const line = page.getByText(label, { exact: true }).first()
+              expect(await line.isVisible(), context + ' ' + label).toBe(true)
+              expect(await line.evaluate(el => {
+                const rect = el.getBoundingClientRect()
+                return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+              }), context + ' ' + label).toBe(true)
+            }
+            expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('[role=dialog] > div, form')]
+              .every(el => el.scrollWidth <= el.clientWidth + 1)), context).toBe(true)
+          }
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  }, 60000)
 
   it.each(['de', 'it'] as const)('fits %s orders, order form and job start at 360 and 1280 px', async locale => {
     const t = translator(locale)

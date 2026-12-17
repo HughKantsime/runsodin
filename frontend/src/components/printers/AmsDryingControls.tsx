@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -99,7 +100,7 @@ function UnitControl({ printerId, unit, control, active }: {
         </div>
       </form>}
       <p role="status">{latest.isPending ? t('detail.wait') : latest.data?.message}</p>
-      {latest.error && <p role="alert">{latest.error.message}</p>}
+      {latest.error && <p role="alert">{requestMessage(latest.error, t)}</p>}
     </section>
   )
 }

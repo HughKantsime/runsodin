@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryCameras } from '../../components/foundry/CameraView'
@@ -16,6 +17,7 @@ import TimelapseStatusLine from '../../components/printers/TimelapseStatusLine'
 const API_BASE = '/api'
 
 function AiIndicator({ printerId }) {
+  const { t } = useTranslation()
   const { data } = useQuery({
     queryKey: ['vision-settings', printerId],
     queryFn: async () => {
@@ -28,7 +30,7 @@ function AiIndicator({ printerId }) {
   })
   if (!data || !data.enabled) return null
   return (
-    <div className="flex items-center gap-1 px-1.5 py-0.5 bg-purple-900/30 rounded-sm text-[10px] text-purple-300 font-medium" title="Vigil AI active">
+    <div className="flex items-center gap-1 px-1.5 py-0.5 bg-purple-900/30 rounded-sm text-[10px] text-purple-300 font-medium" title={t('cameraView.vigil_ai_active')}>
       <Eye size={10} />
       <div className="w-1.5 h-1.5 rounded-full bg-purple-400" />
       AI
@@ -37,6 +39,7 @@ function AiIndicator({ printerId }) {
 }
 
 function WebRTCPlayer({ cameraId, className }) {
+  const { t } = useTranslation()
   const { videoRef, fallback, status, retry: handleRetry } = useWebRTC(cameraId)
 
   const handleSnapshot = () => {
@@ -50,7 +53,7 @@ function WebRTCPlayer({ cameraId, className }) {
     link.download = `camera-${cameraId}-${Date.now()}.png`
     link.href = canvas.toDataURL('image/png')
     link.click()
-    toast.success('Snapshot saved')
+    toast.success(t('cameraView.snapshot_saved'))
   }
 
   return (
@@ -59,7 +62,7 @@ function WebRTCPlayer({ cameraId, className }) {
       <CameraFallback cameraId={cameraId} active={!!fallback} />
       {status === 'connecting' && (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">Connecting...</div>
+          <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
         </div>
       )}
       {(status === 'error' || status === 'disconnected') && (
@@ -69,14 +72,14 @@ function WebRTCPlayer({ cameraId, className }) {
             onClick={handleRetry}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-surface)] rounded-lg text-sm text-[var(--brand-text-secondary)] transition-colors"
           >
-            <RefreshCw size={14} /> Reconnect
+            <RefreshCw size={14} /> {t('cameraView.reconnect')}
           </button>
         </div>
       )}
       {status === 'live' && (
         <div className="absolute top-3 left-3 flex items-center gap-1.5">
           <div className="w-1.5 h-1.5 bg-[var(--status-completed)] rounded-full" />
-          <span className="text-[10px] font-mono text-white/70">LIVE</span>
+          <span className="text-[10px] font-mono text-white/70">{t('camera.live')}</span>
         </div>
       )}
       {status === 'live' && (
@@ -84,7 +87,7 @@ function WebRTCPlayer({ cameraId, className }) {
           <button
             onClick={handleSnapshot}
             className="p-1.5 backdrop-blur-sm bg-black/40 rounded-md hover:bg-black/80 transition-colors text-white/70 hover:text-white"
-            title="Take snapshot"
+            title={t('cameraView.take_snapshot')}
           >
             <Camera size={16} />
           </button>
@@ -99,6 +102,7 @@ export default function CameraDetail() {
 }
 
 function ClassicCameraDetail() {
+  const { t } = useTranslation()
   const { id } = useParams()
   const navigate = useNavigate()
   const containerRef = useRef(null)
@@ -123,7 +127,7 @@ function ClassicCameraDetail() {
         await document.exitFullscreen()
       }
     } catch {
-      toast.error('Fullscreen unavailable')
+      toast.error(t('cameraView.fullscreen_unavailable'))
     }
   }
 
@@ -135,16 +139,16 @@ function ClassicCameraDetail() {
 
   if (isError) {
     return <PageState kind="error" role="alert" className="p-4 md:p-6 space-y-3">
-      <p>Printer data unavailable</p>
-      <button onClick={() => refetch()} className="underline">Retry printer data</button>
-      <Link to="/cameras" className="block underline">Back to Cameras</Link>
+      <p>{t('cameraView.printer_data_unavailable')}</p>
+      <button onClick={() => refetch()} className="underline">{t('cameraView.retry_printer_data')}</button>
+      <Link to="/cameras" className="block underline">{t('cameraView.back_to_cameras')}</Link>
     </PageState>
   }
 
   if (isLoading) {
     return (
       <PageState kind="loading" role="status" className="flex items-center justify-center py-12 text-[var(--brand-text-muted)] gap-2">
-        <RefreshCw size={16} className="animate-spin" />Loading...
+        <RefreshCw size={16} className="animate-spin" />{t('common.loading')}
       </PageState>
     )
   }
@@ -153,11 +157,11 @@ function ClassicCameraDetail() {
     return (
       <div className="p-4 md:p-6">
         <Link to="/cameras" className="flex items-center gap-2 text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] transition-colors mb-4">
-          <ArrowLeft size={18} /> Back to Cameras
+          <ArrowLeft size={18} /> {t('cameraView.back_to_cameras')}
         </Link>
         <div className="text-center py-12 text-[var(--brand-text-muted)]">
           <VideoOff size={40} className="mx-auto mb-4 text-[var(--brand-text-muted)]" />
-          <p>Printer not found</p>
+          <p>{t('cameraView.printer_not_found')}</p>
         </div>
       </div>
     )
@@ -171,7 +175,7 @@ function ClassicCameraDetail() {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <Link to="/cameras" className="flex items-center gap-1.5 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] transition-colors">
-            <ArrowLeft size={16} /> Cameras
+            <ArrowLeft size={16} /> {t('nav.cameras')}
           </Link>
           <span className="text-[var(--brand-text-muted)]">/</span>
           <h1 className="text-lg font-semibold text-[var(--brand-text-primary)] truncate">{printer.nickname || printer.name}</h1>
@@ -180,12 +184,12 @@ function ClassicCameraDetail() {
           <AiIndicator printerId={printerId} />
           <div className="flex items-center gap-1.5">
             <div className={`w-1.5 h-1.5 rounded-full ${online ? 'bg-[var(--status-completed)]' : 'bg-[var(--brand-text-muted)]'}`} />
-            <span className={`text-xs ${online ? 'text-[var(--status-completed)]' : 'text-[var(--brand-text-muted)]'}`}>{online ? 'Online' : 'Offline'}</span>
+            <span className={`text-xs ${online ? 'text-[var(--status-completed)]' : 'text-[var(--brand-text-muted)]'}`}>{online ? t('printers.online') : t('printers.offline')}</span>
           </div>
           <button
             onClick={toggleFullscreen}
             className="p-1.5 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-surface)] rounded-lg transition-colors text-[var(--brand-text-secondary)] hover:text-white"
-            title="Toggle fullscreen"
+            title={t('cameraView.toggle_fullscreen')}
           >
             {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
@@ -212,6 +216,7 @@ function ClassicCameraDetail() {
 }
 
 function FoundryCameraPresentation() {
+  const { t } = useTranslation()
   const [tools, setTools] = useState(false)
-  return <><FoundryCameras /><div className="f-planning"><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>Camera tools and details</button>{tools && <ClassicCameraDetail />}</div></>
+  return <><FoundryCameras /><div className="f-planning"><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>{t('cameraView.camera_tools_and_details')}</button>{tools && <ClassicCameraDetail />}</div></>
 }

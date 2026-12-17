@@ -733,7 +733,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Installable web app (v1.2.0)
 
 ### 16.5 Internationalization
-- Multi-language: EN, DE, JA, ES, IT (3584 keys covering the menu, phone header, printer cards and layouts, printer details, Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, sign-in, password reset, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing) and selected settings)
+- Multi-language: EN, DE, JA, ES, IT (4501 keys covering the menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, Print Archive and filament settlement, Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, sign-in, password reset, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing) and selected settings)
 
 ### 16.6 Dashboard Layout
 - Responsive printer card grid that adapts to the screen width

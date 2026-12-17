@@ -84,7 +84,9 @@ export const PRINTER_TYPE_OPTIONS: PrinterTypeOption[] = [
   { value: 'ultimaker', label: 'Ultimaker' },
 ]
 
-export function printerTypeLabel(option: PrinterTypeOption): string {
-  if (option.value === 'elegoo_cc2') return `${option.label} (Experimental)`
-  return supportLevelOfType(option.value) === 'experimental' ? `${option.label} — Experimental` : option.label
+export function printerTypeLabel(option: PrinterTypeOption, t = english): string {
+  if (option.value === 'anycubic_lan' && t.locale !== 'en') return t('setupPrinter.anycubic_lan_monitor_only')
+  if (option.value === 'bambu' && t.locale !== 'en') return t('setupPrinter.bambu_lab_x1c_p1s_a1_etc')
+  if (option.value === 'elegoo_cc2') return t('setupPrinter.label_experimental', { label: option.label })
+  return supportLevelOfType(option.value) === 'experimental' ? t('setupPrinter.label_experimental_2', { label: option.label }) : option.label
 }

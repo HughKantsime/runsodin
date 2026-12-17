@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { supportsFilamentMapping } from '../../utils/printerMapping'
 import { pricingIsConfigured } from '../../utils/pricingConfigured'
@@ -37,6 +39,7 @@ import { useOrg } from '../../contexts/OrgContext'
 import { formatHours } from '../../utils/shared'
 
 function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
+  const { t } = useTranslation()
   const [formData, setFormData] = useState({ name: '', category: '', build_time_hours: '', cost_per_item: '', notes: '', units_per_bed: 1 as number | string, markup_percent: 300 as number | string })
   const [colorSlots, setColorSlots] = useState<{ color: string; grams: string | number }[]>([{ color: '', grams: '' }])
 
@@ -64,7 +67,7 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
   }
   const addColorSlot = () => {
     if (colorSlots.length >= 4) {
-      toast.error('Maximum 4 color slots allowed')
+      toast.error(t('library.maximum_4_color_slots_allowed'))
       return
     }
     setColorSlots(prev => [...prev, { color: '', grams: '' }])
@@ -89,31 +92,31 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={editingModel ? 'Edit Model' : 'Add New Model'} size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title={editingModel ? t('library.edit_model') : t('library.add_new_model')} size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm text-[var(--brand-muted)] mb-1">Model Name *</label>
-          <input type="text" required value={formData.name} onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Crocodile (Mini Critter)" />
+          <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.model_name')}</label>
+          <input type="text" required value={formData.name} onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('library.e_g_crocodile_mini_critter')} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-muted)] mb-1">Category</label>
-            <input type="text" value={formData.category} onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Mini Critters" />
+            <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.category')}</label>
+            <input type="text" value={formData.category} onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('library.e_g_mini_critters')} />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-muted)] mb-1">Build Time (hours)</label>
-            <input type="number" step="any" min="0" value={formData.build_time_hours} onChange={(e) => setFormData(prev => ({ ...prev, build_time_hours: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., 15.5" />
+            <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.build_time_hours')}</label>
+            <input type="number" step="any" min="0" value={formData.build_time_hours} onChange={(e) => setFormData(prev => ({ ...prev, build_time_hours: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('library.e_g_15_5')} />
           </div>
         </div>
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="block text-sm text-[var(--brand-muted)]">Filament Colors & Usage</label>
+            <label className="block text-sm text-[var(--brand-muted)]">{t('library.filament_colors_usage')}</label>
             {colorSlots.length < 4 ? (
               <button type="button" onClick={addColorSlot} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1">
-                <Plus size={14} /> Add Color
+                <Plus size={14} /> {t('library.add_color')}
               </button>
             ) : (
-              <span className="text-xs text-[var(--brand-muted)]">Max 4 colors</span>
+              <span className="text-xs text-[var(--brand-muted)]">{t('library.max_4_colors')}</span>
             )}
           </div>
           <div className="space-y-2">
@@ -123,31 +126,31 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
           </div>
           {totalFilament > 0 && (
             <div className="mt-2 text-sm text-[var(--brand-muted)] flex items-center gap-2">
-              <Scale size={14} /> Total: <span className="text-white font-medium">{totalFilament.toFixed(1)}g</span>
+              <Scale size={14} /> {t('library.total')} <span className="text-white font-medium">{totalFilament.toFixed(1)}g</span>
             </div>
           )}
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-muted)] mb-1">Cost per Item</label>
-            <input type="number" step="0.01" min="0" value={formData.cost_per_item} onChange={(e) => setFormData(prev => ({ ...prev, cost_per_item: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., 5.50" />
+            <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.cost_per_item')}</label>
+            <input type="number" step="0.01" min="0" value={formData.cost_per_item} onChange={(e) => setFormData(prev => ({ ...prev, cost_per_item: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('library.e_g_5_50')} />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-muted)] mb-1"># on Bed</label>
+            <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.on_bed')}</label>
             <input type="number" min="1" value={formData.units_per_bed} onChange={(e) => setFormData(prev => ({ ...prev, units_per_bed: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
           </div>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-muted)] mb-1">Markup %</label>
+          <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('library.markup')}</label>
           <input type="number" min="0" value={formData.markup_percent} onChange={(e) => setFormData(prev => ({ ...prev, markup_percent: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-muted)] mb-1">Notes</label>
-          <textarea value={formData.notes} onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 h-20 text-sm" placeholder="Optional notes..." />
+          <label className="block text-sm text-[var(--brand-muted)] mb-1">{t('common.notes')}</label>
+          <textarea value={formData.notes} onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 h-20 text-sm" placeholder={t('library.optional_notes')} />
         </div>
         <div data-modal-footer className="flex justify-end gap-3 pt-4">
-          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">Cancel</button>
-          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm">{editingModel ? 'Save Changes' : 'Add Model'}</button>
+          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">{t('common.cancel')}</button>
+          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm">{editingModel ? t('filamentForm.save') : t('library.add_model')}</button>
         </div>
       </form>
     </Modal>
@@ -155,6 +158,7 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
 }
 
 export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling, submitForApproval = false }) {
+  const { t } = useTranslation()
   const canChooseControls = canDo('jobs.create') || submitForApproval
   const { data: printersData } = useQuery({
     queryKey: ['printers'],
@@ -240,10 +244,10 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
   if (!model) return null
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Schedule Print" size="md">
-      {(payloadError || plateError) && <p role="alert">Unable to load scheduling details. Refresh and try again.</p>}
+    <Modal isOpen={isOpen} onClose={onClose} title={t('library.schedule_print')} size="md">
+      {(payloadError || plateError) && <p role="alert">{t('library.unable_to_load_scheduling_details_refresh')}</p>}
       <p className="text-sm text-[var(--brand-muted)] mb-2">{model.name}</p>
-      {boundPrinter && <p className="text-sm mb-2">Bound to printer {boundPrinter}</p>}
+      {boundPrinter && <p className="text-sm mb-2">{t('library.bound_to_printer_number', { number: boundPrinter })}</p>}
 
         {variants.length > 0 && (
           <div className="flex flex-col gap-1.5 mb-3">
@@ -254,15 +258,15 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
                   <span className="px-2 py-0.5 bg-[var(--brand-card-border)]/60 text-[var(--brand-text-secondary)] rounded-md text-xs">{v.bed_x_mm}x{v.bed_y_mm}mm</span>
                 )}
                 {v.compatible_api_types === 'bambu' ? (
-                  <span className="px-2 py-0.5 bg-blue-600/20 text-blue-400 rounded-md text-xs">Bambu only</span>
+                  <span className="px-2 py-0.5 bg-blue-600/20 text-blue-400 rounded-md text-xs">{t('library.bambu_only')}</span>
                 ) : v.compatible_api_types ? (
                   <span className="px-2 py-0.5 bg-green-600/20 text-green-400 rounded-md text-xs">Moonraker / PrusaLink</span>
                 ) : null}
-                {fileFactLabels(v.file_facts).map(label => (
+                {fileFactLabels(v.file_facts, t).map(label => (
                   <span key={label} className="px-2 py-0.5 bg-[var(--brand-card-border)]/60 text-[var(--brand-text-secondary)] rounded-md text-xs">{label}</span>
                 ))}
                 {v.bed_x_mm == null && !v.compatible_api_types && (
-                  <span title="No slicer metadata — re-upload to enable bed checks" className="text-yellow-500 flex items-center">
+                  <span title={t('library.no_slicer_metadata_re_upload_to')} className="text-yellow-500 flex items-center">
                     <AlertTriangle size={12} />
                   </span>
                 )}
@@ -281,7 +285,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
           {model.build_time_hours && (
             <div className="flex items-center gap-1">
               <Clock size={14} />
-              <span>{formatHours(model.build_time_hours)}</span>
+              <span>{formatHours(model.build_time_hours, t)}</span>
             </div>
           )}
           {model.total_filament_grams > 0 && (
@@ -300,26 +304,26 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
 
         <div className="grid grid-cols-2 gap-3 mb-4">
           {canChooseControls && <div>
-            <label className="block text-xs text-[var(--brand-muted)] mb-1">Priority</label>
+            <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('jobForm.priority')}</label>
             <select value={scheduleOpts.priority} onChange={(e) => setScheduleOpts(prev => ({ ...prev, priority: Number(e.target.value) }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm">
-              <option value={1}>1 - Highest</option>
-              <option value={2}>2 - High</option>
-              <option value={3}>3 - Normal</option>
-              <option value={4}>4 - Low</option>
-              <option value={5}>5 - Lowest</option>
+              <option value={1}>{t('jobAction.1_highest')}</option>
+              <option value={2}>{t('jobAction.2_high')}</option>
+              <option value={3}>{t('jobAction.3_normal')}</option>
+              <option value={4}>{t('jobAction.4_low')}</option>
+              <option value={5}>{t('jobAction.5_lowest')}</option>
             </select>
           </div>}
           <div>
-            <label className="block text-xs text-[var(--brand-muted)] mb-1">Quantity</label>
+            <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('jobForm.quantity')}</label>
             <input type="number" min="1" value={scheduleOpts.quantity} onChange={(e) => setScheduleOpts(prev => ({ ...prev, quantity: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm" />
           </div>
         </div>
         <div className="mb-4">
-          <label className="block text-xs text-[var(--brand-muted)] mb-1">Due Date (optional)</label>
+          <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('jobForm.due_date_optional')}</label>
           <input type="date" value={scheduleOpts.due_date} onChange={(e) => setScheduleOpts(prev => ({ ...prev, due_date: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm" />
         </div>
         <div className="mb-4">
-          <label className="block text-xs text-[var(--brand-muted)] mb-1">Notes (optional)</label>
+          <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('spoolForm.notes')}</label>
           <textarea value={scheduleOpts.notes} onChange={(e) => setScheduleOpts(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm" rows={2} />
         </div>
 
@@ -330,7 +334,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
           if (!summaries.length) return null
           return (
             <div className="mb-4">
-              <label className="block text-xs text-[var(--brand-muted)] mb-1">Plate</label>
+              <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('library.plate')}</label>
               <div className="flex flex-wrap gap-2">
                 {summaries.map(plate => { const i = plate.plate_index; return (
                   <button
@@ -344,7 +348,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
                         : 'border-[var(--brand-card-border)] text-[var(--brand-muted)] hover:border-[var(--brand-card-border)]'
                     )}
                   >
-                    Plate {i + 1} — {plate.is_sliced ? `${plate.print_time_seconds != null ? formatHours(plate.print_time_seconds / 3600) : 'Time unknown'} · ${plate.filament_grams != null ? plate.filament_grams + ' g' : 'Filament unknown'}` : 'Requires slicing'}
+                    {t('library.plate_number', { number: i + 1 })} — {plate.is_sliced ? `${plate.print_time_seconds != null ? formatHours(plate.print_time_seconds / 3600, t) : t('library.time_unknown')} · ${plate.filament_grams != null ? plate.filament_grams + ' g' : t('library.filament_unknown')}` : t('library.requires_slicing')}
                   </button>
                 )})}
               </div>
@@ -353,7 +357,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
         })()}
 
         {canChooseControls && <>
-        <p className="text-sm text-[var(--brand-muted)] mb-2">Assign to Printer</p>
+        <p className="text-sm text-[var(--brand-muted)] mb-2">{t('library.assign_to_printer')}</p>
         <div className="flex flex-wrap gap-2 mb-6">
           <button
             disabled={!!boundPrinter}
@@ -362,7 +366,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
               selectedPrinter === null ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)]/10 text-[var(--brand-primary)]' : 'border-[var(--brand-card-border)] hover:border-[var(--brand-card-border)]'
             )}
           >
-            Auto-assign
+            {t('jobForm.auto_assign')}
           </button>
           {sortedPrinters.map(p => {
             const compat = hasMatch(p)
@@ -373,7 +377,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
                 className={clsx('px-3 py-1.5 rounded-md border text-sm transition-colors flex items-center gap-1.5',
                   selectedPrinter === p.id ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)]/10 text-[var(--brand-primary)]' : 'border-[var(--brand-card-border)] hover:border-[var(--brand-card-border)]',
                 )}
-                title={fit ? (compat ? 'This file runs on this printer' : 'This file does not fit this printer') : compat ? 'Has matching variant' : variants.length > 0 ? 'No matching variant' : ''}
+                title={fit ? (compat ? t('library.this_file_runs_on_this_printer') : t('library.this_file_does_not_fit_this')) : compat ? t('library.has_matching_variant') : variants.length > 0 ? t('library.no_matching_variant') : ''}
               >
                 {compat && <span className="w-1.5 h-1.5 rounded-full bg-green-400" />}
                 {p.name}
@@ -381,18 +385,18 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
             )
           })}
           {activePrinters.length === 0 && (
-            <p className="text-xs text-[var(--brand-muted)] py-1">No active printers found</p>
+            <p className="text-xs text-[var(--brand-muted)] py-1">{t('library.no_active_printers_found')}</p>
           )}
         </div>
 
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={scheduleOpts.hold} onChange={e => setScheduleOpts(prev => ({ ...prev, hold: e.target.checked }))} />Hold for planned filament load</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={scheduleOpts.hold} onChange={e => setScheduleOpts(prev => ({ ...prev, hold: e.target.checked }))} />{t('library.hold_for_planned_filament_load')}</label>
         </>}
-      {payloadError && <p role="alert" className="text-red-400 text-sm mb-3">Scheduling options could not be loaded: {payloadError.message}</p>}
+      {payloadError && <p role="alert" className="text-red-400 text-sm mb-3">{t('library.scheduling_options_could_not_be_loaded', { message: requestMessage(payloadError, t) })}</p>}
       {canMapFilaments && payloadOptions?.print_file_id && <AmsMappingEditor planned={scheduleOpts.hold} preview={mappingFile?.ams_preview} loading={mappingLoading} error={mappingError} {...mapping} />}
       <div data-modal-footer className="flex justify-end gap-3">
-        <button onClick={onClose} disabled={isScheduling} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm transition-colors">Cancel</button>
+        <button onClick={onClose} disabled={isScheduling} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm transition-colors">{t('common.cancel')}</button>
         <button onClick={confirm} disabled={isScheduling || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
-          {isScheduling ? 'Scheduling...' : 'Create Job'}
+          {isScheduling ? t('library.scheduling') : t('jobForm.create_job')}
         </button>
       </div>
     </Modal>
@@ -400,6 +404,8 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
 }
 
 export default function Models() {
+  const { t } = useTranslation()
+  const [pricingBefore, pricingAfter] = t('library.link_to_see_cost_and_price').split('{link}')
   const org = useOrg()
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
@@ -479,27 +485,27 @@ export default function Models() {
   }, [searchParams, modelsData, setSearchParams])
   const createModel = useMutation({
     mutationFn: models.create,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success('Model created') },
-    onError: (err) => toast.error('Create model failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success(t('library.model_created')) },
+    onError: (err) => toast.error(t('library.create_model_failed_message', { message: requestMessage(err, t) })),
   })
   const updateModel = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Parameters<typeof models.update>[1] }) => models.update(id, data),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success('Model updated') },
-    onError: (err) => toast.error('Update model failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success(t('library.model_updated')) },
+    onError: (err) => toast.error(t('library.update_model_failed_message', { message: requestMessage(err, t) })),
   })
   const deleteModel = useMutation({
     mutationFn: models.delete,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success('Model deleted') },
-    onError: (err) => toast.error('Delete model failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['models'] }); toast.success(t('library.model_deleted')) },
+    onError: (err) => toast.error(t('library.delete_model_failed_message', { message: requestMessage(err, t) })),
   })
   const scheduleMutation = useMutation({
     mutationFn: ({ modelId, printerId, options }: { modelId: number; printerId?: number; options?: Parameters<typeof models.schedule>[2] }) => models.schedule(modelId, printerId, options),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       setScheduleModel(null)
-      toast.success(submitForApproval ? 'Job submitted for approval' : 'Job created. Find it on the Jobs page.')
+      toast.success(submitForApproval ? t('upload.approval') : t('library.job_created_find_it_on_the'))
     },
-    onError: (err) => toast.error('Schedule failed: ' + err.message),
+    onError: (err) => toast.error(t('library.schedule_failed_message', { message: requestMessage(err, t) })),
   })
 
   const handleSubmit = (data, modelId) => { if (modelId) { updateModel.mutate({ id: modelId, data }) } else { createModel.mutate(data) } }
@@ -548,10 +554,10 @@ export default function Models() {
 
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={Box} title="Models" subtitle="Print model library">
+      <PageHeader icon={Box} title={t('nav.models')} subtitle={t('library.print_model_library')}>
         {canDo('models.create') && (
           <Button icon={Plus} onClick={() => { setEditingModel(null); setShowModal(true) }}>
-            Add Model
+            {t('library.add_model')}
           </Button>
         )}
       </PageHeader>
@@ -559,7 +565,7 @@ export default function Models() {
       {/* Prompt only when the server confirms pricing has never been saved. */}
       {pricingSettings?.configured === false && canDo('settings.edit') && (
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4" data-testid="pricing-prompt">
-          <Link to="/calculator" className="text-[var(--brand-primary)] hover:underline">Set up pricing</Link> to see cost and price on each model.
+          {pricingBefore}<Link to="/calculator" className="text-[var(--brand-primary)] hover:underline">{t('library.set_up_pricing')}</Link>{pricingAfter}
         </p>
       )}
 
@@ -567,7 +573,7 @@ export default function Models() {
       <SearchInput
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
-        placeholder="Search models..."
+        placeholder={t('library.search_models')}
         className="max-w-md mb-4"
       />
 
@@ -577,7 +583,7 @@ export default function Models() {
         <div className="flex flex-wrap gap-2 mb-4 md:mb-6 items-center">
           <TabBar
             tabs={[
-              { value: '', label: 'All', count: modelsData?.length || 0 },
+              { value: '', label: t('alerts.all'), count: modelsData?.length || 0 },
               ...categories.map(cat => ({
                 value: cat,
                 label: cat,
@@ -593,7 +599,7 @@ export default function Models() {
             icon={Star}
             onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
           >
-            Favorites ({favCount})
+            {t('library.favorites_count', { count: favCount })}
           </Button>
         </div>
       )}
@@ -602,29 +608,29 @@ export default function Models() {
           choice is remembered. */}
       {modelsData?.length > 0 && (
         <details className="mb-4" open={statsOpen} onToggle={e => { const open = (e.currentTarget as HTMLDetailsElement).open; setStatsOpen(open); try { localStorage.setItem('odin.models.stats', open ? '1' : '0') } catch { /* not remembered */ } }}>
-          <summary className="cursor-pointer text-sm text-[var(--brand-text-secondary)] mb-3">Library statistics</summary>
+          <summary className="cursor-pointer text-sm text-[var(--brand-text-secondary)] mb-3">{t('library.library_statistics')}</summary>
       {/* Model Library Summary */}
       {modelsData?.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
-          <StatCard label="Models" value={modelsData.length} icon={Box} color="blue" />
-          <StatCard label="Favorites" value={modelsData.filter(m => m.is_favorite).length} icon={Star} color="amber" />
-          <StatCard label="Categories" value={categories.length} color="green" />
-          {pricingConfigured && <StatCard label="Costed" value={modelsData.filter(m => m.estimated_cost).length} color="purple" />}
-          <StatCard label="Total Print Hours" value={!libraryStatsAvailable ? 'Unavailable' : libraryUnknown && libraryHours === 0 ? 'Unknown' : `${libraryHours.toFixed(1)}h`} icon={Clock} color="blue" />
-          <StatCard label="Most Printed" value={!libraryStatsAvailable ? 'Unavailable' : mostPrinted ? <span className="block break-words text-sm" title={mostPrinted.name}>{mostPrinted.name}</span> : 'None'} subtitle={mostPrinted ? `${mostPrinted.job_statistics.completed_job_count} completed jobs` : undefined} icon={PrinterIcon} color="green" />
+          <StatCard label={t('nav.models')} value={modelsData.length} icon={Box} color="blue" />
+          <StatCard label={t('models.favorites')} value={modelsData.filter(m => m.is_favorite).length} icon={Star} color="amber" />
+          <StatCard label={t('library.categories')} value={categories.length} color="green" />
+          {pricingConfigured && <StatCard label={t('library.costed')} value={modelsData.filter(m => m.estimated_cost).length} color="purple" />}
+          <StatCard label={t('library.total_print_hours')} value={!libraryStatsAvailable ? t('camera.unavailable') : libraryUnknown && libraryHours === 0 ? t('common.unknown') : t('library.hours', { value: libraryHours.toFixed(1) })} icon={Clock} color="blue" />
+          <StatCard label={t('library.most_printed')} value={!libraryStatsAvailable ? t('camera.unavailable') : mostPrinted ? <span className="block break-words text-sm" title={mostPrinted.name}>{mostPrinted.name}</span> : t('common.none')} subtitle={mostPrinted ? t('library.count_completed_jobs', { count: mostPrinted.job_statistics.completed_job_count }) : undefined} icon={PrinterIcon} color="green" />
         </div>
       )}
-      {modelsData?.length > 0 && <p className="text-xs text-[var(--brand-muted)] mb-4">Totals count the finished prints you can see, using measured print time. Education jobs are not counted.{libraryStatsAvailable && libraryUnknown > 0 ? ` Timing is unknown for ${libraryUnknown} completed jobs.` : ''}</p>}
+      {modelsData?.length > 0 && <p className="text-xs text-[var(--brand-muted)] mb-4">{t('library.totals_count_the_finished_prints_you')}{libraryStatsAvailable && libraryUnknown > 0 ? t('library.timing_is_unknown_for_count_completed', { count: libraryUnknown }) : ''}</p>}
 
       {modelsData?.length > 0 && (
-        <div className="mb-6" aria-label="Selected model job statistics">
-          <p className="text-xs text-[var(--brand-muted)] mb-2">Finished prints for the models shown below; Education jobs excluded.</p>
+        <div className="mb-6" aria-label={t('library.selected_model_job_statistics')}>
+          <p className="text-xs text-[var(--brand-muted)] mb-2">{t('library.finished_prints_for_the_models_shown')}</p>
           <div className="grid grid-cols-2 gap-2 md:gap-3">
-            <StatCard label="Completed jobs" value={statisticsAvailable ? selectedStats.jobs : 'Unavailable'} icon={PrinterIcon} color="green" />
-            <StatCard label="Actual print hours" value={!statisticsAvailable ? 'Unavailable' : selectedStats.unknown > 0 && selectedStats.hours === 0 ? 'Unknown' : `${selectedStats.hours.toFixed(1)}h`} icon={Clock} color="blue" />
+            <StatCard label={t('library.completed_jobs')} value={statisticsAvailable ? selectedStats.jobs : t('camera.unavailable')} icon={PrinterIcon} color="green" />
+            <StatCard label={t('library.actual_print_hours')} value={!statisticsAvailable ? t('camera.unavailable') : selectedStats.unknown > 0 && selectedStats.hours === 0 ? t('common.unknown') : t('library.hours', { value: selectedStats.hours.toFixed(1) })} icon={Clock} color="blue" />
           </div>
           {statisticsAvailable && selectedStats.unknown > 0 && (
-            <p className="text-xs text-[var(--brand-muted)] mt-2">Timing unknown for {selectedStats.unknown} completed {selectedStats.unknown === 1 ? 'job' : 'jobs'}; hours include measured time only.</p>
+            <p className="text-xs text-[var(--brand-muted)] mt-2">{t('library.timing_unknown_for_count_completed_jobs', { count: selectedStats.unknown })}</p>
           )}
         </div>
       )}
@@ -632,25 +638,25 @@ export default function Models() {
         </details>
       )}
 
-      {selectedModelId !== null && <p className="mb-3">Showing one model. {!isLoading && !modelsError && !modelsData?.some(m => m.id === Number(selectedModelId)) && 'Not found. '}
-        <button className="underline" onClick={() => updateSearchParams({ model: '' })}>Show all</button></p>}
+      {selectedModelId !== null && <p className="mb-3">{t('library.showing_one_model')} {!isLoading && !modelsError && !modelsData?.some(m => m.id === Number(selectedModelId)) && t('product.not_found')}
+        <button className="underline" onClick={() => updateSearchParams({ model: '' })}>{t('product.show_all')}</button></p>}
       {isLoading ? (
-        <PageState kind="loading" className="text-center py-12 text-[var(--brand-muted)] text-sm">Loading models...</PageState>
+        <PageState kind="loading" className="text-center py-12 text-[var(--brand-muted)] text-sm">{t('library.loading_models')}</PageState>
       ) : modelsError ? (
         <PageState kind="error" role="alert" className="text-center py-12 text-sm">
-          <p>Could not load models: {modelsError.message}</p>
-          <Button onClick={() => refetch()} className="mt-3">Retry</Button>
+          <p>{t('library.could_not_load_models_message', { message: requestMessage(modelsError, t) })}</p>
+          <Button onClick={() => refetch()} className="mt-3">{t('common.retry')}</Button>
         </PageState>
       ) : modelsData?.length === 0 && activeFilterCount(libraryFilters) === 0 ? (
         <EmptyState
           icon={Upload}
-          title="No models defined yet"
-          description="Upload a .3mf file or add models manually to get started."
+          title={t('library.no_models_defined_yet')}
+          description={t('library.upload_a_3mf_file_or_add')}
         >
           <Link to="/upload">
-            <Button variant="success">Upload .3mf</Button>
+            <Button variant="success">{t('models.upload')}</Button>
           </Link>
-          <Button onClick={() => setShowModal(true)}>Add Manually</Button>
+          <Button onClick={() => setShowModal(true)}>{t('library.add_manually')}</Button>
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
@@ -672,7 +678,7 @@ export default function Models() {
       />
 
       {viewerModelId && (
-        <Suspense fallback={<PageState kind="loading" className="flex items-center justify-center p-8 text-[var(--brand-muted)]">Loading 3D viewer...</PageState>}>
+        <Suspense fallback={<PageState kind="loading" className="flex items-center justify-center p-8 text-[var(--brand-muted)]">{t('library.loading_3d_viewer')}</PageState>}>
           <ModelViewer
             modelId={viewerModelId}
             modelName={viewerModelName}
@@ -697,9 +703,9 @@ export default function Models() {
         open={!!deleteConfirm}
         onConfirm={() => { deleteModel.mutate(deleteConfirm); setDeleteConfirm(null) }}
         onCancel={() => setDeleteConfirm(null)}
-        title="Delete Model"
-        message="Permanently delete this model and its variants? Existing jobs using this model will not be affected, but the model data will be lost."
-        confirmText="Delete Model"
+        title={t('library.delete_model')}
+        message={t('library.permanently_delete_this_model_and_its')}
+        confirmText={t('library.delete_model')}
         confirmVariant="danger"
       />
     </div>
