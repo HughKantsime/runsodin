@@ -234,6 +234,10 @@ it.each([
 it('says when planning uses the real print times', () => {
   render(<PrintTimeComparison factor={1.07} samples={30} used_for_planning />)
   expect(screen.getByText('Prints here usually take 7% longer than estimated (last 30 prints). ODIN plans with this.')).toBeVisible()
+  // The factor stops at these limits, so the prints may differ from the estimate by more.
+  render(<><PrintTimeComparison factor={1.5} samples={8} used_for_planning /><PrintTimeComparison factor={0.8} samples={8} used_for_planning /></>)
+  expect(screen.getByText(/usually take at least 50% longer than estimated/)).toBeVisible()
+  expect(screen.getByText(/usually take at least 20% shorter than estimated/)).toBeVisible()
 })
 
 it('leaves the comparison out without enough history', async () => {

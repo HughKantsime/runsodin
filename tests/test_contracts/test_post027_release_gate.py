@@ -118,18 +118,20 @@ def test_every_recorded_release_ledger_is_current_or_routed_by_a_bundle(fake_pg_
 
 def test_every_ledger_variant_an_archive_can_record_is_routed_or_refused_by_name(fake_pg_restore, monkeypatch, validated_release_ledgers):
     """Migrations apply in registry order, so an archive's post-027 ids are a registry prefix,
-    on top of a 025, 026 or 027-era base ledger. Check the current, frozen and explicitly
-    supported historical prefixes and refuse all other intermediate builds."""
-    # This matrix tests routing, not repeated filesystem verification. Verify each
-    # frozen bundle once; dedicated bundle tests exercise tamper detection.
+    on top of a 025, 026 or 027-era base ledger. Only the current schema and exact
+    released ledgers have routes."""
     from importlib import import_module
-    for era in ('029','034','035','036','037','038','039','040','043','044','045','046','053','055','056','057','060','062','065','066','086','090'):
+    from modules.system import pre026_restore_stage as stage
+    # This matrix tests routing, not repeated filesystem verification: verify each frozen
+    # bundle once; dedicated bundle tests exercise tamper detection.
+    frozen = {}
+    verified029 = preserved029.ledger_ids()
+    monkeypatch.setattr(preserved029, 'ledger_ids', lambda: verified029)
+    for era in ('034','035','036','037','038','039','040','043','044','045','046','053','055','056','057','060','062','065','066','086','090'):
         bundle = import_module('core.schema.preserved' + era)
-        verified_ids = bundle.ledger_ids()
-        monkeypatch.setattr(bundle, 'ledger_ids', lambda ids=verified_ids: ids)
-    from core.schema import pre026_restore_contract as C
-    from modules.system.backup_service import BackupValidationError
-    from modules.system.pre026_restore_stage import identify_contract, PRESERVED029, PRESERVED034, PRESERVED035, PRESERVED036, PRESERVED037, PRESERVED038, PRESERVED039, PRESERVED040, PRESERVED043, PRESERVED044, PRESERVED045, PRESERVED046, PRESERVED053, PRESERVED055, PRESERVED056, PRESERVED057, PRESERVED060, PRESERVED062, PRESERVED065, PRESERVED066, PRESERVED086, PRESERVED090
+        verified = bundle.ledger_ids()
+        monkeypatch.setattr(bundle, 'ledger_ids', lambda ids=verified: ids)
+        frozen[verified] = getattr(stage, 'PRESERVED' + era)
     tmp_path, archive = fake_pg_restore
     from core.schema import bootstrap
     # The synthetic 999 registry is a future build: under it a released ledger such as 2.0.0's
@@ -139,13 +141,13 @@ def test_every_ledger_variant_an_archive_can_record_is_routed_or_refused_by_name
                   (POST027_MIGRATIONS + (("python:999-future-synthetic", "core.schema.migrations.999_future"),), False)]
     for registry, real in registries:
         monkeypatch.setattr(bootstrap, "POST027_MIGRATIONS", registry)
-        _variants(tmp_path, archive, monkeypatch, [migration_id for migration_id, _ in registry], check_released=real)
+        _variants(tmp_path, archive, monkeypatch, [migration_id for migration_id, _ in registry], frozen, check_released=real)
 
 
-def _variants(tmp_path, archive, monkeypatch, current, check_released=True):
+def _variants(tmp_path, archive, monkeypatch, current, frozen, check_released=True):
     from core.schema import pre026_restore_contract as C
     from modules.system.backup_service import BackupValidationError
-    from modules.system.pre026_restore_stage import identify_contract, PRESERVED029, PRESERVED034, PRESERVED035, PRESERVED036, PRESERVED037, PRESERVED038, PRESERVED039, PRESERVED040, PRESERVED043, PRESERVED044, PRESERVED045, PRESERVED046, PRESERVED053, PRESERVED055, PRESERVED056, PRESERVED057, PRESERVED060, PRESERVED062, PRESERVED065, PRESERVED066, PRESERVED086, PRESERVED090
+    from modules.system.pre026_restore_stage import identify_contract, PRESERVED029
     bases = {"025": [row[0] for row in C.EXPECTED_POSTGRES_LEDGER], "026": [row[0] for row in C.EXPECTED_POSTGRES_LEDGER026],
              "027": sorted(preserved029.ledger_ids())}
     releases = _releases()
@@ -158,57 +160,16 @@ def _variants(tmp_path, archive, monkeypatch, current, check_released=True):
                 assert identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path) is None
             elif size == 0:
                 assert identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path) is PRESERVED029
-            elif frozenset(base + prefix) == __import__("core.schema.preserved034",fromlist=["ledger_ids"]).ledger_ids():
-                assert identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path) is PRESERVED034
-            elif frozenset(base + prefix) == __import__('core.schema.preserved035', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED035
-            elif frozenset(base + prefix) == __import__('core.schema.preserved036', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED036
-            elif frozenset(base + prefix) == __import__('core.schema.preserved037', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED037
-            elif frozenset(base + prefix) == __import__('core.schema.preserved039', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED039
-            elif frozenset(base + prefix) == __import__('core.schema.preserved043', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED043
-            elif frozenset(base + prefix) == __import__('core.schema.preserved055', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED055
-            elif frozenset(base + prefix) == __import__('core.schema.preserved060', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED060
-            elif frozenset(base + prefix) == __import__('core.schema.preserved062', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED062
-            elif frozenset(base + prefix) == __import__('core.schema.preserved065', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED065
-            elif frozenset(base + prefix) == __import__('core.schema.preserved066', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED066
-            elif (base_name == '027' and prefix and prefix[-1] in (
-                    'python:095-ams-reported-units', 'python:096-power-unsent',
-                    'python:097-store-orders', 'python:098-power-attested', 'python:099-timelapse-archive')):
-                from modules.system.pre026_restore_stage import POWER_ERAS
-                contract = identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path)
-                assert POWER_ERAS[contract] == int(prefix[-1].split(':')[1][:3])
-            elif frozenset(base + prefix) == __import__('core.schema.preserved086', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED086
-            elif frozenset(base + prefix) == __import__('core.schema.preserved090', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED090
-            elif frozenset(base + prefix) == __import__('core.schema.preserved057', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED057
-            elif frozenset(base + prefix) == __import__('core.schema.preserved056', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED056
-            elif frozenset(base + prefix) == __import__('core.schema.preserved053', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED053
-            elif frozenset(base + prefix) == __import__('core.schema.preserved046', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED046
-            elif frozenset(base + prefix) == __import__('core.schema.preserved045', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED045
-            elif frozenset(base + prefix) == __import__('core.schema.preserved044', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED044
-            elif frozenset(base + prefix) == __import__('core.schema.preserved040', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED040
-            elif frozenset(base + prefix) == __import__('core.schema.preserved038', fromlist=['ledger_ids']).ledger_ids():
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED038
+            elif frozenset(base + prefix) in frozen:
+                assert prefix in releases.values(), prefix[-1]
+                assert identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path) is frozen[frozenset(base + prefix)]
             else:
-                with pytest.raises(BackupValidationError, match="intermediate post-027 build"):
-                    identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path)
+                try:
+                    accepted = identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path)
+                except BackupValidationError as error:
+                    assert "intermediate post-027 build" in str(error), (base_name, prefix[-1])
+                else:
+                    pytest.fail(f"{base_name} ledger ending at {prefix[-1]} was accepted: {accepted}")
                 if check_released and base_name == "027":
                     assert prefix not in releases.values(), (prefix, "a released ledger would be stranded: add a preservedNNN bundle")
 

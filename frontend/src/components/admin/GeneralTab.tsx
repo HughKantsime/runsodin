@@ -577,7 +577,7 @@ export default function GeneralTab() {
             aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData || (!configData.auto_dispatch_enabled && !settings.idleStart)}
             onChange={e => setSettings(s => ({ ...s, idleStart: e.target.checked }))} />
           <p id="idle-start-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-            Only for printers set to wait for a clear plate, and only when someone confirmed the plate in the last 12 hours and nothing has printed since.
+            Only for printers set to wait for a clear plate, and only when someone confirmed the plate in the last 12 hours and nothing has printed since. Not for PrusaLink or OctoPrint printers, which start as soon as the file arrives.
             {configData?.auto_dispatch_enabled === false && <span className="block mt-1">
               {settings.idleStart ? 'Automatic sending is off. Idle starts are paused.' : 'Turn on automatic sending first.'}
             </span>}

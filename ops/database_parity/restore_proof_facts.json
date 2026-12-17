@@ -19,6 +19,7 @@
     "post027-native-released056-staged-applied-rows-relationships-057-defaults-repeat-bootstrap-no-owned-leftovers-pass",
     "post027-native-released056-checksum-ledger-and-schema-refusals-target-untouched-pass",
     "post027-native-current-backup-restore-roundtrip-e1-pass",
+    "post027-native-current-backup-restore-roundtrip-095-to-101-power-history-and-data-pass",
     "post027-native-current-backup-restore-roundtrip-056-pass",
     "post027-native-current-backup-restore-roundtrip-051-pass",
     "post027-native-current-backup-restore-roundtrip-048-pass",

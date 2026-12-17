@@ -20,14 +20,12 @@ def environment(unit, folder):
 def test_real_processes_isolated_bounded_and_replayed_in_fact_order(tmp_path, monkeypatch, capsys, concurrency):
     assert jobs.CONCURRENCY == 3
     monkeypatch.setattr(jobs, 'CONCURRENCY', concurrency)
-    units = jobs.ERAS + jobs.RELEASES + jobs.POWER + (jobs.PREVIOUS,)
-    assert jobs.POWER == ('power95', 'power96', 'power97', 'power98', 'power99')
-    assert len(set(map(jobs.target_database, units))) == len(set(map(jobs.owner, units))) == len(units) == 17
+    units = jobs.ERAS + jobs.RELEASES + (jobs.PREVIOUS,)
+    assert len(set(map(jobs.target_database, units))) == len(set(map(jobs.owner, units))) == len(units) == 12
     assert jobs.target_database(None) == jobs.target_database('released056')
     facts = [line.replace(r'\.', '.').replace('(?:jobs|printers|jobs-printers)', 'jobs')
              for line in support.expected_facts('native')]
-    chunks = [[facts[2]], [facts[3]], facts[4:7], *[[line] for line in facts[7:14]], facts[14:18],
-              [], [], [], [], [], [facts[-2]]]
+    chunks = [[facts[2]], [facts[3]], facts[4:7], *[[line] for line in facts[7:14]], facts[14:18], [facts[-2]]]
     by_unit = dict(zip(units, chunks, strict=True))
     def setup(unit, folder):
         return dict(environment(unit, folder), FACTS='\n'.join(by_unit[unit]), LIMIT=str(concurrency))

@@ -57,38 +57,38 @@ def toc():
     return '\n'.join(rows)
 
 
-@pytest.mark.parametrize('version', [95, 96, 97, 98, 99, 100])
-def test_power_restore_list_never_imports_observations(tmp_path, monkeypatch, version):
-    from modules.system import pre026_restore_stage as stage
+@pytest.mark.parametrize('missing', [None, 'power_operation_observations', 'store_order_lines', 'store_sync_state',
+                                     'timelapse_archive_copies', 'library_folders', 'library_folder_files'])
+def test_current_restore_requires_every_table_but_never_imports_observations(tmp_path, monkeypatch, missing):
     table = 'power_operation_observations'
     monkeypatch.setattr(backup, 'canonical_tables', lambda: frozenset({'orders', table, 'library_folders', 'library_folder_files', 'timelapse_archive_copies', 'store_order_lines', 'store_sync_state'}))
     monkeypatch.setattr(backup, '_trusted_restore_foreign_keys', lambda c: [('library_folder_files', 'library_folders', False, False)])
-    monkeypatch.setattr(stage, 'identify_contract', lambda *a: {
-        95: stage.POWER_GUARD_PRE096, 96: stage.POWER_GUARD_PRE097, 97: stage.POWER_GUARD_PRE098, 98: stage.ARCHIVE_PRE099, 99: stage.LIBRARY_PRE100, 100: None}[version])
     entries = toc() + f'\n10004; 0 10004 TABLE DATA public {table} owner'
     entries += '\n10005; 0 10005 TABLE DATA public store_order_lines owner'
     entries += '\n10006; 0 10006 TABLE DATA public store_sync_state owner'
     entries += '\n10007; 0 10007 TABLE DATA public timelapse_archive_copies owner'
     entries += '\n10008; 0 10008 TABLE DATA public library_folder_files owner'
     entries += '\n10009; 0 10009 TABLE DATA public library_folders owner'
-    source = '\n'.join(line for line in entries.splitlines()
-                       if (version >= 97 or 'store_' not in line)
-                       and (version >= 98 or table not in line)
-                       and (version >= 99 or 'timelapse_archive_copies' not in line)
-                       and (version >= 100 or 'library_folder' not in line))
-    monkeypatch.setattr(backup, '_run_pg_tool', lambda *a: source)
-    if version < 100:
+    if missing:
+        entries = '\n'.join(line for line in entries.splitlines() if missing not in line)
+    monkeypatch.setattr(backup, '_run_pg_tool', lambda *a: entries)
+
+    def listing():
+        return backup._validated_restore_list(tmp_path/'archive.dump', 'postgresql://owned@pg/owned', None,
+                                               tmp_path, trusted_prevalidated=True, data_connection=object()).read_text()
+
+    if missing:
         with pytest.raises(BackupValidationError, match='missing required'):
-            backup.validate_archive_toc(source, allow_unresolved_structure=True)
-    listing = backup._validated_restore_list(tmp_path/'archive.dump', 'postgresql://owned@pg/owned', None,
-                                             tmp_path, trusted_prevalidated=True, data_connection=object())
-    assert table not in listing.read_text()
-    assert ('TABLE DATA public library_folder_files' in listing.read_text()) == (version >= 100)
-    if version >= 100:
-        assert listing.read_text().index('library_folders') < listing.read_text().index('library_folder_files')
-    assert ('TABLE DATA public timelapse_archive_copies' in listing.read_text()) == (version >= 99)
-    assert ('TABLE DATA public store_order_lines' in listing.read_text()) == (version >= 97)
-    assert 'TABLE DATA public orders' in listing.read_text()
+            listing()
+        return
+    data = listing()
+    assert table not in data
+    assert data.index('library_folders') < data.index('library_folder_files')
+    for name in ('timelapse_archive_copies', 'store_order_lines', 'store_sync_state', 'orders'):
+        assert 'TABLE DATA public ' + name in data
+    entries = '\n'.join(line for line in entries.splitlines() if 'TABLE DATA public ' + table not in line)
+    with pytest.raises(BackupValidationError, match='table data is missing'):
+        listing()
 
 
 def test_actual_restore_list_excludes_all_schema_and_executable_entries(tmp_path,monkeypatch):
@@ -368,24 +368,18 @@ def test_packing_trigger_registry_rejects_existing_key(monkeypatch):
         canonical_triggers()
 
 
-@pytest.mark.parametrize('version', [95, 97, 98])
-def test_power_archive_schema_matches_only_its_ledger(version):
+def test_current_power_schema_rejects_older_guards_and_missing_attestation():
     from importlib import import_module
-    from modules.system.postgres_canonical_executables import validate_schema_sql
     current = import_module('core.schema.migrations.098_power_attested')
-    def dump(era):
-        guard = {95: current.schema, 97: current.previous, 98: current}[era]
-        body = guard.pg_functions()[current.FUNCTION]
-        fields = ("attested_by bigint, attested_by_name text, attested_at timestamp with time zone, "
-                  "CONSTRAINT ptop_attestation CHECK ((attested_by > 0)), " if era == 98 else "")
-        choice = ", 'operator_attested'::text" if era == 98 else ""
-        return (f"CREATE FUNCTION public.power_target_operation_guard() RETURNS trigger AS $$" + body + "$$ LANGUAGE plpgsql;"
-                f"CREATE TABLE public.power_target_operations (state text, {fields}"
-                f"CONSTRAINT ptop_outcome CHECK ((outcome = ANY (ARRAY['not_sent'::text{choice}]))));")
-    for candidate in (95, 97, 98):
-        flags = dict(pre096=version == 95, pre098=version < 98)
-        if candidate == version:
-            validate_schema_sql(dump(candidate), dump(98), **flags)
-        else:
-            with pytest.raises(BackupValidationError):
-                validate_schema_sql(dump(candidate), dump(98), **flags)
+    body = current.pg_functions()[current.FUNCTION]
+    canonical = (f"CREATE FUNCTION public.power_target_operation_guard() RETURNS trigger AS $${body}$$ LANGUAGE plpgsql;"
+                 "CREATE TABLE public.power_target_operations (state text, attested_by bigint, attested_by_name text, "
+                 "attested_at timestamp with time zone, CONSTRAINT ptop_attestation CHECK ((attested_by > 0)), "
+                 "CONSTRAINT ptop_outcome CHECK ((outcome = ANY (ARRAY['not_sent'::text, 'operator_attested'::text]))));")
+    validate_schema_sql(canonical, canonical)
+    for older in (current.schema, current.previous):
+        body = older.pg_functions()[current.FUNCTION]
+        with pytest.raises(BackupValidationError):
+            validate_schema_sql(canonical.replace(current.pg_functions()[current.FUNCTION], body), canonical)
+    with pytest.raises(BackupValidationError):
+        validate_schema_sql(canonical.replace('attested_by bigint, ', ''), canonical)

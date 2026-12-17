@@ -78,12 +78,8 @@ def directory(source, segments):
         yield fd, check
 
 
-def statuses(sources, admin):
-    result = []
-    for source in sources:
-        row = dict(id=source['id'], name=source['name'], online=False)
-        if admin:
-            row.update(source, warning=None)
+def _check_sources(sources, rows, admin):
+    for source, row in zip(sources, rows):
         try:
             with directory(source, []) as (fd, _):
                 if admin and os.access('.', os.W_OK, dir_fd=fd):
@@ -91,8 +87,17 @@ def statuses(sources, admin):
                 row['online'] = True
         except (HTTPException, OSError):
             pass
-        result.append(row)
-    return result
+
+
+async def statuses(sources, admin):
+    """Settings must still list a folder that never answers, so that it can be removed."""
+    rows = [dict(source, online=False, warning=None) if admin else
+            dict(id=source['id'], name=source['name'], online=False) for source in sources]
+    try:
+        await listing(_check_sources, sources, rows, admin)
+    except HTTPException:
+        pass  # Folders that were not checked in time stay offline.
+    return [dict(row) for row in rows]
 
 
 def list_directory(source, path, page):

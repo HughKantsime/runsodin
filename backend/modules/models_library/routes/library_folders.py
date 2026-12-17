@@ -63,7 +63,7 @@ async def folders(actor=Depends(require_action('upload.upload', scope='read:mode
     sources = [_source(row, actor) for row in db.execute(text('SELECT * FROM library_folders ORDER BY lower(name),id'))
                if check_org_access(actor, row.org_id)]
     db.rollback()  # Never hold a connection while waiting on a mount.
-    rows = await io.listing(io.statuses, sources, _is_platform_superadmin(actor)) if sources else []
+    rows = await io.statuses(sources, _is_platform_superadmin(actor)) if sources else []
     return {'configured': True, 'folders': rows}
 
 
