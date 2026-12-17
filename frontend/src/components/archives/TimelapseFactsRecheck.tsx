@@ -1,10 +1,47 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { requestMessage } from '../../i18n/requestError'
+import type { Translate } from '../../i18n/translate'
 import { useEffect, useRef, useState } from 'react'
 import { timelapses } from '../../api'
 import type { TimelapseRecheckPage } from '../../api/cameras'
 import Button from '../ui/Button'
 
+function resultLabel(result: TimelapseRecheckPage['results'][number], t: Translate) {
+  const status = result.status
+  if (status === 'refused') return t('tl.denied', { reason: recheckReason(result.reason, t) })
+  if (status === 're-admitted') return result.changed ? t('tl.admitted') : t('tl.unchanged')
+  return status
+}
+
+// Only fixed recheck_facts codes are labels. Keep server sentences and field names intact.
+function recheckReason(reason: string, t: Translate) {
+  switch (reason) {
+    case 'platform_admin_required': return t('tl.reason_platform_admin_required')
+    case 'source_reference_limit': return t('tl.reason_source_reference_limit')
+    case 'dependent_writer_active': return t('tl.reason_dependent_writer_active')
+    case 'source_reference_changed': return t('tl.reason_source_reference_changed')
+    case 'source_reference_facts_differ': return t('tl.reason_source_reference_facts_differ')
+    case 'root_changed': return t('tl.reason_root_changed')
+    case 'parent_facts_missing': return t('tl.reason_parent_facts_missing')
+    case 'parent_changed': return t('tl.reason_parent_changed')
+    case 'file_changed_during_verification': return t('tl.reason_file_changed_during_verification')
+    case 'publication_changed': return t('tl.reason_publication_changed')
+    case 'digest_mismatch': return t('tl.reason_digest_mismatch')
+    case 'selection_limit': return t('tl.reason_selection_limit')
+    case 'writer_active': return t('tl.reason_writer_active')
+    case 'admission_or_io_refused': return t('tl.reason_admission_or_io_refused')
+    case 'unknown_authority': return t('tl.reason_unknown_authority')
+    case 'ownership_changed': return t('tl.reason_ownership_changed')
+    case 'phase_uncertain': return t('tl.reason_phase_uncertain')
+    case 'manifest_limit': return t('tl.reason_manifest_limit')
+    case 'object_changed': return t('tl.reason_object_changed')
+    default: return reason.startsWith('facts_differ:') ? t('tl.facts', { fields: reason.slice('facts_differ:'.length) }) : reason
+  }
+}
+
 type Props = { current: () => boolean; onComplete: () => void }
 export default function TimelapseFactsRecheck({ current, onComplete }: Props) {
+  const { t } = useTranslation()
   const [page, setPage] = useState<TimelapseRecheckPage | null>(null)
   const [pending, setPending] = useState(false), [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
@@ -18,22 +55,27 @@ export default function TimelapseFactsRecheck({ current, onComplete }: Props) {
       if (abort.signal.aborted || !current()) return
       setPage(result); onComplete()
     } catch (err) {
-      if (!abort.signal.aborted && current()) setError((err instanceof Error ? err.message : 'Re-check unavailable') + '. Some videos may already have been re-admitted; retry explicitly.')
+      if (!abort.signal.aborted && current()) setError(t('tl.recheck_error', {
+        message: err instanceof Error ? requestMessage(err, t)! : t('tl.recheck_unavailable'),
+      }))
     } finally {
       if (!abort.signal.aborted && current()) { controller.current = null; setPending(false) }
     }
   }
-  return <section aria-label="Restart video re-check" className="border border-[var(--brand-card-border)] rounded-lg p-4 space-y-2">
-    <p className="text-sm text-[var(--brand-text-muted)]">Verifies saved video content and restores access after a restart, up to 100 ready recordings per click.</p>
-    <Button variant="secondary" loading={pending} onClick={() => recheck()}>Re-check videos after a restart</Button>
+  return <section aria-label={t('tl.recheck_title')} className="border border-[var(--brand-card-border)] rounded-lg p-4 space-y-2">
+    <p className="text-sm text-[var(--brand-text-muted)]">{t('tl.recheck_help')}</p>
+    <Button variant="secondary" loading={pending} onClick={() => recheck()}>{t('tl.recheck')}</Button>
     {error && <p role="alert">{error}</p>}
     <div role="status" aria-live="polite">
-      {pending && <p>Checking videos…</p>}
+      {pending && <p>{t('tl.rechecking')}</p>}
       {page && <>
-        {!page.results.length && <p>No ready recordings to re-check.</p>}
-        <ul>{page.results.map(result => <li key={result.timelapse_id}>Recording {result.timelapse_id}: {result.status === 'refused' ? `Refused — ${result.reason}` : `Re-admitted${result.changed ? '' : ' (already verified)'}`}</li>)}</ul>
+        {!page.results.length && <p>{t('tl.none_ready')}</p>}
+        <ul>{page.results.map(result => <li key={result.timelapse_id}>{t('tl.recheck_result', {
+          id: result.timelapse_id,
+          result: resultLabel(result, t),
+        })}</li>)}</ul>
       </>}
     </div>
-    {page?.next_after_id != null && <Button variant="secondary" disabled={pending} onClick={() => recheck(page.next_after_id!)}>Re-check next 100 videos</Button>}
+    {page?.next_after_id != null && <Button variant="secondary" disabled={pending} onClick={() => recheck(page.next_after_id!)}>{t('tl.next_batch')}</Button>}
   </section>
 }

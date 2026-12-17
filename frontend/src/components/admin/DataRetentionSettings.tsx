@@ -10,9 +10,10 @@ export default function DataRetentionSettings() {
   const FIELDS = [
     { key: 'completed_jobs_days', label: t('library.completed_jobs'), desc: t('dataRetention.0_keep_forever') },
     { key: 'audit_logs_days', label: t('auditLogs.audit_logs'), desc: t('dataRetention.expired_events_leave_authenticated_checkpoints_licensed_audit') },
-    { key: 'timelapses_days', label: 'Timelapses', desc: 'Default: 30 days' },
+    { key: 'timelapses_days', label: t('nav.timelapses'), desc: t('tl.default_days') },
     { key: 'alert_history_days', label: t('dataRetention.alert_history'), desc: t('dataRetention.default_90_days') },
   ]
+  const cleanupLabel = (key: string) => key === 'timelapses' && t.locale !== 'en' ? t('nav.timelapses') : key
   const [config, setConfig] = useState({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -162,10 +163,13 @@ export default function DataRetentionSettings() {
         <div role="status" className="mt-3 p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] text-sm">
           <p className="text-[var(--brand-text-secondary)] font-medium mb-1">{cleanResult.partial ? t('dataRetention.cleanup_partially_applied') : t('dataRetention.cleanup_complete')}</p>
           {Object.entries(cleanResult.deleted).map(([k, v]) => (
-            <p key={k} className="text-[var(--brand-text-secondary)] text-xs">{t('dataRetention.key_count_records_deleted', { key: k, count: v })}</p>
+            <p key={k} className="text-[var(--brand-text-secondary)] text-xs">{t('dataRetention.key_count_records_deleted', { key: cleanupLabel(k), count: v })}</p>
           ))}
           {Object.entries(cleanResult.refused).map(([k, reason]) => (
-            <p key={k} className="text-orange-400 text-xs">{t('dataRetention.key_not_applied_cleanup_refused_reason_this', { key: k, reason })}</p>
+            <p key={k} className="text-orange-400 text-xs">{t('dataRetention.key_not_applied_cleanup_refused_reason_this', {
+              key: cleanupLabel(k),
+              reason: k === 'timelapses' && reason === 'lifetime_retirement_pending' ? t('tl.retirement_pending') : reason,
+            })}</p>
           ))}
         </div>
       )}

@@ -1,3 +1,4 @@
+import { RequestFallback } from '../i18n/requestError'
 import { fetchAPI } from './client'
 import type { Timelapse, TimelapseListParams, TimelapseList } from '../types'
 
@@ -47,14 +48,14 @@ export const timelapses = {
     const response = await fetch(`/api/timelapses/${id}/${kind}`, { method: 'POST', credentials: 'include', signal, headers: { 'Content-Type': 'application/json', 'If-Match': etag }, body: JSON.stringify({ ...body, operation_id: operationId }) })
     if (!response.ok) throw await timelapseError(response)
     const receipt: TimelapseEditReceipt = await response.json()
-    if (receipt.operation_id !== operationId || receipt.phase !== 'complete') throw new Error('Edit completion was not confirmed')
+    if (receipt.operation_id !== operationId || receipt.phase !== 'complete') throw new RequestFallback(t => t('tl.completion_error'))
     return receipt
   },
   editReceipt: async (id: number, operationId: string, signal?: AbortSignal): Promise<TimelapseEditReceipt> => {
     const response = await fetch(`/api/timelapses/${id}/edits/${operationId}`, { credentials: 'include', signal })
     if (!response.ok) throw await timelapseError(response)
     const receipt: TimelapseEditReceipt = await response.json()
-    if (receipt.operation_id !== operationId || receipt.phase !== 'complete') throw new Error('Previous edit is unresolved')
+    if (receipt.operation_id !== operationId || receipt.phase !== 'complete') throw new RequestFallback(t => t('tl.previous'))
     return receipt
   },
   detail: async (id: number, signal?: AbortSignal): Promise<{ row: Timelapse; etag: string }> => {
@@ -62,7 +63,7 @@ export const timelapses = {
     if (!response.ok) throw await timelapseError(response)
     const row: Timelapse = await response.json()
     const etag = response.headers.get('ETag') || ''
-    if (row.id !== id || !/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('This recording has no verified lifetime precondition. Deletion is unavailable.')
+    if (row.id !== id || !/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new RequestFallback(t => t('tl.unverified'))
     return { row, etag }
   },
   restore: async (id: number, etag: string, signal?: AbortSignal): Promise<void> => {
@@ -71,32 +72,34 @@ export const timelapses = {
   },
   checkMedia: async (id: number, signal?: AbortSignal, etag?: string): Promise<void> => {
     const response = await fetch(`/api/timelapses/${id}/download` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
-    if (response.headers?.get('X-Archive-Error') === 'slow') throw new Error('This recording is taking too long to check. Try again shortly.')
-    if (response.headers?.get('X-Archive-Error') === 'offline') throw new Error('This recording is in the archive, and the archive folder is offline.')
-    if (response.headers?.get('X-Archive-Error') === 'changed') throw new Error('The archive copy is missing or has changed.')
-    if (!response.ok) throw new Error(`Media unavailable (${response.status}). Check your access and try again. ODIN cannot play older recordings it cannot verify.`)
+    if (response.headers?.get('X-Archive-Error') === 'slow') throw new RequestFallback(t => t('tl.slow'))
+    if (response.headers?.get('X-Archive-Error') === 'offline') throw new RequestFallback(t => t('tl.offline'))
+    if (response.headers?.get('X-Archive-Error') === 'changed') throw new RequestFallback(t => t('tl.copy_changed'))
+    if (!response.ok) throw new RequestFallback(t => t('tl.media_error', { status: response.status }))
   },
   leftovers: (offset = 0): Promise<{ leftovers: (NonNullable<Timelapse['leftovers']>[number] & {
     id: string; timelapse_id: number | null; actor_id: number | null; created_at: string; state: string
   })[] }> => fetchAPI(`/timelapses/leftovers?offset=${offset}`),
   release: async (id: number, etag: string, signal?: AbortSignal): Promise<NonNullable<Timelapse['leftovers']>> => {
-    if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('Refresh the recording before releasing it.')
+    if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new RequestFallback(t => t('tl.refresh_release'))
     const response = await fetch(`/api/timelapses/${id}?release=true`, { method: 'DELETE', credentials: 'include', headers: { 'If-Match': etag }, signal })
     if (!response.ok) throw await timelapseError(response)
     if (response.status === 204) return []
     const body = await response.json()
-    if (response.status !== 200 || !Array.isArray(body.leftovers)) throw new Error('Release could not be confirmed.')
+    if (response.status !== 200 || !Array.isArray(body.leftovers)) throw new RequestFallback(t => t('tl.release_unconfirmed'))
     return body.leftovers
   },
   delete: async (id: number, etag: string, signal?: AbortSignal): Promise<void> => {
-    if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('Exact lifetime precondition required')
+    if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new RequestFallback(t => t('tl.exact_required'))
     const response = await fetch(`/api/timelapses/${id}`, { method: 'DELETE', credentials: 'include', headers: { 'If-Match': etag }, signal })
     if (!response.ok) throw await timelapseError(response)
-    if (response.status !== 204) throw new Error('Retirement completion was not confirmed')
+    if (response.status !== 204) throw new RequestFallback(t => t('tl.retirement_unconfirmed'))
   },
 }
 
 async function timelapseError(response: Response) {
   const body = await response.json().catch(() => ({}))
-  return Object.assign(new Error(body.detail?.message || body.detail || `Timelapse request refused (${response.status})`), { status: response.status })
+  const message = body.detail?.message || body.detail
+  const error = message ? new Error(message) : new RequestFallback(t => t('tl.refused', { status: response.status }))
+  return Object.assign(error, { status: response.status })
 }

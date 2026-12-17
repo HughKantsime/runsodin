@@ -14,7 +14,6 @@ export default function TermRetention({ centers, audience }: { centers: Educatio
   const labels: Record<RetentionKind, string> = { files: t('edu.print_files'), timelapses: t('nav.timelapses'), thumbnails: t('edu.thumbnails'), portfolio: t('edu.portfolio_visibility') }
   const kindLabel = (key: string) => t.locale !== 'en' && Object.prototype.hasOwnProperty.call(labels, key) ? labels[key as RetentionKind] : key
   const reason = (code: string, preview = false) => {
-    if (t.locale === 'en' && !preview) return code
     switch (code) {
       case 'work_not_terminal': return t('edu.work_not_terminal')
       case 'unresolved_printer_claim': return t('edu.unresolved_printer_claim')

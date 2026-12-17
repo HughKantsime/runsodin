@@ -263,20 +263,9 @@ const exceptions = new Set([
   'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG', 'h', 'SHA-256:', 'ETSY-12345', 'YODA-001', 'SKU', 'SKU:', 'USPS', 'UPS', 'FedEx', 'DHL', 'store.myshopify.com', 'Square:'])
 const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'action', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel', 'helpLabel', 'text', 'dueLabel'])
 
-// Another branch owns these recording screens and the timelapses_days row
-// in DataRetentionSettings. Keep scanning the rest of that settings page.
-const timelapseFiles = new Set([
-  'src/pages/archives/Timelapses.tsx',
-  'src/components/archives/TimelapseFactsRecheck.tsx',
-  'src/components/archives/TimelapseEditor.tsx',
-  'src/components/admin/TimelapseArchive.tsx',
-  'src/components/admin/TimelapseFrames.tsx',
-])
-
 it('keeps visible English out of production screens', () => {
   const violations: string[] = []
   for (const file of productionFiles) {
-    if (timelapseFiles.has(file)) continue
     const source = ts.createSourceFile(file, ts.sys.readFile(file)!, ts.ScriptTarget.Latest, true)
     function check(node: ts.Node, text: string) {
       if (/[a-z]/i.test(text) && !exceptions.has(text.trim())) {

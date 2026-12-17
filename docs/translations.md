@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Settings (General, Notifications, security, organizations, quotas, retention, System, backups, integrations, reports, budgets and licenses), Permissions, audit logs, Branding and user administration use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive, filament settlement, Timelapses (recording, editing, video checks, archive and storage settings), Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Settings (General, Notifications, security, organizations, quotas, retention, System, backups, integrations, reports, budgets and licenses), Permissions, audit logs, Branding and user administration use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -48,6 +48,10 @@ The menu, phone header, printer cards and layouts, printer details, printer setu
 | plate | Platte | placa | piatto | プレート |
 | slicing | Slicen | laminado | slicing | スライス |
 | print archive | Druckarchiv | archivo de impresiones | archivio stampe | 印刷アーカイブ |
+| timelapse | Zeitraffer | vídeo a cámara rápida | video accelerato | タイムラプス |
+| recording | Aufnahme | grabación | registrazione | 録画 |
+| frame | Einzelbild | fotograma | fotogramma | フレーム |
+| original | Original | original | originale | オリジナル |
 | timelapse archive folder | Zeitraffer-Archivordner | carpeta de archivo de timelapses | cartella di archivio dei timelapse | タイムラプスの保管フォルダー |
 | hotend | Hotend | hotend | hotend | ホットエンド |
 | rack | Gestell | bastidor | rastrelliera | ラック |
@@ -146,6 +150,6 @@ The visible-text check allows theme and hardware names, Education, AMS, HMS, the
 
 The check scans production TypeScript across `frontend/src` for JSX text, visible attributes and direct messages such as alerts and errors. It allows literal shortcut keys, product names such as Vigil AI, units such as MiB and punctuation. It cannot follow every helper, configuration object or server response. Keep student work, names, feedback, report downloads, scheduled emails, training ZIP labels and printer diagnostics as supplied.
 
-Another branch owns Timelapse work. The visible-text check skips `pages/archives/Timelapses.tsx`, `components/archives/TimelapseEditor.tsx`, `components/archives/TimelapseFactsRecheck.tsx`, `components/admin/TimelapseArchive.tsx` and `components/admin/TimelapseFrames.tsx`. The `timelapses_days` row in `components/admin/DataRetentionSettings.tsx` and the capture description helper in `components/printers/TimelapseStatusLine.tsx` also belong to Timelapse. Both files remain in the scan.
+For Timelapses, keep recording and job IDs, file paths, server messages and unknown codes as supplied. Translate the labels for known statuses and re-check reasons. Localize displayed speeds and durations but keep the decimal point in editing fields.
 
 Keep external menu paths in quotes in English unless this glossary gives a localized name. Preserve example usernames, license formats, slicer names, token scopes and URLs. In charts translate the legend and format displayed values separately from the series keys and numeric data. Leave CSV headers and exported values unchanged.

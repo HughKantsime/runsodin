@@ -24,6 +24,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 async function editor() { fireEvent.click(await screen.findByRole('button', { name: 'Preview and label' })); await screen.findByRole('img', { name: 'Annotation preview' }) }
 it('grid/list show same metadata and explicit negative saves exact viewed hash without borrowing inference boxes', async () => {
   mount(); await screen.findByText(/Detection 701/); fireEvent.click(screen.getByRole('button', { name: 'Dataset list' })); expect(screen.getByText(/Detection 701/)).toBeInTheDocument(); await editor()
+  expect(screen.getByRole('option', { name: 'False positive' })).toHaveValue('false_positive')
   fireEvent.change(screen.getByLabelText('Human class'), { target: { value: 'false_positive' } }); fireEvent.click(screen.getByRole('button', { name: 'Save human annotation' })); await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1))
   expect(api.save).toHaveBeenCalledWith(701, { expected_revision: 0, expected_image_sha256: createHash('sha256').update(ownedJpeg).digest('hex'), class: 'false_positive', negative: true, bbox: [] }); expect(row.detection_type).toBe('spaghetti')
 })

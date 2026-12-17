@@ -15,8 +15,8 @@ export function detectionLabel(type: string, t: Translate) {
 }
 
 export function detectionCode(type: string, t: Translate) {
-  if (t.locale === 'en') return type
   if (type === 'false_positive') return t('vis.false_positive')
+  if (t.locale === 'en') return type
   if (type === 'build_plate_empty') return t('vis.empty_build_plate')
   return detectionLabel(type, t)
 }

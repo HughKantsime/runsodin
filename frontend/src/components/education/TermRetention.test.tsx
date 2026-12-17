@@ -65,7 +65,7 @@ it('loads the returned cursor and displays blocked reasons', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Preview Spring' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Purge due content' }))
   await waitFor(() => expect(api.preview).toHaveBeenLastCalledWith('term', 14))
-  expect(await screen.findByRole('status')).toHaveTextContent('database_error')
+  expect(await screen.findByRole('status')).toHaveTextContent('database error')
 })
 
 it.each(['anonymized', 'erasure_incomplete'])('resumes pending erasure and reports %s', async state => {
@@ -74,7 +74,7 @@ it.each(['anonymized', 'erasure_incomplete'])('resumes pending erasure and repor
   render(<TermRetention audience="school-admin" centers={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Resume erasure for account 1' }))
   await waitFor(() => expect(api.resumeErasure).toHaveBeenCalledWith(1))
-  expect(await screen.findByRole('status')).toHaveTextContent(state === 'anonymized' ? 'erasure completed' : 'erasure_incomplete')
+  expect(await screen.findByRole('status')).toHaveTextContent(state === 'anonymized' ? 'erasure completed' : 'erasure incomplete')
 })
 
 it('reports interrupted graduation as erasure_incomplete', async () => {
@@ -83,7 +83,7 @@ it('reports interrupted graduation as erasure_incomplete', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Preview Spring' }))
   fireEvent.click(await screen.findByLabelText('student (account 1)'))
   fireEvent.click(screen.getByRole('button', { name: 'Anonymize selected students' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('0 anonymized, 1 erasure_incomplete')
+  expect(await screen.findByRole('status')).toHaveTextContent('0 anonymized, 1 erasure incomplete')
 })
 
 it('reports blocked graduation with its reason', async () => {
@@ -92,8 +92,8 @@ it('reports blocked graduation with its reason', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Preview Spring' }))
   fireEvent.click(await screen.findByLabelText('student (account 1)'))
   fireEvent.click(screen.getByRole('button', { name: 'Anonymize selected students' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('0 anonymized, 0 erasure_incomplete, 1 blocked')
-  expect(screen.getByRole('status')).toHaveTextContent('Account 1: erasure_failed')
+  expect(await screen.findByRole('status')).toHaveTextContent('0 anonymized, 0 erasure incomplete, 1 blocked')
+  expect(screen.getByRole('status')).toHaveTextContent('Account 1: erasure failed')
 })
 
 it('reports a blocked resume without claiming incomplete erasure', async () => {
@@ -101,6 +101,6 @@ it('reports a blocked resume without claiming incomplete erasure', async () => {
   api.resumeErasure.mockResolvedValue({ user_id: 1, state: 'blocked', reason: 'no_pending_erasure' })
   render(<TermRetention audience="school-admin" centers={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Resume erasure for account 1' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('blocked (no_pending_erasure)')
-  expect(screen.getByRole('status')).not.toHaveTextContent('erasure_incomplete')
+  expect(await screen.findByRole('status')).toHaveTextContent('blocked (no pending erasure)')
+  expect(screen.getByRole('status')).not.toHaveTextContent('erasure incomplete')
 })

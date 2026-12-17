@@ -1,3 +1,8 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { requestMessage } from '../../i18n/requestError'
+import type { Translate } from '../../i18n/translate'
+import { renderNamed } from '../../i18n/renderNamed'
+import { byteCount, displayNumber } from '../archives/timelapseLabels'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FolderArchive } from 'lucide-react'
@@ -7,7 +12,14 @@ import { getCurrentUser } from '../../permissions'
 import { Button, Card } from '../ui'
 
 const queryKey = ['timelapse-archive']
-const folders = { not_set: 'Not set', offline: 'Offline', ready: 'Ready' }
+function folderLabel(folder: string, t: Translate) {
+  switch (folder) {
+    case 'not_set': return t('farmConfig.not_set')
+    case 'offline': return t('tl.folder_offline')
+    case 'ready': return t('tl.folder_ready')
+    default: return folder
+  }
+}
 
 export default function TimelapseArchive() {
   const user = getCurrentUser()
@@ -16,6 +28,7 @@ export default function TimelapseArchive() {
 }
 
 function ArchiveSettings() {
+  const { t, formatLocale } = useTranslation()
   const client = useQueryClient()
   const [draft, setDraft] = useState<{ enabled: boolean; days: string; remove: boolean }>()
   const [accepted, setAccepted] = useState('')
@@ -46,79 +59,81 @@ function ArchiveSettings() {
   return (
     <Card padding="lg" className="mb-4 md:mb-6">
       <h2 className="flex items-center gap-2 font-display text-lg font-semibold mb-4">
-        <FolderArchive size={18} aria-hidden="true" className="text-[var(--brand-primary)]" />Timelapse archive
+        <FolderArchive size={18} aria-hidden="true" className="text-[var(--brand-primary)]" />{t('tl.archive')}
       </h2>
-      {query.isLoading && <p role="status">Checking the archive…</p>}
-      {query.isError && <p role="alert">Could not check the archive. <Button variant="secondary" size="sm" onClick={() => query.refetch()}>Try again</Button></p>}
+      {query.isLoading && <p role="status">{t('tl.checking')}</p>}
+      {query.isError && <p role="alert">{t('tl.check_error')} <Button variant="secondary" size="sm" onClick={() => query.refetch()}>{t('common.try_again')}</Button></p>}
       {data && <div className="space-y-3 text-sm">
-        <p>Archive folder · <strong>{folders[data.folder]}</strong></p>
+        <p>{renderNamed(t('tl.folder'), { status: <strong>{folderLabel(data.folder, t)}</strong> })}</p>
         {data.folder === 'not_set' ? (
-          <p className="[overflow-wrap:anywhere]">Mount a separate folder and set ODIN_TIMELAPSE_ARCHIVE_DIR to its path to turn on archiving.</p>
+          <p className="[overflow-wrap:anywhere]">{t('tl.mount')}</p>
         ) : <>
           {data.message && <p role="alert">{data.message}</p>}
           <label className="flex items-center gap-2 font-medium">
             <input type="checkbox" checked={values.enabled} disabled={save.isPending || (!values.enabled && data.folder === 'offline')}
               onChange={event => { save.reset(); setAccepted(''); setConfirmed(false); setDraft({ ...values, enabled: event.target.checked }) }} />
-            Copy finished timelapses to the archive
+            {t('tl.enable')}
           </label>
-          <p>Deleting a recording also removes its copy when the archive is online.</p>
+          <p>{t('tl.delete_copy')}</p>
           <label className="flex flex-wrap items-center gap-2">
-            Copy recordings older than
-            <input className="w-24 rounded border bg-transparent px-2 py-1" type="number" min={0} max={3650}
-              value={values.days} disabled={save.isPending}
-              onChange={event => setDraft({ ...values, days: event.target.value })} />
-            days
+            {renderNamed(t('tl.age', { count: days }), {
+              days: <input className="w-24 rounded border bg-transparent px-2 py-1" type="number" min={0} max={3650}
+                value={values.days} disabled={save.isPending}
+                onChange={event => setDraft({ ...values, days: event.target.value })} />,
+            })}
           </label>
           {canRemove && <>
             <label className="flex items-center gap-2 font-medium">
               <input type="checkbox" role="switch" checked={removing} disabled={!values.enabled || save.isPending}
                 onChange={event => { setAccepted(''); setDraft({ ...values, remove: event.target.checked }) }} />
-              Remove the original after copying
+              {t('tl.remove')}
             </label>
-            <p>Frees space in ODIN. The recording then exists only in your archive folder. If that folder is lost or offline, the recording cannot be played.</p>
-            <p>ODIN waits at least 24 hours and verifies the copy again. Turning this off leaves archived recordings where they are.</p>
+            <p>{t('tl.only_copy')}</p>
+            <p>{t('tl.wait')}</p>
             {confirmation && <label className="flex items-start gap-2">
               <input type="checkbox" checked={accepted === confirmation}
                 onChange={event => setAccepted(event.target.checked ? confirmation : '')} />
-              Remove the originals for the {data.eligible} {data.eligible === 1 ? 'recording' : 'recordings'} ({data.eligible_bytes.toLocaleString()} bytes) eligible now. The archive becomes the only copy. ODIN’s backups contain no videos. ODIN will remove future originals 24 hours after copying them.
+              {t('tl.confirm_remove', {
+                count: data.eligible!, number: displayNumber(data.eligible!, t), size: byteCount(data.eligible_bytes!, t),
+              })}
             </label>}
           </>}
-          {!valid && <p role="alert">Enter a whole number from 0 to 3650.</p>}
-          {save.isError && <p role="alert">{save.error.message || 'Could not save the archive settings.'}</p>}
+          {!valid && <p role="alert">{t('tl.invalid_days')}</p>}
+          {save.isError && <p role="alert">{requestMessage(save.error, t) || t('tl.save_error')}</p>}
           {sameDisk && <label className="flex items-center gap-2">
             <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-            Save copies on the same disk anyway
+            {t('tl.same_disk')}
           </label>}
           <Button disabled={(!draft && !data.removal_paused) || !valid || save.isPending || query.isError || (sameDisk && !confirmed) || (!!confirmation && accepted !== confirmation)}
             onClick={() => save.mutate({ enabled: values.enabled, days, ...((removing || data.remove_original) && { remove_original: canRemove ? removing : data.remove_original }), ...(sameDisk && confirmed && { same_disk: true }) })}>
-            {save.isPending ? 'Saving…' : 'Save archive settings'}
+            {save.isPending ? t('common.saving') : t('tl.save')}
           </Button>
-          {save.isSuccess && !draft && <p role="status">Archive settings saved.</p>}
+          {save.isSuccess && !draft && <p role="status">{t('tl.saved')}</p>}
           <dl className="divide-y divide-[var(--brand-card-border)]">
             {[
-              ['Verified copies', data.verified.toLocaleString() + ' · ' + data.bytes.toLocaleString() + ' bytes'],
-              ['Originals removed', `${data.removed ?? 0} · ${(data.freed_bytes ?? 0).toLocaleString()} bytes freed`],
-              ['Waiting to copy', data.waiting],
-              ['Kept only in ODIN', data.kept],
-              ['Checking recordings after a database restore', data.checking ?? 0],
-              ['Failed', data.failed],
-              ['Last run', data.last_run ? new Date(data.last_run).toLocaleString() : 'Never'],
-            ].map(([title, value]) => <div key={title} className="flex flex-wrap justify-between gap-2 py-2">
+              ['verified', t('tl.verified'), data.verified.toLocaleString(formatLocale) + ' · ' + byteCount(data.bytes, t)],
+              ['removed', t('tl.removed'), t('tl.freed', { removed: displayNumber(data.removed ?? 0, t), size: byteCount(data.freed_bytes ?? 0, t) })],
+              ['waiting', t('tl.waiting'), displayNumber(data.waiting, t)],
+              ['kept', t('tl.kept'), displayNumber(data.kept, t)],
+              ['checking', t('tl.checking_restore'), displayNumber(data.checking ?? 0, t)],
+              ['failed', t('tl.copy_failed'), displayNumber(data.failed, t)],
+              ['last_run', t('tl.last_run'), data.last_run ? new Date(data.last_run).toLocaleString(formatLocale) : t('serial.never')],
+            ].map(([key, title, value]) => <div key={key} className="flex flex-wrap justify-between gap-2 py-2">
               <dt>{title}</dt><dd className="tabular-nums">{value}</dd>
             </div>)}
           </dl>
-          {data.archive_only > 0 && <p>{data.archive_only} {data.archive_only === 1 ? 'recording exists' : 'recordings exist'} only in the archive. Bring them back before changing or disconnecting the folder.</p>}
+          {data.archive_only > 0 && <p>{t('tl.archive_only', { count: data.archive_only, number: displayNumber(data.archive_only, t) })}</p>}
           <Button size="sm" variant="secondary" disabled={data.folder !== 'ready' || unlisted.isPending}
-            onClick={() => unlisted.mutate()}>Check for files without a recording</Button>
-          {unlisted.isError && <p role="alert">Could not check the archive folder. Try again.</p>}
+            onClick={() => unlisted.mutate()}>{t('tl.inspect')}</Button>
+          {unlisted.isError && <p role="alert">{t('tl.inspect_error')}</p>}
           {unlisted.data && <>
-            <p>{unlisted.data.count} {unlisted.data.count === 1 ? 'file' : 'files'} without a recording. ODIN leaves these files alone.</p>
+            <p>{t('tl.unlisted', { count: unlisted.data.count, number: displayNumber(unlisted.data.count, t) })}</p>
             <ul className="[overflow-wrap:anywhere]">{unlisted.data.files.map(name => <li key={name}>{name}</li>)}</ul>
           </>}
           {data.reasons.map(reason => <p key={reason}>{reason}</p>)}
-          {data.removal_paused && <p>ODIN has paused removal because this disk could not free the space. Save the settings again to retry.</p>}
+          {data.removal_paused && <p>{t('tl.paused')}</p>}
         </>}
-        {data.delete_pending > 0 && <p>{data.delete_pending} {data.delete_pending === 1 ? 'copy' : 'copies'} waiting to be deleted</p>}
+        {data.delete_pending > 0 && <p>{t('tl.pending', { count: data.delete_pending, number: displayNumber(data.delete_pending, t) })}</p>}
       </div>}
     </Card>
   )

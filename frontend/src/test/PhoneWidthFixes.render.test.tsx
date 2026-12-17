@@ -861,7 +861,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close(); vi.unstubAllGlobals() }
   })
 
-  it.each([null, 1])('shows the timelapse reason on phones and offers release on tablets for admin group %s', async group => {
+  it.each([
+    { group: null, locale: 'en' }, { group: 1, locale: 'en' },
+    { group: null, locale: 'de' }, { group: null, locale: 'it' },
+  ] as const)('fits the $locale timelapse page and archive and limits release to tablets for admin group $group', async ({ group, locale }) => {
+    const t = translator(locale)
     const { build } = await import('vite')
     const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production',
       oxc: { jsx: { development: false } }, define: { 'process.env.NODE_ENV': '"production"' },
@@ -893,22 +897,46 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         }
       })
       await page.goto('http://timelapse.test/')
+      await page.evaluate(language => {
+        localStorage.setItem('odin-locale', language)
+        document.documentElement.lang = language
+      }, locale)
       await page.addScriptTag({ content: output.output.find(chunk => chunk.type === 'chunk')!.code })
       await page.getByText(/A frame is missing/).waitFor()
-      const release = page.getByRole('button', { name: 'Release recording 7' })
+      const purpose = page.getByText(t('tl.purpose'))
+      await purpose.waitFor()
+      expect(await purpose.isVisible()).toBe(true)
+      const archive = page.getByRole('heading', { name: t('tl.archive') })
+      if (group == null) await archive.waitFor()
+      const release = page.getByRole('button', { name: t('tl.release', { id: 7 }) })
       expect(await release.count()).toBe(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       await page.setViewportSize({ width: 360, height: 800 })
-      await page.getByText(/In archive only/).waitFor()
-      expect(await page.getByRole('button', { name: 'Edit recording 8' }).isDisabled()).toBe(true)
-      await page.getByRole('button', { name: 'Bring back from archive' }).waitFor()
+      await page.locator('article').getByText(t('tl.only')).waitFor()
+      expect(await page.getByRole('button', { name: t('tl.edit', { id: 8 }) }).isDisabled()).toBe(true)
+      await page.getByRole('button', { name: t('tl.restore') }).waitFor()
       if (group != null) {
-        expect(await page.getByRole('heading', { name: 'Timelapse archive' }).count()).toBe(0)
+        expect(await archive.count()).toBe(0)
       } else {
-        await page.getByRole('switch', { name: /Remove the original/ }).click()
-        const save = page.getByRole('button', { name: 'Save archive settings' })
+        expect(await archive.isVisible()).toBe(true)
+        await page.getByRole('switch', { name: t('tl.remove') }).click()
+        const save = page.getByRole('button', { name: t('tl.save') })
         expect(await save.isDisabled()).toBe(true)
-        await page.getByRole('checkbox', { name: /2 recordings.*4,?000 bytes/ }).click()
+        const confirmation = page.getByRole('checkbox', { name: locale === 'en' ? /2 recordings.*4,?000 bytes/ :
+          locale === 'de' ? /2 Aufnahmen.*4\.000 Byte/ : /2 registrazioni.*4\.?000 byte/ })
+        await confirmation.waitFor()
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          expect(await purpose.isVisible()).toBe(true)
+          expect(await archive.isVisible()).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+          expect(await page.locator('h1, h2, label, button, select, dt, dd').evaluateAll(elements => elements.every(el => {
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+          }))).toBe(true)
+        }
+        await page.setViewportSize({ width: 360, height: 800 })
+        await confirmation.click()
         expect(await save.isEnabled()).toBe(true)
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)

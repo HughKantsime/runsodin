@@ -22,6 +22,14 @@ it('shows that the cap is reached and saves a raised limit', async () => {
   await waitFor(() => expect(api.set).toHaveBeenCalledExactlyOnceWith({ enabled: true, retention_days: 30, max_threads: 24 }))
 })
 
+it('uses the singular warning when one printer is waiting', async () => {
+  api.get.mockResolvedValue({ enabled: true, retention_days: 30 })
+  api.status.mockResolvedValue({ max_threads: 16, reported: true, active_threads: 16, capped: true, capped_count: 1, capped_printer_ids: [] })
+  api.list.mockResolvedValue([])
+  render(<VisionSettingsTab />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('1 printer waiting. Raise the limit to monitor it.')
+})
+
 it('shows no cap warning while under the limit', async () => {
   api.get.mockResolvedValue({ enabled: true, retention_days: 30 })
   api.status.mockResolvedValue({ max_threads: 16, reported: true, active_threads: 2, capped: false, capped_count: 0, capped_printer_ids: [] })
