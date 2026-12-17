@@ -244,6 +244,30 @@ def test_bounded_pool(library, monkeypatch):
         release.set()
 
 
+def test_a_blocked_folder_stays_removable_in_settings(library, monkeypatch):
+    from modules.models_library import library_folders as io
+    root, client, url, actor, engine = library
+    assert client.post(URL, json={'name': 'zz stuck', 'relpath': ''}).status_code == 200
+    release = threading.Event()
+    original = io.directory
+
+    def directory(source, segments):
+        if source['name'] == 'zz stuck':
+            release.wait(5)
+        return original(source, segments)
+
+    monkeypatch.setattr(io, 'LIST_TIMEOUT', 0.5)
+    monkeypatch.setattr(io, 'directory', directory)
+    try:
+        for expected in (True, True, False):  # The third request finds both checking threads stuck.
+            rows = client.get(URL).json()['folders']
+            assert [row['online'] for row in rows] == [expected, False]
+        assert client.delete(f"{URL}/{rows[1]['id']}").status_code == 200
+        assert len(client.get(URL).json()['folders']) == 1
+    finally:
+        release.set()
+
+
 def test_a_blocked_folder_does_not_hold_up_shutdown():
     import subprocess
     import sys
