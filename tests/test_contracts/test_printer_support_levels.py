@@ -511,7 +511,8 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
     assert len(views_20) == 20
     # 19 since F40: the last-print outcome is read for the whole fleet in one statement (not per printer).
     # 20 since B135: the installation's job order is read once for the plate-clear preview.
-    assert len(stmts_20) == len(stmts_2) == 20
+    # 21 since F36: AMS drying is read for the whole fleet in one statement.
+    assert len(stmts_20) == len(stmts_2) == 21
     assert all(not v.experimental_actions_enabled for v in views_20)
 
     # Request-scoped read for gated types: a setting change shows on the next request without process cache.
