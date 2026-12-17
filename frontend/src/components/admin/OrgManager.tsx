@@ -1,3 +1,5 @@
+import { materialLabel } from '../../utils/shared'
+import { useTranslation } from '../../contexts/I18nContext'
 import { AlertQuietHoursZone } from './AlertQuietHoursZone'
 import PageState from '../ui/PageState'
 import { useState } from 'react'
@@ -12,6 +14,7 @@ const FILAMENT_TYPES = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC']
 const WEBHOOK_TYPES = ['generic', 'discord', 'slack', 'ntfy', 'telegram']
 
 export default function OrgManager() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState('')
@@ -35,18 +38,18 @@ export default function OrgManager() {
   // v1.8.8 audit: every mutation gets an onError so operators see why
   // a click didn't take, instead of walking away assuming it did.
   const mutErr = (label: string) => (err: any) =>
-    toast.error(`${label}: ${err?.message || 'Unknown error'}`)
+    toast.error(`${label}: ${err?.message || t('common.unknown_error')}`)
 
   const createOrg = useMutation({
     mutationFn: (data) => orgs.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['orgs'] }); setShowCreate(false); setName('') },
-    onError: mutErr('Create organization failed'),
+    onError: mutErr(t('org.create_organization_failed')),
   })
 
   const deleteOrg = useMutation({
     mutationFn: (id) => orgs.delete(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['orgs'] }),
-    onError: mutErr('Delete organization failed'),
+    onError: mutErr(t('org.delete_organization_failed')),
   })
 
   const addMember = useMutation({
@@ -55,13 +58,13 @@ export default function OrgManager() {
       queryClient.invalidateQueries({ queryKey: ['orgs'] }),
       queryClient.invalidateQueries({ queryKey: ['org-member-candidates'] }),
     ]),
-    onError: mutErr('Add member failed'),
+    onError: mutErr(t('org.add_member_failed')),
   })
 
   const assignPrinter = useMutation({
     mutationFn: ({ orgId, printerId }) => orgs.assignPrinter(orgId, printerId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['orgs'] }),
-    onError: mutErr('Assign printer failed'),
+    onError: mutErr(t('org.assign_printer_failed')),
   })
 
   const updateSettings = useMutation({
@@ -72,7 +75,7 @@ export default function OrgManager() {
     // A Telegram address is refused in the server's own words (what the field must hold), shown as is.
     onError: (err: any, variables: any) => variables?.plainReason && err?.message
       ? toast.error(err.message)
-      : mutErr('Save settings failed')(err),
+      : mutErr(t('org.save_settings_failed'))(err),
   })
 
   if (!canDo('settings.edit')) return null
@@ -82,21 +85,21 @@ export default function OrgManager() {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Building2 size={18} className="text-[var(--brand-primary)]" />
-          <h2 className="text-lg font-display font-semibold">Organizations</h2>
+          <h2 className="text-lg font-display font-semibold">{t('settings.organizations')}</h2>
         </div>
         <Button variant="primary" size="sm" icon={Plus} onClick={() => setShowCreate(true)}>
-          New Org
+          {t('org.new_org')}
         </Button>
       </div>
 
       {showCreate && (
         <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md border border-[var(--brand-card-border)]">
           <div className="flex items-center gap-2">
-            <Input aria-label="Organization name"
+            <Input aria-label={t('org.organization_name')}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Organization name"
+              placeholder={t('org.organization_name')}
               className="flex-1 bg-[var(--brand-card-bg)]"
             />
             <Button
@@ -106,17 +109,17 @@ export default function OrgManager() {
               disabled={!name.trim()}
               onClick={() => createOrg.mutate({ name })}
             >
-              Create
+              {t('common.create')}
             </Button>
-            <Button aria-label="Close new organization form" variant="ghost" size="icon" icon={X} onClick={() => setShowCreate(false)} />
+            <Button aria-label={t('org.close_new_organization_form')} variant="ghost" size="icon" icon={X} onClick={() => setShowCreate(false)} />
           </div>
         </div>
       )}
 
-      {isLoading && <PageState kind="loading" className="text-sm text-[var(--brand-text-muted)] py-4">Loading...</PageState>}
+      {isLoading && <PageState kind="loading" className="text-sm text-[var(--brand-text-muted)] py-4">{t('common.loading')}</PageState>}
 
       {!isLoading && (!orgList || orgList.length === 0) && (
-        <p className="text-sm text-[var(--brand-text-muted)] py-4">No organizations yet. Create one to group users and assign resources.</p>
+        <p className="text-sm text-[var(--brand-text-muted)] py-4">{t('org.no_organizations_yet_create_one_to_group')}</p>
       )}
 
       {orgList?.map(org => (
@@ -144,6 +147,7 @@ export default function OrgManager() {
 function OrgCard({ org, printerList, addMemberId, setAddMemberId,
   addPrinterId, setAddPrinterId, deleteOrg, addMember, assignPrinter,
   updateSettings, expanded, onToggleSettings }) {
+  const { t } = useTranslation()
 
   const { data: candidates } = useQuery({
     queryKey: ['org-member-candidates', org.id],
@@ -164,14 +168,14 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
   const set = (key, val) => setDraft(previous => ({ ...previous, [key]: val }))
   // Telegram has no address: the field holds the bot token and the chat, as `bot_token|chat_id`.
   const telegram = (activeDraft.webhook_type || 'generic') === 'telegram'
-  const addressLabel = telegram ? 'Bot token and chat' : 'Webhook URL'
+  const addressLabel = telegram ? t('org.bot_token_and_chat') : t('org.webhook_url')
   // A stored value can be kept only while it is the same kind of thing: a Telegram bot token and chat
   // stays with Telegram, an address stays with the address types.
   const storedTelegram = (settings?.webhook_type || 'generic') === 'telegram'
   const storedKept = Boolean(settings?.webhook_url_set) && storedTelegram === telegram
   const addressNeeded = Boolean(settings?.webhook_url_set) && !storedKept && !draft?.webhook_url
   const [addressAsked, setAddressAsked] = useState(false)
-  const addressError = addressAsked && addressNeeded ? (telegram ? 'Enter the bot token and chat' : 'Enter the webhook URL') : null
+  const addressError = addressAsked && addressNeeded ? (telegram ? t('org.enter_the_bot_token_and_chat') : t('org.enter_the_webhook_url')) : null
 
   const handleSave = () => {
     if (addressNeeded) {
@@ -216,7 +220,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
           <Building2 size={16} className="text-[var(--brand-primary)]" />
           <span className="font-medium">{org.name}</span>
           {org.member_count != null && (
-            <span className="text-xs text-[var(--brand-text-muted)]">{org.member_count} members</span>
+            <span className="text-xs text-[var(--brand-text-muted)]">{t('org.count_members', { count: org.member_count })}</span>
           )}
         </div>
         <div className="flex items-center gap-1">
@@ -226,7 +230,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
             icon={Settings}
             onClick={onToggleSettings}
             className={expanded ? 'text-[var(--brand-primary)] bg-[var(--brand-input-bg)]' : ''}
-            aria-label="Organization settings"
+            aria-label={t('org.organization_settings')}
           />
           <Button
             variant="ghost"
@@ -234,7 +238,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
             icon={Trash2}
             onClick={() => deleteOrg.mutate(org.id)}
             className="text-[var(--brand-text-muted)] hover:text-red-400"
-            aria-label="Delete organization"
+            aria-label={t('org.delete_organization')}
           />
         </div>
       </div>
@@ -242,38 +246,38 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
       <div className="flex gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
           <UserPlus size={12} className="text-[var(--brand-text-secondary)]" />
-          <select aria-label={`Add member to ${org.name}`}
+          <select aria-label={t('org.add_member_to_name', { name: org.name })}
             value={addMemberId[org.id] || ''}
             onChange={(e) => setAddMemberId(p => ({ ...p, [org.id]: e.target.value }))}
             className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1 text-xs"
           >
-            <option value="">Add member...</option>
+            <option value="">{t('org.add_member')}</option>
             {candidates?.map(u => (
               <option key={u.id} value={u.id}>{u.username}</option>
             ))}
           </select>
           {addMemberId[org.id] && (
             <Button variant="primary" size="sm" onClick={() => { addMember.mutate({ orgId: org.id, userId: parseInt(addMemberId[org.id]) }); setAddMemberId(p => ({ ...p, [org.id]: '' })) }}>
-              Add
+              {t('common.add')}
             </Button>
           )}
         </div>
 
         <div className="flex items-center gap-1.5">
           <Printer size={12} className="text-[var(--brand-text-secondary)]" />
-          <select aria-label={`Assign printer to ${org.name}`}
+          <select aria-label={t('org.assign_printer_to_name', { name: org.name })}
             value={addPrinterId[org.id] || ''}
             onChange={(e) => setAddPrinterId(p => ({ ...p, [org.id]: e.target.value }))}
             className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1 text-xs"
           >
-            <option value="">Assign printer...</option>
+            <option value="">{t('org.assign_printer')}</option>
             {printerList?.map(p => (
               <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
             ))}
           </select>
           {addPrinterId[org.id] && (
             <Button variant="primary" size="sm" onClick={() => { assignPrinter.mutate({ orgId: org.id, printerId: parseInt(addPrinterId[org.id]) }); setAddPrinterId(p => ({ ...p, [org.id]: '' })) }}>
-              Assign
+              {t('org.assign')}
             </Button>
           )}
         </div>
@@ -282,33 +286,33 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
       {expanded && (
         <div className="mt-4 pt-4 border-t border-[var(--brand-card-border)] space-y-4">
           <fieldset>
-            <legend>School reporting</legend>
-            <label>School timezone<input aria-label="School timezone" className={inputCls} value={activeDraft.timezone || 'UTC'} onChange={e => set('timezone', e.target.value)} /></label>
-            <label><input type="checkbox" checked={activeDraft.program_reports_perkins_enabled === true} onChange={e => set('program_reports_perkins_enabled', e.target.checked)} /> Enable draft Perkins worksheet</label>
-            <p className={labelCls}>Field definitions not yet confirmed. Disabled by default.</p>
+            <legend>{t('org.school_reporting')}</legend>
+            <label>{t('org.school_timezone')}<input aria-label={t('org.school_timezone')} className={inputCls} value={activeDraft.timezone || 'UTC'} onChange={e => set('timezone', e.target.value)} /></label>
+            <label><input type="checkbox" checked={activeDraft.program_reports_perkins_enabled === true} onChange={e => set('program_reports_perkins_enabled', e.target.checked)} /> {t('org.enable_draft_perkins_worksheet')}</label>
+            <p className={labelCls}>{t('org.field_definitions_not_yet_confirmed_disabled_by')}</p>
           </fieldset>
           {/* Default Filament */}
           <fieldset>
-            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Default Filament</legend>
+            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">{t('org.default_filament')}</legend>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <div className={labelCls}>Type</div>
+                <div className={labelCls}>{t('common.type')}</div>
                 <select
                   value={activeDraft.default_filament_type || ''}
                   onChange={(e) => set('default_filament_type', e.target.value || null)}
                   className={inputCls}
                 >
-                  <option value="">None</option>
-                  {FILAMENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  <option value="">{t('common.none')}</option>
+                  {FILAMENT_TYPES.map(code => <option key={code} value={code}>{materialLabel(code)}</option>)}
                 </select>
               </div>
               <div>
-                <div className={labelCls}>Color</div>
+                <div className={labelCls}>{t('spools.color')}</div>
                 <input
                   type="text"
                   value={activeDraft.default_filament_color || ''}
                   onChange={(e) => set('default_filament_color', e.target.value || null)}
-                  placeholder="e.g. Black"
+                  placeholder={t('org.e_g_black')}
                   className={inputCls}
                 />
               </div>
@@ -317,7 +321,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
 
           {/* Notifications */}
           <fieldset className="min-w-0">
-            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Notifications</legend>
+            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">{t('settings.notifications')}</legend>
             <div className="space-y-3">
               <label className="flex min-h-11 items-center gap-2 text-sm">
                 <input
@@ -326,12 +330,12 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                   onChange={(e) => set('quiet_hours_enabled', e.target.checked)}
                   className="rounded border-[var(--brand-card-border)]"
                 />
-                Quiet hours
+                {t('waiting.quiet')}
               </label>
               {activeDraft.quiet_hours_enabled && (
                 <div className="grid gap-3 sm:ml-6 sm:grid-cols-2">
                   <div>
-                    <div className={labelCls}>Start</div>
+                    <div className={labelCls}>{t('jobTime.start')}</div>
                     <input
                       type="time"
                       value={activeDraft.quiet_hours_start || '22:00'}
@@ -340,7 +344,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                     />
                   </div>
                   <div>
-                    <div className={labelCls}>End</div>
+                    <div className={labelCls}>{t('jobTime.end')}</div>
                     <input
                       type="time"
                       value={activeDraft.quiet_hours_end || '07:00'}
@@ -349,9 +353,9 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                     />
                   </div>
                   <label className="flex min-h-11 items-center gap-2 sm:col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_digest_enabled ?? true}
-                    onChange={e => set('quiet_hours_digest_enabled', e.target.checked)} /> Send a digest when quiet hours end</label>
+                    onChange={e => set('quiet_hours_digest_enabled', e.target.checked)} /> {t('alertConfig.send_a_digest_when_quiet_hours_end')}</label>
                   <label className="flex min-h-11 items-center gap-2 sm:col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_critical_override ?? false}
-                    onChange={e => set('quiet_hours_critical_override', e.target.checked)} /> Critical alerts ignore quiet hours</label>
+                    onChange={e => set('quiet_hours_critical_override', e.target.checked)} /> {t('alertConfig.critical_alerts_ignore_quiet_hours')}</label>
                   <div className="sm:col-span-2">
                     <AlertQuietHoursZone
                       zone={draft?.timezone ?? settings?.quiet_hours_local_timezone ?? 'UTC'}
@@ -378,7 +382,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                       })
                     }}
                     placeholder={storedKept
-                      ? (telegram ? 'Leave blank to keep the current bot token and chat' : 'Leave blank to keep the current address')
+                      ? (telegram ? t('org.leave_blank_to_keep_the_current_bot') : t('org.leave_blank_to_keep_the_current_address'))
                       : (telegram ? 'bot_token|chat_id' : 'https://...')}
                     className={inputCls + " min-w-0 truncate focus:text-clip"}
                   />
@@ -387,8 +391,8 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--brand-text-muted)]">
                       <span className="min-w-0 break-all">
                         {settings.webhook_destination && settings.webhook_destination !== '(stored value unreadable)'
-                          ? `Sends to ${settings.webhook_destination}`
-                          : '(stored value unreadable)'}
+                          ? t('org.sends_to_webhook_destination', { webhook_destination: String(settings.webhook_destination) })
+                          : t('org.stored_value_unreadable')}
                       </span>
                       <Button
                         type="button"
@@ -398,20 +402,20 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                         onClick={handleRemoveWebhook}
                         className="shrink-0"
                       >
-                        Remove
+                        {t('common.remove')}
                       </Button>
                     </div>
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className={labelCls}>Webhook Type</div>
+                  <div className={labelCls}>{t('org.webhook_type')}</div>
                   <select
-                    aria-label="Webhook Type"
+                    aria-label={t('org.webhook_type')}
                     value={activeDraft.webhook_type || 'generic'}
                     onChange={(e) => set('webhook_type', e.target.value)}
                     className={inputCls}
                   >
-                    {WEBHOOK_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                    {WEBHOOK_TYPES.map(type => <option key={type} value={type}>{type === 'generic' && t.locale !== 'en' ? `${t('org.generic')} (${type})` : type}</option>)}
                   </select>
                 </div>
               </div>
@@ -420,20 +424,20 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
 
           {/* Branding */}
           <fieldset>
-            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Branding</legend>
+            <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">{t('nav.branding')}</legend>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <div className={labelCls}>App Name</div>
+                <div className={labelCls}>{t('org.app_name')}</div>
                 <input
                   type="text"
                   value={activeDraft.branding_app_name || ''}
                   onChange={(e) => set('branding_app_name', e.target.value || null)}
-                  placeholder="Override app name"
+                  placeholder={t('org.override_app_name')}
                   className={inputCls}
                 />
               </div>
               <div>
-                <div className={labelCls}>Logo URL</div>
+                <div className={labelCls}>{t('org.logo_url')}</div>
                 <input
                   type="url"
                   value={activeDraft.branding_logo_url || ''}
@@ -446,7 +450,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
           </fieldset>
 
           <Button variant="primary" size="sm" icon={Save} loading={updateSettings.isPending} onClick={handleSave}>
-            {updateSettings.isPending ? 'Saving...' : 'Save Settings'}
+            {updateSettings.isPending ? t('jobForm.saving') : t('org.save_settings')}
           </Button>
         </div>
       )}

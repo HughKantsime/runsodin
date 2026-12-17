@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { brandingContrastWarnings } from "../../utils/contrast"
 import { DEFAULT_SURFACE_COLORS } from "../../utils/brandingPalette"
@@ -110,6 +111,7 @@ function getAuthHeaders(contentType = 'application/json') {
 }
 
 export default function Branding() {
+  const { t } = useTranslation()
   const fjord = useFjord()
   const updateConfirmedBranding = useBrandingUpdate()
   const [branding, setBranding] = useState(null)
@@ -131,7 +133,7 @@ export default function Branding() {
       setBranding({ ...DEFAULTS, ...data })
       setDraft({ ...DEFAULTS, ...data })
     } catch {
-      setError("Failed to load branding config")
+      setError(t('branding.failed_to_load_branding_config'))
     }
   }
 
@@ -152,7 +154,7 @@ export default function Branding() {
         credentials: 'include',
         body: JSON.stringify(draft)
       })
-      if (!res.ok) throw new Error("Failed to save")
+      if (!res.ok) throw new Error(t('archive.failed_to_save'))
       const data = await res.json()
       setBranding({ ...DEFAULTS, ...data })
       setDraft({ ...DEFAULTS, ...data })
@@ -185,7 +187,7 @@ export default function Branding() {
         headers: getAuthHeaders(null),
         credentials: 'include',
       })
-      if (!res.ok) throw new Error("Remove failed")
+      if (!res.ok) throw new Error(t('branding.remove_failed'))
       setBranding(prev => ({ ...prev, favicon_url: null }))
       setDraft(prev => ({ ...prev, favicon_url: null }))
       applyBrandingFavicon(null)
@@ -207,7 +209,7 @@ export default function Branding() {
         credentials: 'include',
         body: formData
       })
-      if (!res.ok) throw new Error("Upload failed")
+      if (!res.ok) throw new Error(t('upload.failed'))
       const data = await res.json()
       setBranding(prev => ({ ...prev, ...data }))
       setDraft(prev => ({ ...prev, ...data }))
@@ -225,7 +227,7 @@ export default function Branding() {
         headers: getAuthHeaders(null),
         credentials: 'include',
       })
-      if (!res.ok) throw new Error("Remove failed")
+      if (!res.ok) throw new Error(t('branding.remove_failed'))
       setBranding(prev => ({ ...prev, logo_url: null }))
       setDraft(prev => ({ ...prev, logo_url: null }))
       updateConfirmedBranding({ logo_url: null })
@@ -239,23 +241,38 @@ export default function Branding() {
       <div className="p-6 md:p-8">
         {error ? <PageState kind="error" role="alert">
           <p>{error}</p>
-          <Button onClick={loadBranding}>Retry</Button>
-        </PageState> : <PageState kind="loading" className="text-[var(--brand-text-secondary)]">Loading branding configuration...</PageState>}
+          <Button onClick={loadBranding}>{t('common.retry')}</Button>
+        </PageState> : <PageState kind="loading" className="text-[var(--brand-text-secondary)]">{t('branding.loading_branding_configuration')}</PageState>}
       </div>
     )
   }
 
   const hasChanges = JSON.stringify(draft) !== JSON.stringify(branding)
 
+  const colourName = (code: string) => {
+    switch (code) {
+      case 'text_primary': return t('branding.text_primary')
+      case 'text_secondary': return t('branding.text_secondary')
+      case 'text_muted': return t('branding.text_muted')
+      case 'card_bg': return t('branding.card_bg')
+      case 'content_bg': return t('branding.content_bg')
+      case 'input_bg': return t('branding.input_bg')
+      case 'sidebar_text': return t('branding.sidebar_text')
+      case 'sidebar_bg': return t('branding.sidebar_bg')
+      case 'sidebar_active_text': return t('branding.sidebar_active_text')
+      case 'sidebar_active_bg': return t('branding.sidebar_active_bg')
+      default: return code.replace(/_/g, ' ')
+    }
+  }
   const contrastWarnings = brandingContrastWarnings(draft)
   const previewInk = fjord && draft.primary_color ? { '--brand-on-primary': onBrandFill(draft.primary_color) } : {}
   const previewText = fjord ? 'text-[var(--brand-on-primary)]' : 'text-white'
 
   const tabs = [
-    { id: "identity", label: "Identity", icon: Paintbrush },
-    { id: "sidebar", label: "Sidebar", icon: PanelLeft },
-    { id: "content", label: "Content", icon: Monitor },
-    { id: "fonts", label: "Typography", icon: Type },
+    { id: "identity", label: t('branding.identity'), icon: Paintbrush },
+    { id: "sidebar", label: t('branding.sidebar'), icon: PanelLeft },
+    { id: "content", label: t('branding.content'), icon: Monitor },
+    { id: "fonts", label: t('branding.typography'), icon: Type },
   ]
 
   return (
@@ -266,14 +283,14 @@ export default function Branding() {
           <div className="flex items-center gap-3">
             <Palette className="text-[var(--brand-primary)]" size={24} />
             <div>
-              <h1 className="text-xl md:text-2xl font-display font-bold">White-Label Branding</h1>
-              <p className="text-[var(--brand-text-muted)] text-sm mt-1">Customize every aspect of your deployment's look and feel</p>
+              <h1 className="text-xl md:text-2xl font-display font-bold">{t('branding.white_label_branding')}</h1>
+              <p className="text-[var(--brand-text-muted)] text-sm mt-1">{t('branding.customize_every_aspect_of_your_deployment_s')}</p>
             </div>
           </div>
         </div>
         <div className="flex items-center gap-3">
           <Button variant="secondary" icon={RotateCcw} onClick={handleReset}>
-            Reset
+            {t('price.reset')}
           </Button>
           <Button
             variant={saved ? "success" : "primary"}
@@ -287,7 +304,7 @@ export default function Branding() {
                 : undefined
             }
           >
-            {saved ? "Saved!" : "Save Changes"}
+            {saved ? t('general.saved') : t('filamentForm.save')}
           </Button>
         </div>
       </div>
@@ -299,11 +316,11 @@ export default function Branding() {
       )}
 
       {contrastWarnings.length > 0 && <div role="status" className="mb-6 p-4 rounded-md bg-[var(--brand-card-bg)] text-[var(--brand-text-primary)] text-sm">
-        <p className="font-semibold">Colour contrast warning: normal text needs at least 4.5:1 (WCAG AA).</p>
-        <p>{hasChanges ? 'These draft colours' : 'These saved colours'} may be difficult to read. You can still save your custom palette.</p>
+        <p className="font-semibold">{t('branding.colour_contrast_warning_normal_text_needs_at')}</p>
+        <p>{hasChanges ? t('branding.these_draft_colours_may_be_difficult_to') : t('branding.these_saved_colours_may_be_difficult_to')}</p>
         <ul className="list-disc pl-5">
           {contrastWarnings.map(({ text, background, ratio }) => <li key={`${text}-${background}`}>
-            {text.replace(/_/g, ' ')} on {background.replace(/_/g, ' ')}: {ratio.toFixed(2)}:1
+            {t('branding.text_on_background_ratio_1', { text: colourName(text), background: colourName(background), ratio: ratio.toFixed(2) })}
           </li>)}
         </ul>
       </div>}
@@ -334,40 +351,40 @@ export default function Branding() {
           {/* Identity Tab */}
           {activeTab === "identity" && (
             <div className="space-y-6">
-              <Section title="App Identity">
+              <Section title={t('branding.app_identity')}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <TextInput label="App Name" value={draft.app_name} onChange={v => updateDraft("app_name", v)} placeholder="O.D.I.N." />
-                  <TextInput label="Subtitle" value={draft.app_subtitle} onChange={v => updateDraft("app_subtitle", v)} placeholder="Scheduler" />
-                  <TextInput label="Footer Text" value={draft.footer_text} onChange={v => updateDraft("footer_text", v)} placeholder="System Online" />
-                  <TextInput label="Support URL" value={draft.support_url || ""} onChange={v => updateDraft("support_url", v)} placeholder="https://support.example.com" type="url" />
+                  <TextInput label={t('org.app_name')} value={draft.app_name} onChange={v => updateDraft("app_name", v)} placeholder="O.D.I.N." />
+                  <TextInput label={t('branding.subtitle')} value={draft.app_subtitle} onChange={v => updateDraft("app_subtitle", v)} placeholder={t('branding.scheduler')} />
+                  <TextInput label={t('branding.footer_text')} value={draft.footer_text} onChange={v => updateDraft("footer_text", v)} placeholder={t('branding.system_online')} />
+                  <TextInput label={t('branding.support_url')} value={draft.support_url || ""} onChange={v => updateDraft("support_url", v)} placeholder="https://support.example.com" type="url" />
                 </div>
               </Section>
 
-              <Section title="Brand Colors">
+              <Section title={t('branding.brand_colors')}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <ColorPicker label="Primary" desc="Buttons, active states" value={draft.primary_color} onChange={v => updateDraft("primary_color", v)} />
-                  <ColorPicker label="Accent" desc="Highlights, hover states" value={draft.accent_color} onChange={v => updateDraft("accent_color", v)} />
+                  <ColorPicker label={t('theme.primary')} desc={t('branding.buttons_active_states')} value={draft.primary_color} onChange={v => updateDraft("primary_color", v)} />
+                  <ColorPicker label={t('branding.accent')} desc={t('branding.highlights_hover_states')} value={draft.accent_color} onChange={v => updateDraft("accent_color", v)} />
                 </div>
               </Section>
 
-              <Section title="Logo & Favicon">
+              <Section title={t('branding.logo_favicon')}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <FileUpload
-                    label="Brand Logo"
+                    label={t('branding.brand_logo')}
                     preview={draft.logo_url}
                     previewClass="max-h-16"
                     accept="image/png,image/jpeg,image/svg+xml,image/webp"
-                    hint="PNG, JPEG, SVG, or WebP"
+                    hint={t('branding.png_jpeg_svg_or_webp')}
                     inputRef={logoInputRef}
                     onUpload={e => handleFileUpload("logo", e)}
                     onRemove={handleRemoveLogo}
                   />
                   <FileUpload
-                    label="Favicon"
+                    label={t('branding.favicon')}
                     preview={draft.favicon_url}
                     previewClass="w-8 h-8"
                     accept="image/png,image/x-icon,image/svg+xml,image/webp"
-                    hint="PNG, ICO, SVG, or WebP"
+                    hint={t('branding.png_ico_svg_or_webp')}
                     inputRef={faviconInputRef}
                     onUpload={e => handleFileUpload("favicon", e)}
                     onRemove={handleRemoveFavicon}
@@ -379,13 +396,13 @@ export default function Branding() {
 
           {/* Sidebar Tab */}
           {activeTab === "sidebar" && (
-            <Section title="Sidebar Colors">
+            <Section title={t('branding.sidebar_colors')}>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <ColorPicker label="Background" desc="Sidebar background" value={draft.sidebar_bg} onChange={v => updateDraft("sidebar_bg", v)} />
-                <ColorPicker label="Border" desc="Dividers and separators" value={draft.sidebar_border} onChange={v => updateDraft("sidebar_border", v)} />
-                <ColorPicker label="Text" desc="Inactive nav text" value={draft.sidebar_text} onChange={v => updateDraft("sidebar_text", v)} />
-                <ColorPicker label="Active Background" desc="Selected nav item bg" value={draft.sidebar_active_bg} onChange={v => updateDraft("sidebar_active_bg", v)} />
-                <ColorPicker label="Active Text" desc="Selected nav item text" value={draft.sidebar_active_text} onChange={v => updateDraft("sidebar_active_text", v)} />
+                <ColorPicker label={t('branding.background')} desc={t('branding.sidebar_background')} value={draft.sidebar_bg} onChange={v => updateDraft("sidebar_bg", v)} />
+                <ColorPicker label={t('branding.border')} desc={t('branding.dividers_and_separators')} value={draft.sidebar_border} onChange={v => updateDraft("sidebar_border", v)} />
+                <ColorPicker label={t('labels.text')} desc={t('branding.inactive_nav_text')} value={draft.sidebar_text} onChange={v => updateDraft("sidebar_text", v)} />
+                <ColorPicker label={t('branding.active_background')} desc={t('branding.selected_nav_item_bg')} value={draft.sidebar_active_bg} onChange={v => updateDraft("sidebar_active_bg", v)} />
+                <ColorPicker label={t('branding.active_text')} desc={t('branding.selected_nav_item_text')} value={draft.sidebar_active_text} onChange={v => updateDraft("sidebar_active_text", v)} />
               </div>
             </Section>
           )}
@@ -393,26 +410,26 @@ export default function Branding() {
           {/* Content Tab */}
           {activeTab === "content" && (
             <div className="space-y-6">
-              <Section title="Page Colors">
+              <Section title={t('branding.page_colors')}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <ColorPicker label="Content Background" desc="Main page background" value={draft.content_bg} onChange={v => updateDraft("content_bg", v)} />
-                  <ColorPicker label="Card Background" desc="Cards and panels" value={draft.card_bg} onChange={v => updateDraft("card_bg", v)} />
-                  <ColorPicker label="Card Border" desc="Card borders and dividers" value={draft.card_border} onChange={v => updateDraft("card_border", v)} />
+                  <ColorPicker label={t('branding.content_background')} desc={t('branding.main_page_background')} value={draft.content_bg} onChange={v => updateDraft("content_bg", v)} />
+                  <ColorPicker label={t('branding.card_background')} desc={t('branding.cards_and_panels')} value={draft.card_bg} onChange={v => updateDraft("card_bg", v)} />
+                  <ColorPicker label={t('branding.card_border')} desc={t('branding.card_borders_and_dividers')} value={draft.card_border} onChange={v => updateDraft("card_border", v)} />
                 </div>
               </Section>
 
-              <Section title="Text Colors">
+              <Section title={t('branding.text_colors')}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <ColorPicker label="Primary Text" desc="Headings and body text" value={draft.text_primary} onChange={v => updateDraft("text_primary", v)} />
-                  <ColorPicker label="Secondary Text" desc="Labels and descriptions" value={draft.text_secondary} onChange={v => updateDraft("text_secondary", v)} />
-                  <ColorPicker label="Muted Text" desc="Hints and placeholders" value={draft.text_muted} onChange={v => updateDraft("text_muted", v)} />
+                  <ColorPicker label={t('branding.primary_text')} desc={t('branding.headings_and_body_text')} value={draft.text_primary} onChange={v => updateDraft("text_primary", v)} />
+                  <ColorPicker label={t('branding.secondary_text')} desc={t('branding.labels_and_descriptions')} value={draft.text_secondary} onChange={v => updateDraft("text_secondary", v)} />
+                  <ColorPicker label={t('branding.muted_text')} desc={t('branding.hints_and_placeholders')} value={draft.text_muted} onChange={v => updateDraft("text_muted", v)} />
                 </div>
               </Section>
 
-              <Section title="Input Colors">
+              <Section title={t('branding.input_colors')}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <ColorPicker label="Input Background" desc="Text fields and selects" value={draft.input_bg} onChange={v => updateDraft("input_bg", v)} />
-                  <ColorPicker label="Input Border" desc="Field borders" value={draft.input_border} onChange={v => updateDraft("input_border", v)} />
+                  <ColorPicker label={t('branding.input_background')} desc={t('branding.text_fields_and_selects')} value={draft.input_bg} onChange={v => updateDraft("input_bg", v)} />
+                  <ColorPicker label={t('branding.input_border')} desc={t('branding.field_borders')} value={draft.input_border} onChange={v => updateDraft("input_border", v)} />
                 </div>
               </Section>
             </div>
@@ -420,25 +437,25 @@ export default function Branding() {
 
           {/* Typography Tab */}
           {activeTab === "fonts" && (
-            <Section title="Font Families">
+            <Section title={t('branding.font_families')}>
               <div className="space-y-4">
                 <FontSelector
-                  label="Display Font"
-                  desc="Used for headings, the app name, and large text"
+                  label={t('branding.display_font')}
+                  desc={t('branding.used_for_headings_the_app_name_and')}
                   value={draft.font_display}
                   options={DISPLAY_FONTS}
                   onChange={v => updateDraft("font_display", v)}
                 />
                 <FontSelector
-                  label="Body Font"
-                  desc="Used for all body text, labels, and descriptions"
+                  label={t('branding.body_font')}
+                  desc={t('branding.used_for_all_body_text_labels_and')}
                   value={draft.font_body}
                   options={BODY_FONTS}
                   onChange={v => updateDraft("font_body", v)}
                 />
                 <FontSelector
-                  label="Monospace Font"
-                  desc="Used for code, IDs, technical values"
+                  label={t('branding.monospace_font')}
+                  desc={t('branding.used_for_code_ids_technical_values')}
                   value={draft.font_mono}
                   options={MONO_FONTS}
                   onChange={v => updateDraft("font_mono", v)}
@@ -447,13 +464,13 @@ export default function Branding() {
 
               {/* Font preview */}
               <div className="mt-6 bg-[var(--brand-input-bg)] rounded-md p-5 space-y-4">
-                <p className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider mb-3">Preview</p>
+                <p className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider mb-3">{t('branding.preview')}</p>
                 <div style={{ fontFamily: draft.font_display }}>
                   <p className="text-2xl font-bold" style={{ color: draft.text_primary }}>
-                    The quick brown fox jumps
+                    {t('branding.the_quick_brown_fox_jumps')}
                   </p>
                   <p className="text-lg font-semibold mt-1" style={{ color: draft.text_secondary }}>
-                    Display font
+                    {t('branding.display_font_2')}
                   </p>
                 </div>
                 <div style={{ fontFamily: draft.font_body }}>
@@ -461,7 +478,7 @@ export default function Branding() {
                     Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam.
                   </p>
                   <p className="text-xs mt-1" style={{ color: draft.text_muted }}>
-                    Body font
+                    {t('branding.body_font_2')}
                   </p>
                 </div>
                 <div style={{ fontFamily: draft.font_mono }}>
@@ -469,7 +486,7 @@ export default function Branding() {
                     const printer = await connect("192.168.1.100")
                   </p>
                   <p className="text-xs mt-1" style={{ color: draft.text_muted }}>
-                    Mono font
+                    {t('branding.mono_font')}
                   </p>
                 </div>
               </div>
@@ -482,7 +499,7 @@ export default function Branding() {
           <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-6 sticky top-8">
             <h2 className="text-lg font-semibold text-[var(--brand-text-primary)] mb-4 flex items-center gap-2">
               <Eye size={18} style={{ color: 'var(--brand-accent)' }} />
-              Live Preview
+              {t('branding.live_preview')}
             </h2>
 
             {/* Mini sidebar preview */}
@@ -497,7 +514,7 @@ export default function Branding() {
                 }}
               >
                 {draft.logo_url ? (
-                  <img src={draft.logo_url} alt="Custom logo" className="h-6 object-contain" />
+                  <img src={draft.logo_url} alt={t('branding.custom_logo')} className="h-6 object-contain" />
                 ) : (
                   <div className="w-6 h-6 rounded-md" style={{ backgroundColor: draft.primary_color }} />
                 )}
@@ -517,10 +534,10 @@ export default function Branding() {
                   style={{ backgroundColor: draft.sidebar_active_bg }}
                 >
                   <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: draft.sidebar_active_text }} />
-                  <span style={{ color: draft.sidebar_active_text }}>Dashboard</span>
+                  <span style={{ color: draft.sidebar_active_text }}>{t('nav.dashboard')}</span>
                 </div>
-                {["Printers", "Jobs", "Spools"].map(item => (
-                  <div key={item} className="flex items-center gap-2 px-3 py-2 rounded-md text-xs" style={{ color: draft.sidebar_text }}>
+                {[['printers', t('nav.printers')], ['jobs', t('nav.jobs')], ['spools', t('nav.spools')]].map(([id, item]) => (
+                  <div key={id} className="flex items-center gap-2 px-3 py-2 rounded-md text-xs" style={{ color: draft.sidebar_text }}>
                     <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: draft.sidebar_text, opacity: 0.5 }} />
                     <span>{item}</span>
                   </div>
@@ -543,7 +560,7 @@ export default function Branding() {
 
             {/* Content area preview */}
             <div className="mt-4">
-              <p className="text-xs text-[var(--brand-text-muted)] mb-2">Content Area</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mb-2">{t('branding.content_area')}</p>
               <div className="rounded-md p-3 space-y-2" style={{
                 backgroundColor: draft.content_bg,
                 border: `1px solid ${draft.card_border}`,
@@ -551,15 +568,15 @@ export default function Branding() {
               }}>
                 <div className="rounded-md p-3" style={{ backgroundColor: draft.card_bg, border: `1px solid ${draft.card_border}` }}>
                   <p className="text-xs font-semibold" style={{ color: draft.text_primary, fontFamily: draft.font_display }}>
-                    Active Printers
+                    {t('branding.active_printers')}
                   </p>
-                  <p className="text-[10px] mt-0.5" style={{ color: draft.text_secondary }}>3 of 5 online</p>
+                  <p className="text-[10px] mt-0.5" style={{ color: draft.text_secondary }}>{t('branding.3_of_5_online')}</p>
                   <div className="flex gap-2 mt-2">
                     <div className={`flex-1 h-6 rounded-md text-[10px] flex items-center justify-center font-medium ${previewText}`} style={{ backgroundColor: draft.primary_color, ...previewInk }}>
-                      Start Job
+                      {t('branding.start_job')}
                     </div>
                     <div className="flex-1 h-6 rounded-md text-[10px] flex items-center justify-center" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}`, color: draft.text_secondary }}>
-                      Settings
+                      {t('nav.settings')}
                     </div>
                   </div>
                 </div>
@@ -571,11 +588,11 @@ export default function Branding() {
 
             {/* Login preview */}
             <div className="mt-4">
-              <p className="text-xs text-[var(--brand-text-muted)] mb-2">Login Screen</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mb-2">{t('branding.login_screen')}</p>
               <div className="rounded-md p-4" style={{ backgroundColor: draft.content_bg, border: `1px solid ${draft.card_border}` }}>
                 <div className="text-center mb-3" style={{ fontFamily: draft.font_display }}>
                   {draft.logo_url ? (
-                    <img src={draft.logo_url} alt="Custom logo" className="h-8 mx-auto mb-1" />
+                    <img src={draft.logo_url} alt={t('branding.custom_logo')} className="h-8 mx-auto mb-1" />
                   ) : (
                     <div className="text-lg font-bold" style={{ color: draft.accent_color }}>
                       {draft.app_name.toUpperCase()}
@@ -587,7 +604,7 @@ export default function Branding() {
                   <div className="h-7 rounded-md" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}` }} />
                   <div className="h-7 rounded-md" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}` }} />
                   <div className={`h-7 rounded-md text-[10px] ${previewText} font-medium flex items-center justify-center`} style={{ backgroundColor: draft.primary_color, ...previewInk }}>
-                    Sign In
+                    {t('login.title')}
                   </div>
                 </div>
               </div>
@@ -595,19 +612,19 @@ export default function Branding() {
 
             {/* Palette swatch */}
             <div className="mt-4">
-              <p className="text-xs text-[var(--brand-text-muted)] mb-2">Active Palette</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mb-2">{t('branding.active_palette')}</p>
               <div className="grid grid-cols-4 gap-1.5">
                 {[
-                  { c: draft.primary_color, l: "Primary" },
-                  { c: draft.accent_color, l: "Accent" },
-                  { c: draft.sidebar_bg, l: "Sidebar" },
-                  { c: draft.content_bg, l: "Content" },
-                  { c: draft.card_bg, l: "Card" },
-                  { c: draft.input_bg, l: "Input" },
-                  { c: draft.text_primary, l: "Text" },
-                  { c: draft.text_muted, l: "Muted" },
-                ].map(({ c, l }) => (
-                  <div key={l} className="text-center">
+                  { id: 'primary_color', c: draft.primary_color, l: t('theme.primary') },
+                  { id: 'accent_color', c: draft.accent_color, l: t('branding.accent') },
+                  { id: 'sidebar_bg', c: draft.sidebar_bg, l: t('branding.sidebar') },
+                  { id: 'content_bg', c: draft.content_bg, l: t('branding.content') },
+                  { id: 'card_bg', c: draft.card_bg, l: t('branding.card') },
+                  { id: 'input_bg', c: draft.input_bg, l: t('branding.input') },
+                  { id: 'text_primary', c: draft.text_primary, l: t('labels.text') },
+                  { id: 'text_muted', c: draft.text_muted, l: t('branding.muted') },
+                ].map(({ id, c, l }) => (
+                  <div key={id} className="text-center">
                     <div className="h-6 rounded-md border border-[var(--brand-card-border)]" style={{ backgroundColor: c }} />
                     <p className="text-[8px] text-[var(--brand-text-muted)] mt-0.5">{l}</p>
                   </div>
@@ -622,9 +639,9 @@ export default function Branding() {
         open={showResetConfirm}
         onConfirm={doReset}
         onCancel={() => setShowResetConfirm(false)}
-        title="Reset Branding"
-        message="Reset all colors and text to factory defaults? Your logo and favicon will be kept."
-        confirmText="Reset to Defaults"
+        title={t('branding.reset_branding')}
+        message={t('branding.reset_all_colors_and_text_to_factory')}
+        confirmText={t('permissions.reset_to_defaults_2')}
         confirmVariant="danger"
       />
     </div>
@@ -655,9 +672,10 @@ function TextInput({ label, value, onChange, placeholder, type = "text" }) {
 }
 
 function ColorPicker({ label, desc, value, onChange }) {
+  const { t } = useTranslation()
   return (
     <div className="flex items-center gap-4 bg-[var(--brand-input-bg)] rounded-md p-3">
-      <input aria-label={`${label} color`}
+      <input aria-label={t('branding.label_color', { label })}
         type="color"
         value={value}
         onChange={e => onChange(e.target.value)}
@@ -668,7 +686,7 @@ function ColorPicker({ label, desc, value, onChange }) {
         <div className="text-sm text-[var(--brand-text-primary)] font-medium">{label}</div>
         <div className="text-xs text-[var(--brand-text-muted)]">{desc}</div>
       </div>
-      <input aria-label={`${label} hex value`}
+      <input aria-label={t('branding.label_hex_value', { label })}
         type="text"
         value={value}
         onChange={e => onChange(e.target.value)}
@@ -680,10 +698,7 @@ function ColorPicker({ label, desc, value, onChange }) {
 }
 
 function FontSelector({ label, desc, value, options, onChange }) {
-  // Find matching font name for display
-  const currentFont = options.find(f => f.stack === value)
-  const displayName = currentFont ? currentFont.name : "Custom"
-
+  const { t } = useTranslation()
   return (
     <div className="bg-[var(--brand-input-bg)] rounded-md p-4">
       <div className="flex items-start justify-between mb-3">
@@ -700,7 +715,7 @@ function FontSelector({ label, desc, value, options, onChange }) {
       >
         {options.map(font => (
           <option key={font.name} value={font.stack} style={{ fontFamily: font.stack }}>
-            {font.name}
+            {font.name === 'System Default' ? t('branding.system_default') : font.name === 'System Mono' ? t('branding.system_mono') : font.name}
           </option>
         ))}
       </Select>
@@ -712,6 +727,7 @@ function FontSelector({ label, desc, value, options, onChange }) {
 }
 
 function FileUpload({ label, preview, previewClass, accept, hint, inputRef, onUpload, onRemove }) {
+  const { t } = useTranslation()
   return (
     <div>
       <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">{label}</label>
@@ -720,11 +736,11 @@ function FileUpload({ label, preview, previewClass, accept, hint, inputRef, onUp
           <div className="space-y-3">
             <img src={preview} alt={label} className={`mx-auto object-contain ${previewClass}`} />
             <div className="flex items-center justify-center gap-2">
-              <button onClick={() => inputRef.current?.click()} className="text-xs" style={{ color: 'var(--brand-accent)' }}>Replace</button>
+              <button onClick={() => inputRef.current?.click()} className="text-xs" style={{ color: 'var(--brand-accent)' }}>{t('setupPrinter.replace')}</button>
               {onRemove && (
                 <>
                   <span className="text-[var(--brand-text-muted)]">|</span>
-                  <button onClick={onRemove} className="text-xs text-red-400 hover:text-red-300">Remove</button>
+                  <button onClick={onRemove} className="text-xs text-red-400 hover:text-red-300">{t('common.remove')}</button>
                 </>
               )}
             </div>
@@ -732,7 +748,7 @@ function FileUpload({ label, preview, previewClass, accept, hint, inputRef, onUp
         ) : (
           <button onClick={() => inputRef.current?.click()} className="space-y-2 w-full">
             <Image size={32} className="mx-auto text-[var(--brand-text-muted)]" />
-            <p className="text-sm text-[var(--brand-text-secondary)]">Click to upload</p>
+            <p className="text-sm text-[var(--brand-text-secondary)]">{t('branding.click_to_upload')}</p>
             <p className="text-xs text-[var(--brand-text-muted)]">{hint}</p>
           </button>
         )}

@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import type { Translate } from '../../i18n/translate'
 import { useState, useEffect, useRef, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { User } from '../../types/user'
@@ -14,25 +16,26 @@ function titleCase(value: string): string {
 }
 
 /** The portal's answer to "Refresh license", in plain words. */
-function refreshSummary(data: RefreshResult): string {
+function refreshSummary(data: RefreshResult, t: Translate, formatLocale?: string): string {
   switch (data.refresh_status) {
     case 'renewed':
-      if (!data.valid) return 'License refreshed. This license has already ended.'
+      if (!data.valid) return t('license.license_refreshed_this_license_has_already_ended')
       return data.expires_at
-        ? `License refreshed. ${titleCase(data.tier)} is active until ${formatLicenseDate(data.expires_at)}.`
-        : `License refreshed. ${titleCase(data.tier)} is active.`
+        ? t('license.license_refreshed_value_is_active_until_value1', { value: titleCase(data.tier), value1: formatLicenseDate(data.expires_at, formatLocale) })
+        : t('license.license_refreshed_value_is_active', { value: titleCase(data.tier) })
     case 'not_renewed_yet':
-      return 'The license portal does not show a renewal yet. Your current license file stays in place.'
+      return t('license.the_license_portal_does_not_show_a')
     case 'canceled':
-      return 'The license portal reports that your subscription was cancelled.'
+      return t('license.the_license_portal_reports_that_your_subscription')
     case 'not_entitled':
-      return 'The license portal reports that this license is no longer active.'
+      return t('license.the_license_portal_reports_that_this_license')
     default:
-      return 'License refreshed.'
+      return t('license.license_refreshed')
   }
 }
 
 export default function LicenseTab() {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const { data: principal } = useQuery<User | null>({ queryKey: ['auth', 'me'], enabled: false })
   const audience = (user: User | null | undefined) => user?.role === 'admin' && Number.isInteger(user.id) && user.id > 0 ? JSON.stringify([user.id, user.role, user.group_id ?? null]) : null
@@ -65,7 +68,7 @@ export default function LicenseTab() {
         setInstallation({ audience: owner, id: data.installation_id, device: typeof data.device_fingerprint === 'string' ? data.device_fingerprint : null, error: data.license_error })
       }
     } catch {
-      if (stillCurrent(owner, stamp)) setIdMessage('Could not load installation ID. Try again.')
+      if (stillCurrent(owner, stamp)) setIdMessage(t('license.could_not_load_installation_id_try_again'))
     } finally {
       if (stillCurrent(owner, stamp)) setIdBusy(false)
     }
@@ -110,17 +113,17 @@ export default function LicenseTab() {
     setRefreshResult(null)
     try {
       const data = await licenseRefresh.reactivate()
-      setRefreshResult({ type: 'success', text: refreshSummary(data) })
+      setRefreshResult({ type: 'success', text: refreshSummary(data, t, formatLocale) })
       window.dispatchEvent(new Event(LICENSE_REFRESH_EVENT))
       await loadLicense()
     } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Unknown error'
+      const reason = err instanceof Error ? err.message : t('common.unknown_error')
       if (/^Could not reach/i.test(reason)) {
         const keepsWorking = licenseInfo?.valid === true && licenseInfo.expires_at
-          ? ` Your license keeps working until ${formatLicenseDate(licenseInfo.expires_at)}.` : ''
-        setRefreshResult({ type: 'error', text: `Could not reach the license portal. Try again later, or use offline activation.${keepsWorking}` })
+          ? t('license.your_license_keeps_working_until_date', { date: formatLicenseDate(licenseInfo.expires_at, formatLocale) }) : ''
+        setRefreshResult({ type: 'error', text: t('license.could_not_reach_the_license_portal_try', { keepsWorking }) })
       } else {
-        setRefreshResult({ type: 'error', text: 'Refresh failed: ' + reason })
+        setRefreshResult({ type: 'error', text: t('license.refresh_failed_reason', { reason }) })
       }
     } finally {
       setRefreshing(false)
@@ -133,12 +136,12 @@ export default function LicenseTab() {
     setMessage(null)
     try {
       const data = await licenseApi.activate(licenseKey.trim(), requestBound ? 'device-v1' : undefined)
-      setMessage({ type: 'success', text: `License activated: ${data.tier} tier` })
+      setMessage({ type: 'success', text: t('license.license_activated_tier_tier', { tier: data.tier }) })
       setLicenseKey('')
       setInstallation(null)
       loadLicense()
     } catch (err) {
-      setMessage({ type: 'error', text: 'Activation failed: ' + (err instanceof Error ? err.message : 'Unknown error') })
+      setMessage({ type: 'error', text: t('license.activation_failed_message', { message: err instanceof Error ? err.message : t('common.unknown_error') }) })
     } finally {
       setActivating(false)
     }
@@ -151,10 +154,10 @@ export default function LicenseTab() {
     setMessage(null)
     try {
       const data = await licenseApi.upload(file)
-      setMessage({ type: 'success', text: `License activated: ${data.tier} tier` })
+      setMessage({ type: 'success', text: t('license.license_activated_tier_tier', { tier: data.tier }) })
       loadLicense()
     } catch (err) {
-      setMessage({ type: 'error', text: 'Upload failed: ' + (err instanceof Error ? err.message : 'Unknown error') })
+      setMessage({ type: 'error', text: t('license.upload_failed_message', { message: err instanceof Error ? err.message : t('common.unknown_error') }) })
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -162,13 +165,13 @@ export default function LicenseTab() {
   }
 
   const handleRemove = async () => {
-    if (!confirm('Remove license and revert to Community tier?')) return
+    if (!confirm(t('license.remove_license_and_revert_to_community_tier'))) return
     try {
       await licenseApi.remove()
-      setMessage({ type: 'success', text: 'License removed. Reverted to Community tier.' })
+      setMessage({ type: 'success', text: t('license.license_removed_reverted_to_community_tier') })
       loadLicense()
     } catch (err) {
-      setMessage({ type: 'error', text: 'Failed to remove license' })
+      setMessage({ type: 'error', text: t('license.failed_to_remove_license') })
     }
   }
 
@@ -185,7 +188,7 @@ export default function LicenseTab() {
       const identity = { installationId: data.installation_id, device: data.device_fingerprint }
       setTrialResult(offline ? { code: data.request_code, minutes: data.expires_in_minutes, ...identity } : { sentTo: email, ...identity })
     } catch (err) {
-      setTrialResult({ error: err instanceof Error ? err.message : 'Trial request failed' })
+      setTrialResult({ error: err instanceof Error ? err.message : t('license.trial_request_failed') })
     } finally {
       setTrialBusy(null)
     }
@@ -213,9 +216,9 @@ export default function LicenseTab() {
     try {
       const data = await licenseApi.getActivationRequest(licenseKey.trim(), challengeCode.trim(), requestBound ? 'device-v1' : undefined)
       saveJson(data, 'odin-activation-request.json')
-      setMessage({ type: 'success', text: 'Activation request downloaded. Upload it on the license portal offline activation page.' })
+      setMessage({ type: 'success', text: t('license.activation_request_downloaded_upload_it_on_the') })
     } catch (err) {
-      setMessage({ type: 'error', text: 'Failed to export activation request: ' + (err instanceof Error ? err.message : 'Unknown error') })
+      setMessage({ type: 'error', text: t('license.failed_to_export_activation_request_message', { message: err instanceof Error ? err.message : t('common.unknown_error') }) })
     } finally {
       setExporting(null)
     }
@@ -223,16 +226,16 @@ export default function LicenseTab() {
 
   const handleExportUnactivationRequest = async () => {
     if (!challengeCode.trim()) return
-    if (!confirm('Generating the unactivation request removes the license from this server now (it reverts to Community). Continue?')) return
+    if (!confirm(t('license.generating_the_unactivation_request_removes_the_license'))) return
     setExporting('unactivation')
     setMessage(null)
     try {
       const data = await licenseApi.getUnactivationRequest(challengeCode.trim())
       saveJson(data, 'odin-unactivation-request.json')
-      setMessage({ type: 'success', text: 'Unactivation request downloaded and the license was removed from this server. Upload the file on the license portal to free the grant.' })
+      setMessage({ type: 'success', text: t('license.unactivation_request_downloaded_and_the_license_was') })
       loadLicense()
     } catch (err) {
-      setMessage({ type: 'error', text: 'Failed to export unactivation request: ' + (err instanceof Error ? err.message : 'Unknown error') })
+      setMessage({ type: 'error', text: t('license.failed_to_export_unactivation_request_message', { message: err instanceof Error ? err.message : t('common.unknown_error') }) })
     } finally {
       setExporting(null)
     }
@@ -247,9 +250,9 @@ export default function LicenseTab() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
       await navigator.clipboard.writeText(installation.id)
-      if (stillCurrent(owner, stamp)) setIdMessage('Installation ID copied to clipboard')
+      if (stillCurrent(owner, stamp)) setIdMessage(t('license.installation_id_copied_to_clipboard'))
     } catch {
-      if (stillCurrent(owner, stamp)) setIdMessage('Could not copy. Select the installation ID and copy it manually.')
+      if (stillCurrent(owner, stamp)) setIdMessage(t('license.could_not_copy_select_the_installation_id'))
     } finally {
       if (stillCurrent(owner, stamp)) setIdBusy(false)
     }
@@ -273,20 +276,21 @@ export default function LicenseTab() {
   const nowMs = Date.now()
   // Only a superadmin can act on the banner (Refresh license), so only a superadmin sees it.
   const bannerState = isSuperadmin ? renewalBannerState(licenseInfo, nowMs) : null
+  const [beforePortal, afterPortal] = t('license.offline_paste_this_code_on_link_within', { link: '{link}', minutes: trialResult?.minutes ?? 15 }).split('{link}')
   const refreshButton = (
     <Button variant="secondary" icon={RefreshCw} loading={refreshing} disabled={refreshing} onClick={handleRefresh}>
-      Refresh license
+      {t('license.refresh_license')}
     </Button>
   )
 
   return (
-    <div className="space-y-6">
+    <div className={t.locale === 'en' ? 'space-y-6' : 'space-y-6 [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal'}>
       <Card padding="lg">
-        {licenseInfo && !licenseInfo.trial && (licenseInfo.valid || licenseInfo.device_bound) && <p role="status">{licenseInfo.device_bound ? 'Device-bound license' : 'Legacy license'}</p>}
-        <p className="text-sm text-[var(--brand-text-secondary)]">Preserve the installation ID and .odin-device.key in a secure host backup. Restoring application data alone does not transfer a device-bound license. For a device mismatch, restore both originals or contact support for an authorized re-issue. With the old key available, unactivate before transferring.</p>
+        {licenseInfo && !licenseInfo.trial && (licenseInfo.valid || licenseInfo.device_bound) && <p role="status">{licenseInfo.device_bound ? t('license.device_bound_license') : t('license.legacy_license')}</p>}
+        <p className="text-sm text-[var(--brand-text-secondary)]">{t('license.preserve_the_installation_id_and_odin_device')}</p>
         <div className="flex items-center gap-2 mb-4">
           <FileText size={18} className="text-[var(--brand-primary)]" />
-          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Current License</h3>
+          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('license.current_license')}</h3>
         </div>
         {bannerState && (
           <LicenseRenewalBanner license={licenseInfo} nowMs={nowMs} actions={canRefresh ? refreshButton : null} />
@@ -299,12 +303,12 @@ export default function LicenseTab() {
           >
             <div>
               <p className="font-semibold text-[var(--brand-text-primary)]">
-                {trialActive ? `Pro trial — ${trialDaysLeft} ${trialDaysLeft === 1 ? 'day' : 'days'} left` : 'Trial ended'}
+                {trialActive ? t('license.pro_trial_count_day_left_pro_trial', { count: trialDaysLeft }) : t('license.trial_ended')}
               </p>
               <p className="text-xs text-[var(--brand-text-secondary)]">
                 {trialActive
-                  ? 'All Pro features are on until the trial ends. Your data is kept when it ends.'
-                  : 'Pro features no longer accept new or changed records. Your data is kept: you can still view, export and delete it.'}
+                  ? t('license.all_pro_features_are_on_until_the')
+                  : t('license.pro_features_no_longer_accept_new_or')}
               </p>
             </div>
             <a
@@ -313,32 +317,32 @@ export default function LicenseTab() {
               rel="noopener noreferrer"
               className="text-xs font-medium text-[var(--brand-primary)] underline"
             >
-              Buy a license
+              {t('license.buy_a_license')}
             </a>
           </div>
         )}
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div>
-            <span className="text-[var(--brand-text-muted)]">Tier:</span>
+            <span className="text-[var(--brand-text-muted)]">{t('general.tier')}</span>
             <span className={`ml-2 font-semibold capitalize ${tierColors[tier] || 'text-[var(--brand-text-secondary)]'}`}>{tier}</span>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)]">License:</span>
-            <span className="ml-2 text-[var(--brand-text-primary)]">BSL 1.1 (converts to Apache 2.0 on 2029-02-07)</span>
+            <span className="text-[var(--brand-text-muted)]">{t('license.license')}</span>
+            <span className="ml-2 text-[var(--brand-text-primary)]">{t('license.bsl_1_1_converts_to_apache_2')}</span>
           </div>
           {licenseInfo?.expires_at && (
             <div>
-              <span className="text-[var(--brand-text-muted)]">Expires:</span>
+              <span className="text-[var(--brand-text-muted)]">{t('license.expires')}</span>
               <span className="ml-2 text-[var(--brand-text-primary)]">{licenseInfo.expires_at}</span>
             </div>
           )}
           <div>
-            <span className="text-[var(--brand-text-muted)]">Max printers:</span>
-            <span className="ml-2 text-[var(--brand-text-primary)]">{licenseInfo?.max_printers === null ? 'Unlimited' : (licenseInfo?.max_printers ?? 5)}</span>
+            <span className="text-[var(--brand-text-muted)]">{t('license.max_printers')}</span>
+            <span className="ml-2 text-[var(--brand-text-primary)]">{licenseInfo?.max_printers === null ? t('general.unlimited') : (licenseInfo?.max_printers ?? 5)}</span>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)]">Max users:</span>
-            <span className="ml-2 text-[var(--brand-text-primary)]">{licenseInfo?.max_users === null ? 'Unlimited' : (licenseInfo?.max_users ?? 1)}</span>
+            <span className="text-[var(--brand-text-muted)]">{t('license.max_users')}</span>
+            <span className="ml-2 text-[var(--brand-text-primary)]">{licenseInfo?.max_users === null ? t('general.unlimited') : (licenseInfo?.max_users ?? 1)}</span>
           </div>
         </div>
 
@@ -346,7 +350,7 @@ export default function LicenseTab() {
           <div className="mt-4 pt-4 border-t border-[var(--brand-card-border)]">
             {!bannerState && refreshButton}
             <p className="mt-2 text-xs text-[var(--brand-text-secondary)]">
-              Contacts the O.D.I.N. license portal once to load your latest license file. Use it after a renewal is paid; offline servers can use the offline activation page instead.
+              {t('license.contacts_the_o_d_i_n_license')}
             </p>
             {refreshResult && (
               <div
@@ -363,15 +367,15 @@ export default function LicenseTab() {
         {installation?.audience === currentAudience && installation?.error && <p role="alert">{installation.error}</p>}
         {currentAudience && (
           <div className="mt-4 pt-4 border-t border-[var(--brand-card-border)]">
-            <span className="text-[var(--brand-text-muted)] text-sm">Installation ID:</span>
-            <div className="flex items-center gap-2 mt-1">
+            <span className="text-[var(--brand-text-muted)] text-sm">{t('license.installation_id')}</span>
+            <div className={t.locale === 'en' ? 'flex items-center gap-2 mt-1' : 'flex flex-wrap items-center gap-2 mt-1'}>
               <code className="text-xs text-[var(--brand-text-secondary)] bg-[var(--brand-card-bg)] px-2 py-1 rounded font-mono flex-1 select-all">{installation?.audience === currentAudience ? installation.id : ''}</code>
-              <button disabled={idBusy} onClick={installation?.audience === currentAudience ? copyInstallId : showInstallId} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors px-2 py-1">{installation?.audience === currentAudience ? 'Copy' : 'Show installation ID'}</button>
+              <button disabled={idBusy} onClick={installation?.audience === currentAudience ? copyInstallId : showInstallId} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors px-2 py-1">{installation?.audience === currentAudience ? t('codes.copy') : t('license.show_installation_id')}</button>
             </div>
             {installation?.audience === currentAudience && installation.device && (
               <p className="mt-2 text-xs text-[var(--brand-text-muted)]" data-testid="device-key">
-                Device key: <code className="font-mono text-[var(--brand-text-secondary)]">{installation.device}</code>
-                {' '}&mdash; a Pro trial confirmation email and page show this installation ID and device key. Only confirm if they match.
+                {t('license.device_key')} <code className="font-mono text-[var(--brand-text-secondary)]">{installation.device}</code>
+                {' '}{t('license.a_pro_trial_confirmation_email_and_page')}
               </p>
             )}
           </div>
@@ -388,50 +392,46 @@ export default function LicenseTab() {
         <Card padding="lg">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles size={18} className="text-[var(--brand-primary)]" />
-            <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Start 14-day Pro trial</h3>
+            <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('license.start_14_day_pro_trial')}</h3>
           </div>
           <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-            ODIN signs the request with this installation&apos;s device key. We email a confirmation link; after you confirm,
-            the license portal shows your trial key once. Paste it under Activate License below. One trial per installation
-            and per email address; your data is kept when it ends.
+            {t('license.odin_signs_the_request_with_this_installation')}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Input aria-label="Trial email" type="email" value={trialEmail} onChange={e => setTrialEmail(e.target.value)}
-              placeholder="you@example.com" className="flex-1 min-w-[14rem] bg-[var(--brand-card-bg)]" autoComplete="email" />
+            <Input aria-label={t('license.trial_email')} type="email" value={trialEmail} onChange={e => setTrialEmail(e.target.value)}
+              placeholder="you@example.com" className={t.locale === 'en' ? 'flex-1 min-w-[14rem] bg-[var(--brand-card-bg)]' : 'flex-1 min-w-[min(100%,14rem)] bg-[var(--brand-card-bg)]'} autoComplete="email" />
             <Button variant="primary" loading={trialBusy === 'online'} disabled={!trialEmail.trim() || trialBusy !== null} onClick={() => requestTrial(false)}>
-              Send trial request
+              {t('license.send_trial_request')}
             </Button>
             <Button variant="secondary" loading={trialBusy === 'offline'} disabled={!trialEmail.trim() || trialBusy !== null} onClick={() => requestTrial(true)}>
-              Get request code
+              {t('license.get_request_code')}
             </Button>
           </div>
           {trialResult?.sentTo && (
             <p role="status" className="mt-3 text-sm text-green-400">
-              Check {trialResult.sentTo} for a confirmation link. It works once and expires in 24 hours.
+              {t('license.check_email_for_a_confirmation_link_it', { email: trialResult.sentTo })}
             </p>
           )}
           {trialResult?.code && (
             <div className="mt-3 space-y-2">
               <p className="text-xs text-[var(--brand-text-secondary)]">
-                Offline: paste this code on{' '}
-                <a href="https://runsodin.com/portal/trial" target="_blank" rel="noopener noreferrer" className="text-[var(--brand-primary)] underline">runsodin.com/portal/trial</a>{' '}
-                within {trialResult.minutes ?? 15} minutes, from any computer with internet access.
+                {beforePortal}<a href="https://runsodin.com/portal/trial" target="_blank" rel="noopener noreferrer" className="text-[var(--brand-primary)] underline">runsodin.com/portal/trial</a>{afterPortal}
               </p>
-              <textarea aria-label="Trial request code" readOnly value={trialResult.code} rows={3}
+              <textarea aria-label={t('license.trial_request_code')} readOnly value={trialResult.code} rows={3}
                 className="w-full font-mono text-xs rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-2 text-[var(--brand-text-primary)]"
                 onFocus={e => e.currentTarget.select()} />
             </div>
           )}
           {(trialResult?.sentTo || trialResult?.code) && trialResult.installationId && (
             <div data-testid="trial-identity" className="mt-3 rounded-md border border-[var(--brand-card-border)] p-3 text-xs text-[var(--brand-text-secondary)]">
-              <p className="mb-1">The confirmation email and page show this server&apos;s identity:</p>
-              <p>Installation ID: <code className="font-mono text-[var(--brand-text-primary)]">{trialResult.installationId}</code></p>
-              <p>Device key: <code className="font-mono text-[var(--brand-text-primary)]">{trialResult.device}</code></p>
-              <p className="mt-1 font-medium text-[var(--brand-text-primary)]">Only confirm if this matches Settings &gt; License in your ODIN.</p>
+              <p className="mb-1">{t('license.the_confirmation_email_and_page_show_this')}</p>
+              <p>{t('license.installation_id')} <code className="font-mono text-[var(--brand-text-primary)]">{trialResult.installationId}</code></p>
+              <p>{t('license.device_key')} <code className="font-mono text-[var(--brand-text-primary)]">{trialResult.device}</code></p>
+              <p className="mt-1 font-medium text-[var(--brand-text-primary)]">{t('license.only_confirm_if_this_matches_settings_license')}</p>
             </div>
           )}
           {trialResult?.error && (
-            <p role="alert" className="mt-3 text-sm text-red-400">Trial request failed: {trialResult.error}</p>
+            <p role="alert" className="mt-3 text-sm text-red-400">{t('license.trial_request_failed_message', { message: trialResult.error })}</p>
           )}
         </Card>
       )}
@@ -440,25 +440,25 @@ export default function LicenseTab() {
         <Card padding="lg">
           <div className="flex items-center gap-2 mb-3">
             <Key size={18} className="text-blue-400" />
-            <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Externally Managed License</h3>
+            <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('license.externally_managed_license')}</h3>
           </div>
           <p className="text-sm text-[var(--brand-text-secondary)]">
-            This deployment mounts its signed license read-only. License changes are managed by the sandbox administrator outside ODIN.
+            {t('license.this_deployment_mounts_its_signed_license_read')}
           </p>
         </Card>
       ) : <Card padding="lg">
         <div className="flex items-center gap-2 mb-4">
           <Key size={18} className="text-[var(--brand-primary)]" />
-          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Activate License</h3>
+          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('license.activate_license')}</h3>
         </div>
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          Enter your license key to activate online. The license will be bound to this installation.
+          {t('license.enter_your_license_key_to_activate_online')}
         </p>
-        <p className="text-sm">To convert an existing purchase to device binding, contact support.</p>
-        <label className="block text-sm mb-3"><input type="checkbox" checked={requestBound} onChange={e => setRequestBound(e.target.checked)} /> Request device-bound activation — device binding is chosen automatically for new purchases; this box is only needed for offline activation of a new purchase.</label>
+        <p className="text-sm">{t('license.to_convert_an_existing_purchase_to_device')}</p>
+        <label className="block text-sm mb-3"><input type="checkbox" checked={requestBound} onChange={e => setRequestBound(e.target.checked)} /> {t('license.request_device_bound_activation_device_binding_is')}</label>
 
-        <div className="flex gap-2">
-          <Input aria-label="License key"
+        <div className={t.locale === 'en' ? 'flex gap-2' : 'flex flex-wrap gap-2'}>
+          <Input aria-label={t('license.license_key')}
             type="text"
             value={licenseKey}
             onChange={e => setLicenseKey(e.target.value)}
@@ -472,25 +472,23 @@ export default function LicenseTab() {
             disabled={!licenseKey.trim()}
             onClick={() => handleActivate()}
           >
-            Activate
+            {t('spools.activate')}
           </Button>
         </div>
 
         <div className="mt-4 rounded-md border border-[var(--brand-card-border)] p-3">
-          <h4 className="text-sm font-medium text-[var(--brand-text-primary)] mb-1">Offline (air-gapped) activation</h4>
+          <h4 className="text-sm font-medium text-[var(--brand-text-primary)] mb-1">{t('license.offline_air_gapped_activation')}</h4>
           <p className="text-xs text-[var(--brand-text-secondary)] mb-3">
-            On a machine with internet access, open the license portal offline activation page (runsodin.com/portal/activate),
-            enter this installation ID and get a challenge code. Enter the challenge code here with your license key above to
-            download a signed activation request, or the challenge code alone to download a signed unactivation request.
+            {t('license.on_a_machine_with_internet_access_open')}
           </p>
           <div className="flex flex-wrap gap-2 items-center">
             <Input
               type="text"
-              aria-label="Challenge code"
+              aria-label={t('license.challenge_code')}
               value={challengeCode}
               onChange={e => setChallengeCode(e.target.value)}
-              placeholder="Challenge code from the license portal"
-              className="flex-1 min-w-[12rem] bg-[var(--brand-card-bg)]"
+              placeholder={t('license.challenge_code_from_the_license_portal')}
+              className={t.locale === 'en' ? 'flex-1 min-w-[12rem] bg-[var(--brand-card-bg)]' : 'flex-1 min-w-[min(100%,12rem)] bg-[var(--brand-card-bg)]'}
               spellCheck={false}
               autoComplete="off"
             />
@@ -501,7 +499,7 @@ export default function LicenseTab() {
               disabled={!licenseKey.trim() || !challengeCode.trim() || exporting !== null}
               onClick={handleExportActivationRequest}
             >
-              Download activation request
+              {t('license.download_activation_request')}
             </Button>
             {licenseInfo?.valid === true && (
               <Button
@@ -511,7 +509,7 @@ export default function LicenseTab() {
                 disabled={!challengeCode.trim() || exporting !== null}
                 onClick={handleExportUnactivationRequest}
               >
-                Download unactivation request
+                {t('license.download_unactivation_request')}
               </Button>
             )}
           </div>
@@ -522,7 +520,7 @@ export default function LicenseTab() {
             <div className="w-full border-t border-[var(--brand-card-border)]" />
           </div>
           <div className="relative flex justify-center text-xs">
-            <span className="px-3 text-[var(--brand-text-muted)]" style={{ backgroundColor: 'var(--brand-card-bg)' }}>or upload license file</span>
+            <span className="px-3 text-[var(--brand-text-muted)]" style={{ backgroundColor: 'var(--brand-card-bg)' }}>{t('license.or_upload_license_file')}</span>
           </div>
         </div>
 
@@ -536,7 +534,7 @@ export default function LicenseTab() {
               className="hidden"
             />
             <div className={`w-full px-4 py-3 rounded-md border-2 border-dashed text-center cursor-pointer transition-colors text-sm ${uploading ? 'border-[var(--brand-card-border)] text-[var(--brand-text-muted)]' : 'border-[var(--brand-card-border)] text-[var(--brand-text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]'}`}>
-              {uploading ? 'Uploading...' : 'Click to select .license file'}
+              {uploading ? t('upload.uploading') : t('license.click_to_select_license_file')}
             </div>
           </label>
         </div>
@@ -545,7 +543,7 @@ export default function LicenseTab() {
             onClick={handleRemove}
             className="mt-3 text-xs text-red-400 hover:text-red-300 transition-colors"
           >
-            Remove license (revert to Community)
+            {t('license.remove_license_revert_to_community')}
           </button>
         )}
         {message && (

@@ -1,3 +1,4 @@
+import { english, type Translate } from '../i18n/translate'
 import { controlledDownload, controlledRestore } from './controlledDownload'
 import { fetchAPI } from './client'
 import type { SmtpConfig, SmtpConfigResponse } from '../types'
@@ -166,17 +167,17 @@ export const backups = {
   list: (): Promise<BackupEntry[]> => fetchAPI('/backups'),
   create: (): Promise<BackupEntry> => fetchAPI('/backups', { method: 'POST' }),
   remove: (filename: string): Promise<void> => fetchAPI(`/backups/${filename}`, { method: 'DELETE' }),
-  stage: async (filename: string): Promise<StagedRestore> => {
-    const response = await controlledRestore(`${API_BASE}/backups/${encodeURIComponent(filename)}/stage`, { method: 'POST', credentials: 'include' })
+  stage: async (filename: string, t: Translate = english): Promise<StagedRestore> => {
+    const response = await controlledRestore(`${API_BASE}/backups/${encodeURIComponent(filename)}/stage`, { method: 'POST', credentials: 'include' }, t)
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
-      throw new Error(typeof data?.detail === 'string' ? data.detail : 'Restore staging refused')
+      throw new Error(typeof data?.detail === 'string' ? data.detail : t('system.restore_staging_refused'))
     }
     return response.json()
   },
-  download: async (filename: string, bundle = false): Promise<void> => {
-    const res = await controlledDownload(`${API_BASE}/backups/${filename}${bundle ? "?bundle=true" : ""}`, 'backup')
-    if (!res.ok) throw new Error('Download failed')
+  download: async (filename: string, bundle = false, t: Translate = english): Promise<void> => {
+    const res = await controlledDownload(`${API_BASE}/backups/${filename}${bundle ? "?bundle=true" : ""}`, 'backup', t)
+    if (!res.ok) throw new Error(t('system.download_failed'))
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -190,9 +191,9 @@ export const backups = {
 }
 
 export const adminBundle = {
-  download: (): Promise<void> => controlledDownload('/api/admin/support-bundle', 'support bundle')
+  download: (t: Translate = english): Promise<void> => controlledDownload('/api/admin/support-bundle', 'support bundle', t)
     .then(res => {
-      if (!res.ok) throw new Error('Failed to generate bundle')
+      if (!res.ok) throw new Error(t('system.failed_to_generate_bundle'))
       return res.blob()
     })
     .then(blob => {

@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import type { Translate } from '../../i18n/translate'
 import Table from '../../components/ui/Table'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -25,29 +27,30 @@ const ENTITY_TYPES = ['job', 'printer', 'spool', 'model', 'order', 'user', 'sett
 const ACTIONS = ['create', 'update', 'delete', 'login', 'schedule', 'sync']
 const PAGE_SIZES = [25, 50, 100]
 
-function summarizeDetails(details: any) {
+function summarizeDetails(details: any, t: Translate) {
   if (!details || typeof details !== 'object') return null
   const parts = []
   if (details.name) parts.push(details.name)
-  if (details.status) parts.push(`status: ${details.status}`)
-  if (details.role) parts.push(`role: ${details.role}`)
+  if (details.status) parts.push(t('auditLogs.status_status', { status: details.status }))
+  if (details.role) parts.push(t('auditLogs.role_role', { role: details.role }))
   if (details.changes && typeof details.changes === 'object') {
     const keys = Object.keys(details.changes)
-    if (keys.length > 0) parts.push(`changed: ${keys.join(', ')}`)
+    if (keys.length > 0) parts.push(t('auditLogs.changed_value', { value: keys.join(', ') }))
   }
   if (details.reason) parts.push(details.reason)
-  if (details.ip) parts.push(`from ${details.ip}`)
+  if (details.ip) parts.push(t('auditLogs.from_ip', { ip: details.ip }))
   return parts.length > 0 ? parts.join(' \u2022 ') : null
 }
 
-const actorOf = (log: any): string | null => log.auth_kind === 'legacy_global_api_key' ? 'Service API key' : log.username || null
+const actorOf = (log: any, t: Translate): string | null => log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || null
 
 // The raw action and details stay one click away: auditors need the record as written.
 function RawRecord({ log, expanded, onToggle }: { log: any; expanded: boolean; onToggle: () => void }) {
+  const { t } = useTranslation()
   return (
     <>
       <button type="button" aria-expanded={expanded} onClick={onToggle} className="min-h-11 sm:min-h-0 text-xs underline text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors">
-        {expanded ? 'Hide raw record' : 'Raw record'}
+        {expanded ? t('auditLogs.hide_raw_record') : t('auditLogs.raw_record')}
       </button>
       {expanded && (
         <pre data-testid="audit-raw" className="mt-1 text-xs whitespace-pre-wrap font-mono text-[var(--brand-text-secondary)]">
@@ -60,38 +63,42 @@ function RawRecord({ log, expanded, onToggle }: { log: any; expanded: boolean; o
 
 // Phone layout (< 640 px): same fields as the table row, stacked.
 function AuditCard({ log, sentence, expanded, onToggle }: { log: any; sentence: string | null; expanded: boolean; onToggle: () => void }) {
-  const summary = summarizeDetails(log.details)
+  const { t, formatLocale } = useTranslation()
+  const summary = summarizeDetails(log.details, t)
   if (sentence) return (
     <RowCard
       title={sentence}
       fields={[
-        ['Time', log.timestamp ? new Date(log.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Unknown'],
-        ['User', actorOf(log) || 'Unknown'],
-        ['Record', <RawRecord log={log} expanded={expanded} onToggle={onToggle} />],
-        ['IP', log.ip_address || 'Unknown'],
+        [t('auditLogs.time'), log.timestamp ? new Date(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')],
+        [t('quota.user'), actorOf(log, t) || t('common.unknown')],
+        [t('auditLogs.record'), <RawRecord log={log} expanded={expanded} onToggle={onToggle} />],
+        ['IP', log.ip_address || t('common.unknown')],
       ]}
     />
   )
   return (
     <RowCard
-      title={<><span className={ACTION_COLORS[log.action] || 'text-[var(--brand-text-secondary)]'}>{log.action || 'Unknown'}</span>{' '}{log.entity_type || 'Unknown'} {log.entity_id ?? 'Unknown'}</>}
+      title={<><span className={ACTION_COLORS[log.action] || 'text-[var(--brand-text-secondary)]'}>{log.action || t('common.unknown')}</span>{' '}{log.entity_type || t('common.unknown')} {log.entity_id ?? t('common.unknown')}</>}
       fields={[
-        ['Time', log.timestamp ? parseServerDate(log.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Unknown'],
-        ['User', log.auth_kind === 'legacy_global_api_key' ? 'Service API key' : log.username || 'Unknown'],
-        ['Details', log.details !== null && log.details !== undefined ? (
+        [t('auditLogs.time'), log.timestamp ? parseServerDate(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')],
+        [t('quota.user'), log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || t('common.unknown')],
+        [t('planner.details'), log.details !== null && log.details !== undefined ? (
           <button type="button" onClick={onToggle} className="min-h-11 text-left hover:text-[var(--brand-text-primary)] transition-colors">
             {expanded
               ? <pre className="text-xs whitespace-pre-wrap font-mono">{JSON.stringify(log.details, null, 2)}</pre>
               : <span className="block break-words">{summary || JSON.stringify(log.details)}</span>}
           </button>
-        ) : 'Unknown'],
-        ['IP', log.ip_address || 'Unknown'],
+        ) : t('common.unknown')],
+        ['IP', log.ip_address || t('common.unknown')],
       ]}
     />
   )
 }
 
 export default function AuditLogs() {
+  const { t, formatLocale } = useTranslation()
+  const entityLabels = { job: t('common.job'), printer: t('common.printer'), spool: t('stock.spool'), model: t('printers.model'), order: t('labels.order'), user: t('quota.user'), settings: t('nav.settings') }
+  const actionLabels = { create: t('common.create'), update: t('failureReason.update'), delete: t('common.delete'), login: t('auditLogs.login'), schedule: t('jobs.schedule'), sync: t('auditLogs.sync') }
   const queryClient = useQueryClient()
   const compact = useMediaQuery('(max-width: 639px)')
   const [entityType, setEntityType] = useState('')
@@ -137,7 +144,7 @@ export default function AuditLogs() {
   // Names for "sent job 1 to Test X1C"; without them the sentence says "printer 3".
   const { data: printerList } = useQuery({ queryKey: ['audit-logs', 'printer-names', audience], enabled: ready, retry: false, staleTime: 300_000, queryFn: () => printers.list() })
   const printerName = (id: number) => (Array.isArray(printerList) ? printerList.find(p => p.id === id)?.name : undefined)
-  const sentenceOf = (log: any) => auditSentence(log.action, log.details, actorOf(log), { entityId: log.entity_id, printerName })
+  const sentenceOf = (log: any) => auditSentence(log.action, log.details, actorOf(log, t), { entityId: log.entity_id, printerName, t })
   const total = data?.total || 0
 
   const page = Math.floor(offset / limit) + 1
@@ -169,7 +176,7 @@ export default function AuditLogs() {
         link.click()
       } finally { URL.revokeObjectURL(url) }
     } catch {
-      if (mounted.current && currentAudience.current === expectedAudience) toast.error('Audit export failed. Please try again.')
+      if (mounted.current && currentAudience.current === expectedAudience) toast.error(t('auditLogs.audit_export_failed_please_try_again'))
     } finally {
       exportPending.current = false
       if (mounted.current) setExporting(false)
@@ -179,8 +186,8 @@ export default function AuditLogs() {
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto">
       {/* Header */}
-      <PageHeader icon={FileText} title="Audit Log">
-        <span className="text-sm text-[var(--brand-text-muted)]">{total.toLocaleString()} entries</span>
+      <PageHeader icon={FileText} title={t('auditLogs.audit_log')}>
+        <span className="text-sm text-[var(--brand-text-muted)]">{t('auditLogs.number_entries', { number: total.toLocaleString(formatLocale), count: total })}</span>
       </PageHeader>
 
       {/* Filters */}
@@ -189,46 +196,46 @@ export default function AuditLogs() {
           value={searchText}
           onChange={e => { setSearchText(e.target.value); resetPagination() }}
           maxLength={200}
-          placeholder="Search logs..."
+          placeholder={t('auditLogs.search_logs')}
           className="w-48"
         />
-        <Select aria-label="Entity type" value={entityType} onChange={e => { setEntityType(e.target.value); resetPagination() }} className="w-auto">
-          <option value="">All Types</option>
-          {ENTITY_TYPES.map(t => <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
+        <Select aria-label={t('auditLogs.entity_type')} value={entityType} onChange={e => { setEntityType(e.target.value); resetPagination() }} className="w-auto">
+          <option value="">{t('printers.all_types')}</option>
+          {ENTITY_TYPES.map(type => <option key={type} value={type}>{entityLabels[type]}</option>)}
         </Select>
-        <Select aria-label="Action" value={action} onChange={e => { setAction(e.target.value); resetPagination() }} className="w-auto">
-          <option value="">All Actions</option>
-          {ACTIONS.map(a => <option key={a} value={a}>{a.charAt(0).toUpperCase() + a.slice(1)}</option>)}
+        <Select aria-label={t('permissions.action')} value={action} onChange={e => { setAction(e.target.value); resetPagination() }} className="w-auto">
+          <option value="">{t('auditLogs.all_actions')}</option>
+          {ACTIONS.map(a => <option key={a} value={a}>{actionLabels[a]}</option>)}
         </Select>
-        <input aria-label="From date" type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="From" />
-        <input aria-label="To date" type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="To" />
-        <Select aria-label="Entries per page" value={limit} onChange={e => { setLimit(Number(e.target.value)); resetPagination() }} className="w-auto">
-          {PAGE_SIZES.map(s => <option key={s} value={s}>{s} / page</option>)}
+        <input aria-label={t('auditLogs.from_date')} type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('auditLogs.from')} />
+        <input aria-label={t('auditLogs.to_date')} type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); resetPagination() }} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('auditLogs.to')} />
+        <Select aria-label={t('auditLogs.entries_per_page')} value={limit} onChange={e => { setLimit(Number(e.target.value)); resetPagination() }} className="w-auto">
+          {PAGE_SIZES.map(s => <option key={s} value={s}>{t('auditLogs.size_page', { size: s })}</option>)}
         </Select>
         {canExport && (
           <Button variant="secondary" size="md" icon={Download} onClick={exportCsv} disabled={!ready || exporting} className="ml-auto">
-            {exporting ? 'Exporting...' : 'Export CSV'}
+            {exporting ? t('auditLogs.exporting') : t('auditLogs.export_csv')}
           </Button>
         )}
       </div>
 
-      {canExport && <p className="mb-3 text-xs text-[var(--brand-text-muted)]">CSV export includes up to 5,000 matching entries.</p>}
+      {canExport && <p className="mb-3 text-xs text-[var(--brand-text-muted)]">{t('auditLogs.csv_export_includes_up_to_5_000')}</p>}
 
-      {exportTruncated && <p role="status" className="mb-3 text-sm">This export was truncated at 5,000 entries. Narrow the dates to get the rest.</p>}
+      {exportTruncated && <p role="status" className="mb-3 text-sm">{t('auditLogs.this_export_was_truncated_at_5_000')}</p>}
 
       {/* Table */}
       {compact ? (
         <div>
           {principal && !ready ? (
-            <p role="alert" className="py-6 text-sm">Audit history requires platform administrator access.</p>
+            <p role="alert" className="py-6 text-sm">{t('auditLogs.audit_history_requires_platform_administrator_access')}</p>
           ) : isError ? (
-            <p role="alert" className="py-6 text-sm">Audit logs unavailable. <button type="button" className="min-h-11 underline" onClick={() => { void refetch() }} disabled={isFetching}>Retry</button></p>
+            <p role="alert" className="py-6 text-sm">{t('auditLogs.audit_logs_unavailable')} <button type="button" className="min-h-11 underline" onClick={() => { void refetch() }} disabled={isFetching}>{t('common.retry')}</button></p>
           ) : isLoading ? (
-            <p className="text-center py-8 text-sm text-[var(--brand-text-muted)]">Loading...</p>
+            <p className="text-center py-8 text-sm text-[var(--brand-text-muted)]">{t('common.loading')}</p>
           ) : logs.length === 0 ? (
-            <EmptyState icon={FileText} title={searchText ? 'No matching entries' : 'No audit log entries'} />
+            <EmptyState icon={FileText} title={searchText ? t('auditLogs.no_matching_entries') : t('auditLogs.no_audit_log_entries')} />
           ) : (
-            <RowCardList label="Audit logs">
+            <RowCardList label={t('auditLogs.audit_logs')}>
               {logs.map(log => (
                 <AuditCard key={log.id} log={log} sentence={sentenceOf(log)} expanded={expandedId === log.id} onToggle={() => setExpandedId(expandedId === log.id ? null : log.id)} />
               ))}
@@ -236,35 +243,35 @@ export default function AuditLogs() {
           )}
         </div>
       ) : (
-      <div tabIndex={0} role="region" aria-label="Audit logs" className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md overflow-hidden overflow-x-auto">
+      <div tabIndex={0} role="region" aria-label={t('auditLogs.audit_logs')} className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md overflow-hidden overflow-x-auto">
         <Table className="w-full text-sm min-w-[700px]">
           <thead>
             <tr className="border-b border-[var(--brand-card-border)] text-[var(--brand-text-muted)] text-xs uppercase">
-              <th className="text-left px-4 py-3 font-medium">Timestamp</th>
-              <th className="text-left px-4 py-3 font-medium">User</th>
-              <th colSpan={4} className="text-left px-4 py-3 font-medium">What happened</th>
+              <th className="text-left px-4 py-3 font-medium">{t('auditLogs.timestamp')}</th>
+              <th className="text-left px-4 py-3 font-medium">{t('quota.user')}</th>
+              <th colSpan={4} className="text-left px-4 py-3 font-medium">{t('auditLogs.what_happened')}</th>
               <th className="text-left px-4 py-3 font-medium">IP</th>
             </tr>
           </thead>
           <tbody>
             {principal && !ready ? (
-              <tr><td colSpan={7} role="alert">Audit history requires platform administrator access.</td></tr>
+              <tr><td colSpan={7} role="alert">{t('auditLogs.audit_history_requires_platform_administrator_access')}</td></tr>
             ) : isError ? (
-              <tr><td colSpan={7} role="alert">Audit logs unavailable. <button type="button" onClick={() => { void refetch() }} disabled={isFetching}>Retry</button></td></tr>
+              <tr><td colSpan={7} role="alert">{t('auditLogs.audit_logs_unavailable')} <button type="button" onClick={() => { void refetch() }} disabled={isFetching}>{t('common.retry')}</button></td></tr>
             ) : isLoading ? (
-              <tr><td colSpan={7} className="text-center py-8 text-[var(--brand-text-muted)]">Loading...</td></tr>
+              <tr><td colSpan={7} className="text-center py-8 text-[var(--brand-text-muted)]">{t('common.loading')}</td></tr>
             ) : logs.length === 0 ? (
-              <tr><td colSpan={7}><EmptyState icon={FileText} title={searchText ? 'No matching entries' : 'No audit log entries'} /></td></tr>
+              <tr><td colSpan={7}><EmptyState icon={FileText} title={searchText ? t('auditLogs.no_matching_entries') : t('auditLogs.no_audit_log_entries')} /></td></tr>
             ) : logs.map(log => {
-              const summary = summarizeDetails(log.details)
+              const summary = summarizeDetails(log.details, t)
               const sentence = sentenceOf(log)
               return (
               <tr key={log.id} className="border-b border-[var(--brand-card-border)]/50 hover:bg-[var(--brand-input-bg)]/30 transition-colors">
                 <td className="px-4 py-2.5 text-[var(--brand-text-secondary)] whitespace-nowrap font-mono text-xs">
-                  {log.timestamp ? parseServerDate(log.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Unknown'}
+                  {log.timestamp ? parseServerDate(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')}
                 </td>
                 <td className="px-4 py-2.5 text-[var(--brand-text-secondary)] whitespace-nowrap">
-                  {log.auth_kind === 'legacy_global_api_key' ? 'Service API key' : log.username || 'Unknown'}
+                  {log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || t('common.unknown')}
                 </td>
                 {sentence ? (
                 <td colSpan={4} className="px-4 py-2.5 text-[var(--brand-text-primary)]">
@@ -273,10 +280,10 @@ export default function AuditLogs() {
                 </td>
                 ) : (<>
                 <td className={`px-4 py-2.5 font-medium ${ACTION_COLORS[log.action] || 'text-[var(--brand-text-secondary)]'}`}>
-                  {log.action || 'Unknown'}
+                  {log.action || t('common.unknown')}
                 </td>
-                <td className="px-4 py-2.5 text-[var(--brand-text-secondary)]">{log.entity_type || 'Unknown'}</td>
-                <td className="px-4 py-2.5 text-[var(--brand-text-muted)] font-mono text-xs">{log.entity_id ?? 'Unknown'}</td>
+                <td className="px-4 py-2.5 text-[var(--brand-text-secondary)]">{log.entity_type || t('common.unknown')}</td>
+                <td className="px-4 py-2.5 text-[var(--brand-text-muted)] font-mono text-xs">{log.entity_id ?? t('common.unknown')}</td>
                 <td className="px-4 py-2.5 text-[var(--brand-text-secondary)] max-w-xs">
                   {log.details !== null && log.details !== undefined ? (
                     <button
@@ -289,10 +296,10 @@ export default function AuditLogs() {
                         <span className="truncate block max-w-xs">{summary || JSON.stringify(log.details)}</span>
                       )}
                     </button>
-                  ) : 'Unknown'}
+                  ) : t('common.unknown')}
                 </td>
                 </>)}
-                <td className="px-4 py-2.5 text-[var(--brand-text-muted)] whitespace-nowrap font-mono text-xs">{log.ip_address || 'Unknown'}</td>
+                <td className="px-4 py-2.5 text-[var(--brand-text-muted)] whitespace-nowrap font-mono text-xs">{log.ip_address || t('common.unknown')}</td>
               </tr>
               )
             })}
@@ -311,10 +318,10 @@ export default function AuditLogs() {
             onClick={() => setOffset(Math.max(0, offset - limit))}
             disabled={offset === 0}
           >
-            Previous
+            {t('common.previous')}
           </Button>
           <span className="text-sm text-[var(--brand-text-muted)]">
-            Page {page} of {totalPages}
+            {t('library.page_page_of_totalpages', { page, totalPages })}
           </span>
           <Button
             variant="secondary"
@@ -324,7 +331,7 @@ export default function AuditLogs() {
             onClick={() => setOffset(offset + limit)}
             disabled={offset + limit >= total}
           >
-            Next
+            {t('common.next')}
           </Button>
         </div>
       )}

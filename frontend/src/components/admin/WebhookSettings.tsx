@@ -1,20 +1,30 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useLicense } from '../../LicenseContext'
 import { getCurrentUser } from '../../permissions'
 import { fetchAPI } from '../../api/client'
 import catalog from './webhookCatalog.json'
 import PageState from '../ui/PageState'
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { Webhook, Plus, Trash2, TestTube, Check, X, MessageSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const titleCase = (id: string) => String(id).toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+function formatExample(message: string, ...codes: string[]) {
+  return message.split('{code}').map((part, index) => (
+    <Fragment key={index}>
+      {part}{codes[index] && <code className="text-[var(--brand-primary)]">{codes[index]}</code>}
+    </Fragment>
+  ))
+}
+
 const API_BASE = '/api';
 
 type SettingField = 'allow_private' | 'enabled'
 
-function WebhookSetting({ field, label, help, name }: {
-  field: SettingField, label: string, help: string, name: string
+function WebhookSetting({ field, label, help }: {
+  field: SettingField, label: string, help: string
 }) {
+  const { t } = useTranslation()
   const path = field === 'enabled' ? '/webhooks/photo-setting' : '/webhooks/network-setting'
   const [allowed, setAllowed] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
@@ -22,8 +32,8 @@ function WebhookSetting({ field, label, help, name }: {
 
   useEffect(() => {
     fetchAPI<Partial<Record<SettingField, boolean>>>(path).then(result => setAllowed(result[field] ?? null))
-      .catch(() => setError(`Could not load the ${name} setting.`))
-  }, [path, field, name])
+      .catch(() => setError(field === 'enabled' ? t('webhook.could_not_load_the_camera_photo_setting') : t('webhook.could_not_load_the_private_network_setting')))
+  }, [path, field, t])
 
   async function change(value: boolean) {
     setSaving(true)
@@ -32,7 +42,7 @@ function WebhookSetting({ field, label, help, name }: {
       const result = await fetchAPI<Partial<Record<SettingField, boolean>>>(path, { method: 'PUT', body: JSON.stringify({ [field]: value }) })
       setAllowed(result[field] ?? null)
     } catch {
-      setError(`Could not change the ${name} setting.`)
+      setError(field === 'enabled' ? t('webhook.could_not_change_the_camera_photo_setting') : t('webhook.could_not_change_the_private_network_setting'))
     } finally {
       setSaving(false)
     }
@@ -50,6 +60,7 @@ function WebhookSetting({ field, label, help, name }: {
  * Configure webhook destinations and the events they receive
  */
 export default function WebhookSettings() {
+  const { t } = useTranslation()
   const [webhooks, setWebhooks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
@@ -61,12 +72,34 @@ export default function WebhookSettings() {
   const [testResult, setTestResult] = useState(null);
 
   const enabled = useLicense().hasFeature('webhooks')
-  const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: 'Generic JSON' }[id] ?? titleCase(id))
-  const labelFor = (id: string) => ({
-    all: 'All alerts except Print started and First layer done', print_started: 'Print started', first_layer_done: 'First layer done',
-    spool_low: 'Spool Low', maintenance_overdue: 'Maintenance Due',
-    printer_error: 'Printer Errors', printer_offline: 'Printer offline',
-  }[String(id).toLowerCase()] ?? titleCase(id))
+  const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: t('webhook.generic_json') }[id] ?? titleCase(id))
+  const kinds = catalog.kinds.map(kindLabel)
+  const labelFor = (code: string) => {
+    switch (String(code).toLowerCase()) {
+      case 'all': return t('webhook.all_alerts_except_print_started_and_first')
+      case 'print_complete': return t('alerts.print_complete')
+      case 'print_failed': return t('alerts.print_failed')
+      case 'print_paused': return t('notify.print_paused')
+      case 'print_cancelled': return t('notify.print_cancelled')
+      case 'printer_error': return t('webhook.printer_errors')
+      case 'spool_low': return t('alerts.spool_low')
+      case 'maintenance_overdue': return t('alerts.maintenance_due')
+      case 'job_submitted': return t('notify.job_submitted')
+      case 'job_approved': return t('notify.job_approved')
+      case 'job_rejected': return t('notify.job_rejected')
+      case 'spaghetti_detected': return t('webhook.spaghetti_detected')
+      case 'first_layer_issue': return t('webhook.first_layer_issue')
+      case 'detachment_detected': return t('webhook.detachment_detected')
+      case 'bed_cooled': return t('notify.bed_cooled')
+      case 'queue_added': return t('webhook.queue_added')
+      case 'queue_skipped': return t('webhook.queue_skipped')
+      case 'queue_failed_start': return t('webhook.queue_failed_start')
+      case 'printer_offline': return t('alert_type.printer_offline')
+      case 'first_layer_done': return t('alert_type.first_layer_done')
+      case 'print_started': return t('alert_type.print_started')
+      default: return t.locale === 'en' ? titleCase(code) : code
+    }
+  }
 
   useEffect(() => {
     loadWebhooks();
@@ -96,7 +129,7 @@ export default function WebhookSettings() {
 
   const createWebhook = async () => {
     if (gotify && !/^[^\s|]{1,256}$/u.test(appToken)) {
-      toast.error('Enter the Gotify app token');
+      toast.error(t('webhook.enter_the_gotify_app_token'));
       return;
     }
     try {
@@ -116,20 +149,20 @@ export default function WebhookSettings() {
         loadWebhooks();
       } else {
         const err = await res.json().catch(() => ({}));
-        toast.error('Failed to create webhook: ' + (typeof err.detail === 'string' ? err.detail : `HTTP ${res.status}`));
+        toast.error(t('webhook.failed_to_create_webhook_error', { error: typeof err.detail === 'string' ? err.detail : `HTTP ${res.status}` }));
       }
     } catch (err) {
-      toast.error('Failed to create webhook');
+      toast.error(t('webhook.failed_to_create_webhook'));
     }
   };
 
   const deleteWebhook = async (id) => {
-    if (!confirm('Delete this webhook?')) return;
+    if (!confirm(t('webhook.delete_this_webhook'))) return;
     try {
       await fetch(`${API_BASE}/webhooks/${id}`, { method: 'DELETE', headers: getHeaders(), credentials: 'include' });
       loadWebhooks();
     } catch (err) {
-      toast.error('Failed to delete webhook');
+      toast.error(t('webhook.failed_to_delete_webhook'));
     }
   };
 
@@ -143,7 +176,7 @@ export default function WebhookSettings() {
       });
       loadWebhooks();
     } catch (err) {
-      toast.error('Failed to update webhook');
+      toast.error(t('webhook.failed_to_update_webhook'));
     }
   };
 
@@ -174,7 +207,7 @@ export default function WebhookSettings() {
     }));
   };
 
-  if (loading) return <PageState kind="loading" className="text-[var(--brand-text-secondary)]">Loading...</PageState>;
+  if (loading) return <PageState kind="loading" className="text-[var(--brand-text-secondary)]">{t('common.loading')}</PageState>;
 
   return (
     <div className="space-y-6">
@@ -182,8 +215,8 @@ export default function WebhookSettings() {
         <div className="flex items-center gap-3">
           <Webhook className="text-[var(--brand-primary)]" size={24} />
           <div>
-            <h3 className="text-lg font-semibold">Webhooks</h3>
-            <p className="text-sm text-[var(--brand-text-secondary)]">Send alerts to {catalog.kinds.map(kindLabel).join(', ')}</p>
+            <h3 className="text-lg font-semibold">{t('settings.webhooks')}</h3>
+            <p className="text-sm text-[var(--brand-text-secondary)]">{t('webhook.send_alerts_to_kinds', { kinds: t.locale === 'en' ? kinds.join(', ') : new Intl.ListFormat(t.locale).format(kinds) })}</p>
           </div>
         </div>
         <button
@@ -192,28 +225,28 @@ export default function WebhookSettings() {
           className="flex items-center gap-2 px-3 py-1.5 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm transition-colors"
         >
           <Plus size={16} />
-          Add Webhook
+          {t('webhook.add_webhook')}
         </button>
       </div>
 
-      {!enabled && <p>Webhook alerts are not part of this plan.</p>}
+      {!enabled && <p>{t('webhook.webhook_alerts_are_not_part_of_this')}</p>}
 
       {/* Add Webhook Form */}
       {showAdd && (
         <div className="p-4 bg-[var(--brand-input-bg)] rounded-md space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium mb-1">Name</label>
+              <label className="block text-sm font-medium mb-1">{t('common.name')}</label>
               <input
                 type="text"
                 value={newWebhook.name}
                 onChange={e => setNewWebhook(prev => ({ ...prev, name: e.target.value }))}
-                placeholder="My Discord Server"
+                placeholder={t('webhook.my_discord_server')}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Type</label>
+              <label className="block text-sm font-medium mb-1">{t('common.type')}</label>
               <select
                 value={newWebhook.webhook_type}
                 onChange={e => {
@@ -229,7 +262,7 @@ export default function WebhookSettings() {
           </div>
           
           <div>
-            <label htmlFor="webhook-url" className="block text-sm font-medium mb-1">{gotify ? 'Server address' : 'Webhook URL'}</label>
+            <label htmlFor="webhook-url" className="block text-sm font-medium mb-1">{gotify ? t('webhook.server_address') : t('org.webhook_url')}</label>
             <input
               type="text"
               id="webhook-url"
@@ -247,28 +280,28 @@ export default function WebhookSettings() {
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm font-mono"
             />
             {gotify && <div className="mt-3">
-              <label htmlFor="gotify-token" className="block text-sm font-medium mb-1">App token</label>
+              <label htmlFor="gotify-token" className="block text-sm font-medium mb-1">{t('webhook.app_token')}</label>
               <input id="gotify-token" type="password" autoComplete="new-password" value={appToken}
                 onChange={e => setAppToken(e.target.value)}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Create an application in Gotify and paste its token.</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('webhook.create_an_application_in_gotify_and_paste')}</p>
             </div>}
             {newWebhook.webhook_type === 'ntfy' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter your ntfy topic URL. A self-hosted ntfy server on your own network needs the setting below.</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('webhook.enter_your_ntfy_topic_url_a_self')}</p>
             )}
             {newWebhook.webhook_type === 'telegram' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Format: <code className="text-[var(--brand-primary)]">bot_token|chat_id</code> — Get a bot token from <code className="text-[var(--brand-primary)]">@BotFather</code>, chat ID from <code className="text-[var(--brand-primary)]">@userinfobot</code></p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_get_a_bot_token_from', { code: '{code}' }), 'bot_token|chat_id', '@BotFather', '@userinfobot')}</p>
             )}
             {newWebhook.webhook_type === 'pushover' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Format: <code className="text-[var(--brand-primary)]">user_key|api_token</code> — your Pushover user key and an application API token.</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_your_pushover_user_key_and', { code: '{code}' }), 'user_key|api_token')}</p>
             )}
             {newWebhook.webhook_type === 'whatsapp' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Format: <code className="text-[var(--brand-primary)]">phone_number_id|recipient_phone|access_token</code> — from your Meta WhatsApp Business (Cloud API) app.</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{formatExample(t('webhook.format_code_from_your_meta_whatsapp_business', { code: '{code}' }), 'phone_number_id|recipient_phone|access_token')}</p>
             )}
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-2">Alert Types</label>
+            <label className="block text-sm font-medium mb-2">{t('webhook.alert_types')}</label>
             <div className="flex flex-wrap gap-2">
               {catalog.alertTypes.map(type => (
                 <button
@@ -284,7 +317,7 @@ export default function WebhookSettings() {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave empty to receive all alerts except Print started and First layer done. Select either alert to receive it.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('webhook.leave_empty_to_receive_all_alerts_except')}</p>
           </div>
 
           <div className="flex justify-end gap-2">
@@ -292,26 +325,26 @@ export default function WebhookSettings() {
               onClick={() => { setShowAdd(false); setAppToken('') }}
               className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-input-bg)] rounded-md text-sm"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               onClick={createWebhook}
               disabled={!newWebhook.url || (gotify && !appToken)}
               className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm disabled:opacity-50"
             >
-              Create Webhook
+              {t('webhook.create_webhook')}
             </button>
           </div>
         </div>
       )}
 
       {enabled && user?.role === 'admin' && !user.group_id && <>
-        <WebhookSetting field="allow_private" name="private network"
-          label="Allow Gotify, ntfy and generic webhooks to send to private network addresses"
-          help="Turning this on lets platform administrators send alerts to services on your local network." />
-        <WebhookSetting field="enabled" name="camera photo"
-          label="Attach a camera photo to alerts (Experimental)"
-          help="ODIN can send a camera still to Discord, Telegram, ntfy and Pushover webhooks. The image leaves this server. Never sent for controlled work or in ITAR mode. Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later." />
+        <WebhookSetting field="allow_private"
+          label={t('webhook.allow_gotify_ntfy_and_generic_webhooks_to')}
+          help={t('webhook.turning_this_on_lets_platform_administrators_send')} />
+        <WebhookSetting field="enabled"
+          label={t('webhook.attach_a_camera_photo_to_alerts_experimental')}
+          help={t('webhook.odin_can_send_a_camera_still_to')} />
       </>}
 
       {/* Webhook List */}
@@ -319,7 +352,7 @@ export default function WebhookSettings() {
         {webhooks.length === 0 && !showAdd && (
           <div className="text-center py-8 text-[var(--brand-text-muted)]">
             <MessageSquare size={32} className="mx-auto mb-2 opacity-50" />
-            <p>No webhooks configured</p>
+            <p>{t('webhook.no_webhooks_configured')}</p>
           </div>
         )}
 
@@ -345,7 +378,7 @@ export default function WebhookSettings() {
                   onClick={() => testWebhook(webhook.id)}
                   disabled={!enabled || testing === webhook.id}
                   className="p-2 text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-                  title="Test"
+                  title={t('webhook.test')}
                 >
                   <TestTube size={16} className={testing === webhook.id ? 'animate-pulse' : ''} />
                 </button>
@@ -356,9 +389,9 @@ export default function WebhookSettings() {
                     webhook.is_enabled ? 'bg-green-900/50 text-green-400' : 'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]'
                   }`}
                 >
-                  {enabled && webhook.is_enabled ? 'Enabled' : 'Disabled'}
+                  {enabled && webhook.is_enabled ? t('auditIntegrity.enabled') : t('admin.disabled')}
                 </button>
-                <button aria-label="Delete webhook"
+                <button aria-label={t('webhook.delete_webhook')}
                   onClick={() => deleteWebhook(webhook.id)}
                   className="p-2 text-[var(--brand-text-secondary)] hover:text-red-400 hover:bg-red-900/50 rounded-md transition-colors"
                 >
@@ -367,7 +400,7 @@ export default function WebhookSettings() {
               </div>
             </div>
             {webhook.alert_types === null ? (
-              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">All alerts except Print started and First layer done</div>
+              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">{t('webhook.all_alerts_except_print_started_and_first')}</div>
             ) : webhook.alert_types?.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1">
                 {webhook.alert_types.map(type => (
@@ -377,7 +410,7 @@ export default function WebhookSettings() {
                 ))}
               </div>
             ) : (
-              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">No alerts selected</div>
+              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">{t('webhook.no_alerts_selected')}</div>
             )}
           </div>
         ))}

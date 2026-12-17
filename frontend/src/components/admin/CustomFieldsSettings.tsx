@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { customFields as customFieldsApi } from '../../api/inventory'
@@ -5,17 +6,6 @@ import type { ApiError } from '../../api/client'
 import type { CustomFieldDefinition, CustomFieldEntity, CustomFieldType } from '../../types/inventory'
 import { getCurrentUser } from '../../permissions'
 import { Button, Modal, TabBar } from '../ui'
-
-const FIELD_TYPE_LABELS: Record<CustomFieldType, string> = {
-  text: 'Text',
-  integer: 'Whole number',
-  integer_range: 'Whole-number range',
-  float: 'Decimal number',
-  float_range: 'Decimal range',
-  datetime: 'Date and time',
-  boolean: 'Yes / No',
-  choice: 'Choice',
-}
 
 const FIELD_TYPE_OPTIONS: CustomFieldType[] = [
   'text',
@@ -44,6 +34,17 @@ function parseChoiceLines(raw: string): string[] {
 }
 
 export default function CustomFieldsSettings() {
+  const { t } = useTranslation()
+  const FIELD_TYPE_LABELS: Record<CustomFieldType, string> = {
+    text: t('labels.text'),
+    integer: t('customFields.whole_number'),
+    integer_range: t('customFields.whole_number_range'),
+    float: t('customFields.decimal_number'),
+    float_range: t('customFields.decimal_range'),
+    datetime: t('customFields.date_and_time'),
+    boolean: t('customFields.yes_no'),
+    choice: t('customFields.choice'),
+  }
   const principal = getCurrentUser()
   const client = useQueryClient()
   const [entity, setEntity] = useState<CustomFieldEntity>('spool')
@@ -73,7 +74,7 @@ export default function CustomFieldsSettings() {
       invalidate()
       setModal(null)
     },
-    onError: (err: Error) => setFormError(err.message || 'Could not add the custom field.'),
+    onError: (err: Error) => setFormError(err.message || t('customFields.could_not_add_the_custom_field')),
   })
 
   const updateMutation = useMutation({
@@ -89,7 +90,7 @@ export default function CustomFieldsSettings() {
         setForcePrompt(err.message)
         setFormError('')
       } else {
-        setFormError(err.message || 'Could not update the custom field.')
+        setFormError(err.message || t('customFields.could_not_update_the_custom_field'))
       }
     },
   })
@@ -105,7 +106,7 @@ export default function CustomFieldsSettings() {
       invalidate()
       setModal(null)
     },
-    onError: (err: Error) => setFormError(err.message || 'Could not delete the custom field.'),
+    onError: (err: Error) => setFormError(err.message || t('customFields.could_not_delete_the_custom_field')),
   })
 
   const isAdmin = principal?.role === 'admin'
@@ -150,22 +151,22 @@ export default function CustomFieldsSettings() {
     const key = keyInput.trim()
     const label = labelInput.trim()
     if (!KEY_RE.test(key)) {
-      setFormError('Key must be 1 to 40 lowercase letters, digits, or underscores, starting with a letter.')
+      setFormError(t('customFields.key_must_be_1_to_40_lowercase'))
       return
     }
     if (!label || label.length > 80) {
-      setFormError('Enter a label up to 80 characters.')
+      setFormError(t('customFields.enter_a_label_up_to_80_characters'))
       return
     }
     let choices: string[] | undefined
     if (fieldType === 'choice') {
       choices = parseChoiceLines(choicesText)
       if (choices.length < 1 || choices.length > 50) {
-        setFormError('Enter between 1 and 50 choices, one per line.')
+        setFormError(t('customFields.enter_between_1_and_50_choices_one_label'))
         return
       }
       if (new Set(choices).size !== choices.length) {
-        setFormError('Choices must be distinct.')
+        setFormError(t('customFields.choices_must_be_distinct'))
         return
       }
     }
@@ -185,18 +186,18 @@ export default function CustomFieldsSettings() {
     setFormError('')
     const label = labelInput.trim()
     if (!label || label.length > 80) {
-      setFormError('Enter a label up to 80 characters.')
+      setFormError(t('customFields.enter_a_label_up_to_80_characters'))
       return
     }
     const data: { label?: string; choices?: string[]; force?: boolean } = { label }
     if (modal.field.field_type === 'choice') {
       const choices = parseChoiceLines(choicesText)
       if (choices.length < 1 || choices.length > 50) {
-        setFormError('Enter between 1 and 50 choices, one per line.')
+        setFormError(t('customFields.enter_between_1_and_50_choices_one_label'))
         return
       }
       if (new Set(choices).size !== choices.length) {
-        setFormError('Choices must be distinct.')
+        setFormError(t('customFields.choices_must_be_distinct'))
         return
       }
       data.choices = choices
@@ -205,12 +206,13 @@ export default function CustomFieldsSettings() {
     updateMutation.mutate({ id: modal.field.id, data })
   }
 
+  const [beforeLabel, betweenFields, afterKey] = t('customFields.delete_custom_field_label_key', { label: '{label}', key: '{key}' }).split(/\{(?:label|key)\}/)
   const modalTitle =
     modal?.kind === 'create'
-      ? `Add ${entity} custom field`
+      ? (entity === 'spool' ? t('customFields.add_spool_custom_field') : t('customFields.add_filament_custom_field'))
       : modal?.kind === 'edit'
-        ? 'Edit custom field'
-        : 'Delete custom field'
+        ? t('customFields.edit_custom_field')
+        : t('customFields.delete_custom_field')
 
   const inputClass =
     'w-full min-w-0 min-h-11 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]'
@@ -219,14 +221,14 @@ export default function CustomFieldsSettings() {
     <section className="max-w-2xl min-w-0 space-y-4 border-t border-[var(--brand-card-border)] pt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold">Custom fields</h2>
+          <h2 className="text-lg font-semibold">{t('spoolImport.custom')}</h2>
           <p className="text-sm text-[var(--brand-text-muted)]">
-            Define extra details to store and filter on spools and filaments.
+            {t('customFields.define_extra_details_to_store_and_filter')}
           </p>
         </div>
         {isAdmin && (
           <Button className="min-h-11" disabled={items.length >= 30} onClick={openCreate}>
-            Add custom field
+            {t('customFields.add_custom_field')}
           </Button>
         )}
       </div>
@@ -234,14 +236,14 @@ export default function CustomFieldsSettings() {
       <TabBar
         variant="segment"
         tabs={[
-          { value: 'spool', label: 'Spools' },
-          { value: 'filament', label: 'Filaments' },
+          { value: 'spool', label: t('nav.spools') },
+          { value: 'filament', label: t('floor.filaments') },
         ]}
         active={entity}
         onChange={val => setEntity(val as CustomFieldEntity)}
       />
 
-      {fieldsQuery.isLoading && <p className="text-sm text-[var(--brand-text-muted)]">Loading custom fields…</p>}
+      {fieldsQuery.isLoading && <p className="text-sm text-[var(--brand-text-muted)]">{t('customFields.loading_custom_fields')}</p>}
       {fieldsQuery.error && <p role="alert" className="text-sm text-red-400">{(fieldsQuery.error as Error).message}</p>}
       {reorderMutation.error && (
         <p role="alert" className="text-sm text-red-400">{(reorderMutation.error as Error).message}</p>
@@ -249,7 +251,7 @@ export default function CustomFieldsSettings() {
 
       {!fieldsQuery.isLoading && items.length === 0 && (
         <p className="text-sm text-[var(--brand-text-muted)]">
-          No custom fields defined for {entity === 'spool' ? 'spools' : 'filaments'} yet.
+          {entity === 'spool' ? t('customFields.no_custom_fields_defined_for_spools_yet') : t('customFields.no_custom_fields_defined_for_filaments_yet')}
         </p>
       )}
 
@@ -276,17 +278,17 @@ export default function CustomFieldsSettings() {
                     </code>
                     <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">
                       {FIELD_TYPE_LABELS[field.field_type]}
-                      {field.field_type === 'choice' && field.multi_choice ? ' (multiple)' : ''}
+                      {field.field_type === 'choice' && field.multi_choice ? t('customFields.multiple') : ''}
                     </span>
                     {entity === 'spool' && field.org_id === null && (
                       <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]">
-                        Shared
+                        {t('customFields.shared')}
                       </span>
                     )}
                   </div>
                   {field.field_type === 'choice' && field.choices && (
                     <p className="text-xs text-[var(--brand-text-muted)] break-words">
-                      Choices: {field.choices.join(', ')}
+                      {t('customFields.choices_choices', { choices: t.locale === 'en' ? field.choices.join(', ') : new Intl.ListFormat(t.locale).format(field.choices.map(String)) })}
                     </p>
                   )}
                 </div>
@@ -298,38 +300,38 @@ export default function CustomFieldsSettings() {
                       size="sm"
                       className="min-h-11 sm:min-h-0"
                       disabled={!canMoveUp || reorderMutation.isPending}
-                      aria-label={`Move ${field.label} up`}
+                      aria-label={t('customFields.move_label_up', { label: field.label })}
                       onClick={() => handleMove(scope, index, -1)}
                     >
-                      Up
+                      {t('customFields.up')}
                     </Button>
                     <Button
                       variant="secondary"
                       size="sm"
                       className="min-h-11 sm:min-h-0"
                       disabled={!canMoveDown || reorderMutation.isPending}
-                      aria-label={`Move ${field.label} down`}
+                      aria-label={t('customFields.move_label_down', { label: field.label })}
                       onClick={() => handleMove(scope, index, 1)}
                     >
-                      Down
+                      {t('customFields.down')}
                     </Button>
                     <Button
                       variant="secondary"
                       size="sm"
                       className="min-h-11 sm:min-h-0"
-                      aria-label={`Edit ${field.label}`}
+                      aria-label={t('customFields.edit_label', { label: field.label })}
                       onClick={() => openEdit(field)}
                     >
-                      Edit
+                      {t('common.edit')}
                     </Button>
                     <Button
                       variant="danger"
                       size="sm"
                       className="min-h-11 sm:min-h-0"
-                      aria-label={`Delete ${field.label}`}
+                      aria-label={t('customFields.delete_label', { label: field.label })}
                       onClick={() => openDelete(field)}
                     >
-                      Delete
+                      {t('common.delete')}
                     </Button>
                   </div>
                 )}
@@ -346,7 +348,7 @@ export default function CustomFieldsSettings() {
               {formError && <p role="alert" className="text-sm text-red-400">{formError}</p>}
               <div>
                 <label htmlFor="cf-label" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                  Label
+                  {t('customFields.label')}
                 </label>
                 <input
                   id="cf-label"
@@ -355,13 +357,13 @@ export default function CustomFieldsSettings() {
                   required
                   value={labelInput}
                   onChange={e => setLabelInput(e.target.value)}
-                  placeholder="Purchase order, Drying chamber…"
+                  placeholder={t('customFields.purchase_order_drying_chamber')}
                   className={inputClass}
                 />
               </div>
               <div>
                 <label htmlFor="cf-key" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                  Key
+                  {t('customFields.key')}
                 </label>
                 <input
                   id="cf-key"
@@ -374,12 +376,12 @@ export default function CustomFieldsSettings() {
                   className={`${inputClass} font-mono`}
                 />
                 <p className="text-xs text-[var(--brand-text-muted)] mt-1">
-                  Lowercase letters, digits, and underscores, starting with a letter. Cannot be changed later.
+                  {t('customFields.lowercase_letters_digits_and_underscores_starting_with')}
                 </p>
               </div>
               <div>
                 <label htmlFor="cf-type" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                  Type
+                  {t('common.type')}
                 </label>
                 <select
                   id="cf-type"
@@ -396,14 +398,14 @@ export default function CustomFieldsSettings() {
                 <div className="space-y-3">
                   <div>
                     <label htmlFor="cf-choices" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                      Choices (one per line)
+                      {t('customFields.choices_one_per_line')}
                     </label>
                     <textarea
                       id="cf-choices"
                       rows={4}
                       value={choicesText}
                       onChange={e => setChoicesText(e.target.value)}
-                      placeholder={'Option A\nOption B'}
+                      placeholder={t('customFields.option_a_option_b')}
                       className={inputClass}
                     />
                   </div>
@@ -413,16 +415,16 @@ export default function CustomFieldsSettings() {
                       checked={multiChoice}
                       onChange={e => setMultiChoice(e.target.checked)}
                     />
-                    <span>Allow multiple choices</span>
+                    <span>{t('customFields.allow_multiple_choices')}</span>
                   </label>
                 </div>
               )}
               <div data-modal-footer className="flex gap-3 pt-2">
                 <Button type="button" variant="secondary" className="flex-1 min-h-11" onClick={() => setModal(null)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button type="submit" className="flex-1 min-h-11" disabled={createMutation.isPending}>
-                  {createMutation.isPending ? 'Adding…' : 'Add field'}
+                  {createMutation.isPending ? t('customFields.adding') : t('customFields.add_field')}
                 </Button>
               </div>
             </form>
@@ -447,17 +449,17 @@ export default function CustomFieldsSettings() {
                     disabled={updateMutation.isPending}
                     onClick={() => submitEdit(true)}
                   >
-                    Remove choices anyway
+                    {t('customFields.remove_choices_anyway')}
                   </Button>
                 </div>
               )}
               <div className="text-xs text-[var(--brand-text-muted)] space-y-1">
-                <p>Key: <code className="font-mono">{modal.field.key}</code></p>
-                <p>Type: {FIELD_TYPE_LABELS[modal.field.field_type]}</p>
+                <p>{t('customFields.key_2')} <code className="font-mono">{modal.field.key}</code></p>
+                <p>{t('customFields.type')} {FIELD_TYPE_LABELS[modal.field.field_type]}</p>
               </div>
               <div>
                 <label htmlFor="cf-edit-label" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                  Label
+                  {t('customFields.label')}
                 </label>
                 <input
                   id="cf-edit-label"
@@ -472,7 +474,7 @@ export default function CustomFieldsSettings() {
               {modal.field.field_type === 'choice' && (
                 <div>
                   <label htmlFor="cf-edit-choices" className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                    Choices (one per line)
+                    {t('customFields.choices_one_per_line')}
                   </label>
                   <textarea
                     id="cf-edit-choices"
@@ -488,10 +490,10 @@ export default function CustomFieldsSettings() {
               )}
               <div data-modal-footer className="flex gap-3 pt-2">
                 <Button type="button" variant="secondary" className="flex-1 min-h-11" onClick={() => setModal(null)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button type="submit" className="flex-1 min-h-11" disabled={updateMutation.isPending}>
-                  {updateMutation.isPending ? 'Saving…' : 'Save changes'}
+                  {updateMutation.isPending ? t('common.saving') : t('customFields.save_changes')}
                 </Button>
               </div>
             </form>
@@ -501,14 +503,14 @@ export default function CustomFieldsSettings() {
             <div className="space-y-4 min-w-0">
               {formError && <p role="alert" className="text-sm text-red-400">{formError}</p>}
               <p className="text-sm text-[var(--brand-text-secondary)]">
-                Delete custom field <strong>{modal.field.label}</strong> (<code className="font-mono">{modal.field.key}</code>)?
+                {beforeLabel}<strong>{modal.field.label}</strong>{betweenFields}<code className="font-mono">{modal.field.key}</code>{afterKey}
               </p>
               <p className="text-sm text-[var(--brand-text-muted)]">
-                Existing spool and filament records are not rewritten. Stored values under this key will no longer be shown or accepted, and creating a field later with the same key and type will show them again.
+                {t('customFields.existing_spool_and_filament_records_are_not')}
               </p>
               <div data-modal-footer className="flex gap-3 pt-2">
                 <Button type="button" variant="secondary" className="flex-1 min-h-11" onClick={() => setModal(null)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   type="button"
@@ -517,7 +519,7 @@ export default function CustomFieldsSettings() {
                   disabled={deleteMutation.isPending}
                   onClick={() => deleteMutation.mutate(modal.field.id)}
                 >
-                  {deleteMutation.isPending ? 'Deleting…' : 'Delete field'}
+                  {deleteMutation.isPending ? t('customFields.deleting') : t('customFields.delete_field')}
                 </Button>
               </div>
             </div>

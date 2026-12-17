@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import type { Translate } from '../../i18n/translate'
 import { useRef, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -9,8 +11,8 @@ import { Button, Card } from '../ui'
 
 type Choice = { id: number; name: string; printing?: boolean; finishing?: boolean; recovery?: boolean }
 
-function confirmRemoval(row: Choice) {
-  return window.confirm(`Remove ${row.name} from the selection? Its current print can finish, but it cannot start another print.`)
+function confirmRemoval(row: Choice, t: Translate) {
+  return window.confirm(t('licenseSelection.remove_name_from_the_selection_its_current', { name: row.name }))
 }
 
 async function loadChoices() {
@@ -33,18 +35,19 @@ async function loadChoices() {
 function Choices({ title, rows, selected, limit, change }: {
   title: string; rows: Choice[]; selected: number[]; limit: number; change: (ids: number[], confirmedId?: number) => void
 }) {
+  const { t } = useTranslation()
   const positions = new Map(selected.map((id, index) => [id, index]))
   const ordered = [...rows].sort((a, b) => (positions.get(a.id) ?? limit) - (positions.get(b.id) ?? limit))
   return (
     <fieldset className="min-w-0">
-      <legend className="font-semibold">{title} ({selected.length} of {limit} chosen)</legend>
+      <legend className="font-semibold">{t('licenseSelection.title_selected_of_limit_chosen', { title, selected: selected.length, limit })}</legend>
       <ul className="divide-y divide-[var(--brand-card-border)]">
         {ordered.map(row => {
           const index = positions.get(row.id)
           const chosen = index !== undefined
           const toggle = () => {
             const needsConfirmation = chosen && row.printing
-            if (needsConfirmation && !confirmRemoval(row)) return
+            if (needsConfirmation && !confirmRemoval(row, t)) return
             change(chosen ? selected.filter(id => id !== row.id) : [...selected, row.id], needsConfirmation ? row.id : undefined)
           }
           const move = (offset: number) => {
@@ -60,15 +63,15 @@ function Choices({ title, rows, selected, limit, change }: {
                 <input type="checkbox" checked={chosen} onChange={toggle}
                   disabled={row.recovery || (!chosen && selected.length >= limit)} />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{row.name}
-                  {row.recovery && <span className="block text-sm">Recovery administrator</span>}
-                  {row.finishing && <span className="block text-sm">Finishing current print</span>}
+                  {row.recovery && <span className="block text-sm">{t('licenseSelection.recovery_administrator')}</span>}
+                  {row.finishing && <span className="block text-sm">{t('licenseSelection.finishing_current_print')}</span>}
                 </span>
               </label>
               {chosen && selected.length > 1 && <>
                 <Button type="button" variant="secondary" className="min-h-11 min-w-11" icon={ArrowUp}
-                  aria-label={`Move ${row.name} up`} disabled={index === 0} onClick={() => move(-1)} />
+                  aria-label={t('licenseSelection.move_name_up', { name: row.name })} disabled={index === 0} onClick={() => move(-1)} />
                 <Button type="button" variant="secondary" className="min-h-11 min-w-11" icon={ArrowDown}
-                  aria-label={`Move ${row.name} down`} disabled={index === selected.length - 1} onClick={() => move(1)} />
+                  aria-label={t('licenseSelection.move_name_down', { name: row.name })} disabled={index === selected.length - 1} onClick={() => move(1)} />
               </>}
             </li>
           )
@@ -81,6 +84,7 @@ function Choices({ title, rows, selected, limit, change }: {
 type Roster = NonNullable<Awaited<ReturnType<typeof loadChoices>>>
 
 export function SelectionForm({ roster, reload }: { roster: Roster; reload: (message: string) => void }) {
+  const { t } = useTranslation()
   const { policy } = roster
   const [draft, setDraft] = useState<Pick<Selection, 'printers' | 'users'>>(policy)
   const confirmedRemovals = useRef(new Set<number>())
@@ -97,18 +101,18 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
       const confirmed = removed.filter(p => confirmedRemovals.current.has(p.id)).map(p => p.id)
       try {
         await licenseSelection.save(draft.printers, draft.users, policy.revision, confirmed.length ? confirmed : undefined)
-        reload('Your choices were saved.')
+        reload(t('licenseSelection.your_choices_were_saved'))
         return
       } catch (e) {
         const failure = e as ApiError
         if (failure.status === 409) {
-          reload(failure.message + ' The latest choices have been loaded.')
+          reload(t('licenseSelection.message_the_latest_choices_have_been_loaded', { message: failure.message }))
           return
         }
         const id = (failure.detail as { resource_id?: number } | undefined)?.resource_id
         const row = removed.find(p => p.id === id && !confirmed.includes(p.id))
         if (failure.status === 422 && failure.code === 'license_print_confirmation_required' && row) {
-          if (confirmRemoval(row)) {
+          if (confirmRemoval(row, t)) {
             confirmedRemovals.current.add(row.id)
             continue
           }
@@ -121,17 +125,16 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
     }
   }
   const count = limit('printers')
-  const choice = count === 1 ? 'printer that stays' : 'printers that stay'
   return (
     <Card padding="lg">
-      <h3 className="font-semibold" id="license-choices">Active printers and users</h3>
+      <h3 className="font-semibold" id="license-choices">{t('licenseSelection.active_printers_and_users')}</h3>
       <p className="my-2 text-sm">{count < roster.printers.length
-        ? count === 0 ? 'The license does not cover any printers. All printer history is kept.' : `Choose the ${count} ${choice} active. The others keep all their history and can be chosen again at any time.`
-        : 'All active printers are covered.'}</p>
-      <p className="mb-4 text-sm">To change a choice, clear it first, then choose a replacement. Move your first choices to the top.</p>
+        ? count === 0 ? t('licenseSelection.the_license_does_not_cover_any_printers') : t('licenseSelection.choose_the_count_printer_that_stays_active', { count })
+        : t('licenseSelection.all_active_printers_are_covered')}</p>
+      <p className="mb-4 text-sm">{t('licenseSelection.to_change_a_choice_clear_it_first')}</p>
       <fieldset disabled={saving} aria-labelledby="license-choices" className="min-w-0 space-y-4">
         {(['printers', 'users'] as const).map(kind => (
-          <Choices key={kind} title={kind === 'printers' ? 'Printers' : 'Users'} rows={roster[kind]}
+          <Choices key={kind} title={kind === 'printers' ? t('nav.printers') : t('permissions.users')} rows={roster[kind]}
             selected={draft[kind]} limit={limit(kind)}
             change={(ids, confirmedId) => {
               if (kind === 'printers') {
@@ -142,24 +145,25 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
               setDraft({ ...draft, [kind]: ids })
             }} />
         ))}
-        {!complete && <p role="status">Fill all available places before saving.</p>}
+        {!complete && <p role="status">{t('licenseSelection.fill_all_available_places_before_saving')}</p>}
         {error && <p role="alert">{error}</p>}
-        <Button type="button" className="min-h-11" disabled={!complete || saving} onClick={save}>Save choices</Button>
+        <Button type="button" className="min-h-11" disabled={!complete || saving} onClick={save}>{t('licenseSelection.save_choices')}</Button>
       </fieldset>
     </Card>
   )
 }
 
 export default function LicenseSelection({ audience }: { audience: string }) {
+  const { t } = useTranslation()
   const [message, setMessage] = useState('')
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ['license-selection', audience], queryFn: loadChoices,
     retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
-  if (isFetching) return <p role="status">Loading choices…</p>
+  if (isFetching) return <p role="status">{t('licenseSelection.loading_choices')}</p>
   if (error) {
     if ((error as ApiError).status === 403) return null
-    return <p role="alert">{error.message} <Button className="min-h-11" onClick={() => refetch()}>Try again</Button></p>
+    return <p role="alert">{error.message} <Button className="min-h-11" onClick={() => refetch()}>{t('common.try_again')}</Button></p>
   }
   if (!data) return null
   return <>

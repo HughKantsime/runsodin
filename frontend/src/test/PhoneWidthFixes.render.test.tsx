@@ -7,6 +7,7 @@ import NeedsYouBanner from '../components/foundry/NeedsYouBanner'
 import { translator } from '../i18n/translate'
 import AmsDryingControls from '../components/printers/AmsDryingControls'
 import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
+import LicenseTab from '../components/admin/LicenseTab'
 import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
@@ -74,6 +75,7 @@ import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
 import GeneralTab from '../components/admin/GeneralTab'
+import Permissions from '../pages/admin/Permissions'
 import Settings from '../pages/admin/Settings'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
@@ -200,6 +202,76 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits the %s license screen at 360 and 1280 px', async locale => {
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: locale, trial: true, valid: false, expired: true, tier: 'community' })))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', () => ({ matches: width < 640, addEventListener: noop, removeEventListener: noop }))
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
+          const view = mount(<I18nProvider><LicenseTab /></I18nProvider>, client)
+          await view.findByTestId('license-trial-status')
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/settings">${html}</main></body></html>`)
+          expect(await page.getByText(translator(locale)('license.trial_ended')).isVisible()).toBe(true)
+          expect(await page.locator('button').evaluateAll(buttons => buttons.length > 0 && buttons.every(el => {
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1
+          }))).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each(['de', 'it'] as const)('fits the %s permissions screen at 360 and 1280 px', async locale => {
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: locale })))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', () => ({ matches: width < 640, addEventListener: noop, removeEventListener: noop }))
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          client.setQueryData(['permissions'], { page_access: { dashboard: ['admin'] }, action_access: { 'orders.shopify_manage': ['admin'] } })
+          const view = mount(<I18nProvider><Permissions /></I18nProvider>, client)
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/permissions">${html}</main></body></html>`)
+          const switches = page.locator('table [role=switch]')
+          expect(await switches.count()).toBe(6)
+          for (const control of await switches.all()) {
+            await control.scrollIntoViewIfNeeded()
+            expect(await control.evaluate(el => {
+              const rect = el.getBoundingClientRect()
+              return rect.left >= 0 && rect.right <= innerWidth
+            })).toBe(true)
+          }
+          expect(await page.locator('th, td').evaluateAll(cells => cells.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
 
   it.each(['de', 'it'] as const)('keeps every %s settings tab reachable at 360 and 1280 px', async locale => {
     const t = translator(locale)
