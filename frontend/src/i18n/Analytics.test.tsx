@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DisplayCurrency } from '../contexts/DisplayCurrency'
 import { I18nProvider } from '../contexts/I18nContext'
+import { metricFormat } from '../pages/analytics/metricFormat'
 import Analytics from '../pages/analytics/Analytics'
 import PrintLog from '../pages/analytics/PrintLog'
 import Utilization from '../pages/analytics/Utilization'
@@ -46,6 +47,26 @@ for (const locale of ['de', 'ja'] as const) {
     </MemoryRouter></QueryClientProvider>)
   }
 
+  it(`formats numeric strings and leaves missing metrics unitless in ${locale}`, () => {
+    const { number, percent, hours } = metricFormat(t)
+    const text = locale === 'de' ? '1,20' : '1.20'
+    expect(number('1.2', 2)).toBe(text)
+    expect(hours('1.2', 2)).toBe(t('metrics.hours', { value: text }))
+    expect(percent('1.2', 2)).toBe(text + (locale === 'de' ? '\u00a0%' : '%'))
+    for (const value of [undefined, null, '', ' ', 'invalid', NaN, Infinity]) {
+      for (const format of [number, percent, hours]) expect(format(value)).toBe(t('common.unknown'))
+    }
+  })
+
+  it(`keeps the printer defaults for missing rates and average duration in ${locale}`, () => {
+    mount({ ...analytics, printer_stats: [{ id: 1, name: 'Test printer', completed_jobs: 0 }] })
+    const printer = within(screen.getByText('Test printer').parentElement!.parentElement!.parentElement!)
+    expect(printer.getByText(locale === 'de' ? '100 %' : '100%')).toBeVisible()
+    expect(printer.getByText(locale === 'de' ? '0 %' : '0%')).toBeVisible()
+    expect(printer.getByText(t('metrics.average', { hours: 0 }))).toBeVisible()
+    expect(printer.getByText(t('common.unknown'))).toBeVisible()
+  })
+
   it(`renders empty Analytics sections in ${locale}`, async () => {
     mount({ summary: { total_jobs: 0, completed_jobs: 0, pending_jobs: 0, total_models: 0, total_print_hours: 0, total_revenue: 0 },
       printer_stats: [], top_by_hour: [], worst_performers: [], jobs_by_date: {} })
@@ -77,8 +98,8 @@ for (const locale of ['de', 'ja'] as const) {
 
   it(`keeps raw print status filters and names in the ${locale} log`, () => {
     mount({ total: 2, items: [
-      { id: 1, print_name: 'Unnamed print', status: 'failed', filament_used_grams: 1.2 },
-      { id: 2, status: 'future_status' },
+      { id: 1, print_name: 'Unnamed print', status: 'failed', filament_used_grams: '1.2' },
+      { id: 2, status: 'future_status', filament_used_grams: '' },
     ] }, 'log')
     expect(screen.getByRole('option', { name: t('jobs.failed') })).toHaveValue('failed')
     const table = within(screen.getByRole('table'))
@@ -86,6 +107,7 @@ for (const locale of ['de', 'ja'] as const) {
     expect(table.getByText(t('common.unnamed_print'))).toBeVisible()
     expect(table.getByText(t('jobs.failed'))).toBeVisible()
     expect(table.getByText('future_status')).toBeVisible()
+    expect(table.getByText(t('common.unknown'))).toBeVisible()
     expect(table.getByText(locale === 'de' ? '1,2g' : '1.2g')).toBeInTheDocument()
   })
 

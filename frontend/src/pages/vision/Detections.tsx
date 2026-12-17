@@ -41,15 +41,15 @@ const STATUS_META = {
   informational: { color: 'text-sky-400', bg: 'bg-sky-500/15' },
 }
 
-const sourceOf = (det) => det.source ?? 'vigil'
+const sourceOf = (det) => det.source === 'printer' ? 'printer' : 'vigil'
 
 function SourceMarker({ det }) {
   const { t } = useTranslation()
   const source = sourceOf(det)
   const printerTitle = printerReport(det)?.fromExtruder ? t('vis.reported_by_the_printer') : t('vis.reported_by_the_printer_s_own_camera')
-  return <span data-source={source} title={source === 'printer' ? printerTitle : source === 'vigil' ? t('vis.detected_by_vigil_ai') : source}
+  return <span data-source={source} title={source === 'printer' ? printerTitle : t('vis.detected_by_vigil_ai')}
     className="shrink-0 px-1.5 py-0.5 rounded-md text-xs font-medium border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]">
-    {source === 'printer' ? t('common.printer') : source === 'vigil' ? 'Vigil' : source}
+    {source === 'printer' ? t('common.printer') : 'Vigil'}
   </span>
 }
 

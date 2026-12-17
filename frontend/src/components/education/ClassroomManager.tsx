@@ -115,7 +115,7 @@ export default function ClassroomManager({ centers }: { centers: EducationCostCe
           </div>
           <span className={`inline-flex w-fit items-center gap-2 rounded-md border px-2.5 py-1 text-xs ${status?.connected ? 'border-[var(--status-completed)] text-[var(--status-completed)]' : 'border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]'}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${status?.connected ? 'bg-[var(--status-completed)]' : 'bg-[var(--status-pending)]'}`} />
-            {status?.connected ? t('setupPrinter.connected') : status?.state === 'reconnect_required' ? t('edu.reconnect_required') : status?.state && status.state !== 'not_connected' ? status.state : t('edu.not_connected')}
+            {status?.connected ? t('setupPrinter.connected') : status?.state === 'reconnect_required' ? t('edu.reconnect_required') : t('edu.not_connected')}
           </span>
         </div>
       </Card>

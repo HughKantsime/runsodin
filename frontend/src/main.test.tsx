@@ -321,3 +321,20 @@ it.each(['denied', 'offline', 'late'])('ignores a %s public language response', 
   expect(ja.load).not.toHaveBeenCalled()
   expect(saved()).toBeNull()
 })
+
+it.each([false, true])('allows a slow farm catalogue only while still before sign-in (left page: %s)', async left => {
+  history.replaceState(null, '', '/login')
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: 'ja' })))
+  await act(async () => { await import('./main') })
+  await ja.started
+  act(() => vi.advanceTimersByTime(3001))
+  if (left) {
+    await act(async () => {
+      history.pushState(null, '', '/account')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+  }
+  await act(async () => { ja.finish(); await vi.dynamicImportSettled() })
+  expect(screen()).toBe(left ? 'Dashboard' : 'ホーム')
+  expect(saved()).toBeNull()
+})

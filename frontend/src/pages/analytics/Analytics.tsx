@@ -88,23 +88,24 @@ function PrinterUtilization({ data }) {
         {sorted.map((printer) => {
           const pct = printer.utilization_pct || 0
           const barColor = pct >= 70 ? 'green' : pct >= 40 ? 'yellow' : 'red'
-          const successColor = printer.success_rate >= 95 ? 'text-green-400' : printer.success_rate >= 80 ? 'text-yellow-400' : 'text-red-400'
+          const successRate = printer.success_rate ?? 100
+          const successColor = successRate >= 95 ? 'text-green-400' : successRate >= 80 ? 'text-yellow-400' : 'text-red-400'
           return (
             <div key={printer.id}>
               <div className="flex items-center justify-between mb-1.5">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{printer.name}</span>
                   <span className={`text-xs ${successColor}`}>
-                    {percent(printer.success_rate)}
+                    {percent(successRate)}
                   </span>
                 </div>
-                <span className="text-sm font-bold tabular-nums">{percent(printer.utilization_pct)}</span>
+                <span className="text-sm font-bold tabular-nums">{percent(pct)}</span>
               </div>
               <SharedProgressBar value={pct} color={barColor} size="md" />
               <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-[var(--brand-text-muted)]">
                 <span>{t('metrics.jobs', countOf(printer.completed_jobs))}</span>
-                <span>{t('metrics.total', { hours: number(printer.total_hours) })}</span>
-                <span>{t('metrics.average', { hours: number(printer.avg_job_hours) })}</span>
+                <span>{number(printer.total_hours, undefined, hours => t('metrics.total', { hours }))}</span>
+                <span>{number(printer.avg_job_hours ?? 0, undefined, hours => t('metrics.average', { hours }))}</span>
                 {printer.did_not_complete_jobs > 0 && (
                   <span className="text-red-400 flex items-center gap-0.5">
                     <XCircle size={10} /><span title={t('metrics.split', { failed: number(printer.failed_jobs), stopped: number(printer.stopped_jobs) })}>{t('metrics.incomplete_count', { number: number(printer.did_not_complete_jobs) })}</span>

@@ -152,7 +152,7 @@ export default function EducationReports() {
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3">
         <div className="bg-[var(--brand-card-bg)] rounded-md p-4 text-center border border-[var(--brand-card-border)]">
           <Users size={18} className="mx-auto mb-1 text-[var(--brand-text-primary)]" />
-          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.total_users_active)}</div>
+          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.total_users_active ?? 0)}</div>
           <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wide">{t('edu.active_users')}</div>
         </div>
         <div className="bg-[var(--brand-card-bg)] rounded-md p-4 text-center border border-[var(--brand-card-border)]">
@@ -162,17 +162,17 @@ export default function EducationReports() {
         </div>
         <div className="bg-[var(--brand-card-bg)] rounded-md p-4 text-center border border-[var(--brand-card-border)]">
           <FileText size={18} className="mx-auto mb-1 text-[var(--brand-text-primary)]" />
-          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.total_jobs)}</div>
+          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.total_jobs ?? 0)}</div>
           <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wide">{t('metrics.total_jobs')}</div>
         </div>
         <div className="bg-[var(--brand-card-bg)] rounded-md p-4 text-center border border-[var(--brand-card-border)]">
           <CheckCircle size={18} className="mx-auto mb-1 text-[var(--brand-text-primary)]" />
-          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.approval_rate, '%')}</div>
+          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.approval_rate ?? 0, '%')}</div>
           <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wide">{t('edu.approval_rate')}</div>
         </div>
         <div className="bg-[var(--brand-card-bg)] rounded-md p-4 text-center border border-[var(--brand-card-border)]">
           <XCircle size={18} className="mx-auto mb-1 text-[var(--brand-text-primary)]" />
-          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.rejection_rate, '%')}</div>
+          <div className="text-2xl font-bold tabular-nums text-[var(--brand-text-primary)]">{metric(summary.rejection_rate ?? 0, '%')}</div>
           <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wide">{t('edu.rejection_rate')}</div>
         </div>
       </div>

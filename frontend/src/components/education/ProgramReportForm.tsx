@@ -28,7 +28,7 @@ export default function ProgramReportForm({ cls, centers = [] }: { cls?: ClassRo
       case 'jobs': return t('edu.jobs')
       case 'cost': return t.locale === 'en' ? 'cost' : t('models.cost')
       case 'instructor_entered_teaching_hours': return t.locale === 'en' ? 'instructor entered teaching hours' : t('edu.instructor_entered_teaching_hours')
-      default: return key
+      default: return key.replace(/_/g, ' ')
     }
   }
   const [options, setOptions] = useState({timezone: 'UTC', perkins_enabled: false})
@@ -75,7 +75,7 @@ export default function ProgramReportForm({ cls, centers = [] }: { cls?: ClassRo
     {error && <p role="alert">{error}</p>}
     {report && <section aria-label={t('edu.program_report_results')} className="space-y-3">
       <p>{report.notice}</p><p>{t('edu.cost_currency')} {report.currency || t('common.unknown')}</p>
-      <dl className="grid gap-2 sm:grid-cols-2">{Object.entries(report.summary).map(([key, value]) => <div key={key}><dt>{report.metric_labels?.[key] || metric(key)}</dt><dd>{formatLocale && typeof value === 'number' ? value.toLocaleString(formatLocale) : value ?? t('common.unknown')}</dd></div>)}</dl>
+      <dl className="grid gap-2 sm:grid-cols-2">{Object.entries(report.summary).map(([key, value]) => <div key={key}><dt>{report.metric_labels?.[key] || metric(key)}</dt><dd>{formatLocale && typeof value === 'number' ? value.toLocaleString(formatLocale, { maximumFractionDigits: 20 }) : value ?? t('common.unknown')}</dd></div>)}</dl>
       <details><summary>{t('edu.how_these_numbers_are_calculated')}</summary>{Object.entries(report.basis).map(([key, value]) => <p key={key}>{metric(key)}: {value}</p>)}</details>
       <p>{t('edu.class_detail_is_included_in_csv_and')}</p>
     </section>}

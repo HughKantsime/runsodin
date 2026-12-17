@@ -1,3 +1,5 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -72,4 +74,16 @@ it('shows orphaned marks and lets a manager clear both flags', async () => {
   fireEvent.click(await screen.findByLabelText(`Participant for ${name}`))
   fireEvent.click(screen.getByRole('button',{name:`Save marks for ${name}`}))
   await waitFor(() => expect(api.mark).toHaveBeenCalledWith('c1',{user_id:9,participant:false,concentrator:false,revision:2}))
+})
+
+it('keeps small report values and spaces unknown summary and basis labels', async () => {
+  const { default: ProgramReportForm } = await import('./ProgramReportForm')
+  api.get.mockResolvedValue({ summary: { new_metric: 0.0004 }, basis: { new_basis: 'Detail' } })
+  localStorage.setItem('odin-locale', 'de')
+  render(<I18nProvider localOnly><ProgramReportForm centers={[{ id: 7, name: 'Engineering' }]} /></I18nProvider>)
+  localStorage.removeItem('odin-locale')
+  fireEvent.click(screen.getByRole('button', { name: 'Bericht erstellen' }))
+  expect(await screen.findByText('new metric')).toBeVisible()
+  expect(screen.getByText('0,0004')).toBeVisible()
+  expect(screen.getByText('new basis: Detail')).toBeInTheDocument()
 })

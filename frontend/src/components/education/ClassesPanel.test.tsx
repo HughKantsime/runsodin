@@ -1,13 +1,19 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import ClassroomManager from './ClassroomManager'
 import ClassesPanel from './ClassesPanel'
 import StudentPortfolio from './StudentPortfolio'
 import AssignmentForm from './AssignmentForm'
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), roster: vi.fn(), assignments: vi.fn(), save: vi.fn(), portfolio: vi.fn(), link: vi.fn(), assess: vi.fn(), printers: vi.fn(), canDo: vi.fn() }))
 vi.mock('../../api/educationClasses', () => ({ educationClasses: api }))
-vi.mock('../../api', () => ({ education: { listCenterPrinters: api.printers } }))
+vi.mock('../../api', () => ({
+  education: { listCenterPrinters: api.printers },
+  classroom: { status: async () => ({ connected: false, state: 'new_state', client_id: '', allowed_domains: '' }) },
+}))
 vi.mock('../../permissions', () => ({ canDo: api.canDo }))
 let client: QueryClient
 const cls = { id: 'c1', cost_center_id: 7, title: 'Design', term: 'Fall', state: 'active', revision: 1, can_manage: true, can_submit: false }
@@ -37,6 +43,7 @@ it('shows instructor roster and saves feedback with the displayed revision', asy
 })
 it('shows private student feedback and timelapse without grading controls', async () => {
   mount(<StudentPortfolio audience="student" />)
+  expect(await screen.findByText('Student · Print: submitted · Assessment: complete')).toBeVisible()
   expect(await screen.findByText('Grade: A')).toBeInTheDocument(); expect(screen.getByText('Good fit')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save assessment' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Watch timelapse 8' })); expect(document.querySelector('video')).toHaveAttribute('src', '/api/timelapses/8/stream')
@@ -60,7 +67,7 @@ it.each([
   ['cancelled', 'Linked. Status: cancelled.'], ['rejected', 'Linked. Status: rejected.'],
   ['needs_revision', 'Linked. Status: needs revision.'], ['submitted', 'Linked. Status: pending review.'],
   ['manual_review', 'Linked. Status: pending review.'], ['review_unavailable', 'Linked. Status: pending review.'],
-  ['pending_review', 'Linked. Status: pending review.'], ['NEW_state', 'Linked. Status: NEW_state.'],
+  ['pending_review', 'Linked. Status: pending review.'], ['NEW_state', 'Linked. Status: NEW state.'],
 ])('shows the correct link message for %s', async (status, message) => {
   api.list.mockResolvedValue({ items: [{ ...cls, can_manage: false, can_submit: true }], next_offset: null })
   api.portfolio.mockImplementation((id?: string) => Promise.resolve({ items: id ? [] : [{ ...item, assignment_id: null }], next_offset: null }))
@@ -90,4 +97,21 @@ it('handles portfolio errors and pagination', async () => {
 it('hides writes when the permission matrix denies them', async () => {
   api.canDo.mockReturnValue(false); mount(<ClassesPanel audience="teacher" managedCenters={[]} />); await choose()
   expect(screen.queryByRole('button', { name: 'New assignment' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Save assessment' })).not.toBeInTheDocument()
+})
+
+it('keeps small assignment weight limits in the selected language', async () => {
+  api.assignments.mockResolvedValue({ items: [{ ...assignment, max_material_grams: 0.0004 }], next_offset: null })
+  localStorage.setItem('odin-locale', 'de')
+  mount(<I18nProvider localOnly><ClassesPanel audience="teacher" managedCenters={[]} /></I18nProvider>)
+  localStorage.removeItem('odin-locale')
+  await screen.findByRole('option', { name: 'Design · Fall' })
+  fireEvent.change(screen.getByLabelText('Klasse auswählen'), { target: { value: 'c1' } })
+  await screen.findByRole('option', { name: 'Gear' })
+  fireEvent.change(screen.getByLabelText('Aufgabe auswählen'), { target: { value: 'a1' } })
+  expect(screen.getByText(/0,0004 g/)).toBeVisible()
+})
+
+it('shows an unfamiliar disconnected Classroom state as not connected', async () => {
+  mount(<ClassroomManager centers={[]} />)
+  expect(await screen.findByText('Not connected')).toBeVisible()
 })

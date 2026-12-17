@@ -24,11 +24,11 @@ it('requires a preview and sends the reviewed fingerprint for purge', async () =
   await waitFor(() => expect(api.purge).toHaveBeenCalledWith('term', 'abc', 0))
   expect(await screen.findByRole('status')).toHaveTextContent('1 completed, 0 blocked')
 })
-it('shows blocked work and disables destructive actions', async () => {
-  api.preview.mockResolvedValue({ fingerprint: 'abc', due: {}, eligible_student_ids: [], eligible_students: [], items: [{ submission_id: 14, kinds: ['files'], blocked_reason: 'work_not_terminal' }] })
+it.each(['work_not_terminal', 'new_block_reason'])('shows blocked work and disables destructive actions for %s', async reason => {
+  api.preview.mockResolvedValue({ fingerprint: 'abc', due: {}, eligible_student_ids: [], eligible_students: [], items: [{ submission_id: 14, kinds: ['files'], blocked_reason: reason }] })
   render(<TermRetention audience="school-admin" centers={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Preview Spring' }))
-  expect(await screen.findByText(/Blocked — work not terminal/)).toBeInTheDocument()
+  expect(await screen.findByText(reason === 'work_not_terminal' ? /Blocked — work not terminal/ : /Blocked — new block reason/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Purge due content' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Anonymize selected students' })).toBeDisabled()
 })

@@ -26,7 +26,7 @@ export function parseCrop(fields: Fields, t = english): { crop?: TrainingCrop; e
     return { error: t('vis.left_and_top_must_be_at_least') }
   }
   if (values.w < MIN_SIZE || values.h < MIN_SIZE || values.w > 1 || values.h > 1) {
-    return { error: t('vis.size', { min: t.locale === 'en' ? MIN_SIZE : MIN_SIZE.toLocaleString(t.locale) }) }
+    return { error: t('vis.size', { min: MIN_SIZE }) }
   }
   if (values.x + values.w > 1 + 1e-9 || values.y + values.h > 1 + 1e-9) {
     return { error: t('vis.the_crop_must_stay_inside_the_frame') }

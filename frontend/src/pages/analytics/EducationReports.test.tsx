@@ -100,9 +100,9 @@ it('prices users and resource groups as labeled estimates in the org currency', 
 it.each([
   ['de', 'Geschätzt: EUR 1.234,50 (1 ohne Preis)', 'Genehmigungsquote', 'Unbekannt', 'CSV exportieren'],
   ['ja', '見積額 EUR 1,234.50（価格不明 1 件）', '承認率', '不明', 'CSV をエクスポート'],
-])('localizes estimates in %s, distinguishes missing rates from zero and preserves CSV', async (locale, cost, rate, unknown, button) => {
+])('localizes estimates in %s, defaults only the missing summary rate to zero and preserves CSV', async (locale, cost, rate, unknown, button) => {
   const report = data()
-  Object.assign(report.users[0], { total_cost: 1234.5, currency: 'EUR', unknown_cost_jobs: 1 })
+  Object.assign(report.users[0], { approval_rate: null, last_activity: '2026-01-01T12:00:00Z', total_cost: 1234.5, currency: 'EUR', unknown_cost_jobs: 1 })
   Object.assign(report.summary, { approval_rate: null, rejection_rate: 0 })
   api.get.mockResolvedValue(report)
   const exported: string[] = []
@@ -111,8 +111,18 @@ it.each([
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   show(locale)
   expect(await screen.findByText(cost)).toBeVisible()
-  expect(screen.getByText(rate, { selector: 'div' }).parentElement).toHaveTextContent(unknown)
-  expect(screen.getAllByText('0%').length).toBeGreaterThan(0)
+  expect(screen.getByText(rate, { selector: 'div' }).previousElementSibling).toHaveTextContent(/^0%$/)
+  const row = screen.getAllByText('Student').map(node => node.closest('tr')).find(Boolean)!
+  expect(within(row).getByText(unknown)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: button }))
   expect(exported[0]).toContain('"Est. EUR 1234.50 (1 unpriced)"')
+})
+
+it('defaults missing summary counts and rates to zero while keeping missing hours unknown', async () => {
+  api.get.mockResolvedValue({ ...data(), summary: {} })
+  show()
+  await screen.findByRole('heading', { name: 'Usage by User' })
+  for (const label of ['Active Users', 'Total Jobs']) expect(screen.getByText(label).previousElementSibling).toHaveTextContent(/^0$/)
+  for (const label of ['Approval Rate', 'Rejection Rate']) expect(screen.getByText(label).previousElementSibling).toHaveTextContent(/^0%$/)
+  expect(screen.getByText('Actual Print Hours').previousElementSibling).toHaveTextContent('Unknown')
 })

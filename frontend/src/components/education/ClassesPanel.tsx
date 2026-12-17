@@ -95,7 +95,7 @@ function ClassDetail({ cls, audience }: { cls: ClassRow; audience: string }) {
     {assignment && <section className="space-y-3">
       <h3 className="font-semibold">{assignment.title}</h3><p className="whitespace-pre-wrap">{assignment.brief}</p>
       <p>{t('edu.due')} {assignment.due_at ? new Date(assignment.due_at).toLocaleString(formatLocale) : t('edu.no_deadline')}</p>
-      <p>{t('edu.limits')} {assignment.max_print_seconds ? t('edu.minutes', { count: assignment.max_print_seconds / 60 }) : t('edu.no_time_limit')} · {assignment.max_material_grams ? `${assignment.max_material_grams} g` : t('edu.no_weight_limit')} · {assignment.submission_quota == null ? t('edu.unlimited') : t('edu.limit', { count: assignment.submission_quota })}</p>
+      <p>{t('edu.limits')} {assignment.max_print_seconds ? t('edu.minutes', { count: assignment.max_print_seconds / 60 }) : t('edu.no_time_limit')} · {assignment.max_material_grams ? `${formatLocale ? assignment.max_material_grams.toLocaleString(formatLocale, { maximumFractionDigits: 20 }) : assignment.max_material_grams} g` : t('edu.no_weight_limit')} · {assignment.submission_quota == null ? t('edu.unlimited') : t('edu.limit', { count: assignment.submission_quota })}</p>
       <p>{t('edu.materials')} {assignment.allowed_materials.map(m => materialLabel(m)).join(', ') || t('edu.any')}</p>
       {manageable && cls.state === 'active' && <Button variant="secondary" onClick={() => setEdit(assignment)}>{t('edu.edit_assignment')}</Button>}
       {cls.can_submit && cls.state === 'active' && assignment.state === 'active' && canDo('education.classes_submit') && <LinkSubmission key={assignment.id} assignment={assignment} cls={cls} audience={audience} />}
@@ -129,7 +129,7 @@ function LinkSubmission({ assignment, cls, audience }: { assignment: AssignmentR
           : result.auto_approval === 'needs_revision' ? t('edu.revision_needed')
           : result.auto_approval === 'already_reviewed' ? t('edu.already_reviewed')
           : result.auto_approval === 'quota_exceeded' ? t('edu.quota_exceeded')
-          : jobStatusLabel(result.auto_approval, t)
+          : jobStatusLabel(result.auto_approval, t).replace(/_/g, ' ')
         setMessage(['approved', 'pending', 'scheduled', 'printing', 'completed'].includes(result.auto_approval)
           ? t('edu.linked_and_approved_for_printing') : t('edu.linked', { status })); setSelected('')
         await Promise.all(['class-linkable', 'class-portfolio', 'education-submissions', 'education-queues'].map(key => client.invalidateQueries({ queryKey: [key] }))) }

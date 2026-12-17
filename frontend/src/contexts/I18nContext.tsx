@@ -54,6 +54,7 @@ export function I18nProvider({ children, pendingLocale, localOnly = false, befor
         const response = await fetch('/api/settings/language', { signal: controller.signal })
         if (!response.ok) return
         language = (await response.json()).language
+        clearTimeout(timer)
         if (language === 'en') return
       } else {
         language = (await fetchAPI<{ language: unknown }>('/settings/language'))?.language

@@ -35,7 +35,7 @@ export default function TermRetention({ centers, audience }: { centers: Educatio
       case 'student_eligibility_changed': return t('edu.student_eligibility_changed')
       case 'no_pending_erasure': return t('edu.no_pending_erasure')
       case 'erasure_failed': return t('edu.erasure_failed')
-      default: return code
+      default: return preview ? code.replace(/_/g, ' ') : code
     }
   }
   const queryClient = useQueryClient()

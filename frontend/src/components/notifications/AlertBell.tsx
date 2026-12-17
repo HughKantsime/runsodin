@@ -30,7 +30,7 @@ function timeAgo(dateStr: string, t: Translate) {
 }
 
 export default function AlertBell() {
-  const { t } = useTranslation()
+  const { t, formatLocale } = useTranslation()
   const [unreadCount, setUnreadCount] = useState(0)
   const [recentAlerts, setRecentAlerts] = useState([])
   const [isOpen, setIsOpen] = useState(false)
@@ -176,7 +176,7 @@ export default function AlertBell() {
                         </div>
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
-                            {t.locale === 'en' ? alertMessage(alert) : alert.message}
+                            {alertMessage(alert, formatLocale)}
                           </div>
                         )}
                         <div className="text-[10px] mt-1" style={{ color: 'var(--brand-text-muted)' }}>

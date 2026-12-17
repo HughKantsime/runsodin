@@ -27,14 +27,14 @@ function unitLabel(unit: string, t: Translate, count = 1) {
     case 'pack': return t('supply.pack', { count })
     case 'box': return t('supply.box', { count })
     case 'sheet': return t('supply.sheet', { count })
-    default: return unit
+    default: return t.locale === 'en' && count !== 1 ? `${unit}s` : unit
   }
 }
 
 export default function Consumables() {
   const { t, formatLocale } = useTranslation()
   const money = useMoney(formatLocale)
-  const quantity = (value: number | string) => formatLocale
+  const quantity = (value: number | string | null) => value == null ? '' : formatLocale
     ? Number(value).toLocaleString(formatLocale, { maximumFractionDigits: 20 }) : value
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)

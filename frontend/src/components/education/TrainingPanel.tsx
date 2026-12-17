@@ -48,7 +48,7 @@ function TrainingCard({ training, audience, onEdit }: { training: Training; audi
       case 'outdated': return t('edu.outdated')
       case 'expired': return t('edu.expired')
       case 'complete': return t('edu.trained')
-      default: return value
+      default: return value.replace(/_/g, ' ')
     }
   }
   const [answers, setAnswers] = useState<number[]>(training.quiz.map(() => -1))

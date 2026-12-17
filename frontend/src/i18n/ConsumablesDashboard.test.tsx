@@ -54,3 +54,18 @@ for (const locale of ['de', 'ja'] as const) {
     expect(screen.getByTestId('overlay-printer-name')).toHaveTextContent('Workshop')
   })
 }
+
+it.each(['en', 'de'] as const)('preserves empty stock and handles custom units in %s', locale => {
+  localStorage.setItem('odin-locale', locale)
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  client.setQueryData(['consumables', ''], [
+    { id: 1, name: 'Tape', current_stock: 4, unit: 'roll', status: 'active' },
+    { id: 2, name: 'Wire', current_stock: null, unit: 'meter', status: 'active' },
+  ])
+  render(<QueryClientProvider client={client}><I18nProvider localOnly><Consumables /></I18nProvider></QueryClientProvider>)
+  const t = translator(locale)
+  const row = screen.getByText('Wire').closest('tr')!
+  expect(row).not.toHaveTextContent(/\b0\b/)
+  fireEvent.click(screen.getAllByTitle(t('supply.adjust_stock'))[0])
+  expect(screen.getByText(t('supply.current', { name: 'Tape', quantity: 4, unit: locale === 'en' ? 'rolls' : 'roll' }))).toBeVisible()
+})

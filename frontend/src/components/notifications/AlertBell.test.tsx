@@ -1,3 +1,6 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { formatDate } from '../../utils/shared'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {MemoryRouter, useLocation} from 'react-router-dom'
@@ -59,4 +62,17 @@ test('opens Demand from a shortage warning with no spool', async () => {
   fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
   fireEvent.click(await screen.findByRole('button', {name: /Not enough PLA Black/}))
   expect(screen.getByRole('status')).toHaveTextContent('/spools?view=demand')
+})
+
+test('formats the last offline sighting with the selected language', async () => {
+  const seen = '2026-09-18T18:30:00Z'
+  vi.mocked(alerts.unreadCount).mockResolvedValue({ unread_count: 1 })
+  vi.mocked(alerts.list).mockResolvedValue([{ id: 1, alert_type: 'printer_offline', severity: 'critical',
+    title: 'Offline', created_at: seen, message: 'Last seen at 2026-09-18 18:30 UTC. Check power.',
+    metadata_json: { last_seen: seen } }] as any)
+  localStorage.setItem('odin-locale', 'de')
+  render(<MemoryRouter><I18nProvider localOnly><AlertBell /></I18nProvider></MemoryRouter>)
+  localStorage.removeItem('odin-locale')
+  fireEvent.click(screen.getByRole('button'))
+  expect(await screen.findByText(`Last seen at ${formatDate(seen, 'de')}. Check power.`)).toBeVisible()
 })

@@ -1,3 +1,4 @@
+import { parseCrop } from '../../components/admin/VisionTrainingCrop'
 // Printer-camera detections on the Detections page: source marker, source filter, the printer's
 // own code and sentence. Same page in Classic and Foundry; wraps instead of overflowing on a phone.
 import '../../test/preloadLocales'
@@ -135,7 +136,7 @@ it.each(['de', 'ja'] as const)('shows %s detections and filters by the stored co
   expect(await screen.findByRole('heading', { name: locale === 'de' ? 'Vigil AI – Erkennungen' : 'Vigil AI の検出' })).toBeVisible()
   expect(await screen.findByText(SENTENCE)).toBeVisible()
   expect(screen.getByText('0C00030000030008')).toBeVisible()
-  expect(screen.getAllByText(locale === 'de' ? 'Loses Filament' : 'フィラメントの緩み').length).toBeGreaterThan(1)
+  expect(screen.getAllByText(locale === 'de' ? 'Spaghetti-Fehler' : 'スパゲッティ状の造形不良').length).toBeGreaterThan(1)
   fireEvent.change(screen.getByLabelText(t('vis.filter_by_detection_type')), { target: { value: 'first_layer' } })
   await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.objectContaining({ detection_type: 'first_layer' })))
   for (const code of ['constructor', 'NEW_state']) {
@@ -143,4 +144,16 @@ it.each(['de', 'ja'] as const)('shows %s detections and filters by the stored co
     expect(reviewStatus(code, t)).toBe(code)
     expect(modelReadiness(code, t)).toBe(code)
   }
+})
+
+it('treats an unknown source as a Vigil detection with a confidence score', async () => {
+  api.get.mockResolvedValue({ items: [{ ...items[2], source: 'other' }], total: 1 })
+  mount()
+  expect(await screen.findByText('82%')).toBeInTheDocument()
+  expect(screen.getByTitle(translator('en')('vis.detected_by_vigil_ai'))).toHaveTextContent('Vigil')
+})
+
+it('uses a decimal point for the crop input minimum', () => {
+  const result = parseCrop({ x: '0', y: '0', w: '0.01', h: '1' }, translator('de'))
+  expect(result.error).toContain('0.05')
 })
