@@ -82,8 +82,7 @@ _RECORDINGS = """
             AND a.owner_state='known' AND a.capture_printer_shared IS FALSE
             AND a.education_submission_id IS NULL AND t.retirement_operation_id IS NULL
             AND NOT EXISTS (SELECT 1 FROM education_submissions s
-                WHERE s.job_id=a.scheduled_job_id OR s.print_file_id=a.print_file_id
-                   OR s.job_id IN (SELECT scheduled_job_id FROM print_jobs WHERE id=t.print_job_id))
+                WHERE s.job_id=a.scheduled_job_id OR s.print_file_id=a.print_file_id)
             AND NOT EXISTS (SELECT 1 FROM timelapse_leftovers l
                 WHERE (l.version_nonce=t.ownership_operation_id OR
                        (l.version_nonce IS NULL AND l.timelapse_id=t.id)) AND l.state='attention')

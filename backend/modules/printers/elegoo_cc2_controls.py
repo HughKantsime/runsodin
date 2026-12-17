@@ -22,7 +22,7 @@ OFFLINE = 'The printer has no active monitoring connection. Check its LAN Only s
 
 
 class StartRefused(Refusal):
-    """The monitor confirmed it never attempted to publish the start."""
+    """The start was never queued, or the monitor confirmed it never attempted to publish it."""
 
 
 def locked_printer(conn, pid):
@@ -63,19 +63,24 @@ def _send(pid, fingerprint, action, *, expected_session=None, filename=None, slo
     wait = RESUME_WAIT + 10 if action == 'resume' else 10
     if starting:
         wait = START_TIMEOUT + 5
-    with engine.begin() as conn:
-        authorize(conn, pid, fingerprint, start=starting)
-        live = get(conn, f'cc2_live:{pid}')
-        if not live.get('session') or live.get('fingerprint') != fingerprint or time.time() - live['at'] > STATUS_MAX_AGE:
-            raise Refusal(OFFLINE)
-        if starting and (live['session'] != expected_session or live.get('slot_map') != slots):
-            raise Refusal(OFFLINE)
-        existing = get(conn, command)
-        if existing.get('phase') in ('pending', 'claimed') and existing['expires'] > time.time():
-            raise Refusal('Another printer control is still in progress.')
-        extra = dict(filename=filename, slots=slots) if starting else {}
-        put(conn, command, dict(id=identifier, **extra, session=live['session'], action=action, phase='pending',
-                                claim_by=time.time() + 4, expires=time.time() + wait))
+    try:
+        with engine.begin() as conn:
+            authorize(conn, pid, fingerprint, start=starting)
+            live = get(conn, f'cc2_live:{pid}')
+            if not live.get('session') or live.get('fingerprint') != fingerprint or time.time() - live['at'] > STATUS_MAX_AGE:
+                raise Refusal(OFFLINE)
+            if starting and (live['session'] != expected_session or live.get('slot_map') != slots):
+                raise Refusal(OFFLINE)
+            existing = get(conn, command)
+            if existing.get('phase') in ('pending', 'claimed') and existing['expires'] > time.time():
+                raise Refusal('Another printer control is still in progress.')
+            extra = dict(filename=filename, slots=slots) if starting else {}
+            put(conn, command, dict(id=identifier, **extra, session=live['session'], action=action, phase='pending',
+                                    claim_by=time.time() + 4, expires=time.time() + wait))
+    except Refusal as exc:
+        if starting:
+            raise StartRefused(str(exc)) from None
+        raise
     end = time.monotonic() + wait
     if starting:
         return _wait_for_start(pid, identifier, fingerprint, filename, end)
