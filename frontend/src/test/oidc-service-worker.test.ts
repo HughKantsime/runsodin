@@ -7,14 +7,30 @@ function worker() {
   const source = readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8')
   const cacheName = source.match(/const CACHE_NAME = '([^']+)'/)![1]
   const listeners: Record<string, Function> = {}
-  const cache = { keys: vi.fn().mockResolvedValue([]), delete: vi.fn().mockResolvedValue(true) }
+  const cache = { keys: vi.fn().mockResolvedValue([]), delete: vi.fn().mockResolvedValue(true), match: vi.fn(), put: vi.fn() }
+  const fetch = vi.fn()
   const caches = { keys: vi.fn().mockResolvedValue([cacheName]), open: vi.fn().mockResolvedValue(cache), delete: vi.fn() }
   const claim = vi.fn()
   runInNewContext(source, {
-    URL, console: { log() {} }, caches, self: { addEventListener: (name: string, fn: Function) => { listeners[name] = fn }, clients: { claim } },
+    URL, console: { log() {} }, caches, fetch, self: { addEventListener: (name: string, fn: Function) => { listeners[name] = fn }, clients: { claim } },
   })
-  return { listeners, cache, caches, claim }
+  return { listeners, cache, caches, claim, fetch }
 }
+it('caches a requested language chunk and serves it again offline', async () => {
+  const { listeners, cache, fetch } = worker()
+  const request = { url: 'https://odin.test/assets/de-abc123.js', method: 'GET' }
+  const get = () => new Promise<Response>(resolve => listeners.fetch({ request, respondWith: resolve }))
+  const online = new Response('export default {}')
+  cache.match.mockResolvedValueOnce(undefined)
+  fetch.mockResolvedValueOnce(online)
+  expect(await get()).toBe(online)
+  expect(cache.put).toHaveBeenCalledWith(request, expect.any(Response))
+  const cached = cache.put.mock.calls[0][1]
+  cache.match.mockResolvedValueOnce(cached)
+  fetch.mockRejectedValueOnce(new Error('Offline'))
+  expect(await get()).toBe(cached)
+  expect(cache.match).toHaveBeenLastCalledWith(request)
+})
 it.each(['/?oidc_code=a', '/?oidc_code=', '/?error=x', '/login?oidc_code=a'])('bypasses cache for %s', path => {
   const { listeners, caches } = worker()
   const respondWith = vi.fn()

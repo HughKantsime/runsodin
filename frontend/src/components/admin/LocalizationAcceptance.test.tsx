@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import GeneralTab from './GeneralTab'
 import Sidebar from '../layout/Sidebar'
 import { I18nProvider } from '../../contexts/I18nContext'
+import * as translation from '../../i18n/translate'
 import de from '../../i18n/de.json'
 import ja from '../../i18n/ja.json'
 import es from '../../i18n/es.json'
@@ -57,4 +58,18 @@ it('failed save restores previous locale and reports visible error', async () =>
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Unable to save language preference'))
   expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en')
   expect(localStorage.getItem('odin-locale')).toBe('en')
+})
+it('reports a failed catalogue load without saving a language', async () => {
+  const loaded = vi.spyOn(translation, 'localeLoaded').mockImplementation(locale => locale === 'en')
+  const load = vi.spyOn(translation, 'loadLocale').mockRejectedValueOnce(new Error('Offline'))
+  try {
+    show()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), { target: { value: 'de' } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to save language preference')
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en')
+    expect(boundary.request.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+  } finally {
+    load.mockRestore()
+    loaded.mockRestore()
+  }
 })

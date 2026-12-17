@@ -1,13 +1,33 @@
 import en from './en.json'
-import de from './de.json'
-import ja from './ja.json'
-import es from './es.json'
-import it from './it.json'
 
-const translations = { en, de, ja, es, it }
-export type Locale = keyof typeof translations
+const loaders = {
+  de: () => import('./de.json'),
+  ja: () => import('./ja.json'),
+  es: () => import('./es.json'),
+  it: () => import('./it.json'),
+}
+export type Locale = 'en' | keyof typeof loaders
 export const isSupportedLocale = (value: unknown): value is Locale =>
-  typeof value === 'string' && Object.prototype.hasOwnProperty.call(translations, value)
+  value === 'en' || (typeof value === 'string' && Object.prototype.hasOwnProperty.call(loaders, value))
+
+const translations: Partial<Record<Locale, Record<string, string>>> = { en }
+const pending: Partial<Record<Locale, Promise<void>>> = {}
+
+export function localeLoaded(locale: Locale) {
+  return !!translations[locale]
+}
+
+export function loadLocale(locale: Locale): Promise<void> {
+  if (locale === 'en' || localeLoaded(locale)) return Promise.resolve()
+  return pending[locale] ??= loaders[locale]()
+    .then(module => { translations[locale] = module.default })
+    .finally(() => { delete pending[locale] })
+}
+
+export function savedLocale(): Locale {
+  const saved = localStorage.getItem('odin-locale')
+  return isSupportedLocale(saved) ? saved : 'en'
+}
 
 type Values = Record<string, string | number>
 export interface Translate {

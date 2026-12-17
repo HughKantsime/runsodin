@@ -1,3 +1,4 @@
+import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'

@@ -1,3 +1,4 @@
+import '../test/preloadLocales'
 import { describe, expect, it } from 'vitest'
 import { getShortName, materialLabel, slotColorName, slotFullName } from './shared'
 import { translator } from '../i18n/translate'

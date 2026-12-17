@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { fetchAPI } from '../api'
 
-import { english, isSupportedLocale, translator, type Locale, type Translate } from '../i18n/translate'
+import { english, isSupportedLocale, loadLocale, localeLoaded, savedLocale, translator, type Locale, type Translate } from '../i18n/translate'
 
 const LANGUAGES = [
   { code: 'en', name: 'English', flag: '🇺🇸' },
@@ -20,32 +20,45 @@ interface I18nValue {
 }
 const I18nContext = createContext<I18nValue | null>(null)
 
-export function I18nProvider({ children }: { children: ReactNode }) {
+export function I18nProvider({ children, pendingLocale }: { children: ReactNode, pendingLocale?: Promise<Locale> }) {
   const [locale, setLocale] = useState<Locale>(() => {
-    const saved = localStorage.getItem('odin-locale')
-    return isSupportedLocale(saved) ? saved : 'en'
+    const saved = savedLocale()
+    return localeLoaded(saved) ? saved : 'en'
   })
 
+  const pickRevision = useRef(0)
   const choiceRevision = useRef(0)
   const mounted = useRef(false)
   // Load from server config on mount
   useEffect(() => {
     mounted.current = true
     let active = true
-    const revision = choiceRevision.current
-    fetchAPI<{ language: unknown }>('/settings/language').then(data => {
-      if (active && revision === choiceRevision.current && data && isSupportedLocale(data.language)) {
-        setLocale(data.language)
-        localStorage.setItem('odin-locale', data.language)
-      }
+    const revision = pickRevision.current
+    // A server update or a successful pick may have replaced the timed-out preference.
+    pendingLocale?.then(language => {
+      if (active && savedLocale() === language) setLocale(language)
+    }).catch(() => {})
+    fetchAPI<{ language: unknown }>('/settings/language').then(async data => {
+      const language = data?.language
+      if (!active || revision !== pickRevision.current || !isSupportedLocale(language)) return
+      // A matching preference may still be loading, or have failed at startup.
+      if (language === localStorage.getItem('odin-locale')) return
+      if (!localeLoaded(language)) await loadLocale(language)
+      if (!active || revision !== pickRevision.current) return
+      setLocale(language)
+      localStorage.setItem('odin-locale', language)
     }).catch(() => {})
     return () => { active = false; mounted.current = false }
-  }, [])
+  }, [pendingLocale])
 
   const changeLocale = useCallback(async (newLocale: string) => {
-    if (!isSupportedLocale(newLocale)) return
+    if (!mounted.current || !isSupportedLocale(newLocale)) return
+    const pick = ++pickRevision.current
+    if (!localeLoaded(newLocale)) await loadLocale(newLocale)
+    if (!mounted.current || pick !== pickRevision.current) return
+    // Only an applied pick supersedes rollback of an earlier save.
     const revision = ++choiceRevision.current
-    const previous = localStorage.getItem('odin-locale') || 'en'
+    const previous = savedLocale()
     setLocale(newLocale)
     localStorage.setItem('odin-locale', newLocale)
     // Save to server
@@ -56,9 +69,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       })
     } catch (e) {
       if (mounted.current && choiceRevision.current === revision) {
-        const restored = isSupportedLocale(previous) ? previous : 'en'
-        setLocale(restored)
-        localStorage.setItem('odin-locale', restored)
+        setLocale(localeLoaded(previous) ? previous : 'en')
+        localStorage.setItem('odin-locale', previous)
       }
       throw e
     }

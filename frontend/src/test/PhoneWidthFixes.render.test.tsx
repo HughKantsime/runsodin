@@ -1,3 +1,4 @@
+import './preloadLocales'
 import Upload from '../pages/jobs/Upload'
 import PrinterDetail from '../pages/printers/PrinterDetail'
 import { I18nProvider } from '../contexts/I18nContext'

@@ -8,6 +8,7 @@ import OIDCBootstrap from './components/auth/OIDCBootstrap'
 import { BrandingProvider } from './BrandingContext'
 import { LicenseProvider } from './LicenseContext'
 import { I18nProvider } from './contexts/I18nContext'
+import { loadLocale, localeLoaded, savedLocale, type Locale } from './i18n/translate'
 import { OrgProvider } from './contexts/OrgContext'
 import './index.css'
 import '@fontsource/inter/400.css'
@@ -36,14 +37,35 @@ if ('serviceWorker' in navigator) {
   })
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <OIDCBootstrap>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <BrandingProvider><LicenseProvider><OrgProvider><I18nProvider><App /></I18nProvider></OrgProvider></LicenseProvider></BrandingProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
-    </OIDCBootstrap>
-  </React.StrictMode>,
-)
+function renderApp(pendingLocale?: Promise<Locale>) {
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <React.StrictMode>
+      <OIDCBootstrap>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <BrandingProvider><LicenseProvider><OrgProvider>
+              <I18nProvider pendingLocale={pendingLocale}><App /></I18nProvider>
+            </OrgProvider></LicenseProvider></BrandingProvider>
+          </BrowserRouter>
+        </QueryClientProvider>
+      </OIDCBootstrap>
+    </React.StrictMode>,
+  )
+}
+
+const saved = savedLocale()
+if (localeLoaded(saved)) {
+  renderApp()
+} else {
+  const loading = loadLocale(saved).then(() => saved)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    renderApp(loading)
+  }, 3000)
+  const start = () => {
+    clearTimeout(timer)
+    if (!timedOut) renderApp()
+  }
+  loading.then(start, start)
+}

@@ -10,10 +10,22 @@ const version = fs.readFileSync(path.resolve(__dirname, '../VERSION'), 'utf-8').
 export function buildDependencyExclusion() {
   return {
     name: 'exclude-build-only-dependencies',
-    generateBundle() {
+    generateBundle(_options, bundle) {
       const modules = [...this.getModuleIds()]
       if (modules.some(id => /node_modules\/(braces|chokidar|fast-glob|micromatch|tailwindcss|@tailwindcss\/[^/]+|postcss|lightningcss|source-map-js)\//.test(id.replaceAll('\\', '/')))) {
         this.error('Build-only dependency entered the browser bundle')
+      }
+      // Follow static imports only. A shared chunk can also pull a catalogue into startup.
+      const initial = new Set(Object.values(bundle).filter(file => file.isEntry))
+      for (const chunk of initial) {
+        for (const id of Object.keys(chunk.modules)) {
+          if (/\/src\/i18n\/(?!en\.json$)[^/]+\.json$/.test(id.replaceAll('\\', '/'))) {
+            this.error(`Unexpected startup language catalogue: ${id}`)
+          }
+        }
+        for (const file of chunk.imports) {
+          if (bundle[file]?.type === 'chunk') initial.add(bundle[file])
+        }
       }
       this.emitFile({ type: 'asset', fileName: 'build-dependency-exclusion.json',
         source: JSON.stringify({ status: 'pass', checked_modules: modules.length, forbidden_modules: 0 }) })
