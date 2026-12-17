@@ -247,6 +247,11 @@ export default function Setup() {
       }
       const data = await resp.json()
       setToken(data.access_token)
+      if (t.locale !== 'en') {
+        void fetch('/api/settings/language', {
+          ...apiOptions(data.access_token), method: 'PUT', body: JSON.stringify({ language: t.locale }),
+        }).catch(() => {})
+      }
       // Login to establish session cookie for subsequent setup steps
       const loginResp = await fetch('/api/auth/login', {
         method: 'POST',

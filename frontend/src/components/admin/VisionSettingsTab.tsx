@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { detectionCode, modelReadiness } from '../vision/visionLabels'
 import { useState, useEffect } from 'react'
 import { Save, Eye, CheckCircle } from 'lucide-react'
 import { vision, printers } from '../../api'
@@ -7,6 +9,7 @@ import { getCurrentUser } from '../../permissions'
 import { useFjord } from '../../hooks/themePreferences'
 
 export default function VisionSettingsTab() {
+  const { t } = useTranslation()
   const fjord = useFjord()
   const [globalSettings, setGlobalSettings] = useState<{ enabled: boolean; retention_days: number; max_threads?: number }>({ enabled: true, retention_days: 30 })
   const [monitorStatus, setMonitorStatus] = useState(null)
@@ -22,7 +25,7 @@ export default function VisionSettingsTab() {
     vision.getSettings().then(s => setGlobalSettings(prev => ({ ...prev, ...s }))).catch(() => {})
     vision.monitorStatus?.()?.then(setMonitorStatus).catch(() => {})
     // Load models
-    if (managesGlobalModels) vision.getModels().then(setModels).catch(() => setMsg('Model registry could not be loaded'))
+    if (managesGlobalModels) vision.getModels().then(setModels).catch(() => setMsg(t('vis.model_registry_could_not_be_loaded')))
     // Load printers with vision settings
     printers.list().then(async (printerList) => {
       // Same effective-camera rule as the monitor: a stored URL, or one derived from the
@@ -47,9 +50,9 @@ export default function VisionSettingsTab() {
     setSaving(true)
     try {
       await vision.updateSettings(globalSettings)
-      setMsg('Settings saved')
+      setMsg(t('vis.settings_saved'))
       setTimeout(() => setMsg(''), 2000)
-    } catch { setMsg('Save failed') }
+    } catch { setMsg(t('library.save_failed')) }
     setSaving(false)
   }
 
@@ -74,7 +77,7 @@ export default function VisionSettingsTab() {
     try {
       await vision.activateModel(modelId)
       setModels(await vision.getModels())
-    } catch { setMsg('Model activation failed') }
+    } catch { setMsg(t('vis.model_activation_failed')) }
   }
 
   return (
@@ -86,7 +89,7 @@ export default function VisionSettingsTab() {
           <h2 className="text-lg font-display font-semibold">Vigil AI</h2>
         </div>
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          AI-powered print failure detection using local ONNX inference. No cloud services — all processing runs on this server.
+          {t('vis.ai_powered_print_failure_detection_using_local')}
         </p>
 
         <div className="space-y-4">
@@ -97,22 +100,22 @@ export default function VisionSettingsTab() {
               onChange={e => setGlobalSettings(s => ({ ...s, enabled: e.target.checked }))}
               className="rounded-md"
             />
-            <span className="text-sm">Enable Vigil AI globally</span>
+            <span className="text-sm">{t('vis.enable_vigil_ai_globally')}</span>
           </label>
 
           <div className="flex items-center gap-3">
-            <label className="text-sm text-[var(--brand-text-secondary)]">Frame retention:</label>
-            <input aria-label="Frame retention (days)"
+            <label className="text-sm text-[var(--brand-text-secondary)]">{t('vis.frame_retention')}</label>
+            <input aria-label={t('vis.frame_retention_days')}
               type="range" min="7" max="90" step="1"
               value={globalSettings.retention_days}
               onChange={e => setGlobalSettings(s => ({ ...s, retention_days: parseInt(e.target.value) }))}
               className="flex-1 max-w-xs"
             />
-            <span className="text-sm w-16">{globalSettings.retention_days} days</span>
+            <span className="text-sm w-16">{t('service.count_days', { count: globalSettings.retention_days })}</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <label htmlFor="vision-max-threads" className="text-sm text-[var(--brand-text-secondary)]">Max printers monitored at once:</label>
+            <label htmlFor="vision-max-threads" className="text-sm text-[var(--brand-text-secondary)]">{t('vis.max_printers_monitored_at_once')}</label>
             <input
               id="vision-max-threads" type="number" min="1" max="256" step="1"
               value={globalSettings.max_threads ?? monitorStatus?.max_threads ?? 16}
@@ -122,14 +125,18 @@ export default function VisionSettingsTab() {
           </div>
           {monitorStatus?.capped && (
             <p role="alert" className="text-sm text-yellow-300">
-              Vision thread cap reached ({monitorStatus.active_threads ?? monitorStatus.max_threads} of {monitorStatus.max_threads} running): {monitorStatus.capped_count} printer{monitorStatus.capped_count === 1 ? '' : 's'} waiting{monitorStatus.capped_printer_ids.length ? ` (IDs ${monitorStatus.capped_printer_ids.join(', ')})` : ''}. Raise the limit to monitor them.
+              {t('vis.cap', {
+                active: monitorStatus.active_threads ?? monitorStatus.max_threads, max: monitorStatus.max_threads,
+                count: monitorStatus.capped_count,
+                ids: monitorStatus.capped_printer_ids.length ? t('vis.ids', { ids: monitorStatus.capped_printer_ids.join(', ') }) : '',
+              })}
             </p>
           )}
 
           <div className="flex items-center gap-2">
             <button onClick={saveGlobal} disabled={saving} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm font-medium transition-colors disabled:opacity-50">
               <Save size={14} className="inline mr-1.5" />
-              Save
+              {t('common.save')}
             </button>
             {msg && <span className="text-sm text-green-400">{msg}</span>}
           </div>
@@ -138,9 +145,9 @@ export default function VisionSettingsTab() {
 
       {/* Per-Printer Settings */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6">
-        <h3 className="text-base font-semibold mb-3">Per-Printer Detection Settings</h3>
+        <h3 className="text-base font-semibold mb-3">{t('vis.per_printer_detection_settings')}</h3>
         {printerSettings.length === 0 && (
-          <p className="text-sm text-[var(--brand-text-muted)]">No printers with cameras configured</p>
+          <p className="text-sm text-[var(--brand-text-muted)]">{t('cameraView.no_printers_with_cameras_configured')}</p>
         )}
         <div className="space-y-3">
           {printerSettings.map(p => {
@@ -150,7 +157,7 @@ export default function VisionSettingsTab() {
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-medium text-sm">
                     {p.nickname || p.name}
-                    {p.camera_source === 'auto' && <span className="ml-2 text-xs font-normal text-[var(--brand-text-muted)]">built-in camera (auto)</span>}
+                    {p.camera_source === 'auto' && <span className="ml-2 text-xs font-normal text-[var(--brand-text-muted)]">{t('vis.built_in_camera_auto')}</span>}
                   </span>
                   <label className="flex items-center gap-2 text-xs">
                     <input
@@ -158,7 +165,7 @@ export default function VisionSettingsTab() {
                       checked={vs.enabled !== 0}
                       onChange={e => savePrinterVision(p.id, { enabled: e.target.checked ? 1 : 0 })}
                     />
-                    Enabled
+                    {t('cameraView.enabled')}
                   </label>
                 </div>
                 {vs.enabled !== 0 && (
@@ -169,9 +176,9 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.spaghetti_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { spaghetti_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-red-400">Spaghetti</span>
+                        <span className="text-red-400">{t('vis.spaghetti')}</span>
                       </label>
-                      <input aria-label="Spaghetti detection threshold" type="range" min="0.3" max="0.95" step="0.05"
+                      <input aria-label={t('vis.spaghetti_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.spaghetti_threshold || 0.65}
                         onChange={e => savePrinterVision(p.id, { spaghetti_threshold: parseFloat(e.target.value) })}
                         className="w-full"
@@ -185,9 +192,9 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.first_layer_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { first_layer_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-amber-400">First Layer</span>
+                        <span className="text-amber-400">{t('vis.first_layer')}</span>
                       </label>
-                      <input aria-label="First layer detection threshold" type="range" min="0.3" max="0.95" step="0.05"
+                      <input aria-label={t('vis.first_layer_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.first_layer_threshold || 0.60}
                         onChange={e => savePrinterVision(p.id, { first_layer_threshold: parseFloat(e.target.value) })}
                         className="w-full"
@@ -201,9 +208,9 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.detachment_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { detachment_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-orange-400">Detachment</span>
+                        <span className="text-orange-400">{t('vis.detachment')}</span>
                       </label>
-                      <input aria-label="Detachment detection threshold" type="range" min="0.3" max="0.95" step="0.05"
+                      <input aria-label={t('vis.detachment_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.detachment_threshold || 0.70}
                         onChange={e => savePrinterVision(p.id, { detachment_threshold: parseFloat(e.target.value) })}
                         className="w-full"
@@ -217,27 +224,27 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" className={fjord ? 'size-6' : undefined} checked={vs.auto_pause === 1}
                           onChange={e => savePrinterVision(p.id, { auto_pause: e.target.checked ? 1 : 0 })}
                         />
-                        Auto-pause
+                        {t('vis.auto_pause')}
                       </label>
                       <label className="flex items-center gap-1.5">
                         <input type="checkbox" className={fjord ? 'size-6' : undefined} checked={vs.collect_training_data === 1}
                           onChange={e => savePrinterVision(p.id, { collect_training_data: e.target.checked ? 1 : 0 })}
                         />
-                        Collect data
+                        {t('vis.collect_data')}
                       </label>
                       <div className="flex items-center gap-1">
-                        <span className="text-[var(--brand-text-muted)]">Interval:</span>
+                        <span className="text-[var(--brand-text-muted)]">{t('vis.interval')}</span>
                         <select
-                          aria-label={`Capture interval for ${p.nickname || p.name}`}
+                          aria-label={t('vis.interval_label', { name: p.nickname || p.name })}
                           value={vs.capture_interval_sec || 10}
                           onChange={e => savePrinterVision(p.id, { capture_interval_sec: parseInt(e.target.value) })}
                           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-1 py-0.5 text-xs"
                         >
-                          <option value={5}>5s</option>
-                          <option value={10}>10s</option>
-                          <option value={15}>15s</option>
-                          <option value={30}>30s</option>
-                          <option value={60}>60s</option>
+                          <option value={5}>{t('vis.seconds', { seconds: 5 })}</option>
+                          <option value={10}>{t('vis.seconds', { seconds: 10 })}</option>
+                          <option value={15}>{t('vis.seconds', { seconds: 15 })}</option>
+                          <option value={30}>{t('vis.seconds', { seconds: 30 })}</option>
+                          <option value={60}>{t('vis.seconds', { seconds: 60 })}</option>
                         </select>
                       </div>
                     </div>
@@ -260,34 +267,34 @@ export default function VisionSettingsTab() {
 
       {/* Model Management */}
       {managesGlobalModels && <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6">
-        <h3 className="text-base font-semibold mb-3">ONNX Models</h3>
+        <h3 className="text-base font-semibold mb-3">{t('vis.onnx_models')}</h3>
         <button className="text-sm mb-3 underline" onClick={async () => {
-          try { setModels(await vision.getModels()) } catch { setMsg('Model status could not be refreshed') }
-        }}>Refresh model status</button>
+          try { setModels(await vision.getModels()) } catch { setMsg(t('vis.model_status_could_not_be_refreshed')) }
+        }}>{t('vis.refresh_model_status')}</button>
         {models.length === 0 && (
-          <p className="text-sm text-[var(--brand-text-muted)]">No models uploaded. Upload ONNX models to enable detection.</p>
+          <p className="text-sm text-[var(--brand-text-muted)]">{t('vis.no_models_uploaded_upload_onnx_models_to')}</p>
         )}
         <div className="space-y-2">
           {models.map(m => (
             <div key={m.id} className="flex items-center justify-between py-2 px-3 bg-[var(--brand-input-bg)] rounded-md">
               <div className="flex items-center gap-3">
                 <span className="text-sm font-medium">{m.name}</span>
-                <span className="text-xs text-[var(--brand-text-muted)]">{m.detection_type}</span>
+                <span className="text-xs text-[var(--brand-text-muted)]">{detectionCode(m.detection_type, t)}</span>
                 {m.version && <span className="text-xs text-[var(--brand-text-muted)]">v{m.version}</span>}
               </div>
               <div className="flex items-center gap-2">
                 {m.is_active ? (
                   <span className="flex items-center gap-1 text-xs text-green-400">
                     <CheckCircle size={12} />
-                    Active
-                    <span className="text-[var(--brand-text-muted)]">Reported readiness: {m.runtime_status?.state === 'loaded' ? 'loaded; inference not yet verified' : m.runtime_status?.state || 'unknown'}</span>
+                    {t('vis.active')}
+                    <span className="text-[var(--brand-text-muted)]">{t('vis.reported_readiness')} {modelReadiness(m.runtime_status?.state, t)}</span>
                   </span>
                 ) : (
                   <button
                     onClick={() => activateModel(m.id)}
                     className="text-xs text-[var(--brand-text-secondary)] hover:text-white px-2 py-1 bg-[var(--brand-input-bg)] rounded-md transition-colors"
                   >
-                    Activate
+                    {t('vis.activate')}
                   </button>
                 )}
               </div>

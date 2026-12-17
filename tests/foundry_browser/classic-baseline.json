@@ -56,7 +56,7 @@
     "frontend/src/pages/admin/Branding.tsx": "070c04e6dbda1e4f20d575d3c5091351134b1beffcd9a4d95321e5a180224cb2",
     "frontend/src/pages/admin/Permissions.tsx": "168b12723cf2bf8e542237665ea6b829137c42d79b6be1730e05625200f7c9ce",
     "frontend/src/pages/analytics/Analytics.tsx": "4bd2070ed093945903884c2a2b220b0795bc03034ca182b4c44c1a989daf53e1",
-    "frontend/src/pages/analytics/EducationReports.tsx": "23b558ec9f0bc7553b6b8449b81e0ba8d227d6296e67435955e0540f19b51711",
+    "frontend/src/pages/analytics/EducationReports.tsx": "6c51b2c2799743ca3d031bda9151841c29bd41be3bae2585598b89abbd33a6ed",
     "frontend/src/pages/analytics/PrintLog.tsx": "3b76f2304612fe6270a1c88f9d22d9127e8cb2549e2e79b47510a710c5de2dc1",
     "frontend/src/pages/analytics/Utilization.tsx": "717e13b8225951283011c1ecb79ba85cf8619d4a7823d7ce1ed7c02106422da4",
     "frontend/src/pages/archives/Archives.tsx": "464ba0320e157a160b8a14959cc32ce301a7f8b2879fb6b6964e7de16794867e",
@@ -64,7 +64,7 @@
     "frontend/src/pages/dashboard/Dashboard.tsx": "9b401d114dc738c12e24434f111998ecfd4711792fb133c1f57321b6cef6f19b",
     "frontend/src/pages/dashboard/Overlay.tsx": "7d3238c744f45b5d092c4ee7f88fa7d50e0b9afe9599f6ae559df0e0dd930680",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "9265fe37a41ede2e6dd90a6db0cbfd2b2b0a7a6ccdbeea0b8a78580e04d7401f",
-    "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
+    "frontend/src/pages/education/EducationWorkbench.tsx": "4da62dc39bbb8fa316a5989c6833b9acfedaccf23f2631569f5e543bbb158cfe",
     "frontend/src/pages/inventory/Consumables.tsx": "12a207bf70a08661835670e705613057d28bbbb6d9cc3328b7dd4ca428b22e55",
     "frontend/src/pages/inventory/Spools.tsx": "5454ce8f1243e25ce710454116b11f0536c55b74fa51f68bdeda8b43141bc613",
     "frontend/src/pages/jobs/Jobs.tsx": "071d0ffead979aa43a681abf49e6f35e13e256c0efa7442b52388f7b20aab357",
@@ -82,7 +82,7 @@
     "frontend/src/pages/printers/Maintenance.tsx": "dbf08f68202130808614eefcf723e18aab7257d66336e05947783df340a13168",
     "frontend/src/pages/printers/PrinterDetail.tsx": "0a84a41ee2484a4bbd8d434db8b2d0ec333a06038a09355770143a9d0594c0cf",
     "frontend/src/pages/printers/Printers.tsx": "6f7fe6e170df34854a8d13f75857b4fd69cb80079e5494befb11554e5036f070",
-    "frontend/src/pages/vision/Detections.tsx": "4ff158ec4b2c770efa34c02c118764acba304118799d4842850d8040db67b1a8"
+    "frontend/src/pages/vision/Detections.tsx": "f94067cdd06294210d05144220fb8167f957b90e0b3754392f611eec0ed5979b"
   },
   "repinned": {
     "release": "2.0.43",

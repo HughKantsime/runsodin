@@ -27,6 +27,7 @@ function catalogue(title: string) {
   }
 }
 
+const rendered = new Set<string>()
 let de: ReturnType<typeof catalogue>
 let ja: ReturnType<typeof catalogue>
 let pick: (locale: string) => Promise<void>
@@ -36,6 +37,7 @@ const puts = () => api.mock.calls.filter(([, options]) => options?.method === 'P
 const screen = () => document.getElementById('root')!.textContent
 
 beforeEach(async () => {
+  rendered.clear()
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   localStorage.clear()
@@ -51,6 +53,7 @@ beforeEach(async () => {
   vi.doMock('./App', () => ({
     default() {
       const { t, setLocale } = useTranslation()
+      rendered.add(t.locale)
       pick = setLocale
       return <p>{t('nav.dashboard')}</p>
     },
@@ -60,6 +63,7 @@ beforeEach(async () => {
 afterEach(() => {
   unmount()
   history.replaceState(null, '', '/')
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
   localStorage.clear()
@@ -251,15 +255,69 @@ it('does not apply or save a user pick that loads after unmount', async () => {
 it.each(['/login', '/setup', '/reset-password', '/tv', '/overlay/7'])('uses the browser locale at %s until entering the app', async path => {
   history.replaceState(null, '', path)
   vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE')
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: 'en' })))
   api.mockResolvedValue({ language: 'en' })
   await act(async () => { await import('./main') })
   await act(async () => { de.finish(); await vi.dynamicImportSettled() })
   expect(screen()).toBe('Übersicht')
   expect(api).not.toHaveBeenCalled()
+  expect(saved()).toBeNull()
+  expect(fetch).toHaveBeenCalledWith('/api/settings/language', expect.anything())
   await act(async () => {
     history.pushState(null, '', '/account')
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
   expect(api).toHaveBeenCalledWith('/settings/language')
   expect(screen()).toBe('Dashboard')
+  expect(saved()).toBe('en')
+})
+
+it('never renders a different language on login when the browser has a saved choice', async () => {
+  history.replaceState(null, '', '/login')
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: 'ja' })))
+  api.mockResolvedValue({ language: 'ja' })
+  await start('de')
+  expect(screen()).toBe('')
+  await act(async () => { de.finish(); await vi.dynamicImportSettled() })
+  expect(screen()).toBe('Übersicht')
+  expect(ja.load).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(api).not.toHaveBeenCalled()
+  expect(saved()).toBe('de')
+  expect([...rendered]).toEqual(['de'])
+  await act(async () => {
+    history.pushState(null, '', '/account')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await act(async () => { ja.finish(); await vi.dynamicImportSettled() })
+  expect(screen()).toBe('ホーム')
+  expect(saved()).toBe('ja')
+})
+
+it('uses a non-English farm language without storing it until a pick', async () => {
+  history.replaceState(null, '', '/login')
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: 'ja' })))
+  await act(async () => { await import('./main') })
+  await act(async () => { ja.finish(); await vi.dynamicImportSettled() })
+  expect(screen()).toBe('ホーム')
+  expect(saved()).toBeNull()
+  await act(() => pick('en'))
+  expect(saved()).toBe('en')
+  expect(puts()).toEqual([])
+})
+
+it.each(['denied', 'offline', 'late'])('ignores a %s public language response', async outcome => {
+  history.replaceState(null, '', '/tv')
+  const request = deferred<Response>()
+  vi.stubGlobal('fetch', vi.fn(() => request.promise))
+  await act(async () => { await import('./main') })
+  await act(async () => {
+    if (outcome === 'late') vi.advanceTimersByTime(3001)
+    if (outcome === 'offline') request.reject(new Error('offline'))
+    else request.resolve(Response.json({ language: 'ja' }, { status: outcome === 'denied' ? 401 : 200 }))
+  })
+  expect(screen()).toBe('Dashboard')
+  expect(location.pathname).toBe('/tv')
+  expect(ja.load).not.toHaveBeenCalled()
+  expect(saved()).toBeNull()
 })

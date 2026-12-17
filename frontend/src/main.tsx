@@ -40,8 +40,8 @@ if ('serviceWorker' in navigator) {
 
 function LocalizedApp({ pendingLocale }: { pendingLocale?: Promise<Locale> }) {
   const { pathname } = useLocation()
-  const localOnly = ['/login', '/setup', '/reset-password', '/tv'].includes(pathname) || pathname.startsWith('/overlay/')
-  return <I18nProvider pendingLocale={pendingLocale} localOnly={localOnly}><App /></I18nProvider>
+  const beforeSignIn = ['/login', '/setup', '/reset-password', '/tv'].includes(pathname) || pathname.startsWith('/overlay/')
+  return <I18nProvider pendingLocale={pendingLocale} beforeSignIn={beforeSignIn}><App /></I18nProvider>
 }
 
 function renderApp(pendingLocale?: Promise<Locale>) {

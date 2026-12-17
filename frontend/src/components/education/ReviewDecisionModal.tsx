@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { materialLabel } from '../../utils/shared'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,6 +17,7 @@ interface ReviewDecisionModalProps {
 }
 
 export default function ReviewDecisionModal({ submission, onClose, audience = '' }: ReviewDecisionModalProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [printerId, setPrinterId] = useState('')
   const [reason, setReason] = useState('')
@@ -107,7 +109,7 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
       const report = await education.readAMS(selection.id, {
         revision: selection.revision, printer_id: selection.printer, selected_slots: [selection.tray],
       })
-      if (!report) throw new Error('Tray read unavailable. Sign in again and refresh the queue.')
+      if (!report) throw new Error(t('edu.tray_read_unavailable_sign_in_again_and'))
       return report
     },
     onSuccess: (report, selection) => {
@@ -132,14 +134,14 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
             || !Number.isInteger(result.print_file_id) || !(result.print_file_id! > 0)
             || !/^[a-f0-9]{64}$/.test(result.payload_sha256 || '')
           ))) {
-        throw new Error('Approval result unconfirmed. Retry the same request or refresh the queue.')
+        throw new Error(t('edu.approval_result_unconfirmed_retry_the_same_request'))
       }
       return result
     },
     onSuccess: async (_, operation) => {
       await queryClient.invalidateQueries({ queryKey: ['education-submissions'] })
       if (operation.scope !== currentSubmissionScope.current) return
-      await finish('Submission approved and queued', operation.scope)
+      await finish(t('edu.submission_approved_and_queued'), operation.scope)
     },
     onError: (mutationError: ApiError, operation) => {
       // An unconfirmed AMS commit may already have saved this command.
@@ -162,31 +164,31 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
       education.rejectSubmission(operation.id, {
         revision: operation.revision, reason: operation.reason, command_id: crypto.randomUUID(),
       }),
-    onSuccess: (_, operation) => finish('Submission returned to the student', operation.scope),
+    onSuccess: (_, operation) => finish(t('edu.submission_returned_to_the_student'), operation.scope),
     onError: (mutationError: Error, operation) => {
       if (operation.scope === currentSubmissionScope.current) setRejectError(mutationError.message)
     },
   })
 
   return (
-    <Modal isOpen={!!submission} onClose={onClose} title="Review submission" size="lg">
+    <Modal isOpen={!!submission} onClose={onClose} title={t('edu.review_submission')} size="lg">
       {submission && (
         <div className="space-y-5 break-words">
           <div className="rounded-md bg-[var(--brand-surface)] p-4">
             <p className="font-medium text-[var(--brand-text-primary)]">{submission.item_name}</p>
             <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-              Submitted by {submission.submitter_username} · revision {submission.lifecycle_revision}
+              {t('edu.submitted_by', { name: submission.submitter_username, revision: submission.lifecycle_revision })}
             </p>
           </div>
 
           <section aria-labelledby="review-approve-title" className="space-y-3">
             <div className="flex items-center gap-2">
               <Printer size={16} className="text-[var(--brand-primary)]" />
-              <h3 id="review-approve-title" className="text-sm font-semibold text-[var(--brand-text-primary)]">Approve to a printer</h3>
+              <h3 id="review-approve-title" className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('edu.approve_to_a_printer')}</h3>
             </div>
             <SubmissionSliceInfo audience={audience} id={submission.id} revision={submission.lifecycle_revision} printerId={printerId ? Number(printerId) : undefined} />
             <Select
-              label="Authorized printer"
+              label={t('edu.authorized_printer')}
               value={printerId}
               onChange={(event) => {
                 setPrinterId(event.target.value)
@@ -197,16 +199,16 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
               }}
               disabled={printerQuery.isLoading || readAMS.isPending || approvalAttempted}
             >
-              <option value="">Select a printer</option>
+              <option value="">{t('archive.select_a_printer')}</option>
               {printers.map((printer) => (
                 <option key={printer.printer_id} value={printer.printer_id}>
-                  {printer.name} · {printer.machine_type || printer.api_type || 'Unknown model'}
+                  {printer.name} · {printer.machine_type || printer.api_type || t('card.model')}
                 </option>
               ))}
             </Select>
             {selectedPrinter && compatibilityQuery.isLoading && (
               <p role="status" className="text-xs text-[var(--brand-text-secondary)]">
-                Checking file, bed, nozzle, material, and protocol compatibility…
+                {t('edu.checking_file_bed_nozzle_material_and_protocol')}
               </p>
             )}
             {compatibilityQuery.data && (
@@ -219,8 +221,8 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
                   : 'text-[var(--status-failed)]'}
                 >
                   {compatibilityQuery.data.compatible
-                    ? 'File and printer are compatible'
-                    : 'This printer is not compatible'}
+                    ? t('edu.file_and_printer_are_compatible')
+                    : t('edu.this_printer_is_not_compatible')}
                 </p>
                 {compatibilityQuery.data.reasons.length > 0 && (
                   <ul className="mt-2 list-disc space-y-1 pl-4 text-[var(--brand-text-secondary)]">
@@ -236,46 +238,44 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
             )}
             {isBambu && (
               <div className="space-y-3">
-                <Select label="Filament supply" value={filamentSupply}
+                <Select label={t('edu.filament_supply')} value={filamentSupply}
                   disabled={readAMS.isPending || approvalAttempted}
                   onChange={(event) => {
                     setFilamentSupply(event.target.value)
                     setAMSReport(null)
                     setApprovalError('')
                   }}>
-                  <option value="">Select filament supply</option>
-                  <option value="default">Printer default (no explicit AMS selection)</option>
-                  <option value="ams">AMS tray</option>
+                  <option value="">{t('edu.select_filament_supply')}</option>
+                  <option value="default">{t('edu.printer_default_no_explicit_ams_selection')}</option>
+                  <option value="ams">{t('edu.ams_tray')}</option>
                 </Select>
                 {filamentSupply === 'default' && (
                   <p className="text-xs text-[var(--brand-text-secondary)]">
-                    This keeps the existing printer-default workflow. It does not select a physical tray
-                    or switch the printer to an external spool.
+                    {t('edu.this_keeps_the_existing_printer_default_workflow')}
                   </p>
                 )}
                 {usesAMS && (
                   <>
                     <p className="text-xs text-[var(--brand-text-secondary)]">
-                      AMS approval currently supports one plate and one filament source.
-                      Select the physical tray containing that filament. Other files need a supported workflow.
+                      {t('edu.ams_approval_currently_supports_one_plate_and')}
                     </p>
-                    <Select label="Physical AMS tray" value={tray}
+                    <Select label={t('edu.physical_ams_tray')} value={tray}
                       disabled={readAMS.isPending || approvalAttempted}
                       onChange={(event) => { setTray(event.target.value); setAMSReport(null); setApprovalError('') }}>
-                      <option value="">Select tray number</option>
+                      <option value="">{t('edu.select_tray_number')}</option>
                       {Array.from({ length: 16 }, (_, index) => (
-                        <option key={index + 1} value={index + 1}>Tray {index + 1}</option>
+                        <option key={index + 1} value={index + 1}>{t('edu.tray', { number: index + 1 })}</option>
                       ))}
                     </Select>
                     <Button onClick={() => { if (readBusy.current) return; readBusy.current = true; setAMSReport(null); setApprovalError(''); readAMS.mutate({ id: submission.id, revision: submission.lifecycle_revision, printer: Number(printerId), tray: Number(tray), scope: readScope }) }}
                       loading={readAMS.isPending} disabled={!tray || approvalAttempted || reject.isPending}>
-                      Read selected tray
+                      {t('edu.read_selected_tray')}
                     </Button>
                     {amsReport && (
                       <p role="status" className="text-xs text-[var(--brand-text-secondary)]">
-                        Tray {tray}: {materialLabel(amsReport.trays.find((item) => item.slot_number === Number(tray))?.material || 'Unknown material')}.
-                        {' '}{reportFresh ? 'Current report received.' : 'Report expired. Read the tray again.'}
-                        {' '}Confirm filament is loaded and routed correctly; the report does not prove mechanical readiness.
+                        {t('edu.tray_report', { number: tray, material: materialLabel(amsReport.trays.find((item) => item.slot_number === Number(tray))?.material || t('spoolTag.unknown')) })}
+                        {' '}{reportFresh ? t('edu.current_report_received') : t('edu.report_expired_read_the_tray_again')}
+                        {' '}{t('edu.confirm_filament_is_loaded_and_routed_correctly')}
                       </p>
                     )}
                   </>
@@ -313,13 +313,12 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
               }
               icon={CheckCircle2}
             >
-              {showApprovalRetry ? 'Retry approval' : 'Approve and queue'}
+              {showApprovalRetry ? t('edu.retry_approval') : t('edu.approve_and_queue')}
             </Button>
             {approvalError && <p role="alert" className="text-sm text-[var(--status-failed)]">{approvalError}</p>}
             {showApprovalRetry && approvalError && (
               <p className="text-xs text-[var(--brand-text-secondary)]">
-                Retry uses the same approval request. If it was saved, the server returns that result.
-                Close and refresh the queue before making a different decision.
+                {t('edu.retry_uses_the_same_approval_request_if')}
               </p>
             )}
           </section>
@@ -327,10 +326,10 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
           <section aria-labelledby="review-reject-title" className="border-t border-[var(--brand-card-border)] pt-4">
             <div className="mb-3 flex items-center gap-2">
               <XCircle size={16} className="text-[var(--status-failed)]" />
-              <h3 id="review-reject-title" className="text-sm font-semibold text-[var(--brand-text-primary)]">Return to student</h3>
+              <h3 id="review-reject-title" className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('edu.return_to_student')}</h3>
             </div>
             <Textarea
-              label="Reason"
+              label={t('common.reason')}
               value={reason}
               maxLength={1000}
               rows={3}
@@ -338,7 +337,7 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
                 setReason(event.target.value)
                 setRejectError('')
               }}
-              placeholder="Explain what needs to change before resubmission."
+              placeholder={t('edu.explain_what_needs_to_change_before_resubmission')}
             />
             <Button
               variant="danger"
@@ -350,7 +349,7 @@ export default function ReviewDecisionModal({ submission, onClose, audience = ''
               loading={reject.isPending}
               disabled={!reason.trim() || approve.isPending || readAMS.isPending || approvalAttempted}
             >
-              Reject submission
+              {t('edu.reject_submission')}
             </Button>
             {rejectError && <p role="alert" className="mt-3 text-sm text-[var(--status-failed)]">{rejectError}</p>}
           </section>

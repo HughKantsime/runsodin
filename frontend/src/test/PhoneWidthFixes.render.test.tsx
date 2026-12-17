@@ -1,4 +1,8 @@
 import './preloadLocales'
+import Detections from '../pages/vision/Detections'
+import { maintenanceAudience } from '../components/vision/maintenanceMedia'
+import EducationWorkbench from '../pages/education/EducationWorkbench'
+import { educationAudience } from '../components/education/SubmissionUploadModal'
 import Setup from '../pages/auth/Setup'
 import Consumables from '../pages/inventory/Consumables'
 import Spools from '../pages/inventory/Spools'
@@ -98,7 +102,7 @@ vi.mock('../pages/dashboard/Dashboard', () => ({
 vi.mock('../components/inventory/PurchaseEvidenceModal', async original => ({
   ...await original<object>(), default: () => null,
 }))
-vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => true }) }))
+vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, isEducation: true, hasFeature: () => true }) }))
 vi.mock('../hooks/usePushNotifications', () => ({
   default: () => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false }),
 }))
@@ -272,6 +276,68 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
             const rect = el.getBoundingClientRect()
             return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
           }))).toBe(true)
+        }
+      }
+    } finally {
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each([
+    ['de', '/education'], ['it', '/education'], ['de', '/detections'], ['it', '/detections'],
+  ] as const)('fits %s %s at 360 and 1280 px', async (locale, path) => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
+        const education = path === '/education'
+        if (education) {
+          const user = { id: 1, username: 'learner', role: 'viewer', group_id: 7 }
+          const audience = educationAudience(user)
+          client.setQueryData(['auth', 'me'], user)
+          client.setQueryData(['education-mode', audience], { enabled: true })
+          client.setQueryData(['education-capabilities', audience], {
+            education_enabled: true, student: true, manager: true, student_cost_center_ids: [1], managed_cost_center_ids: [1],
+          })
+          client.setQueryData(['education-centers', audience, false, null], {
+            pages: [{ items: [{ id: 1, active: true, counts: { active_grants: 2, active_printers: 1 } }] }], pageParams: [undefined],
+          })
+        } else {
+          const user = { id: 3, username: 'admin', role: 'admin', group_id: null, email: 'admin@example.test', is_active: true, created_at: '2026-01-01' }
+          const audience = maintenanceAudience(user)
+          client.setQueryData(['auth', 'me'], user)
+          client.setQueryData(['vision-stats', audience], { days: 7, by_type: { spaghetti: 1 }, accuracy_pct: 75, total_reviewed: 4 })
+          client.setQueryData(['vision-detections', audience, 'pending-probe'], { total: 1 })
+          client.setQueryData(['printers', 'vision-maintenance', audience], [{ id: 7, name: 'Printer 7' }])
+          client.setQueryData(['vision-detections', audience, '', '', '', '', 0], { total: 1, items: [
+            { id: 1, printer_id: 7, printer_name: 'Printer 7', detection_type: 'spaghetti', status: 'pending', source: 'vigil', created_at: '2026-11-13T12:00:00' },
+          ] })
+        }
+        const subtitle = education ? t('edu.classes_student_submissions_teacher_review_and_authorized') : t('vis.ai_detected_print_failures_from_camera_feeds')
+        // The workbench tab strip scrolls horizontally by design.
+        const selectors = education ? 'h1, h2, p, .grid button, .grid .font-mono' : 'h1, p, select, button'
+        const view = mount(<I18nProvider localOnly>{education ? <EducationWorkbench /> : <Detections />}</I18nProvider>, client, path)
+        expect(await view.findByText(subtitle)).toBeVisible()
+        const html = view.container.innerHTML
+        view.unmount()
+        client.clear()
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="${path}">${html}</main></body></html>`)
+          expect(await page.getByText(subtitle).isVisible()).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+          expect(await page.locator(selectors).evaluateAll(elements => elements.filter(el => el.getClientRects().length).flatMap(el => {
+            for (let box = el.closest('table')?.parentElement; box; box = box.parentElement) {
+              if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX)) return []
+            }
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 ? [] : [el.textContent]
+          }))).toEqual([])
         }
       }
     } finally {

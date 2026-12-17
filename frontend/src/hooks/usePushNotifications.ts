@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from '../contexts/I18nContext';
+import type { Translate } from '../i18n/translate';
 
 const API_BASE = '/api';
 
@@ -6,6 +8,7 @@ const API_BASE = '/api';
  * Hook for managing push notification subscriptions
  */
 export function usePushNotifications() {
+  const { t } = useTranslation();
   const [isSupported, setIsSupported] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [permission, setPermission] = useState('default');
@@ -38,7 +41,7 @@ export function usePushNotifications() {
         if (serverKey && currentKey && currentKey !== serverKey) {
           await subscription.unsubscribe();
           if (Notification.permission === 'granted') {
-            await subscribeWithKey(registration, serverKey);
+            await subscribeWithKey(registration, serverKey, t);
             setIsSubscribed(true);
           } else {
             setIsSubscribed(false);
@@ -57,7 +60,7 @@ export function usePushNotifications() {
   // Subscribe to push notifications
   const subscribe = useCallback(async () => {
     if (!isSupported) {
-      setError('Push notifications not supported');
+      setError(t('push.unsupported'));
       return false;
     }
 
@@ -70,7 +73,7 @@ export function usePushNotifications() {
       setPermission(perm);
       
       if (perm !== 'granted') {
-        setError('Notification permission denied');
+        setError(t('push.denied'));
         setLoading(false);
         return false;
       }
@@ -85,12 +88,12 @@ export function usePushNotifications() {
       // Get VAPID public key from server
       const publicKey = await fetchServerKey();
       if (!publicKey) {
-        setError('Push notifications not configured on server');
+        setError(t('push.unconfigured'));
         setLoading(false);
         return false;
       }
 
-      await subscribeWithKey(registration, publicKey);
+      await subscribeWithKey(registration, publicKey, t);
 
       setIsSubscribed(true);
       setLoading(false);
@@ -102,7 +105,7 @@ export function usePushNotifications() {
       setLoading(false);
       return false;
     }
-  }, [isSupported]);
+  }, [isSupported, t]);
 
   // Unsubscribe from push notifications
   const unsubscribe = useCallback(async () => {
@@ -175,7 +178,7 @@ function subscriptionKey(subscription: any): string | null {
   try { return window.localStorage.getItem(KEY_CACHE); } catch { return null; }
 }
 
-async function subscribeWithKey(registration: any, publicKey: string) {
+async function subscribeWithKey(registration: any, publicKey: string, t: Translate) {
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(publicKey),
@@ -183,7 +186,7 @@ async function subscribeWithKey(registration: any, publicKey: string) {
   // Send subscription to server in the PushSubscriptionCreate contract
   const json = subscription.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
-    throw new Error('Browser returned an incomplete push subscription');
+    throw new Error(t('push.incomplete'));
   }
   const subRes = await fetch(`${API_BASE}/push/subscribe`, {
     method: 'POST',
@@ -191,7 +194,7 @@ async function subscribeWithKey(registration: any, publicKey: string) {
     body: JSON.stringify({ endpoint: json.endpoint, p256dh_key: json.keys.p256dh, auth_key: json.keys.auth })
   });
   if (!subRes.ok) {
-    throw new Error('Failed to save subscription');
+    throw new Error(t('push.save_failed'));
   }
   try { window.localStorage.setItem(KEY_CACHE, publicKey); } catch { /* storage unavailable */ }
 }

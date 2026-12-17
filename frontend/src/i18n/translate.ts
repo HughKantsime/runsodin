@@ -24,11 +24,17 @@ export function loadLocale(locale: Locale): Promise<void> {
     .finally(() => { delete pending[locale] })
 }
 
-export function savedLocale(): Locale {
+export function storedLocale(): Locale | undefined {
   try {
     const saved = localStorage.getItem('odin-locale')
     if (saved !== null) return isSupportedLocale(saved) ? saved : 'en'
   } catch { /* Storage can be blocked before sign-in. */ }
+  return undefined
+}
+
+export function savedLocale(): Locale {
+  const saved = storedLocale()
+  if (saved) return saved
   const browser = typeof navigator !== 'undefined' && navigator.language?.split('-')[0].toLowerCase()
   return isSupportedLocale(browser) ? browser : 'en'
 }

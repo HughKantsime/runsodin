@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileUp, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -28,12 +29,17 @@ export default function SubmissionUploadModal({
   revision,
   audience,
 }: SubmissionUploadModalProps) {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const { data: principal } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const liveAudience = educationAudience(principal)
   const currentAudience = () => educationAudience(queryClient.getQueryData<User | null>(['auth', 'me']))
   const [centerId, setCenterId] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const sizeMiB = (bytes: number) => {
+    const size = bytes / 1024 ** 2
+    return formatLocale ? size.toLocaleString(formatLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : size.toFixed(2)
+  }
   const [error, setError] = useState('')
 
   const [pending, setPending] = useState(false)
@@ -75,7 +81,7 @@ export default function SubmissionUploadModal({
     const owner = currentAudience()
     if (!open || !owner || owner !== audience || !file || !selectedCenter
       || !latest.current.centers.some(center => center.active && center.id === selectedCenter.id)) {
-      setError('Choose a currently authorized class and sliced .3mf file.')
+      setError(t('edu.choose_a_currently_authorized_class_and_sliced'))
       return
     }
     if (!token.current || token.current.file !== file || token.current.center !== selectedCenter.id || token.current.audience !== owner) {
@@ -92,11 +98,11 @@ export default function SubmissionUploadModal({
       if (!current()) return
       await education.uploadSubmission(attempt.center, attempt.file, attempt.token)
       if (!current()) return
-      toast.success('Submission sent for teacher review')
+      toast.success(t('edu.submission_sent_for_teacher_review'))
       onCreated()
       close()
     } catch (mutationError) {
-      if (current()) setError(mutationError instanceof Error ? mutationError.message : 'Upload failed. Try again.')
+      if (current()) setError(mutationError instanceof Error ? mutationError.message : t('edu.upload_failed_try_again'))
     } finally {
       if (generation.current === attempt.generation) {
         pendingAttempt.current = null
@@ -111,14 +117,14 @@ export default function SubmissionUploadModal({
     if (!next) return setFile(null)
     if (!next.name.toLowerCase().endsWith('.3mf')) {
       setFile(null)
-      setError('Education submissions must be a sliced Bambu .3mf file.')
+      setError(t('edu.education_submissions_must_be_a_sliced_bambu'))
       return
     }
     setFile(next)
   }
 
   return (
-    <Modal isOpen={open && !!liveAudience && liveAudience === audience} onClose={close} title={revision ? 'Revise and resubmit' : 'Submit a print'} size="lg">
+    <Modal isOpen={open && !!liveAudience && liveAudience === audience} onClose={close} title={revision ? t('edu.revise_and_resubmit') : t('edu.submit_a_print')} size="lg">
       <form
         className="space-y-5"
         onSubmit={(event) => {
@@ -129,22 +135,20 @@ export default function SubmissionUploadModal({
         <div className="flex gap-3 rounded-md bg-[var(--brand-surface)] p-3">
           <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[var(--brand-primary)]" />
           <div>
-            <p className="text-sm font-medium text-[var(--brand-text-primary)]">Teacher approval required</p>
+            <p className="text-sm font-medium text-[var(--brand-text-primary)]">{t('edu.teacher_approval_required')}</p>
             <p className="mt-1 text-xs leading-relaxed text-[var(--brand-text-secondary)]">
-              Upload a sliced Bambu 3MF from OrcaSlicer. ODIN checks the file, then your teacher
-              selects an authorized compatible printer. Raw models and K1 G-code are not accepted
-              in this pilot flow.
+              {t('edu.upload_a_sliced_bambu_3mf_from_orcaslicer')}
             </p>
           </div>
         </div>
 
         {revision && <div className="rounded-md border border-[var(--brand-card-border)] p-3 text-sm">
-          <p>Previous submission: {revision.item_name}</p>
+          <p>{t('edu.previous_submission')} {revision.item_name}</p>
           <p className="mt-1">{revision.rejection_reason}</p>
-          <p className="mt-2">Select a revised sliced file for a new teacher review. The rejected submission stays in your history.</p>
+          <p className="mt-2">{t('edu.select_a_revised_sliced_file_for_a')}</p>
         </div>}
         <Select
-          label="Class or club"
+          label={t('edu.class_or_club')}
           value={centerId}
           onChange={(event) => { if (pendingAttempt.current === null) setCenterId(event.target.value) }}
           disabled={pending}
@@ -157,7 +161,7 @@ export default function SubmissionUploadModal({
 
         <div>
           <label htmlFor="education-file" className="mb-1 block text-sm text-[var(--brand-text-secondary)]">
-            Sliced Bambu 3MF
+            {t('edu.sliced_bambu_3mf')}
           </label>
           <label
             htmlFor="education-file"
@@ -165,10 +169,10 @@ export default function SubmissionUploadModal({
           >
             <FileUp size={24} className="text-[var(--brand-primary)]" />
             <span className="text-sm font-medium text-[var(--brand-text-primary)]">
-              {file ? file.name : 'Choose a .3mf file'}
+              {file ? file.name : t('edu.choose_a_3mf_file')}
             </span>
             <span className="text-xs text-[var(--brand-text-muted)]">
-              {file ? `${(file.size / 1024 / 1024).toFixed(2)} MiB` : 'Maximum retained upload: 160 MiB'}
+              {file ? `${sizeMiB(file.size)} MiB` : t('edu.maximum_retained_upload_160_mib')}
             </span>
             <input
               id="education-file"
@@ -189,9 +193,9 @@ export default function SubmissionUploadModal({
         )}
 
         <div data-modal-footer className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={close}>{t('common.cancel')}</Button>
           <Button type="submit" loading={pending} disabled={!file || !selectedCenter || !audience || audience !== currentAudience()}>
-            Submit for review
+            {t('edu.submit_for_review')}
           </Button>
         </div>
       </form>

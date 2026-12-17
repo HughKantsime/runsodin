@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { materialLabel } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -12,29 +13,30 @@ type Slice = {
 }
 
 export default function SubmissionSliceInfo({ id, revision, printerId, orgId, audience = '' }: { id: number; revision: number; printerId?: number; orgId?: number | null; audience?: string }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const params = new URLSearchParams()
   if (printerId) params.set('printer_id', String(printerId))
   if (orgId) params.set('org_id', String(orgId))
   const query = useQuery({ queryKey: ['education-slice-info', audience, id, revision, printerId, orgId],
     queryFn: () => fetchAPI<Slice>(`/education/submissions/${id}/slice-info${params.size ? `?${params}` : ''}`) })
-  if (query.isLoading) return <p>Reading verified slice metadata…</p>
-  if (!query.data) return <p role="status">Slice metadata unavailable: {query.error?.message}</p>
+  if (query.isLoading) return <p>{t('edu.reading_verified_slice_metadata')}</p>
+  if (!query.data) return <p role="status">{t('edu.slice_metadata_unavailable')} {query.error?.message}</p>
   const data = query.data
   const plate = data.plates.find(p => Number(p.plate) === data.selected_plate_index + 1)
   const mismatch = plate?.filaments.some(f => {
     const slot = data.slots.find(s => s.slot_number === Number(f.source_slot))
     return slot && slot.filament_type && slot.filament_type.toUpperCase() !== f.material?.toUpperCase()
   })
-  return <section className="my-2 text-xs" aria-label="Slice and loaded filament information">
+  return <section className="my-2 text-xs" aria-label={t('edu.slice_and_loaded_filament_information')}>
     {data.plates.map(p => <div key={p.plate}>
-      <strong>Plate {p.plate}</strong> · Estimated {p.estimated_seconds ? `${Math.round(Number(p.estimated_seconds) / 60)} min` : 'time unavailable'}
-      {p.filaments.map(f => <p key={f.source_slot}>Sliced {f.material ? materialLabel(f.material) : 'unknown material'} · {f.color || 'unknown color'} · source slot {f.source_slot}</p>)}
+      <strong>{t('edu.plate', { number: p.plate })}</strong> · {p.estimated_seconds ? t('edu.estimate', { minutes: Math.round(Number(p.estimated_seconds) / 60) }) : t('edu.no_estimate')}
+      {p.filaments.map(f => <p key={f.source_slot}>{t('edu.sliced', { material: f.material ? materialLabel(f.material) : t('edu.unknown_material'), color: f.color || t('edu.unknown_color'), slot: f.source_slot })}</p>)}
     </div>)}
-    {printerId && <div><strong>Loaded printer slots</strong><p>{data.freshness}</p>
-      {data.slots.map(s => foundry ? <div key={s.slot_number}><SlotTile slot={s} /><p>Observed {s.loaded_at || 'time unknown'}</p></div> : <p key={s.slot_number}>Slot {s.slot_number}: {materialLabel(s.filament_type)} · {s.color_hex || 'unknown color'} · observed {s.loaded_at || 'time unknown'}</p>)}
-      {!data.slots.length && <p>No recorded slots.</p>}
+    {printerId && <div><strong>{t('edu.loaded_printer_slots')}</strong><p>{data.freshness}</p>
+      {data.slots.map(s => foundry ? <div key={s.slot_number}><SlotTile slot={s} /><p>{t('edu.seen', { time: s.loaded_at || t('edu.time_unknown') })}</p></div> : <p key={s.slot_number}>{t('edu.slot', { slot: s.slot_number, material: materialLabel(s.filament_type), color: s.color_hex || t('edu.unknown_color'), time: s.loaded_at || t('edu.time_unknown') })}</p>)}
+      {!data.slots.length && <p>{t('edu.no_recorded_slots')}</p>}
     </div>}
-    {mismatch && <p role="alert" className="text-[var(--status-warning)]">Filament mismatch: sliced material differs from the printer’s corresponding loaded slot. Confirm the mapping before approving. Dispatch checks still apply.</p>}
+    {mismatch && <p role="alert" className="text-[var(--status-warning)]">{t('edu.filament_mismatch_sliced_material_differs_from_the')}</p>}
   </section>
 }

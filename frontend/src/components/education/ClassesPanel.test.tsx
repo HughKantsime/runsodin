@@ -60,7 +60,7 @@ it.each([
   ['cancelled', 'Linked. Status: cancelled.'], ['rejected', 'Linked. Status: rejected.'],
   ['needs_revision', 'Linked. Status: needs revision.'], ['submitted', 'Linked. Status: pending review.'],
   ['manual_review', 'Linked. Status: pending review.'], ['review_unavailable', 'Linked. Status: pending review.'],
-  ['pending_review', 'Linked. Status: pending review.'],
+  ['pending_review', 'Linked. Status: pending review.'], ['NEW_state', 'Linked. Status: NEW_state.'],
 ])('shows the correct link message for %s', async (status, message) => {
   api.list.mockResolvedValue({ items: [{ ...cls, can_manage: false, can_submit: true }], next_offset: null })
   api.portfolio.mockImplementation((id?: string) => Promise.resolve({ items: id ? [] : [{ ...item, assignment_id: null }], next_offset: null }))

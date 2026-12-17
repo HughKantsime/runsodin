@@ -1,5 +1,9 @@
 // Printer-camera detections on the Detections page: source marker, source filter, the printer's
 // own code and sentence. Same page in Classic and Foundry; wraps instead of overflowing on a phone.
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { translator } from '../../i18n/translate'
+import { detectionLabel, modelReadiness, reviewStatus } from '../../components/vision/visionLabels'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -32,7 +36,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); localSto
 function mount(url = '/detections') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['auth', 'me'], { id: 3, username: 'admin', role: 'admin', group_id: null })
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><Detections /></MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><I18nProvider localOnly><Detections /></I18nProvider></MemoryRouter></QueryClientProvider>)
 }
 function theme(family: 'classic' | 'foundry') {
   localStorage.setItem('odin-theme-family', family)
@@ -122,4 +126,21 @@ describe.each(['classic', 'foundry'] as const)('%s Detections page', family => {
     expect(container.querySelector('[data-source]')!.parentElement!.parentElement).toHaveClass('flex-wrap')
     expect(container.querySelector('.grid')).toHaveClass('grid-cols-1')
   })
+})
+
+it.each(['de', 'ja'] as const)('shows %s detections and filters by the stored code', async locale => {
+  const t = translator(locale)
+  localStorage.setItem('odin-locale', locale)
+  mount()
+  expect(await screen.findByRole('heading', { name: locale === 'de' ? 'Vigil AI – Erkennungen' : 'Vigil AI の検出' })).toBeVisible()
+  expect(await screen.findByText(SENTENCE)).toBeVisible()
+  expect(screen.getByText('0C00030000030008')).toBeVisible()
+  expect(screen.getAllByText(locale === 'de' ? 'Loses Filament' : 'フィラメントの緩み').length).toBeGreaterThan(1)
+  fireEvent.change(screen.getByLabelText(t('vis.filter_by_detection_type')), { target: { value: 'first_layer' } })
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.objectContaining({ detection_type: 'first_layer' })))
+  for (const code of ['constructor', 'NEW_state']) {
+    expect(detectionLabel(code, t)).toBe(code)
+    expect(reviewStatus(code, t)).toBe(code)
+    expect(modelReadiness(code, t)).toBe(code)
+  }
 })

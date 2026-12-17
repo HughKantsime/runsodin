@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { fetchAPI } from '../api'
 
-import { english, isSupportedLocale, loadLocale, localeLoaded, savedLocale, translator, type Locale, type Translate } from '../i18n/translate'
+import { english, isSupportedLocale, loadLocale, localeLoaded, savedLocale, storedLocale, translator, type Locale, type Translate } from '../i18n/translate'
 
 const LANGUAGES = [
   { code: 'en', name: 'English', flag: '🇺🇸' },
@@ -20,10 +20,11 @@ interface I18nValue {
 }
 const I18nContext = createContext<I18nValue | null>(null)
 
-export function I18nProvider({ children, pendingLocale, localOnly = false }: {
+export function I18nProvider({ children, pendingLocale, localOnly = false, beforeSignIn = false }: {
   children: ReactNode
   pendingLocale?: Promise<Locale>
   localOnly?: boolean
+  beforeSignIn?: boolean
 }) {
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = savedLocale()
@@ -38,22 +39,41 @@ export function I18nProvider({ children, pendingLocale, localOnly = false }: {
     mounted.current = true
     let active = true
     const revision = pickRevision.current
-    // A server update or a successful pick may have replaced the timed-out preference.
+    let serverApplied = false
+    const controller = new AbortController()
+    const current = () => active && revision === pickRevision.current && !controller.signal.aborted
     pendingLocale?.then(language => {
-      if (active && savedLocale() === language) setLocale(language)
+      if (active && !serverApplied && savedLocale() === language) setLocale(language)
     }).catch(() => {})
-    if (!localOnly) fetchAPI<{ language: unknown }>('/settings/language').then(async data => {
-      const language = data?.language
-      if (!active || revision !== pickRevision.current || !isSupportedLocale(language)) return
-      // A matching preference may still be loading, or have failed at startup.
-      if (language === localStorage.getItem('odin-locale')) return
+
+    // Public pages cannot use the signed-in client's 401 redirect or refusal notices.
+    async function syncLanguage() {
+      if (localOnly || (beforeSignIn && storedLocale())) return
+      let language: unknown
+      if (beforeSignIn) {
+        const response = await fetch('/api/settings/language', { signal: controller.signal })
+        if (!response.ok) return
+        language = (await response.json()).language
+        if (language === 'en') return
+      } else {
+        language = (await fetchAPI<{ language: unknown }>('/settings/language'))?.language
+      }
+      if (!current() || !isSupportedLocale(language) || language === storedLocale()) return
       if (!localeLoaded(language)) await loadLocale(language)
-      if (!active || revision !== pickRevision.current) return
+      if (!current() || (beforeSignIn && storedLocale())) return
+      serverApplied = true
       setLocale(language)
-      localStorage.setItem('odin-locale', language)
-    }).catch(() => {})
-    return () => { active = false; mounted.current = false }
-  }, [pendingLocale, localOnly])
+      if (!beforeSignIn) localStorage.setItem('odin-locale', language)
+    }
+    const timer = beforeSignIn ? setTimeout(() => controller.abort(), 3000) : undefined
+    syncLanguage().catch(() => {}).finally(() => clearTimeout(timer))
+    return () => {
+      active = false
+      mounted.current = false
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [pendingLocale, localOnly, beforeSignIn])
 
   const changeLocale = useCallback(async (newLocale: string) => {
     if (!mounted.current || !isSupportedLocale(newLocale)) return
@@ -69,6 +89,7 @@ export function I18nProvider({ children, pendingLocale, localOnly = false }: {
     const previous = savedLocale()
     setLocale(newLocale)
     localStorage.setItem('odin-locale', newLocale)
+    if (beforeSignIn || localOnly) return
     // Save to server
     try {
       await fetchAPI('/settings/language', {
@@ -82,7 +103,7 @@ export function I18nProvider({ children, pendingLocale, localOnly = false }: {
       }
       throw e
     }
-  }, [])
+  }, [beforeSignIn, localOnly])
 
   const t = useMemo(() => translator(locale), [locale])
 

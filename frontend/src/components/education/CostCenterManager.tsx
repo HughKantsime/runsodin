@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, Pencil, Plus, Save, Search, UsersRound } from 'lucide-react'
@@ -30,6 +31,7 @@ export default function CostCenterManager({
   onIncludeArchivedChange,
   loading,
 }: CostCenterManagerProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState<number | null>(centers[0]?.id || null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -124,7 +126,7 @@ export default function CostCenterManager({
         })
       : education.createCenter({ ...draft, org_id: orgId, command_id: crypto.randomUUID() }),
     onSuccess: async () => {
-      toast.success(editing ? 'Cost center updated' : 'Cost center created')
+      toast.success(editing ? t('edu.cost_center_updated') : t('edu.cost_center_created'))
       setEditorOpen(false)
       await refreshCenter()
     },
@@ -133,7 +135,7 @@ export default function CostCenterManager({
 
   const saveRoster = useMutation({
     mutationFn: async () => {
-      if (!selected) throw new Error('Select a cost center.')
+      if (!selected) throw new Error(t('edu.select_a_cost_center'))
       const grantsPayload = Object.entries(grantDraft)
         .map(([userId, roles]) => ({ user_id: Number(userId), roles: [...roles] }))
         .filter((item) => item.roles.length > 0)
@@ -145,19 +147,19 @@ export default function CostCenterManager({
       })
     },
     onSuccess: async () => {
-      toast.success('Roster updated')
+      toast.success(t('edu.roster_updated'))
       await refreshCenter()
     },
     onError: (error: Error) => {
       toast.error(error.message === 'reload_required'
-        ? 'This cost center changed. Reloaded the latest version.'
+        ? t('edu.this_cost_center_changed_reloaded_the_latest')
         : error.message)
       refreshCenter()
     },
   })
   const savePrinters = useMutation({
     mutationFn: () => {
-      if (!selected) throw new Error('Select a cost center.')
+      if (!selected) throw new Error(t('edu.select_a_cost_center'))
       return education.replaceCenterPrinters(selected.id, {
         org_id: selected.org_id,
         revision: selected.revision,
@@ -167,12 +169,12 @@ export default function CostCenterManager({
     },
     onSuccess: async (saved) => {
       saved.training_warnings?.forEach(warning => toast(warning, { duration: 10000 }))
-      toast.success('Authorized printers updated')
+      toast.success(t('edu.authorized_printers_updated'))
       await refreshCenter()
     },
     onError: (error: Error) => {
       toast.error(error.message === 'reload_required'
-        ? 'This cost center changed. Reloaded the latest version.'
+        ? t('edu.this_cost_center_changed_reloaded_the_latest')
         : error.message)
       refreshCenter()
     },
@@ -190,7 +192,7 @@ export default function CostCenterManager({
       },
     ),
     onSuccess: async (_, center) => {
-      toast.success(center.active ? 'Cost center archived' : 'Cost center reopened')
+      toast.success(center.active ? t('edu.cost_center_archived') : t('edu.cost_center_reopened'))
       setConfirmLifecycle(null)
       await refreshCenter()
     },
@@ -213,14 +215,14 @@ export default function CostCenterManager({
       <Card>
         <EmptyState
           icon={UsersRound}
-          title="Create the first class or club"
-          description="Cost centers connect students, teachers, and the printers they are allowed to use."
+          title={t('edu.create_the_first_class_or_club')}
+          description={t('edu.cost_centers_connect_students_teachers_and_the')}
         >
           <Button icon={Plus} onClick={() => {
             setEditing(null)
             setDraft(blankDraft)
             setEditorOpen(true)
-          }}>Create cost center</Button>
+          }}>{t('edu.create_cost_center')}</Button>
         </EmptyState>
         <CenterEditor
           open={editorOpen}
@@ -239,8 +241,8 @@ export default function CostCenterManager({
     <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
       <Card padding="sm" className="h-fit border border-[var(--brand-card-border)]">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[var(--brand-text-primary)]">Classes and clubs</h2>
-          <Button size="icon" aria-label="Create cost center" icon={Plus} onClick={() => {
+          <h2 className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('edu.classes_and_clubs')}</h2>
+          <Button size="icon" aria-label={t('edu.create_cost_center')} icon={Plus} onClick={() => {
             setEditing(null)
             setDraft(blankDraft)
             setEditorOpen(true)
@@ -252,7 +254,7 @@ export default function CostCenterManager({
             checked={includeArchived}
             onChange={(event) => onIncludeArchivedChange(event.target.checked)}
           />
-          Show archived
+          {t('edu.show_archived')}
         </label>
         <div className="space-y-1">
           {centers.map((center) => (
@@ -267,7 +269,7 @@ export default function CostCenterManager({
             >
               <span className="block truncate text-sm font-medium">{center.name}</span>
               <span className="mt-0.5 block text-[10px] font-mono opacity-70">
-                {center.code} · {center.counts.active_grants} people · {center.counts.active_printers} printers
+                {center.code} · {t('edu.people', { count: center.counts.active_grants })} · {t('edu.printers', { count: center.counts.active_printers })}
               </span>
             </button>
           ))}
@@ -282,7 +284,7 @@ export default function CostCenterManager({
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-display text-lg font-semibold text-[var(--brand-text-primary)]">{selected.name}</h2>
                   <span className="rounded-sm bg-[var(--brand-surface)] px-2 py-0.5 font-mono text-xs text-[var(--brand-text-secondary)]">{selected.code}</span>
-                  {!selected.active && <span className="text-xs text-[var(--status-pending)]">Archived</span>}
+                  {!selected.active && <span className="text-xs text-[var(--status-pending)]">{t('library.archived')}</span>}
                 </div>
                 {selected.description && <p className="mt-2 text-sm text-[var(--brand-text-secondary)]">{selected.description}</p>}
               </div>
@@ -291,9 +293,9 @@ export default function CostCenterManager({
                   setEditing(selected)
                   setDraft({ name: selected.name, code: selected.code, description: selected.description })
                   setEditorOpen(true)
-                }}>Edit</Button>
+                }}>{t('common.edit')}</Button>
                 <Button size="sm" variant="ghost" icon={Archive} onClick={() => setConfirmLifecycle(selected)}>
-                  {selected.active ? 'Archive' : 'Reopen'}
+                  {selected.active ? t('spools.archive') : t('edu.reopen')}
                 </Button>
               </div>
             </div>
@@ -302,12 +304,12 @@ export default function CostCenterManager({
           <Card className="border border-[var(--brand-card-border)]">
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">Roster</h3>
-                <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">Student and manager access is specific to this class or club.</p>
+                <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('edu.roster')}</h3>
+                <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">{t('edu.student_and_manager_access_is_specific_to')}</p>
               </div>
               <div className="relative sm:w-64">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)]" />
-                <Input aria-label="Search roster users" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder="Search users" />
+                <Input aria-label={t('edu.search_roster_users')} value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder={t('edu.search_users')} />
               </div>
             </div>
             <div className="max-h-80 space-y-1 overflow-y-auto pr-1">
@@ -324,7 +326,7 @@ export default function CostCenterManager({
                         checked={grantDraft[user.id]?.has(role) || false}
                         onChange={() => toggleRole(user, role)}
                       />
-                      {role === 'student' ? 'Student' : 'Manager'}
+                      {role === 'student' ? t('roster.student') : t('roster.manager')}
                     </label>
                   ))}
                 </div>
@@ -337,14 +339,14 @@ export default function CostCenterManager({
                 loading={saveRoster.isPending}
                 disabled={!selected.active || grants.hasNextPage || grants.isFetchingNextPage}
               >
-                Save roster
+                {t('edu.save_roster')}
               </Button>
             </div>
           </Card>
 
           <Card className="border border-[var(--brand-card-border)]">
-            <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">Authorized printers</h3>
-            <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">Teachers can approve work only to selected active, non-shared printers.</p>
+            <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('edu.authorized_printers')}</h3>
+            <p className="mt-1 text-xs text-[var(--brand-text-secondary)]">{t('edu.teachers_can_approve_work_only_to_selected')}</p>
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {availablePrinters.map((printer) => (
                 <label key={printer.id} className="flex min-h-11 items-center gap-3 rounded-md border border-[var(--brand-card-border)] px-3 py-2 text-sm text-[var(--brand-text-secondary)]">
@@ -372,7 +374,7 @@ export default function CostCenterManager({
                 loading={savePrinters.isPending}
                 disabled={!selected.active || entitlements.hasNextPage || entitlements.isFetchingNextPage}
               >
-                Save printers
+                {t('edu.save_printers')}
               </Button>
             </div>
           </Card>
@@ -390,11 +392,11 @@ export default function CostCenterManager({
       />
       <ConfirmModal
         open={!!confirmLifecycle}
-        title={confirmLifecycle?.active ? 'Archive cost center' : 'Reopen cost center'}
+        title={confirmLifecycle?.active ? t('edu.archive_cost_center') : t('edu.reopen_cost_center')}
         message={confirmLifecycle?.active
-          ? 'Archive this class or club? Active submissions must finish first.'
-          : 'Reopen this class or club for new submissions?'}
-        confirmText={confirmLifecycle?.active ? 'Archive' : 'Reopen'}
+          ? t('edu.archive_this_class_or_club_active_submissions')
+          : t('edu.reopen_this_class_or_club_for_new')}
+        confirmText={confirmLifecycle?.active ? t('spools.archive') : t('edu.reopen')}
         onCancel={() => setConfirmLifecycle(null)}
         onConfirm={() => confirmLifecycle && lifecycle.mutate(confirmLifecycle)}
       />
@@ -419,16 +421,17 @@ function CenterEditor({
   onClose: () => void
   onSave: () => void
 }) {
+  const { t } = useTranslation()
   return (
-    <Modal isOpen={open} onClose={onClose} title={editing ? 'Edit cost center' : 'Create cost center'}>
+    <Modal isOpen={open} onClose={onClose} title={editing ? t('edu.edit_cost_center') : t('edu.create_cost_center')}>
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); onSave() }}>
-        <Input label="Name" value={draft.name} maxLength={200} required onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
-        <Input label="Code" value={draft.code} maxLength={100} required onChange={(event) => onDraftChange({ ...draft, code: event.target.value })} />
-        <Textarea label="Description" value={draft.description} maxLength={2000} rows={4} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} />
+        <Input label={t('common.name')} value={draft.name} maxLength={200} required onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
+        <Input label={t('edu.code')} value={draft.code} maxLength={100} required onChange={(event) => onDraftChange({ ...draft, code: event.target.value })} />
+        <Textarea label={t('product.description')} value={draft.description} maxLength={2000} rows={4} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} />
         <div data-modal-footer className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" loading={pending} disabled={!draft.name.trim() || !draft.code.trim()}>
-            {editing ? 'Save changes' : 'Create cost center'}
+            {editing ? t('customFields.save_changes') : t('edu.create_cost_center')}
           </Button>
         </div>
       </form>
