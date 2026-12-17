@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { Thermometer, Save, CheckCircle, AlertTriangle } from 'lucide-react'
 import { printers, temperatureAlerts } from '../../api'
@@ -8,19 +9,19 @@ import { Button, Card } from '../ui'
 type NumericKey = 'under_c' | 'over_c' | 'sustain_minutes' | 'warmup_minutes' | 'idle_hot_nozzle_c' | 'idle_hot_bed_c'
 type PrinterRow = { id: number; name: string; nickname?: string | null }
 
-const FIELDS: { key: NumericKey; label: string; unit: string; help: string }[] = [
-  { key: 'under_c', label: 'Not reaching target', unit: 'C below', help: 'Alert when a heater stays this far below its target.' },
-  { key: 'over_c', label: 'Overshoot', unit: 'C above', help: 'Alert when a heater stays this far above its target.' },
-  { key: 'sustain_minutes', label: 'Sustained for', unit: 'minutes', help: 'How long a reading must stay wrong, so one bad reading never alerts.' },
-  { key: 'warmup_minutes', label: 'Warm-up grace', unit: 'minutes', help: 'Ignore heating after a print starts or a target changes.' },
-  { key: 'idle_hot_nozzle_c', label: 'Nozzle hot with no target', unit: 'C', help: 'Alert when a nozzle with no target heats up past this.' },
-  { key: 'idle_hot_bed_c', label: 'Bed hot with no target', unit: 'C', help: 'Alert when a bed with no target heats up past this.' },
-]
-
 const isSettings = (value: unknown): value is TemperatureAlertSettings =>
   !!value && typeof value === 'object' && typeof (value as TemperatureAlertSettings).enabled === 'boolean'
 
 export default function TemperatureAlertsCard() {
+  const { t } = useTranslation()
+  const FIELDS: { key: NumericKey; label: string; unit: string; help: string }[] = [
+    { key: 'under_c', label: t('heatAlert.not_reaching_target'), unit: t('heatAlert.c_below'), help: t('heatAlert.alert_when_a_heater_stays_this_far') },
+    { key: 'over_c', label: t('heatAlert.overshoot'), unit: t('heatAlert.c_above'), help: t('heatAlert.above_target') },
+    { key: 'sustain_minutes', label: t('heatAlert.sustained_for'), unit: t('time.minutes'), help: t('heatAlert.how_long_a_reading_must_stay_wrong') },
+    { key: 'warmup_minutes', label: t('heatAlert.warm_up_grace'), unit: t('time.minutes'), help: t('heatAlert.ignore_heating_after_a_print_starts_or') },
+    { key: 'idle_hot_nozzle_c', label: t('heatAlert.nozzle_hot_with_no_target'), unit: 'C', help: t('heatAlert.alert_when_a_nozzle_with_no_target') },
+    { key: 'idle_hot_bed_c', label: t('heatAlert.bed_hot_with_no_target'), unit: 'C', help: t('heatAlert.alert_when_a_bed_with_no_target') },
+  ]
   const fjord = useFjord()
   const [settings, setSettings] = useState<TemperatureAlertSettings | null>(null)
   const [printerList, setPrinterList] = useState<PrinterRow[]>([])
@@ -54,7 +55,7 @@ export default function TemperatureAlertsCard() {
       if (text[field.key] === undefined) continue
       const value = Number(text[field.key])
       if (text[field.key] === '' || !Number.isFinite(value)) {
-        setError(`Enter a number for "${field.label}".`)
+        setError(t('heatAlert.enter_a_number_for_label', { label: field.label }))
         return
       }
       payload[field.key] = value
@@ -67,7 +68,7 @@ export default function TemperatureAlertsCard() {
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     } catch (err: any) {
-      setError(err?.message || 'Failed to save temperature alert settings')
+      setError(err?.message || t('heatAlert.failed_to_save_temperature_alert_settings'))
     } finally {
       setSaving(false)
     }
@@ -77,21 +78,20 @@ export default function TemperatureAlertsCard() {
     <Card padding="lg" className="mb-4 md:mb-6">
       <div className="flex items-center gap-2 md:gap-3 mb-4">
         <Thermometer size={18} className="text-[var(--brand-primary)]" />
-        <h2 className="text-lg md:text-xl font-display font-semibold">Temperature anomaly alerts</h2>
+        <h2 className="text-lg md:text-xl font-display font-semibold">{t('heatAlert.temperature_anomaly_alerts')}</h2>
         <button
           type="button"
           role="switch"
           aria-checked={settings.enabled}
-          aria-label="Temperature anomaly alerts"
+          aria-label={t('heatAlert.temperature_anomaly_alerts')}
           onClick={toggleEnabled}
-          className={`ml-auto w-10 h-5 rounded-full transition-colors relative ${settings.enabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
+          className={`ml-auto shrink-0 w-10 h-5 rounded-full transition-colors relative ${settings.enabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
         >
           <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${settings.enabled ? 'left-5' : 'left-0.5'}`} />
         </button>
       </div>
       <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-        Warns when a nozzle or bed will not reach its target, overshoots it, heats with no target, or reads impossible values during a print.
-        It only alerts: it never pauses or stops a print. Recipients and quiet hours follow the printer error alert settings.
+        {t('heatAlert.temperature_warning')}
       </p>
 
       <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 ${!settings.enabled && !fjord ? 'opacity-50' : ''}`}>
@@ -116,7 +116,7 @@ export default function TemperatureAlertsCard() {
 
       {printerList.length > 0 && (
         <div className="mt-4">
-          <h3 className="text-sm font-medium mb-2">Check these printers</h3>
+          <h3 className="text-sm font-medium mb-2">{t('heatAlert.check_these_printers')}</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {printerList.map(printer => {
               const label = printer.nickname || printer.name
@@ -124,7 +124,7 @@ export default function TemperatureAlertsCard() {
                 <label key={printer.id} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
-                    aria-label={`Temperature alerts for ${label}`}
+                    aria-label={t('heatAlert.temperature_alerts_for_label', { label })}
                     checked={!disabled.includes(printer.id)}
                     onChange={() => togglePrinter(printer.id)}
                   />
@@ -137,8 +137,8 @@ export default function TemperatureAlertsCard() {
       )}
 
       <div className="flex items-center gap-4 mt-4">
-        <Button variant="primary" icon={Save} loading={saving} onClick={save}>Save temperature alerts</Button>
-        {saved && <span className="flex items-center gap-1 text-green-400 text-sm"><CheckCircle size={14} /> Saved</span>}
+        <Button variant="primary" icon={Save} loading={saving} onClick={save}>{t('heatAlert.save_temperature_alerts')}</Button>
+        {saved && <span className="flex items-center gap-1 text-green-400 text-sm"><CheckCircle size={14} /> {t('heatAlert.saved')}</span>}
         {error && <span className="flex items-center gap-1 text-red-400 text-sm"><AlertTriangle size={14} /> {error}</span>}
       </div>
     </Card>

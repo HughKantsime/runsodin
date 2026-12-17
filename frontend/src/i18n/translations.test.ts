@@ -150,7 +150,26 @@ it('scans production files in each translated directory', () => {
   for (const { path, files } of screenDirectories) expect(files.length, path).toBeGreaterThan(0)
 })
 
+const settingsScreens = [
+  'pages/admin/Settings.tsx',
+  'components/shared/RequiresLicense.tsx',
+  'components/admin/GeneralTab.tsx',
+  'components/admin/ThemeSettings.tsx',
+  'components/admin/RemoteAccessStatus.tsx',
+  'components/admin/DisplayCurrencySetting.tsx',
+  'components/admin/EnergyTariffSetting.tsx',
+  'components/admin/FarmTimeZoneSetting.tsx',
+  'components/admin/AttendedHoursSetting.tsx',
+  'components/admin/NotificationsTab.tsx',
+  'components/admin/TemperatureAlertsCard.tsx',
+  'components/admin/PauseRemindersCard.tsx',
+  'components/admin/AlertQuietHoursZone.tsx',
+  'components/admin/OfflineAlertDelay.tsx',
+  'api/notifications.ts',
+]
+
 const screens = [
+  ...settingsScreens,
   'components/layout/Sidebar.tsx',
   'components/layout/MobileHeader.tsx',
   'components/layout/NotFound.tsx',
@@ -286,9 +305,10 @@ it('resolves all literal translation calls and uses every new key', () => {
       const key = node.arguments[0]
       if (!key || !ts.isStringLiteralLike(key)) return
       used.add(key.text)
-      if (!/^src\/(pages|components)\/(jobs|orders|models|archives|printers)\//.test(file)) return
+      if (!settingsScreens.includes(file.slice(4)) && !/^src\/(pages|components)\/(jobs|orders|models|archives|printers)\//.test(file)) return
       // These tokens are replaced by React elements at render time.
-      if (['rack.last', 'plate.at', 'jobs.unresolved', 'jobs.checked', 'upload.pieces', 'library.link_to_see_cost_and_price', 'library.actual_cost_over_count_prints'].includes(key.text)) return
+      if (['general.apply_reporting', 'general.upgrade_finish', 'general.upgrade_real_times', 'general.upgrade_planning', 'notify.register_app',
+        'rack.last', 'plate.at', 'jobs.unresolved', 'jobs.checked', 'upload.pieces', 'library.link_to_see_cost_and_price', 'library.actual_cost_over_count_prints'].includes(key.text)) return
       const values = node.arguments[1]
       const supplied: string[] = []
       if (values) {
@@ -299,6 +319,7 @@ it('resolves all literal translation calls and uses every new key', () => {
       }
       const message = en[key.text] ?? en[key.text + '_other']
       if (message) for (const token of placeholders(message)) {
+        if (key.text === 'settings.requires_license' && token === '{tier}') continue
         expect(supplied, file + ' ' + key.text).toContain(token.slice(1, -1))
       }
     })
@@ -311,7 +332,9 @@ it('resolves all literal translation calls and uses every new key', () => {
 })
 
 // Theme and hardware names, units, version and count prefixes, priority and close glyph.
-const exceptions = new Set(['Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
+const exceptions = new Set([
+  'SMTP.SendAsApp', 'Microsoft 365', 'http://192.168.1.100:7912', 'smtp.gmail.com', 'your@email.com', 'odin@yourdomain.com', 'https://odin.example.com',
+  'Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
   'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
   // Product names, materials, code examples, units, paper sizes and file formats.
   'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
@@ -338,12 +361,14 @@ it('keeps visible English out of the daily screens', () => {
       } else if (ts.isBinaryExpression(node)) expression(node.right)
     }
     walk(source, node => {
-      if (ts.isCallExpression(node) && /^(confirm|toast(?:\.(?:error|success))?|setError|setTestMessage|setSubmitError|setCameraMessage|setFailure|setRangeError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
+      if (ts.isCallExpression(node) && /^(confirm|toast(?:\.(?:error|success))?|setError|setTestMessage|setSubmitError|setCameraMessage|setFailure|setAlertPrefsError|setSmtpError|window\.confirm|setRangeError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
         if (node.arguments[0]) expression(node.arguments[0])
       }
       if (ts.isJsxText(node)) check(node, node.text)
       if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) expression(node.expression)
-      if (!ts.isJsxAttribute(node) || !attributes.has(node.name.getText()) || !node.initializer) return
+      if (!ts.isJsxAttribute(node) || !node.initializer) return
+      const licenseText = node.name.getText() === 'what' && node.parent.parent.tagName.getText() === 'RequiresLicense'
+      if (!licenseText && !attributes.has(node.name.getText())) return
       if (ts.isStringLiteral(node.initializer)) check(node, node.initializer.text)
       if (ts.isJsxExpression(node.initializer) && node.initializer.expression) expression(node.initializer.expression)
     })

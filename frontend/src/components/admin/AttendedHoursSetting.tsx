@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, Plus, Trash2, Save, CheckCircle, Copy } from 'lucide-react'
@@ -11,25 +12,31 @@ import { farmWindow } from '../../utils/farmTime'
 
 const MAX_WINDOWS_PER_DAY = 4
 
-function formatOneOffRange(start: string, end: string, zone: string) {
+function formatOneOffRange(start: string, end: string, zone: string, locale?: string) {
   const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short',
     day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
   let formatter: Intl.DateTimeFormat
   try {
-    formatter = new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone })
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: zone })
   } catch {
-    formatter = new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC', timeZoneName: 'short' })
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC', timeZoneName: 'short' })
   }
   return `${formatter.format(new Date(start))} – ${formatter.format(new Date(end))}`
 }
 
 /** Settings > General card: "When someone is at the printers" (B135 Part A). */
 export default function AttendedHoursSetting({ config }: { config?: AppConfig }) {
+  const { t, formatLocale } = useTranslation()
   useEffect(() => {
     if (window.location.hash === '#settings-attended-hours') {
       document.getElementById('settings-attended-hours')?.scrollIntoView()
     }
   }, [])
+  const weekday = new Intl.DateTimeFormat(t.locale, { weekday: 'long', timeZone: 'UTC' })
+  // ATTENDED_DAYS starts on Monday, as did January 2024.
+  const days = ATTENDED_DAYS.map(({ key }, index) => ({
+    key, label: weekday.format(Date.UTC(2024, 0, 1 + index)),
+  }))
   const queryClient = useQueryClient()
   const principal = getCurrentUser()
   const canEdit = principal?.role === 'admin' && principal?.group_id == null
@@ -61,10 +68,10 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       setError('')
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
-      toast.success('Attended hours saved')
+      toast.success(t('attendance.attended_hours_saved'))
     },
     onError: (err: any) => {
-      const msg = err?.message || 'Could not save attended hours'
+      const msg = err?.message || t('attendance.could_not_save_attended_hours')
       setError(msg)
       toast.error(msg)
     },
@@ -110,8 +117,8 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
   })
   const addOneOff = (kind: 'visits' | 'away') => {
     try {
-      const entry = kind === 'visits' ? farmWindow(visitStart, visitEnd, effectiveZone)
-        : farmWindow(awayStart, awayEnd, effectiveZone)
+      const entry = kind === 'visits' ? farmWindow(visitStart, visitEnd, effectiveZone, t)
+        : farmWindow(awayStart, awayEnd, effectiveZone, t)
       exceptionMutation.mutate({ kind, entry, remove: false })
     } catch (err) {
       setError((err as Error).message)
@@ -121,17 +128,17 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
     exceptionMutation.mutate({ kind, entry: stored[kind][index], remove: true })
 
   const handleSave = () => {
-    for (const { key, label } of ATTENDED_DAYS) {
+    for (const { key, label } of days) {
       for (const [s, e] of form.weekly[key]) {
         if (!s || !e || s >= e) {
-          setError(`${label}: end time must be after start time (split overnight windows across two days).`)
+          setError(t('attendance.label_end_time_must_be_after_start', { label }))
           return
         }
       }
     }
     const minutes = Number(clearMinutes ?? stored.bed_clear_minutes)
     if (clearMinutes === '' || !Number.isInteger(minutes) || minutes < 0 || minutes > 120) {
-      setError('Plate-clear time must be between 0 and 120 minutes.')
+      setError(t('attendance.plate_clear_time_must_be_between_0'))
       return
     }
     setError('')
@@ -147,11 +154,11 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       <div className="flex items-center gap-2 md:gap-3 mb-3">
         <CalendarClock size={18} className="text-[var(--brand-primary)]" />
         <h2 id="settings-attended-hours" className="text-lg md:text-xl font-display font-semibold scroll-mt-4">
-          When someone is at the printers
+          {t('attendance.when_someone_is_at_the_printers')}
         </h2>
       </div>
       <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-        Tell the scheduler when a person is around to clear plates and load filament. When switched off, ODIN assumes someone is always available.
+        {t('attendance.tell_the_scheduler_when_a_person_is')}
       </p>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -160,7 +167,7 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
             type="button"
             role="switch"
             aria-checked={form.enabled}
-            aria-label="Use attended hours when scheduling"
+            aria-label={t('attendance.use_attended_hours_when_scheduling')}
             disabled={!canEdit}
             onClick={() => setDraft(prev => ({ ...prev, enabled: !form.enabled }))}
             className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
@@ -174,13 +181,13 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
             />
           </button>
           <span className="min-w-0 whitespace-normal break-words text-sm">
-            {form.enabled ? 'On — plan around attended hours' : 'Off — assume someone is always available'}
+            {form.enabled ? t('attendance.on_plan_around_attended_hours') : t('attendance.off_assume_someone_is_always_available')}
           </span>
         </label>
 
         <div className="flex items-center gap-2">
-          <label htmlFor="attended-bed-clear-minutes" className="text-sm text-[var(--brand-text-secondary)] whitespace-nowrap">
-            Plate-clear time (min)
+          <label htmlFor="attended-bed-clear-minutes" className="text-sm text-[var(--brand-text-secondary)] whitespace-nowrap max-sm:whitespace-normal">
+            {t('attendance.plate_clear_time_min')}
           </label>
           <input
             id="attended-bed-clear-minutes"
@@ -197,26 +204,26 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       </div>
 
       <p className="text-xs text-[var(--brand-text-muted)] mb-4">
-        Weekly hours use the farm time zone ({effectiveZone}). Up to {MAX_WINDOWS_PER_DAY} windows per day; split windows that pass midnight into two days.
+        {t('attendance.weekly_hours_use_the_farm_time_zone', { zone: effectiveZone || '', limit: MAX_WINDOWS_PER_DAY })}
       </p>
 
       {/* Weekly grid */}
       <div className="mb-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">Weekly hours</h3>
+          <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('attendance.weekly_hours')}</h3>
           {canEdit && (
             <button
               type="button"
               onClick={copyToWeekdays}
               className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] hover:border-[var(--brand-primary)] text-[var(--brand-text-secondary)]"
             >
-              <Copy size={12} /> Copy to weekdays
+              <Copy size={12} /> {t('attendance.copy_to_weekdays')}
             </button>
           )}
         </div>
 
         <div className="space-y-2">
-          {ATTENDED_DAYS.map(({ key, label }) => {
+          {days.map(({ key, label }) => {
             const windows = form.weekly[key]
             return (
               <div
@@ -227,22 +234,22 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
                 <div className="w-24 shrink-0 text-sm font-medium pt-1">{label}</div>
                 <div className="flex-1 flex flex-wrap items-center gap-2">
                   {windows.length === 0 && (
-                    <span className="text-xs text-[var(--brand-text-muted)] py-1">Unattended all day</span>
+                    <span className="text-xs text-[var(--brand-text-muted)] py-1">{t('attendance.unattended_all_day')}</span>
                   )}
                   {windows.map(([start, end], idx) => (
                     <div key={`${key}-${idx}`} className="flex flex-wrap items-center gap-1.5 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1">
                       <input
                         type="time"
-                        aria-label={`${label} window ${idx + 1} start`}
+                        aria-label={t('attendance.label_window_index_start', { label, index: idx + 1 })}
                         disabled={!canEdit}
                         value={start}
                         onChange={e => updateWindow(key, idx, 0, e.target.value)}
                         className="bg-transparent text-sm text-[var(--brand-text-primary)]"
                       />
-                      <span className="text-xs text-[var(--brand-text-muted)]">to</span>
+                      <span className="text-xs text-[var(--brand-text-muted)]">{t('service.to')}</span>
                       <input
                         type="time"
-                        aria-label={`${label} window ${idx + 1} end`}
+                        aria-label={t('attendance.label_window_index_end', { label, index: idx + 1 })}
                         disabled={!canEdit || end === '24:00'}
                         value={end === '24:00' ? '00:00' : end}
                         onChange={e => updateWindow(key, idx, 1, e.target.value)}
@@ -250,12 +257,12 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
                       />
                       <label className="text-xs">
                         <input type="checkbox" checked={end === '24:00'} disabled={!canEdit}
-                          onChange={e => updateWindow(key, idx, 1, e.target.checked ? '24:00' : '23:59')} /> Until midnight
+                          onChange={e => updateWindow(key, idx, 1, e.target.checked ? '24:00' : '23:59')} /> {t('attendance.until_midnight')}
                       </label>
                       {canEdit && (
                         <button
                           type="button"
-                          aria-label={`Remove ${label} window ${idx + 1}`}
+                          aria-label={t('attendance.remove_label_window_index', { label, index: idx + 1 })}
                           onClick={() => removeWindow(key, idx)}
                           className="p-1 text-[var(--brand-text-muted)] hover:text-red-400"
                         >
@@ -268,10 +275,10 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
                     <button
                       type="button"
                       onClick={() => addWindow(key)}
-                      aria-label={`Add window for ${label}`}
+                      aria-label={t('attendance.add_window_for_label', { label })}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md border border-dashed border-[var(--brand-card-border)] text-[var(--brand-text-secondary)] hover:border-[var(--brand-primary)]"
                     >
-                      <Plus size={12} /> Add window
+                      <Plus size={12} /> {t('attendance.add_window')}
                     </button>
                   )}
                 </div>
@@ -284,19 +291,19 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       {/* One-off visits and absences */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
         <div className="rounded-md border border-[var(--brand-card-border)] p-3 bg-[var(--brand-content-bg)]/40">
-          <h3 className="text-sm font-semibold mb-1">One-off visits {effectiveZone && `(${effectiveZone})`}</h3>
+          <h3 className="text-sm font-semibold mb-1">{t('attendance.one_off_visits')} {effectiveZone && `(${effectiveZone})`}</h3>
           <p className="text-xs text-[var(--brand-text-muted)] mb-2">
-            Extra times someone will be there outside your weekly hours. Past visits clear automatically.
+            {t('attendance.extra_times_someone_will_be_there_outside')}
           </p>
           {form.visits.length === 0 ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mb-2">No upcoming visits.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mb-2">{t('attendance.no_upcoming_visits')}</p>
           ) : (
             <ul className="space-y-1.5 mb-2">
               {form.visits.map((v, i) => (
                 <li key={`${v.start}-${v.end}-${i}`} className="flex items-center justify-between gap-2 text-xs bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded px-2 py-1.5">
-                  <span>{formatOneOffRange(v.start, v.end, effectiveZone || 'UTC')}</span>
+                  <span>{formatOneOffRange(v.start, v.end, effectiveZone || 'UTC', formatLocale)}</span>
                   {canEdit && (
-                    <button type="button" aria-label={`Remove visit ${i + 1}`} onClick={() => removeOneOff('visits', i)} className="text-[var(--brand-text-muted)] hover:text-red-400">
+                    <button type="button" aria-label={t('attendance.remove_visit_index', { index: i + 1 })} onClick={() => removeOneOff('visits', i)} className="text-[var(--brand-text-muted)] hover:text-red-400">
                       <Trash2 size={13} />
                     </button>
                   )}
@@ -309,14 +316,14 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="datetime-local"
-                  aria-label={`Visit start (${effectiveZone || 'farm time'})`}
+                  aria-label={t('attendance.visit_start_zone', { zone: effectiveZone || t('attendance.local_time') })}
                   value={visitStart}
                   onChange={e => setVisitStart(e.target.value)}
                   className="bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs"
                 />
                 <input
                   type="datetime-local"
-                  aria-label={`Visit end (${effectiveZone || 'farm time'})`}
+                  aria-label={t('attendance.visit_end_zone', { zone: effectiveZone || t('attendance.local_time') })}
                   value={visitEnd}
                   onChange={e => setVisitEnd(e.target.value)}
                   className="bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs"
@@ -327,26 +334,26 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
                 onClick={() => addOneOff('visits')}
                 className="self-start inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] hover:border-[var(--brand-primary)]"
               >
-                <Plus size={12} /> Add visit
+                <Plus size={12} /> {t('attendance.add_visit')}
               </button>
             </div>
           )}
         </div>
 
         <div className="rounded-md border border-[var(--brand-card-border)] p-3 bg-[var(--brand-content-bg)]/40">
-          <h3 className="text-sm font-semibold mb-1">Time away {effectiveZone && `(${effectiveZone})`}</h3>
+          <h3 className="text-sm font-semibold mb-1">{t('attendance.time_away')} {effectiveZone && `(${effectiveZone})`}</h3>
           <p className="text-xs text-[var(--brand-text-muted)] mb-2">
-            Days or hours nobody will be there even during normal weekly hours.
+            {t('attendance.days_or_hours_nobody_will_be_there')}
           </p>
           {form.away.length === 0 ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mb-2">No upcoming absences.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mb-2">{t('attendance.no_upcoming_absences')}</p>
           ) : (
             <ul className="space-y-1.5 mb-2">
               {form.away.map((a, i) => (
                 <li key={`${a.start}-${a.end}-${i}`} className="flex items-center justify-between gap-2 text-xs bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded px-2 py-1.5">
-                  <span>{formatOneOffRange(a.start, a.end, effectiveZone || 'UTC')}</span>
+                  <span>{formatOneOffRange(a.start, a.end, effectiveZone || 'UTC', formatLocale)}</span>
                   {canEdit && (
-                    <button type="button" aria-label={`Remove absence ${i + 1}`} onClick={() => removeOneOff('away', i)} className="text-[var(--brand-text-muted)] hover:text-red-400">
+                    <button type="button" aria-label={t('attendance.remove_absence_index', { index: i + 1 })} onClick={() => removeOneOff('away', i)} className="text-[var(--brand-text-muted)] hover:text-red-400">
                       <Trash2 size={13} />
                     </button>
                   )}
@@ -359,14 +366,14 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="datetime-local"
-                  aria-label={`Absence start (${effectiveZone || 'farm time'})`}
+                  aria-label={t('attendance.absence_start_zone', { zone: effectiveZone || t('attendance.local_time') })}
                   value={awayStart}
                   onChange={e => setAwayStart(e.target.value)}
                   className="bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs"
                 />
                 <input
                   type="datetime-local"
-                  aria-label={`Absence end (${effectiveZone || 'farm time'})`}
+                  aria-label={t('attendance.absence_end_zone', { zone: effectiveZone || t('attendance.local_time') })}
                   value={awayEnd}
                   onChange={e => setAwayEnd(e.target.value)}
                   className="bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs"
@@ -377,7 +384,7 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
                 onClick={() => addOneOff('away')}
                 className="self-start inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] hover:border-[var(--brand-primary)]"
               >
-                <Plus size={12} /> Add absence
+                <Plus size={12} /> {t('attendance.add_absence')}
               </button>
             </div>
           )}
@@ -391,13 +398,13 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       )}
 
       {canEdit && (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <Button variant="primary" icon={Save} loading={saveMutation.isPending} onClick={handleSave}>
-            Save attended hours
+            {t('attendance.save_attended_hours')}
           </Button>
           {saved && (
             <span className="flex items-center gap-1 text-green-400 text-sm">
-              <CheckCircle size={14} /> Saved!
+              <CheckCircle size={14} /> {t('general.saved')}
             </span>
           )}
         </div>

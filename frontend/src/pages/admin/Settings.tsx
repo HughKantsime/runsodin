@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -53,6 +54,7 @@ function AccessAccordion({ title, icon: Icon, children, defaultOpen = false }: {
 
 
 export default function Settings() {
+  const { t } = useTranslation()
   // Deep links such as the system-notice banner's /settings?tab=system#backups.
   const [searchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState(() => {
@@ -70,16 +72,16 @@ export default function Settings() {
   // Access stays open on every tier. Individual sections apply their own license checks.
   const PRO_TABS = ['integrations', 'branding']
   const ALL_TABS = [
-    { id: 'general', label: 'General', icon: SettingsIcon },
-    { id: 'filaments', label: 'Filaments', icon: Palette },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'access', label: 'Access', icon: Users },
-    { id: 'integrations', label: 'Integrations', icon: Webhook },
+    { id: 'general', label: t('settings.general'), icon: SettingsIcon },
+    { id: 'filaments', label: t('floor.filaments'), icon: Palette },
+    { id: 'notifications', label: t('settings.notifications'), icon: Bell },
+    { id: 'access', label: t('settings.access'), icon: Users },
+    { id: 'integrations', label: t('settings.integrations'), icon: Webhook },
     ...(uiMode === 'advanced' ? [{ id: 'vision', label: 'Vigil AI', icon: Eye }] : []),
-    { id: 'branding', label: 'Branding', icon: Palette },
-    { id: 'license', label: 'License', icon: FileText },
-    { id: 'system', label: 'System', icon: Database },
-    { id: 'logs', label: 'Logs', icon: ScrollText },
+    { id: 'branding', label: t('nav.branding'), icon: Palette },
+    { id: 'license', label: t('settings.license'), icon: FileText },
+    { id: 'system', label: t('settings.system'), icon: Database },
+    { id: 'logs', label: t('settings.logs'), icon: ScrollText },
   ]
   const TABS = ALL_TABS.map(t => ({
     ...t,
@@ -91,7 +93,7 @@ export default function Settings() {
 
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={SettingsIcon} title="Settings" subtitle="Configure your print farm" />
+      <PageHeader icon={SettingsIcon} title={t('settings.title')} subtitle={t('settings.configure_your_print_farm')} />
 
       {/* Tab Bar */}
       <ScrollTabs className="mb-6 overflow-x-auto pb-1 -mx-1 px-1" fadeClassName="from-[var(--brand-card-bg)]">
@@ -114,28 +116,28 @@ export default function Settings() {
 
       {/* ==================== ACCESS TAB (Users + Permissions + SSO + MFA) ==================== */}
       {shownTab === 'access' && <div className="max-w-4xl space-y-3">
-        <AccessAccordion title="Users & Groups" icon={Users} defaultOpen>
+        <AccessAccordion title={t('settings.users_groups')} icon={Users} defaultOpen>
           <Admin />
           <div className="border-t border-[var(--brand-card-border)] pt-6 mt-6">
             <GroupManager />
           </div>
         </AccessAccordion>
-        <AccessAccordion title="Permissions" icon={Shield}>
-          {lic.hasFeature('permissions') ? <Permissions /> : <RequiresLicense what="Custom role permissions" />}
+        <AccessAccordion title={t('nav.permissions')} icon={Shield}>
+          {lic.hasFeature('permissions') ? <Permissions /> : <RequiresLicense what={t('settings.custom_role_permissions')} />}
         </AccessAccordion>
-        <AccessAccordion title="Single sign-on" icon={Key}>
-          {lic.hasFeature('sso') ? <OIDCSettings /> : <RequiresLicense what="Single sign-on (OIDC)" />}
+        <AccessAccordion title={t('settings.single_sign_on')} icon={Key}>
+          {lic.hasFeature('sso') ? <OIDCSettings /> : <RequiresLicense what={t('settings.single_sign_on_oidc')} />}
         </AccessAccordion>
-        {getCurrentUser()?.role === 'admin' && <AccessAccordion title="Sessions" icon={Users}>
+        {getCurrentUser()?.role === 'admin' && <AccessAccordion title={t('settings.sessions')} icon={Users}>
           <SessionManager admin />
         </AccessAccordion>}
-        <AccessAccordion title="Quotas & Restrictions" icon={Shield}>
+        <AccessAccordion title={t('settings.quotas_restrictions')} icon={Shield}>
           {lic.hasFeature('print_quotas') && <><BudgetCard groupId={getCurrentUser()?.group_id ?? null} /><QuotaManager /></>}
           <div className={`${lic.hasFeature('print_quotas') ? 'border-t pt-6 mt-6 ' : ''}border-[var(--brand-card-border)]`}>
             <IPAllowlistSettings />
           </div>
         </AccessAccordion>
-        <AccessAccordion title="Organizations" icon={Users}>
+        <AccessAccordion title={t('settings.organizations')} icon={Users}>
           <OrgManager />
         </AccessAccordion>
       </div>}
@@ -165,7 +167,7 @@ export default function Settings() {
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6">
           <div className="flex items-center gap-2 md:gap-3 mb-4">
             <ScrollText size={18} className="text-[var(--brand-primary)]" />
-            <h2 className="text-base md:text-lg font-semibold">Application Logs</h2>
+            <h2 className="text-base md:text-lg font-semibold">{t('settings.application_logs')}</h2>
           </div>
           <LogViewer />
         </div>

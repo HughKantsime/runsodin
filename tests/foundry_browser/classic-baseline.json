@@ -7,7 +7,7 @@
     "frontend/src/components/admin/DataRetentionSettings.tsx": "29e56eedf7e8675140d436608cb631a9b462932b6eaa599a4ac3ee596ae2306a",
     "frontend/src/components/admin/GroupManager.tsx": "f54f88ecd451212b92d5eb9ba73017b1cfb8bf52090f7e4ed8b92caddb9da696",
     "frontend/src/components/admin/IPAllowlistSettings.tsx": "047306b335199308e6f7106d30c76aa435d847ad24f1c6b0298f2f52c105c196",
-    "frontend/src/components/admin/NotificationsTab.tsx": "e8dea93c88650a7f39493a2051243ad6268e11a2f192486e3c1c50804693f842",
+    "frontend/src/components/admin/NotificationsTab.tsx": "bc734a2940c26bc1698fb33feb5de78b67096cba00c8a442e18a8da9036ab180",
     "frontend/src/components/admin/OIDCSettings.tsx": "cbde6761906f679ba4d0f6b41c9d116b7334b9e0c7f8544da726432fb278cd55",
     "frontend/src/components/admin/OrgManager.tsx": "651d35ce6f28cfeff7018008692e1ec600d8e1df0f5dfce14f377025ef27f1b7",
     "frontend/src/components/admin/QuotaManager.tsx": "151f29570f8d44a4609c284bd44f93ee903e4cbcf6bb016459d7b403c00547ae",

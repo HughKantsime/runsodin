@@ -74,6 +74,7 @@ import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
 import GeneralTab from '../components/admin/GeneralTab'
+import Settings from '../pages/admin/Settings'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
@@ -199,6 +200,48 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('keeps every %s settings tab reachable at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(
+      path === '/api/settings/language' ? { language: locale } : { configured: false },
+    )))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query === '(max-width: 639px)' && width < 640, addEventListener: () => {}, removeEventListener: () => {},
+          }))
+          const view = mount(<I18nProvider><Settings /></I18nProvider>, undefined, '/settings')
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/settings">${html}</main></body></html>`)
+          const tabs = page.locator('[data-scrolltabs] button')
+          expect(await tabs.count()).toBe(10)
+          expect(await tabs.allTextContents()).toContain(t('settings.notifications'))
+          for (const tab of await tabs.all()) {
+            await tab.evaluate(el => el.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
+            expect(await tab.evaluate(el => {
+              const rect = el.getBoundingClientRect()
+              const strip = el.closest('[data-scrolltabs]')!.firstElementChild!.getBoundingClientRect()
+              return rect.left >= Math.max(0, strip.left) - 1 && rect.right <= Math.min(innerWidth, strip.right) + 1
+                && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+            }), `${family} ${width} ${await tab.textContent()}`).toBe(true)
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  }, 60000)
 
   it.each(['de', 'it'] as const)('fits %s models, archives and printer setup at 360 and 1280 px', async locale => {
     const t = translator(locale)
