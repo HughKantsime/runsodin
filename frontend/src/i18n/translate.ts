@@ -25,8 +25,10 @@ export function loadLocale(locale: Locale): Promise<void> {
 }
 
 export function savedLocale(): Locale {
-  const saved = localStorage.getItem('odin-locale')
-  return isSupportedLocale(saved) ? saved : 'en'
+  try {
+    const saved = localStorage.getItem('odin-locale')
+    return isSupportedLocale(saved) ? saved : 'en'
+  } catch { return 'en' }
 }
 
 type Values = Record<string, string | number>

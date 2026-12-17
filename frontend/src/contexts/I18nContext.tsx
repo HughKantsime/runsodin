@@ -54,7 +54,11 @@ export function I18nProvider({ children, pendingLocale }: { children: ReactNode,
   const changeLocale = useCallback(async (newLocale: string) => {
     if (!mounted.current || !isSupportedLocale(newLocale)) return
     const pick = ++pickRevision.current
-    if (!localeLoaded(newLocale)) await loadLocale(newLocale)
+    if (!localeLoaded(newLocale)) {
+      try { await loadLocale(newLocale) } catch (e) {
+        if (pick === pickRevision.current) throw e
+      }
+    }
     if (!mounted.current || pick !== pickRevision.current) return
     // Only an applied pick supersedes rollback of an earlier save.
     const revision = ++choiceRevision.current

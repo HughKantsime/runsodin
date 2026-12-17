@@ -192,6 +192,30 @@ it('restores the saved preference safely if its catalogue is still unavailable a
   expect(screen()).toBe('Übersicht')
 })
 
+it('reports no error for an overtaken pick whose file fails later', async () => {
+  await start()
+  let first: Promise<void>
+  act(() => { first = pick('de') })
+  await de.started
+  const second = pick('ja')
+  await ja.started
+  ja.finish()
+  await act(() => second)
+  de.fail()
+  await act(async () => { await expect(first).resolves.toBeUndefined() })
+  expect(screen()).toBe('ホーム')
+  expect(saved()).toBe('ja')
+})
+
+it('still renders when the browser blocks site storage', async () => {
+  const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
+  try {
+    await act(async () => { await import('./main') })
+    expect(blocked).toHaveBeenCalled()
+    expect(screen()).toBe('Dashboard')
+  } finally { blocked.mockRestore() }
+})
+
 it('ignores a server catalogue that loads after an explicit choice', async () => {
   api.mockResolvedValue({ language: 'ja' })
   await start()
