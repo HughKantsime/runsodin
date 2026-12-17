@@ -22,7 +22,7 @@ from core.db_live import live_get_db as get_db
 from core.db_compat import as_utc_datetime, sql
 from core.tenancy_mode import NO_ORGANIZATIONS_SQL
 
-from modules.archives.services import capture_attempt_spools, resolve_attempt_material_plan
+from modules.archives.services import ams_measurement_slots, capture_attempt_spools
 
 log = logging.getLogger('mqtt_monitor')
 
@@ -85,8 +85,8 @@ def _measure_ams(conn, print_id, printer_id, raw_snapshot, start_weights, state)
         snapshot = json.loads(raw_snapshot)
         if snapshot.get('version') != 1 or snapshot.get('printer_id') != printer_id:
             return None
-        plan = resolve_attempt_material_plan(conn, snapshot, print_id)
-        if not plan or plan.get('state') != 'complete' or not plan.get('allocations'):
+        slots = ams_measurement_slots(conn, snapshot, print_id)
+        if not slots:
             return None
         # A resumed monitor can have only the saved first-start readings.
         if 'mqtt_start_weights' in snapshot:
@@ -98,43 +98,42 @@ def _measure_ams(conn, print_id, printer_id, raw_snapshot, start_weights, state)
             'LEFT JOIN spools s ON s.id=fs.assigned_spool_id WHERE fs.printer_id=?',
             (printer_id,)).fetchall()
         readings = {}
-        for item in plan['allocations']:
-            slot, spool = item['slot_number'], item['spool_id']
+        used = {item['slot_number']: item for item in slots}
+        for slot, item in used.items():
+            spool = item['spool_id']
             if type(slot) is not int or type(spool) is not int or item.get('identity_state'):
-                return None
-            start = start_weights[spool]
-            if start['slot'] != slot:
-                return None
-            if slot in readings:  # Several file materials may share a tray.
+                continue
+            start = start_weights.get(spool)
+            if not start or start.get('slot') != slot:
                 continue
             matches = [row for row in current if row[0] == slot]
             if len(matches) != 1 or matches[0][1] != spool or matches[0][2] != item.get('spool_org_id'):
-                return None
+                continue
             observed = decode(matches[0][3])
             if observed.get('pending'):
-                return None
+                continue
             # The last MQTT packet can precede inventory synchronization.
             if start.get('identity'):
                 if not same_rfid_roll(start['identity'], state.get('_ams_identity', {}).get(slot, {})):
-                    return None
+                    continue
             elif item.get('observation_state') and observed.get('id') != item['observation_state']:
-                return None
-            before, after = start['remain_pct'], state['_ams_remain'][slot]
-            initial = start['initial_weight_g']
+                continue
+            before, after = start.get('remain_pct'), state.get('_ams_remain', {}).get(slot)
+            initial = start.get('initial_weight_g')
             if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (initial, before, after))
                     or initial <= 0 or not 0 <= after <= before <= 100):
-                return None
+                continue
             readings[slot] = {'grams': initial * (before - after) / 100, 'initial_weight_g': initial}
         total = sum(r['grams'] for r in readings.values())
         if not math.isfinite(total) or total <= 0:
             return None
-        if len(plan['allocations']) > 1:
+        if len(slots) > 1:
             # Archive creation can run in another process after this commit.
             # Leave the frozen plan and first-start readings untouched.
             snapshot['mqtt_slot_readings'] = readings
             conn.execute('UPDATE print_jobs SET spool_snapshot=? WHERE id=?',
                          (json.dumps(snapshot, separators=(',', ':'), allow_nan=False), print_id))
-        return round(total, 2)
+        return round(total, 2) if len(readings) == len(used) else None
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
 

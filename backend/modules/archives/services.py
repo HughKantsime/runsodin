@@ -2,7 +2,7 @@
 
 Implementations remain within this module. Callers retain transaction ownership.
 """
-from .attempt_accounting import capture_attempt_spools, resolve_attempt_material_plan
+from .attempt_accounting import ams_measurement_slots, capture_attempt_spools, resolve_attempt_material_plan
 from .ownership import (freeze_running_link, job_waits_for_print_measurement, linked_print_measurement,
                         manual_estimate_without_file_owner, printer_only_attempt, printer_only_attempt_reason, printer_only_context)
 from .access import archive_visibility, assert_archive_access
@@ -11,7 +11,7 @@ from .timelapse_archive_storage import SameDisk
 
 __all__ = ["freeze_running_link", "job_waits_for_print_measurement", "linked_print_measurement",
            "printer_only_attempt", "printer_only_attempt_reason", "printer_only_context", "manual_estimate_without_file_owner",
-           "capture_attempt_spools", "resolve_attempt_material_plan", "assert_archive_access", "archive_visibility", "settlement_actors"]
+           "ams_measurement_slots", "capture_attempt_spools", "resolve_attempt_material_plan", "assert_archive_access", "archive_visibility", "settlement_actors"]
 
 
 def create_print_archive(*args, **kwargs):

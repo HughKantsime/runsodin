@@ -39,7 +39,7 @@ def attempt(inventory, monitor_database, monkeypatch):
     return inventory
 
 
-def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, identities=None):
+def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, identities=None, printer_only=False):
     from core.db_utils import get_db
     from modules.archives.services import capture_attempt_spools
     from modules.printers.monitors.mqtt_job_lifecycle import capture_mqtt_start_weights
@@ -51,6 +51,8 @@ def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, i
                        "VALUES(87,'Part','printing',1,1,8,:mapping)"), dict(mapping=json.dumps(mapping) if mapping else None))
         c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,job_name) "
                        "VALUES(129,1,87,'running',CURRENT_TIMESTAMP,'Part')"))
+        if printer_only:
+            c.execute(text("UPDATE print_jobs SET scheduled_job_id=NULL WHERE id=129"))
     with get_db() as conn:
         assert capture_attempt_spools(conn, 129, 1, source='bambu')
         saved = capture_mqtt_start_weights(conn, 129, 1, {
@@ -59,13 +61,19 @@ def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, i
     return saved
 
 
-def finish(engine, saved, end, status='completed', identities=None):
+def finish(engine, saved, end, status='completed', identities=None, job_id=87):
     from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
     for _ in range(2):
-        record_job_ended(1, 'Fixture', 129, 87, status, {'_ams_remain': end, '_ams_identity': identities or {}},
+        record_job_ended(1, 'Fixture', 129, job_id, status, {'_ams_remain': end, '_ams_identity': identities or {}},
                          saved, lambda **kw: None)
     return rows(engine, 'SELECT p.filament_used_g,a.filament_used_grams,a.accounting_state,a.accounting_reason,'
                         'a.consumption_json FROM print_jobs p JOIN print_archives a ON a.print_job_id=p.id')[0]
+
+
+def exported_part(routes, args):
+    async def body():
+        return ''.join([part async for part in routes.export_archive_log(**args, user_id=None).body_iterator])
+    return next(r for r in csv.DictReader(io.StringIO(asyncio.run(body()))) if r['Print Name'] == 'Part')
 
 
 def test_unlinked_tray_never_supplies_a_partial_total(attempt):
@@ -94,12 +102,21 @@ def test_incomplete_or_changed_tray_invalidates_whole_measurement(attempt, chang
 
 
 @pytest.mark.parametrize('initial,end,measured', [(1000, 78, 420), (250, 70, 425), (2000, 78, 440)])
-def test_small_differences_charge_sliced_weights_once(attempt, initial, end, measured):
+def test_small_differences_charge_sliced_weights_once(attempt, initial, end, measured, monkeypatch):
     with attempt.begin() as c:
         c.execute(text('UPDATE spools SET initial_weight_g=:initial WHERE id=16'), dict(initial=initial))
     saved = start(attempt)
     result = finish(attempt, saved, {1: 40, 2: 79, 6: end})
-    assert result[:4] == (measured, measured, 'accounted', None)
+    assert result[:4] == (measured, 405.2, 'accounted', None)
+    from modules.archives.routes import archives_crud as routes
+    with Session(attempt) as db:
+        detail = routes.get_archive(db.scalar(text('SELECT id FROM print_archives')), USER, db)
+        assert detail['filament_used_grams'] == pytest.approx(405.2)
+        assert detail['ams_grams'] == measured and 'ams_incomplete' not in detail
+        monkeypatch.setattr(routes, 'require_feature', lambda *a: None)
+        args = dict(user=USER, db=db, printer_id=None, status=None, search=None, start_date=None, end_date=None, tag=None)
+        assert routes.archive_log(**args, page=1, per_page=10, user_id=None)['items'][0]['ams_grams'] == measured
+        assert exported_part(routes, args)['Filament (g)'] == '405.2'
     entries = json.loads(result[4])
     expected = [(11, 395.23), (16, 9.97)]
     assert [(e['spool_id'], e['grams_used']) for e in entries] == expected
@@ -173,11 +190,10 @@ def test_old_archive_display_and_settlement_do_not_rewrite_history(attempt, monk
         listing = routes.list_archives(**args, page=1, per_page=10, accounting=None)
         log = routes.archive_log(**args, page=1, per_page=10, user_id=None)
         for row in [detail, compare['a'], *(next(r for r in page['items'] if r['id'] == 99) for page in (listing, log))]:
-            assert (row['filament_used_grams'], row['incomplete_ams_grams']) == (405.2, 10)
+            assert (row['filament_used_grams'], row['ams_grams']) == (405.2, 10)
+            assert 'ams_incomplete' not in row
 
-        async def body():
-            return ''.join([part async for part in routes.export_archive_log(**args, user_id=None).body_iterator])
-        exported = next(r for r in csv.DictReader(io.StringIO(asyncio.run(body()))) if r['Print Name'] == 'Part')
+        exported = exported_part(routes, args)
         assert exported['Filament (g)'] == '405.2' and len(exported) == 12
     assert rows(attempt, 'SELECT filament_used_grams,accounting_state FROM print_archives WHERE id=99') == [(10, 'unresolved')]
     assert not rows(attempt, 'SELECT id FROM spool_usage')
@@ -194,7 +210,7 @@ def test_operator_completion_before_ams_end_keeps_one_charge(attempt, end, measu
         assert len(deduct_completion_materials(db, job)[1]) == 2
         db.commit()
     result = finish(attempt, saved, {6: end, 1: 40})
-    assert result[:4] == (measured, measured, 'accounted', 'attempt_already_accounted')
+    assert result[:4] == (measured, 405.2, 'accounted', 'attempt_already_accounted')
     assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == [(11, 395.23), (16, 9.97)]
     assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
 
@@ -223,4 +239,108 @@ def test_display_keeps_tolerance_incomplete_slots_and_unsuccessful_prints(attemp
                consumption=[dict(slot_number=1, grams_used=4), dict(slot_number=2, grams_used=second)])
     with Session(attempt) as db:
         add_materials(db, [row], USER)
-    assert row['filament_used_grams'] == stored and 'incomplete_ams_grams' not in row
+    assert row['filament_used_grams'] == stored and 'ams_grams' not in row
+
+
+@pytest.mark.parametrize('case', ['one', 'several', 'incomplete', 'unlinked', 'missing_end'])
+def test_printer_start_uses_observed_trays_for_total_only(attempt, case):
+    from modules.archives.attempt_accounting import record_attempt_tray, mark_attempt_tray_evidence_incomplete
+    if case == 'unlinked':
+        with attempt.begin() as c:
+            c.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE slot_number=1'))
+    saved = start(attempt, printer_only=True)
+    with attempt.begin() as c:
+        assert record_attempt_tray(c, 129, 1, 5)
+        if case != 'one':
+            assert record_attempt_tray(c, 129, 1, 0)
+        if case == 'incomplete':
+            mark_attempt_tray_evidence_incomplete(c, 129, 1)
+    end = {6: 78, 2: 70}
+    if case != 'missing_end':
+        end[1] = 76
+    result = finish(attempt, saved, end, job_id=None)
+    expected = {'one': 20, 'several': 60}.get(case)
+    assert result[:4] == (expected, expected, 'unresolved', 'archive_ownership_unresolved')
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+
+
+def test_trays_can_measure_but_cannot_resolve_a_missing_mapping(attempt):
+    from modules.archives.attempt_accounting import record_attempt_tray
+    saved = start(attempt, weights=(40, 60), mapping=None)
+    with attempt.begin() as c:
+        assert record_attempt_tray(c, 129, 1, 5)
+        assert record_attempt_tray(c, 129, 1, 0)
+    result = finish(attempt, saved, {6: 76, 1: 74, 2: 70})
+    assert result[:4] == (100, 100, 'unresolved', 'missing_material_mapping')
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
+
+
+@pytest.mark.parametrize('second,shown', [(60.1, False), (60.11, True)])
+def test_accounted_ams_difference_must_exceed_a_tenth(attempt, second, shown):
+    from modules.archives.routes import archives_crud as routes
+    finish(attempt, start(attempt, weights=(40, second)), {6: 76, 1: 74})
+    with Session(attempt) as db:
+        detail = routes.get_archive(db.scalar(text('SELECT id FROM print_archives')), USER, db)
+        assert detail['filament_used_grams'] == pytest.approx(40 + second)
+        assert detail.get('ams_grams') == (100 if shown else None)
+        assert 'ams_incomplete' not in detail
+
+
+@pytest.mark.parametrize('end', [{6: 72}, {1: 70}, {6: 72, 1: 85}])
+def test_partial_ams_can_hold_but_never_measure_a_print(attempt, end):
+    result = finish(attempt, start(attempt, weights=(40, 60)), end)
+    assert result[:4] == (None, 100, 'unresolved', 'measured_material_distribution_unknown')
+    from modules.archives.routes import archives_crud as routes
+    with Session(attempt) as db:
+        detail = routes.get_archive(db.scalar(text('SELECT id FROM print_archives')), USER, db)
+        assert detail['ams_incomplete'] is True and 'ams_grams' not in detail
+    assert [(e['grams_used'], e['measured_grams']) for e in json.loads(result[4])] == [
+        (40, 80 if 6 in end else None), (60, 100 if end.get(1) == 70 else None)]
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
+
+
+@pytest.mark.parametrize('end', [{6: 80, 1: 80, 2: 60}, {6: 80}, {1: 74, 6: 76}])
+def test_stationary_or_matching_ams_needs_no_warning(attempt, end):
+    from modules.archives.routes import archives_crud as routes
+    result = finish(attempt, start(attempt, weights=(40, 60)), end)
+    assert result[:4] == (100 if end[6] == 76 else None, 100, 'accounted', None)
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == [(11, 60), (16, 40)]
+    with Session(attempt) as db:
+        assert 'ams_grams' not in routes.get_archive(db.scalar(text('SELECT id FROM print_archives')), USER, db)
+
+
+@pytest.mark.parametrize('end', [{1: 40, 6: 78}, {6: 72}])
+def test_recover_committed_end_uses_saved_slot_readings_once(attempt, monkeypatch, end):
+    from modules.archives import archive
+    from modules.printers import committed_terminal_events
+    from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
+
+    def interrupted(**kwargs):
+        raise SystemExit
+
+    saved = start(attempt)
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, 'create_print_archive', interrupted)
+        patch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args: None)
+        with pytest.raises(SystemExit):
+            record_job_ended(1, 'Fixture', 129, 87, 'completed', {'_ams_remain': end}, saved, lambda **kw: None)
+    status, grams, snapshot = rows(attempt, 'SELECT status,filament_used_g,spool_snapshot FROM print_jobs')[0]
+    assert status == 'completed' and grams == (420 if 1 in end else None)
+    assert json.loads(snapshot)['mqtt_slot_readings']['6']['grams'] == (80 - end[6]) * 10
+    assert not rows(attempt, 'SELECT id FROM print_archives')
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    assert archive.recover_missing_archives()['recovered'] == 1
+    assert archive.recover_missing_archives()['attempted'] == 0
+    assert archive.create_print_archive(129, 1, True)
+    state, reason, total = rows(attempt, 'SELECT accounting_state,accounting_reason,filament_used_grams FROM print_archives')[0]
+    assert total == pytest.approx(405.2)
+    if 1 in end:
+        assert (state, reason) == ('accounted', None)
+        expected = [(11, 395.23), (16, 9.97)]
+    else:
+        assert (state, reason) == ('unresolved', 'measured_material_distribution_unknown')
+        expected = []
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == expected
+    assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox ORDER BY spool_id') == expected

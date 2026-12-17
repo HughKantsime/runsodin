@@ -1,12 +1,14 @@
 import type { Archive } from '../../types/archive'
 
-export function ArchiveFilament({ archive }: { archive: Pick<Archive, 'filament_used_grams' | 'incomplete_ams_grams'> }) {
+export function ArchiveFilament({ archive }: { archive: Pick<Archive, 'filament_used_grams' | 'ams_grams' | 'ams_incomplete'> }) {
   const grams = archive.filament_used_grams
   if (grams == null) return '--'
-  if (archive.incomplete_ams_grams == null) return `${grams.toFixed(1)}g`
+  if (archive.ams_grams == null && !archive.ams_incomplete) return `${grams.toFixed(1)}g`
   return <span className="whitespace-normal">
-    {grams.toFixed(1)} g <small>From the sliced file</small>
-    <small className="block text-[var(--brand-text-muted)]">AMS reading (incomplete) {archive.incomplete_ams_grams.toFixed(1)} g</small>
+    {grams.toFixed(1)}g <small>From the sliced file</small>
+    <small className="block text-[var(--brand-text-muted)]">
+      {archive.ams_grams == null ? 'AMS reading (incomplete)' : `AMS reading ${archive.ams_grams.toFixed(1)}g`}
+    </small>
   </span>
 }
 
