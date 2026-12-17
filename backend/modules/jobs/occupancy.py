@@ -7,7 +7,7 @@ from sqlalchemy.engine import Row
 
 from core import printer_reservations as calendar
 from core.base import JobStatus
-from modules.jobs import not_before
+from modules.jobs import not_before, real_print_times
 from modules.jobs.models import Job
 from modules.printers.models import Printer
 
@@ -84,11 +84,13 @@ def immediate_booking(db, job_id, printer_id):
     job = lock_booking_job(db, job_id)
     if job is None or job.printer_id != printer_id:
         return None
-    return immediate_booking_times(job.known_duration)
+    return immediate_booking_times(db, printer_id, job.known_duration)
 
 
-def immediate_booking_times(duration):
+def immediate_booking_times(db, printer_id, duration):
     """The occupied interval when a job starts now, without guessing its length."""
+    if printer_id and duration is not None:
+        duration = real_print_times.load(db, [printer_id]).hours(printer_id, duration)
     start = not_before.now_utc()
     end = start + timedelta(hours=duration) if duration is not None else None
     return {"scheduled_start": start, "scheduled_end": end}

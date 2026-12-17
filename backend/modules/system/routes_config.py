@@ -2,7 +2,7 @@
 
 import asyncio
 from core import auto_start_gap
-from modules.jobs.services import auto_plan, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
+from modules.jobs.services import auto_plan, real_print_times, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
 from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
 from sqlalchemy import inspect
 import json
@@ -602,7 +602,6 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
 
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    """Get current configuration."""
     from core.scheduler_settings import get_blackout, get_blackout_timezone
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
@@ -621,6 +620,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
         **auto_plan.settings(db),
+        real_print_times.KEY: real_print_times.enabled(db),
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         **auto_start_gap.settings(db),
@@ -654,6 +654,8 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
     mode_change = {}
     if "allow_ams_drying_start" in config.model_fields_set:
         mode_change["allow_ams_drying_start"] = set_ams_drying(db, config.allow_ams_drying_start, current_user)
+    if real_print_times.KEY in config.model_fields_set:
+        real_print_times.set_enabled(db, config.scheduler_real_print_times)
     if "scheduler_auto_plan" in config.model_fields_set:
         auto_plan.set_enabled(db, config.scheduler_auto_plan)
     if "scheduler_job_order" in config.model_fields_set:

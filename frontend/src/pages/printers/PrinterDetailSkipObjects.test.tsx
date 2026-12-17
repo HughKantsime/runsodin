@@ -1,3 +1,4 @@
+import PrintTimeComparison from '../../components/printers/PrintTimeComparison'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
@@ -5,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PrinterDetail from './PrinterDetail'
 import { printers as objectApi } from '../../api/printers'
 
-const state = vi.hoisted(() => ({ role: 'operator', permitted: true, type: 'bambu', gcode: 'RUNNING', online: true, group_id: 1 as number | null }))
+const state = vi.hoisted(() => ({ role: 'operator', permitted: true, type: 'bambu', gcode: 'RUNNING', online: true, group_id: 1 as number | null, times: undefined as { factor: number; samples: number } | undefined }))
 vi.mock('../../permissions', () => ({ canDo: () => state.permitted, canAccessPage: () => false, getCurrentUser: () => ({ role: state.role, group_id: state.group_id }) }))
 vi.mock('../../components/printers/MaintenanceBanner', () => ({ default: () => null }))
 vi.mock('../../components/printers/DispatchRecoveryPanel', () => ({ default: () => null }))
@@ -13,12 +14,12 @@ vi.mock('../../api/client', () => ({ fetchAPI: vi.fn().mockResolvedValue([]) }))
 vi.mock('../../api/printers', () => ({ printers: { printObjects: vi.fn(), skipObjects: vi.fn() } }))
 vi.mock('../../api', () => ({
   filaments: { combined: vi.fn().mockResolvedValue([]) }, spools: { list: vi.fn().mockResolvedValue([]) },
-  printers: { updateSlot: vi.fn().mockResolvedValue({}), get: vi.fn(async () => ({ id: 9, name: 'Printer detail', api_type: state.type, gcode_state: state.gcode, current_job: 'Parts',
+  printers: { updateSlot: vi.fn().mockResolvedValue({}), get: vi.fn(async () => ({ id: 9, name: 'Printer detail', real_print_times: state.times, api_type: state.type, gcode_state: state.gcode, current_job: 'Parts',
     last_seen: state.online ? new Date().toISOString() : null, experimental_actions_enabled: false })) },
   printerTelemetry: { get: vi.fn().mockResolvedValue([]) }, printJobs: { list: vi.fn().mockResolvedValue([]) }, jobs: { list: vi.fn().mockResolvedValue([]) },
 }))
 beforeEach(() => {
-  Object.assign(state, { role: 'operator', permitted: true, type: 'bambu', gcode: 'RUNNING', online: true, group_id: 1 })
+  Object.assign(state, { role: 'operator', permitted: true, type: 'bambu', gcode: 'RUNNING', online: true, group_id: 1, times: undefined })
   vi.mocked(objectApi.printObjects).mockResolvedValue({
     printer_id: 9, supported: true, can_skip: true, experimental: false, source: 'bambu_3mf',
     reason: null, reason_code: null, retry_after_seconds: null, skipped_reported: true, current_object_id: null,
@@ -104,7 +105,7 @@ it.each(['classic', 'foundry'])('shows the read-only H3C rack once on the %s pri
       rack_filament: { id: Number(tray.id), type: tray.tray_type, preset: tray.tray_info_idx, color: tray.tray_color, observed_at: '2026-11-21T19:57:00Z' } }
   })
   vi.mocked(printers.get).mockResolvedValueOnce({
-    id: 9, name: 'Printer detail', api_type: 'bambu', model: 'H3C', gcode_state: 'RUNNING',
+    id: 9, name: 'Printer detail', real_print_times: state.times, api_type: 'bambu', model: 'H3C', gcode_state: 'RUNNING',
     last_seen: new Date().toISOString(), installed_nozzles: nozzles, filament_slots: slots,
   } as Awaited<ReturnType<typeof printers.get>>)
   document.documentElement.dataset.themeFamily = family
@@ -217,4 +218,26 @@ it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in
  expect(screen.getByText('Experimental')).toBeInTheDocument()
  expect(screen.getByText(/monitor the P3C.*cannot send prints/)).toBeInTheDocument()
  expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
+})
+
+it.each([
+  [1.07, 30, '7% longer than'],
+  [0.94, 12, '6% shorter than'],
+  [0.98, 8, 'about as long as'],
+  [1.02, 25, 'about as long as'],
+] as const)('shows the printer comparison for a factor of %s', async (factor, samples, comparison) => {
+  state.times = { factor, samples }
+  mount()
+  expect(await screen.findByText(`Prints here usually take ${comparison} estimated (last ${samples} prints). ODIN plans with the original estimates.`)).toBeVisible()
+})
+
+it('says when planning uses the real print times', () => {
+  render(<PrintTimeComparison factor={1.07} samples={30} used_for_planning />)
+  expect(screen.getByText('Prints here usually take 7% longer than estimated (last 30 prints). ODIN plans with this.')).toBeVisible()
+})
+
+it('leaves the comparison out without enough history', async () => {
+  mount()
+  await screen.findByRole('heading', { name: 'Printer detail', level: 1 })
+  expect(screen.queryByText(/Prints here usually take/)).toBeNull()
 })

@@ -92,11 +92,13 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     settings = None
     staged_ids = ()
     if due_held:
+        from modules.jobs import real_print_times
+        print_plan = real_print_times.load(db, pinned)
         if any(job.model_id for job in jobs):
             settings = admission_settings(db, group_id)
         for db_job, job in zip(db_jobs, jobs):
             _stage_prospective_queue_job(db, db_job, current_user)
-            apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+            apply_priced_due_hold(db, db_job, job.hold_start_until_due, print_plan=print_plan)
         db.flush()
         staged_ids = tuple(job.id for job in db_jobs)
     prices = [job.estimated_cost for job in db_jobs if job.estimated_cost is not None]

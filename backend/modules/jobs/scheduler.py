@@ -21,6 +21,7 @@ from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
 from modules.printers.services import evaluate_submission_compatibility, matches_protocol_target
 from modules.jobs.models import Job, SchedulerRun
+from modules.jobs.real_print_times import Plan
 
 
 SKIP_MESSAGES = {
@@ -138,6 +139,8 @@ class SlotAssignment:
 @dataclass 
 class SchedulerResult:
     """Result of a scheduler run."""
+    # Reuse the run snapshot for explanations without changing serialized metrics.
+    print_plan = Plan()
     success: bool
     scheduled_count: int = 0
     skipped_count: int = 0
@@ -207,6 +210,7 @@ class Scheduler(SchedulerPlanning):
     """
     
     def __init__(self, config: Optional[SchedulerConfig] = None, *, automatic_at=None):
+        self.print_plan = Plan()
         self.automatic_at = automatic_at
         self.config = config or SchedulerConfig()
         self.slot_minutes = self.config.slot_duration_minutes
@@ -568,7 +572,6 @@ class Scheduler(SchedulerPlanning):
 
         required_colors = job.colors_list or []
         required_tags = job.required_tags or []
-        duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
         if job.not_before:
             search_start = max(search_start, self._time_to_slot_ceil(job.not_before, start_date))
 
@@ -642,6 +645,8 @@ class Scheduler(SchedulerPlanning):
             requires_setup = self._requires_setup(state.colors, required_colors)
             
             setup_slots = self.config.setup_duration_slots if requires_setup else 0
+            hours = self.print_plan.hours(printer_id, job.effective_duration)
+            duration_slots = self.print_plan.slots(hours, self.slot_minutes)
             # Find first available slot on this printer
             start_slot = self._find_first_available_slot(
                 printer_id=printer_id,
@@ -652,7 +657,7 @@ class Scheduler(SchedulerPlanning):
                 search_start=search_start,
                 bed_clear_minutes=state.printer.bed_clear_minutes,
                 reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=conflicts,
-                group_id=members.get(calendar.job_user(job)), print_hours=job.effective_duration,
+                group_id=members.get(calendar.job_user(job)), print_hours=hours,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,
@@ -684,8 +689,11 @@ class Scheduler(SchedulerPlanning):
             if not requires_setup:
                 score += 50
             
-            # Earlier start time bonus (prefer filling gaps)
+            # With printer-specific lengths, prefer an earlier finish at the same
+            # weight as an earlier start. Setup is already scored separately.
             score -= start_slot * 0.1
+            if self.print_plan.times:
+                score -= (hours - job.effective_duration) * (60 / self.slot_minutes) * 0.1
             
             # Spread load across printers (slight penalty for busy printers)
             score -= state.job_count * 5

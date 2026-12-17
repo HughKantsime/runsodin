@@ -59,6 +59,11 @@ class TransactionView:
         if self.native:return self.executor.execute(statement,parameters or {})
         if not hasattr(statement,'compile'):statement=text(statement)
         compiled=statement.compile(dialect=dialect(paramstyle='qmark'))
-        values=compiled.construct_params(parameters or {})
+        if compiled.post_compile_params:
+            # Expand IN binds for batched reads inside the daemon's transaction.
+            expanded = compiled.construct_expanded_state(parameters or {})
+            sql, values, names = expanded.statement, expanded.parameters, expanded.positiontup
+        else:
+            sql, values, names = str(compiled), compiled.construct_params(parameters or {}), compiled.positiontup
         cursor = self.executor.cursor() if hasattr(self.executor, 'cursor') else self.executor
-        return _Result(cursor.execute(str(compiled),tuple(values[name] for name in compiled.positiontup)))
+        return _Result(cursor.execute(sql,tuple(values[name] for name in names)))

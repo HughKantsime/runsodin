@@ -341,7 +341,7 @@ def slot_nozzles(observed):
             if (side := nozzle_side(bindings.get(str(number)))) is not None}
 
 
-def enrich_printer_facts(db, printers, actor):
+def enrich_printer_facts(db, printers, actor, *, print_plan=None):
     from core.rbac import check_org_write
     from modules.printers.ams_humidity import active_drying
     drying = active_drying(db, printers)
@@ -350,7 +350,7 @@ def enrich_printer_facts(db, printers, actor):
     from modules.printers.plate_clear import plate_clear_states
     from modules.jobs.services import last_print_outcomes
     outcomes = last_print_outcomes(db, printers, actor)
-    plate_states = plate_clear_states(db, printers, actor)
+    plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan)
     for printer in printers:
         printer.org_write_allowed = check_org_write(actor, printer.org_id)
         printer.last_print_outcome = outcomes.get(printer.id)
