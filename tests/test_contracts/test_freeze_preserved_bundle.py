@@ -99,6 +99,16 @@ def test_twenty_migration_era_lists_every_addition_and_keeps_private_child_temp(
     assert "ERA_MIGRATION}" in future['integrity.py'].decode()
 
 
+def test_released090_controls_reproduce_four_migrations_on_the_086_base():
+    manifest = freeze.base_manifest(90)
+    frozen = freeze.control_files(manifest, 90, 86, migration='python:090-spoolman-delivery')
+    for name, raw in frozen.items():
+        assert raw == (freeze.SCHEMA / 'preserved090' / name).read_bytes()
+    additions = sorted(set(manifest['ledger_ids']) - set(freeze.base_manifest(86)['ledger_ids']))
+    assert len(additions) == 4 and additions[0] == 'python:087-alert-external-handoffs'
+    assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
+
+
 @pytest.mark.parametrize('anchor', ["'PYTHONDONTWRITEBYTECODE':'1'}", "prefix='preserved066-parent-')"])
 @pytest.mark.parametrize('copies', [0, 2])
 def test_future_wrapper_requires_each_anchor_once(monkeypatch, anchor, copies):

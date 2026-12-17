@@ -22,11 +22,11 @@ def test_real_processes_isolated_bounded_and_replayed_in_fact_order(tmp_path, mo
     monkeypatch.setattr(jobs, 'CONCURRENCY', concurrency)
     units = jobs.ERAS + jobs.RELEASES + jobs.POWER + (jobs.PREVIOUS,)
     assert jobs.POWER == ('power95', 'power96', 'power97', 'power98', 'power99')
-    assert len(set(map(jobs.target_database, units))) == len(set(map(jobs.owner, units))) == len(units) == 16
+    assert len(set(map(jobs.target_database, units))) == len(set(map(jobs.owner, units))) == len(units) == 17
     assert jobs.target_database(None) == jobs.target_database('released056')
     facts = [line.replace(r'\.', '.').replace('(?:jobs|printers|jobs-printers)', 'jobs')
              for line in support.expected_facts('native')]
-    chunks = [[facts[2]], [facts[3]], facts[4:7], *[[line] for line in facts[7:13]], facts[13:17],
+    chunks = [[facts[2]], [facts[3]], facts[4:7], *[[line] for line in facts[7:14]], facts[14:18],
               [], [], [], [], [], [facts[-2]]]
     by_unit = dict(zip(units, chunks, strict=True))
     def setup(unit, folder):
@@ -60,7 +60,7 @@ print('end', unit, time.monotonic())
 """
     print(*facts[:2], sep='\n')
     with jobs.run_units(tmp_path, units, [sys.executable, '-u', '-c', script], setup, timeout=20):
-        print(*facts[17:-2], sep='\n')
+        print(*facts[18:-2], sep='\n')
     print(facts[-1])
     output = capsys.readouterr().out
     assert support.validate_facts(output, 'native') == facts

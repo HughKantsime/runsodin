@@ -1,0 +1,152 @@
+"""Quiet-hours deferred external deliveries (table from migration 032).
+
+The dispatcher records each suppressed email, push and webhook in the alert's
+transaction, including external channels for recipients with an in-app alert.
+
+Every function accepts a SQLAlchemy Connection or Session and runs inside the
+caller's transaction. When the table is absent (a database not yet upgraded by
+migration 032) recording is a no-op and reads return nothing, i.e. exactly the
+pre-032 behaviour.
+"""
+import hmac
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import inspect, text
+
+from core import crypto
+from core.quiet_hours_deferral_schema import TABLE
+from modules.notifications.event_selection import allows_webhook_scope, selects_event
+
+log = logging.getLogger("odin.notifications")
+
+SENT_RETENTION_DAYS = 7
+UNSENT_RETENTION_DAYS = 30
+
+
+def _bind(executor):
+    return executor.get_bind() if hasattr(executor, "get_bind") else executor
+
+
+def available(executor) -> bool:
+    try:
+        bind = executor.connection() if hasattr(executor, "connection") and hasattr(executor, "get_bind") else executor
+        return inspect(bind).has_table(TABLE)
+    except Exception:
+        return False
+
+
+def org_webhook_key(url):
+    from core.auth import SECRET_KEY
+    return 'org:' + hmac.digest(SECRET_KEY.encode(), b'org-webhook\0' + url.encode(), 'sha256').hex()
+
+
+def webhook_destinations(executor, org_id, alert_type):
+    """Opaque identities of the org webhook or selecting global webhooks."""
+    if not allows_webhook_scope(alert_type, org_id):
+        return []
+    if org_id is not None:
+        raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
+        try:
+            settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        except ValueError:
+            return []
+        url = settings.get("webhook_url") if isinstance(settings, dict) else None
+        if not url:
+            return []
+        if crypto.is_encrypted(url):
+            try:
+                url = crypto.decrypt(url)
+            except Exception:
+                url = None
+        if not isinstance(url, str) or not url or crypto.is_encrypted(url):
+            log.warning("Skipping unreadable webhook destination for org %s", org_id)
+            return []
+        return [org_webhook_key(url)]
+    hooks = executor.execute(text("SELECT id, alert_types FROM webhooks WHERE is_enabled IS TRUE ORDER BY id"))
+    return [f"webhook:{hook_id}" for hook_id, selection in hooks if selects_event(selection, alert_type)]
+
+
+def webhook_destination_exists(executor, org_id, alert_type) -> bool:
+    return bool(webhook_destinations(executor, org_id, alert_type))
+
+
+def digest_recipients(in_app_users, email_users, push_users, claims):
+    """Inbox recipients passed inbox deduplication; external-only daily alerts must win their claim."""
+    inbox = set(in_app_users)
+    recipients = {}
+    for channel, users in (("email", email_users), ("push", push_users)):
+        for uid in users:
+            if claims is None or uid in inbox or (uid, channel) in claims:
+                recipients.setdefault(uid, set()).add(channel)
+    return recipients
+
+
+def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severity, title, message=None,
+                      printer_id=None, job_id=None, spool_id=None, webhook=True) -> int:
+    """Record suppressed deliveries of one alert.
+
+    ``scope`` is the quiet-hours scope that caused the suppression ('system' or
+    'org:<id>', see quiet_hours.governing_scope); the matching digest delivers the
+    rows. ``recipients`` maps user_id -> {'email','push'} for suppressed recipients; ``webhook`` adds the one per-alert webhook row.
+    """
+    if not available(executor):
+        return 0
+    from modules.notifications import digest_queue
+    base = {"org_id": org_id, "scope": scope, "atype": str(alert_type).lower(), "sev": str(severity).lower(),
+            "created": digest_queue.utc_now(), "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
+    rows = []
+    for user_id, channels in sorted((recipients or {}).items()):
+        for channel in sorted(set(channels) & {"email", "push"}):
+            rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
+    if webhook and allows_webhook_scope(alert_type, org_id):
+        rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
+    if rows:
+        digest_queue.observe_suppression(executor, org_id, scope, base["created"])
+    for row in rows:
+        executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
+            f"INSERT INTO {TABLE}(id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,"
+            "printer_id,job_id,spool_id,state,created_at) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
+            ":msg,:pid,:jid,:sid,'pending',:created)"), row)
+    if rows:
+        log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
+    return len(rows)
+
+
+def _sqlite_stamp(value, dialect):
+    if dialect != "sqlite":
+        return value
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def mark(executor, ids, state, reason=None) -> int:
+    """Record the digest outcome for rows still pending (idempotent)."""
+    if not ids or state not in ("sent", "failed"):
+        return 0
+    count = 0
+    for row_id in ids:
+        result = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
+            f"UPDATE {TABLE} SET state=:state, outcome_reason=:reason, delivered_at=CURRENT_TIMESTAMP "
+            "WHERE id=:id AND state='pending'"), {"state": state, "reason": reason, "id": row_id})
+        count += result.rowcount or 0
+    return count
+
+
+def purge(executor, now=None, *, include_pending=True) -> int:
+    """Retention: sent rows after SENT_RETENTION_DAYS, failed/pending after UNSENT_RETENTION_DAYS."""
+    if not available(executor):
+        return 0
+    now = now or datetime.now(timezone.utc)
+    dialect = _bind(executor).dialect.name
+    clock = "datetime(created_at)<datetime(:cutoff)" if dialect == "sqlite" else "created_at<:cutoff"
+    removed = 0
+    unsent = ("failed", "pending") if include_pending else ("failed",)
+    for states, days in ((("sent",), SENT_RETENTION_DAYS), (unsent, UNSENT_RETENTION_DAYS)):
+        cutoff = _sqlite_stamp(now - timedelta(days=days), dialect)
+        placeholders = ",".join(f"'{state}'" for state in states)  # fixed literals only
+        result = executor.execute(text(f"DELETE FROM {TABLE} WHERE state IN ({placeholders}) AND {clock}"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; states are literals from a fixed tuple and clock is a closed literal dialect pair; cutoff is bound
+                                  {"cutoff": cutoff})
+        removed += result.rowcount or 0
+    return removed
