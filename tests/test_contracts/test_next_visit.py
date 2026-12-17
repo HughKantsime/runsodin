@@ -109,6 +109,7 @@ def test_print_started_at_printer_uses_live_remaining_time(queue, review_db, min
     ('PRINTING', 90, True, 'offline'),
     ('RUNNING', 0, False, 'offline'),
     ('ERROR', 0, True, 'on_hold'),
+    ('ERROR', 90, True, 'offline'),
     ('ATTENTION', 0, True, 'on_hold'),
     ('PAUSED', 0, True, 'still_printing'),
     ('IDLE', 0, True, 'still_printing'),
@@ -238,6 +239,22 @@ def test_no_finish_for_pending_job_when_plate_clear_releases_another_job(queue, 
     if printer_only:
         assert 'Waiting' not in str(row) and 'Queue job' not in str(row)
     assert row['next_job']['ends_at'] is None and row['next_job']['ends_before_following_visit'] is None
+
+
+def test_filament_is_not_listed_for_a_job_behind_the_one_the_plate_releases(queue, review_db):
+    hours(review_db, 60, 150)
+    load_stock(review_db)
+    before = build_visit(review_db, VIEWER, NOW)
+    assert 'Queue printer' in before['bring'][0]['printers']
+    review_db.execute(text("UPDATE jobs SET status='waiting_plate_clear',item_name='Waiting',duration_hours=2 WHERE id=201"))
+    review_db.commit()
+    visit = build_visit(review_db, VIEWER, NOW)
+    row = next(r for r in visit['printers'] if r['printer']['id'] == queue.id)
+    assert row['clear_plate']['has_waiting_job'] and row['next_job']['id'] == 202
+    assert row['load'] == [] and row['filament'] == 'verify_needed'
+    assert row['next_job']['reason'] == 'Starts after the job waiting for the plate.'
+    assert not any('Queue printer' in item['printers'] for item in visit['bring'])
+    assert queue.id not in {item['printer']['id'] for item in visit['unknown']}
 
 
 def test_no_projected_start_during_a_fault_or_without_a_live_finish(queue, review_db):

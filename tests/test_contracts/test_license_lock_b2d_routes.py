@@ -318,10 +318,8 @@ def test_t2_locked(engines, monkeypatch):
     db = engines
     client, calls, actor = setup_routes(db, monkeypatch)
     for name in (*READS[2:], 'plate-cleared'):
-        expected = BASELINE[name][2]
-        if name == 'ams/current':
-            expected = dict(expected, can_stop_drying=False)
-        assert recorded_body(name, request(client, name)) == expected
+        # Includes can_stop_drying: a lock never blocks stopping a heater.
+        assert recorded_body(name, request(client, name)) == BASELINE[name][2]
     for name in COMMANDS:
         if name == 'camera/rediscover':
             use_klipper(db)

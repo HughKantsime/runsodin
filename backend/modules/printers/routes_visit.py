@@ -45,10 +45,13 @@ def _job_facts(db, actor, suggestions):
 
 
 def _state(printer, wait, reported, busy, finish, start, end):
-    if printer.maintenance['state'] == 'hold' or reported == 'needs_attention':
+    if printer.maintenance['state'] == 'hold':
         return 'on_hold'
+    # An error reported before the connection was lost is not a current reading.
     if not printer.is_active or wait == 'offline':
         return 'offline'
+    if reported == 'needs_attention':
+        return 'on_hold'
     if not busy:
         return 'ready_now'
     if finish is None or (end and finish >= end):
@@ -125,6 +128,10 @@ def build_visit(db, actor, now):
         row['next_job'] = dict(id=jid, name=names[jid], reason=suggestion['reason'], duration_hours=duration,
                                ends_at=projected, ends_before_following_visit=projected < following[0]
                                if projected and following else None)
+        if other_waiting:
+            # The released job prints first, so this job's filament is not for this plate.
+            row['next_job']['reason'] = 'Starts after the job waiting for the plate.'
+            continue
         # An earlier finished attempt can still have fresh slot readings during a new print.
         # Those readings cannot say what will be loaded after the current print ends.
         if busy or suggestion['filament'] == 'verify_needed':

@@ -37,10 +37,13 @@ export default function StartNextPanel({ printerId, active = true, children, vis
         setError(result.message || status || t('start.error'))
         if (result.state === 'refused') request.current = null
       }
-      if (visitJobId !== undefined && result.success) void client.invalidateQueries({ queryKey: ['next-visit'] })
       await refetch()
     }catch(e){setError(e instanceof Error ? requestMessage(e, t) || t('start.error') : t('start.error'));setConfirmed(null);await refetch()}
-    finally{setBusy(false)}
+    finally{
+      setBusy(false)
+      // A refusal can mean the job changed, so the steps on the visit page must reload too.
+      if (visitJobId !== undefined) void client.invalidateQueries({ queryKey: ['next-visit'] })
+    }
   }
   if (visitJobId !== undefined && next && next.job_id !== visitJobId) {
     return <p role={error ? 'alert' : 'status'}>{error || notice || t('start.changed')}</p>
