@@ -208,6 +208,19 @@ test('failed recordings offer deletion and a conflict requires a new confirmatio
   await waitFor(() => expect(api.release).toHaveBeenCalledWith(17, '"second"', expect.any(AbortSignal)))
 })
 
+test.each([
+  ['a new recording with the same number', { created_at: '2026-12-01T00:00:00Z' }],
+  ['a recording released or repaired meanwhile', {}],
+])('an old list never offers to remove %s', async (_, change) => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, needs_attention: true, attention_reason: 'A frame is missing.' }], total: 1 })
+  api.detail.mockResolvedValue({ row: { ...row, ...change }, etag: '"second"' })
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Release recording 17' }))
+  expect(await screen.findByText(/The recording changed/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull()
+  expect(api.remove).not.toHaveBeenCalled()
+})
+
 test('operators see why a recording needs attention without a release action', async () => {
   api.list.mockResolvedValue({ timelapses: [{ ...row, needs_attention: true, attention_reason: 'A frame is missing.' }], total: 1 })
   mount({ ...user, role: 'operator' })

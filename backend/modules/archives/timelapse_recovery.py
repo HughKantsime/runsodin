@@ -236,7 +236,11 @@ def _abandon(db, guard, fd, identity, identifier):
         publications.c.source_nonce == nonce, publications.c.kind == 'frame',
         publications.c.frame_number > row['frame_number'], publications.c.state == 'complete'
     ).limit(1)).first() is not None
-    if kind != 'trim' and not resumed:
+    # While the print runs, capture goes on with the next frame number.
+    running = kind == 'frame' and not resumed and db.execute(text(
+        "SELECT 1 FROM jobs j JOIN timelapses t ON t.print_job_id=j.id AND t.printer_id=j.printer_id "
+        "WHERE t.id=:id AND j.status IN ('printing','paused')"), {'id': tid}).first() is not None
+    if kind != 'trim' and not resumed and not running:
         db.execute(text("UPDATE timelapses SET status='failed',completed_at=:stamp, "
                         "duration_seconds=NULL,file_size_mb=NULL WHERE id=:id AND ownership_operation_id=:nonce "
                         "AND status=:status AND retirement_operation_id IS NULL"),

@@ -244,6 +244,9 @@ class TestInterruptedCapture:
         assert recording(engine, tid) == ('capturing', 0, None)
         writer.finalize_stale_timelapses()
         assert publication(engine, 'frame')['state'] == 'abandoned'
+        assert recording(engine, tid) == ('capturing', 0, None)
+        self.finish_job(review_db)
+        writer.finalize_stale_timelapses()
         assert recording(engine, tid) == ('failed', 0, None)
 
     def test_blocked_writer_keeps_lock_until_cleanup(self, frame_writer, review_db, monkeypatch):
@@ -299,7 +302,69 @@ class TestInterruptedCapture:
             thread.join(2)
         assert not thread.is_alive()
         assert publication(engine, 'frame')['state'] == 'abandoned'
+        # The job is still printing, so the recording goes on.
+        assert recording(engine, tid) == ('capturing', 0, None)
+
+    @pytest.mark.parametrize('failure', ['before_rename', 'after_rename'])
+    @pytest.mark.parametrize('earlier', [0, 1])
+    def test_one_failed_frame_never_ends_a_running_print(self, frame_writer, review_db, monkeypatch, earlier, failure):
+        writer, tid, root, nonce = frame_writer
+        engine = review_db.get_bind()
+        capture = lambda: writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        for _ in range(earlier):
+            assert capture()
+        advance = FrameJournal._advance
+        stop = 'admitted' if failure == 'before_rename' else 'publish_pending'
+
+        def fail(self, identifier, expected, target, **kwargs):
+            if expected == stop:
+                raise OSError('synthetic disk failure')
+            return advance(self, identifier, expected, target, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, '_advance', fail)
+            assert not capture()
+        # The five-minute sweep runs right after the failed frame, in the same pass.
+        writer.finalize_stale_timelapses()
+        assert recording(engine, tid)[0] == 'capturing'
+        for _ in range(3):
+            assert capture()
+        writer.finalize_stale_timelapses()
+        assert recording(engine, tid)[0] == 'capturing'
+        assert recording(engine, tid)[1] == earlier + 3
+        # When the print is over, a frame that can never finish still ends the recording.
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, '_advance', fail)
+            assert not capture()
+        self.finish_job(review_db)
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+        assert recording(engine, tid)[0] == 'failed'
+
+    def test_print_that_ends_without_a_frame_closes_its_recording(self, frame_writer, review_db, monkeypatch):
+        writer, tid, root, nonce = frame_writer
+        engine = review_db.get_bind()
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, 'write', lambda *args: False)
+            assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        writer.finalize_stale_timelapses()
+        assert recording(engine, tid) == ('capturing', 0, None)
+        self.finish_job(review_db)
+        writer.finalize_stale_timelapses()
         assert recording(engine, tid) == ('failed', 0, None)
+
+    def test_failed_last_frame_keeps_the_video(self, encoder, review_db, monkeypatch):
+        writer, tid, root, nonce, *_ = encoder
+        engine = review_db.get_bind()
+        review_db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
+        review_db.commit()
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, 'write', lambda *args: False)
+            assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        writer.finalize_stale_timelapses()
+        assert recording(engine, tid)[0] == 'capturing'
+        self.finish_job(review_db)
+        writer.finalize_stale_timelapses()
+        assert recording(engine, tid)[0] == 'ready'
 
     def test_sweep_timeout_warns_once_per_streak(self, frame_writer, monkeypatch, caplog):
         writer, tid, root, _ = frame_writer
@@ -453,6 +518,8 @@ print(recover_publications(sessions, sys.argv[2]))
         output = next(root.glob('publish_*/output.jpg'))
         output.write_bytes(b'not the original')
         before = output.stat().st_ino, output.read_bytes()
+        with engine.begin() as db:
+            db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
         restart(frame_writer, engine)
         assert recording(engine, tid) == ('failed', 0, None)
         headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}

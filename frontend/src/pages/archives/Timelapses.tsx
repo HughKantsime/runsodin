@@ -48,6 +48,12 @@ export default function Timelapses() {
     try {
       const detail = await timelapses.detail(row.id, abort.signal)
       if (!current() || epoch !== generation.current || !canDo('printers.edit')) return
+      // Someone else may have released this recording, and its number can be used again.
+      if (detail.row.created_at !== row.created_at || !!detail.row.needs_attention !== !!row.needs_attention) {
+        setError('The recording changed. Check the list and try again.')
+        await client.invalidateQueries({ queryKey: ['timelapses', owner] })
+        return
+      }
       if (detail.row.needs_attention && (phone || !detail.row.leftovers?.length)) {
         setError('This recording needs attention. Review the files on a tablet or computer.')
         await client.invalidateQueries({ queryKey: ['timelapses', owner] })

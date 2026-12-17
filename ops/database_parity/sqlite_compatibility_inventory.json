@@ -2946,7 +2946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 128,
+      "line": 137,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
       "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
@@ -2954,7 +2954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 134,
+      "line": 143,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
       "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
@@ -2962,7 +2962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 140,
+      "line": 149,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
       "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
