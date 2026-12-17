@@ -283,7 +283,7 @@ def handle_status(self, status, generation, runtime):
                 value = speed_fields['speed_level' if key == 'spd_lvl' else 'speed_percent']
             if value is not None:
                 self._state[key] = value
-        if 'fun2' in raw or (isinstance(incoming_ams_report, dict) and 'ams' in incoming_ams_report):
+        if 'fun2' in raw or (isinstance(incoming_ams_report, dict) and {'ams', 'ams_exist_bits'} & incoming_ams_report.keys()):
             ams_environment.observe(self, incoming_ams_report, runtime.time.time())
         if raw.get('gcode_state') is not None:
             self._state_retained = getattr(status, 'mqtt_retained', None) is True

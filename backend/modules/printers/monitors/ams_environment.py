@@ -70,6 +70,10 @@ def observe(monitor, report, now):
     if present is not None:
         inputs = {k: v for k, v in inputs.items() if k[0] or k[1] in present or k[1] in reported}
     existing = sorted((present or set()) | {unit for layout, unit in inputs if not layout})
+    # A position whose unit changed must not keep the previous unit's reading.
+    moved = {index for index, pair in enumerate(zip(getattr(monitor, '_ams_order', []), existing)) if pair[0] != pair[1]}
+    monitor._ams_moved = getattr(monitor, '_ams_moved', set()) | moved
+    monitor._ams_order = existing
     monitor._ams_inputs = inputs
     monitor._ams_plain = {}
     monitor._dryer_hints = {}
@@ -101,18 +105,23 @@ def capture(monitor, runtime, rack, connection=None):
     # A unit that is gone must not leave its last warning as the newest reading.
     gone = [(index, dict.fromkeys(('humidity', 'temperature', 'humidity_percent')), {})
             for index, status in committed.items() if index not in samples and status not in (None, 'off')]
+    moved = set() if rack else getattr(monitor, '_ams_moved', set())
+    if not rack and (present := getattr(monitor, '_ams_present', None)) is not None:
+        # Removed while disconnected: the first report that counts the units ends its stored warning.
+        gone += [(index, dict.fromkeys(('humidity', 'temperature', 'humidity_percent')), {})
+                 for index in before_reset if index not in samples and index not in committed and index >= len(present)]
     entries = gone
     for index, (seen, sample, status_seen) in samples.items():
         drying = sample.get('drying', {})
         if rack and now - seen > 2 * AMS_ENV_INTERVAL and drying.get('status') not in ('error', 'heat_out_of_control'):
             continue
-        if sample.get('ends_only') and committed.get(index) in (None, 'off') and index not in before_reset:
+        if sample.get('ends_only') and committed.get(index) in (None, 'off') and index not in before_reset | moved:
             continue
         # The minutes count down while drying, so a silent countdown is not current.
         # Other states, above all a fault, stay until the printer reports a change or disconnects.
         if drying.get('status') == 'drying' and now - status_seen > 2 * AMS_ENV_INTERVAL:
             drying = {}
-        if regular or (drying.get('status') != committed.get(index)
+        if regular or index in moved or (drying.get('status') != committed.get(index)
                        and (index not in changes or now - changes[index] >= CHANGE_INTERVAL)):
             entries.append((index, sample, drying))
     hints = getattr(monitor, '_dryer_hints', {})
@@ -157,10 +166,12 @@ def capture(monitor, runtime, rack, connection=None):
         monitor._saved_dryer_hints = hints
     for index, _, drying in entries:
         status = drying.get('status')
-        if committed.get(index) != status and (index in committed or status not in (None, 'off')):
+        if index in moved or index in before_reset or (
+                committed.get(index) != status and (index in committed or status not in (None, 'off'))):
             monitor._ams_drying_changed = True
         committed[index] = status
         before_reset.discard(index)
+        moved.discard(index)
         if not regular:
             changes[index] = now
     monitor._ams_dry_status = committed

@@ -159,6 +159,44 @@ def test_detached_ams_clears_its_fault(inventory, offline_store):
     assert view()['ams_drying'][0]['unit'] == 0
 
 
+def test_the_unit_that_moves_up_shows_its_own_drying_at_once(inventory, offline_store):
+    send, view, _ = inventory
+    units = [{'id': str(i), 'info': '23', 'humidity': '2', 'dry_time': minutes, 'dry_setting': {'dry_temperature': temp}}
+             for i, minutes, temp in ((0, 200, 65), (1, 90, 45))]
+    send({'fun2': '20', 'ams': {'ams_exist_bits': '3', 'ams': units}})
+    send({'ams': {'ams_exist_bits': '2', 'ams': units[1:]}}, 2005)
+    row, = view()['ams_drying']
+    assert (row['unit'], row['minutes_left'], row['target_temp_c']) == (0, 90, 45)
+    count = len(readings(offline_store))
+    send({'ams': {'ams': [{'id': '1', 'dry_time': 89}]}}, 2006)
+    assert len(readings(offline_store)) == count
+
+
+def test_a_presence_change_without_a_unit_list_clears_a_fault(inventory, offline_store):
+    send, view, _ = inventory
+    units = [{'id': '0', 'info': '03', 'humidity': '2'}, {'id': '128', 'info': '64', 'humidity': '3'}]
+    send({'fun2': '20', 'ams': {'ams_exist_bits': '11', 'ams': units}})
+    send({'ams': {'ams_exist_bits': '1'}}, 2005)
+    assert 'ams_drying' not in view()
+
+
+def test_a_unit_removed_while_the_printer_was_off_clears_its_fault(inventory, offline_store, v2_offline_monitor):
+    from modules.printers.monitors.live_state import reset_mqtt
+    send, view, _ = inventory
+    monitor, _, runtime = v2_offline_monitor
+    units = [{'id': '0', 'info': '03', 'humidity': '2'}, {'id': '1', 'info': '63', 'humidity': '3'}]
+    send({'fun2': '20', 'ams': {'ams_exist_bits': '3', 'ams': units}})
+    reset_mqtt(monitor, runtime)
+    # A report that names one of two attached units proves nothing about the other.
+    send({'fun2': '20', 'ams': {'ams_exist_bits': '3', 'ams': units[:1]}}, 2035)
+    assert view()['ams_drying'][0]['unit'] == 1
+    send({'ams': {'ams_exist_bits': '1', 'ams': units[:1]}}, 2040)
+    assert 'ams_drying' not in view()
+    count = len(readings(offline_store))
+    send({'mc_percent': 1}, 2080)
+    assert len(readings(offline_store)) == count
+
+
 def test_fault_without_climate_readings_is_ended_by_off(inventory, offline_store):
     send, view, _ = inventory
     unit = {'id': '0', 'humidity_raw': '0', 'temp': '0.0'}
