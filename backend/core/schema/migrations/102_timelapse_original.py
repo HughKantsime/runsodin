@@ -26,8 +26,9 @@ def apply(connection):
     if not expanded(connection):
         previous.validate(connection)
         if connection.dialect.name == 'sqlite':
-            connection.exec_driver_sql('ALTER TABLE timelapse_archive_copies RENAME TO odin_archive_099')
-            previous.queue.drop(connection)
+            # A rename would make SQLite check every trigger in the database.
+            connection.exec_driver_sql('CREATE TEMPORARY TABLE odin_archive_099 AS SELECT * FROM timelapse_archive_copies')
+            previous.copies.drop(connection)
             copies.create(connection)
             connection.exec_driver_sql("INSERT INTO timelapse_archive_copies SELECT *, 'present', NULL FROM odin_archive_099")
             connection.exec_driver_sql('DROP TABLE odin_archive_099')

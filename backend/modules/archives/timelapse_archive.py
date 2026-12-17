@@ -346,6 +346,7 @@ def recovery_plan(db, due):
             ON r.nonce=c.nonce AND r.timelapse_id=c.timelapse_id
             WHERE c.original='removed' AND c.phase='verified' AND r.allowed IS NOT TRUE
             AND (c.next_attempt_at IS NULL OR c.next_attempt_at<=:stamp) LIMIT 1"""
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments in this module; values are bound
         row = db.execute(text(query), {**_params, 'stamp': now()}).mappings().first()
         if row:
             return dict(row, action='restore')
@@ -356,6 +357,7 @@ def recovery_plan(db, due):
             LEFT JOIN timelapse_archive_copies c ON c.nonce=r.nonce
             WHERE c.nonce IS NULL AND r.nonce IS NOT NULL AND r.digest IS NOT NULL
               AND r.recorded IS NOT NULL AND r.timelapse_id>:after ORDER BY r.timelapse_id LIMIT 1"""
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments in this module; values are bound
         item = db.execute(text(query), {**_params, **cursor}).mappings().first()
         write_config_text(db, journal.RESTORE, json.dumps({'after': item['timelapse_id']} if item else {}))
         if item:
@@ -373,6 +375,7 @@ def removal_plan(db):
         JOIN (""" + _RECORDINGS + """) r ON c.nonce=r.nonce AND c.timelapse_id=r.timelapse_id
         AND c.digest=r.digest AND c.byte_count=r.byte_count) q WHERE """ + _ELIGIBLE + """
         AND (next_attempt_at IS NULL OR next_attempt_at<=:stamp) ORDER BY verified_at LIMIT 1"""
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments in this module; values are bound
     row = db.execute(text(query), {**_params, 'stamp': now(), 'day': now() - timedelta(days=1),
                                    'month': now() - timedelta(days=30)}).mappings().first()
     if row:
