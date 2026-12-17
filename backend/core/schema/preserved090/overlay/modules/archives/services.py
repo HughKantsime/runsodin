@@ -1,0 +1,45 @@
+"""Public archive services for printer-monitor callers.
+
+Implementations remain within this module. Callers retain transaction ownership.
+"""
+from .attempt_accounting import capture_attempt_spools
+from .ownership import (freeze_running_link, job_waits_for_print_measurement, linked_print_measurement,
+                        manual_estimate_without_file_owner, printer_only_attempt, printer_only_attempt_reason, printer_only_context)
+from .access import archive_visibility, assert_archive_access
+
+__all__ = ["freeze_running_link", "job_waits_for_print_measurement", "linked_print_measurement",
+           "printer_only_attempt", "printer_only_attempt_reason", "printer_only_context", "manual_estimate_without_file_owner",
+           "capture_attempt_spools", "assert_archive_access", "archive_visibility"]
+
+
+def create_print_archive(*args, **kwargs):
+    from .archive import create_print_archive as create
+    return create(*args, **kwargs)
+
+
+def retry_filament_deliveries():
+    from .archive import _deliver_outbox_in_background
+    _deliver_outbox_in_background(include_legacy=False)
+
+
+def start_filament_sweeper(interval=60):
+    import logging
+    from threading import Thread
+    from .archive import _delivery_stop, deliver_filament_outbox, recover_stale_outbox_claims
+
+    def sweep():
+        while not _delivery_stop.wait(interval):
+            try:
+                recover_stale_outbox_claims(include_legacy=False)
+                deliver_filament_outbox(stop_event=_delivery_stop, include_legacy=False)
+            except Exception:
+                logging.getLogger(__name__).exception("Spoolman delivery sweep failed")
+
+    worker = Thread(target=sweep, daemon=True, name="spoolman-sweeper")
+    worker.start()
+
+    def stop():
+        _delivery_stop.set()
+        worker.join(timeout=0.5)
+
+    return stop

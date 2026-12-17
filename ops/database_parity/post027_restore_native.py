@@ -242,6 +242,57 @@ def verify_released086_data(connection):
         '2026-12-09 22:00:00', None), reservation
 
 
+RELEASED090_MIGRATIONS = (
+    'python:087-alert-external-handoffs', 'python:088-printer-api-type-backfill',
+    'python:089-print-attempt-evidence', 'python:090-spoolman-delivery',
+)
+RELEASED090_CHECKS = ('087_alert_external_handoffs', '089_print_attempt_evidence', '090_spoolman_delivery')
+
+
+RELEASED090_ARCHIVE_SOURCE = '''
+import importlib,json,os,sys
+import core
+from sqlalchemy import text
+from core.database_config import create_database_engine
+from core.schema import bootstrap_database
+from core.schema.bootstrap import POST027_MIGRATIONS
+
+assert core.__file__.startswith(sys.argv[1]) and '/preserved' not in core.__file__,core.__file__
+assert POST027_MIGRATIONS[-5][0] == 'python:086-plate-clear-gate'
+assert tuple(mid for mid,_ in POST027_MIGRATIONS[-4:]) == RELEASED090_MIGRATIONS
+engine = create_database_engine(os.environ['DATABASE_URL'],role='restore',password_file=os.environ['DATABASE_PASSWORD_FILE'])
+bootstrap_database(engine)
+with engine.begin() as c:
+    c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker',:v)"), {'v':json.dumps('source90')})
+    c.execute(text("INSERT INTO alert_external_handoffs(id,channel,alert_type,severity,title,source,boot_id,attempts) "
+                   "VALUES('released087','email','bed_cooled','info','Bed cooled','daemon','released090',2)"))
+    c.execute(text("INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,slot,payload) "
+                   "VALUES(990089,:nonce,'tray',3,:payload)"), {'nonce':'c'*32, 'payload':json.dumps({'spool_id':990090})})
+    c.execute(text("INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state,attempts,"
+                   "upstream_used_before,spool_birth_nonce,server_id) "
+                   "VALUES('released090',990090,42,-1.5,'set_aside',3,120.5,'fixture-spool','fixture-server')"))
+    for name in RELEASED090_CHECKS:
+        importlib.import_module('core.schema.migrations.' + name).validate(c)
+    print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
+engine.dispose()
+'''.replace('RELEASED090_MIGRATIONS', repr(RELEASED090_MIGRATIONS)).replace('RELEASED090_CHECKS', repr(RELEASED090_CHECKS))
+
+
+def verify_released090_data(connection):
+    from sqlalchemy import text
+
+    assert connection.execute(text("SELECT channel,alert_type,severity,title,source,boot_id,attempts "
+                                   "FROM alert_external_handoffs WHERE id='released087'")).one() == (
+        'email', 'bed_cooled', 'info', 'Bed cooled', 'daemon', 'released090', 2)
+    evidence = connection.execute(text("SELECT print_birth_nonce,kind,slot,CAST(payload AS TEXT) "
+                                       "FROM print_attempt_evidence WHERE print_job_id=990089")).one()
+    assert evidence[:3] == ('c' * 32, 'tray', 3) and json.loads(evidence[3]) == {'spool_id': 990090}
+    assert connection.execute(text("SELECT print_job_id,spool_id,spoolman_spool_id,grams_used,state,attempts,"
+                                   "upstream_used_before,spool_birth_nonce,server_id,legacy "
+                                   "FROM filament_delivery_outbox WHERE id='released090'")).one() == (
+        None, 990090, 42, -1.5, 'set_aside', 3, 120.5, 'fixture-spool', 'fixture-server', False)
+
+
 def restore_pre098_power_guard(c):
     """Recreate the empty predecessor for native archive and upgrade tests."""
     from importlib import import_module
@@ -897,6 +948,64 @@ def main(root, timings, unit=None):
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved086-*'))
         timings.finish()
         print('post027-native-released086-independent-archive-frozen-stage-validated-staged-applied-plate-clear-and-reservations-preserved-no-leftovers-pass', flush=True)
+
+    if unit == 'released090':
+        # Build the 2.11.0 archive independently of the bundle that must read it.
+        from core.schema import preserved090
+        released090 = os.environ['POST027_RELEASED090_SOURCE']
+        block = 'released090'
+        timings.start(block, 'create source database')
+        fresh('post027_released090').dispose()
+        db090 = server + '/post027_released090'
+        env090 = {**os.environ, 'DATABASE_URL': db090, 'PYTHONPATH': released090, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
+        made090 = subprocess.run([sys.executable, '-c', RELEASED090_ARCHIVE_SOURCE, released090],
+                                 cwd=root, env=env090, capture_output=True, text=True, timeout=600)
+        assert made090.returncode == 0, made090.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
+        ledger090 = set(json.loads(made090.stdout.strip().splitlines()[-1]))
+        assert ledger090 == preserved090.ledger_ids()
+        archive090 = root / 'released090.dump'
+        timings.start(block, 'pg_dump')
+        b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
+                        '--no-comments', '--file', str(archive090), '--dbname', db090], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
+        sha090 = b._sha256(archive090)
+        timings.start(block, 'identify archive')
+        routing = patch.object(stage, 'identify_contract', identify_future) if ledger090 >= set(post_ids) else nullcontext()
+        with routing:
+            assert stage.identify_contract(archive090, target, str(credential), root) is stage.PRESERVED090
+            before = marker()
+            timings.start(block, 'validate')
+            metadata = b.validate_postgres_restore(archive090, target, maintenance, **args)
+            assert metadata['sha256'] == sha090 and metadata['source_schema_version'] == 90
+            assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
+            staged = b.stage_postgres_restore(archive090, target, maintenance, **args)
+            assert staged['candidate_sha256'] == sha090
+            timings.start(block, 'release sessions')
+            release_sessions(engine)
+            timings.start(block, 'apply')
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha090, **args)
+            assert result['status'] == 'restored' and marker() == 'source90'
+        timings.start(block, 'verify restored data')
+        with engine.connect() as c:
+            assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger090 | set(post_ids)
+            verify_released090_data(c)
+            for name in RELEASED090_CHECKS:
+                importlib.import_module('core.schema.migrations.'+name).validate(c)
+            validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
+        again090 = bootstrap_database(engine)
+        assert again090['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again090['schema_fingerprint']
+        timings.start(block, 'check leftovers')
+        assert b._sha256(archive090) == sha090 and leftover() == 0
+        assert not list(backups.glob('.odin-preserved090-*')) and not list(backups.glob('.odin-upgraded029-*'))
+        assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved090-*'))
+        timings.finish()
+        print('post027-native-released090-independent-archive-frozen-stage-validated-staged-applied-handoffs-attempt-evidence-and-spoolman-preserved-no-leftovers-pass', flush=True)
 
     if unit == 'released057':
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.

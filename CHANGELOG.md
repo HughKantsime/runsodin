@@ -27,6 +27,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- PostgreSQL backups made with ODIN 2.11.0 can be restored after a later update changes the database schema.
 - Send Test Email now tells you whether the mail server accepted the message and explains what went wrong if it did not.
 
 ### Fixed
