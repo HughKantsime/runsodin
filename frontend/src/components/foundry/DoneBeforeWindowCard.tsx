@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -17,6 +18,7 @@ export default function DoneBeforeWindowCard({
   prints?: PrintJob[]
   now: number
 }) {
+  const { t, formatLocale } = useTranslation()
   const [open, setOpen] = useState(false)
   const { data: configData, refetch } = useQuery({
     queryKey: ['config'],
@@ -41,13 +43,14 @@ export default function DoneBeforeWindowCard({
   const endMs = parseServerDate(endIso).getTime()
   if (!Number.isFinite(endMs) || endMs <= now) return null
   const finishing = printersDoneBefore(endMs, printers, prints, now)
-  const endLabel = formatWindowEnd(endIso, now)
-  const countLabel = `${finishing.length} ${finishing.length === 1 ? 'printer' : 'printers'}`
+  const endLabel = formatWindowEnd(endIso, now, formatLocale)
+  const countLabel = t('window.count', { count: finishing.length })
+  const [before, after] = (attendedWindow.active ? t('window.current', { end: endLabel }) : t('window.next', { end: endLabel })).split('{printers}')
 
   return (
     <section
       data-testid="done-before-window-card"
-      aria-label={`Done before ${endLabel}`}
+      aria-label={t('window.before', { end: endLabel })}
       className="f-done-window"
     >
       <button
@@ -56,15 +59,15 @@ export default function DoneBeforeWindowCard({
         onClick={() => setOpen(v => !v)}
         className="f-done-window-trigger"
       >
-        <span>{attendedWindow.active ? 'Current window' : 'Next window'} · Done before {endLabel}: <strong>{countLabel}</strong></span>
-        <span className="f-secondary f-mono">{open ? 'Hide list' : 'Show list'}</span>
+        <span>{before}<strong>{countLabel}</strong>{after}</span>
+        <span className="f-secondary f-mono">{open ? t('window.hide') : t('window.show')}</span>
       </button>
 
-      <Link to="/visit" className="inline-flex items-center min-h-11 px-4 underline">Next visit list</Link>
+      <Link to="/visit" className="inline-flex items-center min-h-11 px-4 underline">{t('window.visit')}</Link>
       {open && (
         <div className="f-done-window-list" data-testid="done-before-window-list">
           {finishing.length === 0 ? (
-            <p className="f-secondary">No current prints finish before {endLabel}.</p>
+            <p className="f-secondary">{t('window.none', { end: endLabel })}</p>
           ) : (
             <ul>
               {finishing.map(({ printer, jobName, finishMs }) => (

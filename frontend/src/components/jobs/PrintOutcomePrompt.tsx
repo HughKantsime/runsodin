@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -29,6 +30,7 @@ function PrintReview(props: Props) {
 function Prompt({ printId, allowed, answer, reason, note, inline, onWarnings }: Props & {
   onWarnings: (warnings: string[]) => void
 }) {
+  const { t, formatLocale } = useTranslation()
   const client = useQueryClient()
   const editable = allowed && canCorrectPrint()
   const [saved, setSaved] = useState(answer)
@@ -57,29 +59,29 @@ function Prompt({ printId, allowed, answer, reason, note, inline, onWarnings }: 
       setOpen(false)
       await client.invalidateQueries()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'The answer could not be saved. Try again.')
+      setError(failure instanceof Error ? failure.message : t('outcome.error'))
     } finally {
       sending.current = false
       setPending(false)
     }
   }
   const form = <PrintFailureForm reason={choice} setReason={setChoice} note={comment} setNote={setComment}
-    pending={pending} error={error} submitLabel="Reject print" onSave={() => void save('reject')} onCancel={() => setOpen(false)} />
+    pending={pending} error={error} submitLabel={t('outcome.reject_print')} onSave={() => void save('reject')} onCancel={() => setOpen(false)} />
   return <div className="min-w-0 space-y-2 p-3 break-words text-sm" onClick={event => event.stopPropagation()}>
-    <p role="status">{saved?.answer === 'good' ? `Marked good by ${saved.by}, ${formatDate(saved.at)}`
-      : saved?.answer === 'reject' ? `Rejected: ${savedReason || 'Reason unavailable'}`
-      : editable ? 'How did the print come out?' : 'No print outcome recorded.'}</p>
-    {saved?.answer === 'reject' && <><p>{saved.by}, {formatDate(saved.at)}</p>
+    <p role="status">{saved?.answer === 'good' ? t('outcome.passed', { by: saved.by, date: formatDate(saved.at, formatLocale) })
+      : saved?.answer === 'reject' ? t('outcome.rejected', { reason: savedReason || t('outcome.no_reason') })
+      : editable ? t('outcome.ask') : t('outcome.none')}</p>
+    {saved?.answer === 'reject' && <><p>{saved.by}, {formatDate(saved.at, formatLocale)}</p>
       {savedNote && <p className="whitespace-pre-wrap">{savedNote}</p>}</>}
-    {editable && (saved && !changing ? <Button variant="secondary" className="min-h-11" onClick={() => setChanging(true)}>Change</Button>
+    {editable && (saved && !changing ? <Button variant="secondary" className="min-h-11" onClick={() => setChanging(true)}>{t('outcome.change')}</Button>
       : <div className="flex flex-wrap gap-2">
-        <Button className="min-h-11" disabled={pending} onClick={() => void save('good')}>Good</Button>
-        <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => { setChoice(''); setComment(''); setError(''); setOpen(true) }}>Reject</Button>
-        {saved && <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => void save('none')}>Clear answer</Button>}
+        <Button className="min-h-11" disabled={pending} onClick={() => void save('good')}>{t('outcome.good')}</Button>
+        <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => { setChoice(''); setComment(''); setError(''); setOpen(true) }}>{t('outcome.reject')}</Button>
+        {saved && <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => void save('none')}>{t('outcome.clear')}</Button>}
       </div>)}
     {error && !open && <p role="alert">{error}</p>}
-    {editable && open && (inline ? <section aria-label="Reject print">{form}</section>
-      : createPortal(<Modal isOpen title="Reject print" size="md" onClose={() => { if (!sending.current) setOpen(false) }}>
+    {editable && open && (inline ? <section aria-label={t('outcome.reject_print')}>{form}</section>
+      : createPortal(<Modal closeLabel={t('common.close')} isOpen title={t('outcome.reject_print')} size="md" onClose={() => { if (!sending.current) setOpen(false) }}>
         {form}
       </Modal>, document.body))}
   </div>

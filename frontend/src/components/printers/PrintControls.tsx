@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { english } from '../../i18n/translate'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { StopCircle, Pause, Play } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -6,12 +8,12 @@ import { errorDetailMessage } from '../../api/client'
 import { canDo, getCurrentUser } from '../../permissions'
 import type { Printer, PrintControlAction } from '../../types/printer'
 import { isOnline } from '../../utils/shared'
-import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, unprovenHelp, type ControlReceipt } from '../../utils/printControl'
+import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
 
-function controlPermissionReason() {
+function controlPermissionReason(t = english) {
   const user = getCurrentUser()
-  if (!user || !['operator', 'admin'].includes(user.role)) return 'Pause, Resume and Stop need the operator role.'
-  if (!canDo('printers.edit')) return 'Your role is not allowed to control prints. An administrator can change this in Settings.'
+  if (!user || !['operator', 'admin'].includes(user.role)) return t('control.operator')
+  if (!canDo('printers.edit')) return t('control.permission')
   return null
 }
 
@@ -20,6 +22,7 @@ export function mayControlPrint() {
 }
 
 function useControlState() {
+  const { t } = useTranslation()
   const [printers, setPrinters] = useState<Printer[]>([])
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [confirmStop, setConfirmStop] = useState<number | null>(null)
@@ -94,15 +97,15 @@ function useControlState() {
       if (receipt?.outcome) {
         setPrinters(rows => rows.map(p => p.id === printerId ? { ...p, pending_control: receipt.pending_control || null } : p))
       }
-      let message = receipt?.success === true ? receipt.message || 'Command accepted; printer confirmation pending' : 'Command not confirmed'
-      if (receipt?.unproven && action === 'stop') message += ' The printer unwinds filament for up to a few minutes before it is idle.'
+      let message = receipt?.success === true ? receipt.message || t('control.accepted') : t('control.unknown')
+      if (receipt?.unproven && action === 'stop') message += ' ' + t('control.unwind')
       setOutcome({ printerId, text: message })
     } catch (error) {
       if (!stillCurrent() || latest.current.get(printerId) !== request) return
       const detail = error instanceof Error && 'status' in error && typeof error.status === 'number' && 'detail' in error
         ? errorDetailMessage(error.detail)?.trim() : null
-      setOutcome({ printerId, text: detail || 'Command not confirmed' })
-      toast.error('Printer command failed')
+      setOutcome({ printerId, text: detail || t('control.unknown') })
+      toast.error(t('control.failed'))
     } finally {
       clearTimeout(timer)
       stop.inFlight = false
@@ -127,25 +130,26 @@ const muted = 'text-xs text-[var(--brand-text-muted)]'
 type PrinterFacts = Pick<Printer, 'id'> & Partial<Pick<Printer, 'gcode_state' | 'unidentified_rack'>>
 
 export function PrintControls({ printer: facts, inline = false }: { printer: PrinterFacts; inline?: boolean }) {
+  const { t } = useTranslation()
   const controls = usePrintControls()
   if (!controls) return null
-  const permissionReason = controlPermissionReason()
+  const permissionReason = controlPermissionReason(t)
   if (permissionReason || controls.listError) {
     if (!controlActivity(facts) || facts.unidentified_rack) return null
-    return <p className={muted}>{permissionReason || 'Printer status unavailable. Controls will return when ODIN can reach the server.'}</p>
+    return <p className={muted}>{permissionReason || t('control.offline')}</p>
   }
   const printer = controls.printers.find(p => p.id === facts.id)
   if (!printer) return null
   const { loading, confirmStop, setConfirmStop, busy, lastStops, sendCommand, outcome } = controls
   if (printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
-    return <p className="text-xs">A platform administrator can enable pause, resume and stop for this Experimental printer.</p>
+    return <p className="text-xs">{t('control.experimental')}</p>
   }
   const isPaused = controlActivity(printer) === 'paused'
   const isLoading = (action: PrintControlAction) => loading[printer.id + action]
   const pending = activeControl(printer)
   const lastStop = lastStops.current.get(printer.id)?.sentAt ?? (pending?.action === 'stop' ? Date.parse(pending.sent_at) : undefined)
   const repeatedStop = lastStop !== undefined
-    ? `Stop was already sent ${Math.max(0, Math.floor((Date.now() - lastStop) / 1000))} seconds ago. Send it again?`
+    ? t('control.repeat', { seconds: Math.max(0, Math.floor((Date.now() - lastStop) / 1000)) })
     : null
   const disabled = (action: PrintControlAction) => (action !== 'stop' && pending?.action === action) ||
     (printer.api_type === 'moonraker' ? isLoading(action) : busy.current.has(String(printer.id)))
@@ -153,50 +157,50 @@ export function PrintControls({ printer: facts, inline = false }: { printer: Pri
   const toggle = isPaused ? 'resume' : 'pause'
 
   return <>
-    {pending && <p>{pendingMessage(printer)}</p>}
+    {pending && <p>{pendingMessage(printer, t)}</p>}
     {isOnline(printer) && controlActivity(printer) && <>
-    <div className="flex gap-2">
-      {unavailable(toggle) ? <p>{unavailableMessage(toggle)}</p> : isPaused ? (
+    <div className="flex flex-wrap gap-2 [overflow-wrap:anywhere]">
+      {unavailable(toggle) ? <p>{unavailableMessage(toggle, t)}</p> : isPaused ? (
         <button
           onClick={() => sendCommand(printer.id, 'resume')}
           disabled={disabled('resume')}
-          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-green-700 text-white hover:bg-green-800 rounded-md text-sm transition-colors disabled:opacity-50"
+          className="flex-auto max-w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-green-700 text-white hover:bg-green-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
           <Play size={14} />
-          {isLoading('resume') ? 'Resuming...' : controlLabel(printer, 'resume')}
+          {isLoading('resume') ? t('control.resuming') : controlLabel(printer, 'resume', t)}
         </button>
       ) : (
         <button
           onClick={() => sendCommand(printer.id, 'pause')}
           disabled={disabled('pause')}
-          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-700 text-white hover:bg-amber-800 rounded-md text-sm transition-colors disabled:opacity-50"
+          className="flex-auto max-w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-700 text-white hover:bg-amber-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
           <Pause size={14} />
-          {isLoading('pause') ? 'Pausing...' : controlLabel(printer, 'pause')}
+          {isLoading('pause') ? t('control.pausing') : controlLabel(printer, 'pause', t)}
         </button>
       )}
 
-      {unavailable('stop') ? <p>{unavailableMessage('stop')}</p> : confirmStop === printer.id ? (
+      {unavailable('stop') ? <p>{unavailableMessage('stop', t)}</p> : confirmStop === printer.id ? (
         <button
           onClick={() => sendCommand(printer.id, 'stop')}
           disabled={disabled('stop')}
-          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
+          className="flex-auto max-w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
           <StopCircle size={14} />
-          {isLoading('stop') ? 'Stopping...' : repeatedStop || 'Confirm ' + controlLabel(printer, 'stop')}
+          {isLoading('stop') ? t('control.stopping') : repeatedStop || (printer.unproven_controls?.includes('stop') ? t('control.confirm_unproven') : t('control.confirm'))}
         </button>
       ) : (
         <button
           onClick={() => setConfirmStop(printer.id)}
           disabled={disabled('stop')}
-          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
+          className="flex-auto max-w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
           <StopCircle size={14} />
-          {isLoading('stop') && printer.api_type === 'moonraker' ? 'Sending...' : controlLabel(printer, 'stop')}
+          {isLoading('stop') && printer.api_type === 'moonraker' ? t('control.sending') : controlLabel(printer, 'stop', t)}
         </button>
       )}
     </div>
-    {(printer.unproven_controls?.includes(toggle) || printer.unproven_controls?.includes('stop')) && <p>{unprovenHelp}</p>}
+    {(printer.unproven_controls?.includes(toggle) || printer.unproven_controls?.includes('stop')) && <p>{t('control.unproven')}</p>}
     </>}
     {inline && outcome?.printerId === facts.id && <p role="status">{outcome.text}</p>}
   </>

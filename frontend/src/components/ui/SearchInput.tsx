@@ -6,6 +6,7 @@ import clsx from 'clsx'
 interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'> {
   value: string
   onChange: (e: ChangeEvent<HTMLInputElement> | { target: { value: string } }) => void
+  clearLabel?: string
   placeholder?: string
   className?: string
 }
@@ -14,6 +15,7 @@ export default function SearchInput({
   value,
   onChange,
   placeholder = 'Search...',
+  clearLabel = 'Clear search',
   className,
   ...rest
 }: SearchInputProps) {
@@ -42,7 +44,7 @@ export default function SearchInput({
             onChange({ target: { value: '' } })
           }
           className="field-action absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors"
-          aria-label="Clear search"
+          aria-label={clearLabel}
         >
           <X size={14} />
         </button>

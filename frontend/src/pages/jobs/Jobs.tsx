@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
 import Table from '../../components/ui/Table'
@@ -34,13 +35,6 @@ import { PageHeader, Button, SearchInput, TabBar } from '../../components/ui'
 import { parseServerDate, isOnline, isH3C } from '../../utils/shared'
 
 
-const jobTypeTabs = [
-  { value: 'all', label: 'All Jobs', icon: Layers },
-  { value: 'approval', label: 'Awaiting Approval', icon: Clock },
-  { value: 'order', label: 'Order Jobs', icon: ShoppingCart },
-  { value: 'adhoc', label: 'Ad-hoc', icon: null },
-]
-
 const BULK_BATCH = 100 // POST /jobs/bulk-update refuses more
 
 export default function Jobs() {
@@ -50,17 +44,31 @@ export default function Jobs() {
 }
 
 function SerialDesigner({ org }: { org: number | null }) {
+  const { t } = useTranslation()
   const compact = useMediaQuery('(max-width: 639px)')
   const licensed = useLicense().hasFeature('traceability')
   const user = getCurrentUser()
-  if (!licensed || user?.role !== 'admin' || !canDo('jobs.inspection_policy')) return <p role="alert">You need permission to manage serial labels.</p>
-  if (compact) return <p>Open the serial label designer on a larger screen.</p>
+  if (!licensed || user?.role !== 'admin' || !canDo('jobs.inspection_policy')) return <p role="alert">{t('jobs.serial_permission')}</p>
+  if (compact) return <p>{t('jobs.larger')}</p>
   const audience = JSON.stringify([user.id, user.group_id, user.role])
   return <LabelDesigner key={audience + org} subject="piece" audience={audience} orgId={user.group_id ?? org} />
 }
 
 function JobQueue() {
+  const { t, formatLocale } = useTranslation()
   const foundry = useFoundry()
+  const jobTypeTabs = [
+    { value: 'all', label: t('jobs.all'), icon: Layers },
+    { value: 'approval', label: t('jobs.awaiting_approval'), icon: Clock },
+    { value: 'order', label: t('jobs.order_jobs'), icon: ShoppingCart },
+    { value: 'adhoc', label: t('jobs.ad_hoc'), icon: null },
+  ]
+  const statusLabels: Record<string, string> = {
+    '': t('jobs.active'), history: t('jobs.history'), all: t('common.all_status'),
+    pending: t('jobs.pending'), scheduled: t('jobs.scheduled'), printing: t('jobs.printing'),
+    paused: t('printers.paused'), completed: t('jobs.completed'), failed: t('jobs.failed'), cancelled: t('jobs.cancelled'),
+  }
+  const [checkedBefore, checkedAfter] = t('jobs.checked').split('{time}')
   const compact = useMediaQuery('(max-width: 639px)')
   const org = useOrg()
   const queryClient = useQueryClient()
@@ -71,8 +79,8 @@ function JobQueue() {
 
   const runScheduler = useMutation({
     mutationFn: scheduler.run,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); queryClient.invalidateQueries({ queryKey: ['stats'] }); toast.success('Scheduler run complete') },
-    onError: (err) => toast.error('Scheduler failed: ' + (err.message || 'Unknown error')),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); queryClient.invalidateQueries({ queryKey: ['stats'] }); toast.success(t('jobs.planned')) },
+    onError: (err) => toast.error(t('jobs.plan_error', { error: err.message || t('common.unknown_error') })),
   })
 
   const [searchParams, setSearchParams] = useSearchParams()
@@ -167,32 +175,41 @@ function JobQueue() {
       send: ids => bulkOps.jobs(ids, action, extra),
       nameOf: id => {
         const job = deepJob?.id === id ? deepJob : jobsData?.find(job => job.id === id)
-        return job ? displayName(job) : undefined
+        return job ? displayName(job, t('common.unnamed_print')) : undefined
       },
       onAllChanged: count => {
-        const outcome = { reschedule: 'returned to the queue', cancel: 'cancelled', delete: 'deleted', set_priority: 'updated to priority 1' }[action]
-        toast.success(`${count} ${count === 1 ? 'job' : 'jobs'} ${outcome}.`)
+        toast.success({
+          reschedule: t('jobs.returned', { count }), cancel: t('jobs.stopped', { count }),
+          delete: t('jobs.removed', { count }), set_priority: t('jobs.prioritized', { count }),
+        }[action])
       },
     }),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }) },
     // An earlier batch may already have been applied: show the real state.
-    onError: (err, vars) => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); toast.error(`Bulk ${vars.action} failed: ${err.message}`) },
+    onError: (err, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      const error = err.message
+      toast.error({
+        reschedule: t('jobs.bulk_reschedule', { error }), cancel: t('jobs.bulk_cancel', { error }),
+        delete: t('jobs.bulk_delete', { error }), set_priority: t('jobs.bulk_priority', { error }),
+      }[vars.action])
+    },
   })
 
   const schedulePreset = useMutation({
     mutationFn: presets.schedule,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); toast.success('Preset scheduled') },
-    onError: (err) => toast.error('Schedule preset failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); toast.success(t('jobs.preset_planned')) },
+    onError: (err) => toast.error(t('jobs.preset_plan_error', { error: err.message })),
   })
   const deletePreset = useMutation({
     mutationFn: presets.delete,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['presets'] }); toast.success('Preset deleted') },
-    onError: (err) => toast.error('Delete preset failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['presets'] }); toast.success(t('jobs.preset_deleted')) },
+    onError: (err) => toast.error(t('jobs.preset_delete_error', { error: err.message })),
   })
   const createPreset = useMutation({
     mutationFn: presets.create,
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['presets'] }); toast.success('Preset saved') },
-    onError: (err) => toast.error('Save preset failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['presets'] }); toast.success(t('jobs.preset_saved')) },
+    onError: (err) => toast.error(t('jobs.preset_save_error', { error: err.message })),
   })
 
   const { data: approvalSetting } = useQuery({ queryKey: ['approval-setting'], queryFn: getApprovalSetting })
@@ -292,12 +309,12 @@ function JobQueue() {
     const toIdx = currentJobs.findIndex(j => j.id === targetId)
     if (fromIdx === -1 || toIdx === -1) return
     if ((currentJobs[fromIdx].priority ?? 99) !== (currentJobs[toIdx].priority ?? 99)) {
-      toast.error('Drag reorders jobs within the same priority; change the priority to move it further')
+      toast.error(t('jobs.drag_limit'))
       return
     }
     const reordered = [...currentJobs]; const [moved] = reordered.splice(fromIdx, 1); reordered.splice(toIdx, 0, moved)
     try { await jobs.reorder(reordered.map(j => j.id)); queryClient.invalidateQueries({ queryKey: ['jobs'] }) }
-    catch (err) { toast.error('Reorder failed: ' + (err.message || 'Unknown error')) }
+    catch (err) { toast.error(t('jobs.sort_error', { error: err.message || t('common.unknown_error') })) }
   }
 
   // Phone cards: one place up or down, the same rule and request as a drag in the table.
@@ -308,22 +325,22 @@ function JobQueue() {
     const toIdx = fromIdx + direction
     if (fromIdx === -1 || toIdx < 0 || toIdx >= currentJobs.length) return
     if ((currentJobs[fromIdx].priority ?? 99) !== (currentJobs[toIdx].priority ?? 99)) {
-      toast.error('Jobs move within the same priority; change the priority to move it further')
+      toast.error(t('jobs.move_limit'))
       return
     }
     const reordered = [...currentJobs]; const [moved] = reordered.splice(fromIdx, 1); reordered.splice(toIdx, 0, moved)
     try { await jobs.reorder(reordered.map(j => j.id)); queryClient.invalidateQueries({ queryKey: ['jobs'] }) }
-    catch (err) { toast.error('Reorder failed: ' + (err.message || 'Unknown error')) }
+    catch (err) { toast.error(t('jobs.sort_error', { error: err.message || t('common.unknown_error') })) }
   }
 
   const handleAction = (action, jobId, jobName, existingReason, existingNotes) => {
     switch (action) {
       case 'cancel':
-        setConfirmAction({ action: 'cancel', jobId, title: 'Cancel Job', message: 'Cancel this job?', confirmText: 'Cancel Job', confirmVariant: 'danger' })
+        setConfirmAction({ action: 'cancel', jobId, title: t('jobs.cancel_title'), message: t('jobs.cancel_question'), confirmText: t('jobs.cancel_title'), confirmVariant: 'danger' })
         break
       case 'repeat': repeatJob.mutate(jobId); break
       case 'delete':
-        setConfirmAction({ action: 'delete', jobId, title: 'Delete Job', message: 'Permanently delete this job? This cannot be undone.', confirmText: 'Delete', confirmVariant: 'danger' })
+        setConfirmAction({ action: 'delete', jobId, title: t('jobs.delete_title'), message: t('jobs.delete_question'), confirmText: t('common.delete'), confirmVariant: 'danger' })
         break
       case 'edit': {
         const job = (jobsData || []).find(j => j.id === jobId) ?? (deepJob?.id === jobId ? deepJob : null)
@@ -331,15 +348,19 @@ function JobQueue() {
         break
       }
       case 'dispatch': {
-        const printerLabel = existingReason || 'the printer'
+        const printerLabel = existingReason || t('jobs.the_printer')
         const target = (printersData || []).find(p => p.id === (jobsData || []).find(j => j.id === jobId)?.printer_id)
         const offline = target && !isOnline(target)
         setConfirmAction({
           action: 'dispatch',
           jobId,
-          title: 'Dispatch to Printer',
-          message: `${offline ? `${printerLabel} looks offline right now, so this will probably be refused.\n\n` : ''}"${jobName}" will be uploaded to ${printerLabel} and the print will start automatically.\n\nMake sure the bed is clear before confirming.`,
-          confirmText: 'Dispatch',
+          title: t('jobs.dispatch_title'),
+          message: [
+            offline && t('jobs.offline', { printer: printerLabel }),
+            t('jobs.automatic', { name: jobName, printer: printerLabel }),
+            t('jobs.clear_bed'),
+          ].filter(Boolean).join('\n\n'),
+          confirmText: t('jobs.dispatch'),
           confirmVariant: 'confirm',
         })
         break
@@ -427,13 +448,13 @@ function JobQueue() {
   const selectableIds = [...(deepExtra ? [deepExtra.id] : []), ...filteredJobs.map(j => j.id)]
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={Briefcase} title="Jobs" subtitle="Manage print queue">
+      <PageHeader icon={Briefcase} title={t('jobs.title')} subtitle={t('jobs.manage')}>
         {autoPlan && (
           <div className="w-full sm:w-auto text-xs text-[var(--brand-text-secondary)]">
-            <span className="block font-medium text-[var(--brand-text-primary)]">Planned automatically</span>
-            {lastCheck ? <span>Last checked <time dateTime={lastCheck}>
-              {parseServerDate(lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-            </time></span> : 'Waiting for the first check'}
+            <span className="block font-medium text-[var(--brand-text-primary)]">{t('jobs.auto')}</span>
+            {lastCheck ? <span>{checkedBefore}<time dateTime={lastCheck}>
+              {parseServerDate(lastCheck).toLocaleTimeString(formatLocale, { hour: 'numeric', minute: '2-digit' })}
+            </time>{checkedAfter}</span> : t('jobs.first_check')}
           </div>
         )}
         {canPlan && (
@@ -445,12 +466,12 @@ function JobQueue() {
             loading={runScheduler.isPending}
             aria-busy={runScheduler.isPending}
           >
-            {runScheduler.isPending ? 'Running...' : 'Run Scheduler'}
+            {runScheduler.isPending ? t('jobs.running') : t('jobs.run')}
           </Button>
         )}
         {canPlan && (
           <Button variant="primary" icon={Plus} onClick={() => setShowCreateModal(true)}>
-            New Job
+            {t('jobs.new')}
           </Button>
         )}
       </PageHeader>
@@ -475,7 +496,7 @@ function JobQueue() {
         <div className="mb-4 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md p-3">
           <div className="flex items-center gap-2 mb-2">
             <Zap size={14} className="text-amber-400" />
-            <span className="text-xs font-medium text-[var(--brand-text-secondary)]">Quick Schedule</span>
+            <span className="text-xs font-medium text-[var(--brand-text-secondary)]">{t('jobs.quick')}</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {presetsData.map(p => (
@@ -483,12 +504,12 @@ function JobQueue() {
                 <button
                   onClick={() => schedulePreset.mutate(p.id)}
                   className="text-sm text-[var(--brand-text-primary)] hover:text-white transition-colors"
-                  title={`Schedule: ${p.item_name || p.name}`}
+                  title={t('jobs.plan', { name: String(p.item_name || p.name) })}
                 >
                   {p.name}
                 </button>
                 {canDo('jobs.delete') && (
-                  <button onClick={() => deletePreset.mutate(p.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 ml-1" title="Delete preset">&times;</button>
+                  <button onClick={() => deletePreset.mutate(p.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 ml-1" title={t('jobs.delete_preset')}>&times;</button>
                 )}
               </div>
             ))}
@@ -496,55 +517,55 @@ function JobQueue() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mb-4 md:mb-6">
-        <SearchInput
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 mb-4 md:mb-6">
+        <SearchInput clearLabel={t('common.clear_search')}
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="Search jobs..."
+          placeholder={t('jobs.search')}
           className="flex-1 sm:max-w-md"
         />
         <div className="flex items-center gap-2">
           <Filter size={16} className="text-[var(--brand-text-muted)]" />
-          <select aria-label="Filter jobs by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
+          <select aria-label={t('jobs.status_filter')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
             {statusOptions.map(opt => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
+              <option key={opt.value} value={opt.value}>{statusLabels[opt.value] ?? opt.label}</option>
             ))}
           </select>
         </div>
-        <select aria-label="Filter jobs by printer" value={printerFilter} onChange={(e) => setPrinterFilter(e.target.value)} className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-          <option value="">All printers</option>
-          <option value="unassigned">Unassigned</option>
+        <select aria-label={t('jobs.printer_filter')} value={printerFilter} onChange={(e) => setPrinterFilter(e.target.value)} className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
+          <option value="">{t('jobs.printers')}</option>
+          <option value="unassigned">{t('jobs.unassigned')}</option>
           {(printersData || []).map(p => (
             <option key={p.id} value={String(p.id)}>{p.name}</option>
           ))}
         </select>
         <label className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)]">
           <input type="checkbox" checked={heldOnly} onChange={(e) => setHeldOnly(e.target.checked)} className="h-4 w-4 rounded" />
-          Held only
+          {t('jobs.held_only')}
         </label>
       </div>
 
       {selectedJobs.size > 0 && (
         <div className="flex flex-wrap items-center gap-3 mb-3 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">
-          <span className="text-sm text-[var(--brand-text-secondary)]">{selectedJobs.size} selected</span>
-          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'cancel' })} disabled={bulkAction.isPending}>Cancel</Button>
-          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'set_priority', extra: { priority: 1 } })} disabled={bulkAction.isPending}>Priority 1</Button>
-          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'reschedule' })} disabled={bulkAction.isPending}>Reschedule</Button>
+          <span className="text-sm text-[var(--brand-text-secondary)]">{t('common.selected', { count: selectedJobs.size })}</span>
+          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'cancel' })} disabled={bulkAction.isPending}>{t('common.cancel')}</Button>
+          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'set_priority', extra: { priority: 1 } })} disabled={bulkAction.isPending}>{t('jobs.priority_one_label')}</Button>
+          <Button variant="tertiary" size="sm" onClick={() => bulkAction.mutate({ action: 'reschedule' })} disabled={bulkAction.isPending}>{t('jobs.reschedule')}</Button>
           <Button
             variant="danger"
             size="sm"
-            onClick={() => setConfirmAction({ action: 'bulkDelete', title: 'Delete Jobs', message: `Permanently delete ${selectedJobs.size} selected job(s)? This cannot be undone.`, confirmText: 'Delete All', confirmVariant: 'danger' })}
+            onClick={() => setConfirmAction({ action: 'bulkDelete', title: t('jobs.delete_many_title'), message: t('jobs.delete_selected', { count: selectedJobs.size }), confirmText: t('jobs.delete_all'), confirmVariant: 'danger' })}
             disabled={bulkAction.isPending}
           >
-            Delete
+            {t('common.delete')}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSelectedJobs(new Set())} className="ml-auto">Clear</Button>
+          <Button variant="ghost" size="sm" onClick={() => setSelectedJobs(new Set())} className="ml-auto">{t('common.clear')}</Button>
         </div>
       )}
 
       {canReorder && farmConfig?.scheduler_job_order === 'shortest_first' && (
         <p className="mb-2 text-sm text-[var(--brand-text-secondary)]">
-          Job order is Shortest job first: dragging only orders jobs of equal length
+          {t('jobs.shortest')}
         </p>
       )}
       <PricingConfigured.Provider value={(pricingSettings as { configured?: boolean } | undefined)?.configured === true}>
@@ -553,7 +574,7 @@ function JobQueue() {
           <JobCardList
             jobs={filteredJobs}
             isLoading={isLoading}
-            emptyText={jobTypeFilter === 'order' ? 'No order jobs found' : jobTypeFilter === 'adhoc' ? 'No ad-hoc jobs found' : 'No jobs found'}
+            emptyText={jobTypeFilter === 'order' ? t('jobs.empty_orders') : jobTypeFilter === 'adhoc' ? t('jobs.empty_adhoc') : t('jobs.empty')}
             selectedIds={selectedJobs}
             onToggleSelect={toggleJobSelect}
             onSelectAll={() => toggleSelectAll(selectableIds)}
@@ -570,7 +591,7 @@ function JobQueue() {
         </div>
       ) : (
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
-        <div className="overflow-x-auto" tabIndex={0} role={foundry ? 'region' : undefined} aria-label="Jobs table">
+        <div className="overflow-x-auto" tabIndex={0} role={foundry ? 'region' : undefined} aria-label={t('jobs.table')}>
           <Table className="w-full min-w-[600px]">
             <JobTableHeader
               sortField={sortField}
@@ -586,11 +607,11 @@ function JobQueue() {
                   dispatchFenced={dispatchFencedIds?.has(deepExtra.id)} isDispatching={dispatchingId === deepExtra.id} />
               )}
               {isLoading ? (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--brand-text-muted)] text-sm"><PageState kind="loading" className="flex items-center justify-center gap-2"><RefreshCw size={14} className="animate-spin" />Loading...</PageState></td></tr>
+                <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--brand-text-muted)] text-sm"><PageState kind="loading" className="flex items-center justify-center gap-2"><RefreshCw size={14} className="animate-spin" />{t('common.loading')}</PageState></td></tr>
               ) : filteredJobs.length === 0 ? (
                 <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--brand-text-muted)] text-sm">
-                  {jobTypeFilter === 'order' ? 'No order jobs found' :
-                   jobTypeFilter === 'adhoc' ? 'No ad-hoc jobs found' : 'No jobs found'}
+                  {jobTypeFilter === 'order' ? t('jobs.empty_orders') :
+                   jobTypeFilter === 'adhoc' ? t('jobs.empty_adhoc') : t('jobs.empty')}
                 </td></tr>
               ) : (
                 filteredJobs.map(job => (
@@ -613,15 +634,15 @@ function JobQueue() {
 
       )}
       </PricingConfigured.Provider>
-      <div className="flex items-center gap-3 mt-3 mb-4 text-sm text-[var(--brand-text-secondary)]">
+      <div className="flex flex-wrap items-center gap-3 mt-3 mb-4 text-sm text-[var(--brand-text-secondary)]">
         {jobsTotal != null && <span>{jobTypeFilter === 'all'
-          ? `Showing ${jobsData?.length ?? 0} of ${jobsTotal}`
-          : `Showing ${typeFilteredJobs.length} on this tab (${jobsData?.length ?? 0} of ${jobsTotal} jobs loaded)`}</span>}
+          ? t('jobs.showing', { shown: jobsData?.length ?? 0, total: jobsTotal })
+          : t('jobs.showing_tab', { shown: typeFilteredJobs.length, loaded: jobsData?.length ?? 0, total: jobsTotal })}</span>}
         {jobsQuery.hasNextPage && (
-          <Button variant="secondary" size="sm" onClick={() => { void jobsQuery.fetchNextPage() }} disabled={jobsQuery.isFetchingNextPage} loading={jobsQuery.isFetchingNextPage}>Load more</Button>
+          <Button variant="secondary" size="sm" onClick={() => { void jobsQuery.fetchNextPage() }} disabled={jobsQuery.isFetchingNextPage} loading={jobsQuery.isFetchingNextPage}>{t('jobs.more')}</Button>
         )}
         {deepLinkId != null && deepMissing && (
-          <div role="status" className="text-amber-400">{`Job ${deepLinkId} was not found, or you cannot see it.`}</div>
+          <div role="status" className="text-amber-400">{t('jobs.missing', { id: deepLinkId })}</div>
         )}
       </div>
 
@@ -659,19 +680,19 @@ function JobQueue() {
         onClose={() => { setShowRejectModal(false); setRejectingJobId(null) }}
         onSubmit={(reason) => rejectJobMut.mutate({ jobId: rejectingJobId, reason })}
       />
-      <ConfirmModal
+      <ConfirmModal cancelText={t('common.cancel')}
         open={!!confirmAction}
         onConfirm={handleConfirmAction}
         onCancel={() => setConfirmAction(null)}
         title={confirmAction?.title || ''}
         confirmDisabled={showRackPreview && detail.isFetching}
         message={confirmAction?.message || ''}
-        confirmText={confirmAction?.confirmText || 'Confirm'}
+        confirmText={confirmAction?.confirmText || t('common.confirm')}
         confirmVariant={confirmAction?.confirmVariant || 'danger'}
       >
         {dispatchTarget?.printer_id && <>
-          {showRackPreview && (detail.isLoading ? <p role="status">Checking rack slots…</p>
-            : detail.isError ? <p role="status">Slot preview unavailable.</p>
+          {showRackPreview && (detail.isLoading ? <p role="status">{t('jobs.rack')}</p>
+            : detail.isError ? <p role="status">{t('jobs.no_preview')}</p>
             : <RackSlotPreview preview={detail.data?.ams_preview} />)}
           <MaintenanceBanner printerId={dispatchTarget.printer_id} />
           <FilamentCheckPanel jobId={dispatchTarget.id} printerId={dispatchTarget.printer_id} />

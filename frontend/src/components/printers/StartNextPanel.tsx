@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { RackSlotPreview } from '../shared/AmsMappingEditor'
 import { materialLabel } from '../../utils/shared'
 import { useRef, useState, type ReactNode } from 'react'
@@ -9,6 +10,7 @@ import { isKobraS1 } from '../../utils/printerMapping'
 
 /** The next job for a printer, and the bed-clear confirmation that starts it. */
 export default function StartNextPanel({ printerId, active = true, children, visitJobId }: { printerId: number; visitJobId?: number; active?: boolean; children?: ReactNode }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   // An admin session is the owner attesting in the app; anyone else relays the owner's word. The actor is recorded separately.
   const ownerInApp=getCurrentUser()?.role==='admin'
@@ -22,27 +24,27 @@ export default function StartNextPanel({ printerId, active = true, children, vis
     setBusy(true);setError('')
     try{
       const result=await jobCompletion.start(printerId,{suggested_job_id:next.job_id,suggestion_fingerprint:next.fingerprint,request_id:request.current.id,bed_clear_confirmed:true,attestation:ownerInApp?'owner_in_app':'owner_confirmed_to_operator'})
-      if(result.success){setNotice(withColorWarnings(result.state==='dispatched'?'Next job dispatched.':'Start admitted; check dispatch status.', result.color_warnings));setConfirmed(null)}
-      else {setError(result.message||'Start refused. Review the printer and queue.');if(result.state==='refused')request.current=null}
+      if(result.success){setNotice(withColorWarnings(result.state==='dispatched'?t('start.sent'):t('start.admitted'), result.color_warnings));setConfirmed(null)}
+      else {setError(result.message||t('start.refused'));if(result.state==='refused')request.current=null}
       if (visitJobId !== undefined && result.success) void client.invalidateQueries({ queryKey: ['next-visit'] })
       await refetch()
-    }catch(e){setError(e instanceof Error?e.message:'Could not start the next job.');setConfirmed(null);await refetch()}
+    }catch(e){setError(e instanceof Error?e.message:t('start.error'));setConfirmed(null);await refetch()}
     finally{setBusy(false)}
   }
   if (visitJobId !== undefined && next && next.job_id !== visitJobId) {
-    return <p role={error ? 'alert' : 'status'}>{error || notice || 'The next job changed. Refresh the visit list before starting.'}</p>
+    return <p role={error ? 'alert' : 'status'}>{error || notice || t('start.changed')}</p>
   }
   const rackPreview = next?.inputs?.rack_preview
   return <>
-      {visitJobId === undefined && next&&<p>Next: {next.job_id?`job ${next.job_id} · `:''}{next.reason} · {next.filament.replace(/_/g,' ')}</p>}
+      {visitJobId === undefined && next&&<p>{next.job_id ? t('start.next', { id: next.job_id, reason: next.reason }) : t('floor.next', { name: next.reason })} · {next.filament.replace(/_/g,' ')}</p>}
       {rackPreview && <RackSlotPreview preview={rackPreview} />}
-      {visitJobId === undefined && next?.load?.map((v,i)=><p key={i}>Load {materialLabel(v.material)} {v.color} in slot {v.slot}</p>)}
+      {visitJobId === undefined && next?.load?.map((v,i)=><p key={i}>{t('start.load', { material: materialLabel(v.material), color: v.color, slot: v.slot })}</p>)}
     {children}
       {canDo('jobs.start')&&next?.job_id&&<div className="space-y-2">
-        <label className="flex gap-2"><input type="checkbox" checked={!!confirmed&&confirmed===next.fingerprint} disabled={busy} onChange={e=>setConfirmed(e.target.checked?next.fingerprint:null)}/>{ownerInApp?'I checked the printer and cleared the bed.':'The owner confirmed to me that the printer is checked and the bed is clear.'}</label>
-        <button type="button" disabled={!confirmed||confirmed!==next.fingerprint||busy||!next.fingerprint} onClick={()=>void start()}>Bed clear, start next</button>
+        <label className="flex gap-2"><input type="checkbox" checked={!!confirmed&&confirmed===next.fingerprint} disabled={busy} onChange={e=>setConfirmed(e.target.checked?next.fingerprint:null)}/>{ownerInApp?t('start.checked'):t('start.owner')}</label>
+        <button type="button" disabled={!confirmed||confirmed!==next.fingerprint||busy||!next.fingerprint} onClick={()=>void start()}>{t('start.confirm')}</button>
       </div>}
-      {busy&&<p role="status">Starting…</p>}{notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
+      {busy&&<p role="status">{t('start.starting')}</p>}{notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
   </>
 }
 
@@ -50,6 +52,7 @@ const IDLE_STATES = ['STANDBY', 'COMPLETE', 'CANCELLED']
 
 /** Start next is an S1's only way to start, so its first job and one after a manual print start here. */
 export function IdleS1StartNext({ printer }: { printer: { id: number; api_type?: string | null; model?: string | null; machine_type?: string | null; gcode_state?: string | null } }) {
+  const { t } = useTranslation()
   if (!isKobraS1(printer) || !IDLE_STATES.includes(String(printer.gcode_state || '').toUpperCase())) return null
-  return <section aria-label="Start next job" className="mb-6 space-y-2 text-sm"><StartNextPanel printerId={printer.id} /></section>
+  return <section aria-label={t('start.title')} className="mb-6 space-y-2 text-sm"><StartNextPanel printerId={printer.id} /></section>
 }

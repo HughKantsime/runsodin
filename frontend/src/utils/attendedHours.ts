@@ -1,3 +1,4 @@
+import { english } from '../i18n/translate'
 import { format, isSameDay } from 'date-fns'
 import type { AttendedHoursConfig, AttendedHoursDay } from '../api/system'
 import type { Printer, PrintJob, TimelineWindow } from '../types'
@@ -58,22 +59,23 @@ export function formatExpectedFinish(job: {
   scheduled_end?: string | null
   finish_attended?: boolean | null
   ready_at?: string | null
-}): string | null {
+}, t = english, locale?: string): string | null {
   if (!job.status || !ACTIVE_STATUSES.has(job.status)) return null
   if (job.finish_attended == null) return null
   const finishRaw = job.expected_end || job.scheduled_end || (job.finish_attended ? job.ready_at : null)
   if (!finishRaw) return null
   const finishDate = parseServerDate(finishRaw)
   if (Number.isNaN(finishDate.getTime())) return null
-  const finishLabel = `Finishes ${format(finishDate, 'EEE HH:mm')}`
+  const time = weekdayTime(finishDate, locale)
+  const finishLabel = t('jobs.finish', { time })
   if (job.finish_attended) return finishLabel
-  if (!job.ready_at) return `${finishLabel} · nobody is scheduled in the next 14 days`
+  if (!job.ready_at) return t('jobs.nobody', { time })
   const readyDate = parseServerDate(job.ready_at)
   if (Number.isNaN(readyDate.getTime())) return finishLabel
   const readyText = isSameDay(finishDate, readyDate)
     ? format(readyDate, 'HH:mm')
-    : format(readyDate, 'EEE HH:mm')
-  return `${finishLabel} · nobody there until ${readyText}`
+    : weekdayTime(readyDate, locale)
+  return t('jobs.unattended', { time, ready: readyText })
 }
 
 /** Complement of attended windows within [rangeStartMs, rangeEndMs] for timeline shading. */
@@ -135,9 +137,13 @@ export function printersDoneBefore(
   return items.sort((a, b) => a.finishMs - b.finishMs)
 }
 
-export function formatWindowEnd(endIso: string, nowMs: number = Date.now()): string {
+function weekdayTime(date: Date, locale?: string) {
+  return locale ? date.toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : format(date, 'EEE HH:mm')
+}
+
+export function formatWindowEnd(endIso: string, nowMs: number = Date.now(), locale?: string): string {
   const endDate = parseServerDate(endIso)
   if (Number.isNaN(endDate.getTime())) return ''
   const nowDate = new Date(nowMs)
-  return isSameDay(endDate, nowDate) ? format(endDate, 'HH:mm') : format(endDate, 'EEE HH:mm')
+  return isSameDay(endDate, nowDate) ? format(endDate, 'HH:mm') : weekdayTime(endDate, locale)
 }

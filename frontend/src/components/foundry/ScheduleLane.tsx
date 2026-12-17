@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { farmDayBreaks } from '../../utils/farmTime'
 import ReservationLane from '../jobs/ReservationLane'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -16,7 +17,7 @@ import AddVisitControl from '../jobs/AddVisitControl'
 import { unattendedRanges } from '../../utils/attendedHours'
 
 export type LaneBlock = { key: string; name: string; start?: number; end?: number; kind: 'printing' | 'queued' | 'waiting'; slot?: TimelineSlot; deadlineState?: 'late' | 'tight' | null }
-export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: PrintJob[], queue: Job[], now: number): LaneBlock[] {
+export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: PrintJob[], queue: Job[], now: number, unnamed?: string): LaneBlock[] {
   const blocks: LaneBlock[] = []
   const live = prints.filter(j => j.printer_id === printer.id && j.status === 'running').sort((a, b) => b.id - a.id)[0]
   for (const slot of slots.filter(s => s.printer_id === printer.id && !s.is_setup && ['printing', 'scheduled', 'pending', 'paused'].includes(s.status || ''))) {
@@ -24,7 +25,7 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
     const queuedJob = queue.find(j => j.id === slot.job_id)
     const held = queuedJob?.hold
     const deadlineState = slot.deadline_state
-    blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot, deadlineState })
+    blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot, unnamed), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot, deadlineState })
   }
   if (live && (isPrintingState(printer) || isPausedState(printer))) {
     const waiting = isPausedState(printer)
@@ -33,7 +34,7 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
     const linkedSlot = jobSlot ?? slots.find(s => s.printer_id === printer.id && s.mqtt_job_id === live.id)
     const liveQueueJob = queue.find(j => j.id === live.scheduled_job_id)
     // Pauses have no known finish. Do not give the waiting period a made-up width.
-    blocks.push({ key: `live-${live.id}`, name: displayName(live), kind: waiting ? 'waiting' : 'printing', start: now,
+    blocks.push({ key: `live-${live.id}`, name: displayName(live, unnamed), kind: waiting ? 'waiting' : 'printing', start: now,
       end: !waiting && number(live.remaining_minutes) && live.remaining_minutes > 0 ? now + live.remaining_minutes * 60000 : undefined,
       deadlineState: linkedSlot ? linkedSlot.deadline_state : liveQueueJob?.deadline_state })
   }
@@ -45,7 +46,7 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
       job_id: job.id, item_name: job.item_name, display_name: job.display_name, status: job.status, mqtt_job_id: null, is_setup: false, colors: job.colors_list,
       finish_attended: job.finish_attended, ready_at: job.ready_at, deadline_state: job.deadline_state,
     } : undefined
-    blocks.push({ key: `queue-${job.id}`, name: displayName(job), kind: job.hold ? 'waiting' : 'queued', start, end, slot, deadlineState: job.deadline_state })
+    blocks.push({ key: `queue-${job.id}`, name: displayName(job, unnamed), kind: job.hold ? 'waiting' : 'queued', start, end, slot, deadlineState: job.deadline_state })
   }
   return blocks
 }
@@ -74,13 +75,16 @@ export function jobsWithinReach(groups: ReturnType<typeof layoutLane>, x: number
   }).filter(({ distance }) => distance <= 22).sort((a, b) => a.distance - b.distance)
     .flatMap(({ group }) => group.blocks)
 }
-function blockDescription(block: LaneBlock) {
-  const timing = number(block.start) && number(block.end) && block.end > block.start
-    ? `${parseServerDate(block.start).toLocaleString()} – ${parseServerDate(block.end).toLocaleString()}` : 'Time not set'
-  const deadline = block.deadlineState === 'late' ? ' · late' : block.deadlineState === 'tight' ? ' · tight' : ''
-  return `${block.name} · ${block.kind === 'waiting' ? 'waits for you' : block.kind}${deadline} · ${timing}`
-}
+
 export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBands = [], calendar, onSelect }: { calendar?: TimelineResponse; unattendedBands?: { left: number; width: number }[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
+  const { t, formatLocale } = useTranslation()
+  function blockDescription(block: LaneBlock) {
+    const timing = hasTime(block)
+      ? `${parseServerDate(block.start).toLocaleString(formatLocale)} – ${parseServerDate(block.end).toLocaleString(formatLocale)}` : t('lane.unset')
+    const deadline = block.deadlineState === 'late' ? t('lane.late') : block.deadlineState === 'tight' ? t('lane.tight') : ''
+    const kind = block.kind === 'waiting' ? t('lane.wait') : block.kind === 'printing' ? t('lane.printing') : t('lane.queued')
+    return [block.name, kind, deadline, timing].filter(Boolean).join(' · ')
+  }
   const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(300)
   const [selected, setSelected] = useState<LaneBlock[]>([])
@@ -93,7 +97,7 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
   }, [])
   const name = printer.nickname || printer.name
   const groups = layoutLane(blocks, start, hours, width)
-  const status = [printer.maintenance?.state === 'hold' ? 'Maintenance hold' : '', state(printer) === 'offline' ? 'Offline' : ''].filter(Boolean).join(' · ')
+  const status = [printer.maintenance?.state === 'hold' ? t('lane.hold') : '', state(printer) === 'offline' ? t('printers.offline') : ''].filter(Boolean).join(' · ')
   const offset = status ? 24 : 0
   const open = (jobs: LaneBlock[]) => {
     if (jobs.length === 1 && jobs[0].slot && onSelect) onSelect(jobs[0].slot)
@@ -102,7 +106,8 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
   const atPointer = (clientX: number) => jobsWithinReach(groups, clientX - track.current!.getBoundingClientRect().left, width)
   const renderTarget = (group: ReturnType<typeof layoutLane>[number]) => {
     const block = group.blocks[0]
-    const description = `${group.blocks.length > 1 ? `${group.blocks.length} jobs · ` : ''}${group.blocks.map(blockDescription).join('\n')}`
+    const countLabel = t('lane.jobs', { count: group.blocks.length })
+    const description = `${group.blocks.length > 1 ? `${countLabel} · ` : ''}${group.blocks.map(blockDescription).join('\n')}`
     return <button type="button" key={group.blocks.map(b => b.key).join('-')} className={group.unknown ? 'f-lane-hit f-lane-unknown' : 'f-lane-block'}
       data-timeline-job={group.unknown ? undefined : block.slot?.job_id}
       data-kind={group.unknown ? undefined : block.kind}
@@ -114,9 +119,9 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
         if (group.unknown || event.detail === 0) { event.stopPropagation(); open(group.blocks) }
       }}>
       {group.unknown ? <span className="f-lane-pocket f-time-unset">
-        <span className="f-lane-pocket-size" aria-hidden="true">{group.blocks.length > 1 ? `${group.blocks.length} jobs · ` : ''}Time not set</span>
-        {group.blocks.length > 1 && <span className="f-lane-pocket-count">{group.blocks.length} jobs · </span>}Time not set</span>
-        : <LaneLabel label={group.blocks.length > 1 ? `${group.blocks.length} jobs` : block.name} />}
+        <span className="f-lane-pocket-size" aria-hidden="true">{group.blocks.length > 1 ? `${countLabel} · ` : ''}{t('lane.unset')}</span>
+        {group.blocks.length > 1 && <span className="f-lane-pocket-count">{countLabel} · </span>}{t('lane.unset')}</span>
+        : <LaneLabel label={group.blocks.length > 1 ? countLabel : block.name} />}
     </button>
   }
   return <div className="f-lane" style={groups.some(g => g.unknown) ? { '--unknown-width': 'var(--schedule-unknown-width, 148px)' } as CSSProperties : undefined}><Link className="f-lane-name" title={name} to={`/printers/${printer.id}`}>{name}</Link>
@@ -132,9 +137,9 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
         {calendar?.reservations_enabled && <ReservationLane data={calendar} printer={printer} start={start} end={start + hours * 3600000} />}
       </div>
     </div>
-    {selected.length > 0 && createPortal(<DetailDrawer open onClose={() => setSelected([])} title={`${name} · schedule`}>
+    {selected.length > 0 && createPortal(<DetailDrawer open onClose={() => setSelected([])} title={t('lane.schedule', { name })}>
       <ul className="f-lane-details">{selected.map(block => <li key={block.key}><p>{blockDescription(block)}</p>
-        {block.slot && onSelect && <button type="button" className="f-button" onClick={() => { setSelected([]); onSelect(block.slot!) }}>Open job details</button>}
+        {block.slot && onSelect && <button type="button" className="f-button" onClick={() => { setSelected([]); onSelect(block.slot!) }}>{t('lane.open')}</button>}
       </li>)}</ul>
     </DetailDrawer>, document.body)}
   </div>
@@ -165,12 +170,12 @@ function LaneLabel({ label }: { label: string }) {
   }, [label])
   return <span className="f-lane-label" ref={ref} aria-hidden="true" style={{ visibility: fits ? 'visible' : 'hidden' }}>{label}</span>
 }
-const ranges = [{ hours: 12, label: '12 hours' }, { hours: 24, label: '24 hours' }, { hours: 72, label: '3 days' }, { hours: 168, label: '7 days' }]
+const ranges = [12, 24, 72, 168]
 const rangeKey = 'odin-foundry-timeline-hours'
 function savedHours() {
   try {
     const hours = Number(localStorage.getItem(rangeKey))
-    return ranges.some(range => range.hours === hours) ? hours : 12
+    return ranges.includes(hours) ? hours : 12
   } catch { return 12 }
 }
 function midnightTicks(start: number, hours: number, zone?: string) {
@@ -185,24 +190,26 @@ function midnightTicks(start: number, hours: number, zone?: string) {
   return ticks
 }
 function TimeAxis({ start, hours, zone }: { start: number; hours: number; zone?: string }) {
+  const { formatLocale } = useTranslation()
   const dates = [start, ...midnightTicks(start, hours, zone)]
   const ticks = Array.from({ length: 5 }, (_, i) => start + i * hours / 4 * 3600000)
   return <div className="f-time-axis f-mono"><span>{zone}</span><div className="f-time-labels">
     {hours > 12 && <div className="f-date-line">{dates.map((date, i) => <time key={date} dateTime={new Date(date).toISOString()}
       style={{ '--date-left': `${(date - start) / (hours * 3600000) * 100}%`, top: i % 2 ? 24 : 0 } as CSSProperties}>
-      {hours > 24 && `${new Date(date).toLocaleDateString([], { timeZone: zone, weekday: 'short' })} `}{new Date(date).toLocaleDateString([], { timeZone: zone, month: 'short', day: 'numeric' })}
+      {hours > 24 && `${new Date(date).toLocaleDateString(formatLocale, { timeZone: zone, weekday: 'short' })} `}{new Date(date).toLocaleDateString(formatLocale, { timeZone: zone, month: 'short', day: 'numeric' })}
     </time>)}</div>}
-    {hours <= 24 && <div className="f-hour-line">{ticks.map((tick, i) => <time key={tick} dateTime={new Date(tick).toISOString()} style={{ left: `${i * 25}%` }}>{new Date(tick).toLocaleTimeString([], { timeZone: zone, hour: '2-digit', minute: '2-digit', hour12: false })}</time>)}</div>}
+    {hours <= 24 && <div className="f-hour-line">{ticks.map((tick, i) => <time key={tick} dateTime={new Date(tick).toISOString()} style={{ left: `${i * 25}%` }}>{new Date(tick).toLocaleTimeString(formatLocale, { timeZone: zone, hour: '2-digit', minute: '2-digit', hour12: false })}</time>)}</div>}
   </div></div>
 }
 export function Schedule({ printers, prints = [], queue = [], now, rangeControl = false }: { printers: Printer[]; prints?: PrintJob[]; queue?: Job[]; now: number; rangeControl?: boolean }) {
+  const { t } = useTranslation()
   const chart = useRef<HTMLDivElement>(null)
   const [pocketWidth, setPocketWidth] = useState(148)
   const detail = useTimelineDetail()
   const selected = detail.selected
   const [range, setRange] = useState(savedHours)
   const hours = rangeControl ? range : 12
-  const title = `Next ${ranges.find(range => range.hours === hours)!.label}`
+  const title = hours <= 24 ? t('lane.next_hours', { count: hours }) : t('lane.next_days', { count: hours / 24 })
   const startDate = new Date(now)
   startDate.setMinutes(0, 0, 0)
   const start = startDate.getTime()
@@ -215,7 +222,7 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
         width: ((endMs - startMs) / (hours * 3600000)) * 100,
       }))
     : []
-  const lanes = printers.map(printer => ({ printer, blocks: laneBlocks(printer, query.data?.slots || [], prints, queue, now) }))
+  const lanes = printers.map(printer => ({ printer, blocks: laneBlocks(printer, query.data?.slots || [], prints, queue, now, t('common.unnamed_print')) }))
   const unknownCount = Math.max(0, ...lanes.map(lane => lane.blocks.filter(block => !hasTime(block)).length))
   const unknownWidth = unknownCount ? `min(${pocketWidth}px, var(--unknown-cap, 148px))` : '0px'
   useLayoutEffect(() => {
@@ -229,31 +236,32 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     labels.forEach(label => observer?.observe(label))
     return () => observer?.disconnect()
-  }, [unknownCount, query.isLoading, query.isError])
-  return <section className="f-schedule" aria-label={title}><div className="f-row"><h2>{title}</h2>{rangeControl && attendedEnabled && <AddVisitControl foundry />}<Link to="/jobs">Jobs</Link></div>
-    {rangeControl && <label className="f-schedule-range">Show <select aria-label="Schedule range" value={hours} onChange={event => {
+  }, [unknownCount, query.isLoading, query.isError, t])
+  return <section className="f-schedule" aria-label={title}><div className="f-row"><h2>{title}</h2>{rangeControl && attendedEnabled && <AddVisitControl foundry />}<Link to="/jobs">{t('jobs.title')}</Link></div>
+    {rangeControl && <label className="f-schedule-range">{t('lane.show')} <select aria-label={t('lane.range')} value={hours} onChange={event => {
       const value = Number(event.target.value)
       setRange(value)
       try { localStorage.setItem(rangeKey, String(value)) } catch { /* Storage can be unavailable. */ }
-    }}>{ranges.map(range => <option key={range.hours} value={range.hours}>{range.label}</option>)}</select></label>}
-    {query.isError ? <p role="alert">Could not load schedule. <button onClick={() => query.refetch()}>Retry</button></p> : query.isLoading ? <p role="status">Loading schedule…</p> : <>
-      <div className="f-schedule-scroll" role="region" aria-label="Printer schedule" tabIndex={0}><div ref={chart} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
+    }}>{ranges.map(range => <option key={range} value={range}>{range <= 24 ? t('lane.hours', { count: range }) : t('lane.days', { count: range / 24 })}</option>)}</select></label>}
+    {query.isError ? <p role="alert">{t('lane.error')} <button onClick={() => query.refetch()}>{t('common.retry')}</button></p> : query.isLoading ? <p role="status">{t('lane.loading')}</p> : <>
+      <div className="f-schedule-scroll" role="region" aria-label={t('lane.title')} tabIndex={0}><div ref={chart} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
         <TimeAxis start={start} hours={hours} zone={zone} />
         <div className="f-schedule-lanes">
           <div className="f-now-track" aria-hidden="true">
             {hours > 24 && midnightTicks(start, hours, zone).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}
-            <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>Now</span></div>
+            <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>{t('lane.now')}</span></div>
           </div>
           {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} calendar={rangeControl ? query.data : undefined} start={start} hours={hours} unattendedBands={unattendedBands} onSelect={block => detail.open(block, chart.current)} />)}
         </div>
-      </div></div>{!printers.length && <p>No printers configured.</p>}
+      </div></div>{!printers.length && <p>{t('floor.empty')}</p>}
     </>}
-    <p className="f-legend"><span>Solid: printing · violet dashed: queued · amber dashed: waits for you{attendedEnabled ? ' · shaded: unattended' : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">Time not set</span></>}</p>
-    <DetailDrawer open={!!selected} onClose={detail.close} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} printers={printers} onMoved={detail.onMoved} attendedEnabled={attendedEnabled} />}</DetailDrawer>
+    <p className="f-legend"><span>{t('lane.legend')}{attendedEnabled ? ` · ${t('lane.unattended')}` : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">{t('lane.unset')}</span></>}</p>
+    <DetailDrawer open={!!selected} onClose={detail.close} title={selected ? displayName(selected, t('common.unnamed_print')) : t('lane.details')}>{selected && <BlockDetail block={selected} printers={printers} onMoved={detail.onMoved} attendedEnabled={attendedEnabled} />}</DetailDrawer>
   </section>
 }
 export function FoundryTimeline() {
+  const { t } = useTranslation()
   const { fleet, prints, queue } = useFloorData()
   const now = useNow()
-  return <div className="f-page"><div className="f-row"><h1>Timeline</h1><Link className="f-primary" to="/jobs">Schedule a print</Link></div><Schedule printers={fleet.data || []} prints={prints.data} queue={queue.data} now={now} rangeControl /></div>
+  return <div className="f-page"><div className="f-row"><h1>{t('nav.timeline')}</h1><Link className="f-primary" to="/jobs">{t('floor.schedule')}</Link></div><Schedule printers={fleet.data || []} prints={prints.data} queue={queue.data} now={now} rangeControl /></div>
 }

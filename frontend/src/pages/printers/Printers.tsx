@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PowerCutDialog, { type BusyPlug } from '../../components/printers/PowerCutDialog'
 import { dataFolderLockMessage, type ApiError } from '../../api/client'
 import CheckTarget from '../../components/ui/CheckTarget'
@@ -29,6 +30,7 @@ import { PageHeader, Button, SearchInput, EmptyState } from '../../components/ui
 import { usePlatePicturePreference } from '../../hooks/usePlatePicturePreference'
 
 export default function Printers() {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const [density] = useDensity()
   const [deleteConfirmId, setDeleteConfirmId] = useState(null)
@@ -68,12 +70,12 @@ export default function Printers() {
       if (!stillCurrent()) return
       if (typeof result?.power_state === 'boolean' && result.accepted !== false) {
         setPlugStates(prev => ({ ...prev, [printerId]: { context, value: result.power_state as boolean } }))
-        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: 'Power state confirmed' } }))
+        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: t('printers.power_confirmed') } }))
       } else if (result?.accepted === true && result.power_state === null) {
         setPlugStates(prev => ({ ...prev, [printerId]: { context, value: undefined } }))
-        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: 'Command accepted; physical confirmation pending' } }))
+        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: t('printers.power_pending') } }))
       } else {
-        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: 'Power command not confirmed. Check plug state before retrying.' } }))
+        setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: t('printers.power_unknown') } }))
       }
     } catch (error) {
       const { status, detail } = error as ApiError
@@ -86,7 +88,7 @@ export default function Printers() {
       const text = confirm && detail && typeof detail === 'object' && 'code' in detail
         && detail.code === 'plug_cut_refused' && 'message' in detail && typeof detail.message === 'string'
         ? detail.message
-        : dataFolderLockMessage(error) ?? 'Power command not confirmed. Check plug state before retrying.'
+        : dataFolderLockMessage(error) ?? t('printers.power_unknown')
       if (stillCurrent()) setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text } }))
     } finally {
       plugBusy.current.delete(key)
@@ -123,7 +125,7 @@ export default function Printers() {
   const { data: filamentsData } = useQuery({ queryKey: ['filaments-combined'], queryFn: () => filaments.combined() })
   const { data: spoolsData } = useQuery({ queryKey: ['spools'], queryFn: () => spoolsApi.list({ status: 'active' }) })
 
-  const mutErr = (label) => (err) => toast.error(`${label}: ${err?.message || 'Unknown error'}`)
+  const mutErr = (message: (error: string) => string) => (err: Error) => toast.error(message(err?.message || t('common.unknown_error')))
   // The settings modal hands smart-plug settings over as `plug`; they are
   // stored by PUT/DELETE /printers/{id}/plug, not by the printer PATCH/POST.
   const savePlug = async (printerId, plug) => {
@@ -131,11 +133,11 @@ export default function Printers() {
     if (plug === null) await removePlugConfig(printerId)
     else await updatePlugConfig(printerId, plug)
   }
-  const createPrinter = useMutation({ mutationFn: async ({ plug, ...data }: any) => { const created = await printers.create(data); await savePlug(created?.id, plug); return created }, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false) }, onError: mutErr('Create printer failed') })
-  const updatePrinter = useMutation({ mutationFn: async ({ id, data }: { id: number; data: Parameters<typeof printers.update>[1] & { plug?: Parameters<typeof savePlug>[1] } }) => { const { plug, ...rest } = data; const saved = await printers.update(id, rest); await savePlug(id, plug); return saved }, onSuccess: (saved) => { saved.training_warnings?.forEach(warning => toast(warning, { duration: 10000 })); queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false); setEditingPrinter(null) }, onError: mutErr('Update printer failed') })
-  const deletePrinter = useMutation({ mutationFn: printers.delete, onSuccess: (saved) => { saved?.training_warnings?.forEach(warning => toast(warning, { duration: 10000 })); queryClient.invalidateQueries({ queryKey: ['printers'] }) }, onError: mutErr('Delete printer failed') })
-  const updateSlot = useMutation({ mutationFn: ({ printerId, slotNumber, data }: { printerId: number; slotNumber: number; data: Parameters<typeof printers.updateSlot>[2] }) => printers.updateSlot(printerId, slotNumber, data), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['printers'] }), onError: mutErr('Update slot failed') })
-  const reorderPrinters = useMutation({ mutationFn: printers.reorder, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['printers'] }), onError: mutErr('Reorder printers failed') })
+  const createPrinter = useMutation({ mutationFn: async ({ plug, ...data }: any) => { const created = await printers.create(data); await savePlug(created?.id, plug); return created }, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false) }, onError: mutErr(error => t('printers.create_error', { error })) })
+  const updatePrinter = useMutation({ mutationFn: async ({ id, data }: { id: number; data: Parameters<typeof printers.update>[1] & { plug?: Parameters<typeof savePlug>[1] } }) => { const { plug, ...rest } = data; const saved = await printers.update(id, rest); await savePlug(id, plug); return saved }, onSuccess: (saved) => { saved.training_warnings?.forEach(warning => toast(warning, { duration: 10000 })); queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false); setEditingPrinter(null) }, onError: mutErr(error => t('printers.update_error', { error })) })
+  const deletePrinter = useMutation({ mutationFn: printers.delete, onSuccess: (saved) => { saved?.training_warnings?.forEach(warning => toast(warning, { duration: 10000 })); queryClient.invalidateQueries({ queryKey: ['printers'] }) }, onError: mutErr(error => t('printers.delete_error', { error })) })
+  const updateSlot = useMutation({ mutationFn: ({ printerId, slotNumber, data }: { printerId: number; slotNumber: number; data: Parameters<typeof printers.updateSlot>[2] }) => printers.updateSlot(printerId, slotNumber, data), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['printers'] }), onError: mutErr(error => t('printers.slot_error', { error })) })
+  const reorderPrinters = useMutation({ mutationFn: printers.reorder, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['printers'] }), onError: mutErr(error => t('printers.sort_error', { error })) })
 
   // Bulk selection
   const [selectedPrinters, setSelectedPrinters] = useState(new Set<number>())
@@ -157,7 +159,7 @@ export default function Printers() {
       },
     }),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['printers'] }) },
-    onError: mutErr('Bulk printer action failed'),
+    onError: mutErr(error => t('printers.bulk_error', { error })),
   })
 
   useEffect(() => {
@@ -285,79 +287,79 @@ export default function Printers() {
       await printers.syncAms(printerId)
       queryClient.invalidateQueries({ queryKey: ['printers'] })
     } catch (err: any) {
-      toast.error('Failed to sync AMS')
+      toast.error(t('printers.sync_error'))
     }
   }
 
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={PrinterIcon} title="Printers" subtitle="Manage your print farm">
+      <PageHeader icon={PrinterIcon} title={t('printers.title')} subtitle={t('printers.manage')}>
         {foundry && <DensityToggle />}
         {canDo('printers.add') && (atLimit
-          ? <Button variant="secondary" icon={Plus} onClick={() => setShowUpgradeModal(true)} title={`Printer limit reached (${lic.max_printers ?? 5}). Upgrade to Pro for unlimited.`}>
-              Add Printer (limit: {lic.max_printers ?? 5})
+          ? <Button variant="secondary" icon={Plus} onClick={() => setShowUpgradeModal(true)} title={t('printers.limit', { max: lic.max_printers ?? 5 })}>
+              {t('printers.add_limit', { max: lic.max_printers ?? 5 })}
             </Button>
           : <Button variant="primary" icon={Plus} onClick={() => setShowModal(true)}>
-              Add Printer
+              {t('printers.add')}
             </Button>
         )}
       </PageHeader>
-      {cut?.context === plugContext && <PowerCutDialog busy={cut.busy} cancel={() => setCut(null)}
+      {cut?.context === plugContext && <PowerCutDialog t={t} busy={cut.busy} cancel={() => setCut(null)}
         confirm={() => { setCut(null); void handlePlugToggle(cut.id, true, true) }} />}
       {printersData?.map(printer => {
         const state = plugStates[printer.id]
         if (!printer.plug_type || state?.context !== plugContext || (!state.notice && !state.mismatch)) return null
         return <div key={printer.id} className="mb-3 rounded-md border border-amber-500/50 p-3 text-sm [overflow-wrap:anywhere]">
           <strong>{printer.nickname || printer.name}</strong>
-          {state.mismatch && <p role="alert">The plug reports OFF, but ODIN shows a print running. ODIN has changed nothing. Check the printer.</p>}
+          {state.mismatch && <p role="alert">{t('printers.mismatch')}</p>}
           {state.notice && <p>{state.notice}</p>}
         </div>
       })}
       {/* Filter Toolbar */}
       {printersData?.length > 0 && (
         <div className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md p-3 mb-4 md:mb-6 flex flex-wrap items-center gap-3">
-          <SearchInput
+          <SearchInput clearLabel={t('common.clear_search')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search printers..."
+            placeholder={t('printers.search')}
             className="flex-1 min-w-[180px] max-w-xs"
           />
-          <select aria-label="Filter printers by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
-            <option value="all">All Status</option>
-            <option value="online">Online</option>
-            <option value="offline">Offline</option>
-            <option value="printing">Printing</option>
-            <option value="idle">Idle</option>
+          <select aria-label={t('printers.by_status')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
+            <option value="all">{t('common.all_status')}</option>
+            <option value="online">{t('printers.online')}</option>
+            <option value="offline">{t('printers.offline')}</option>
+            <option value="printing">{t('jobs.printing')}</option>
+            <option value="idle">{t('printers.idle')}</option>
           </select>
           {apiTypes.length > 1 && (
-            <select aria-label="Filter printers by type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
-              <option value="all">All Types</option>
-              {apiTypes.map(t => (
-                <option key={t} value={t}>{t === 'bambu' ? 'Bambu' : t === 'moonraker' ? 'Moonraker' : t === 'prusalink' ? 'PrusaLink' : t === 'elegoo' ? 'Elegoo' : t === 'anycubic_lan' ? 'Anycubic LAN' : t === 'octoprint' ? 'OctoPrint' : t === 'elegoo_cc2' ? 'Elegoo Centauri Carbon 2 (Experimental)' : t === 'ultimaker' ? 'Ultimaker' : t}</option>
+            <select aria-label={t('printers.by_type')} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
+              <option value="all">{t('printers.all_types')}</option>
+              {apiTypes.map(type => (
+                <option key={type} value={type}>{type === 'bambu' ? 'Bambu' : type === 'moonraker' ? 'Moonraker' : type === 'prusalink' ? 'PrusaLink' : type === 'elegoo' ? 'Elegoo' : type === 'anycubic_lan' ? 'Anycubic LAN' : type === 'octoprint' ? 'OctoPrint' : type === 'elegoo_cc2' ? t('printers.cc2') : type === 'ultimaker' ? 'Ultimaker' : type}</option>
               ))}
             </select>
           )}
           {allTags.length > 0 && (
-            <select aria-label="Filter printers by tag" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
-              <option value="">All Tags</option>
+            <select aria-label={t('printers.by_tag')} value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
+              <option value="">{t('printers.all_tags')}</option>
               {allTags.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
           )}
-          <select aria-label="Sort printers" value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
-            <option value="manual">Manual Order</option>
-            <option value="name_asc">Name A-Z</option>
-            <option value="name_desc">Name Z-A</option>
-            <option value="status">Status (online first)</option>
-            <option value="model">Model</option>
+          <select aria-label={t('printers.sort')} value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
+            <option value="manual">{t('printers.manual')}</option>
+            <option value="name_asc">{t('printers.az')}</option>
+            <option value="name_desc">{t('printers.za')}</option>
+            <option value="status">{t('printers.online_first')}</option>
+            <option value="model">{t('printers.model')}</option>
           </select>
           {isFiltered && (
             <span className="text-xs" style={{ color: 'var(--brand-text-secondary)' }}>
-              Showing {filteredPrinters.length} of {orderedPrinters.length} printers
+              {t('printers.showing', { shown: filteredPrinters.length, total: orderedPrinters.length })}
             </span>
           )}
           {!foundry && <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--brand-text-secondary)' }}>
             <input type="checkbox" checked={showPlatePicture} onChange={(e) => setShowPlatePicture(e.target.checked)} className="rounded border-[var(--brand-card-border)]" />
-            Show plate picture on printer cards
+            {t('printers.picture')}
           </label>}
           {!foundry && <div className="flex items-center gap-0.5 ml-auto border border-[var(--brand-card-border)] rounded-md overflow-hidden">
             {['S', 'M', 'L', 'XL'].map(size => (
@@ -375,17 +377,17 @@ export default function Printers() {
 
       {isError ? (
         <PageState kind="error" role="alert" className="text-center py-12">
-          <p>Failed to load printers: {error?.message || 'Unknown error'}</p>
-          <Button onClick={() => refetch()}>Retry</Button>
+          <p>{t('printers.load_error', { error: error?.message || t('common.unknown_error') })}</p>
+          <Button onClick={() => refetch()}>{t('common.retry')}</Button>
         </PageState>
       ) : isLoading ? (
-        <PageState kind="loading" className="text-center py-12 text-sm" style={{ color: 'var(--brand-text-muted)' }}>Loading printers...</PageState>
+        <PageState kind="loading" className="text-center py-12 text-sm" style={{ color: 'var(--brand-text-muted)' }}>{t('printers.loading')}</PageState>
       ) : printersData?.length === 0 ? (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-          <EmptyState icon={PrinterIcon} title="No printers configured yet." description="Add your first printer to get started.">
+          <EmptyState icon={PrinterIcon} title={t('printers.empty')} description={t('printers.begin')}>
             {canDo('printers.add') && !atLimit && (
               <Button variant="primary" icon={Plus} onClick={() => setShowModal(true)}>
-                Add Your First Printer
+                {t('setup.add_printer')}
               </Button>
             )}
           </EmptyState>
@@ -394,17 +396,17 @@ export default function Printers() {
         <>
         {selectedPrinters.size > 0 && canDo('printers.edit') && (
           <div className="flex flex-wrap items-center gap-3 mb-4 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">
-            <span className="text-sm" style={{ color: 'var(--brand-text-secondary)' }}>{selectedPrinters.size} selected</span>
-            <Button variant="success" size="sm" disabled={bulkPrinterAction.isPending} onClick={() => bulkPrinterAction.mutate({ action: 'enable' })}>Enable</Button>
-            <Button variant="warning" size="sm" disabled={bulkPrinterAction.isPending} onClick={() => bulkPrinterAction.mutate({ action: 'disable' })}>Disable</Button>
-            <Button variant="tertiary" size="sm" onClick={() => setSelectedPrinters(new Set())}>Clear</Button>
+            <span className="text-sm" style={{ color: 'var(--brand-text-secondary)' }}>{t('common.selected', { count: selectedPrinters.size })}</span>
+            <Button variant="success" size="sm" disabled={bulkPrinterAction.isPending} onClick={() => bulkPrinterAction.mutate({ action: 'enable' })}>{t('printers.enable')}</Button>
+            <Button variant="warning" size="sm" disabled={bulkPrinterAction.isPending} onClick={() => bulkPrinterAction.mutate({ action: 'disable' })}>{t('printers.disable')}</Button>
+            <Button variant="tertiary" size="sm" onClick={() => setSelectedPrinters(new Set())}>{t('common.clear')}</Button>
           </div>
         )}
         {canDo('printers.edit') && filteredPrinters.length > 0 && (
           <div className="flex items-center gap-2 mb-3">
             <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--brand-text-secondary)' }}>
               <input type="checkbox" checked={selectedPrinters.size === filteredPrinters.length && filteredPrinters.length > 0} onChange={() => toggleSelectAllPrinters(filteredPrinters.map(p => p.id))} className="rounded border-[var(--brand-card-border)]" />
-              Select all
+              {t('common.select_all')}
             </label>
           </div>
         )}
@@ -419,7 +421,7 @@ export default function Printers() {
           {filteredPrinters.map((printer) => (
             <div key={printer.id} className="relative">
               <PrinterPresentation foundry={foundry} printer={printer} selection={canDo('printers.edit') && (
-                <CheckTarget><input aria-label={`Select ${printer.nickname || printer.name}`}
+                <CheckTarget><input aria-label={t('printers.select', { name: printer.nickname || printer.name })}
                   type="checkbox"
                   checked={selectedPrinters.has(printer.id)}
                   onChange={() => togglePrinterSelect(printer.id)}
@@ -454,7 +456,7 @@ export default function Printers() {
           ))}
           {filteredPrinters.length === 0 && orderedPrinters.length > 0 && (
             <div className="col-span-full bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-              <EmptyState icon={Filter} title="No printers match your filters." />
+              <EmptyState icon={Filter} title={t('printers.no_match')} />
             </div>
           )}
         </div>
@@ -479,13 +481,13 @@ export default function Printers() {
         />
       )}
       <UpgradeModal isOpen={showUpgradeModal} onClose={() => setShowUpgradeModal(false)} resource="printers" />
-      <ConfirmModal
+      <ConfirmModal cancelText={t('common.cancel')}
         open={!!deleteConfirmId}
         onConfirm={() => { deletePrinter.mutate(deleteConfirmId); setDeleteConfirmId(null) }}
         onCancel={() => setDeleteConfirmId(null)}
-        title="Delete Printer"
-        message="Permanently delete this printer? Its print history will be kept."
-        confirmText="Delete"
+        title={t('printers.delete')}
+        message={t('printers.delete_prompt')}
+        confirmText={t('common.delete')}
         confirmVariant="danger"
       />
     </div>

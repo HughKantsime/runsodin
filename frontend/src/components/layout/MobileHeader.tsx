@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useInRouterContext, useLocation } from 'react-router-dom'
 import OdinMark from './OdinMark'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -17,6 +18,7 @@ function OnRouteChange({ onChange }: { onChange: () => void }) {
 }
 
 export default function MobileHeader({ onMenuClick }) {
+  const { t } = useTranslation()
   const branding = useBranding()
   const foundry = useFoundry()
   // Under 640 px the search collapses to an icon button; tapping it expands the field.
@@ -89,7 +91,7 @@ export default function MobileHeader({ onMenuClick }) {
             onClick={() => setSearchOpen(true)}
             className="p-2 rounded-lg transition-colors min-w-11 min-h-11 flex items-center justify-center"
             style={{ color: 'var(--brand-sidebar-text)' }}
-            aria-label="Search"
+            aria-label={t('common.search')}
             aria-expanded={false}
           >
             <Search size={20} aria-hidden="true" />
@@ -101,7 +103,7 @@ export default function MobileHeader({ onMenuClick }) {
           onClick={onMenuClick}
           className="p-2 rounded-lg transition-colors min-w-[32px] min-h-[32px] flex items-center justify-center max-sm:min-w-11 max-sm:min-h-11"
           style={{ color: 'var(--brand-sidebar-text)' }}
-          aria-label="Open menu"
+          aria-label={t('nav.open')}
         >
           <Menu size={20} />
         </button>

@@ -8,6 +8,7 @@ interface ConfirmModalProps {
   onCancel: () => void
   title: string
   message: string
+  cancelText?: string
   confirmText?: string
   confirmVariant?: 'danger' | 'success'
   confirmDisabled?: boolean
@@ -15,7 +16,7 @@ interface ConfirmModalProps {
   children?: ReactNode
 }
 
-export default function ConfirmModal({ open, onConfirm, onCancel, title, message, confirmText = 'Confirm', confirmVariant = 'danger', pending = false, confirmDisabled = false, children }: ConfirmModalProps) {
+export default function ConfirmModal({ open, onConfirm, onCancel, title, message, confirmText = 'Confirm', cancelText = 'Cancel', confirmVariant = 'danger', pending = false, confirmDisabled = false, children }: ConfirmModalProps) {
   const confirmRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -34,13 +35,13 @@ export default function ConfirmModal({ open, onConfirm, onCancel, title, message
       </div>
       <p className="text-sm text-[var(--brand-text-secondary)] mb-6">{message}</p>
       {children}
-      <div className="flex items-center justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <button
           disabled={pending}
           onClick={onCancel}
           className="px-4 py-2 text-sm text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] rounded-md"
         >
-          Cancel
+          {cancelText}
         </button>
         <button
           ref={confirmRef}

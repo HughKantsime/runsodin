@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { hmsFaults } from '../../utils/hms'
 import { controlActivity } from '../../utils/printControl'
 import { HmsGroup } from './ActiveHms'
@@ -21,6 +22,7 @@ export function faultActionsOnline(printer: FaultPrinter, controlPrinters?: Faul
  * that needs attention, and the lookup runs only while that printer is online and has no HMS fault.
  */
 export default function FaultActions({ printer, alertMessage }: { printer: FaultPrinter; alertMessage?: string | null }) {
+  const { t } = useTranslation()
   const faults = hmsFaults(printer.hms_errors).filter(event => event?.message || event?.code != null)
   const controls = usePrintControls()
   const online = faultActionsOnline(printer, controls?.printers)
@@ -32,8 +34,8 @@ export default function FaultActions({ printer, alertMessage }: { printer: Fault
     const target = controls?.printers.find(p => p.id === printer.id)
     if (!actions || !target || !mayControlPrint() || !isOnline(target) || !controlActivity(target)) return actions
   }
-  return <section aria-label="Printer fault and actions" className="min-w-0 space-y-2 [overflow-wrap:anywhere] [&>div.flex]:flex-wrap [&_button]:min-h-11">
-    {faults.length > 0 ? <HmsGroup entries={faults} title="Active faults" /> : reason && <p>{reason}</p>}
+  return <section aria-label={t('fault.actions')} className="min-w-0 space-y-2 [overflow-wrap:anywhere] [&>div.flex]:flex-wrap [&_button]:min-h-11">
+    {faults.length > 0 ? <HmsGroup entries={faults} title={t('fault.active')} /> : reason && <p>{reason}</p>}
     {actions}
   </section>
 }

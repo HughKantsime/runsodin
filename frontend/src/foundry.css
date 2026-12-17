@@ -100,6 +100,8 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .f-slots.f-slots-compact { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
   .f-slot[data-variant="compact"] { padding: 12px 2px; gap: 4px; border: 0; height: 92px; }
   .f-slot[data-variant="compact"] .f-slot-label { display: block; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; flex-shrink: 0; }
+  .f-slot[data-variant="compact"]:has(.f-slot-message) { height: auto; min-height: 92px; }
+  .f-slot[data-variant="compact"] .f-slot-message { white-space: normal; overflow-wrap: anywhere; }
   .f-slot[data-expanded="true"] .f-slot-label { -webkit-line-clamp: unset; }
   .f-slot[data-variant="compact"] .f-swatch { width: 24px; height: 24px; }
   .f-slot-button, .f-page .f-slot-button { padding: 0; width: 100%; min-width: 0; text-align: inherit; }
@@ -122,7 +124,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .f-attention { min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 18px; border-radius: 12px; background: #3d2320; color: #f8b3aa; scroll-margin-top: 16px; }
   .f-attention-copy { flex: 1 1 200px; min-width: 0; }
   .f-attention-copy h2 { font-size: 15px !important; }
-  .f-attention-copy h2, .f-attention-copy p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .f-attention-copy h2, .f-attention-copy p { white-space: normal; overflow-wrap: anywhere; }
   .f-attention-copy p { margin-top: 2px; color: #e9cbc6; }
   .f-attention .f-actions { margin-left: auto; max-width: 100%; }
   .f-floor-lower { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; }
@@ -195,7 +197,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .f-lane-block:focus-visible::before { content: ''; position: absolute; top: -2px; bottom: -2px; left: 50%; transform: translateX(-50%); width: max(100%, 8px); outline: 2px solid #f0ece4; pointer-events: none; }
   .f-lane-details { display: grid; gap: 16px; }
   .f-legend { font-size: 13px; color: #bfbaae; }
-  .f-fleet-summary { margin-right: auto; display: flex; flex-wrap: nowrap; white-space: nowrap; gap: 12px; }
+  .f-fleet-summary { margin-right: auto; display: flex; flex-wrap: wrap; gap: 4px 12px; }
   @media (max-width: 1100px) { .f-fleet-summary { display: none; } }
   .f-fleet-summary a { color: #f8b3aa; }
   .f-management, .f-planning { margin-block: 16px; }

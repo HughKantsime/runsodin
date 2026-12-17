@@ -111,17 +111,17 @@ export function slotColorName(slot: string | FilamentSlot | null): string {
 /** What a small slot tile shows: the material ("PLA", "PLA Support"). The ring beside it shows the
  *  colour, so the colour name goes in the tooltip (slotFullName), not squeezed into the tile.
  *  With no material recorded, the colour name stands in. Never cut in code: the tile truncates. */
-export function getShortName(slot: string | FilamentSlot | null): string {
-  if (typeof slot === 'string') return slotColorName(slot) || 'Empty'
+export function getShortName(slot: string | FilamentSlot | null, emptyLabel = 'Empty'): string {
+  if (typeof slot === 'string') return slotColorName(slot) || emptyLabel
   const material = slot?.filament_type || (slot as { material_type?: string } | null)?.material_type || ''
   if (material && material.toLowerCase() !== 'empty') return materialLabel(material)
-  return slotColorName(slot) || 'Empty'
+  return slotColorName(slot) || emptyLabel
 }
 
 /** Material and colour name together, for tooltips and wide rows: "PLA · Galaxy Black". */
-export function slotFullName(slot: string | FilamentSlot | null): string {
+export function slotFullName(slot: string | FilamentSlot | null, emptyLabel = 'Empty'): string {
   if (slot && typeof slot !== 'string' && slot.catalogue_name) return slot.catalogue_name
-  const short = getShortName(slot)
+  const short = getShortName(slot, emptyLabel)
   const name = slotColorName(slot)
   if (!name || name.toLowerCase() === short.toLowerCase() || short === 'Empty') return short === 'Empty' && name ? name : short
   // "Support for PLA" beside "PLA Support" says the same thing twice
@@ -215,16 +215,16 @@ export function serverDayOffset(value: string | null | undefined, now: Date = ne
 }
 
 /** Format an ISO date string to locale-friendly display (e.g. "Jan 5, 2026, 03:45 PM"). */
-export function formatDate(d: string | null | undefined): string {
+export function formatDate(d: string | null | undefined, locale?: string): string {
   if (!d) return '--'
-  return parseServerDate(d).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return parseServerDate(d).toLocaleString(locale, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 /** Format an ISO datetime string to time-only display (e.g. "3:45 PM"). */
-export function formatTime(isoString: string | null | undefined): string {
+export function formatTime(isoString: string | null | undefined, locale = 'en-US'): string {
   if (!isoString) return '\u2014'
   const d = parseServerDate(isoString)
-  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  return d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })
 }
 
 /** Format decimal hours to "Xh Ym" display. */

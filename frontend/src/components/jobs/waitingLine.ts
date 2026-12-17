@@ -1,33 +1,30 @@
+import { english } from '../../i18n/translate'
 import { format } from 'date-fns'
 import { parseServerDate } from '../../utils/shared'
 
-const WAITING_TEXT: Record<string, string> = {
-  awaiting_approval: 'Waiting for approval',
-  scheduled_later: 'Set to start after',
-  on_hold: 'On hold until it is released',
-  needs_filament_mapping: 'Needs a filament slot chosen for each colour',
-  printer_offline: 'Printer is offline',
-  printer_busy: 'Printer is busy',
-  quiet_hours: 'Quiet hours',
-  staggered_start: 'Waiting for a staggered start',
-  no_printer_can_run_it: 'No printer can run this job',
-  dispatch_refused: 'The last dispatch was refused',
-}
-
-function waitingUntil(value: string, prefix = ' until '): string {
-  const until = parseServerDate(value)
-  if (Number.isNaN(until.getTime())) return ''
-  return `${prefix}${format(until, until.toDateString() === new Date().toDateString() ? 'HH:mm' : 'MMM d HH:mm')}`
-}
-
 /** One plain line saying what the job is waiting for (server-computed waiting_reason). */
-export function waitingLine(reason: { code: string; detail?: string | null; until?: string | null }): string {
+export function waitingLine(reason: { code: string; detail?: string | null; until?: string | null }, t = english, locale?: string): string {
+  const labels: Record<string, string> = {
+    awaiting_approval: t('waiting.approval'), scheduled_later: t('waiting.later'),
+    on_hold: t('waiting.hold'), needs_filament_mapping: t('waiting.mapping'),
+    printer_offline: t('waiting.offline'), printer_busy: t('waiting.busy'), quiet_hours: t('waiting.quiet'),
+    staggered_start: t('waiting.staggered'), no_printer_can_run_it: t('waiting.unavailable'), dispatch_refused: t('waiting.refused'),
+  }
   const detail = reason.detail?.trim()
   // The server words the missing material or tag and the refusal; the other codes are worded here.
-  if (detail && (reason.code === 'no_printer_can_run_it' || reason.code === 'dispatch_refused' || reason.code === 'staggered_start' || !WAITING_TEXT[reason.code])) {
+  if (detail && (reason.code === 'no_printer_can_run_it' || reason.code === 'dispatch_refused' || reason.code === 'staggered_start' || !labels[reason.code])) {
     return detail.charAt(0).toUpperCase() + detail.slice(1)
   }
-  const text = WAITING_TEXT[reason.code] ?? reason.code.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
-  if (reason.until && reason.code === 'scheduled_later') return text + waitingUntil(reason.until, ' ')
-  return reason.until && (reason.code === 'printer_busy' || reason.code === 'quiet_hours') ? text + waitingUntil(reason.until) : text
+  if (reason.until) {
+    const until = parseServerDate(reason.until)
+    if (!Number.isNaN(until.getTime())) {
+      const today = until.toDateString() === new Date().toDateString()
+      const time = locale && !today ? until.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : format(until, today ? 'HH:mm' : 'MMM d HH:mm')
+      if (reason.code === 'scheduled_later') return t('waiting.after', { time })
+      if (reason.code === 'printer_busy') return t('waiting.busy_until', { time })
+      if (reason.code === 'quiet_hours') return t('waiting.quiet_until', { time })
+    }
+  }
+  return labels[reason.code] ?? reason.code.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 }

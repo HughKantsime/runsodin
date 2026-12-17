@@ -68,7 +68,7 @@ export function NavItem({ to, icon: Icon, children, collapsed, onClick }) {
       }
     >
       <Icon size={16} className="shrink-0" />
-      {!collapsed && <span className="font-medium">{children}</span>}
+      {!collapsed && <span className="font-medium [overflow-wrap:anywhere]">{children}</span>}
     </NavLink>
   )
 }
@@ -184,6 +184,11 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
   const otherCount = onlinePrinters.length - printingCount - idleCount
   const offlineCount = (printersData?.length || 0) - onlinePrinters.length
 
+  const fleetStatus = (sep: string) => [
+    t('nav.states', { printing: printingCount, idle: idleCount, offline: offlineCount, sep }),
+    otherCount > 0 && t('nav.others', { count: otherCount }),
+  ].filter(Boolean).join(sep)
+
   const c = collapsed && !mobileOpen   // icon-only rail (never on the phone drawer)
 
   // Close mobile menu on nav click
@@ -207,7 +212,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
       <aside
         role="navigation"
         data-drawer-open={mobileOpen ? 'true' : 'false'}
-        aria-label="Main navigation"
+        aria-label={t('nav.main')}
         className={clsx(
           "sidebar flex flex-col h-full transition-all duration-300",
           // Mobile: fixed drawer, hidden by default
@@ -252,7 +257,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             onClick={() => setCollapsed(!collapsed)}
             className="hidden md:block transition-colors"
             style={{ color: 'var(--brand-sidebar-text)' }}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
           >
             {collapsed ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
           </button>
@@ -261,7 +266,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             onClick={onMobileClose}
             className="md:hidden transition-colors"
             style={{ color: 'var(--brand-sidebar-text)' }}
-            aria-label="Close menu"
+            aria-label={t('nav.close')}
           >
             <X size={20} />
           </button>
@@ -270,13 +275,13 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
         {/* Org Switcher (superadmin only) */}
         {org.isAdmin && org.orgs.length > 0 && (!collapsed || mobileOpen) && (
           <div className="px-4 py-2" style={{ borderBottom: '1px solid var(--brand-sidebar-border)' }}>
-            <select aria-label="Organization"
+            <select aria-label={t('nav.org')}
               value={org.orgId || ''}
               onChange={(e) => org.switchOrg(e.target.value ? parseInt(e.target.value) : null)}
               className="w-full bg-[var(--brand-surface)] border border-[var(--brand-card-border)] rounded-lg px-2 py-1.5 text-xs"
               style={{ color: 'var(--brand-sidebar-text)' }}
             >
-              <option value="">All Organizations</option>
+              <option value="">{t('nav.orgs')}</option>
               {org.orgs.map(o => (
                 <option key={o.id} value={o.id}>{o.name}</option>
               ))}
@@ -291,8 +296,8 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           {/* Print: getting something printed */}
           {(canAccessPage('jobs') || canAccessPage('upload') || canAccessPage('timeline') || canAccessPage('models')) && <NavGroup label={t('nav.print')} collapsed={c} open={sections.print} onToggle={() => toggle('print')} />}
           {(c || sections.print) && <>
-            {educationMode && lic.isEducation && canAccessPage('education') && <NavItem collapsed={c} to="/education" icon={GraduationCap} onClick={handleNavClick}>Education</NavItem>}
-            {canAccessPage('jobs') && <div className="relative"><NavItem collapsed={c} to="/jobs" icon={ListTodo} onClick={handleNavClick}>{t('nav.jobs')}</NavItem><NavCount collapsed={c} count={waitingJobs} text={`${waitingJobs > 99 ? '99+' : waitingJobs} waiting`} label={`${waitingJobs} ${waitingJobs === 1 ? 'job' : 'jobs'} waiting`} /></div>}
+            {educationMode && lic.isEducation && canAccessPage('education') && <NavItem collapsed={c} to="/education" icon={GraduationCap} onClick={handleNavClick}>{t('license.education')}</NavItem>}
+            {canAccessPage('jobs') && <div className="relative"><NavItem collapsed={c} to="/jobs" icon={ListTodo} onClick={handleNavClick}>{t('nav.jobs')}</NavItem><NavCount collapsed={c} count={waitingJobs} text={t('nav.waiting', { total: waitingJobs > 99 ? '99+' : waitingJobs })} label={t('nav.queue', { count: waitingJobs })} /></div>}
             {canAccessPage('timeline') && <NavItem collapsed={c} to="/timeline" icon={Calendar} onClick={handleNavClick}>{t('nav.timeline')}</NavItem>}
             {canAccessPage('upload') && <NavItem collapsed={c} to="/upload" icon={UploadIcon} onClick={handleNavClick}>{t('nav.upload')}</NavItem>}
             {canAccessPage('models') && <NavItem collapsed={c} to="/models" icon={Box} onClick={handleNavClick}>{t('nav.models')}</NavItem>}
@@ -306,17 +311,17 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
               <NavItem collapsed={c} to="/printers" icon={Printer} onClick={handleNavClick}>{t('nav.printers')}</NavItem>
               {printersData && !c && (
                 <NavLink to="/printers" onClick={handleNavClick}
-                  aria-label={`Fleet status: ${onlinePrinters.length} of ${printersData.length} printers online`}
-                  title={`Printing: ${printingCount} · Idle: ${idleCount} · Offline: ${offlineCount}${otherCount > 0 ? ` · Other: ${otherCount}` : ''}`}
+                  aria-label={t('nav.fleet', { online: onlinePrinters.length, total: printersData.length })}
+                  title={fleetStatus(' · ')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex min-h-6 min-w-8 items-center justify-center rounded-full px-1.5 text-[10px] font-mono leading-4 hover:opacity-80"
                   style={{ backgroundColor: 'var(--brand-sidebar-active-bg)', color: offlineCount > 0 ? 'var(--brand-sidebar-text)' : 'var(--status-completed)' }}>
                   {onlinePrinters.length}/{printersData.length}
-                  <span className="sr-only"> Printing: {printingCount} Idle: {idleCount} Offline: {offlineCount}{otherCount > 0 ? ` Other: ${otherCount}` : ''}</span>
+                  <span className="sr-only"> {fleetStatus(' ')}</span>
                 </NavLink>
               )}
             </div>}
             {canAccessPage('cameras') && <NavItem collapsed={c} to="/cameras" icon={Video} onClick={handleNavClick}>{t('nav.cameras')}</NavItem>}
-            <div className="relative"><NavItem collapsed={c} to="/alerts" icon={BellIcon} onClick={handleNavClick}>{t('nav.alerts')}</NavItem><NavCount collapsed={c} tone="hot" count={unreadAlerts} label={`${unreadAlerts} unread ${unreadAlerts === 1 ? 'alert' : 'alerts'}`} /></div>
+            <div className="relative"><NavItem collapsed={c} to="/alerts" icon={BellIcon} onClick={handleNavClick}>{t('nav.alerts')}</NavItem><NavCount collapsed={c} tone="hot" count={unreadAlerts} label={t('nav.unread', { count: unreadAlerts })} /></div>
             {adv && lic.isPro && canAccessPage('maintenance') && <NavItem collapsed={c} to="/maintenance" icon={Wrench} onClick={handleNavClick}>{t('nav.maintenance')}</NavItem>}
           </>}
 
@@ -324,27 +329,27 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           {(canAccessPage('spools') || canAccessPage('models')) && <NavGroup label={t('nav.materials')} collapsed={c} open={sections.materials} onToggle={() => toggle('materials')} />}
           {(c || sections.materials) && <>
             {canAccessPage('spools') && <NavItem collapsed={c} to="/spools" icon={Circle} onClick={handleNavClick}>{t('nav.spools')}</NavItem>}
-            <NavItem collapsed={c} to="/profiles" icon={SlidersHorizontal} onClick={handleNavClick}>Profiles</NavItem>
+            <NavItem collapsed={c} to="/profiles" icon={SlidersHorizontal} onClick={handleNavClick}>{t('nav.profiles')}</NavItem>
             {adv && lic.isPro && !educationMode && canAccessPage('models') && <NavItem collapsed={c} to="/products" icon={ShoppingBag} onClick={handleNavClick}>{t('nav.products')}{!lic.isPro && <ProBadge />}</NavItem>}
-            {adv && lic.isPro && !educationMode && canAccessPage('models') && <NavItem collapsed={c} to="/consumables" icon={Package} onClick={handleNavClick}>Consumables{!lic.isPro && <ProBadge />}</NavItem>}
+            {adv && lic.isPro && !educationMode && canAccessPage('models') && <NavItem collapsed={c} to="/consumables" icon={Package} onClick={handleNavClick}>{t('nav.consumables')}{!lic.isPro && <ProBadge />}</NavItem>}
           </>}
 
           {/* History: what already happened. Folded until opened. */}
           <NavGroup label={t('nav.history')} collapsed={c} open={sections.history} onToggle={() => toggle('history')} />
           {(c || sections.history) && <>
-            <NavItem collapsed={c} to="/archives" icon={Archive} onClick={handleNavClick}>Archives</NavItem>
-            <NavItem collapsed={c} to="/print-log" icon={ScrollText} onClick={handleNavClick}>Print Log</NavItem>
-            {canAccessPage('cameras') && <NavItem collapsed={c} to="/timelapses" icon={Film} onClick={handleNavClick}>Timelapses</NavItem>}
-            <NavItem collapsed={c} to="/projects" icon={FolderKanban} onClick={handleNavClick}>Projects</NavItem>
-            <NavItem collapsed={c} to="/detections" icon={Eye} onClick={handleNavClick}>Detections</NavItem>
+            <NavItem collapsed={c} to="/archives" icon={Archive} onClick={handleNavClick}>{t('nav.archives')}</NavItem>
+            <NavItem collapsed={c} to="/print-log" icon={ScrollText} onClick={handleNavClick}>{t('nav.log')}</NavItem>
+            {canAccessPage('cameras') && <NavItem collapsed={c} to="/timelapses" icon={Film} onClick={handleNavClick}>{t('nav.timelapses')}</NavItem>}
+            <NavItem collapsed={c} to="/projects" icon={FolderKanban} onClick={handleNavClick}>{t('nav.projects')}</NavItem>
+            <NavItem collapsed={c} to="/detections" icon={Eye} onClick={handleNavClick}>{t('nav.detections')}</NavItem>
           </>}
 
           {/* Insights: numbers. Folded until opened. */}
           {adv && ((lic.isPro && (canAccessPage('analytics') || canAccessPage('education_reports'))) || canAccessPage('calculator')) && <NavGroup label={t('nav.insights')} collapsed={c} open={sections.insights} onToggle={() => toggle('insights')} />}
           {adv && (c || sections.insights) && <>
             {lic.isPro && canAccessPage('analytics') && <NavItem collapsed={c} to="/analytics" icon={BarChart3} onClick={handleNavClick}>{t('nav.analytics')}</NavItem>}
-            {lic.isPro && canAccessPage('analytics') && <NavItem collapsed={c} to="/utilization" icon={Activity} onClick={handleNavClick}>Utilization</NavItem>}
-            {lic.isPro && canAccessPage('education_reports') && <NavItem collapsed={c} to="/education-reports" icon={BarChart3} onClick={handleNavClick}>Usage Reports</NavItem>}
+            {lic.isPro && canAccessPage('analytics') && <NavItem collapsed={c} to="/utilization" icon={Activity} onClick={handleNavClick}>{t('nav.utilization')}</NavItem>}
+            {lic.isPro && canAccessPage('education_reports') && <NavItem collapsed={c} to="/education-reports" icon={BarChart3} onClick={handleNavClick}>{t('nav.reports')}</NavItem>}
             {canAccessPage('calculator') && <NavItem collapsed={c} to="/calculator" icon={Calculator} onClick={handleNavClick}>{t('nav.calculator')}</NavItem>}
           </>}
 
@@ -356,13 +361,13 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
 
         {/* Who is signed in, and the way out */}
         <div className={clsx("shrink-0 py-2.5 flex items-center gap-2.5", c ? "flex-col" : "px-3")} style={{ borderTop: '1px solid var(--brand-sidebar-border)', paddingBottom: 'calc(0.625rem + env(safe-area-inset-bottom))' }}>
-          <NavLink to="/account" onClick={handleNavClick} aria-label="Account" title="Account"
+          <NavLink to="/account" onClick={handleNavClick} aria-label={t('nav.account')} title={t('nav.account')}
             className={clsx("flex min-h-11 min-w-11 items-center gap-2 rounded py-1", c && "justify-center")} style={{ color: 'var(--brand-sidebar-text)' }}>
             {c ? <UserRound size={18} /> : <>
               <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold uppercase"
                 style={{ backgroundColor: 'var(--brand-sidebar-active-bg)', color: 'var(--brand-text-primary)' }}>{principal?.username?.slice(0, 1) || <UserRound size={16} />}</span>
               <span className="min-w-0 leading-tight">
-                <span className="block truncate text-sm" style={{ color: 'var(--brand-text-primary)' }}>Account</span>
+                <span className="block truncate text-sm" style={{ color: 'var(--brand-text-primary)' }}>{t('nav.account')}</span>
                 <span className="block truncate text-[11px]" style={{ color: 'var(--brand-text-muted)' }}>{[principal?.username, principal?.role].filter(Boolean).join(' · ')}</span>
               </span>
             </>}
@@ -371,19 +376,19 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             onClick={() => setShowLogoutConfirm(true)}
             className={clsx("flex items-center gap-1.5 hover:text-red-400 text-xs transition-colors", c ? "mx-auto" : "ml-auto")}
             style={{ color: 'var(--brand-sidebar-text)' }}
-            aria-label="Sign out"
+            aria-label={t('nav.logout')}
           >
             <LogOut size={14} />
-            {!c && "Sign out"}
+            {!c && t('nav.logout')}
           </button>
         </div>
       </aside>
 
-      <Modal isOpen={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} title="Sign out?" size="sm" alert>
-        <p className="text-sm mb-4" style={{ color: 'var(--brand-text-secondary)' }}>Sign out of ODIN on this device?</p>
+      <Modal closeLabel={t('common.close')} isOpen={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} title={t('nav.logout_title')} size="sm" alert>
+        <p className="text-sm mb-4" style={{ color: 'var(--brand-text-secondary)' }}>{t('nav.logout_confirm')}</p>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={() => setShowLogoutConfirm(false)}>Cancel</Button>
-          <Button variant="danger" size="sm" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {}); await clearSensitiveBrowserState(); window.location.href = '/login'; }}>Sign out</Button>
+          <Button variant="secondary" size="sm" onClick={() => setShowLogoutConfirm(false)}>{t('common.cancel')}</Button>
+          <Button variant="danger" size="sm" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {}); await clearSensitiveBrowserState(); window.location.href = '/login'; }}>{t('nav.logout')}</Button>
         </div>
       </Modal>
     </>

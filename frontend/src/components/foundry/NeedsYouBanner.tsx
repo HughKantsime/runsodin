@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -20,6 +21,7 @@ export function mayResume(printer: Printer) {
     && (printer.api_type === 'moonraker' || printer.api_type === 'elegoo' || printer.has_api_key)
 }
 function Resume({ printer }: { printer: Printer }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const [pending, setPending] = useState(false)
   const [outcome, setOutcome] = useState('')
@@ -29,22 +31,23 @@ function Resume({ printer }: { printer: Printer }) {
     busy.current = true; setPending(true); setOutcome('')
     try {
       const result = await fetchAPI<ControlReceipt>(`/printers/${printer.id}/resume`, { method: 'POST' })
-      setOutcome(result.success === true ? result.message || 'Resume requested; waiting for printer confirmation.' : 'Resume was not confirmed.')
+      setOutcome(result.success === true ? result.message || t('floor.requested') : t('floor.resume_failed'))
       await client.invalidateQueries({ queryKey: ['printers'] })
       client.invalidateQueries({ queryKey: ['print-jobs'] })
     } catch (error) {
-      setOutcome(printer.api_type === 'elegoo_cc2' && error instanceof Error ? error.message : 'Resume was not confirmed. Check the printer before retrying.')
+      setOutcome(printer.api_type === 'elegoo_cc2' && error instanceof Error ? error.message : t('floor.resume_check'))
     }
     finally { busy.current = false; setPending(false) }
   }
-  if (printer.unavailable_controls?.includes('resume')) return <p>{unavailableMessage('resume')}</p>
-  return <div><button type="button" className="f-primary" disabled={pending || activeControl(printer)?.action === 'resume'} onClick={resume}>{pending ? 'Requesting…' : controlLabel(printer, 'resume')}</button>{outcome && <p role="status">{outcome}</p>}</div>
+  if (printer.unavailable_controls?.includes('resume')) return <p>{unavailableMessage('resume', t)}</p>
+  return <div><button type="button" className="f-primary" disabled={pending || activeControl(printer)?.action === 'resume'} onClick={resume}>{pending ? t('floor.requesting') : controlLabel(printer, 'resume', t)}</button>{outcome && <p role="status">{outcome}</p>}</div>
 }
 /** Use server-written alert copy. No frontend HMS/runout decoding or guessed pause timestamp. */
 export default function NeedsYouBanner({ printers, prints = [], alerts = [], cameraIds = [], now = Date.now() }: { printers: Printer[]; prints?: PrintJob[]; alerts?: Alert[]; cameraIds?: number[]; now?: number }) {
+  const { t, formatLocale } = useTranslation()
   useControlDeadlines(printers)
   const attention = printers.filter(needsYou)
-  return <section id="needs-you" className="f-needs" aria-label="Needs you">
+  return <section id="needs-you" className="f-needs" aria-label={t('floor.needs')}>
     {attention.map(printer => {
       const job = activePrint(printer, prints)
       const alert = alerts.filter(a => a.printer_id === printer.id && ['print_paused', 'printer_error'].includes(a.alert_type)
@@ -52,18 +55,20 @@ export default function NeedsYouBanner({ printers, prints = [], alerts = [], cam
         .sort((a, b) => utc(b.created_at) - utc(a.created_at))[0]
       const age = alert ? Math.floor((now - utc(alert.created_at)) / 60000) : null
       const name = printer.nickname || printer.name
-      const status = isPausedState(printer) ? 'Paused' : 'Needs you'
-      const title = `${name}${name.toLowerCase().includes(status.toLowerCase()) ? '' : ` · ${status}`}: ${alert?.message || 'Check the printer. No current cause was reported.'}`
-      const detail = [job ? displayName(job) : printer.current_print_display_name,
-        job?.awaiting_confirmation ? 'Waiting for print confirmation in Dispatch Recovery.' : job && number(job.progress_percent) ? `${job.progress_percent}%` : '',
-        age !== null && Number.isFinite(age) && age >= 0 ? `Reported ${formatMinutesAgo(age)}` : '',
+      const status = isPausedState(printer) ? t('printers.paused') : t('floor.needs')
+      const title = `${name}${name.toLowerCase().includes(status.toLowerCase()) ? '' : ` · ${status}`}: ${alert?.message || t('floor.check')}`
+      const detail = [job ? displayName(job, t('common.unnamed_print')) : printer.current_print_display_name,
+        job?.awaiting_confirmation ? t('floor.confirmation') : job && number(job.progress_percent) ? `${job.progress_percent}%` : '',
+        age !== null && Number.isFinite(age) && age >= 0 ? t('floor.reported', { age: formatLocale ? new Intl.RelativeTimeFormat(formatLocale).format(
+          age < 60 ? -age : age < 2880 ? -Math.floor(age / 60) : -Math.floor(age / 1440),
+          age < 60 ? 'minute' : age < 2880 ? 'hour' : 'day') : formatMinutesAgo(age) }) : '',
       ].filter(Boolean).join(' · ')
       return <article id={`needs-you-${printer.id}`} key={printer.id} className="f-attention">
         <div className="f-attention-copy"><h2 title={title}>{title}</h2>
-          {pendingMessage(printer) && <p>{pendingMessage(printer)}</p>}
+          {pendingMessage(printer, t) && <p>{pendingMessage(printer, t)}</p>}
           {detail && <p className="f-mono" title={detail}>{detail}</p>}
         </div>
-        <div className="f-actions">{mayResume(printer) && <Resume printer={printer} />}{cameraIds.includes(printer.id) && canAccessPage('cameras') && <Link className="f-button" to={`/cameras/${printer.id}`}>Open camera</Link>}</div>
+        <div className="f-actions">{mayResume(printer) && <Resume printer={printer} />}{cameraIds.includes(printer.id) && canAccessPage('cameras') && <Link className="f-button" to={`/cameras/${printer.id}`}>{t('floor.camera')}</Link>}</div>
       </article>
     })}
   </section>

@@ -1,3 +1,6 @@
+import { I18nProvider } from '../contexts/I18nContext'
+import NeedsYouBanner from '../components/foundry/NeedsYouBanner'
+import { translator } from '../i18n/translate'
 import AmsDryingControls from '../components/printers/AmsDryingControls'
 import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
 import { SelectionForm } from '../components/admin/LicenseSelection'
@@ -187,6 +190,51 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s printer alerts, cards and job controls at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const width of [360, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        vi.stubGlobal('matchMedia', (query: string) => ({ matches: width === 360 && query === '(max-width: 639px)' }))
+        for (const family of ['classic', 'foundry']) {
+          document.documentElement.dataset.themeFamily = family
+          const printer = { id: 3, name: 'Orion', api_type: 'bambu', gcode_state: 'IDLE', filament_slots: [], tags: [],
+            last_seen: new Date().toISOString(), ams_drying: [{ unit: 0, status: 'heat_out_of_control' }] } as any
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          const job = { id: 1, status: 'scheduled', item_name: 'Bracket', priority: 1, printer_id: 3, printer, hold: false, quantity: 1, is_locked: false }
+          client.setQueryData(['jobs', 'list', '', null, '', '', false], { pages: [{ items: [job], total: 1 }], pageParams: [0] })
+          const view = mount(<I18nProvider>
+            <div className="p-4">
+              <NeedsYouBanner printers={[{ ...printer, gcode_state: 'PAUSE' }]} cameraIds={[3]} />
+              {family === 'foundry' ? <PrinterCard printer={printer} /> :
+                <ClassicPrinterCard printer={printer} allFilaments={[]} spools={[]} onDelete={noop}
+                  onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />}
+            </div>
+            <Jobs />
+          </I18nProvider>, client)
+          await screen.findByText('Bracket')
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
+          for (const label of [t('drying.heat'), t('floor.check'), t('floor.camera'), t('jobs.filament'), t('jobs.new')]) {
+            const line = page.getByText(label, { exact: false }).first()
+            expect(await line.isVisible(), label).toBe(true)
+            expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), label).toBe(true)
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+          view.unmount()
+          client.clear()
+        }
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
 
   it.each(['classic', 'foundry'])('fits real print times and the settings switch at 320 px in %s', async family => {
     document.documentElement.dataset.themeFamily = family

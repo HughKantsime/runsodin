@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -22,6 +23,7 @@ export default function PlateCleared({ printer }: Props) {
 }
 
 function PlateControl({ printer }: Props) {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<Printer['plate_clear']>(null)
@@ -42,7 +44,7 @@ function PlateControl({ printer }: Props) {
         ? { expected_has_waiting_job: true }
         : { expected_release_job_id: confirmation.releases_job?.id ?? null }
       const reply = await printers.plateCleared(printer.id, expected)
-      setMessage(reply?.message || 'Plate clear was not confirmed.')
+      setMessage(reply?.message || t('plate.unconfirmed'))
       setOpen(false)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['printers'] }),
@@ -51,7 +53,7 @@ function PlateControl({ printer }: Props) {
         queryClient.invalidateQueries({ queryKey: ['next-visit'] }),
       ])
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Plate clear was not confirmed.')
+      setMessage(error instanceof Error ? error.message : t('plate.unconfirmed'))
       const refusal = error as { status?: number; detail?: { plate_clear?: Printer['plate_clear'] } }
       if (refusal?.status === 409 && refusal.detail?.plate_clear) {
         setConfirmation(refusal.detail.plate_clear)
@@ -65,22 +67,23 @@ function PlateControl({ printer }: Props) {
     }
   }
   if (!plate?.needed && !at && !message && !open) return null
+  const [before, after] = t('plate.at').split('{time}')
   return <div className="min-w-0 space-y-2 p-3 break-words" onClick={event => event.stopPropagation()}>
     {plate?.needed ? <>
-      <p>Plate not cleared yet</p>
+      <p>{t('plate.not_clear')}</p>
       {printer.wait_for_plate_clear && plate.has_waiting_job &&
-        <p>{plate.releases_job?.name || 'A job'} is waiting for the plate to be cleared.</p>}
-      {canDo('printers.edit') && <Button disabled={pending} onClick={() => { setMessage(''); setConfirmation(plate); setOpen(true) }}>Plate cleared</Button>}
-    </> : at && Number.isFinite(at.getTime()) && <p>Plate cleared <time dateTime={printer.plate_clear_confirmed_at!}>{at.toLocaleString()}</time></p>}
+        <p>{t('plate.waiting', { job: plate.releases_job?.name || t('plate.job') })}</p>}
+      {canDo('printers.edit') && <Button disabled={pending} onClick={() => { setMessage(''); setConfirmation(plate); setOpen(true) }}>{t('plate.clear')}</Button>}
+    </> : at && Number.isFinite(at.getTime()) && <p>{before}<time dateTime={printer.plate_clear_confirmed_at!}>{at.toLocaleString(formatLocale)}</time>{after}</p>}
     {message && !open && <p role="status">{message}</p>}
-    {open && createPortal(<Modal isOpen title="Plate cleared" size="sm" onClose={() => { if (!pressing.current) setOpen(false) }}>
+    {open && createPortal(<Modal closeLabel={t('common.close')} isOpen title={t('plate.clear')} size="sm" onClose={() => { if (!pressing.current) setOpen(false) }}>
       {message && <p role="status">{message}</p>}
-      <p className="break-words">Mark the plate on {name} as cleared? {waiting
-        ? `${confirmation?.releases_job?.name || 'A job'} is waiting for it and will be released to start.`
-        : 'Nothing will start.'}</p>
+      <p className="break-words">{t('plate.ask', { name })} {waiting
+        ? t('plate.release', { job: confirmation?.releases_job?.name || t('plate.job') })
+        : t('plate.none')}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
-        <Button disabled={pending || !confirmation?.needed} onClick={confirm}>{waiting ? 'Plate cleared, release job' : 'Plate cleared'}</Button>
+        <Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
+        <Button disabled={pending || !confirmation?.needed} onClick={confirm}>{waiting ? t('plate.confirm') : t('plate.clear')}</Button>
       </div>
     </Modal>, document.body)}
   </div>

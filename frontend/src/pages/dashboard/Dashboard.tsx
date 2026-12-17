@@ -45,9 +45,10 @@ import PrintNextCard from '../../components/orders/PrintNextCard'
 import { stats, jobs, printers, printJobs, alerts as alertsApi, maintenance, fetchAPI } from '../../api'
 import { browserTimeZone, farmDayNote } from '../../utils/farmTime'
 import { canDo } from '../../permissions'
-import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState, SLOT_NOT_REPORTED } from '../../utils/shared'
+import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState } from '../../utils/shared'
 
 export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; onClick: () => void }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const slots = printer.filament_slots || []
   const LOW_SPOOL_THRESHOLD = 100
@@ -67,7 +68,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   const isPrinting = online && isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
-  const statusLabel = hasError ? 'Error' : isPrinting ? 'Printing' : online ? 'Idle' : 'Offline'
+  const statusLabel = hasError ? t('common.error') : isPrinting ? t('jobs.printing') : online ? t('printers.idle') : t('printers.offline')
 
   return (
     <div
@@ -78,14 +79,14 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-display font-semibold text-base md:text-lg truncate mr-2">{printer.nickname || printer.name}</h3>
           <div className="flex items-center gap-2 shrink-0">
-            <PrinterStatusBadge printer={printer} classic={
+            <PrinterStatusBadge localized printer={printer} classic={
               <span className="flex items-center gap-1.5 text-[10px] md:text-xs font-medium">
               <span className={clsx('w-1.5 h-1.5 rounded-full', statusColor)} />
               <span className={hasError ? 'text-[var(--status-failed)]' : isPrinting ? 'text-[var(--status-completed)]' : online ? 'text-yellow-400' : 'text-[var(--brand-text-muted)]'}>{statusLabel}</span>
             </span>
             } />
             {hasCamera && (
-              <button onClick={(e) => { e.stopPropagation(); onCameraClick(printer) }} className="p-1 hover:bg-[var(--brand-input-bg)] rounded-md transition-colors" aria-label="View camera">
+              <button onClick={(e) => { e.stopPropagation(); onCameraClick(printer) }} className="p-1 hover:bg-[var(--brand-input-bg)] rounded-md transition-colors" aria-label={t('card.camera')}>
                 <Video size={14} className="text-[var(--brand-text-secondary)]" />
               </button>
             )}
@@ -97,17 +98,17 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Activity size={14} className="text-[var(--brand-primary)] animate-pulse shrink-0" />
-                <span className="text-sm font-medium truncate">{displayName(activeJob || { display_name: printer.current_print_display_name, filename: printer.gcode_file })}</span>
+                <span className="text-sm font-medium truncate">{displayName(activeJob || { display_name: printer.current_print_display_name, filename: printer.gcode_file }, t('common.unnamed_print'))}</span>
               </div>
             </div>
-            {activeJob?.awaiting_confirmation ? <p role="status">Waiting for print confirmation in Dispatch Recovery.</p> : showPrinterReadings(printer, activeJob) ? <LivePrintValues printer={printer} layers /> : <>
+            {activeJob?.awaiting_confirmation ? <p role="status">{t('floor.confirmation')}</p> : showPrinterReadings(printer, activeJob) ? <LivePrintValues printer={printer} layers /> : <>
             <PrintProgress percent={activeJob.progress_percent} remainingMinutes={activeJob.remaining_minutes} />
             <div className="printer-number flex justify-between text-xs text-[var(--brand-text-muted)]">
               <span>
                 {activeJob.current_layer && activeJob.total_layers 
-                  ? `Layer ${activeJob.current_layer}/${activeJob.total_layers}`
+                  ? t('live.layer', { current: activeJob.current_layer, total: activeJob.total_layers, age: '' })
                   : activeJob.total_layers 
-                    ? `${activeJob.total_layers} layers`
+                    ? t('dashboard.layers', { count: activeJob.total_layers })
                     : ''}
               </span>
 
@@ -129,8 +130,8 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
                 bare
                 size={20}
               />
-              <span title={slotFullName(slot)} className="text-[10px] leading-tight tracking-tight text-[var(--brand-text-muted)] line-clamp-2 [overflow-wrap:anywhere] w-full min-w-0">{slot.catalogue_name || getShortName(slot)}</span>
-              {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
+              <span title={slotFullName(slot, t('slot.empty'))} className="text-[10px] leading-tight tracking-tight text-[var(--brand-text-muted)] line-clamp-2 [overflow-wrap:anywhere] w-full min-w-0">{slot.catalogue_name || getShortName(slot, t('slot.empty'))}</span>
+              {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
             </div>
           ))}
         </div>
@@ -148,11 +149,11 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
               onClick={(e) => {
                 e.stopPropagation()
                 printers.toggleLights(printer.id)
-                  .then(() => toast.success(printer.lights_on ? 'Lights off' : 'Lights on'))
-                  .catch(() => toast.error('Failed to toggle lights'))
+                  .then(() => toast.success(printer.lights_on ? t('dashboard.lights_off') : t('dashboard.lights_on')))
+                  .catch(() => toast.error(t('dashboard.light_error')))
               }}
               className={`p-0.5 rounded-md transition-colors ${printer.lights_on ? 'text-yellow-400 hover:text-yellow-300' : 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]'}`}
-              aria-label={printer.lights_on ? 'Turn lights off' : 'Turn lights on'}
+              aria-label={printer.lights_on ? t('card.light_off') : t('card.light_on')}
             >
               <Lightbulb size={14} />
             </button>
@@ -160,13 +161,13 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
         </div>
         <div className="printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]">
           {nozTemp != null && (
-            <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title={nozTarget > 0 ? `Nozzle: ${nozTemp}°/${nozTarget}°C` : `Nozzle: ${nozTemp}°C`}>
-              Nozzle {nozTemp}°{nozTarget > 0 ? `/${nozTarget}°` : ''}
+            <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title={t('card.nozzle', { temp: nozTarget > 0 ? `${nozTemp}°/${nozTarget}` : nozTemp })}>
+              {t('printers.nozzle_temp')} {nozTemp}°{nozTarget > 0 ? `/${nozTarget}°` : ''}
             </PrinterNumber>
           )}
           {bedTemp != null && (
-            <PrinterNumber as="span" className={bedTarget > 0 ? "text-orange-400" : ""} title={bedTarget > 0 ? `Bed: ${bedTemp}°/${bedTarget}°C` : `Bed: ${bedTemp}°C`}>
-              Bed {bedTemp}°{bedTarget > 0 ? `/${bedTarget}°` : ''}
+            <PrinterNumber as="span" className={bedTarget > 0 ? "text-orange-400" : ""} title={t('card.bed', { temp: bedTarget > 0 ? `${bedTemp}°/${bedTarget}` : bedTemp })}>
+              {t('printers.bed_temp')} {bedTemp}°{bedTarget > 0 ? `/${bedTarget}°` : ''}
             </PrinterNumber>
           )}
           {stage && (
@@ -179,6 +180,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   )
 }
 function JobQueueItem({ job, onStart, onComplete, onCancel }) {
+  const { t } = useTranslation()
   const statusColors = {
     pending: 'border-status-pending',
     scheduled: 'border-status-scheduled',
@@ -191,20 +193,20 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
     <div className={clsx('bg-[var(--brand-card-bg)] rounded-md p-3 md:p-4 border-l-4 border border-[var(--brand-card-border)]', statusColors[job.status])}>
       <div className="flex items-center justify-between">
         <div className="min-w-0 mr-2">
-          <h4 className="font-medium truncate">{displayName(job)}</h4>
-          <p className="text-sm text-[var(--brand-text-muted)] truncate">{job.printer?.name || 'Unassigned'} • {formatHours(job.duration_hours)}</p>
+          <h4 className="font-medium truncate">{displayName(job, t('common.unnamed_print'))}</h4>
+          <p className="text-sm text-[var(--brand-text-muted)] [overflow-wrap:anywhere]">{job.printer?.name || t('jobs.unassigned')} • {formatHours(job.duration_hours)}</p>
         </div>
         <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
           {job.status === 'scheduled' && (
-            <span className="px-2 py-1 rounded-md text-xs font-medium bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)]">{job.status}</span>
+            <span className="px-2 py-1 rounded-md text-xs font-medium bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)]">{t('badge.scheduled')}</span>
           )}
           {canDo('jobs.complete') && job.status === 'printing' && (
-            <button onClick={() => onComplete(job.id)} className="p-1.5 md:p-2 bg-green-600 hover:bg-green-500 rounded-md transition-colors" aria-label="Mark job complete">
+            <button onClick={() => onComplete(job.id)} className="p-1.5 md:p-2 bg-green-600 hover:bg-green-500 rounded-md transition-colors" aria-label={t('dashboard.complete')}>
               <CheckCircle size={14} className="md:w-4 md:h-4" />
             </button>
           )}
           {canDo('jobs.cancel') && (job.status === 'scheduled' || job.status === 'pending') && (
-            <button onClick={() => onCancel(job.id)} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-red-600 rounded-md transition-colors" aria-label="Cancel job">
+            <button onClick={() => onCancel(job.id)} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-red-600 rounded-md transition-colors" aria-label={t('jobs.cancel')}>
               <XCircle size={14} className="md:w-4 md:h-4" />
             </button>
           )}
@@ -214,7 +216,7 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
       {job.colors_list?.length > 0 && (
         <div className="flex gap-1 mt-2">
           {job.colors_list.map((color, i) => (
-            <div key={i} className="w-4 h-4 md:w-5 md:h-5 rounded-full border border-[var(--brand-card-border)]" style={{ backgroundColor: color }} role="img" aria-label={`Color: ${color}`} />
+            <div key={i} className="w-4 h-4 md:w-5 md:h-5 rounded-full border border-[var(--brand-card-border)]" style={{ backgroundColor: color }} role="img" aria-label={t('dashboard.color', { color })} />
           ))}
         </div>
       )}
@@ -223,18 +225,19 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
 }
 
 function MqttPrintItem({ job }) {
+  const { t, formatLocale } = useTranslation()
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md p-3 md:p-4 border-l-4 border border-[var(--brand-card-border)] border-l-[var(--brand-primary)]">
       <div className="flex items-center justify-between">
         <div className="min-w-0 mr-2">
           <h4 className="font-medium flex items-center gap-2 truncate">
             <Activity size={14} className="text-[var(--brand-primary)] animate-pulse shrink-0" />
-            <span className="truncate">{displayName(job)}</span>
+            <span className="truncate">{displayName(job, t('common.unnamed_print'))}</span>
           </h4>
-          <p className="text-sm text-[var(--brand-text-muted)] truncate">{job.printer_name} • Started {formatTime(job.started_at)}</p>
+          <p className="text-sm text-[var(--brand-text-muted)] break-words">{job.printer_name} • {t('dashboard.started', { time: formatTime(job.started_at, formatLocale) })}</p>
         </div>
-        <div className="text-right shrink-0">
-          <p className="text-lg font-bold font-mono text-[var(--brand-primary)]">{job.awaiting_confirmation ? 'Waiting for print confirmation' : `${job.progress_percent || 0}%`}</p>
+        <div className="text-right min-w-0 [overflow-wrap:anywhere]">
+          <p className="text-lg font-bold font-mono text-[var(--brand-primary)]">{job.awaiting_confirmation ? t('dashboard.confirmation') : `${job.progress_percent || 0}%`}</p>
         </div>
       </div>
     </div>
@@ -242,6 +245,7 @@ function MqttPrintItem({ job }) {
 }
 
 function PrintHistoryItem({ job }) {
+  const { t, formatLocale } = useTranslation()
   const statusColors = {
     running: "border-yellow-500",
     completed: "border-[var(--brand-card-border)]",
@@ -253,13 +257,13 @@ function PrintHistoryItem({ job }) {
     <div className={clsx('bg-[var(--brand-card-bg)] rounded-md p-3 md:p-4 border-l-4 border border-[var(--brand-card-border)]', statusColors[job.status] || 'border-l-[var(--brand-card-border)]')}>
       <div className="flex items-center justify-between">
         <div className="min-w-0 mr-2">
-          <h4 className="font-medium truncate">{displayName(job)}</h4>
-          <p className="text-sm text-[var(--brand-text-muted)] truncate">{job.printer_name} • {formatTime(job.started_at)}</p>
+          <h4 className="font-medium truncate">{displayName(job, t('common.unnamed_print'))}</h4>
+          <p className="text-sm text-[var(--brand-text-muted)] break-words">{job.printer_name} • {formatTime(job.started_at, formatLocale)}</p>
         </div>
-        <div className="text-right shrink-0">
+        <div className="text-right min-w-0 [overflow-wrap:anywhere]">
           <div className="font-medium text-[var(--brand-primary)]">{formatDuration(job.duration_minutes)}</div>
           {job.recording_note && <p className="text-xs">{job.recording_note}</p>}
-          {job.total_layers && <PrinterNumber as="p" className="text-xs text-[var(--brand-text-muted)]">{job.total_layers} layers</PrinterNumber>}
+          {job.total_layers && <PrinterNumber as="p" className="text-xs text-[var(--brand-text-muted)]">{t('dashboard.layers', { count: job.total_layers })}</PrinterNumber>}
         </div>
       </div>
     </div>
@@ -268,6 +272,7 @@ function PrintHistoryItem({ job }) {
 
 
 function AlertsWidget() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { data: summary } = useQuery({
     queryKey: ['alert-summary'],
@@ -278,9 +283,9 @@ function AlertsWidget() {
   if (!summary || summary.total === 0) return null
 
   const items = [
-    { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: 'failed print', plural: 'failed prints', filter: 'critical' },
-    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: 'Spool Low alert', plural: 'Spool Low alerts', filter: 'warning' },
-    { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: 'maintenance overdue', plural: 'maintenance overdue', filter: 'warning' },
+    { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: t('dashboard.failed', { count: summary.print_failed }), filter: 'critical' },
+    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: t('dashboard.low', { count: summary.spool_low }), filter: 'warning' },
+    { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: t('dashboard.maintenance', { count: summary.maintenance_overdue }), filter: 'warning' },
   ].filter(i => i.count > 0)
 
   return (
@@ -288,13 +293,13 @@ function AlertsWidget() {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <AlertTriangle size={16} className="text-amber-400" />
-          <span className="text-sm font-semibold text-amber-300">Active Alerts</span>
+          <span className="text-sm font-semibold text-amber-300">{t('dashboard.alerts')}</span>
         </div>
         <button
           onClick={() => navigate('/alerts')}
           className="text-xs text-amber-400 hover:text-amber-300 transition-colors"
         >
-          View all {'\u2192'}
+          {t('dashboard.view')}
         </button>
       </div>
       <div className="space-y-1.5">
@@ -306,7 +311,7 @@ function AlertsWidget() {
           >
             <span className="shrink-0">{item.icon}</span>
             <span className="text-sm text-amber-200">
-              {item.count} {item.count === 1 ? item.label : item.plural}
+              {item.label}
             </span>
           </button>
         ))}
@@ -361,18 +366,18 @@ function MaintenanceWidget() {
             <div key={i} className={`bg-[var(--brand-card-bg)] rounded-md border p-3 cursor-pointer hover:border-[var(--brand-card-border)] transition-colors ${isOverdue ? 'border-red-800' : 'border-[var(--brand-card-border)]'}`} onClick={() => navigate('/maintenance')}>
               <div className="flex items-center justify-between mb-1">
                 <span className="text-sm font-medium truncate">{item.printerName}</span>
-                {isOverdue && <span className="text-xs bg-red-900/50 text-[var(--status-failed)] px-1.5 py-0.5 rounded-md font-medium">OVERDUE</span>}
+                {isOverdue && <span className="text-xs bg-red-900/50 text-[var(--status-failed)] px-1.5 py-0.5 rounded-md font-medium">{t('dashboard.overdue')}</span>}
               </div>
               <div className="text-xs text-[var(--brand-text-secondary)] mb-2">{item.taskName}</div>
               <ProgressBar value={Math.min(item.progress, 100)} color={isOverdue ? 'red' : item.progress >= 90 ? 'yellow' : 'blue'} size="sm" />
               <div className="text-xs text-[var(--brand-text-muted)] mt-1">
-                {item.detail ?? <>{item.daysSince}d since service{item.hoursSince > 0 ? ` · ${item.hoursSince.toFixed(0)}h printed` : ''}</>}
+                {item.detail ?? <>{t('dashboard.service', { days: item.daysSince })}{item.hoursSince > 0 ? ` · ${t('dashboard.printed', { hours: item.hoursSince.toFixed(0) })}` : ''}</>}
               </div>
             </div>
           )
         })}
         {needsAttention.length > 6 && (
-          <div className="text-xs text-[var(--brand-text-muted)] text-center py-1">+{needsAttention.length - 6} more</div>
+          <div className="text-xs text-[var(--brand-text-muted)] text-center py-1">{t('dashboard.more', { count: needsAttention.length - 6 })}</div>
         )}
       </div>
     </div>
@@ -395,7 +400,7 @@ function ClassicDashboard() {
   const { data: statsData, isLoading: statsLoading } = useQuery({ queryKey: ['stats'], queryFn: () => stats.get() })
   // "Completed today" is the farm's day (Settings > General); say so when this viewer's day differs.
   const { data: farmConfig } = useQuery({ queryKey: ['config'], queryFn: () => fetchAPI<any>('/config'), staleTime: 300000 })
-  const farmDay = farmDayNote(farmConfig?.farm_timezone_effective?.zone, browserTimeZone())
+  const farmDay = farmDayNote(farmConfig?.farm_timezone_effective?.zone, browserTimeZone(), new Date(), t)
   const { data: dashAlertSummary } = useQuery({ queryKey: ['dash-alert-summary'], queryFn: alertsApi.summary, refetchInterval: 60000 })
   const { data: printersData, isLoading: printersLoading } = useFleet()
   const { data: activeJobs, isLoading: jobsLoading } = useQuery({ queryKey: ['jobs', 'active'], queryFn: () => jobs.list() })
@@ -405,25 +410,25 @@ function ClassicDashboard() {
   const runningMqttJobs = allPrintJobs?.filter(j => j.status === 'running') || []
   const completedMqttJobs = allPrintJobs?.filter(j => j.status !== 'running') || []
 
-  const jobMutErr = (label: string) => (err: any) =>
-    toast.error(`${label}: ${err?.message || 'Unknown error'}`)
+  const jobMutErr = (message: (error: string) => string) => (err: Error) =>
+    toast.error(message(err?.message || t('common.unknown_error')))
 
   const startJob = useMutation({
     mutationFn: jobs.start,
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); queryClient.invalidateQueries({ queryKey: ['stats'] }) },
-    onError: jobMutErr('Start job failed'),
+    onError: jobMutErr(error => t('dashboard.start_error', { error })),
   })
 
   const completeJob = useMutation({
     mutationFn: jobs.complete,
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); queryClient.invalidateQueries({ queryKey: ['stats'] }) },
-    onError: jobMutErr('Complete job failed'),
+    onError: jobMutErr(error => t('dashboard.complete_error', { error })),
   })
 
   const cancelJob = useMutation({
     mutationFn: jobs.cancel,
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['jobs'] }); queryClient.invalidateQueries({ queryKey: ['stats'] }) },
-    onError: jobMutErr('Cancel job failed'),
+    onError: jobMutErr(error => t('dashboard.cancel_error', { error })),
   })
 
   // Calculate currently printing count (scheduled jobs + MQTT running)
@@ -499,10 +504,10 @@ function ClassicDashboard() {
   return (
     <div className="p-4 md:p-6">
       <SystemNoticesBanner />
-      <PageHeader icon={LayoutDashboard} title={t('dashboard.title')} subtitle="Print farm overview">
-        {farmConfig?.attended_hours?.enabled && <Button variant="secondary" onClick={() => navigate('/visit')}>Next visit list</Button>}
+      <PageHeader icon={LayoutDashboard} title={t('dashboard.title')} subtitle={t('dashboard.overview')}>
+        {farmConfig?.attended_hours?.enabled && <Button variant="secondary" onClick={() => navigate('/visit')}>{t('window.visit')}</Button>}
         <Button variant="secondary" size="md" icon={Monitor} onClick={() => navigate('/tv')}>
-          TV Mode
+          {t('dashboard.tv')}
         </Button>
       </PageHeader>
 
@@ -525,7 +530,7 @@ function ClassicDashboard() {
           <StatCard label={t('jobs.scheduled')} value={statValues.scheduled} icon={Clock} color="blue" onClick={() => navigate('/timeline')} className={highlightClass('scheduled')} />
           <StatCard label={t('jobs.pending')} value={statValues.pending} icon={AlertCircle} color="amber" onClick={() => navigate('/jobs?status=pending')} className={highlightClass('pending')} />
           <StatCard label={t('dashboard.completed_today') + (farmDay ? ` (${farmDay})` : '')} value={statValues.completed_today} icon={CheckCircle} color="default" className={highlightClass('completed_today')} />
-          <StatCard label="Active Alerts" value={statValues.active_alerts} icon={AlertTriangle} color="red" onClick={() => navigate('/alerts')} className={highlightClass('active_alerts')} />
+          <StatCard label={t('dashboard.alerts')} value={statValues.active_alerts} icon={AlertTriangle} color="red" onClick={() => navigate('/alerts')} className={highlightClass('active_alerts')} />
           <StatCard label={t('alerts.maintenance_due')} value={statValues.maintenance_due} icon={Activity} color="purple" onClick={() => navigate('/maintenance')} className={highlightClass('maintenance_due')} />
         </div>
       </SectionErrorBoundary>
@@ -548,8 +553,8 @@ function ClassicDashboard() {
               ))}
               {(!printersData || printersData.length === 0) && (
                 <div className="col-span-full bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-                  <EmptyState title="No printers yet" description="Add your first printer to see it here.">
-                    {canDo('printers.add') && <Button onClick={() => navigate('/printers')}>Add a printer</Button>}
+                  <EmptyState title={t('dashboard.empty')} description={t('dashboard.begin')}>
+                    {canDo('printers.add') && <Button onClick={() => navigate('/printers')}>{t('dashboard.add')}</Button>}
                   </EmptyState>
                 </div>
               )}
@@ -561,9 +566,9 @@ function ClassicDashboard() {
         <SectionErrorBoundary>
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Scheduled Jobs</h2>
+              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">{t('dashboard.scheduled')}</h2>
               {activeJobs?.filter(j => ['scheduled', 'pending'].includes(j.status)).length > 12 && (
-                <a href="/jobs" className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors">View all →</a>
+                <a href="/jobs" className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors">{t('dashboard.view')}</a>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -581,7 +586,7 @@ function ClassicDashboard() {
             </div>
             {(!activeJobs || activeJobs.filter(j => ['scheduled', 'pending'].includes(j.status)).length === 0) && (
               <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-                <EmptyState title="No scheduled jobs" />
+                <EmptyState title={t('dashboard.none')} />
               </div>
             )}
           </div>
@@ -590,13 +595,13 @@ function ClassicDashboard() {
         {/* Recent Prints — full width */}
         <SectionErrorBoundary>
           <div>
-            <h2 className="font-semibold text-sm text-[var(--brand-text-primary)] mb-4">Recent Prints</h2>
+            <h2 className="font-semibold text-sm text-[var(--brand-text-primary)] mb-4">{t('dashboard.recent')}</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {completedMqttJobs.slice(0, 12).map((job) => <PrintHistoryItem key={job.id} job={job} />)}
             </div>
             {completedMqttJobs.length === 0 && (
               <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-                <EmptyState title="No print history yet" />
+                <EmptyState title={t('dashboard.no_history')} />
               </div>
             )}
           </div>

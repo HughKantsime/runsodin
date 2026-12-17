@@ -10,6 +10,7 @@ interface ModalProps {
   isOpen: boolean
   onClose: () => void
   title?: string
+  closeLabel?: string
   size?: ModalSize
   mobileSheet?: boolean
   children?: ReactNode
@@ -30,6 +31,7 @@ export default function Modal({
   isOpen,
   onClose,
   title,
+  closeLabel = 'Close',
   size = 'lg',
   mobileSheet = true,
   children,
@@ -109,7 +111,7 @@ export default function Modal({
                   ? 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)]'
                   // Classic phones already had a 44 px target; only desktop needs the margin offset.
                   : 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] min-h-11 min-w-11 sm:-my-3 -mr-3 flex items-center justify-center'}
-              aria-label="Close"
+              aria-label={closeLabel}
             >
               <X size={20} />
             </button>

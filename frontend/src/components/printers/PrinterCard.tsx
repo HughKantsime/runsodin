@@ -1,9 +1,11 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import type { Translate } from '../../i18n/translate'
 import AmsDrying from './AmsDrying'
 import ReadTags from './ReadTags'
 import FaultActions from './FaultActions'
 import ActiveHms from './ActiveHms'
 import PlateCleared from './PlateCleared'
-import { materialLabel, nozzleLabel, SLOT_NOT_REPORTED } from '../../utils/shared'
+import { materialLabel } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
@@ -24,7 +26,7 @@ import InstalledNozzles from './InstalledNozzles'
 import NozzleStatusCard from './NozzleStatusCard'
 import HmsHistoryPanel from './HmsHistoryPanel'
 import FilamentSlotEditor from './FilamentSlotEditor'
-import LivePrintValues, { speedModes } from './LivePrintValues'
+import LivePrintValues, { useSpeedModes } from './LivePrintValues'
 import { PrintControls } from './PrintControls'
 import { printers, apiTokens } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
@@ -100,9 +102,10 @@ interface PrinterCardProps {
 }
 
 function LedgerFilamentSlot({ slot }: { slot: any }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   if (foundry) return <SlotTile slot={slot} />
-  const label = slot.display_name || `Slot ${slot.slot_number}`
+  const label = slot.display_name || t('slot.name', { number: slot.slot_number })
   const mapped = slot.mapping_status === 'mapped'
   const available = slot.mapping_status !== 'unavailable'
   const remaining = typeof slot.remaining === 'number' && Number.isFinite(slot.remaining) ? Math.max(0, Math.min(100, slot.remaining)) : null
@@ -110,16 +113,16 @@ function LedgerFilamentSlot({ slot }: { slot: any }) {
   return (
     <div data-testid="filament-slot" aria-label={label} className="bg-[var(--brand-input-bg)] rounded-md p-2 min-w-0 overflow-hidden text-center flex flex-col items-center gap-1">
       <SlotLabel text={label} />
-      {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
-      {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle)} />}
+      {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
+      {slot.nozzle && <SlotLabel text={slot.nozzle === 'right' ? t('floor.right_nozzle') : slot.nozzle === 'left' ? t('floor.left_nozzle') : ''} />}
       {mapped ? <>
-        {remaining !== null ? <SpoolRing color={color} level={remaining} size={20} /> : <span aria-label="Spool color" className="inline-block w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color }} />}
-        <SlotLabel text={slot.catalogue_name || (slot.material_type ? materialLabel(slot.material_type) : 'Material unknown')} />
+        {remaining !== null ? <SpoolRing color={color} level={remaining} size={20} /> : <span aria-label={t('card.spool_color')} className="inline-block w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color }} />}
+        <SlotLabel text={slot.catalogue_name || (slot.material_type ? materialLabel(slot.material_type) : t('slot.material'))} />
         {slot.color && <SlotLabel text={slot.color} />}
-        {slot.preset && <SlotLabel text={`preset: ${slot.preset.replace(/^preset:\s*/i, '')}`} singleLine />}
-        <SlotLabel text={`Mapped spool${slot.external_spool_id != null ? ` #${slot.external_spool_id}` : ''}`} />
-        <SlotLabel numeric text={remaining !== null ? `${Math.round(remaining)}% remaining` : 'Remaining amount unknown'} />
-      </> : <SlotLabel text={available ? 'Unmapped' : 'Spool information unavailable'} />}
+        {slot.preset && <SlotLabel text={t('card.preset', { name: slot.preset.replace(/^preset:\s*/i, '') })} singleLine />}
+        <SlotLabel text={`${t('card.mapped')}${slot.external_spool_id != null ? ` #${slot.external_spool_id}` : ''}`} />
+        <SlotLabel numeric text={remaining !== null ? t('card.remaining', { percent: Math.round(remaining) }) : t('card.unknown')} />
+      </> : <SlotLabel text={available ? t('slot.unmapped') : t('card.unavailable')} />}
     </div>
   )
 }
@@ -129,11 +132,11 @@ function LedgerFilamentSlot({ slot }: { slot: any }) {
  * not, so for a printer with a camera the URL carries a new read:cameras API
  * token (revocable in Account > API Tokens).
  */
-async function copyOverlayUrl(printer: { id: number; name: string; nickname?: string | null }, withCamera: boolean) {
+async function copyOverlayUrl(printer: { id: number; name: string; nickname?: string | null }, withCamera: boolean, t: Translate) {
   const base = `${window.location.origin}/overlay/${printer.id}`
   if (!withCamera) {
     await navigator.clipboard.writeText(base)
-    toast.success('Overlay URL copied')
+    toast.success(t('card.copied'))
     return
   }
   try {
@@ -142,14 +145,15 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
     const day = new Date().toISOString().slice(0, 10)
     const created = await apiTokens.create({ name: `OBS overlay: ${printer.nickname || printer.name} (#${printer.id}) ${day}`, scopes: ['read:cameras'], expires_days: 365 })
     await navigator.clipboard.writeText(`${base}?token=${encodeURIComponent(created.token)}`)
-    toast.success('Overlay URL copied. It includes a camera token; revoke it in Account > API Tokens.')
+    toast.success(t('card.camera_url'))
   } catch {
     await navigator.clipboard.writeText(base)
-    toast.error('Overlay URL copied without the camera: a camera token could not be created')
+    toast.error(t('card.no_camera_url'))
   }
 }
 
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const rack = isRackPrinter(printer)
   const inlineControls = !foundry && (needsYou(printer)
@@ -157,6 +161,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
     : controlActivity(printer) && <PrintControls printer={printer} inline />)
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 
+  const speedModes = useSpeedModes()
   const [syncing, setSyncing] = useState(false)
   const [activePanel, setActivePanel] = useState<PanelType>(null)
   const [commandPending, setCommandPending] = useState(false)
@@ -194,9 +199,9 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
     try {
       const receipt = action === 'lights' ? await printers.toggleLights(printerId) : await printers.setSpeed(printerId, level!)
       const accepted = action === 'lights' ? receipt?.lights_on === !target.lights_on : receipt?.success === true
-      if (stillCurrent()) setCommandOutcome({ identity, printerId, text: accepted ? 'Command accepted; printer confirmation pending' : 'Command not confirmed' })
+      if (stillCurrent()) setCommandOutcome({ identity, printerId, text: accepted ? t('control.accepted') : t('control.unknown') })
     } catch {
-      if (stillCurrent()) setCommandOutcome({ identity, printerId, text: 'Command not confirmed' })
+      if (stillCurrent()) setCommandOutcome({ identity, printerId, text: t('control.unknown') })
     } finally {
       commandBusy.current = false
       if (mounted.current) setCommandPending(false)
@@ -249,7 +254,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       onDragOver={onDragOver}
       onDragEnd={onDragEnd}
     >
-      <div className="p-3 md:p-4 border-b border-[var(--brand-border)] flex items-center justify-between gap-2 max-sm:flex-wrap">
+      <div className="p-3 md:p-4 border-b border-[var(--brand-border)] flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 md:gap-3 min-w-0">
           <div className="cursor-grab active:cursor-grabbing text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)] shrink-0">
             <GripVertical size={16} />
@@ -258,7 +263,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
             <MaintenanceBanner printerId={printer.id} maintenance={printer.maintenance ?? null} />
             <h3 className="font-display font-semibold text-base md:text-lg truncate">{printer.nickname || printer.name}</h3>
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs md:text-sm text-[var(--brand-text-muted)] truncate">{printer.model || 'Unknown model'}</span>
+              <span className="text-xs md:text-sm text-[var(--brand-text-muted)] [overflow-wrap:anywhere]">{printer.model || t('card.model')}</span>
               {isDualNozzle(printer.machine_type) && (
                 <span className="px-1.5 py-0.5 bg-purple-600/20 text-purple-400 text-[10px] rounded-full border border-purple-600/30 font-medium">{dualNozzleModelName(printer.machine_type)}</span>
               )}
@@ -269,11 +274,11 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0 max-sm:ml-auto">
-          {canDo('printers.edit') && <Button variant="ghost" size="icon" icon={Settings} onClick={() => onEdit(printer)} aria-label="Edit printer settings" />}
-          {canDo('printers.edit') && <Button variant="ghost" size="icon" icon={printer.is_active ? Power : PowerOff} onClick={() => onToggleActive(printer.id, !printer.is_active)} className={clsx(printer.is_active ? 'text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10' : 'text-[var(--brand-text-muted)] hover:bg-[var(--brand-input-bg)]')} aria-label={printer.is_active ? 'Deactivate printer' : 'Activate printer'} />}
-          {hasCamera && <Button variant="ghost" size="icon" icon={Video} onClick={() => onCameraClick?.(printer)} aria-label="View camera" />}
-          <Button variant="ghost" size="icon" icon={ExternalLink} onClick={() => copyOverlayUrl(printer, !!hasCamera || (printer.camera_source !== null && !!printer.camera_url && printer.camera_enabled !== false))} aria-label="Copy OBS overlay URL" title="Copy OBS overlay URL" />
+        <div className="flex items-center gap-1 flex-wrap max-w-full max-sm:ml-auto">
+          {canDo('printers.edit') && <Button variant="ghost" size="icon" icon={Settings} onClick={() => onEdit(printer)} aria-label={t('card.edit')} />}
+          {canDo('printers.edit') && <Button variant="ghost" size="icon" icon={printer.is_active ? Power : PowerOff} onClick={() => onToggleActive(printer.id, !printer.is_active)} className={clsx(printer.is_active ? 'text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10' : 'text-[var(--brand-text-muted)] hover:bg-[var(--brand-input-bg)]')} aria-label={printer.is_active ? t('card.deactivate') : t('card.activate')} />}
+          {hasCamera && <Button variant="ghost" size="icon" icon={Video} onClick={() => onCameraClick?.(printer)} aria-label={t('card.camera')} />}
+          <Button variant="ghost" size="icon" icon={ExternalLink} onClick={() => copyOverlayUrl(printer, !!hasCamera || (printer.camera_source !== null && !!printer.camera_url && printer.camera_enabled !== false), t)} aria-label={t('card.overlay')} title={t('card.overlay')} />
           {printer.plug_type && onPlugToggle && canControlPlug(printer) && (
             <Button
               variant="ghost"
@@ -282,19 +287,19 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
               onClick={() => { if (canControlPlug(currentPrinter.current) && !plugPending) onPlugToggle(currentPrinter.current.id) }}
               disabled={plugPending}
               className={plugStates?.[printer.id] ? 'text-green-400 hover:bg-green-900/30' : 'text-[var(--brand-text-muted)] hover:bg-[var(--brand-input-bg)]'}
-              aria-label={plugStates?.[printer.id] ? 'Power off plug' : 'Power on plug'}
+              aria-label={plugStates?.[printer.id] ? t('card.off') : t('card.on')}
             />
           )}
-          {!externallyManagedFilament && onScanSpool && <Button variant="ghost" size="icon" icon={QrCode} onClick={onScanSpool} aria-label="Scan spool QR code" />}
-          {canDo('printers.delete') && <Button variant="ghost" size="icon" icon={Trash2} onClick={() => onDelete(printer.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 hover:bg-red-900/50" aria-label="Delete printer" />}
+          {!externallyManagedFilament && onScanSpool && <Button variant="ghost" size="icon" icon={QrCode} onClick={onScanSpool} aria-label={t('card.scan')} />}
+          {canDo('printers.delete') && <Button variant="ghost" size="icon" icon={Trash2} onClick={() => onDelete(printer.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 hover:bg-red-900/50" aria-label={t('card.delete')} />}
         </div>
       </div>
       {!foundry && <ActiveHms printer={printer} noticesOnly />}
       {!foundry && <PlateCleared printer={printer} />}
-      {printer.plug_type && plugStates?.[printer.id] === undefined && <p className="px-3 text-xs text-[var(--brand-text-muted)]">State unknown</p>}
+      {printer.plug_type && plugStates?.[printer.id] === undefined && <p className="px-3 text-xs text-[var(--brand-text-muted)]">{t('slot.state')}</p>}
       {printer.plug_type && plugStates?.[printer.id] === undefined && onPlugToggle && canControlPlug(printer) && (
         <Button variant="secondary" size="sm" className="mx-3 mt-1" disabled={plugPending}
-          onClick={() => onPlugToggle(printer.id, true)}>Turn plug off</Button>
+          onClick={() => onPlugToggle(printer.id, true)}>{t('card.turn_off')}</Button>
       )}
       {plugOutcome && <p role="status" className="px-3 py-1 text-xs text-[var(--brand-text-secondary)]">{plugOutcome}</p>}
       <PauseCause printer={printer} />
@@ -302,9 +307,9 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       <div className="filament-slot-container p-3 md:p-4">
         <div className="flex items-center gap-2 mb-3 flex-wrap">
           <Palette size={14} className="text-[var(--brand-text-muted)]" />
-          <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{externallyManagedFilament ? 'Filament Ledger · read only' : 'Loaded Filaments'}</span>
+          <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{externallyManagedFilament ? t('card.ledger') : t('card.filaments')}</span>
           {slotsNeedingAttention > 0 && (
-            <span className="flex items-center gap-1 text-xs text-yellow-400" title="Slots need spool assignment">
+            <span className="flex items-center gap-1 text-xs text-yellow-400" title={t('card.assign')}>
               <AlertTriangle size={12} />
               {slotsNeedingAttention}
             </span>
@@ -314,18 +319,18 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
               onClick={handleSyncAms}
               disabled={syncing}
               className="ml-auto text-xs px-2 py-1 bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md transition-colors disabled:opacity-50"
-              title="Sync filament state from printer"
+              title={t('card.sync_title')}
             >
-              {syncing ? '\u27F3 Syncing...' : '\u21BB Sync AMS'}
+              {syncing ? t('card.syncing') : t('card.sync')}
             </button>
           ) : (
-            <span className="text-xs text-[var(--brand-text-muted)] ml-auto">{externallyManagedFilament ? 'Manage spools in Filament Ledger' : '(click to edit)'}</span>
+            <span className="text-xs text-[var(--brand-text-muted)] ml-auto">{externallyManagedFilament ? t('card.manage') : t('card.click')}</span>
           )}
           {!externallyManagedFilament && hasBambuConnection && <ReadTags key={printer.id} printer={printer} />}
         </div>
-        {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">Filament Ledger is unavailable. Spool information could not be read.</p>}
-        {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">Some slots could not be matched or read from Filament Ledger.</p>}
-        {!foundry && <AmsDrying units={printer.ams_drying} />}
+        {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">{t('card.ledger_error')}</p>}
+        {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">{t('card.partial')}</p>}
+        {!foundry && <AmsDrying t={t} units={printer.ams_drying} />}
         {rack ? <InstalledNozzles rack humidity={printer.ams_humidity} feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
           nozzles={printer.installed_nozzles} slots={printer.filament_slots} renderSlot={renderSlot} /> : (() => {
           const slots = printer.filament_slots || []
@@ -351,13 +356,13 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
         {/* H2D External Spools (Ext-L / Ext-R) */}
         {!externallyManagedFilament && isDualNozzle(printer.machine_type) && printer.external_spools && (
           <div className="mt-2 pt-2 border-t border-[var(--brand-border)]">
-            <span className="text-[10px] text-[var(--brand-text-muted)] font-medium">External Spools</span>
+            <span className="text-[10px] text-[var(--brand-text-muted)] font-medium">{t('card.external')}</span>
             <div className="grid grid-cols-2 gap-2 mt-1">
               {(['left', 'right'] as const).map(side => {
                 const ext = printer.external_spools?.[side]
                 return (
                   <div key={side} className="flex flex-wrap min-w-0 overflow-hidden items-center gap-1.5 bg-[var(--brand-input-bg)] rounded-md px-2 py-1">
-                    <span className="text-[10px] text-[var(--brand-text-muted)] uppercase w-7">Ext-{side === 'left' ? 'L' : 'R'}</span>
+                    <span className="text-[10px] text-[var(--brand-text-muted)] uppercase">{side === 'left' ? t('card.ext_left') : t('card.ext_right')}</span>
                     {ext ? (
                       <>
                         <SpoolRing color={ext.color || '#666'} level={ext.remain_percent != null ? ext.remain_percent : 100} size={16} />
@@ -389,14 +394,14 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
-                <PrinterStatusBadge printer={printer} testId="printer-status" classic={
+                <PrinterStatusBadge localized printer={printer} testId="printer-status" classic={
                   <div data-printer-state={classicFooterState(printer, online)} className="flex items-center gap-1.5">
                     <div className={`w-1.5 h-1.5 rounded-full ${stateError ? "bg-[var(--status-failed)]" : online ? "bg-[var(--status-completed)]" : "bg-[var(--brand-text-muted)]"}`}></div>
                     <span
                       data-testid="printer-status"
                       className={stateError ? "text-[var(--status-failed)]" : online ? "text-[var(--status-completed)]" : "text-[var(--brand-text-muted)]"}
                     >
-                      {stateError ? "Error" : online ? "Online" : "Offline"}
+                      {stateError ? t('common.error') : online ? t('printers.online') : t('printers.offline')}
                     </span>
                   </div>
                 } />
@@ -405,7 +410,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
                     onClick={(e) => { e.stopPropagation(); void sendCardCommand('lights') }}
                     disabled={commandPending}
                     className={`p-0.5 rounded-md transition-colors ${printer.lights_on ? 'text-yellow-400 hover:text-yellow-300' : 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]'}`}
-                    aria-label={printer.lights_on ? 'Turn lights off' : 'Turn lights on'}
+                    aria-label={printer.lights_on ? t('card.light_off') : t('card.light_on')}
                   >
                     <Lightbulb size={14} />
                   </button>
@@ -416,23 +421,23 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
                   <PrinterNumber as="span"
                     data-testid="printer-nozzle-temp"
                     className={isHeating ? "text-orange-400" : ""}
-                    title={nozTarget && nozTarget > 0 ? `Nozzle: ${nozTemp}°/${nozTarget}°C` : `Nozzle: ${nozTemp}°C`}
+                    title={t('card.nozzle', { temp: nozTarget && nozTarget > 0 ? `${nozTemp}°/${nozTarget}` : nozTemp })}
                   >
-                    Nozzle {nozTemp}°{nozTarget && nozTarget > 0 ? `/${nozTarget}°` : ''}
+                    {t('printers.nozzle_temp')} {nozTemp}°{nozTarget && nozTarget > 0 ? `/${nozTarget}°` : ''}
                   </PrinterNumber>
                 )}
                 {isDualNozzle(printer.machine_type) && nozTemp != null && (
                   <>
-                    <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title="Left Nozzle">
-                      L {nozTemp}°{nozTarget && nozTarget > 0 ? `/${nozTarget}°` : ''}
+                    <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title={t('card.left')}>
+                      {t('card.l')} {nozTemp}°{nozTarget && nozTarget > 0 ? `/${nozTarget}°` : ''}
                     </PrinterNumber>
                     {(() => {
                       const n1 = printer.h2d_nozzles?.nozzle_1
                       const n1t = n1?.temp != null ? Math.round(n1.temp) : null
                       const n1tt = n1?.target != null ? Math.round(n1.target) : null
                       return (
-                        <span className={(n1tt && n1tt > 0) ? "text-orange-400" : "text-[var(--brand-text-secondary)]"} title="Right Nozzle">
-                          R {n1t != null ? `${n1t}°${n1tt && n1tt > 0 ? `/${n1tt}°` : ''}` : '—'}
+                        <span className={(n1tt && n1tt > 0) ? "text-orange-400" : "text-[var(--brand-text-secondary)]"} title={t('card.right')}>
+                          {t('card.r')} {n1t != null ? `${n1t}°${n1tt && n1tt > 0 ? `/${n1tt}°` : ''}` : '—'}
                         </span>
                       )
                     })()}
@@ -442,9 +447,9 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
                   <PrinterNumber as="span"
                     data-testid="printer-bed-temp"
                     className={bedTarget && bedTarget > 0 ? "text-orange-400" : ""}
-                    title={bedTarget && bedTarget > 0 ? `Bed: ${bedTemp}°/${bedTarget}°C` : `Bed: ${bedTemp}°C`}
+                    title={t('card.bed', { temp: bedTarget && bedTarget > 0 ? `${bedTemp}°/${bedTarget}` : bedTemp })}
                   >
-                    Bed {bedTemp}°{bedTarget && bedTarget > 0 ? `/${bedTarget}°` : ''}
+                    {t('printers.bed_temp')} {bedTemp}°{bedTarget && bedTarget > 0 ? `/${bedTarget}°` : ''}
                   </PrinterNumber>
                 )}
                 {stage && (
@@ -457,8 +462,8 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       </div>
       {!foundry && isActivePrintState(printer) ? (
         <div className={clsx("px-3 md:px-4 py-2 border-t border-[var(--brand-border)]", platePictureUrl && "relative pr-[76px] md:pr-[84px] min-h-[72px]")}>
-          {platePictureUrl && <img data-testid="plate-picture" src={platePictureUrl} alt="Plate preview of the running print" width={56} height={56} className="absolute top-2 right-3 md:right-4 w-14 h-14 object-contain rounded bg-[var(--brand-content-bg)]" />}
-          <p className="text-sm font-medium truncate mb-1">{displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file })}</p>
+          {platePictureUrl && <img data-testid="plate-picture" src={platePictureUrl} alt={t('card.preview')} width={56} height={56} className="absolute top-2 right-3 md:right-4 w-14 h-14 object-contain rounded bg-[var(--brand-content-bg)]" />}
+          <p className="text-sm font-medium truncate mb-1">{displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file }, t('common.unnamed_print'))}</p>
           <LivePrintValues printer={printer} />
           {inlineControls}
         </div>
@@ -466,9 +471,9 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       {/* Bambu speed control — active prints only */}
       {mayControl(printer, true) && (
         <div className="px-3 md:px-4 py-2 space-y-2 border-t border-[var(--brand-border)]">
-            <p className="text-xs">Selected mode: {speedModes[selectedSpeed - 1]}</p>
+            <p className="text-xs">{t('card.mode', { mode: speedModes[selectedSpeed - 1] })}</p>
             <input type="range" min="1" max="4" step="1" value={selectedSpeed}
-              aria-label="Print speed mode" aria-valuetext={speedModes[selectedSpeed - 1]}
+              aria-label={t('card.speed')} aria-valuetext={speedModes[selectedSpeed - 1]}
               disabled={commandPending} className="w-full min-h-8"
               onChange={event => {
                 const level = Number(event.target.value)
@@ -480,7 +485,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
               {speedModes.map(mode => <span key={mode}>{mode}</span>)}
             </div>
             <button disabled={commandPending} className="min-h-11 px-3 py-2 rounded-md text-xs bg-[var(--brand-input-bg)] disabled:opacity-50"
-              onClick={event => { event.stopPropagation(); void sendCardCommand('speed', selectedSpeed) }}>Apply speed</button>
+              onClick={event => { event.stopPropagation(); void sendCardCommand('speed', selectedSpeed) }}>{t('card.apply')}</button>
         </div>
       )}
       {commandOutcome?.identity === JSON.stringify(getCurrentUser()) && commandOutcome.printerId === printer.id && (
@@ -488,29 +493,29 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       )}
       {/* Data & Diagnostics toolbar */}
       <div className="px-3 md:px-4 py-2 border-t border-[var(--brand-border)] flex flex-wrap items-center gap-1">
-        <span className="text-xs text-[var(--brand-text-secondary)] mr-1">Data</span>
+        <span className="text-xs text-[var(--brand-text-secondary)] mr-1">{t('card.data')}</span>
         <button onClick={() => setActivePanel(activePanel === 'ams' ? null : 'ams')}
           className={clsx('p-1.5 text-xs flex items-center gap-1 transition-colors',
             activePanel === 'ams' ? 'text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]')}
-          aria-label="AMS environment data" aria-pressed={activePanel === 'ams'}>
+          aria-label={t('card.environment')} aria-pressed={activePanel === 'ams'}>
           <Thermometer size={14} /> <span className="hidden sm:inline">AMS</span>
         </button>
         <button onClick={() => setActivePanel(activePanel === 'telemetry' ? null : 'telemetry')}
           className={clsx('p-1.5 text-xs flex items-center gap-1 transition-colors',
             activePanel === 'telemetry' ? 'text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]')}
-          aria-label="Print telemetry" aria-pressed={activePanel === 'telemetry'}>
-          <Activity size={14} /> <span className="hidden sm:inline">Telemetry</span>
+          aria-label={t('card.print_data')} aria-pressed={activePanel === 'telemetry'}>
+          <Activity size={14} /> <span className="hidden sm:inline">{t('card.telemetry')}</span>
         </button>
         <button onClick={() => setActivePanel(activePanel === 'nozzle' ? null : 'nozzle')}
           className={clsx('p-1.5 text-xs flex items-center gap-1 transition-colors',
             activePanel === 'nozzle' ? 'text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]')}
-          aria-label="Nozzle lifecycle" aria-pressed={activePanel === 'nozzle'}>
-          <CircleDot size={14} /> <span className="hidden sm:inline">Nozzle</span>
+          aria-label={t('card.lifecycle')} aria-pressed={activePanel === 'nozzle'}>
+          <CircleDot size={14} /> <span className="hidden sm:inline">{t('printers.nozzle_temp')}</span>
         </button>
         <button onClick={() => setActivePanel(activePanel === 'hms' ? null : 'hms')}
           className={clsx('p-1.5 text-xs flex items-center gap-1 transition-colors',
             activePanel === 'hms' ? 'text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]')}
-          aria-label="HMS error history" aria-pressed={activePanel === 'hms'}>
+          aria-label={t('card.hms')} aria-pressed={activePanel === 'hms'}>
           <AlertTriangle size={14} /> <span className="hidden sm:inline">HMS</span>
         </button>
       </div>

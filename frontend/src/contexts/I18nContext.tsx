@@ -1,16 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { fetchAPI } from '../api'
 
-// Import translations
-import en from '../i18n/en.json'
-import de from '../i18n/de.json'
-import ja from '../i18n/ja.json'
-import es from '../i18n/es.json'
-import it from '../i18n/it.json'
-
-type Locale = 'en' | 'de' | 'ja' | 'es' | 'it'
-const translations: Record<Locale, Record<string, string>> = { en, de, ja, es, it }
-const isSupportedLocale = (value: unknown): value is Locale => typeof value === 'string' && Object.prototype.hasOwnProperty.call(translations, value)
+import { english, isSupportedLocale, translator, type Locale, type Translate } from '../i18n/translate'
 
 const LANGUAGES = [
   { code: 'en', name: 'English', flag: '🇺🇸' },
@@ -23,7 +14,8 @@ const LANGUAGES = [
 interface I18nValue {
   locale: Locale;
   setLocale: (locale: string) => Promise<void>;
-  t: (key: string, fallback?: string) => string;
+  t: Translate;
+  formatLocale?: string;
   LANGUAGES: typeof LANGUAGES;
 }
 const I18nContext = createContext<I18nValue | null>(null)
@@ -72,17 +64,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const t = useCallback((key: string, fallback?: string) => {
-    const current = translations[locale]
-    if (current && current[key]) return current[key]
-    // Fallback to English
-    if (translations.en[key]) return translations.en[key]
-    // Fallback to provided default or key itself
-    return fallback || key
-  }, [locale])
+  const t = useMemo(() => translator(locale), [locale])
 
   return (
-    <I18nContext.Provider value={{ locale, setLocale: changeLocale, t, LANGUAGES }}>
+    <I18nContext.Provider value={{ locale, formatLocale: locale === 'en' ? undefined : locale, setLocale: changeLocale, t, LANGUAGES }}>
       {children}
     </I18nContext.Provider>
   )
@@ -93,7 +78,7 @@ export function useTranslation(): I18nValue {
   if (!ctx) {
     // Fallback for components outside provider
     return {
-      t: (key, fallback) => translations.en[key] || fallback || key,
+      t: english,
       locale: 'en',
       setLocale: async () => {},
       LANGUAGES

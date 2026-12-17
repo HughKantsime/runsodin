@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, type ReactNode } from 'react'
 import { isRackPrinter } from '../../utils/shared'
 import { useQuery } from '@tanstack/react-query'
@@ -17,12 +18,13 @@ export function usePrinterJobs() {
   return { prints: prints.data || [], queue: queue.data || [], error: prints.isError || queue.isError }
 }
 export function ManagedPrinter({ printer, children, selection }: { printer: Printer; children: ReactNode; selection?: ReactNode }) {
+  const { t } = useTranslation()
   const { prints, queue } = usePrinterJobs()
   const now = useNow()
   const [editingRack, setEditingRack] = useState(false)
   const rack = isRackPrinter(printer)
   return <PrinterCard rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<PauseCause printer={printer} className="f-pause-cause" />}>
-    <details className="f-management" onToggle={rack ? e => setEditingRack(e.currentTarget.open) : undefined}><summary>Controls and settings</summary><PauseCauseSuppressed.Provider value={true}>{(!rack || editingRack) && children}</PauseCauseSuppressed.Provider></details>
+    <details className="f-management" onToggle={rack ? e => setEditingRack(e.currentTarget.open) : undefined}><summary>{t('floor.controls')}</summary><PauseCauseSuppressed.Provider value={true}>{(!rack || editingRack) && children}</PauseCauseSuppressed.Provider></details>
   </PrinterCard>
 }
 export function ManagedRows({ printers }: { printers: Printer[] }) {

@@ -1,3 +1,4 @@
+import { english } from '../i18n/translate'
 // The farm's time zone (Settings > General): the server counts "today" and daily totals in it.
 // Instants are still shown in each viewer's own zone; these helpers only say when the two differ.
 
@@ -19,11 +20,11 @@ export function zoneShortName(zone: string, at: Date = new Date()): string {
 
 /** "farm time, EST" when the farm's day starts at a different moment from the viewer's; '' when
  *  the two zones are on the same clock right now, or the farm zone is not known yet. */
-export function farmDayNote(farmZone: string | null | undefined, viewerZone: string, at: Date = new Date()): string {
+export function farmDayNote(farmZone: string | null | undefined, viewerZone: string, at: Date = new Date(), t = english): string {
   if (!farmZone || farmZone === viewerZone) return ''
   const farm = zoneOffsetMinutes(farmZone, at)
   if (farm === null || farm === zoneOffsetMinutes(viewerZone, at)) return ''
-  return `farm time, ${zoneShortName(farmZone, at)}`
+  return t('dashboard.farm', { zone: zoneShortName(farmZone, at) })
 }
 
 /** The IANA time zone this browser is set to. */

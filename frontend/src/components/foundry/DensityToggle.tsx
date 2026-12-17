@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { readPreference, writePreference } from '../../hooks/themePreferences'
 export type Density = 'comfortable' | 'compact'
@@ -20,6 +21,7 @@ export function useDensity() {
   }] as const
 }
 export default function DensityToggle() {
+  const { t } = useTranslation()
   const [density, setDensity] = useDensity()
-  return <div className="f-density" role="group" aria-label="Density">{(['comfortable', 'compact'] as const).map(value => <button type="button" key={value} aria-pressed={density === value} onClick={() => setDensity(value)}>{value === 'comfortable' ? 'Comfortable' : 'Compact'}</button>)}</div>
+  return <div className="f-density" role="group" aria-label={t('theme.density')}>{(['comfortable', 'compact'] as const).map(value => <button type="button" key={value} aria-pressed={density === value} onClick={() => setDensity(value)}>{value === 'comfortable' ? t('theme.comfortable') : t('theme.compact')}</button>)}</div>
 }

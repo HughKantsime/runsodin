@@ -1,14 +1,6 @@
+import { english } from '../../i18n/translate'
 import type { Printer } from '../../types/printer'
 import { materialLabel } from '../../utils/shared'
-
-const messages = {
-  checking: 'Getting ready to dry',
-  drying: 'Drying',
-  cooling: 'Cooling after drying',
-  stopping: 'Stopping drying',
-  error: 'Drying fault. Check the AMS.',
-  heat_out_of_control: 'The AMS cannot stop heating. Go to the printer now.',
-}
 
 function timeLeft(minutes: number) {
   const hours = Math.floor(minutes / 60)
@@ -16,15 +8,20 @@ function timeLeft(minutes: number) {
   return [hours && `${hours} h`, rest && `${rest} min`].filter(Boolean).join(' ')
 }
 
-export default function AmsDrying({ units }: { units?: Printer['ams_drying'] }) {
+export default function AmsDrying({ units, t = english }: { units?: Printer['ams_drying']; t?: typeof english }) {
+  const messages = {
+    checking: t('drying.preparing'), drying: t('drying.active'), cooling: t('drying.cooling'),
+    stopping: t('drying.stopping'), error: t('drying.error'), heat_out_of_control: t('drying.heat'),
+  }
   return <>{units?.map(({ unit, label, status, minutes_left, target_temp_c, filament }) => {
     if (!status || status === 'off' || !messages[status]) return null
     const warning = status === 'error' || status === 'heat_out_of_control'
-    const left = status === 'drying' && minutes_left > 0 ? `, ${timeLeft(minutes_left)} left` : ''
+    const message = status === 'drying' && minutes_left > 0
+      ? t('drying.remaining', { time: timeLeft(minutes_left) }) : messages[status]
     return <p key={unit} role={warning ? 'alert' : 'status'}
       className={`my-2 min-w-0 text-sm [overflow-wrap:anywhere] ${warning ? 'rounded border border-amber-500 p-2 font-semibold' : ''}`}>
-      {label || `AMS ${unit + 1}`} · {messages[status]}{left}
-      {status === 'drying' && target_temp_c != null && <> · <span className="sr-only">Target temperature </span>{target_temp_c} °C</>}
+      {label || `AMS ${unit + 1}`} · {message}
+      {status === 'drying' && target_temp_c != null && <> · <span className="sr-only">{t('drying.target')} </span>{target_temp_c} °C</>}
       {status === 'drying' && filament && <> · {materialLabel(filament)}</>}
     </p>
   })}</>

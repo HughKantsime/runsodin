@@ -1,3 +1,4 @@
+import { english } from '../i18n/translate'
 import { useEffect, useReducer } from 'react'
 import type { Printer, PrintControlAction } from '../types/printer'
 
@@ -17,8 +18,8 @@ export function controlActivity(printer: { gcode_state?: string | null }) {
   return null
 }
 
-export function actionName(action: PrintControlAction) {
-  return action.charAt(0).toUpperCase() + action.slice(1)
+function actionName(action: PrintControlAction, t = english) {
+  return action === 'pause' ? t('emergency.pause') : action === 'resume' ? t('emergency.resume') : t('control.stop')
 }
 export function activeControl(printer?: Printer) {
   const record = printer?.pending_control
@@ -41,14 +42,14 @@ export function useControlDeadlines(printers: Printer[] = []) {
   }, [nextDeadline])
 }
 
-export function pendingMessage(printer?: Printer) {
+export function pendingMessage(printer?: Printer, t = english) {
   const action = activeControl(printer)?.action
-  return action && `${actionName(action)} sent, waiting for the printer`
+  return action && t('control.pending', { action: actionName(action, t) })
 }
-export function controlLabel(printer: Printer | undefined, action: PrintControlAction) {
-  return actionName(action) + (printer?.unproven_controls?.includes(action) ? ' (unproven)' : '')
+export function controlLabel(printer: Printer | undefined, action: PrintControlAction, t = english) {
+  if (!printer?.unproven_controls?.includes(action)) return actionName(action, t)
+  return action === 'pause' ? t('control.pause_unproven') : action === 'resume' ? t('control.resume_unproven') : t('control.stop_unproven')
 }
-export const unprovenHelp = 'ODIN has not yet proven this command on this printer model; watch the printer and use its touchscreen if nothing happens.'
-export function unavailableMessage(action: PrintControlAction) {
-  return `${actionName(action)} from ODIN does not work on this printer model. Use the printer's touchscreen.`
+export function unavailableMessage(action: PrintControlAction, t = english) {
+  return t('control.unavailable', { action: actionName(action, t) })
 }
