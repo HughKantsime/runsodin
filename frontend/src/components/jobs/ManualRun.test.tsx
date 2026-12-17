@@ -220,3 +220,21 @@ it('refreshes the selected print every ten seconds while the dialog is open', as
     vi.useRealTimers()
   }
 })
+
+it.each(['pending', 'scheduled'] as const)('releases a held %s job without starting or sending it', async status => {
+  show(<table><tbody><JobRow job={{ ...job, status, hold: true, printer_id: 9, waiting_reason: { code: 'on_hold' } }}
+    onAction={vi.fn()} isSelected={false} onToggleSelect={vi.fn()} /></tbody></table>)
+  expect(screen.getByText('On hold until it is released')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Start by hand' })).toBeNull()
+  expect(document.querySelector('.job-dispatch')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Release hold' }))
+  await waitFor(() => expect(mockFetch).toHaveBeenCalledWith('/jobs/7', { method: 'PATCH', body: '{"hold":false}' }))
+  expect(posts()).toHaveLength(0)
+})
+
+it('shows a held job to someone who may start but may not edit', () => {
+  vi.mocked(canDo).mockImplementation(action => action === 'jobs.start')
+  show(<ManualRun job={{ ...job, hold: true }} />)
+  expect(screen.getByText('On hold until it is released')).toBeVisible()
+  expect(screen.queryByRole('button')).toBeNull()
+})

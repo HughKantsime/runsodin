@@ -11,8 +11,12 @@ test('tries same-origin MJPEG first and keeps a loaded stream', () => {
   expect(screen.getByRole('status')).toHaveTextContent('Live video (MJPEG) over this connection')
   act(() => vi.advanceTimersByTime(20000))
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/9/mjpeg')
-  expect(vi.getTimerCount()).toBe(0)
+  expect(screen.getByRole('status')).toHaveTextContent('No new picture since')
+  fireEvent.load(screen.getByRole('img'))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(screen.getByRole('status')).toHaveTextContent('Live video')
   unmount()
+  expect(vi.getTimerCount()).toBe(0)
 })
 test.each(['error', 'timeout'])('falls back on MJPEG %s, refreshes snapshots, and stops when disabled', failure => {
   vi.useFakeTimers()
@@ -41,7 +45,7 @@ test('camera changes and unmount clear the previous transport and timer', () => 
   rerender(<CameraFallback cameraId={10} active />)
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/10/mjpeg')
   expect(screen.getByRole('status')).toHaveTextContent('Connecting')
-  expect(vi.getTimerCount()).toBe(1)
+  expect(vi.getTimerCount()).toBe(2)
   unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -61,7 +65,7 @@ test('a decoded MJPEG frame satisfies the timeout even without a load event', ()
   act(() => vi.advanceTimersByTime(5000))
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/9/mjpeg')
   expect(screen.getByRole('status')).toHaveTextContent('Live video (MJPEG) over this connection')
-  expect(vi.getTimerCount()).toBe(0)
+  expect(vi.getTimerCount()).toBe(2)
 })
 
 test('Foundry hides undecoded images and removes failed snapshots, while allowing a retry', () => {
@@ -75,4 +79,21 @@ test('Foundry hides undecoded images and removes failed snapshots, while allowin
   expect(container.querySelector('img')).toHaveStyle({ visibility: 'hidden' })
   fireEvent.load(container.querySelector('img')!)
   expect(screen.getByRole('img')).toBeVisible()
+})
+
+test('a changing MJPEG image stays live in browsers with no per-frame load event', () => {
+  vi.useFakeTimers()
+  let sample = 0
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(), getImageData: () => ({ data: new Uint8ClampedArray([sample++]) }),
+  } as any)
+  try {
+    render(<CameraFallback cameraId={9} active />)
+    const img = screen.getByRole('img')
+    Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
+    fireEvent.load(img)
+    act(() => vi.advanceTimersByTime(30000))
+    expect(sample).toBeGreaterThan(1)
+    expect(screen.getByRole('status')).toHaveTextContent('Live video')
+  } finally { context.mockRestore() }
 })

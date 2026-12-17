@@ -76,6 +76,7 @@ class AlertResponse(BaseModel):
     printer_name: Optional[str] = None
     job_name: Optional[str] = None
     spool_name: Optional[str] = None
+    condition_active: Optional[bool] = None
 
 
 class AlertSummary(BaseModel):

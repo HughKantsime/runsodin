@@ -38,9 +38,9 @@ const due = { task_name: 'Lubricate rails', status: 'overdue', progress_percent:
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); api.language.mockResolvedValue({}) })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks() })
 
-it('F16-16.5-01 exposes the advertised five locale codes and 7744 English keys', () => {
+it('F16-16.5-01 exposes the advertised five locale codes and 7751 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
-  expect(Object.keys(en)).toHaveLength(7744)
+  expect(Object.keys(en)).toHaveLength(7751)
   for (const catalog of Object.values(catalogs)) {
     expect(Object.values(catalog).every(value => typeof value === 'string' && value.length > 0)).toBe(true)
     expect(Object.keys(catalog).sort()).toEqual(Object.keys(en).sort())
@@ -107,4 +107,13 @@ it('renders the dashboard without a settlement link when no filament is unaccoun
   await waitFor(() => expect(client.getQueryState(['archive-accounting-summary'])?.status).toBe('success'))
   expect(screen.queryByRole('link', { name: /filament settled/i })).not.toBeInTheDocument()
   expect(screen.queryByText("This section couldn't load")).not.toBeInTheDocument()
+})
+
+it('links the unread subset separately from current warnings and the full history', async () => {
+  const { client } = showDashboard()
+  client.setQueryData(['dash-alert-summary'], { total: 400, print_failed: 0, spool_low: 399, maintenance_overdue: 1 })
+  client.setQueryData(['alert-summary'], { total: 1, print_failed: 0, spool_low: 1, maintenance_overdue: 0 })
+  expect(await screen.findByRole('link', { name: /Unread alerts for failed prints.*400/ })).toHaveAttribute('href', '/alerts?filter=dashboard')
+  expect(await screen.findByRole('link', { name: /Alert history/ })).toHaveAttribute('href', '/alerts')
+  expect(screen.getByRole('link', { name: /1 Spool Low alert/ })).toHaveAttribute('href', '/alerts?filter=current&alert_type=spool_low')
 })

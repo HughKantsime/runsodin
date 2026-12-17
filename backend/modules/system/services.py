@@ -3,6 +3,11 @@ from .backup_failure_alerts import is_admin_database_alert
 from .update_check import run_check
 
 
+def alert_task_stages(db, printers, now):
+    from .maintenance_status import alert_task_stages as stages
+    return stages(db, printers, now)
+
+
 def check_disk_space(session_factory):
     from .disk_space_alerts import check_disk_space as check
     check(session_factory)

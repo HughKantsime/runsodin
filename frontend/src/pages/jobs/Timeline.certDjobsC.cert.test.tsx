@@ -8,10 +8,10 @@ import { MemoryRouter } from 'react-router-dom'
 import Timeline from './Timeline'
 import wire from '../../test-fixtures/certD-jobsC-wire.json'
 
-const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn() }))
+const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn(), list: vi.fn() }))
 vi.mock('../../api', () => ({
   timeline: { get: api.timeline }, printers: { list: vi.fn(async () => wire.printers) },
-  jobActions: { move: vi.fn() }, jobs: { get: api.get }, printJobs: { get: vi.fn() },
+  jobActions: { move: vi.fn() }, jobs: { get: api.get, list: api.list }, printJobs: { get: vi.fn() },
 }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
@@ -73,4 +73,13 @@ it('F04-4.7-02 job detail drawer for a completed job shows its actual print dura
   expect(screen.getByText(/2h 30m/)).toBeInTheDocument()
   expect(screen.getByText('Actual duration').closest('div')).toHaveTextContent('Actual duration2h 30m')
   expect(screen.getByText('Estimated').closest('div')).toHaveTextContent('Estimated2h') // wire duration_hours 2.0 kept
+})
+
+it('uses each matching Jobs total even with printers but no scheduled work', async () => {
+  api.timeline.mockResolvedValue({ ...wire.timeline, slots: [] })
+  api.list.mockImplementation(async (_statuses, _org, params, total) => { total(params.held ? 4 : 800); return [] })
+  mount()
+  expect(await screen.findByRole('link', { name: 'Pending (800)' })).toHaveAttribute('href', '/jobs?status=pending')
+  expect(screen.getByRole('link', { name: 'Held (4)' })).toHaveAttribute('href', '/jobs?held=1')
+  expect(api.list).toHaveBeenCalledWith(['pending'], null, expect.objectContaining({ limit: 1, held: false }), expect.any(Function))
 })

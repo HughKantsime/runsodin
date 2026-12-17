@@ -23,7 +23,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 2,
@@ -41,7 +42,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 1,
@@ -59,7 +61,8 @@
         "created_at": "2026-10-14T08:00:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?severity=critical&limit=25": [
@@ -79,7 +82,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?severity=warning&limit=25": [
@@ -99,7 +103,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?severity=info&limit=25": [
@@ -119,7 +124,8 @@
         "created_at": "2026-10-14T08:00:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?is_read=false&limit=25": [
@@ -139,7 +145,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 2,
@@ -157,7 +164,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 1,
@@ -175,7 +183,8 @@
         "created_at": "2026-10-14T08:00:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?limit=10": [
@@ -195,7 +204,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 2,
@@ -213,7 +223,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 1,
@@ -231,7 +242,8 @@
         "created_at": "2026-10-14T08:00:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts/digest-status": {
@@ -269,7 +281,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 1,
@@ -287,7 +300,8 @@
         "created_at": "2026-10-14T08:00:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "DELETE /alerts/1": {
@@ -324,7 +338,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?is_dismissed=true&limit=25": [
@@ -344,7 +359,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ],
     "GET /alerts?include_dismissed=true&limit=25": [
@@ -364,7 +380,8 @@
         "created_at": "2026-10-14T08:10:00",
         "printer_name": "P1S-09",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       },
       {
         "id": 2,
@@ -382,7 +399,8 @@
         "created_at": "2026-10-14T08:05:00",
         "printer_name": "P1S-10",
         "job_name": null,
-        "spool_name": null
+        "spool_name": null,
+        "condition_active": null
       }
     ]
   },

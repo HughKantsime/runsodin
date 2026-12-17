@@ -138,7 +138,7 @@ it.each(['classic', 'foundry'])('5/6: %s spool title is reachable by tap and unk
   mount(<SpoolCard spool={{ id: 1, filament_brand: 'Bambu Lab', filament_name: name, status: 'active' } as any} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />)
   fireEvent.click(screen.getByRole('button', { name: 'Show full filament name' }))
   expect(within(screen.getByRole('dialog', { name: 'Filament name' })).getByText(`Bambu Lab ${name}`)).toBeVisible()
-  expect(screen.getByText('Unknown color')).toHaveClass('whitespace-nowrap')
+  expect(screen.getByText('Unknown color').closest('.whitespace-nowrap')).not.toBeNull()
 })
 it('7: AMS selection shows the complete name without a nested expansion button', () => {
   document.documentElement.dataset.themeFamily = 'foundry'
@@ -173,7 +173,7 @@ it.each(['classic', 'foundry'])('3: %s keeps a 900-character note clamped while 
 it.each(['classic', 'foundry'])('6: %s unknown color does not wrap and a fitting spool title needs no control', family => {
   document.documentElement.dataset.themeFamily = family
   mount(<SpoolCard spool={{ id: 1, filament_name: 'PLA', status: 'active' } as any} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />)
-  expect(screen.getByText('Unknown color')).toHaveClass('whitespace-nowrap')
+  expect(screen.getByText('Unknown color').closest('.whitespace-nowrap')).not.toBeNull()
   expect(screen.queryByRole('button', { name: 'Show full filament name' })).toBeNull()
   expect(screen.getByRole('heading').firstElementChild).toHaveClass('line-clamp-2', 'md:line-clamp-3')
 })

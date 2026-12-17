@@ -1,3 +1,4 @@
+import { ReleaseHold } from './JobAmsMapping'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -9,12 +10,16 @@ import type { Job } from '../../types'
 import FilePrintRecord from './FilePrintRecord'
 import { Button, Modal } from '../ui'
 
-type Props = { job: Job; printerName?: string; onUpdated?: () => void }
+type Props = { holdExplained?: boolean; job: Job; printerName?: string; onUpdated?: () => void }
 
-export default function ManualRun({ job, printerName, onUpdated }: Props) {
+export default function ManualRun({ job, printerName, onUpdated, holdExplained }: Props) {
   const { t } = useTranslation()
   const [dialog, setDialog] = useState<string | null>(null)
   const starting = job.status === 'pending' || job.status === 'scheduled'
+  if (starting && job.hold) return <>
+    {!holdExplained && <span className="text-xs">{t('waiting.hold')}</span>}
+    <ReleaseHold jobId={job.id} loads={job.ams_preview?.planned_loads} onUpdated={onUpdated} />
+  </>
   if (starting ? !canDo('jobs.start') : job.status !== 'printing' || !canDo('jobs.complete')) return null
   const label = starting ? t('jobRun.start_by_hand') : t('jobRun.mark_complete')
   const stop = (event: SyntheticEvent) => event.stopPropagation()

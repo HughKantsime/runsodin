@@ -28,7 +28,7 @@ function installWire() {
     if (afterDismiss && key === 'GET /alerts?limit=25') key += ' (after dismiss)'
     if (method === 'PATCH' && path.endsWith('/read')) afterRead = true
     if (method === 'PATCH' && path.endsWith('/dismiss')) afterDismiss = true
-    const body = exchanges[key]
+    const body = path === '/alerts/unread-count' ? fixture.unread_counts[afterRead ? 1 : 0] : exchanges[key]
     return new Response(JSON.stringify(body ?? { detail: `unmapped ${key}` }), { status: body === undefined ? 500 : 200, headers: { 'Content-Type': 'application/json' } })
   }) as any
 }
@@ -116,7 +116,7 @@ test('CertENotif: a dismissed alert stays gone after reload and is listed under 
   // Reload: the server's default list (captured after the dismiss) no longer contains it.
   cleanup(); show()
   await screen.findByText(TITLES[0])
-  expect(calls[calls.length - 1]).toEqual({ method: 'GET', path: '/alerts?limit=25' })
+  expect(calls.filter(call => call.path === '/alerts?limit=25')).toHaveLength(2)
   expect(screen.queryByText(TITLES[1])).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Dismissed' }))
   await waitFor(() => expect(calls[calls.length - 1]).toEqual({ method: 'GET', path: '/alerts?is_dismissed=true&limit=25' }))

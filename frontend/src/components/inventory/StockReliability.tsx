@@ -1,3 +1,6 @@
+import StockSection from './StockSection'
+import SpoolColor, { colorCode } from './SpoolColor'
+import type { Spool } from '../../types'
 import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { materialLabel } from '../../utils/shared'
@@ -11,7 +14,7 @@ import { Button, Modal } from '../ui'
 import { canDo } from '../../permissions'
 import type { PurchasePrincipal } from './PurchaseEvidenceModal'
 
-export default function StockReliability({ orgId }: { orgId?: number | null }) {
+export default function StockReliability({ orgId, inventory = [] }: { orgId?: number | null; inventory?: Spool[] }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const { data: principal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
@@ -30,7 +33,17 @@ export default function StockReliability({ orgId }: { orgId?: number | null }) {
     onSuccess: () => { client.invalidateQueries({ queryKey: ['spools'] }); setEditing(null) } })
   const receive = useMutation({ mutationFn: spools.receive, retry: false,
     onSuccess: result => { client.invalidateQueries({ queryKey: ['spools'] }); setReceived(result.spools.map(s => s.id)); setReceiving(false) } })
-  return <section data-reorder-stock className="mb-6 space-y-3" aria-label={t('stock.reorder')}>
+  // A named reorder group can include different shades. Only show an unambiguous code.
+  const colors = new Map<string, string | null>()
+  for (const spool of inventory) {
+    const hex = colorCode(spool.color_hex) || colorCode(spool.filament_color_hex)
+    if (!hex || !spool.color_name) continue
+    const key = [spool.filament_material || 'UNKNOWN', spool.color_name.trim()].join(':').toUpperCase()
+    colors.set(key, colors.has(key) && colors.get(key) !== hex ? null : hex)
+  }
+  return <StockSection section="reorder" title={rollup.isError ? t('stock.failed') : t('stock.to_order')}
+    count={rollup.data?.filter(row => row.reorder).length}>
+    <section data-reorder-stock className="mb-6 space-y-3" aria-label={t('stock.reorder')}>
     <div className="flex flex-wrap gap-3 items-center"><h2 className="text-lg">{t('stock.overview')}</h2>
       {editable && <Button onClick={() => { setReceived([]); setBulk(true) }}>{t('stock.bulk')}</Button>}
       {editable && <Button onClick={() => { receive.reset(); setReceived([]); setReceiving(true) }}>{t('stock.receive')}</Button>}
@@ -40,9 +53,10 @@ export default function StockReliability({ orgId }: { orgId?: number | null }) {
     {rollup.isError && <p role="alert">{t('stock.failed')} <button onClick={() => rollup.refetch()}>{t('common.retry')}</button></p>}
     {rollup.data?.length === 0 && <p>{t('stock.empty')}</p>}
     {rollup.data && <div tabIndex={0} role="region" aria-label={t('stock.reorder')} className="overflow-x-auto"><Table className="w-full text-sm text-left">
-      <thead><tr>{[t('spools.material'), t('spools.color'), t('stock.sealed'), t('stock.open'), t('stock.total'), t('stock.threshold'), t('stock.order')].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+      <thead><tr>{[t('spools.material'), t('spools.color'), t('stock.sealed'), t('stock.open'), t('stock.total'), t('stock.threshold'), t('stock.order')].map(label => <th scope="col" key={label} className="p-2">{label}</th>)}</tr></thead>
       <tbody>{rollup.data.map(row => <tr key={`${row.material}:${row.color}`}>
-        <td className="p-2">{materialLabel(row.material)}</td><td className="p-2">{row.color_name || row.color}</td>
+        <td className="p-2">{materialLabel(row.material)}</td><td className="p-2"><SpoolColor label={row.color_name || row.color}
+          hex={colors.get(`${row.material}:${row.color}`) || colorCode(row.color)} /></td>
         <td className="p-2">{t('stock.rolls', { count: row.sealed_rolls, weight: row.sealed_g.toFixed(0) })}</td><td className="p-2">{row.open_g.toFixed(0)} g</td><td className="p-2">{row.total_g.toFixed(0)} g</td>
         <td className="p-2">{editable ? <button className="underline" aria-label={t('stock.set', { material: materialLabel(row.material), color: row.color })} onClick={() => { policy.reset(); setEditing(row); setThreshold(String(row.threshold_g)) }}>{row.threshold_g} g</button> : `${row.threshold_g} g`}</td>
         <td className="p-2">{row.reorder ? t('stock.buy', { weight: row.shortfall_g.toFixed(0) }) : t('stock.sufficient')}</td>
@@ -68,5 +82,6 @@ export default function StockReliability({ orgId }: { orgId?: number | null }) {
     {received.length > 0 && <div role="status"><p>{t('stock.received', { count: received.length })}</p>
       {Array.from({ length: Math.ceil(received.length / 40) }, (_, i) => <a key={i} className="underline block" target="_blank" rel="noopener noreferrer" href={`/api/spools/labels/batch?spool_ids=${received.slice(i * 40, (i + 1) * 40).join(',')}`}>{t('stock.printable', { number: i + 1 })}</a>)}
     </div>}
-  </section>
+    </section>
+  </StockSection>
 }

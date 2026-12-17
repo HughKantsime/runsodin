@@ -45,7 +45,7 @@ function JobWaitingReason({ job, onAction }: { job: any; onAction: (...args: any
   return (
     <div data-testid="job-waiting-reason" className="text-xs text-[var(--brand-text-secondary)]">
       <span role="status">{waitingLine(reason, t, formatLocale)}</span>
-      {fix && <button type="button" data-job-action={fix.printer ? 'open-printer' : undefined} onClick={fix.run} className="ml-2 min-h-[24px] underline text-[var(--brand-primary)]">{fix.label}</button>}
+      {fix && <button type="button" data-job-action={fix.printer ? 'open-printer' : undefined} onClick={fix.run} className="ml-2 min-h-11 min-w-11 lg:min-h-6 underline text-[var(--brand-primary)]">{fix.label}</button>}
     </div>
   )
 }
@@ -159,7 +159,7 @@ function FilamentToggle({ job, open, onToggle }: { job: any; open: boolean; onTo
   if (job.status !== 'scheduled' || job.printer_id == null) return null
   return (
     <button type="button" aria-expanded={open} onClick={onToggle}
-      className="block min-h-[24px] text-xs underline text-[var(--brand-text-muted)]">
+      className="block min-h-11 min-w-11 lg:min-h-6 text-xs underline text-[var(--brand-text-muted)]">
       {open ? t('jobs.hide_filament') : t('jobs.filament')}
     </button>
   )
@@ -191,26 +191,34 @@ function JobPrinterInfo({ job, pinnedPrinterName, filament }: { job: any; pinned
   )
 }
 
+function RowAction(props: React.ComponentProps<typeof Button>) {
+  return <Button variant="ghost" size="sm" title={props['aria-label']} {...props}>
+    <span className="hidden lg:inline">{props['aria-label']}</span>
+  </Button>
+}
+
 function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPrincipal, className = 'flex flex-wrap items-center gap-1' }: { job: any; onAction: (...args: any[]) => void; isDispatching?: boolean; dispatchFenced?: boolean; correctionPrincipal?: any; className?: string }) {
   const { t } = useTranslation()
+  const canCancel = canDo('jobs.cancel') && ['pending', 'submitted', 'scheduled'].includes(job.status)
+  const canDelete = canDo('jobs.delete') && ['pending', 'scheduled', 'failed'].includes(job.status)
   const manualSend = job.experimental_manual_dispatch === true
   const dispatchLabel = manualSend ? t('jobs.experimental') : t('jobs.dispatch')
   const disabledReason = job.experimental_dispatch_disabled_reason
   const dispatchTitle = manualSend ? disabledReason || t('jobs.protocol')
     : t('jobs.ftp', { printer: job.printer?.name || t('jobs.printer') })
   return (
-    <div className={className}>
+    <div className={clsx(className, "max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11")}>
       {job.status === 'submitted' && canDo('jobs.approve') && (
         <>
-          <Button variant="ghost" size="icon" icon={CheckCircle} onClick={() => onAction('approve', job.id)} className="text-green-400 hover:bg-green-900/50" aria-label={t('jobs.approve')} />
-          <Button variant="ghost" size="icon" icon={XCircle} onClick={() => onAction('reject', job.id)} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.reject')} />
+          <RowAction icon={CheckCircle} onClick={() => onAction('approve', job.id)} className="text-green-400 hover:bg-green-900/50" aria-label={t('jobs.approve')} />
+          <RowAction icon={XCircle} onClick={() => onAction('reject', job.id)} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.reject')} />
         </>
       )}
       {job.status === 'rejected' && job.submitted_by != null && getCurrentUser()?.id === job.submitted_by && canDo('jobs.resubmit') && (
-        <Button variant="ghost" size="icon" icon={RefreshCw} onClick={() => onAction('resubmit', job.id)} className="text-amber-400 hover:bg-amber-900/50" aria-label={t('jobs.resubmit')} />
+        <RowAction icon={RefreshCw} onClick={() => onAction('resubmit', job.id)} className="text-amber-400 hover:bg-amber-900/50" aria-label={t('jobs.resubmit')} />
       )}
-      <ManualRun job={job} />
-      {(job.status === 'scheduled' || (manualSend && job.status === 'pending' && !job.hold)) && job.printer_id && !job.dispatch_unavailable && canDo('jobs.start') && (
+      <ManualRun job={job} holdExplained={job.waiting_reason?.code === 'on_hold'} />
+      {!job.hold && (job.status === 'scheduled' || (manualSend && job.status === 'pending')) && job.printer_id && !job.dispatch_unavailable && canDo('jobs.start') && (
         <Button
           variant="ghost"
           size="sm"
@@ -225,24 +233,24 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
         >{dispatchLabel}</Button>
       )}
       {job.status === 'printing' && canDo('jobs.complete') && (
-        <Button variant="ghost" size="icon" icon={AlertTriangle} onClick={() => onAction('markFailed', job.id, displayName(job, t('common.unnamed_print')))} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.fail')} />
+        <RowAction icon={AlertTriangle} onClick={() => onAction('markFailed', job.id, displayName(job, t('common.unnamed_print')))} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.fail')} />
       )}
       {(canDo('jobs.edit') && ['pending', 'scheduled', 'submitted'].includes(job.status) ||
         job.status === 'rejected' && correctionPrincipal?.role === 'viewer' && Number.isInteger(correctionPrincipal.id) && correctionPrincipal.id > 0 && correctionPrincipal.id === job.submitted_by && Number.isInteger(correctionPrincipal.group_id) && correctionPrincipal.group_id > 0 && correctionPrincipal.group_id === job.charged_to_org_id) && (
-        <Button variant="ghost" size="icon" icon={Pencil} onClick={() => onAction('edit', job.id)} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label={t('jobs.edit')} />
+        <RowAction icon={Pencil} onClick={() => onAction('edit', job.id)} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label={t('jobs.edit')} />
       )}
       <StopPrintLink job={job} />
-      {canDo('jobs.cancel') && ['pending', 'submitted', 'scheduled'].includes(job.status) && (
-        <Button variant="ghost" size="icon" icon={XCircle} onClick={() => onAction('cancel', job.id)} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.cancel')} />
-      )}
       {job.status === 'failed' && (
-        <Button variant="ghost" size="icon" icon={AlertTriangle} onClick={() => onAction('failReason', job.id, displayName(job, t('common.unnamed_print')), job.fail_reason, job.fail_notes)} className="text-amber-400 hover:bg-amber-900/50" aria-label={job.fail_reason ? t('jobs.edit_reason') : t('jobs.add_reason')} />
+        <RowAction icon={AlertTriangle} onClick={() => onAction('failReason', job.id, displayName(job, t('common.unnamed_print')), job.fail_reason, job.fail_notes)} className="text-amber-400 hover:bg-amber-900/50" aria-label={job.fail_reason ? t('jobs.edit_reason') : t('jobs.add_reason')} />
       )}
       {canDo('jobs.create') && ['pending', 'scheduled', 'completed', 'failed'].includes(job.status) && (
-        <Button variant="ghost" size="icon" icon={RefreshCw} onClick={() => onAction('repeat', job.id)} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label={t('jobs.again')} />
+        <RowAction icon={RefreshCw} onClick={() => onAction('repeat', job.id)} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label={t('jobs.again')} />
       )}
-      {canDo('jobs.delete') && (job.status === 'pending' || job.status === 'scheduled' || job.status === 'failed') && (
-        <Button variant="ghost" size="icon" icon={Trash2} onClick={() => onAction('delete', job.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 hover:bg-red-900/50" aria-label={t('jobs.delete')} />
+      {(canCancel || canDelete) && (
+        <div className="flex flex-wrap gap-1 border-l border-[var(--brand-card-border)] pl-2 ml-1">
+          {canCancel && <RowAction icon={XCircle} onClick={() => onAction('cancel', job.id)} className="text-red-400 hover:bg-red-900/50" aria-label={t('jobs.cancel')} />}
+          {canDelete && <RowAction icon={Trash2} onClick={() => onAction('delete', job.id)} className="text-[var(--brand-text-muted)] hover:text-red-400 hover:bg-red-900/50" aria-label={t('jobs.delete')} />}
+        </div>
       )}
     </div>
   )
@@ -409,7 +417,7 @@ export default function JobRow({ job, onAction, dragProps, isSelected, onToggleS
       </td>
       <td className="px-3 md:px-4 py-3 min-w-[9.5rem]">
         <JobActions job={job} onAction={onAction} isDispatching={isDispatching} dispatchFenced={dispatchFenced} correctionPrincipal={correctionPrincipal}
-          className="flex flex-wrap items-center gap-1 max-w-[8.5rem] xl:max-w-none" />
+          className="flex flex-wrap items-center gap-1 max-w-[8.5rem] lg:max-w-none" />
       </td>
     </tr>
     {showFilament && job.printer_id != null && (

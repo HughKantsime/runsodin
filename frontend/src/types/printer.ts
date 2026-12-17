@@ -459,6 +459,8 @@ export interface ConnectionTestResult {
 // ---- Camera ----
 
 export interface Camera {
+  nickname?: string | null;
+  model?: string | null;
   id: number;
   name: string | null;
   camera_enabled: boolean;

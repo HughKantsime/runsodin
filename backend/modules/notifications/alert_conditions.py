@@ -1,0 +1,101 @@
+"""Read-only indications of whether an alert's condition still holds."""
+import json
+import math
+from datetime import datetime, timezone
+
+from core.base import SpoolStatus
+from core.printer_presence import heartbeat_time, is_online
+from core.rbac import get_org_scope, should_filter_org
+from modules.system.services import alert_task_stages, is_admin_database_alert
+
+DASHBOARD_TYPES = ("print_failed", "spool_low", "maintenance_overdue")
+
+
+def dashboard_query(query):
+    """Use exactly the same unread subset for both totals and links, before paging."""
+    from modules.notifications.models import Alert, stored_classification_matches
+    query = query.filter(Alert.is_read.is_(False), Alert.is_dismissed.is_not(True),
+                         stored_classification_matches(Alert.alert_type, *DASHBOARD_TYPES))
+    # Database and disk warnings share the maintenance enum.
+    maintenance = query.filter(stored_classification_matches(Alert.alert_type, "maintenance_overdue"))
+    excluded = [aid for aid, meta in maintenance.with_entities(Alert.id, Alert.metadata_json)
+                if is_admin_database_alert(meta)]
+    return query.filter(Alert.id.not_in(excluded)) if excluded else query
+
+
+def conditions(db, rows, user):
+    """An old notification can outlive the recipient's access to a printer or spool."""
+    org = get_org_scope(user)
+    scoped = should_filter_org(user, org)
+
+    def visible(row):
+        if not scoped:
+            return True
+        if row.spool and row.spool.org_id not in (None, org):
+            return False
+        return not row.printer or row.printer.shared or row.printer.org_id in (None, org)
+
+    rows = [row for row in rows if visible(row)]
+    now = datetime.now(timezone.utc)
+    printers = {row.printer_id: row.printer for row in rows
+                if row.alert_type.lower() == "maintenance_overdue" and row.printer and row.printer.is_active
+                and isinstance(row.metadata_json, dict) and row.metadata_json.get("kind") == "maintenance_task"}
+    stages = alert_task_stages(db, printers, now)
+    return {row.id: _condition(row, stages, now) for row in rows}
+
+
+def _condition(row, stages, now):
+    kind = row.alert_type.lower()
+    meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+    if kind == "spool_low":
+        threshold = meta.get("threshold_g")
+        grams = row.spool.remaining_weight_g if row.spool else None
+        if (type(threshold) in (int, float) and 0 < threshold < math.inf
+                and grams is not None and 0 <= grams < math.inf):
+            # An empty or archived spool needs no refill.
+            return row.spool.status == SpoolStatus.ACTIVE and grams < threshold
+        return None
+
+    printer = row.printer
+    if not printer or not printer.is_active:
+        return None
+    if kind == "maintenance_overdue" and meta.get("kind") == "maintenance_task":
+        task = meta.get("task_id")
+        if type(task) is int or (task is None and meta.get("default") is True):
+            stage = stages.get((printer.id, task))
+            if stage and meta.get("stage") in ("overdue", "due_soon"):
+                # Service that was due soon and is now overdue still needs doing.
+                return stage == "overdue" or stage == meta["stage"]
+        return None
+
+    state = (printer.gcode_state or "").strip().upper()
+    seen = heartbeat_time(printer.last_seen)
+    if kind == "printer_offline":
+        if state == "OFFLINE":
+            return True
+        return not is_online(state, seen, now) if seen and seen <= now else None
+    if not is_online(state, seen, now):
+        return None
+    if kind == "print_paused" and row.job and row.job.status in ("completed", "failed", "cancelled"):
+        return False
+    if kind == "printer_error" and meta.get("source") == "bambu_hms" and meta.get("code"):
+        try:
+            errors = json.loads(printer.hms_errors or "null")
+        except ValueError:
+            return None
+        if isinstance(errors, list) and all(isinstance(e, dict) and e.get("code") for e in errors):
+            return any(e["code"] == meta["code"] for e in errors)
+        return None
+    if kind not in ("print_paused", "printer_error"):
+        return None
+    from modules.printers.services import display_state
+    current = display_state(state, printer.state_needs_attention, printer.api_type)
+    if current == "unknown":
+        return None
+    if kind == "print_paused":
+        return current == "paused"
+    # A historical error code, control timeout or temperature warning
+    # cannot be resolved from a generic printer state.
+    if not meta:
+        return current == "needs_attention"
+    return None

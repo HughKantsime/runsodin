@@ -11,7 +11,7 @@ import { Video, VideoOff, Maximize2, Minimize2, Monitor, Clock, Settings, Power,
 import clsx from 'clsx'
 import CameraModal from '../../components/printers/CameraModal'
 import { PageHeader, Button, Card, EmptyState } from '../../components/ui'
-import useWebRTC from '../../hooks/useWebRTC'
+import useCameraPicture, { cameraLabel } from '../../hooks/useCameraPicture'
 import useCameraList from '../../hooks/useCameraList'
 import { useCameraPip } from '../../components/printers/CameraPipProvider'
 import { DialogSurface } from '../../components/ui'
@@ -43,9 +43,9 @@ function AiIndicator({ printerId }) {
 
 function CameraCard({ camera, onExpand, onPip }) {
   const { t } = useTranslation()
-  const { videoRef, fallback, status, retry: handleRetry } = useWebRTC(camera.id)
+  const { stalled, videoRef, fallback, status, retry: handleRetry } = useCameraPicture(camera.id)
 
-  const dotColor = status === 'live' ? 'bg-green-500' : status === 'connecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'
+  const dotColor = !stalled && status === 'live' ? 'bg-green-500' : status === 'connecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md overflow-hidden group" style={{ boxShadow: 'var(--brand-card-shadow)' }}>
@@ -69,7 +69,7 @@ function CameraCard({ camera, onExpand, onPip }) {
           </div>
         )}
         {/* Status overlay - bottom left */}
-        {status === 'live' && (
+        {!stalled && status === 'live' && (
           <div className="absolute bottom-2 left-2 flex items-center gap-1">
             <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
             <span className="text-[10px] font-mono text-white/70">{t('camera.live')}</span>
@@ -88,13 +88,13 @@ function CameraCard({ camera, onExpand, onPip }) {
           </Link>
         </div>
       </div>
-      <div className="px-2 py-1.5 flex items-center justify-between">
+      <div className="px-2 py-1.5 flex flex-wrap gap-1 items-center justify-between [overflow-wrap:anywhere]">
         <div className="flex items-center gap-2">
           <div className={'w-2 h-2 rounded-full ' + dotColor} />
-          <Link to={`/cameras/${camera.id}`} className="font-medium text-sm hover:text-[var(--brand-primary)] transition-colors">{camera.name}</Link>
+          <Link to={`/cameras/${camera.id}`} className="font-medium text-sm hover:text-[var(--brand-primary)] transition-colors">{cameraLabel(camera)}</Link>
           <AiIndicator printerId={camera.id} />
         </div>
-        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{cameraState(status, t)}</span>
+        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{stalled || cameraState(status, t)}</span>
       </div>
     </div>
   )
@@ -189,7 +189,7 @@ function ClassicCameras() {
   const { data: cameras, isLoading, isError, refetch, ready } = useCameraList()
 
   const filteredCameras = (cameras || []).filter(cam =>
-    !filter || cam.name.toLowerCase().includes(filter.toLowerCase())
+    !filter || cameraLabel(cam).toLowerCase().includes(filter.toLowerCase())
   )
 
   // Auto-calculate optimal columns based on camera count
@@ -355,8 +355,8 @@ function ClassicCameras() {
               {filteredCameras.map((camera, index) => (
                 <div key={camera.id} className="relative bg-black overflow-hidden">
                   <ControlRoomCamera camera={camera} delay={index * 500} />
-                  <div className="absolute bottom-0 left-0 right-0 p-2 bg-gradient-to-t from-black/80 to-transparent">
-                    <span className="text-[10px] font-mono text-white">{camera.name}</span>
+                  <div className="absolute top-0 left-0 right-0 z-20 p-2 pr-5 [overflow-wrap:anywhere] bg-gradient-to-b from-black/80 to-transparent">
+                    <span className="text-[10px] font-mono text-white">{cameraLabel(camera)}</span>
                   </div>
                 </div>
               ))}
@@ -380,7 +380,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
     return () => clearTimeout(timer)
   }, [delay])
 
-  const { videoRef, fallback, status, retry } = useWebRTC(camera.id, {
+  const { stalled, videoRef, fallback, status, retry } = useCameraPicture(camera.id, {
     maxRetries: 0, // infinite retries for control room
     enabled: ready,
   })
@@ -389,6 +389,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
     <>
       <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
       <CameraFallback cameraId={camera.id} active={!!fallback} />
+      {stalled && <span role="status" className="absolute bottom-2 left-2 bg-black/80 text-white text-xs p-1">{stalled}</span>}
       {(!ready || status === 'connecting') && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
@@ -400,7 +401,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
           <span className="text-xs text-[var(--brand-text-muted)]">{t('cameraView.reconnecting')}</span>
         </div>
       )}
-      {status === 'live' && (
+      {!stalled && status === 'live' && (
         <div className="absolute top-2 right-2">
           <div className="w-1.5 h-1.5 bg-green-500 rounded-full" />
         </div>

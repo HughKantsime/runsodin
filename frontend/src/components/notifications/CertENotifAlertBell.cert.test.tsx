@@ -47,9 +47,10 @@ test('CertENotif: clicking an unread bell entry marks it read and decrements to 
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', path: `/alerts/${fixture.ids.print_failed}/read` }))
   const expected = fixture.unread_counts[1].unread_count
   await screen.findByRole('button', { name: `Notifications, ${expected} unread` })
-  // A later refresh from the server agrees with the local decrement.
+  expect(calls.filter(c => c.path === '/alerts/unread-count')).toHaveLength(2)
+  // A later refresh agrees with the count fetched on read.
   window.dispatchEvent(new Event('odin:alerts-changed'))
-  await waitFor(() => expect(calls.filter(c => c.path === '/alerts/unread-count').length).toBe(2))
+  await waitFor(() => expect(calls.filter(c => c.path === '/alerts/unread-count').length).toBe(3))
   expect(screen.getByRole('button', { name: `Notifications, ${expected} unread` })).toBeInTheDocument()
 })
 

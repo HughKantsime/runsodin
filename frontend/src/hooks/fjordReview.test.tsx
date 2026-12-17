@@ -190,8 +190,8 @@ function mount(ui: React.ReactNode, seed: Array<[unknown[], unknown]> = []) {
   for (const [key, data] of seed) client.setQueryData(key, data)
   return render(<QueryClientProvider client={client}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
 }
-function row(dispatching = false, mobile = false) {
-  const job = { id: 2, item_name: 'Test job', status: 'scheduled', printer_id: 1, printer: { name: 'Test printer' }, quantity: 1, hold: true, is_locked: false, priority: 3, waiting_reason: { code: 'printer_busy', printer_id: 1 } }
+function row(dispatching = false, mobile = false, hold = false) {
+  const job = { id: 2, item_name: 'Test job', status: 'scheduled', printer_id: 1, printer: { name: 'Test printer' }, quantity: 1, hold, is_locked: false, priority: 3, waiting_reason: { code: 'printer_busy', printer_id: 1 } }
   return mount(mobile ? <JobCardList jobs={[job]} isLoading={false} emptyText="No jobs" selectedIds={new Set()} onToggleSelect={vi.fn()} onSelectAll={vi.fn()} allSelected={false} onAction={vi.fn()} printers={[]} /> : <table><tbody><JobRow job={job} onAction={vi.fn()} isSelected={false} onToggleSelect={vi.fn()} isDispatching={dispatching} /></tbody></table>)
 }
 
@@ -227,7 +227,7 @@ for (const mode of ['dark', 'light'] as const) {
     for (const icon of screen.getAllByLabelText('Needs attention')) token(icon, '--status-warning')
   })
   for (const mobile of [false, true]) it.each(['P3', 'Held', 'Open printer'])('keeps %s informational in Fjord ' + mode + (mobile ? ' phone' : ' table'), label => {
-    theme(mode); row(false, mobile)
+    theme(mode); row(false, mobile, true)
     const el = screen.getByText(label)
     token(el, label === 'Open printer' ? '--status-printing' : '--fjord-status-neutral')
     if (label !== 'Open printer') token(el, '--fjord-status-neutral-bg', 'background-color')

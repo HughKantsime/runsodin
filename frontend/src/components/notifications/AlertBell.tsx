@@ -1,3 +1,5 @@
+import useUnreadAlerts from '../../hooks/useUnreadAlerts'
+import AlertCondition from './AlertCondition'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage } from '../../utils/alertMessage'
@@ -31,34 +33,12 @@ function timeAgo(dateStr: string, t: Translate) {
 
 export default function AlertBell() {
   const { t, formatLocale } = useTranslation()
-  const [unreadCount, setUnreadCount] = useState(0)
+  const unreadCount = useUnreadAlerts()
   const [recentAlerts, setRecentAlerts] = useState([])
   const [isOpen, setIsOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const dropdownRef = useRef(null)
   const navigate = useNavigate()
-
-  useEffect(() => {
-    let generation = 0
-    let mounted = true
-    const fetchCount = async () => {
-      const requestGeneration = ++generation
-      try {
-        const data = await alertsApi.unreadCount()
-        if (mounted && requestGeneration === generation) setUnreadCount(data.unread_count)
-      } catch (err: any) {
-        console.error('Failed to fetch alert count:', err)
-      }
-    }
-    fetchCount()
-    const interval = setInterval(fetchCount, 10000)
-    window.addEventListener('odin:alerts-changed', fetchCount)
-    return () => {
-      mounted = false
-      clearInterval(interval)
-      window.removeEventListener('odin:alerts-changed', fetchCount)
-    }
-  }, [])
 
   useEffect(() => {
     if (isOpen) {
@@ -84,7 +64,7 @@ export default function AlertBell() {
     try {
       if (!alert.is_read) {
         await alertsApi.markRead(alert.id)
-        setUnreadCount(prev => Math.max(0, prev - 1))
+        window.dispatchEvent(new Event('odin:alerts-changed'))
         setRecentAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, is_read: true } : a))
       }
     } catch (err: any) {
@@ -101,7 +81,7 @@ export default function AlertBell() {
   const handleMarkAllRead = async () => {
     try {
       await alertsApi.markAllRead()
-      setUnreadCount(0)
+      window.dispatchEvent(new Event('odin:alerts-changed'))
       setRecentAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
     } catch (err: any) {
       toast.error(t('frame.read_failed'))
@@ -174,6 +154,7 @@ export default function AlertBell() {
                         <div className={`text-sm font-medium truncate ${!alert.is_read ? 'text-white' : ''}`} style={alert.is_read ? { color: 'var(--brand-text-secondary)' } : {}}>
                           {alert.title}
                         </div>
+                        <AlertCondition active={alert.condition_active} />
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
                             {alertMessage(alert, formatLocale)}

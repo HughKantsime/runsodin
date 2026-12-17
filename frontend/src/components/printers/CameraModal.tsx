@@ -9,7 +9,7 @@ import { X, Maximize2, Minimize2, Monitor, Thermometer, RefreshCw, Video } from 
 import { printers as printersApi } from '../../api'
 import { PrinterInfoPanel, ActiveJobPanel, FilamentSlotsPanel } from './PrinterPanels'
 import { Modal } from '../ui'
-import useWebRTC from '../../hooks/useWebRTC'
+import useCameraPicture, { cameraLabel } from '../../hooks/useCameraPicture'
 import { isActivePrintState } from '../../utils/shared'
 
 // TODO: type this properly — runtime printer shape has extra MQTT fields
@@ -36,7 +36,7 @@ type ViewSize = 'small' | 'large' | 'fullscreen'
 
 export default function CameraModal({ printer, onClose }: CameraModalProps) {
   const { t } = useTranslation()
-  const { videoRef, fallback, status, retry: startWebRTC } = useWebRTC(printer?.id, { enabled: !!printer })
+  const { stalled, videoRef, fallback, status, retry: startWebRTC } = useCameraPicture(printer?.id, { enabled: !!printer })
   const [size, setSize] = useState<ViewSize>('small')
 
   // Fetch fresh telemetry so the prop doesn't go stale
@@ -66,7 +66,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
 
   if (!printer) return null
 
-  const dotColor = status === 'live'
+  const dotColor = !stalled && status === 'live'
     ? 'bg-[var(--status-completed)]'
     : status === 'connecting'
       ? 'bg-amber-500'
@@ -84,7 +84,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           autoPlay
           playsInline
           muted
-          aria-label={t('cameraView.live_camera_feed_for_name', { name: p.name })}
+          aria-label={t('cameraView.live_camera_feed_for_name', { name: cameraLabel(p) })}
           className="w-full h-full object-contain"
         />
       <CameraFallback cameraId={printer.id} active={!!fallback} />
@@ -153,12 +153,12 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
         </div>
       </div>
       {/* Status bar */}
-      <div className={'flex items-center justify-between px-3 py-2 ' + (size === 'fullscreen' ? 'bg-black/90' : 'border-t border-[var(--brand-card-border)]')}>
+      <div className={'flex flex-wrap items-center justify-between gap-1 [overflow-wrap:anywhere] px-3 py-2 ' + (size === 'fullscreen' ? 'bg-black/90' : 'border-t border-[var(--brand-card-border)]')}>
         <div className="flex items-center gap-2">
           <div className={'w-1.5 h-1.5 rounded-full ' + dotColor} />
-          <span className="font-medium text-sm">{p.name}</span>
+          <span className="font-medium text-sm">{cameraLabel(p)}</span>
         </div>
-        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{cameraState(status, t)}</span>
+        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{stalled || cameraState(status, t)}</span>
       </div>
       {/* Large mode: compact info bar — only visible when printing */}
       {size === 'large' && isPrinting && (
@@ -186,8 +186,8 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
   // Small PIP mode
   if (size === 'small') {
     return (
-      <div className="fixed bottom-4 right-4 z-50" aria-label={t('cameraView.camera_feed_for_name', { name: p.name })}>
-        <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] shadow-xl w-96 flex flex-col">
+      <div className="fixed bottom-4 right-4 z-50" aria-label={t('cameraView.camera_feed_for_name', { name: cameraLabel(p) })}>
+        <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] shadow-xl w-96 max-w-[calc(100vw-2rem)] flex flex-col">
           {videoSection}
         </div>
       </div>
@@ -197,7 +197,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
   // Fullscreen mode
   if (size === 'fullscreen') {
     return (
-      <div className="fixed inset-0 z-[60] bg-black" role="dialog" aria-modal="true" aria-label={t('cameraView.camera_feed_for_name', { name: p.name })}>
+      <div className="fixed inset-0 z-[60] bg-black" role="dialog" aria-modal="true" aria-label={t('cameraView.camera_feed_for_name', { name: cameraLabel(p) })}>
         <div className="w-full h-full flex flex-row">
           {videoSection}
           <div className="w-80 bg-[var(--brand-card-bg)] border-l border-[var(--brand-card-border)] p-3 overflow-y-auto space-y-3 [&>*+*]:border-t [&>*+*]:border-[var(--brand-card-border)] [&>*+*]:pt-3">

@@ -23,7 +23,10 @@ it.each([
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><BlockDetail block={{ job_id: 1, printer_name: 'Press', start: '2026-11-04T12:00:00Z', end: '2026-11-04T14:00:00Z' }} /></QueryClientProvider>)
   expect(await screen.findByText(label)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Start by hand' })).toBeVisible()
+  if (hold) {
+    expect(screen.queryByRole('button', { name: 'Start by hand' })).toBeNull()
+    expect(screen.getByText('On hold until it is released')).toBeVisible()
+  } else expect(screen.getByRole('button', { name: 'Start by hand' })).toBeVisible()
   expect(screen.getByText('12.50')).toBeVisible()
   if (hold && theme === 'foundry') expect(screen.queryByText('scheduled')).toBeNull()
 })

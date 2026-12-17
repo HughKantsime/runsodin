@@ -351,7 +351,6 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
         pq = pq.filter((Printer.org_id == org) | (Printer.org_id == None) | (Printer.shared == True))
     printers = pq.all()
 
-    # Build camera list from DB — don't gate on go2rtc being live
     cameras = []
     for p in printers:
         from core.controlled_parts import allowed
@@ -359,7 +358,8 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
             continue
         url = get_camera_url(p)
         if url:
-            cameras.append({"id": p.id, "name": p.name, "has_camera": True, "display_order": p.display_order or 0, "camera_enabled": bool(p.camera_enabled)})
+            cameras.append({"id": p.id, "name": p.name, "nickname": p.nickname, "model": p.model,
+                            "has_camera": True, "display_order": p.display_order or 0, "camera_enabled": bool(p.camera_enabled)})
 
     if cameras:
         try:

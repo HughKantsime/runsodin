@@ -1,4 +1,11 @@
 import './preloadLocales'
+import Alerts from '../pages/notifications/Alerts'
+import AlertBell from '../components/notifications/AlertBell'
+import Timeline from '../pages/jobs/Timeline'
+import Cameras from '../pages/printers/Cameras'
+import CameraDetail from '../pages/printers/CameraDetail'
+import * as picture from '../hooks/useCameraPicture'
+import usePushNotifications from '../hooks/usePushNotifications'
 import Detections from '../pages/vision/Detections'
 import { maintenanceAudience } from '../components/vision/maintenanceMedia'
 import EducationWorkbench from '../pages/education/EducationWorkbench'
@@ -105,7 +112,7 @@ vi.mock('../components/inventory/PurchaseEvidenceModal', async original => ({
 }))
 vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, isEducation: true, hasFeature: () => true }) }))
 vi.mock('../hooks/usePushNotifications', () => ({
-  default: () => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false }),
+  default: vi.fn(() => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false })),
 }))
 const name = 'ASA-CF Invented very long catalogue colour name'
 const correction = { by: 'Operator', at: '2026-11-14T12:00:00Z', reason_label: 'Other', note: 'A detailed observation of the print. '.repeat(30) }
@@ -194,6 +201,88 @@ async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
   await page.addScriptTag({ content: timelineScript })
 }
 
+const reviewCases = (['de', 'ja'] as const).flatMap(locale => [390, 1280].map(width => ({ locale, width })))
+
+async function reviewScreens(locale: 'de' | 'ja', width: number) {
+  const { default: Dashboard } = await vi.importActual<typeof import('../pages/dashboard/Dashboard')>('../pages/dashboard/Dashboard')
+  const t = translator(locale)
+  localStorage.setItem('odin-locale', locale)
+  localStorage.removeItem('odin-spools-reorder')
+  document.documentElement.dataset.themeFamily = 'classic'
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: width === 390 && query === '(max-width: 639px)' }))
+  const camera = { id: 9, name: 'Printer 9', model: 'Model 12', nickname: 'Bench', camera_enabled: true, filament_slots: [], gcode_state: 'IDLE' }
+  vi.stubGlobal('fetch', vi.fn(async url => Response.json(String(url) === '/api/cameras' ? [camera] : [])))
+  vi.spyOn(apiModule.alerts, 'unreadCount').mockResolvedValue({ unread_count: 400 })
+  vi.spyOn(apiModule.alerts, 'list').mockResolvedValue([true, false].map((condition_active, id) => ({
+    id, title: 'Alert ' + id, alert_type: 'printer_offline', severity: 'warning', condition_active, created_at: new Date().toISOString(),
+  })) as any)
+  const subscribe = vi.fn()
+  vi.mocked(usePushNotifications).mockReturnValue({ isSupported: true, isSubscribed: false, permission: 'default', loading: false, subscribe } as any)
+  const stalled = t('camera.stalled', { time: '09:41:08' })
+  vi.spyOn(picture, 'default').mockReturnValue({ videoRef: { current: null }, status: 'live', retry: noop, fallback: false, stalled })
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+  const job = { id: 1, status: 'pending', item_name: 'Bracket', priority: 1, hold: true, quantity: 1, is_locked: false }
+  const spool = { id: 7, filament_name: 'Sky', filament_brand: 'Test', filament_material: 'PLA', color_name: 'Sky', color_hex: '13579B',
+    status: 'active', remaining_weight_g: 50, initial_weight_g: 1000, org_write_allowed: true }
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  client.setQueryData(['stats'], { jobs: {} })
+  client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
+  client.setQueryData(['printers'], [camera])
+  client.setQueryData(['cameras', 1, null, 'admin', null], [camera])
+  client.setQueryData(['dash-alert-summary'], { total: 40, maintenance_overdue: 0 })
+  client.setQueryData(['alert-summary'], { total: 3, print_failed: 0, spool_low: 3, maintenance_overdue: 0 })
+  client.setQueryData(['jobs', 'list', '', null, '', '', false], { pages: [{ items: [job], total: 1 }], pageParams: [0] })
+  client.setQueryData(['timeline', start.toISOString(), 7], { slots: [] })
+  client.setQueryData(['jobs', 'waiting-counts', null], [8, 3])
+  for (const status of ['active', 'all']) client.setQueryData(['spools', status, null], [spool])
+  client.setQueryData(['spools', 'reorder', null], [{ material: 'PLA', color: 'SKY', color_name: 'Sky', reorder: true,
+    sealed_rolls: 0, sealed_g: 0, open_g: 50, total_g: 50, threshold_g: 100, shortfall_g: 50 }])
+  const view = mount(<I18nProvider localOnly>
+    <div className="p-4"><AlertBell /></div><Alerts /><Dashboard />
+    <div className="p-4"><NotificationsTab /></div>
+    <div data-review-jobs><Jobs /></div><div className="h-[640px]"><Timeline /></div>
+    <Spools /><Cameras /><Routes><Route path="/cameras/:id" element={<CameraDetail />} /></Routes>
+  </I18nProvider>, client, '/cameras/9')
+  await screen.findByText(t('alerts.unread_count', { count: 400 }))
+  expect(screen.getByRole('button', { name: t('frame.unread', { count: 400 }) })).toHaveTextContent('99+')
+  expect(screen.queryByText(t('jobRun.start_by_hand'))).toBeNull()
+  expect(screen.getByText(t('jobMapping.release_hold'))).toBeVisible()
+  expect(screen.getByText(t('jobs.held') + ' (3)')).toHaveAttribute('href', '/jobs?held=1')
+  expect(screen.getByText(t('dashboard.alerts')).closest('a')).toHaveAttribute('href', '/alerts?filter=dashboard')
+  expect(screen.getAllByText(stalled)).toHaveLength(2)
+  for (const key of ['alerts.still', 'alerts.resolved', 'waiting.hold', 'dashboard.alert_history'] as const) {
+    expect(screen.getByText(t(key))).toBeVisible()
+  }
+  for (const key of ['jobs.edit', 'jobs.again', 'jobs.cancel', 'jobs.delete'] as const) {
+    expect(screen.getByRole('button', { name: t(key) })).toBeVisible()
+  }
+  const stock = screen.getByText(t('stock.to_order') + ' (1)')
+  expect(stock.closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByPlaceholderText(t('spools.search')).compareDocumentPosition(stock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(subscribe).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText(t('notify.enable_push')))
+  expect(subscribe).toHaveBeenCalledOnce()
+  const html = view.container.innerHTML
+  view.unmount()
+  client.clear()
+  return { html, t, stalled }
+}
+
+function clearReviewScreens() {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.mocked(usePushNotifications).mockReset()
+  delete document.documentElement.dataset.themeFamily
+  localStorage.removeItem('odin-locale')
+  localStorage.removeItem('odin-spools-reorder')
+}
+
+it.each(reviewCases)('review controls in $locale with the $width layout', async ({ locale, width }) => {
+  try { await reviewScreens(locale, width) } finally { clearReviewScreens() }
+})
+
 // Same opt-in as RestartQuestion.render.test.tsx: uses installed Chromium only,
 // setContent rather than a server, and refuses all browser network requests.
 describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered layout', () => {
@@ -212,6 +301,35 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(reviewCases)('review screens fit $width px in $locale', async ({ locale, width }) => {
+    const page = await browser.newPage({ viewport: { width, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const { html, t, stalled } = await reviewScreens(locale, width)
+      await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="classic"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${html}</main></body></html>`)
+      for (const text of [t('alerts.unread_count', { count: 400 }), t('alerts.still'), t('alerts.resolved'), t('dashboard.alerts'),
+        t('dashboard.alert_history'), t('notify.enable_push'), t('waiting.hold'), t('jobMapping.release_hold'), t('planner.waiting'),
+        t('jobs.held') + ' (3)', t('stock.to_order') + ' (1)', '#13579B', 'Bench · Model 12', stalled]) {
+        const line = page.getByText(text, { exact: text !== t('planner.waiting') }).filter({ visible: true }).first()
+        expect(await line.isVisible(), text).toBe(true)
+        expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), text).toBe(true)
+      }
+      const actions = page.locator('[data-review-jobs]')
+      for (const key of ['jobs.edit', 'jobs.again', 'jobs.cancel', 'jobs.delete'] as const) {
+        const button = actions.getByRole('button', { name: t(key), exact: true })
+        if (width >= 1024) expect(await button.getByText(t(key)).isVisible()).toBe(true)
+        else {
+          const box = await button.boundingBox()
+          expect(box?.width).toBeGreaterThanOrEqual(44)
+          expect(box?.height).toBeGreaterThanOrEqual(44)
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.getByText(t('stock.to_order') + ' (1)').click()
+      expect(await page.locator('[data-reorder-stock]').getByText('#13579B').isVisible()).toBe(true)
+    } finally { clearReviewScreens(); await page.close() }
+  }, 20000)
 
   it.each(['de', 'it'] as const)('fits %s first setup at 360 and 1280 px', async locale => {
     const t = translator(locale)
@@ -642,6 +760,8 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         for (const status of ['active', 'all']) client.setQueryData(['spools', status, null], [spool])
         const view = mount(<I18nProvider><Spools /></I18nProvider>, client, '/spools')
         fireEvent.click(await screen.findByLabelText(t('common.select_all')))
+        const summary = screen.getByText(t('stock.to_order'), { exact: false, selector: 'summary' })
+        if (!summary.closest('details')?.open) fireEvent.click(summary)
         const list = view.container.innerHTML
         fireEvent.click(screen.getByTitle(t('spools.edit')))
         const form = screen.getByRole('dialog').outerHTML

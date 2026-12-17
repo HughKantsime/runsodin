@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import CameraDetail from './CameraDetail'
@@ -63,4 +63,46 @@ test('rejected fullscreen exit reports failure',async()=>{
 })
 test('browser without fullscreen API reports unavailable',async()=>{
  const failure=vi.spyOn(toast,'error').mockReturnValue('synthetic-toast');mount();fireEvent.click(screen.getByTitle('Toggle fullscreen'));await waitFor(()=>expect(failure).toHaveBeenCalledWith('Fullscreen unavailable'))
+})
+
+test('the full camera identifies the printer and suppresses a repeated model', () => {
+  Object.assign(state.printers[0], { nickname: 'Bench', model: 'P1S' })
+  mount()
+  expect(screen.getByRole('heading', { name: 'Bench · P1S' })).toBeVisible()
+  cleanup()
+  Object.assign(state.printers[0], { nickname: null, name: 'P1S' })
+  mount()
+  expect(screen.getByRole('heading', { name: 'P1S' })).toBeVisible()
+})
+
+test('a WebRTC picture stops claiming live status until a frame arrives', () => {
+  vi.useFakeTimers()
+  const frame = vi.fn()
+  const cancel = vi.fn()
+  const proto = HTMLVideoElement.prototype
+  const original = Object.getOwnPropertyDescriptors(proto)
+  Object.defineProperties(proto, {
+    requestVideoFrameCallback: { value: frame, configurable: true },
+    cancelVideoFrameCallback: { value: cancel, configurable: true },
+  })
+  try {
+    state.status = 'live'
+    frame.mockReturnValue(42)
+    const view = mount()
+    const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    act(() => vi.advanceTimersByTime(13000))
+    expect(screen.getByText('No new picture since ' + time)).toBeVisible()
+    expect(screen.queryByText('LIVE')).toBeNull()
+    act(() => { frame.mock.calls[0][0](); vi.advanceTimersByTime(1000) })
+    expect(screen.queryByText(/No new picture/)).toBeNull()
+    expect(screen.getByText('LIVE')).toBeVisible()
+    view.unmount()
+    expect(cancel).toHaveBeenCalledWith(42)
+  } finally {
+    for (const key of ['requestVideoFrameCallback', 'cancelVideoFrameCallback'] as const) {
+      if (original[key]) Object.defineProperty(proto, key, original[key])
+      else Reflect.deleteProperty(proto, key)
+    }
+    vi.useRealTimers()
+  }
 })

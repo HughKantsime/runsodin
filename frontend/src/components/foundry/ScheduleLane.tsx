@@ -1,3 +1,4 @@
+import WaitingJobs from '../jobs/WaitingJobs'
 import { useTranslation } from '../../contexts/I18nContext'
 import { farmDayBreaks } from '../../utils/farmTime'
 import ReservationLane from '../jobs/ReservationLane'
@@ -244,6 +245,8 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
       try { localStorage.setItem(rangeKey, String(value)) } catch { /* Storage can be unavailable. */ }
     }}>{ranges.map(range => <option key={range} value={range}>{range <= 24 ? t('lane.hours', { count: range }) : t('lane.days', { count: range / 24 })}</option>)}</select></label>}
     {query.isError ? <p role="alert">{t('lane.error')} <button onClick={() => query.refetch()}>{t('common.retry')}</button></p> : query.isLoading ? <p role="status">{t('lane.loading')}</p> : <>
+      {rangeControl && query.data && !lanes.some(lane => lane.blocks.some(block =>
+        hasTime(block) && block.start < start + hours * 3600000 && block.end > start)) && <WaitingJobs />}
       <div className="f-schedule-scroll" role="region" aria-label={t('lane.title')} tabIndex={0}><div ref={chart} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
         <TimeAxis start={start} hours={hours} zone={zone} />
         <div className="f-schedule-lanes">

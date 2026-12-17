@@ -15,7 +15,7 @@ const now = () => new Date().toISOString()
 beforeEach(() => {
   state.streams = []
   state.printers = [
-    { id: 21, name: 'X1C auto', last_seen: now(), gcode_state: 'IDLE', camera_url: 'rtsps://***@192.0.2.21:322/streaming/live/1', camera_source: 'auto', camera_enabled: true },
+    { id: 21, name: 'X1C auto', nickname: 'Worktop', model: 'X1C', last_seen: now(), gcode_state: 'IDLE', camera_url: 'rtsps://***@192.0.2.21:322/streaming/live/1', camera_source: 'auto', camera_enabled: true },
     { id: 23, name: 'Camera off', last_seen: now(), gcode_state: 'IDLE', camera_url: 'rtsp://192.0.2.23:8554/cam', camera_source: 'configured', camera_enabled: false },
     { id: 22, name: 'P1S', last_seen: now(), gcode_state: 'IDLE', camera_url: null, camera_source: null, camera_enabled: true },
   ]
@@ -28,6 +28,7 @@ test('auto-configured Bambu camera gets a live thumbnail; disabled and absent ca
   const cards = screen.getAllByTestId('tv-printer-card')
   const card = (id: number) => cards.find(c => c.getAttribute('data-printer-id') === String(id))!
   expect(card(21).querySelector('video')).not.toBeNull()
+  expect(card(21)).toHaveTextContent('Worktop · X1C')
   expect(card(23).querySelector('video')).toBeNull()
   expect(card(22).querySelector('video')).toBeNull()
 })

@@ -293,3 +293,10 @@ describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', 
     expect(nav).not.toHaveTextContent('vaudit')
   })
 })
+
+it('keeps the full unread number accessible when the sidebar badge is capped', async () => {
+  const mocked = await import('../../api')
+  vi.mocked(mocked.alerts.unreadCount).mockResolvedValue({ unread_count: 400 })
+  show(<Sidebar mobileOpen={false} onMobileClose={vi.fn()} />)
+  expect(await screen.findByRole('status', { name: '400 unread alerts' })).toHaveTextContent('99+')
+})

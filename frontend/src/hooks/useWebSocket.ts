@@ -4,12 +4,6 @@ import { mergePrinter } from '../utils/printerLiveValues'
 import type { Printer } from '../types/printer'
 import { useQueryClient } from '@tanstack/react-query'
 
-function requestNotificationPermission() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission()
-  }
-}
-
 function sendNotification(title, body) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
   if (document.visibilityState === 'visible') return
@@ -227,7 +221,7 @@ export default function useWebSocket() {
                 queryClient.invalidateQueries({ queryKey: ['dispatch-recovery', d.printer_id] })
                 queryClient.invalidateQueries({ queryKey: ['print-jobs'] })
               }
-              // Refetch alert counts
+              window.dispatchEvent(new Event('odin:alerts-changed'))
               queryClient.invalidateQueries({ queryKey: ['dash-alert-summary'] })
               queryClient.invalidateQueries({ queryKey: ['alert-summary'] })
               queryClient.invalidateQueries({ queryKey: ['alerts'] })
@@ -268,10 +262,6 @@ export default function useWebSocket() {
       reconnectTimer.current = setTimeout(connect, 5000)
     }
   }, [queryClient, refreshPrinters])
-
-  useEffect(() => {
-    requestNotificationPermission()
-  }, [])
 
   useEffect(() => {
     stopped.current = false

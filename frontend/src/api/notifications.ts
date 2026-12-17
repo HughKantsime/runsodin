@@ -14,6 +14,8 @@ import type {
 export const alerts = {
   list: (params: AlertListParams = {}): Promise<Alert[]> => {
     const query = new URLSearchParams();
+    if (params.dashboard) query.set('dashboard', 'true');
+    if (params.current_only) query.set('current_only', 'true');
     if (params.needs_you) query.set('needs_you', 'true');
     if (params.severity) query.set('severity', params.severity);
     if (params.alert_type) query.set('alert_type', params.alert_type);
@@ -26,6 +28,7 @@ export const alerts = {
     return fetchAPI(`/alerts${qs ? '?' + qs : ''}`);
   },
   unreadCount: (): Promise<UnreadCount> => fetchAPI('/alerts/unread-count'),
+  currentSummary: (): Promise<AlertSummary> => fetchAPI('/alerts/summary?current_only=true'),
   summary: (): Promise<AlertSummary> => fetchAPI('/alerts/summary'),
   markRead: (id: number): Promise<void> => fetchAPI(`/alerts/${id}/read`, { method: 'PATCH' }),
   markAllRead: (): Promise<void> => fetchAPI('/alerts/mark-all-read', { method: 'POST' }),

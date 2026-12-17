@@ -11,13 +11,13 @@ import { VideoOff, X, AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from '
 import { useBranding } from '../../BrandingContext'
 import { printers as printersApi, alerts as alertsApi } from '../../api'
 import { isOnline, isActivePrintState } from '../../utils/shared'
-import useWebRTC from '../../hooks/useWebRTC'
+import useCameraPicture, { cameraLabel } from '../../hooks/useCameraPicture'
 
 const CARDS_PER_PAGE = 12
 
 function TVCameraStream({ cameraId }: { cameraId: number }) {
   const { t } = useTranslation()
-  const { videoRef, fallback, status } = useWebRTC(cameraId)
+  const { videoRef, fallback, status, stalled } = useCameraPicture(cameraId)
 
   return (
     <div className="relative w-full h-full bg-black">
@@ -33,7 +33,8 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
           <VideoOff size={24} className="text-[var(--brand-text-muted)]" />
         </div>
       )}
-      {status === 'live' && (
+      {stalled && <span role="status" className="absolute top-1.5 left-1.5 bg-black/80 text-white text-xs p-1">{stalled}</span>}
+      {!stalled && status === 'live' && (
         <div className="absolute top-1.5 right-1.5">
           <div className="w-1.5 h-1.5 bg-[var(--status-completed)] rounded-full animate-pulse" />
         </div>
@@ -84,7 +85,7 @@ function TVPrinterCard({ printer }: { printer: any }) {
       {/* Printer info */}
       <div className="p-3 flex-1 flex flex-col">
         <div className="flex items-center justify-between mb-2">
-          <h3 className="font-display font-bold text-lg truncate">{printer.nickname || printer.name}</h3>
+          <h3 className="font-display font-bold text-lg [overflow-wrap:anywhere]">{hasCamera ? cameraLabel(printer) : printer.nickname || printer.name}</h3>
           <div className="flex items-center gap-1.5 shrink-0">
             <div className={`w-2.5 h-2.5 rounded-full ${statusColor}`} />
             <span data-testid="tv-printer-status" className="text-sm text-[var(--brand-text-secondary)]">{statusLabel}</span>

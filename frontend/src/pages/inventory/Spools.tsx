@@ -276,7 +276,6 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
 
   return (
     <RfidMatches orgId={org.orgId}><div className="p-4 md:p-6 [overflow-wrap:anywhere]">
-      {createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
       {labelSpools.length > 0 && (
         <Modal closeLabel={t('common.close')} isOpen onClose={() => setLabelSpools([])} title={t('spools.print_title')} size="md">
           <PrintLabelSheets key={`${createOwner}:${org.orgId}`} orgId={org.orgId} ids={labelSpools} audience={createOwner} />
@@ -314,40 +313,13 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
       </PageHeader>
 
       {/* Filament Library View */}
+      {view !== 'spools' && createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
       {view === 'library' && <FilamentLibraryView />}
       {view === 'rfid' && <RfidOnboarding />}
 
       {/* Spools View */}
       {view === 'spools' && (
         <>
-          {/* Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4 md:mb-6">
-            <StatCard label={t('spools.total')} value={allSpools?.length ?? '…'} icon={Package} />
-            <StatCard label={t('spools.active_total')} value={activeSpools.length} icon={Package} />
-            <StatCard label={t('spools.loaded_total')} value={loadedSpools.length} color="blue" />
-            <StatCard label={t('spools.low_total')} value={lowSpools.length} color="amber" />
-            <StatCard
-              label={t('spools.filament_total')}
-              value={`${activeSpools.reduce((sum, s) => sum + (s.remaining_weight_g || 0), 0).toFixed(0)}g`}
-            />
-          </div>
-
-          <Link className="inline-block mb-2 underline" to="/spools?view=demand">{t('spools.demand')}</Link>
-          <StockReliability key={`${createOwner}:${org.orgId}`} orgId={org.orgId} />
-          <SpoolmanLinkConflicts />
-          {/* Low warning */}
-          {lowSpools.length > 0 && (
-            <button
-              onClick={() => updateSearchParams({ status: 'active', sort: 'remaining' })}
-              className="mb-4 md:mb-6 p-3 md:p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-md flex items-center gap-3 w-full text-left hover:bg-yellow-500/20 transition-colors"
-            >
-              <AlertTriangle className="text-yellow-500 shrink-0" size={20} />
-              <span className="text-yellow-200 text-sm md:text-base">
-                {t('spools.running_low', { count: lowSpools.length })}
-              </span>
-            </button>
-          )}
-
           {/* Search */}
           <div className="mb-4 md:mb-6">
             <SearchInput clearLabel={t('common.clear_search')}
@@ -395,6 +367,35 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
               {!highlighted && <InventoryExport what="spools" run={format => spoolsApi.exportList(filters, format)} />}
             </div>
           </div>
+
+          {createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
+          {/* Stats */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4 md:mb-6">
+            <StatCard label={t('spools.total')} value={allSpools?.length ?? '…'} icon={Package} />
+            <StatCard label={t('spools.active_total')} value={activeSpools.length} icon={Package} />
+            <StatCard label={t('spools.loaded_total')} value={loadedSpools.length} color="blue" />
+            <StatCard label={t('spools.low_total')} value={lowSpools.length} color="amber" />
+            <StatCard
+              label={t('spools.filament_total')}
+              value={`${activeSpools.reduce((sum, s) => sum + (s.remaining_weight_g || 0), 0).toFixed(0)}g`}
+            />
+          </div>
+
+          <Link className="inline-block mb-2 underline" to="/spools?view=demand">{t('spools.demand')}</Link>
+          <StockReliability inventory={activeSpools} key={`${createOwner}:${org.orgId}`} orgId={org.orgId} />
+          <SpoolmanLinkConflicts />
+          {/* Low warning */}
+          {lowSpools.length > 0 && (
+            <button
+              onClick={() => updateSearchParams({ status: 'active', sort: 'remaining' })}
+              className="mb-4 md:mb-6 p-3 md:p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-md flex items-center gap-3 w-full text-left hover:bg-yellow-500/20 transition-colors"
+            >
+              <AlertTriangle className="text-yellow-500 shrink-0" size={20} />
+              <span className="text-yellow-200 text-sm md:text-base">
+                {t('spools.running_low', { count: lowSpools.length })}
+              </span>
+            </button>
+          )}
 
           {selectedSpools.size > 0 && canDo('spools.edit') && (
             <div className="flex flex-wrap items-center gap-3 mb-4 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">

@@ -93,7 +93,9 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
           printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
       )}
       <FilePrintRecord record={job.file_print_record} showPrinter={job.printer_id === block.printer_id} />
-      <ManualRun job={job} printerName={block.printer_name} />
+      {job.hold && ['pending', 'scheduled'].includes(job.status)
+        ? <p className="text-sm">{t('waiting.hold')}</p>
+        : <ManualRun job={job} printerName={block.printer_name} />}
       <ControlledPart kind="jobs" id={job.id} />
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />

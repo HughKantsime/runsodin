@@ -1,3 +1,5 @@
+import useUnreadAlerts from '../../hooks/useUnreadAlerts'
+import AlertCondition from '../../components/notifications/AlertCondition'
 import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage } from '../../utils/alertMessage'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -136,7 +138,9 @@ export default function Alerts() {
   const [rejectReason, setRejectReason] = useState('')
   const [actionLoading, setActionLoading] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [activeTab, _setActiveTab] = useState(() => searchParams.get('filter') || 'all')
+  const activeTab = searchParams.get('filter') || 'all'
+  const dashboard = activeTab === 'dashboard' || activeTab === 'current'
+  if (dashboard) tabs.push({ key: activeTab, label: t('nav.dashboard') })
   const [hasMore, setHasMore] = useState(false)
   const [offset, setOffset] = useState(0)
   const LIMIT = 25
@@ -165,7 +169,10 @@ export default function Alerts() {
       if (alertType) params.alert_type = alertType
 
       // The server hides dismissed alerts by default; the Dismissed tab lists only them.
-      if (activeTab === 'unread') {
+      if (dashboard) {
+        params.dashboard = true
+        if (activeTab === 'current') params.current_only = true
+      } else if (activeTab === 'unread') {
         params.is_read = false
       } else if (activeTab === 'dismissed') {
         params.is_dismissed = true
@@ -196,14 +203,15 @@ export default function Alerts() {
   }, [activeTab, alertType])
 
   const handleTabChange = useCallback((tab) => {
-    _setActiveTab(tab)
     updateSearchParams({ filter: tab })
   }, [updateSearchParams])
 
   const handleMarkRead = async (alertId) => {
     try {
       await alertsApi.markRead(alertId)
-      setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
+      window.dispatchEvent(new Event('odin:alerts-changed'))
+      if (dashboard || activeTab === 'unread') reloadRef.current()
+      else setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
     } catch (err: any) {
       toast.error(t('alerts.read_failed'))
     }
@@ -254,8 +262,7 @@ export default function Alerts() {
         toast.error(t('alerts.resume_check'))
         return
       }
-      try { await alertsApi.markRead(alert.id) } catch { /* read failure is non-blocking */ }
-      setAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, is_read: true } : a))
+      await handleMarkRead(alert.id)
       toast.success(receipt?.message || t('alerts.requested'))
       void controlPrinters.refetch()
     } catch (err: any) {
@@ -270,7 +277,9 @@ export default function Alerts() {
   const handleMarkAllRead = async () => {
     try {
       await alertsApi.markAllRead()
-      setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
+      window.dispatchEvent(new Event('odin:alerts-changed'))
+      if (dashboard || activeTab === 'unread') reloadRef.current()
+      else setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
     } catch (err: any) {
       toast.error(t('alerts.all_failed'))
     }
@@ -481,7 +490,7 @@ export default function Alerts() {
     </div>
   )
 
-  const unreadCount = alerts.filter(a => !a.is_read).length
+  const unreadCount = useUnreadAlerts()
 
   return (
     <div className="p-4 md:p-6 max-w-4xl mx-auto [overflow-wrap:anywhere]">
@@ -499,6 +508,7 @@ export default function Alerts() {
       </PageHeader>
 
       <DigestStatusStrip />
+      {dashboard && <p className="mb-3 text-sm">{t('dashboard.alerts')}{activeTab === 'current' && <> · {t('alerts.current')}</>}</p>}
 
       <label className="mb-3 flex flex-wrap items-center gap-2">{t('alerts.type')}
         <select value={alertType || ''} onChange={event => updateSearchParams({ alert_type: event.target.value })}
@@ -572,6 +582,7 @@ export default function Alerts() {
                       {(() => { const SevIcon = alertTypeIcons[alert.alert_type] || SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
                         <AlertTitle title={alert.title} />
+                        <AlertCondition active={alert.condition_active} />
                         {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}
                         {alert.message && (
                           <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
