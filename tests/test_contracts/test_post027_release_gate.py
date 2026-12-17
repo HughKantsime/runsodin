@@ -122,10 +122,16 @@ def test_every_ledger_variant_an_archive_can_record_is_routed_or_refused_by_name
     released ledgers have routes."""
     from importlib import import_module
     from modules.system import pre026_restore_stage as stage
+    # This matrix tests routing, not repeated filesystem verification: verify each frozen
+    # bundle once; dedicated bundle tests exercise tamper detection.
     frozen = {}
+    verified029 = preserved029.ledger_ids()
+    monkeypatch.setattr(preserved029, 'ledger_ids', lambda: verified029)
     for era in ('034','035','036','037','038','039','040','043','044','045','046','053','055','056','057','060','062','065','066','086','090'):
         bundle = import_module('core.schema.preserved' + era)
-        frozen[bundle.ledger_ids()] = getattr(stage, 'PRESERVED' + era)
+        verified = bundle.ledger_ids()
+        monkeypatch.setattr(bundle, 'ledger_ids', lambda ids=verified: ids)
+        frozen[verified] = getattr(stage, 'PRESERVED' + era)
     tmp_path, archive = fake_pg_restore
     from core.schema import bootstrap
     # The synthetic 999 registry is a future build: under it a released ledger such as 2.0.0's
@@ -158,8 +164,12 @@ def _variants(tmp_path, archive, monkeypatch, current, frozen, check_released=Tr
                 assert prefix in releases.values(), prefix[-1]
                 assert identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path) is frozen[frozenset(base + prefix)]
             else:
-                with pytest.raises(BackupValidationError, match="intermediate post-027 build"):
-                    identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path)
+                try:
+                    accepted = identify_contract(archive, "postgresql://o@pg/odin", None, tmp_path)
+                except BackupValidationError as error:
+                    assert "intermediate post-027 build" in str(error), (base_name, prefix[-1])
+                else:
+                    pytest.fail(f"{base_name} ledger ending at {prefix[-1]} was accepted: {accepted}")
                 if check_released and base_name == "027":
                     assert prefix not in releases.values(), (prefix, "a released ledger would be stranded: add a preservedNNN bundle")
 
