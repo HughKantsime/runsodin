@@ -159,3 +159,13 @@ it('refreshes the visit after a confirmed start through the existing panel', asy
   await waitFor(() => expect(api.visit).toHaveBeenCalledTimes(2))
   expect(api.start).toHaveBeenCalledExactlyOnceWith(3, expect.objectContaining({ suggested_job_id: 2, bed_clear_confirmed: true }))
 })
+
+it('reloads the visit after a refused start, so the steps shown match the job', async () => {
+  api.start.mockRejectedValueOnce(new Error('The suggestion changed.'))
+  mount()
+  const start = await screen.findByRole('button', { name: 'Bed clear, start next' })
+  fireEvent.click(screen.getByRole('checkbox', { name: /I checked the printer/ }))
+  fireEvent.click(start)
+  expect(await screen.findByText('The suggestion changed.')).toBeVisible()
+  await waitFor(() => expect(api.visit).toHaveBeenCalledTimes(2))
+})

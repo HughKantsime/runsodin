@@ -26,10 +26,13 @@ export default function StartNextPanel({ printerId, active = true, children, vis
       const result=await jobCompletion.start(printerId,{suggested_job_id:next.job_id,suggestion_fingerprint:next.fingerprint,request_id:request.current.id,bed_clear_confirmed:true,attestation:ownerInApp?'owner_in_app':'owner_confirmed_to_operator'})
       if(result.success){setNotice(withColorWarnings(result.state==='dispatched'?t('start.sent'):t('start.admitted'), result.color_warnings));setConfirmed(null)}
       else {setError(result.message||t('start.refused'));if(result.state==='refused')request.current=null}
-      if (visitJobId !== undefined && result.success) void client.invalidateQueries({ queryKey: ['next-visit'] })
       await refetch()
     }catch(e){setError(e instanceof Error?e.message:t('start.error'));setConfirmed(null);await refetch()}
-    finally{setBusy(false)}
+    finally{
+      setBusy(false)
+      // A refusal can mean the job changed, so the steps on the visit page must reload too.
+      if (visitJobId !== undefined) void client.invalidateQueries({ queryKey: ['next-visit'] })
+    }
   }
   if (visitJobId !== undefined && next && next.job_id !== visitJobId) {
     return <p role={error ? 'alert' : 'status'}>{error || notice || t('start.changed')}</p>
