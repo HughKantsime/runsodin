@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { isP3C } from '../../utils/shared'
@@ -54,7 +55,7 @@ function OptInPanel({ printer, capability }: { printer: PrinterSupportFields; ca
       ) : (
         <p className="text-xs text-[var(--brand-text-muted)]">{t('support.admin')}</p>
       )}
-      {save.isError && <p role="alert" className="text-xs text-red-400">{save.error.message}</p>}
+      {save.isError && <p role="alert" className="text-xs text-red-400">{requestMessage(save.error, t)}</p>}
     </div>
   )
 }

@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
@@ -7,6 +9,17 @@ import { printers, printerTelemetry } from '../../api'
 
 import type { HmsHistoryResponse } from '../../types'
 import { parseServerDate } from '../../utils/shared'
+
+function severityLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'critical': return t('alerts.critical')
+    case 'warning': return t('alerts.warning')
+    case 'error': return t('common.error')
+    case 'info': return t('alerts.info')
+    case 'unknown': return t('common.unknown')
+    default: return value
+  }
+}
 
 const SEVERITY_COLORS: Record<string, string> = {
   critical: 'bg-red-600/10 text-red-400/80',
@@ -23,6 +36,7 @@ interface HmsHistoryPanelProps {
 }
 
 export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, onClose }: HmsHistoryPanelProps) {
+  const { t, formatLocale } = useTranslation()
   const [data, setData] = useState<HmsHistoryResponse>({ entries: [], frequency: {}, total: 0 })
   const [days, setDays] = useState(30)
   const [loading, setLoading] = useState(true)
@@ -49,13 +63,13 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
       setData(result || { entries: [], frequency: {}, total: 0 })
     } catch {
       if (requestGeneration !== generation.current) return
-      setError('Could not load HMS history. Please try again.')
+      setError(t('service.could_not_load_hms_history_please'))
     } finally {
       if (requestGeneration === generation.current) setLoading(false)
     }
   }
 
-  const formatDate = (d: string) => parseServerDate(d).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const formatDate = (d: string) => parseServerDate(d).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
   // Top recurring errors
   const topErrors = Object.entries(data.frequency || {})
@@ -65,7 +79,7 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
   return (
     <div className="rounded-md p-4" style={{ backgroundColor: 'var(--brand-card-bg)', border: '1px solid var(--brand-sidebar-border)' }}>
       <div className="flex items-center justify-between mb-3">
-        <h4 className="text-sm font-semibold" style={{ color: 'var(--brand-text-primary)' }}>HMS Error History</h4>
+        <h4 className="text-sm font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('service.hms_error_history')}</h4>
         <div className="flex items-center gap-2">
           {[7, 30, 90].map(d => (
             <button
@@ -73,7 +87,7 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
               onClick={() => setDays(d)}
               className={`px-2 py-1 rounded-md text-xs transition-colors ${days === d ? 'bg-[var(--brand-primary)] text-white' : 'bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] hover:bg-[var(--brand-card-border)]'}`}
             >
-              {d}d
+              {t('service.value_d', { value: d })}
             </button>
           ))}
           {canClear && !error && apiType === 'bambu' && data.total > 0 && (
@@ -87,7 +101,7 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
                   await printers.clearErrors(printerId)
                   if (requestGeneration === generation.current) await loadData()
                 } catch {
-                  if (requestGeneration === generation.current) toast.error('Clear errors failed. Please try again.')
+                  if (requestGeneration === generation.current) toast.error(t('service.clear_errors_failed_please_try_again'))
                 } finally {
                   clearPending.current = false
                   setClearing(false)
@@ -96,27 +110,27 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
               disabled={clearing}
               className="px-2 py-1 rounded-md text-xs bg-red-600/20 text-red-400 hover:bg-red-600/30 transition-colors disabled:opacity-50"
             >
-              {clearing ? 'Clearing...' : 'Clear Errors'}
+              {clearing ? t('service.clearing') : t('service.clear_errors')}
             </button>
           )}
           {onClose && (
-            <button aria-label="Close HMS history" onClick={onClose} className="ml-2 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] text-xs"><X size={12} /></button>
+            <button aria-label={t('service.close_hms_history')} onClick={onClose} className="ml-2 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] text-xs"><X size={12} /></button>
           )}
         </div>
       </div>
 
       {loading ? (
-        <PageState kind="loading" className="text-center py-8 text-[var(--brand-text-muted)] text-sm">Loading...</PageState>
+        <PageState kind="loading" className="text-center py-8 text-[var(--brand-text-muted)] text-sm">{t('common.loading')}</PageState>
       ) : error ? (
-        <div><p role="alert">{error}</p><button onClick={loadData}>Retry</button></div>
+        <div><p role="alert">{error}</p><button onClick={loadData}>{t('common.retry')}</button></div>
       ) : data.total === 0 ? (
-        <div className="text-center py-8 text-[var(--brand-text-muted)] text-sm">No HMS errors in the last {days} days</div>
+        <div className="text-center py-8 text-[var(--brand-text-muted)] text-sm">{t('service.no_hms_errors_in_the_last', { count: days })}</div>
       ) : (
         <div className="space-y-3">
           {/* Frequency summary */}
           {topErrors.length > 0 && (
             <div>
-              <span className="text-xs text-[var(--brand-text-muted)] font-semibold">Top Recurring ({Object.values(data.frequency).reduce((sum, count) => sum + count, 0)} total)</span>
+              <span className="text-xs text-[var(--brand-text-muted)] font-semibold">{t('service.top_recurring_count_total', { count: Object.values(data.frequency).reduce((sum, count) => sum + count, 0) })}</span>
               <div className="mt-1 space-y-1">
                 {topErrors.map(([code, count]) => {
                   const entry = data.entries.find(e => e.code === code && e.source !== 'bambu_notice')
@@ -133,12 +147,12 @@ export default function HmsHistoryPanel({ printerId, apiType, readOnly = false, 
 
           {/* Recent entries */}
           <div>
-            <span className="text-xs text-[var(--brand-text-muted)] font-semibold">Recent printer codes</span>
+            <span className="text-xs text-[var(--brand-text-muted)] font-semibold">{t('service.recent_printer_codes')}</span>
             <div className="mt-1 space-y-1 max-h-48 overflow-y-auto">
               {data.entries.slice(0, 20).map(e => (
                 <div key={e.id} className="flex items-center gap-2 text-xs py-1 border-b border-[var(--brand-card-border)]">
                   <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${SEVERITY_COLORS[e.severity] || SEVERITY_COLORS.info}`}>
-                    {e.severity}
+                    {t.locale === 'en' ? e.severity : severityLabel(e.severity, t)}
                   </span>
                   <span className="text-[var(--brand-text-secondary)] truncate flex-1">{e.message || e.code}</span>
                   <span className="text-[var(--brand-text-muted)] shrink-0">{formatDate(e.occurred_at)}</span>

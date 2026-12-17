@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -97,7 +98,7 @@ export default function SkipObjectsDialog({ printerId, onClose }: { printerId: n
       await refetch()
     } catch (error) {
       focusAfterRender.current = 'message'
-      setMessage(error instanceof Error ? error.message : t('skip.failed'))
+      setMessage(error instanceof Error ? requestMessage(error, t) ?? '' : t('skip.failed'))
       // Network failures can also mean a command arrived. Never offer a resend of stale selections.
       setReloadRequired(true)
       setConfirming(false)

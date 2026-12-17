@@ -1,4 +1,4 @@
-import type { Translate } from '../i18n/translate'
+import { english, type Translate } from '../i18n/translate'
 import bambuModels from './bambuModels.json'
 import type { Printer, FilamentSlot, FilamentType } from '../types'
 
@@ -235,9 +235,10 @@ export function formatTime(isoString: string | null | undefined, locale = 'en-US
 }
 
 /** Format decimal hours to "Xh Ym" display. */
-export function formatHours(hours: number | null | undefined): string {
+export function formatHours(hours: number | null | undefined, t?: Translate): string {
   if (!hours) return '\u2014'
   const mins = Math.round(hours * 60)
+  if (t && t.locale !== 'en') return durationLabel(mins, t)
   if (mins < 60) return `${mins}m`
   const hrs = Math.floor(mins / 60)
   const m = mins % 60
@@ -373,28 +374,28 @@ export function filamentSlotGroup(apiType: string | null | undefined, slotNumber
 }
 
 /** Shown wherever a Bambu printer is added: the usual reason a connection fails. */
-export const BAMBU_LAN_NOTE = "Current Bambu firmware only accepts ODIN with LAN Only mode and Developer Mode turned on (printer screen: Settings, WLAN). Developer Mode disconnects the printer from Bambu's cloud."
+export const BAMBU_LAN_NOTE = english('setupPrinter.current_bambu_firmware_only_accepts_odin')
 
 /** What to check when a connection test fails, by printer type. */
-export function connectionFailureHelp(apiType: string): string {
-  if (apiType === 'bambu') return 'Check that ODIN and the printer are on the same network, that the IP address is the printer\'s current one, that the serial number and access code match the printer screen, and that LAN Only mode and Developer Mode are on.'
-  if (apiType === 'moonraker') return 'Check the address (add the port if Moonraker is not on 80, for example 192.168.1.50:7125) and that this ODIN server is allowed in moonraker.conf (trusted_clients).'
-  if (apiType === 'prusalink') return 'Check the address and the PrusaLink API key or username|password from the printer\'s settings.'
-  if (apiType === 'elegoo') return 'Check the address and that the printer is on the same network as ODIN.'
-  return 'Check the address and that the printer is on the same network as ODIN.'
+export function connectionFailureHelp(apiType: string, t: Translate = english): string {
+  if (apiType === 'bambu') return t('setupPrinter.check_that_odin_and_the_printer')
+  if (apiType === 'moonraker') return t('setupPrinter.check_the_address_add_the_port')
+  if (apiType === 'prusalink') return t('setupPrinter.check_the_address_and_the_prusalink')
+  if (apiType === 'elegoo') return t('setupPrinter.check_the_address_and_that_the')
+  return t('setupPrinter.check_the_address_and_that_the')
 }
 
 /** Machine-readable reasons from POST /printers/test-connection (`reason` on a failed test). */
 export const CONNECTION_FAILURE_REASONS = ['unreachable', 'auth', 'not_this_type', 'blocked_address', 'control_disabled', 'no_free_slot', 'unknown'] as const
 export type ConnectionFailureReason = typeof CONNECTION_FAILURE_REASONS[number]
 
-function connectionAuthFix(apiType: string): string {
-  if (apiType === 'elegoo_cc2') return 'Check the access code on the LAN Only screen.'
-  if (apiType === 'bambu') return 'Re-enter the access code exactly as the printer screen shows it.'
-  if (apiType === 'moonraker') return 'Allow this ODIN server in moonraker.conf (trusted_clients).'
-  if (apiType === 'prusalink') return 'Re-enter the PrusaLink API key or username|password from the printer\'s settings.'
-  if (apiType === 'octoprint') return 'Create a new application key in OctoPrint (Settings, Application Keys) and paste it here.'
-  return 'Check the credentials and test again.'
+function connectionAuthFix(apiType: string, t: Translate = english): string {
+  if (apiType === 'elegoo_cc2') return t('setupPrinter.check_the_access_code_on_the')
+  if (apiType === 'bambu') return t('setupPrinter.re_enter_the_access_code_exactly')
+  if (apiType === 'moonraker') return t('setupPrinter.allow_this_odin_server_in_moonraker')
+  if (apiType === 'prusalink') return t('setupPrinter.re_enter_the_prusalink_api_key')
+  if (apiType === 'octoprint') return t('setupPrinter.create_a_new_application_key_in')
+  return t('setupPrinter.check_the_credentials_and_test_again')
 }
 
 /**
@@ -402,25 +403,25 @@ function connectionAuthFix(apiType: string): string {
  * Built only from the reason and printer type: never from the address, serial or credential.
  * "unknown" (or a server that sends no reason) keeps the server's sentence and the per-type checklist.
  */
-export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null): string {
+export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null, t: Translate = english): string {
   if (apiType === 'elegoo_cc2' && (reason === 'unknown' || reason === 'unreachable') && serverError) return serverError
   switch (reason) {
     case 'no_free_slot':
-      return 'The printer has no free connection slot. Close the Elegoo slicer or another tool and try again.'
+      return t('setupPrinter.the_printer_has_no_free_connection')
     case 'unreachable':
-      return 'ODIN could not reach a printer at that address. ' + (apiType === 'moonraker'
-        ? 'Check the address, and add the port if Moonraker is not on 80 (for example 192.168.1.50:7125).'
-        : 'Check that the printer is on, on the same network as ODIN, and that the address is its current one.')
+      return apiType === 'moonraker'
+        ? t('setupPrinter.unreachable_moonraker')
+        : t('setupPrinter.unreachable_printer')
     case 'auth':
-      return `The printer answered but did not accept the credentials. ${connectionAuthFix(apiType)}`
+      return t('setupPrinter.the_printer_answered_but_did_not', { value: connectionAuthFix(apiType, t) })
     case 'not_this_type':
-      return 'Something answered at that address, but not as the printer type you chose. Check the printer type and the address.'
+      return t('setupPrinter.something_answered_at_that_address_but')
     case 'blocked_address':
-      return 'ODIN does not connect to that address. Enter the printer\'s own address on your local network.'
+      return t('setupPrinter.odin_does_not_connect_to_that')
     case 'control_disabled':
-      return 'The printer answered, but it is not accepting control from ODIN. Turn on LAN Only mode and Developer Mode on the printer screen (Settings, WLAN).'
+      return t('setupPrinter.the_printer_answered_but_it_is')
     default:
-      return `${serverError || 'The connection test failed and ODIN could not tell why.'} ${connectionFailureHelp(apiType)}`
+      return `${serverError || t('setupPrinter.the_connection_test_failed_and_odin')} ${connectionFailureHelp(apiType, t)}`
   }
 }
 

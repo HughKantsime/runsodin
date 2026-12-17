@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useId, useState } from 'react'
 import { fetchAPI } from '../../api/client'
@@ -40,7 +41,7 @@ export default function ReadTags({ printer, single = false }: { printer: TagPrin
       })
       setMessage(reply?.message || t('tags.failed'))
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('tags.no_reply'))
+      setMessage(error instanceof Error ? requestMessage(error, t) ?? '' : t('tags.no_reply'))
     } finally {
       setPending(false)
     }

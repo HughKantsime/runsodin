@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -39,6 +39,24 @@ The menu, phone header, printer cards and layouts, printer details, Jobs (includ
 | failed job | fehlgeschlagener Job | trabajo fallido | lavoro fallito | 失敗したジョブ |
 | pinned printer | festgelegter Drucker | impresora fijada | stampante fissata | 指定プリンター |
 | nozzle | Düse | boquilla | ugello | ノズル |
+| model | Modell | modelo | modello | モデル |
+| file | Datei | archivo | file | ファイル |
+| folder | Ordner | carpeta | cartella | フォルダー |
+| revision | Revision | revisión | revisione | リビジョン |
+| recipe | Rezeptur | receta | ricetta | レシピ |
+| qualified | freigegeben | validada | qualificata | 認定済み |
+| plate | Platte | placa | piatto | プレート |
+| slicing | Slicen | laminado | slicing | スライス |
+| print archive | Druckarchiv | archivo de impresiones | archivio stampe | 印刷アーカイブ |
+| timelapse archive folder | Zeitraffer-Archivordner | carpeta de archivo de timelapses | cartella di archivio dei timelapse | タイムラプスの保管フォルダー |
+| hotend | Hotend | hotend | hotend | ホットエンド |
+| rack | Gestell | bastidor | rastrelliera | ラック |
+| chamber | Bauraum | cámara de impresión | camera di stampa | チャンバー |
+| heated bed | Heizbett | cama caliente | piano riscaldato | ヒートベッド |
+| build plate | Druckplatte | placa | piatto | プレート |
+| AMS | AMS | AMS | AMS | AMS |
+| calibration | Kalibrierung | calibración | calibrazione | キャリブレーション |
+| maintenance | Wartung | mantenimiento | manutenzione | メンテナンス |
 | schedule (verb / noun) | planen / Zeitplan | programar / programación | pianificare / pianificazione | 予定に追加 / 予定 |
 | qualified recipe | freigegebene Rezeptur | receta validada | ricetta qualificata | 認定レシピ |
 | flush piece | Spülteil | pieza de purga | pezzo di spurgo | パージ品 |
@@ -76,4 +94,4 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
-The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. The exact list and scanned files are in `translations.test.ts`.
+The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. For printer setup it allows AI, X mm, Y mm, Tasmota (HTTP), Home Assistant and Moonraker / PrusaLink. Keep file names, ZIP manifests, profile contents and diffs, and server-supplied diagnostics unchanged. Timelapse-only screens are outside this scan. The exact list and scanned files are in `translations.test.ts`.

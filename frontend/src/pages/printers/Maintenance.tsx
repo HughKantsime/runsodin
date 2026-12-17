@@ -1,3 +1,6 @@
+import { requestMessage } from '../../i18n/requestError'
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import PageState from '../../components/ui/PageState'
@@ -24,15 +27,23 @@ const STATUS_COLORS = {
   overdue: { bg: 'bg-red-500/10', border: 'border-red-500/30', text: 'text-red-400', dot: 'bg-red-400' },
 }
 
-const STATUS_LABELS = { ok: 'Good', due_soon: 'Due Soon', overdue: 'Overdue' }
+export function maintenanceLabel(status: string, t: Translate) {
+  switch (status) {
+    case 'ok': return t('service.good')
+    case 'due_soon': return t('service.due_soon')
+    case 'overdue': return t('maintenance.overdue')
+    default: return status
+  }
+}
 
 
 function StatusBadge({ status }) {
+  const { t } = useTranslation()
   const c = STATUS_COLORS[status] || STATUS_COLORS.ok
   return (
     <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${c.bg} ${c.text}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
-      {STATUS_LABELS[status] || status}
+      {maintenanceLabel(status, t)}
     </span>
   )
 }
@@ -51,6 +62,7 @@ function localDateString(date = new Date()) {
 const MIN_SERVICE_DATE = '2020-01-01'
 
 function LogMaintenanceModal({ printer, task, onClose, onSave, saving }) {
+  const { t } = useTranslation()
   const today = localDateString()
   const [form, setForm] = useState({
     task_name: task?.task_name || '',
@@ -87,55 +99,55 @@ function LogMaintenanceModal({ printer, task, onClose, onSave, saving }) {
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
       <DialogSurface role="dialog" aria-modal="true" aria-labelledby="log-maintenance-modal-title" className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md p-6 w-full max-w-md">
         <div className="flex justify-between items-center mb-4">
-          <h3 id="log-maintenance-modal-title" className="text-lg font-display font-bold text-[var(--brand-text-primary)]">Log Maintenance</h3>
-          <button onClick={onClose} aria-label="Close log maintenance dialog" className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"><X size={20} aria-hidden="true" /></button>
+          <h3 id="log-maintenance-modal-title" className="text-lg font-display font-bold text-[var(--brand-text-primary)]">{t('service.log_maintenance')}</h3>
+          <button onClick={onClose} aria-label={t('service.close_log_maintenance_dialog')} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"><X size={20} aria-hidden="true" /></button>
         </div>
         <div className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          <span className="text-[var(--brand-text-primary)] font-medium">{printer.printer_name}</span> — {task?.task_name || 'Custom task'}
+          <span className="text-[var(--brand-text-primary)] font-medium">{printer.printer_name}</span> — {task?.task_name || t('service.custom_task')}
         </div>
         <div className="space-y-3">
           {!task && (
             <div>
-              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Task Name</label>
+              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.task_name')}</label>
               <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-                value={form.task_name} onChange={e => set('task_name', e.target.value)} placeholder="e.g. Nozzle Change" />
+                value={form.task_name} onChange={e => set('task_name', e.target.value)} placeholder={t('service.e_g_nozzle_change')} />
             </div>
           )}
           <div>
-            <label htmlFor="log-maintenance-date" className="block text-xs text-[var(--brand-text-secondary)] mb-1">Date performed</label>
+            <label htmlFor="log-maintenance-date" className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.date_performed')}</label>
             <input id="log-maintenance-date" type="date" min={MIN_SERVICE_DATE} max={today}
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
               value={form.performed_on} onChange={e => set('performed_on', e.target.value)} />
-            {!dateOk && <p className="text-xs text-red-400 mt-1">Pick a date from 2020-01-01 up to today.</p>}
+            {!dateOk && <p className="text-xs text-red-400 mt-1">{t('service.pick_a_date_from_2020_01')}</p>}
           </div>
           <div>
-            <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Performed By</label>
+            <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.performed_by')}</label>
             <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-              value={form.performed_by} onChange={e => set('performed_by', e.target.value)} placeholder="Name" />
+              value={form.performed_by} onChange={e => set('performed_by', e.target.value)} placeholder={t('common.name')} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Cost</label>
+              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('models.cost')}</label>
               <input type="number" step="0.01" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
                 value={form.cost} onChange={e => set('cost', e.target.value)} placeholder="0.00" />
             </div>
             <div>
-              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Downtime (min)</label>
+              <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.downtime_min')}</label>
               <input type="number" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
                 value={form.downtime_minutes} onChange={e => set('downtime_minutes', e.target.value)} placeholder="0" />
             </div>
           </div>
           <div>
-            <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Notes</label>
+            <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('common.notes')}</label>
             <textarea className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm" rows={3}
-              value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="Any notes about this service..." />
+              value={form.notes} onChange={e => set('notes', e.target.value)} placeholder={t('service.any_notes_about_this_service')} />
           </div>
         </div>
         <div className="flex gap-2 mt-5">
-          <button onClick={onClose} className="flex-1 bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] px-4 py-2 rounded-md text-sm hover:bg-[var(--brand-card-border)]">Cancel</button>
+          <button onClick={onClose} className="flex-1 bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] px-4 py-2 rounded-md text-sm hover:bg-[var(--brand-card-border)]">{t('common.cancel')}</button>
           <button onClick={handleSubmit} disabled={!form.task_name || saving || !dateOk}
             className="flex-1 bg-[var(--brand-primary)] text-white px-4 py-2 rounded-md text-sm hover:brightness-110 disabled:opacity-40">
-            {saving ? 'Saving...' : 'Log Service'}
+            {saving ? t('jobForm.saving') : t('service.log_service')}
           </button>
         </div>
       </DialogSurface>
@@ -145,25 +157,27 @@ function LogMaintenanceModal({ printer, task, onClose, onSave, saving }) {
 
 /* ======================== Task Template Form ======================== */
 
-const targetChoices = { all: 'All printers', models: 'Chosen models', printers: 'Chosen printers' } as const
+const targets = (t: Translate) => ({ all: t('jobs.printers'), models: t('service.chosen_models'), printers: t('service.chosen_printers') })
 
-function hiddenPrinterLabel(count: number) {
-  return `+ ${count} not visible to you`
+function hiddenPrinterLabel(count: number, t: Translate) {
+  return t('service.count_not_visible_to_you', { count })
 }
 
-function targetLabel(task: MaintenanceTask) {
+function targetLabel(task: MaintenanceTask, t: Translate) {
+  const targetChoices = targets(t)
+  if (task.applies_to && !Object.prototype.hasOwnProperty.call(targetChoices, task.applies_to)) return task.applies_to
   const summary = task.applies_to_summary
   let label: string = targetChoices.all
-  if (task.applies_to === 'models') label = `Models: ${task.applies_to_values?.join(', ')}`
+  if (task.applies_to === 'models') label = t('service.models_value', { value: task.applies_to_values?.join(t.locale === 'ja' ? '、' : ', ') })
   else if (task.applies_to === 'printers') {
-    const names = summary?.printer_names?.join(', ')
-    if (!names && summary?.hidden_printer_count) return `Printers: ${hiddenPrinterLabel(summary.hidden_printer_count)}`
-    label = `Printers: ${names || 'no printers'}`
+    const names = summary?.printer_names?.join(t.locale === 'ja' ? '、' : ', ')
+    if (!names && summary?.hidden_printer_count) return t('service.printers_value', { value: hiddenPrinterLabel(summary.hidden_printer_count, t) })
+    label = t('service.printers_value', { value: names || t('service.no_printers') })
   }
-  else if (task.printer_model_filter) label = `Model contains ${task.printer_model_filter}`
+  else if (task.printer_model_filter) label = t('service.model_contains_printer_model_filter', { printer_model_filter: task.printer_model_filter })
   if (!summary || (task.applies_to === 'printers' && !summary.count)) return label
-  const hidden = summary.hidden_printer_count ? ` ${hiddenPrinterLabel(summary.hidden_printer_count)}` : ''
-  return `${label} · ${summary.count === 0 ? 'no printers' : `${summary.count} printer${summary.count === 1 ? '' : 's'}`}${hidden}`
+  const hidden = summary.hidden_printer_count ? ' ' + hiddenPrinterLabel(summary.hidden_printer_count, t) : ''
+  return `${label} · ${summary.count === 0 ? t('service.no_printers') : t('service.count_printers', { count: summary.count })}${hidden}`
 }
 
 function TaskForm({ task, printers, onSave, onCancel, saving }: {
@@ -173,6 +187,8 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
   onCancel: () => void
   saving: boolean
 }) {
+  const { t } = useTranslation()
+  const targetChoices = targets(t)
   const [mode, setMode] = useState<MaintenanceTarget | 'legacy'>(task?.applies_to ?? (task?.printer_model_filter ? 'legacy' : 'all'))
   const [values, setValues] = useState<(string | number)[]>(task?.applies_to_values ?? [])
   const [targetChanged, setTargetChanged] = useState(false)
@@ -189,7 +205,7 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
   if (task?.applies_to === 'printers') {
     task.applies_to_values?.forEach((id, index) => {
       if (typeof id === 'number' && !printerOptions.some(p => p.value === id)) {
-        printerOptions.push({ value: id, label: task.applies_to_summary?.printer_names?.[index] ?? `Printer ${id}` })
+        printerOptions.push({ value: id, label: task.applies_to_summary?.printer_names?.[index] ?? t('spools.printer', { id }) })
       }
     })
   }
@@ -244,22 +260,22 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
     <div className="bg-[var(--brand-input-bg)]/50 border border-[var(--brand-card-border)] rounded-md p-4 space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="sm:col-span-2">
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Task Name *</label>
+          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.task_name_2')}</label>
           <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-            value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Nozzle Change" />
+            value={form.name} onChange={e => set('name', e.target.value)} placeholder={t('service.e_g_nozzle_change')} />
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Description</label>
+          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('product.description')}</label>
           <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-            value={form.description} onChange={e => set('description', e.target.value)} placeholder="What this maintenance involves" />
+            value={form.description} onChange={e => set('description', e.target.value)} placeholder={t('service.what_this_maintenance_involves')} />
         </div>
         <fieldset className="sm:col-span-2 min-w-0 text-sm">
-          <legend className="text-xs text-[var(--brand-text-secondary)] mb-1">Applies To</legend>
-          {mode === 'legacy' && <p className="mb-2 break-words">Model name contains: {task.printer_model_filter}
-            <span className="block text-[var(--brand-text-secondary)]">{task.applies_to_summary?.printer_names?.join(', ') || 'no printers'}</span>
+          <legend className="text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.applies_to')}</legend>
+          {mode === 'legacy' && <p className="mb-2 break-words">{t('service.model_name_contains_printer_model_filter', { printer_model_filter: task.printer_model_filter })}
+            <span className="block text-[var(--brand-text-secondary)]">{task.applies_to_summary?.printer_names?.join(t.locale === 'ja' ? '、' : ', ') || t('service.no_printers')}</span>
           </p>}
           {hiddenCount > 0 && <p className="mb-2">
-            {hiddenPrinterLabel(hiddenCount)}. This task also covers printers you cannot see. Ask an administrator who can see them to change what it applies to.
+            {t('service.count_not_visible_to_you_this', { count: hiddenCount })}
           </p>}
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {(Object.keys(targetChoices) as MaintenanceTarget[]).map(choice => (
@@ -281,42 +297,42 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
             ))}
           </div>}
           {selectionError && <p role="alert" className="mt-1 text-sm text-red-400">
-            {mode === 'models' ? 'Choose at least one model.' : 'Choose at least one printer.'}
+            {mode === 'models' ? t('service.choose_at_least_one_model') : t('service.choose_at_least_one_printer')}
           </p>}
         </fieldset>
         <div>
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Interval (print hours)</label>
+          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.interval_print_hours')}</label>
           <input type="number" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-            value={form.interval_print_hours} onChange={e => set('interval_print_hours', e.target.value)} placeholder="e.g. 500" />
+            value={form.interval_print_hours} onChange={e => set('interval_print_hours', e.target.value)} placeholder={t('service.e_g_500')} />
         </div>
         <div>
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Interval (calendar days)</label>
+          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.interval_calendar_days')}</label>
           <input type="number" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-            value={form.interval_days} onChange={e => set('interval_days', e.target.value)} placeholder="e.g. 90" />
+            value={form.interval_days} onChange={e => set('interval_days', e.target.value)} placeholder={t('service.e_g_90')} />
         </div>
         <label className="block text-xs text-[var(--brand-text-secondary)]">
-          Every N prints
+          {t('service.every_n_prints')}
           <input type="number" min="1" step="1" className="mt-1 w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.interval_print_count} onChange={e => set('interval_print_count', e.target.value)} />
         </label>
         <label className="block text-xs text-[var(--brand-text-secondary)]">
-          Every N grams of filament
+          {t('service.every_n_grams_of_filament')}
           <input type="number" min="0" step="any" className="mt-1 w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.interval_filament_g} onChange={e => set('interval_filament_g', e.target.value)} />
         </label>
         <div>
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Est. Cost</label>
+          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('service.est_cost')}</label>
           <input type="number" step="0.01" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.estimated_cost} onChange={e => set('estimated_cost', e.target.value)} />
         </div>
       </div>
-      {invalidCount && <p role="alert">Enter a whole number of prints from 1 to 2,147,483,647.</p>}
-      {invalidGrams && <p role="alert">Enter a filament weight greater than zero.</p>}
+      {invalidCount && <p role="alert">{t('service.enter_a_whole_number_of_prints')}</p>}
+      {invalidGrams && <p role="alert">{t('service.enter_a_filament_weight_greater_than')}</p>}
       <div className="flex gap-2 pt-1">
-        <button onClick={onCancel} className="bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] px-4 py-2 rounded-md text-sm hover:bg-[var(--brand-card-border)]">Cancel</button>
+        <button onClick={onCancel} className="bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] px-4 py-2 rounded-md text-sm hover:bg-[var(--brand-card-border)]">{t('common.cancel')}</button>
         <button onClick={handleSubmit} disabled={!form.name || saving || invalidCount || invalidGrams}
           className="bg-[var(--brand-primary)] text-white px-4 py-2 rounded-md text-sm hover:brightness-110 disabled:opacity-40">
-          {saving ? 'Saving...' : task ? 'Update Task' : 'Create Task'}
+          {saving ? t('jobForm.saving') : task ? t('service.update_task') : t('service.create_task')}
         </button>
       </div>
     </div>
@@ -326,16 +342,18 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
 /* ======================== Printer Status Card ======================== */
 
 function RateWindow({ days, counts }) {
+  const { t } = useTranslation()
   const total = counts.completed + counts.did_not_complete
   const high = days === 30 && total >= 5 && counts.did_not_complete / total >= 0.2
   return <span className="block">
-    {total === 0 ? `Last ${days} days: no finished prints` :
-      `Last ${days} days: ${counts.did_not_complete} of ${total} did not complete (${counts.rate_percent}%) (${counts.failed} failed, ${counts.stopped} stopped)`}
-    {high && <strong className="ml-1 text-amber-400">High</strong>}
+    {total === 0 ? t('service.last_count_days_no_finished_prints', { count: days }) :
+      t('service.last_count_days_did_not_complete', { count: days, did_not_complete: counts.did_not_complete, total, rate_percent: counts.rate_percent, failed: counts.failed, stopped: counts.stopped })}
+    {high && <strong className="ml-1 text-amber-400">{t('ams.high')}</strong>}
   </span>
 }
 
 function PrinterCard({ printer, onLogMaintenance }) {
+  const { t, formatLocale } = useTranslation()
   const [expanded, setExpanded] = useState(printer.overall_status !== 'ok')
   const compact = useMediaQuery('(max-width: 639px)')
   const colors = STATUS_COLORS[printer.overall_status] || STATUS_COLORS.ok
@@ -352,13 +370,13 @@ function PrinterCard({ printer, onLogMaintenance }) {
           </div>
         </div>
         <div className={compact ? 'flex flex-wrap items-center gap-x-3 gap-y-1 pl-7' : 'flex flex-wrap items-center gap-3'}>
-          <span className="text-xs text-[var(--brand-text-secondary)] font-mono">{printer.total_print_hours}h printed</span>
+          <span className="text-xs text-[var(--brand-text-secondary)] font-mono">{t('service.total_print_hours_h_printed', { total_print_hours: printer.total_print_hours })}</span>
           {printer.total_print_count != null && (
-            <span className="text-xs text-[var(--brand-text-secondary)] font-mono hidden sm:inline">{printer.total_print_count} prints</span>
+            <span className="text-xs text-[var(--brand-text-secondary)] font-mono hidden sm:inline">{t('setupPrinter.count_prints', { count: printer.total_print_count })}</span>
           )}
           {printer.prints_since_maintenance != null && (
-            <span className="text-xs text-[var(--brand-text-secondary)] font-mono" title="Care counter: prints and print hours since the last logged maintenance">
-              {printer.prints_since_maintenance} prints · {printer.hours_since_maintenance ?? 0}h since service
+            <span className="text-xs text-[var(--brand-text-secondary)] font-mono" title={t('service.care_counter_prints_and_print_hours')}>
+              {t('service.count_prints_value_h_since_service', { count: printer.prints_since_maintenance, value: printer.hours_since_maintenance ?? 0 })}
             </span>
           )}
           {printer.failure_rate && (
@@ -373,68 +391,71 @@ function PrinterCard({ printer, onLogMaintenance }) {
 
       {expanded && printer.tasks.length > 0 && (
         <div className="border-t border-[var(--brand-card-border)] divide-y divide-[var(--brand-card-border)]/50">
-          {printer.tasks.map(task => (
-            <div key={task.task_id ?? 'default'} className={compact ? 'flex flex-col items-stretch gap-2 px-4 py-3' : 'flex items-center justify-between px-4 py-3'}>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_COLORS[task.status]?.dot || 'bg-[var(--brand-text-muted)]'}`} />
-                  <span className="text-sm text-[var(--brand-text-primary)]">{task.task_name}</span>
-                  {task.is_default && (
-                    <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]"
-                      title="Applies until a maintenance task is added for this printer">default</span>
-                  )}
+          {printer.tasks.map(task => {
+            const due = [
+                task.next_due_print_hours != null ? t('library.hours', { value: task.next_due_print_hours }) : null,
+                task.next_due_date ? new Date(task.next_due_date).toLocaleDateString(formatLocale) : null,
+            ].filter(Boolean).join(t('service.or'))
+            return (
+              <div key={task.task_id ?? 'default'} className={compact ? 'flex flex-col items-stretch gap-2 px-4 py-3' : 'flex items-center justify-between px-4 py-3'}>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_COLORS[task.status]?.dot || 'bg-[var(--brand-text-muted)]'}`} />
+                    <span className="text-sm text-[var(--brand-text-primary)]">{task.task_name}</span>
+                    {task.is_default && (
+                      <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]"
+                        title={t('service.applies_until_a_maintenance_task_is')}>{t('service.default')}</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 mt-1 ml-4">
+                    {task.interval_print_hours != null && (
+                      <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]">
+                        <Clock size={10} className="inline mr-1" />{t('service.hours_since_service_h_display_interval', { hours_since_service: task.hours_since_service, display_interval_print_hours: task.display_interval_print_hours })}
+                      </PrinterNumber>
+                    )}
+                    {task.interval_days != null && (
+                      <span className="text-xs text-[var(--brand-text-muted)]">{t('service.days_since_service_d_interval_days', { days_since_service: task.days_since_service, interval_days: task.interval_days })}</span>
+                    )}
+                    {task.interval_print_count != null && (
+                      <span className="text-xs text-[var(--brand-text-muted)]">
+                        {task.prints_since_service == null ? t('service.unknown_every_count_prints_counting_starts', { count: task.interval_print_count }) : t('service.prints_since_service_count_prints', { prints_since_service: task.prints_since_service, count: task.interval_print_count })}
+                      </span>
+                    )}
+                    {task.interval_filament_g != null && (
+                      <span className="text-xs text-[var(--brand-text-muted)]">
+                        {task.filament_g_since_service == null ? t('service.unknown_every_display_interval_filament_g', { display_interval_filament_g: task.display_interval_filament_g }) : t('service.display_filament_g_since_service_display', { display_filament_g_since_service: task.display_filament_g_since_service, display_interval_filament_g: task.display_interval_filament_g })}
+                      </span>
+                    )}
+                    {task.due_detail && <span className="text-xs">{maintenanceLabel(task.status, t)} · {task.due_detail}</span>}
+                    {(task.next_due_print_hours != null || task.next_due_date) && (
+                      <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]" title={t('service.next_due_point_from_the_last')}>
+                        {t('service.next_due_value', { value: due })}
+                      </PrinterNumber>
+                    )}
+                    {task.last_serviced ? (
+                      <span className="text-xs text-[var(--brand-text-muted)]">
+                        {task.last_by ? t('service.last_time_by_last_by', { time: parseServerDate(task.last_serviced).toLocaleDateString(formatLocale), last_by: task.last_by }) : t('service.last_time', { time: parseServerDate(task.last_serviced).toLocaleDateString(formatLocale) })}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-[var(--brand-text-muted)] italic">{t('service.never_serviced')}</span>
+                    )}
+                  </div>
+                  <div className="ml-4 mt-1.5 w-32">
+                    <MaintenanceProgressBar percent={task.progress_percent} status={task.status} />
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 mt-1 ml-4">
-                  {task.interval_print_hours != null && (
-                    <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]">
-                      <Clock size={10} className="inline mr-1" />{task.hours_since_service}h / {task.display_interval_print_hours}h
-                    </PrinterNumber>
-                  )}
-                  {task.interval_days != null && (
-                    <span className="text-xs text-[var(--brand-text-muted)]">{task.days_since_service}d / {task.interval_days}d</span>
-                  )}
-                  {task.interval_print_count != null && (
-                    <span className="text-xs text-[var(--brand-text-muted)]">
-                      {task.prints_since_service == null ? `Unknown · Every ${task.interval_print_count} prints · counting starts at the next service` : `${task.prints_since_service} / ${task.interval_print_count} prints`}
-                    </span>
-                  )}
-                  {task.interval_filament_g != null && (
-                    <span className="text-xs text-[var(--brand-text-muted)]">
-                      {task.filament_g_since_service == null ? `Unknown · Every ${task.display_interval_filament_g} g of filament · counting starts at the next service` : `${task.display_filament_g_since_service} / ${task.display_interval_filament_g} g of filament`}
-                    </span>
-                  )}
-                  {task.due_detail && <span className="text-xs">{STATUS_LABELS[task.status]} · {task.due_detail}</span>}
-                  {(task.next_due_print_hours != null || task.next_due_date) && (
-                    <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]" title="Next due point from the last service">
-                      Next due: {[
-                        task.next_due_print_hours != null ? `${task.next_due_print_hours}h` : null,
-                        task.next_due_date ? new Date(task.next_due_date).toLocaleDateString() : null,
-                      ].filter(Boolean).join(' or ')}
-                    </PrinterNumber>
-                  )}
-                  {task.last_serviced ? (
-                    <span className="text-xs text-[var(--brand-text-muted)]">
-                      Last: {parseServerDate(task.last_serviced).toLocaleDateString()}{task.last_by ? ` by ${task.last_by}` : ''}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-[var(--brand-text-muted)] italic">Never serviced</span>
-                  )}
-                </div>
-                <div className="ml-4 mt-1.5 w-32">
-                  <MaintenanceProgressBar percent={task.progress_percent} status={task.status} />
-                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={CheckCircle}
+                  className={compact ? 'min-h-11 self-start' : 'ml-3 shrink-0'}
+                  onClick={e => { e.stopPropagation(); onLogMaintenance(printer, task) }}
+                >
+                  {t('service.log_service')}
+                </Button>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={CheckCircle}
-                className={compact ? 'min-h-11 self-start' : 'ml-3 shrink-0'}
-                onClick={e => { e.stopPropagation(); onLogMaintenance(printer, task) }}
-              >
-                Log Service
-              </Button>
-            </div>
-          ))}
+            )
+          })}
           {/* Ad-hoc maintenance button */}
           <div className="px-4 py-2">
             <Button
@@ -443,7 +464,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
               icon={Plus}
               onClick={() => onLogMaintenance(printer, null)}
             >
-              Log ad-hoc maintenance
+              {t('service.log_ad_hoc_maintenance')}
             </Button>
           </div>
         </div>
@@ -451,7 +472,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
 
       {expanded && printer.tasks.length === 0 && (
         <div className="p-4 text-sm text-[var(--brand-text-muted)] text-center border-t border-[var(--brand-card-border)]">
-          No maintenance tasks apply to this printer. Add tasks in the Templates tab.
+          {t('service.no_maintenance_tasks_apply_to_this')}
         </div>
       )}
     </div>
@@ -461,6 +482,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
 /* ======================== Main Page ======================== */
 
 export default function Maintenance() {
+  const { t, formatLocale } = useTranslation()
   const money = useMoney()
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('status')
@@ -491,43 +513,41 @@ export default function Maintenance() {
 
   // ---- Mutations ----
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['maintenance'] })
-  const mutErr = (label: string) => (err: any) =>
-    toast.error(`${label}: ${err?.message || 'Unknown error'}`)
 
   const logMutation = useMutation({
     mutationFn: (data: Parameters<typeof maintenance.createLog>[0]) => maintenance.createLog(data),
     onSuccess: () => { invalidate(); setLogModal(null) },
-    onError: mutErr('Log maintenance failed'),
+    onError: (err: Error) => toast.error(t('service.log_maintenance_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const createTaskMutation = useMutation({
     mutationFn: (data: Parameters<typeof maintenance.createTask>[0]) => maintenance.createTask(data),
     onSuccess: () => { invalidate(); setShowTaskForm(false) },
-    onError: mutErr('Create task failed'),
+    onError: (err: Error) => toast.error(t('service.create_task_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const updateTaskMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Parameters<typeof maintenance.updateTask>[1] }) => maintenance.updateTask(id, data),
     onSuccess: () => { invalidate(); setEditingTask(null) },
-    onError: mutErr('Update task failed'),
+    onError: (err: Error) => toast.error(t('service.update_task_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const deleteTaskMutation = useMutation({
     mutationFn: (id: Parameters<typeof maintenance.deleteTask>[0]) => maintenance.deleteTask(id),
     onSuccess: invalidate,
-    onError: mutErr('Delete task failed'),
+    onError: (err: Error) => toast.error(t('service.delete_task_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const deleteLogMutation = useMutation({
     mutationFn: (id: Parameters<typeof maintenance.deleteLog>[0]) => maintenance.deleteLog(id),
     onSuccess: invalidate,
-    onError: mutErr('Delete log failed'),
+    onError: (err: Error) => toast.error(t('service.delete_log_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const seedMutation = useMutation({
     mutationFn: () => maintenance.seedDefaults(),
     onSuccess: invalidate,
-    onError: mutErr('Seed defaults failed'),
+    onError: (err: Error) => toast.error(t('service.seed_defaults_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   // ---- Stats ----
@@ -542,23 +562,23 @@ export default function Maintenance() {
   })
 
   const tabs = [
-    { id: 'status', label: 'Fleet Status', icon: Activity },
-    { id: 'templates', label: 'Task Templates', icon: Settings },
-    { id: 'history', label: 'History', icon: History },
+    { id: 'status', label: t('dashboard.fleet_status'), icon: Activity },
+    { id: 'templates', label: t('service.task_templates'), icon: Settings },
+    { id: 'history', label: t('maintenance.history'), icon: History },
   ]
 
   return (
     <div className="p-4 md:p-6 space-y-6">
       {/* Header */}
-      <PageHeader icon={Wrench} title="Maintenance">
+      <PageHeader icon={Wrench} title={t('nav.maintenance')}>
         {overdueCount > 0 && (
           <span className="bg-red-500/10 text-red-400 px-3 py-1 rounded-full text-sm flex items-center gap-1.5">
-            <AlertCircle size={14} /> {overdueCount} overdue
+            <AlertCircle size={14} /> {t('service.count_overdue', { count: overdueCount })}
           </span>
         )}
         {dueSoonCount > 0 && (
           <span className="bg-yellow-500/10 text-yellow-400 px-3 py-1 rounded-full text-sm flex items-center gap-1.5">
-            <AlertTriangle size={14} /> {dueSoonCount} due soon
+            <AlertTriangle size={14} /> {t('service.count_due_soon', { count: dueSoonCount })}
           </span>
         )}
       </PageHeader>
@@ -573,27 +593,27 @@ export default function Maintenance() {
       {/* ==================== Fleet Status Tab ==================== */}
       {activeTab === 'status' && (
         <div className="space-y-3">
-          <p className="text-sm text-[var(--brand-text-secondary)]">The rate counts failed and stopped prints out of all completed, failed and stopped prints.</p>
-          {statusLoading && <PageState kind="loading" className="text-[var(--brand-text-muted)] text-center py-8">Loading fleet status...</PageState>}
+          <p className="text-sm text-[var(--brand-text-secondary)]">{t('service.the_rate_counts_failed_and_stopped')}</p>
+          {statusLoading && <PageState kind="loading" className="text-[var(--brand-text-muted)] text-center py-8">{t('service.loading_fleet_status')}</PageState>}
 
           {!statusLoading && statusData.length === 0 && (
             <EmptyState
               icon={Wrench}
-              title="No printers found"
-              description="Add printers first, then seed default maintenance tasks."
+              title={t('service.no_printers_found')}
+              description={t('service.add_printers_first_then_seed_default')}
             />
           )}
 
           {!statusLoading && statusData.length > 0 && tasks.length === 0 && (
             <EmptyState
               icon={Settings}
-              title="No maintenance tasks configured yet"
+              title={t('service.no_maintenance_tasks_configured_yet')}
             >
               <Button
                 onClick={() => seedMutation.mutate()}
                 loading={seedMutation.isPending}
               >
-                Seed Default Maintenance Tasks
+                {t('service.seed_default_maintenance_tasks')}
               </Button>
             </EmptyState>
           )}
@@ -609,7 +629,7 @@ export default function Maintenance() {
       {activeTab === 'templates' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center">
-            <span className="text-sm text-[var(--brand-text-secondary)]">{tasks.length} task template{tasks.length !== 1 ? 's' : ''}</span>
+            <span className="text-sm text-[var(--brand-text-secondary)]">{t('service.count_task_templates', { count: tasks.length })}</span>
             <div className="flex gap-2">
               <Button
                 variant="secondary"
@@ -617,14 +637,14 @@ export default function Maintenance() {
                 onClick={() => seedMutation.mutate()}
                 loading={seedMutation.isPending}
               >
-                Seed Defaults
+                {t('service.seed_defaults')}
               </Button>
               <Button
                 size="sm"
                 icon={Plus}
                 onClick={() => { setShowTaskForm(true); setEditingTask(null) }}
               >
-                Add Task
+                {t('service.add_task')}
               </Button>
             </div>
           </div>
@@ -638,11 +658,11 @@ export default function Maintenance() {
             <Table className="w-full text-sm sm:min-w-[500px]">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
-                  <th className="text-left px-4 py-3">Task</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">Applies To</th>
-                  <th className="text-right px-4 py-3">Service interval</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">Cost</th>
-                  <th className="text-right px-4 py-3 w-20">Actions</th>
+                  <th className="text-left px-4 py-3">{t('service.task')}</th>
+                  <th className="text-left px-4 py-3 hidden sm:table-cell">{t('service.applies_to')}</th>
+                  <th className="text-right px-4 py-3">{t('service.service_interval')}</th>
+                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
+                  <th className="text-right px-4 py-3 w-20">{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -660,22 +680,22 @@ export default function Maintenance() {
                     <tr key={task.id} className="border-t border-[var(--brand-card-border)]/50 hover:bg-[var(--brand-input-bg)]/30">
                       <td className="px-4 py-3">
                         <div className="text-[var(--brand-text-primary)]">{task.name}</div>
-                        <div className="sm:hidden text-xs text-[var(--brand-text-secondary)] break-words">{targetLabel(task)}</div>
+                        <div className="sm:hidden text-xs text-[var(--brand-text-secondary)] break-words">{targetLabel(task, t)}</div>
                         {task.description && <div className="text-[var(--brand-text-muted)] text-xs mt-0.5 max-w-xs truncate">{task.description}</div>}
                       </td>
-                      <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{targetLabel(task)}</td>
+                      <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{targetLabel(task, t)}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)]">{[
-                        task.interval_print_hours != null && `${task.display_interval_print_hours} print hours`,
-                        task.interval_days != null && `${task.interval_days} days`,
-                        task.interval_print_count != null && `${task.interval_print_count} prints`,
-                        task.interval_filament_g != null && `${task.display_interval_filament_g} g of filament`,
-                      ].filter(Boolean).join(' or ') || '—'}</td>
+                        task.interval_print_hours != null && t('service.count_print_hours', { count: task.display_interval_print_hours }),
+                        task.interval_days != null && t('service.count_days', { count: task.interval_days }),
+                        task.interval_print_count != null && t('setupPrinter.count_prints', { count: task.interval_print_count }),
+                        task.interval_filament_g != null && t('service.display_interval_filament_g_g_of', { display_interval_filament_g: task.display_interval_filament_g }),
+                      ].filter(Boolean).join(t('service.or')) || '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{task.estimated_cost != null ? money(task.estimated_cost) : '—'}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center gap-1 justify-end">
-                          <button aria-label="Edit task" onClick={() => { setEditingTask(task); setShowTaskForm(false) }}
+                          <button aria-label={t('service.edit_task')} onClick={() => { setEditingTask(task); setShowTaskForm(false) }}
                             className="text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] p-1"><Edit2 size={14} /></button>
-                          <button aria-label="Delete task" onClick={() => setDeleteTaskTarget(task)}
+                          <button aria-label={t('service.delete_task')} onClick={() => setDeleteTaskTarget(task)}
                             className="text-[var(--brand-text-muted)] hover:text-red-400 p-1"><Trash2 size={14} /></button>
                         </div>
                       </td>
@@ -688,8 +708,8 @@ export default function Maintenance() {
               <div className="p-4">
                 <EmptyState
                   icon={Settings}
-                  title="No task templates yet"
-                  description={'Click "Seed Defaults" or "Add Task" to get started.'}
+                  title={t('service.no_task_templates_yet')}
+                  description={t('service.click_seed_defaults_or_add_task')}
                 />
               </div>
             )}
@@ -702,43 +722,43 @@ export default function Maintenance() {
         <div className="space-y-4">
           <div className="flex flex-wrap justify-between items-center gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <select aria-label="Filter history by printer" value={historyFilter} onChange={e => setHistoryFilter(e.target.value)}
+              <select aria-label={t('service.filter_history_by_printer')} value={historyFilter} onChange={e => setHistoryFilter(e.target.value)}
                 className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-[var(--brand-text-primary)] text-sm">
-                <option value="">All Printers</option>
+                <option value="">{t('archive.all_printers')}</option>
                 {statusData.map(p => <option key={p.printer_id} value={p.printer_id}>{p.printer_name}</option>)}
               </select>
               <div className="flex items-center gap-1.5">
                 <Calendar size={14} className="text-[var(--brand-text-muted)]" />
                 <input type="date" value={historyDateFrom} onChange={e => setHistoryDateFrom(e.target.value)}
                   className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-[var(--brand-text-primary)] text-sm" />
-                <span className="text-[var(--brand-text-muted)] text-xs">to</span>
+                <span className="text-[var(--brand-text-muted)] text-xs">{t('service.to')}</span>
                 <input type="date" value={historyDateTo} onChange={e => setHistoryDateTo(e.target.value)}
                   className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-[var(--brand-text-primary)] text-sm" />
               </div>
             </div>
-            <span className="text-sm text-[var(--brand-text-secondary)]">{filteredLogs.length} record{filteredLogs.length !== 1 ? 's' : ''}</span>
+            <span className="text-sm text-[var(--brand-text-secondary)]">{t('service.count_records', { count: filteredLogs.length })}</span>
           </div>
 
           <div className="border border-[var(--brand-card-border)] rounded-md overflow-hidden overflow-x-auto">
             <Table className="w-full text-sm min-w-[500px]">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
-                  <th className="text-left px-4 py-3">Date</th>
-                  <th className="text-left px-4 py-3">Printer</th>
-                  <th className="text-left px-4 py-3">Task</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">By</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">Cost</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">Down</th>
-                  <th className="text-right px-4 py-3">Hrs@Svc</th>
+                  <th className="text-left px-4 py-3">{t('order.date')}</th>
+                  <th className="text-left px-4 py-3">{t('common.printer')}</th>
+                  <th className="text-left px-4 py-3">{t('service.task')}</th>
+                  <th className="text-left px-4 py-3 hidden sm:table-cell">{t('service.by')}</th>
+                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
+                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('service.down')}</th>
+                  <th className="text-right px-4 py-3">{t('service.hrs_svc')}</th>
                   <th className="w-10"></th>
                 </tr>
               </thead>
               <tbody>
                 {filteredLogs.map(log => {
-                  const pName = statusData.find(p => p.printer_id === log.printer_id)?.printer_name || `Printer #${log.printer_id}`
+                  const pName = statusData.find(p => p.printer_id === log.printer_id)?.printer_name || t('planner.printer_number', { printer_id: log.printer_id })
                   return (
                     <tr key={log.id} className="border-t border-[var(--brand-card-border)]/50 hover:bg-[var(--brand-input-bg)]/30">
-                      <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{log.performed_at ? parseServerDate(log.performed_at).toLocaleDateString() : '—'}</td>
+                      <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{log.performed_at ? parseServerDate(log.performed_at).toLocaleDateString(formatLocale) : '—'}</td>
                       <td className="px-4 py-3 text-[var(--brand-text-primary)]">{pName}</td>
                       <td className="px-4 py-3 text-[var(--brand-text-primary)]">
                         {log.task_name}
@@ -746,10 +766,10 @@ export default function Maintenance() {
                       </td>
                       <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{log.performed_by || '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{log.cost != null ? money(log.cost) : '—'}</td>
-                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{log.downtime_minutes ? `${log.downtime_minutes}m` : '—'}</td>
-                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono text-xs">{log.print_hours_at_service}h</td>
+                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{log.downtime_minutes ? t('service.value_m', { value: log.downtime_minutes }) : '—'}</td>
+                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono text-xs">{t('library.hours', { value: log.print_hours_at_service })}</td>
                       <td className="px-4 py-2 text-right">
-                        <button aria-label="Delete log entry" onClick={() => setDeleteLogTarget(log)}
+                        <button aria-label={t('service.delete_log_entry')} onClick={() => setDeleteLogTarget(log)}
                           className="text-[var(--brand-text-muted)] hover:text-red-400 p-1"><Trash2 size={13} /></button>
                       </td>
                     </tr>
@@ -761,8 +781,8 @@ export default function Maintenance() {
               <div className="p-4">
                 <EmptyState
                   icon={History}
-                  title="No maintenance history recorded yet"
-                  description="Log service from the Fleet Status tab."
+                  title={t('service.no_maintenance_history_recorded_yet')}
+                  description={t('service.log_service_from_the_fleet_status')}
                 />
               </div>
             )}
@@ -782,18 +802,18 @@ export default function Maintenance() {
         open={!!deleteTaskTarget}
         onConfirm={() => { deleteTaskMutation.mutate(deleteTaskTarget.id); setDeleteTaskTarget(null) }}
         onCancel={() => setDeleteTaskTarget(null)}
-        title="Delete Task"
-        message={deleteTaskTarget ? `Delete "${deleteTaskTarget.name}"? This cannot be undone.` : ''}
-        confirmText="Delete"
+        title={t('service.delete_task_2')}
+        message={deleteTaskTarget ? t('service.delete_name_this_cannot_be_undone', { name: deleteTaskTarget.name }) : ''}
+        confirmText={t('common.delete')}
       />
 
       <ConfirmModal
         open={!!deleteLogTarget}
         onConfirm={() => { deleteLogMutation.mutate(deleteLogTarget.id); setDeleteLogTarget(null) }}
         onCancel={() => setDeleteLogTarget(null)}
-        title="Delete Log Entry"
-        message="Delete this maintenance log entry? This cannot be undone."
-        confirmText="Delete"
+        title={t('service.delete_log_entry_2')}
+        message={t('service.delete_this_maintenance_log_entry_this')}
+        confirmText={t('common.delete')}
       />
     </div>
   )

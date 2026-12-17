@@ -442,6 +442,9 @@ export interface ConnectionTestRequest {
 }
 
 export interface ConnectionTestResult {
+  state?: string;
+  bed_temp?: number;
+  detail?: string;
   model?: string | null;
   ams_slots?: number;
   ams_ht_slots?: number;

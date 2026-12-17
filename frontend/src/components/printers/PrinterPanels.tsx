@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import AmsDrying from './AmsDrying'
 import PrinterGramReading from '../inventory/PrinterGramReading'
@@ -108,7 +109,7 @@ function RackSlotEditors({ printer }: { printer: PrinterLike }) {
   })
   return <section aria-label={t('slot.filament')} className="mb-6">
     <h2 className="font-medium">{t('slot.odin')}</h2>
-    {save.isError && <p role="alert">{save.error.message}</p>}
+    {save.isError && <p role="alert">{requestMessage(save.error, t)}</p>}
     <InstalledNozzles rack humidity={printer.ams_humidity} nozzles={printer.installed_nozzles} slots={printer.filament_slots}
       feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
       renderSlot={slot => <FilamentSlotEditor printerId={printer.id} apiType={printer.api_type} slot={slot} rack

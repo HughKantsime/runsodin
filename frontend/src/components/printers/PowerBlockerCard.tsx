@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +31,7 @@ function Reading({ printerId, operation }: Pick<Selection, 'printerId' | 'operat
     not_readable_mqtt: t('plug.mqtt'),
   }
   return <div className="flex flex-wrap items-center gap-2">
-    <p role="status">{state.isFetching ? t('plug.reading') : readings[value]}</p>
+    <p role="status">{state.isFetching ? t('plug.reading') : Object.prototype.hasOwnProperty.call(readings, value) ? readings[value] : value}</p>
     <Button variant="ghost" disabled={state.isFetching} onClick={() => void state.refetch()}>{t('plug.again')}</Button>
   </div>
 }
@@ -42,9 +43,11 @@ function Block({ printerId, item, clear, waitRef }: {
   const { t, formatLocale } = useTranslation()
   const phone = useMediaQuery('(max-width: 639px)')
   const seconds = item.seconds_remaining
+  const command = item.command === 'ON' ? t('setupPrinter.plug_on') : item.command === 'OFF' ? t('setupPrinter.plug_off')
+    : item.command === 'TOGGLE' ? t('setupPrinter.plug_toggle') : item.command
   const origin = item.automatic ? (item.command === 'OFF' ? t('plug.after') : t('plug.auto')) : t('plug.manual')
   return <Card className="mb-4 min-w-0 space-y-2 break-words text-sm">
-    <h2 className="font-medium">{t('plug.possible', { command: item.command, time: new Date(item.command_started_at).toLocaleString(formatLocale), origin })}</h2>
+    <h2 className="font-medium">{t('plug.possible', { command, time: new Date(item.command_started_at).toLocaleString(formatLocale), origin })}</h2>
     <p>{t('plug.uncertain')}</p>
     <p>{item.blocks_dispatch ? t('plug.paused') : t('plug.control')}</p>
     {item.can_attest && <Reading printerId={printerId} operation={item.operation} />}
@@ -89,13 +92,13 @@ export default function PowerBlockerCard({ printerId }: { printerId: number }) {
     onSuccess: (result, { selection }) => {
       setNotice({ printerId: selection.printerId, message: result.status === 'already_cleared'
         ? t('plug.already', { name: result.attested_by_name, time: new Date(result.attested_at).toLocaleString(formatLocale) })
-        : result.status === 'finished_by_odin' ? t('plug.finished') : t('plug.cleared') })
+        : result.status === 'finished_by_odin' ? t('plug.finished') : result.status === 'cleared' ? t('plug.cleared') : result.status })
     },
     onError: (error: ApiError, { selection }) => {
       const detail = error.detail as { code?: string; seconds_remaining?: number; message?: string } | undefined
       const seconds = detail?.seconds_remaining
       const wait = detail?.code === 'clock_unavailable'
-        ? { seconds_remaining: null, wait_message: detail.message || error.message }
+        ? { seconds_remaining: null, wait_message: detail.message || requestMessage(error, t) || '' }
         : detail?.code === 'too_young' && typeof seconds === 'number'
           ? { seconds_remaining: seconds, wait_message: detail.message } : null
       if (error.status === 409 && wait) {
@@ -106,7 +109,7 @@ export default function PowerBlockerCard({ printerId }: { printerId: number }) {
         setNotice(selection)
         return
       }
-      setNotice({ printerId: selection.printerId, message: error.message || t('plug.failed') })
+      setNotice({ printerId: selection.printerId, message: requestMessage(error, t) || t('plug.failed') })
     },
     onSettled: async (_, __, { selection }) => {
       setSelected(current => current === selection ? null : current)

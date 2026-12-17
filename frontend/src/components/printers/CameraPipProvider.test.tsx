@@ -37,6 +37,10 @@ test.each([{list:[]},{list:[{...camera,camera_enabled:false}]}])('fresh removal 
 test.each([401,403])('authorization failure %i closes media',async status=>{render(<Harness/>);await open();failure=status;await refresh();await waitFor(()=>expect(screen.queryByRole('region')).not.toBeInTheDocument());expect(peer.closed).toEqual([9])})
 test('network failure retains player with explicit uncertainty',async()=>{render(<Harness/>);await open();failure=503;await refresh();expect(screen.getByRole('region')).toBeInTheDocument();expect(await screen.findByText('Camera list unavailable. Access changes have not been checked.')).toBeInTheDocument();expect(peer.closed).toEqual([])})
 test('error status offers retry and never labels media live',async()=>{peer.status='error';render(<Harness/>);await open();expect(screen.queryByText('LIVE')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Retry stream'}));expect(peer.retry).toHaveBeenCalledTimes(1)})
+test('unrecognized stream status shows the unavailable message',async()=>{
+ peer.status='new_state';render(<Harness/>);await open()
+ expect(screen.getByRole('status')).toHaveTextContent('Stream unavailable')
+})
 test('only live hook status displays LIVE',async()=>{peer.status='live';render(<Harness/>);await open();expect(screen.getByText('LIVE')).toBeInTheDocument()})
 test('unknown identity cannot reuse previous camera cache',async()=>{client.setQueryData(['auth','me'],{username:'synthetic',role:'admin'});client.setQueryData(['cameras'],[camera]);render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'Open player'}));expect(screen.queryByRole('region')).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled()})
 test('resize and viewport shrink stay within screen',async()=>{

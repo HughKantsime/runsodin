@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useFoundry } from '../../hooks/themePreferences'
 import { type ChangeEvent, type InputHTMLAttributes } from 'react'
 import { Search, X } from 'lucide-react'
@@ -14,11 +15,14 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
 export default function SearchInput({
   value,
   onChange,
-  placeholder = 'Search...',
-  clearLabel = 'Clear search',
+  placeholder: prompt,
+  clearLabel: clear,
   className,
   ...rest
 }: SearchInputProps) {
+  const { t } = useTranslation()
+  const placeholder = prompt === undefined ? t('setupPrinter.search') : prompt
+  const clearLabel = clear === undefined ? t('common.clear_search') : clear
   const foundry = useFoundry()
   return (
     <div data-foundry-ui={foundry ? 'search' : undefined} className={clsx('relative', className)}>

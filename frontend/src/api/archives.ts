@@ -1,3 +1,4 @@
+import { RequestFallback } from '../i18n/requestError'
 import { fetchAPI, downloadBlob, downloadBlobWithHeaders } from './client'
 import type {
   Archive,
@@ -106,7 +107,7 @@ export const projects = {
     } catch {
       // A malformed header must not turn a partial export into a success message.
     }
-    throw new Error('Could not read the export file list. Check project.json in the downloaded ZIP.')
+    throw new RequestFallback(t => t('library.export_list'))
   },
   importZip: (file: File): Promise<ProjectImportResult> => {
     const body = new FormData()

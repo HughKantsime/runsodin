@@ -1,3 +1,5 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { connectionState, nozzleType } from './printerLabels'
 import { useState, useEffect, useRef, useId, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Lock, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
@@ -8,7 +10,7 @@ import type { PlugConfig } from '../../types'
 import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
 import { Modal } from '../ui'
-import { BAMBU_LAN_NOTE, connectionFailureMessage, isRackPrinter, isP3C, detectedBambuModel, P3C_MONITORING, bambuSlotCounts } from '../../utils/shared'
+import { connectionFailureMessage, isRackPrinter, isP3C, detectedBambuModel, bambuSlotCounts } from '../../utils/shared'
 import bambuModels from '../../utils/bambuModels.json'
 import MoonrakerDiscovery from './MoonrakerDiscovery'
 
@@ -75,15 +77,6 @@ interface FormData {
   bed_y_mm?: string
   api_key_field?: string
   [key: string]: any
-}
-
-const cameraMessages: Record<CameraSearchReason, string> = {
-  printer_unreachable: 'ODIN could not read the webcam list from this printer.',
-  no_webcam_listed: 'The printer has no webcams listed.',
-  no_mjpeg_webcam: 'The printer has no enabled MJPEG webcam.',
-  not_same_host: 'The camera is on another device, so enter its address in the camera field.',
-  no_answer: 'The camera did not return a usable stream.',
-  blocked_by_policy: 'ODIN’s network policy blocks this camera address.',
 }
 
 type TestStatus = 'testing' | 'success' | 'error' | null
@@ -168,6 +161,15 @@ export function plugConfigToSave(form: FormData, baseline: PlugFields): PlugConf
 }
 
 export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms, onCameraFound, defaultBedClear }: PrinterModalProps) {
+  const { t } = useTranslation()
+  const cameraMessages: Record<CameraSearchReason, string> = {
+    printer_unreachable: t('setupPrinter.odin_could_not_read_the_webcam'),
+    no_webcam_listed: t('setupPrinter.the_printer_has_no_webcams_listed'),
+    no_mjpeg_webcam: t('setupPrinter.the_printer_has_no_enabled_mjpeg'),
+    not_same_host: t('setupPrinter.the_camera_is_on_another_device'),
+    no_answer: t('setupPrinter.the_camera_did_not_return_a'),
+    blocked_by_policy: t('setupPrinter.odin_s_network_policy_blocks_this'),
+  }
   const bedClearHintId = useId()
   const [formData, setFormData] = useState<FormData>({
     name: '',
@@ -208,16 +210,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       if (result.found === true) {
         setFormData(prev => ({ ...prev, camera_url: result.camera_url }))
         setFoundCamera(result.camera_url)
-        setCameraMessage('Camera address updated.')
+        setCameraMessage(t('setupPrinter.camera_address_updated'))
       } else if (result.pickup_reason === 'different_host' && result.host) {
-        setCameraMessage(`The printer lists a camera on another address (${result.host}). Enter the camera address by hand.`)
+        setCameraMessage(t('setupPrinter.the_printer_lists_a_camera_on', { host: result.host }))
       } else if (result.pickup_reason === 'invalid') {
-        setCameraMessage('The printer lists a camera address O.D.I.N. cannot use. Enter the camera address by hand.')
+        setCameraMessage(t('setupPrinter.the_printer_lists_a_camera_address'))
       } else {
-        setCameraMessage(cameraMessages[result.reason])
+        setCameraMessage(Object.prototype.hasOwnProperty.call(cameraMessages, result.reason) ? cameraMessages[result.reason] : result.reason)
       }
     } catch {
-      if (request === cameraRequest.current) setCameraMessage('The camera search could not finish. Try again.')
+      if (request === cameraRequest.current) setCameraMessage(t('setupPrinter.the_camera_search_could_not_finish'))
     } finally {
       if (request === cameraRequest.current) setCameraAction(null)
     }
@@ -235,16 +237,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       onCameraFound?.()
       if (request !== cameraRequest.current) return
       setCameraEnabled(enabled)
-      setCameraMessage(enabled ? 'Camera is on.' : 'The camera could not be turned on.')
+      setCameraMessage(enabled ? t('setupPrinter.camera_is_on') : t('setupPrinter.the_camera_could_not_be_turned'))
     } catch (error) {
       if (request !== cameraRequest.current) return
       const status = (error as ApiError)?.status
       if (status === 403 || status === 404) {
         setCameraWritable(false)
-        setCameraMessage('You do not have permission to change this camera.')
+        setCameraMessage(t('setupPrinter.you_do_not_have_permission_to'))
         onCameraFound?.()
       } else {
-        setCameraMessage('The camera could not be turned on. Try again.')
+        setCameraMessage(t('setupPrinter.the_camera_could_not_be_turned_2'))
       }
     } finally {
       if (request === cameraRequest.current) setCameraAction(null)
@@ -352,22 +354,22 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const handleTestConnection = async () => {
     if (!formData.api_host) {
       setTestStatus('error')
-      setTestMessage('Please fill in the IP address')
+      setTestMessage(t('setupPrinter.please_fill_in_the_ip_address'))
       return
     }
     if (cc2 && !formData.serial) {
       setTestStatus('error')
-      setTestMessage('Enter the printer serial number to test the connection.')
+      setTestMessage(t('setupPrinter.enter_the_printer_serial_number_to'))
       return
     }
     if (formData.api_type === 'bambu' && (!formData.serial || !formData.access_code)) {
       setTestStatus('error')
-      setTestMessage('Please fill in Serial and Access Code')
+      setTestMessage(t('setupPrinter.please_fill_in_serial_and_access'))
       return
     }
 
     setTestStatus('testing')
-    setTestMessage('Connecting to printer...')
+    setTestMessage(t('setupPrinter.connecting_to_printer'))
     setConfirmSave(false)
     function discardStaleP3C(detected?: string) {
       if (connection === current.current.connection || !(savedP3C || p3c || current.current.p3c || detected === 'P3C')) return false
@@ -395,10 +397,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       const p3cTest = savedP3C || p3c || detected === 'P3C'
       if (result.success) {
         setTestStatus('success')
-        const detail = (result as unknown as { detail?: string }).detail
+        const detail = result.detail
         const model = (p3cTest && detected) || formData.model || result.model
         const rack = isRackPrinter({ ...formData, model })
-        setTestMessage(rack ? `Connected! ${bambuSlotCounts(model)[0]} rack positions` : detail ? `Connected! ${detail}` : `Connected! State: ${result.state}, Bed: ${result.bed_temp}\u00B0C, ${result.ams_slots || 0} AMS slots${result.ams_ht_slots != null ? `, ${result.ams_ht_slots} AMS HT` : ''}`)
+        const state = connectionState(String(result.state), t)
+        const slots = result.ams_slots || 0
+        setTestMessage(rack ? t('setupPrinter.connected_count_rack_positions', { count: bambuSlotCounts(model)[0] })
+          : detail ? t('setupPrinter.connected_detail', { detail })
+          : result.ams_ht_slots != null
+            ? t('setupPrinter.connected_state_state_bed_bed_temp', { state, bed_temp: result.bed_temp, count: slots, ams_ht_slots: result.ams_ht_slots })
+            : t('setupPrinter.connected_state_state_bed_bed_temp_2', { state, bed_temp: result.bed_temp, count: slots }))
         setVerifiedConnection({ key: connection, model: detected, slots: result.ams_slots })
         if (p3cTest && detected) {
           setFormData(prev => ({ ...prev, model: detected, modelBeforeP3C: prev.modelBeforeP3C ?? prev.model }))
@@ -413,13 +421,13 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       } else {
         setVerifiedConnection(null)
         setTestStatus('error')
-        setTestMessage(connectionFailureMessage(result.reason, formData.api_type || 'bambu', result.error || 'Connection failed'))
+        setTestMessage(connectionFailureMessage(result.reason, formData.api_type || 'bambu', result.error || t('setupPrinter.connection_failed'), t))
       }
     } catch (err) {
       if (discardStaleP3C()) return
       setVerifiedConnection(null)
       setTestStatus('error')
-      setTestMessage('Failed to test connection')
+      setTestMessage(t('setupPrinter.failed_to_test_connection'))
     }
   }
 
@@ -444,16 +452,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const slotCount = rack && !legacy ? counts[0] : formData.slot_count ?? defaultCount
   const needsCount = formData.api_type === 'bambu' && !legacy && !counts.includes(slotCount)
   const slotOptions = <>
-    {needsCount && <option value="" disabled>Choose a slot count</option>}
-    {legacy && <option value={printer.slot_count}>{printer.slot_count} {printer.slot_count === 1 ? 'slot' : 'slots'} (current)</option>}
-    {counts.map(n => <option key={n} value={n}>{n === 1 ? '1 slot (no AMS)' : n === 5 ? '5 slots (AMS + HT slot)'
-      : rack ? `${n} rack positions` : n === 9 ? '9 slots (2x AMS + HT slot)' : `${n} slots (${n / 4}x AMS)`}</option>)}
+    {needsCount && <option value="" disabled>{t('setupPrinter.choose_a_slot_count')}</option>}
+    {legacy && <option value={printer.slot_count}>{t('setupPrinter.count_slots_current', { count: printer.slot_count })}</option>}
+    {counts.map(n => <option key={n} value={n}>{n === 1 ? t('setupPrinter.1_slot_no_ams') : n === 5 ? t('setupPrinter.5_slots_ams_ht_slot')
+      : rack ? t('setupPrinter.count_rack_positions', { count: n }) : n === 9 ? t('setupPrinter.9_slots_2x_ams_ht_slot') : t('setupPrinter.count_slots_number_x_ams', { count: n, number: n / 4 })}</option>)}
   </>
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (needsCount) {
-      setSubmitError('Choose a slot count for this printer model.')
+      setSubmitError(t('setupPrinter.choose_a_slot_count_for_this'))
       return
     }
     setSubmitError(null)
@@ -463,7 +471,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       || /[?&](?:user|username|usr|login|password|pass|passwd|pwd|token|auth|key|secret|api_key|apikey|access_code|sig)=\*\*\*(?:[&#]|$)/i.test(cameraUrl.trim())
       || /^rtsps?:\/\/[^/?#]+:(?:7441|7447)\/\*\*\*(?:[?#]|$)/i.test(cameraUrl.trim())
     if (cameraChanged && maskedCamera) {
-      setSubmitError('Enter a complete replacement camera URL or clear the field.')
+      setSubmitError(t('setupPrinter.enter_a_complete_replacement_camera_url'))
       return
     }
 
@@ -493,7 +501,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     if (formData.api_type || printer?.api_type) submitData.api_type = formData.api_type || null
     if (formData.api_host) submitData.api_host = formData.api_host
     if (cc2 && (!formData.api_host || (!keepCc2Credential && !formData.serial))) {
-      setSubmitError('Enter the printer address and serial number.')
+      setSubmitError(t('setupPrinter.enter_the_printer_address_and_serial'))
       return
     }
     if (cc2 && !keepCc2Credential) submitData.api_key = `${formData.serial}|${formData.access_code}`
@@ -518,76 +526,76 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const showConnectionFields = !!formData.api_type && formData.api_type !== ''
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? 'Edit Printer' : 'Add New Printer'} size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? t('setupPrinter.edit_printer') : t('setupPrinter.add_new_printer')} size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         {submitError && <p role="alert" className="text-sm text-red-400">{submitError}</p>}
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Machine ID {!isEditing && '*'}</label>
-          <input type="text" required={!isEditing} value={formData.name} onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value.replace(/\s+/g, '-') }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., p1s-01, x1c-floor2" />
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">Unique identifier used in logs and the API. Cannot contain spaces.</p>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.machine_id')} {!isEditing && '*'}</label>
+          <input type="text" required={!isEditing} value={formData.name} onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value.replace(/\s+/g, '-') }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_p1s_01_x1c_floor2')} />
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.unique_identifier_used_in_logs_and')}</p>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Display Name</label>
-          <input type="text" value={formData.nickname} onChange={(e) => setFormData(prev => ({ ...prev, nickname: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Big Bertha (optional)" />
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">Friendly label shown on cards and dashboards. Falls back to Machine ID if blank.</p>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.display_name')}</label>
+          <input type="text" value={formData.nickname} onChange={(e) => setFormData(prev => ({ ...prev, nickname: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_big_bertha_optional')} />
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.friendly_label_shown_on_cards_and')}</p>
         </div>
         {isEditing && showBambuFields && printer?.model && printer?.last_seen ? (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('printers.model')}</label>
             <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.model}</span>
-              <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> Auto-detected</span>
+              <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> {t('setupPrinter.auto_detected')}</span>
             </div>
             {!modelOverride ? (
-              <button type="button" onClick={() => setModelOverride(true)} className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] mt-1">Override</button>
+              <button type="button" onClick={() => setModelOverride(true)} className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] mt-1">{t('setupPrinter.override')}</button>
             ) : (
               <select value={formData.model} onChange={e => selectModel(e.target.value)} className="w-full bg-[var(--brand-card-bg)] border border-amber-600 rounded-md px-3 py-2 text-sm mt-2">
-                <option value="">Select model</option>
+                <option value="">{t('price.select_model')}</option>
                 {bambuModels.map(({ model }) => <option key={model} value={model}>{model}</option>)}
               </select>
             )}
           </div>
         ) : showBambuFields ? (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('printers.model')}</label>
             <select value={formData.model} onChange={e => selectModel(e.target.value)} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value="">Will auto-detect on first connect</option>
+              <option value="">{t('setupPrinter.will_auto_detect_on_first_connect')}</option>
               {bambuModels.map(({ model }) => <option key={model} value={model}>{model}</option>)}
             </select>
           </div>
         ) : (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model</label>
-            <input type="text" value={formData.model} onChange={(e) => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Prusa MK4, Ender 3" />
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('printers.model')}</label>
+            <input type="text" value={formData.model} onChange={(e) => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_prusa_mk4_ender_3')} />
           </div>
         )}
-        {isP3C(identity) && <p role="note" className="text-sm text-amber-400">Experimental · {P3C_MONITORING}</p>}
-        {rack && !legacy ? <p>{counts[0]} rack positions</p> : isEditing && !needsCount && !rack && detectedCount ? (
+        {isP3C(identity) && <p role="note" className="text-sm text-amber-400">{t('support.experimental')} · {t('support.p3c')}</p>}
+        {rack && !legacy ? <p>{t('setupPrinter.count_rack_positions', { count: counts[0] })}</p> : isEditing && !needsCount && !rack && detectedCount ? (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.filament_slots')}</label>
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{slotCount} slots{legacy && slotCount === printer.slot_count ? ' (current)' : ''}</span>
-              <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> Auto-detected</span>
+              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{legacy && slotCount === printer.slot_count ? t('setupPrinter.count_slots_current', { count: slotCount }) : t('setupPrinter.count_slots', { count: slotCount })}</span>
+              <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> {t('setupPrinter.auto_detected')}</span>
             </div>
             {!slotOverride ? (
-              <button type="button" onClick={() => setSlotOverride(true)} className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] mt-1">Override</button>
+              <button type="button" onClick={() => setSlotOverride(true)} className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] mt-1">{t('setupPrinter.override')}</button>
             ) : (
               <select value={slotCount} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-amber-600 rounded-md px-3 py-2 text-sm mt-2">
                 {slotOptions}
               </select>
             )}
             {slotOverride && slotCount !== printer.slot_count && (
-              <p className="text-xs text-amber-400 mt-1">Note: Changing slot count will reset filament colors</p>
+              <p className="text-xs text-amber-400 mt-1">{t('setupPrinter.note_changing_slot_count_will_reset')}</p>
             )}
           </div>
         ) : (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.filament_slots')}</label>
             <select value={needsCount ? '' : slotCount} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
               {slotOptions}
             </select>
             {isEditing && slotCount !== printer?.slot_count && (
-              <p className="text-xs text-amber-400 mt-1">Note: Changing slot count will reset filament colors</p>
+              <p className="text-xs text-amber-400 mt-1">{t('setupPrinter.note_changing_slot_count_will_reset')}</p>
             )}
           </div>
         )}
@@ -596,28 +604,28 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <div className="flex gap-3">
             {printer!.nozzle_diameter && (
               <div className="flex-1">
-                <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Nozzle Size</label>
+                <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('setupPrinter.nozzle_size')}</label>
                 <div className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-secondary)]">{printer!.nozzle_diameter}mm</div>
               </div>
             )}
             {printer!.nozzle_type && (
               <div className="flex-1">
-                <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Nozzle Type</label>
-                <div className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-secondary)]">{printer!.nozzle_type}</div>
+                <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('setupPrinter.nozzle_type')}</label>
+                <div className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-secondary)]">{nozzleType(printer!.nozzle_type, t)}</div>
               </div>
             )}
           </div>
         )}
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Bed Size (optional)</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.bed_size_optional')}</label>
           <div className="flex gap-2 items-center">
             <input type="number" min="1" step="1" value={bed.bed_x_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_x_mm: e.target.value }))} className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="X mm" />
             <span className="text-[var(--brand-text-muted)] text-sm">x</span>
             <input type="number" min="1" step="1" value={bed.bed_y_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_y_mm: e.target.value }))} className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Y mm" />
             <span className="text-[var(--brand-text-muted)] text-xs whitespace-nowrap">mm</span>
           </div>
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">Used to verify file compatibility before dispatch</p>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.used_to_verify_file_compatibility_before')}</p>
         </div>
 
         <div>
@@ -625,26 +633,26 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <input type="checkbox" checked={formData.wait_for_plate_clear ?? false}
               aria-describedby={bedClearHintId + '-dispatch'}
               onChange={e => setFormData(prev => ({ ...prev, wait_for_plate_clear: e.target.checked }))} />
-            Wait for plate cleared before the next job
+            {t('setupPrinter.wait_for_plate_cleared_before_the')}
           </label>
           <p id={bedClearHintId + '-dispatch'} className="text-xs text-[var(--brand-text-muted)] mt-1">
-            After a print finishes, automatic dispatch waits until someone confirms the plate is cleared.
+            {t('setupPrinter.after_a_print_finishes_automatic_dispatch')}
           </p>
         </div>
         <div>
-          <label className="block text-sm">Bed-clear time (minutes)
+          <label className="block text-sm">{t('setupPrinter.bed_clear_time_minutes')}
             <input type="number" min="0" max="120" step="1" value={formData.bed_clear_minutes ?? ''}
               aria-describedby={bedClearHintId}
-              placeholder={defaultBedClear == null ? 'Farm default' : String(defaultBedClear)}
+              placeholder={defaultBedClear == null ? t('setupPrinter.farm_default') : String(defaultBedClear)}
               onChange={e => setFormData(prev => ({ ...prev, bed_clear_minutes: e.target.value }))}
               className="block min-h-[44px] w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] px-3 py-2" />
           </label>
           <p id={bedClearHintId} className="text-xs text-[var(--brand-text-muted)] mt-1">
-            Leave empty to use the farm default{defaultBedClear == null ? '' : ` (${defaultBedClear} minutes)`}.
+            {defaultBedClear == null ? t('setupPrinter.leave_empty_to_use_the_farm') : t('setupPrinter.leave_empty_to_use_the_farm_2', { count: defaultBedClear })}
           </p>
         </div>
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">Printer Connection (Optional)</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">{t('setupPrinter.printer_connection_optional')}</label>
           <select value={formData.api_type} onChange={(e) => {
             const api_type = e.target.value
             setFormData(prev => ({
@@ -654,65 +662,65 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
                 ? 4 : prev.slot_count,
             }))
           }} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-            <option value="">Manual (no connection)</option>
+            <option value="">{t('setupPrinter.manual_no_connection')}</option>
             {PRINTER_TYPE_OPTIONS.map(option => (
-              <option key={option.value} value={option.value} disabled={option.disabled}>{printerTypeLabel(option)}</option>
+              <option key={option.value} value={option.value} disabled={option.disabled}>{printerTypeLabel(option, t)}</option>
             ))}
           </select>
           {supportLevelOfType(formData.api_type) === 'experimental' && (
-            <p role="note" className="text-xs text-amber-400 mt-2">{experimentalWarning(formData.api_type)}</p>
+            <p role="note" className="text-xs text-amber-400 mt-2">{experimentalWarning(formData.api_type, t)}</p>
           )}
         </div>
 
         {showConnectionFields && (
           <>
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Printer IP Address</label>
-              <input type="text" value={formData.api_host} onChange={(e) => setFormData(prev => ({ ...prev, api_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., 192.168.1.100" />
-              {formData.api_type === 'bambu' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find this on the printer: Network settings</p>}
-              {formData.api_type === 'moonraker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Klipper printer running Moonraker</p>}
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.printer_ip_address')}</label>
+              <input type="text" value={formData.api_host} onChange={(e) => setFormData(prev => ({ ...prev, api_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_192_168_1_100')} />
+              {formData.api_type === 'bambu' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_this_on_the_printer_network')}</p>}
+              {formData.api_type === 'moonraker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_klipper_printer_running')}</p>}
               {formData.api_type === 'moonraker' && !printer && <MoonrakerDiscovery onPick={address => setFormData(prev => ({ ...prev, api_host: address }))} />}
-              {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Prusa printer with PrusaLink enabled</p>}
-              {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Address of your OctoPrint server. Add the port if it is not 80, for example 192.168.1.40:5000</p>}
-              {formData.api_type === 'ultimaker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Ultimaker S-series or Ultimaker 3 (shown in the printer's network settings). No password or key needed. Monitoring and camera only for now.</p>}
-              {formData.api_type === 'anycubic_lan' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enable LAN mode on the printer. IP only; credentials refresh automatically. Monitoring and ACE slots only.</p>}
-              {formData.api_type === 'elegoo' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Elegoo printer — SDCP on port 3030, no auth needed</p>}
+              {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_prusa_printer_with')}</p>}
+              {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.address_of_your_octoprint_server_add')}</p>}
+              {formData.api_type === 'ultimaker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_ultimaker_s_series')}</p>}
+              {formData.api_type === 'anycubic_lan' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.enable_lan_mode_on_the_printer')}</p>}
+              {formData.api_type === 'elegoo' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_elegoo_printer_sdcp')}</p>}
             </div>
             {cc2 && <>
               <div>
-                <label htmlFor="cc2-serial" className="block text-sm mb-1">Serial number</label>
+                <label htmlFor="cc2-serial" className="block text-sm mb-1">{t('labels.serial')}</label>
                 <input id="cc2-serial" value={formData.serial} onChange={e => setFormData(prev => ({ ...prev, serial: e.target.value.trim() }))}
                   className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2" />
               </div>
               <div>
-                <label htmlFor="cc2-access" className="block text-sm mb-1">Access code (optional)</label>
+                <label htmlFor="cc2-access" className="block text-sm mb-1">{t('setupPrinter.access_code_optional')}</label>
                 <input id="cc2-access" type="password" autoComplete="off" value={formData.access_code} onChange={e => setFormData(prev => ({ ...prev, access_code: e.target.value }))}
                   className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2" />
-                <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find the code under Settings → LAN Only. Leave it blank if the printer has no code.</p>
-                {printer?.api_type === 'elegoo_cc2' && <p className="text-xs mt-1">Leave both fields blank to keep the saved connection details.</p>}
+                <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_the_code_under_settings_lan')}</p>
+                {printer?.api_type === 'elegoo_cc2' && <p className="text-xs mt-1">{t('setupPrinter.leave_both_fields_blank_to_keep')}</p>}
               </div>
             </>}
             {formData.api_type === 'bambu' && (
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Serial Number</label>
-              <input type="text" value={formData.serial} onChange={e => changeSerial(e.target.value)} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder="e.g., 00M09A380700000" />
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find this on the printer: Settings &rarr; Device Info</p>
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.serial_number')}</label>
+              <input type="text" value={formData.serial} onChange={e => changeSerial(e.target.value)} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder={t('setupPrinter.e_g_00m09a380700000')} />
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_this_on_the_printer_settings')}</p>
             </div>
             )}
             {formData.api_type === 'bambu' && (
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Access Code</label>
-              <input type="text" value={formData.access_code} onChange={(e) => setFormData(prev => ({ ...prev, access_code: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder="e.g., 12345678" />
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find this on the printer: Settings &rarr; Network &rarr; Access Code</p>
-              <p className="text-xs text-[var(--brand-text-secondary)] mt-2" data-testid="bambu-lan-note">{BAMBU_LAN_NOTE}</p>
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.access_code')}</label>
+              <input type="text" value={formData.access_code} onChange={(e) => setFormData(prev => ({ ...prev, access_code: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder={t('setupPrinter.e_g_12345678')} />
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_this_on_the_printer_settings_2')}</p>
+              <p className="text-xs text-[var(--brand-text-secondary)] mt-2" data-testid="bambu-lan-note">{t('setupPrinter.current_bambu_firmware_only_accepts_odin')}</p>
             </div>
             )}
             {(formData.api_type === 'moonraker' || formData.api_type === 'prusalink' || formData.api_type === 'octoprint') && (
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">API Key {formData.api_type === 'prusalink' || formData.api_type === 'octoprint' ? '' : '(optional)'}</label>
-              <input type="text" value={formData.api_key_field || ''} onChange={(e) => setFormData(prev => ({ ...prev, api_key_field: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder={formData.api_type === 'prusalink' ? 'PrusaLink API key or username|password' : formData.api_type === 'octoprint' ? 'OctoPrint application key' : 'Moonraker API key (if required)'} />
-              {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter the API key from PrusaLink Settings, or username|password for Digest authentication. Leave blank to keep the saved credential.</p>}
-              {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Create an application key in OctoPrint (Settings, Application Keys) and paste it here. Leave blank to keep the saved key.</p>}
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{formData.api_type === 'prusalink' || formData.api_type === 'octoprint' ? t('setupPrinter.api_key') : t('setupPrinter.api_key_optional')}</label>
+              <input type="text" value={formData.api_key_field || ''} onChange={(e) => setFormData(prev => ({ ...prev, api_key_field: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder={formData.api_type === 'prusalink' ? t('setupPrinter.prusalink_api_key_or_username_password') : formData.api_type === 'octoprint' ? t('setupPrinter.octoprint_application_key') : t('setupPrinter.moonraker_api_key_if_required')} />
+              {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.enter_the_api_key_from_prusalink')}</p>}
+              {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.create_an_application_key_in_octoprint')}</p>}
             </div>
             )}
 
@@ -726,13 +734,13 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
                   !testStatus && "bg-[var(--brand-card-bg)] hover:bg-[var(--brand-card-border)] text-[var(--brand-text-primary)]"
                 )}>
                 {testStatus === 'testing' ? (
-                  <><span className="animate-spin">{'\u27F3'}</span> Testing...</>
+                  <><span className="animate-spin">{'\u27F3'}</span> {t('setupPrinter.testing')}</>
                 ) : testStatus === 'success' ? (
-                  <><CheckCircle size={14} /> Connected</>
+                  <><CheckCircle size={14} /> {t('setupPrinter.connected')}</>
                 ) : testStatus === 'error' ? (
-                  <><XCircle size={14} /> Failed</>
+                  <><XCircle size={14} /> {t('setupPrinter.failed')}</>
                 ) : (
-                  'Test Connection'
+                  t('setupPrinter.test_connection')
                 )}
               </button>
               {testMessage && (
@@ -747,31 +755,31 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         {/* Smart Plug Configuration */}
         {formData.api_type && (
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">Smart Plug (Optional)</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">{t('setupPrinter.smart_plug_optional')}</label>
           <select value={formData.plug_type || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_type: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm mb-3">
-            <option value="">No smart plug</option>
+            <option value="">{t('setupPrinter.no_smart_plug')}</option>
             <option value="tasmota">Tasmota (HTTP)</option>
-            <option value="mqtt">MQTT Plug</option>
+            <option value="mqtt">{t('setupPrinter.mqtt_plug')}</option>
             <option value="homeassistant">Home Assistant</option>
           </select>
           {formData.plug_type === 'tasmota' && (
             <div className="space-y-2">
-              <input type="text" value={formData.plug_host || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Tasmota IP (e.g., 192.168.1.50)" />
-              <p className="text-xs text-[var(--brand-text-muted)]">Auto power-on before print, auto power-off after cooldown</p>
+              <input type="text" value={formData.plug_host || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.tasmota_ip_e_g_192_168')} />
+              <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.auto_power_on_before_print_auto')}</p>
             </div>
           )}
           {formData.plug_type === 'mqtt' && (
             <div className="space-y-2">
-              <input type="text" value={formData.plug_topic || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_topic: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="MQTT topic (e.g., cmnd/plug1/POWER)" />
-              <p className="text-xs text-[var(--brand-text-muted)]">Publishes ON/OFF to the configured MQTT broker</p>
+              <input type="text" value={formData.plug_topic || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_topic: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.mqtt_topic_e_g_cmnd_plug1')} />
+              <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.publishes_on_off_to_the_configured')}</p>
             </div>
           )}
           {formData.plug_type === 'homeassistant' && (
             <div className="space-y-2">
-              <input type="text" value={formData.plug_host || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="HA URL (e.g., http://homeassistant.local:8123)" />
-              <input type="text" value={formData.plug_entity || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_entity: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Entity ID (e.g., switch.printer_plug)" />
-              <input type="password" value={formData.plug_token || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_token: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Long-lived access token" />
-              <p className="text-xs text-[var(--brand-text-muted)]">Uses HA REST API to control the switch entity</p>
+              <input type="text" value={formData.plug_host || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.ha_url_e_g_http_homeassistant')} />
+              <input type="text" value={formData.plug_entity || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_entity: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.entity_id_e_g_switch_printer')} />
+              <input type="password" value={formData.plug_token || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_token: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.long_lived_access_token')} />
+              <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.uses_ha_rest_api_to_control')}</p>
             </div>
           )}
         </div>
@@ -779,43 +787,43 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
         {/* Camera URL */}
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
-          <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.camera_url_optional')}</label>
+          <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_rtsp_192_168_1')} />
           {cameraEnabled === true && savedCamera && formData.camera_url === '' && (
-            <p className="mt-1 text-sm">Saving with this field empty turns the camera off for this printer.</p>
+            <p className="mt-1 text-sm">{t('setupPrinter.saving_with_this_field_empty_turns')}</p>
           )}
           {canTurnCameraOn && (
             <div className="mt-1 text-sm">
-              <p>Camera is off for this printer.</p>
+              <p>{t('setupPrinter.camera_is_off_for_this_printer')}</p>
               <button type="button" className="min-h-11 underline" disabled={!!cameraAction} onClick={turnCameraOn}>
-                Turn camera on
+                {t('setupPrinter.turn_camera_on')}
               </button>
             </div>
           )}
           {printer?.api_type === 'moonraker' && formData.api_type === 'moonraker' && canDo('printers.edit') && (
             <div className="mt-1">
               <button type="button" className="min-h-11 underline" onClick={findCamera} disabled={!!cameraAction}>
-                {cameraAction === 'find' ? 'Finding camera…' : 'Find camera again'}
+                {cameraAction === 'find' ? t('setupPrinter.finding_camera') : t('setupPrinter.find_camera_again')}
               </button>
             </div>
           )}
           {cameraMessage && <p role="status" className="text-xs text-[var(--brand-text-secondary)]">{cameraMessage}</p>}
           {cameraHint === 'chamber' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.leave_blank_to_auto_detect_the')}</p>
           ) : cameraHint === 'automatic' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.leave_blank_to_use_the_printer')}</p>
           ) : cameraHint === 'manual' || legacyBambuCamera ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.to_use_a_camera_enter_its')}</p>
           ) : formData.api_type === 'bambu' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address. ODIN can’t determine a built-in camera address from this model name.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.to_use_a_camera_enter_its_2')}</p>
           ) : (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter an rtsp:// or rtsps:// address, or use http:// or https:// for an MJPEG stream. Leave the username and password out of HTTP addresses.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.enter_an_rtsp_or_rtsps_address')}</p>
           )}
         </div>
 
         {/* Tags */}
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Tags (optional)</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.tags_optional')}</label>
           <div className="flex flex-wrap gap-1.5 mb-2">
             {(formData.tags || []).map(tag => (
               <span key={tag} className="flex items-center gap-1 px-2 py-0.5 bg-[var(--brand-primary)]/20 text-[var(--brand-primary)] text-xs rounded-full border border-[var(--brand-primary)]/30">
@@ -826,7 +834,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           </div>
           <input
             type="text"
-            placeholder="Type a tag and press Enter"
+            placeholder={t('setupPrinter.type_a_tag_and_press_enter')}
             className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
             onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
               if (e.key === 'Enter') {
@@ -839,16 +847,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               }
             }}
           />
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">e.g., "Room A", "PLA-only", "Production"</p>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.e_g_room_a_pla_only')}</p>
         </div>
 
         {/* Timelapse */}
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={formData.timelapse_enabled || false} onChange={(e) => setFormData(prev => ({ ...prev, timelapse_enabled: e.target.checked }))} className="w-4 h-4 rounded border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]" />
-            <span className="text-sm text-[var(--brand-text-primary)]">Enable timelapse recording</span>
+            <span className="text-sm text-[var(--brand-text-primary)]">{t('setupPrinter.enable_timelapse_recording')}</span>
           </label>
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1 ml-6">Capture frames every 30s during prints and stitch into MP4 videos.</p>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1 ml-6">{t('setupPrinter.capture_frames_every_30s_during_prints')}</p>
         </div>
 
         {/* Shared across orgs (admin only) */}
@@ -856,25 +864,25 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={formData.shared || false} onChange={(e) => setFormData(prev => ({ ...prev, shared: e.target.checked }))} className="w-4 h-4 rounded border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]" />
-              <span className="text-sm text-[var(--brand-text-primary)]">Shared across organizations</span>
+              <span className="text-sm text-[var(--brand-text-primary)]">{t('setupPrinter.shared_across_organizations')}</span>
             </label>
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1 ml-6">Visible to all organizations regardless of assignment.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1 ml-6">{t('setupPrinter.visible_to_all_organizations_regardless_of')}</p>
           </div>
         )}
 
         {confirmSave && connectionUnverified && (
           <p role="alert" data-testid="save-anyway-prompt" className="text-sm text-amber-400">
             {testStatus === 'error'
-              ? 'The last connection test failed, so ODIN may not be able to talk to this printer. Save anyway?'
-              : 'The connection has not been tested with these details. Save anyway?'}
+              ? t('setupPrinter.the_last_connection_test_failed_so')
+              : t('setupPrinter.the_connection_has_not_been_tested')}
           </p>
         )}
         <div data-modal-footer className="flex justify-end gap-3 pt-4">
-          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">Cancel</button>
+          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">{t('common.cancel')}</button>
           {confirmSave && connectionUnverified && (
-            <button type="button" onClick={() => setConfirmSave(false)} className="px-4 py-2 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">Go back</button>
+            <button type="button" onClick={() => setConfirmSave(false)} className="px-4 py-2 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm">{t('setupPrinter.go_back')}</button>
           )}
-          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm">{confirmSave && connectionUnverified ? 'Save anyway' : isEditing ? 'Save Changes' : 'Add Printer'}</button>
+          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm">{confirmSave && connectionUnverified ? t('setupPrinter.save_anyway') : isEditing ? t('filamentForm.save') : t('printers.add')}</button>
         </div>
       </form>
     </Modal>

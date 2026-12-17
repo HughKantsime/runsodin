@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import PrinterGramReading from '../inventory/PrinterGramReading'
 import { classicSlotAppearance, materialLabel, nozzleLabel } from '../../utils/shared'
@@ -226,7 +227,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               {slot.catalogue_choices.map((choice: { id: number; name: string }) => <Button key={choice.id} disabled={!slot.assigned_spool_id || slot.spool_change_pending || choosing} onClick={async () => {
                 setChoosing(true); setCatalogueError('')
                 try { await catalogueApi.chooseSlot(printerId, slot.slot_number, slot.assigned_spool_id!, choice.id); onSave({}); setIsEditing(false) }
-                catch (error: any) { setCatalogueError(error.message || t('slot.save_failed')) }
+                catch (error: any) { setCatalogueError(requestMessage(error, t) || t('slot.save_failed')) }
                 finally { setChoosing(false) }
               }}>{choice.name}</Button>)}
             </div>}

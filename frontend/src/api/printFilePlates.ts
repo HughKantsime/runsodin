@@ -1,3 +1,4 @@
+import { english, type Translate } from '../i18n/translate'
 import { fetchAPI } from './client'
 
 // GET /api/print-files/{id}/plates (facts) and /plates/{n}/thumbnail (one picture).
@@ -23,16 +24,25 @@ export interface PrintFilePlates {
   plates: PlateFacts[]
 }
 
-export const unavailableReasons = {
-  no_slicer_facts: 'This G-code file has no recorded slice details.',
-  binary_gcode: 'This binary G-code file has no readable slice summary.',
-  unsupported_type: 'This file type does not contain supported slice facts.',
-  not_sliced: 'This project has no sliced plates. Export a sliced 3MF to see slice facts.',
-  file_missing: 'The stored print file is no longer available.',
-  missing_hash: 'This file has no recorded fingerprint.',
-  hash_mismatch: 'The stored file has changed since it was added.',
-  parse_refused: 'The file could not be read within the supported file limits.',
-  parse_failed: 'The slice details could not be read.',
+
+function reasons(t: Translate) {
+  return {
+    no_slicer_facts: t('library.this_g_code_file_has_no'),
+    binary_gcode: t('library.this_binary_g_code_file_has'),
+    unsupported_type: t('library.this_file_type_does_not_contain'),
+    not_sliced: t('library.this_project_has_no_sliced_plates'),
+    file_missing: t('library.the_stored_print_file_is_no'),
+    missing_hash: t('library.this_file_has_no_recorded_fingerprint'),
+    hash_mismatch: t('library.the_stored_file_has_changed_since'),
+    parse_refused: t('library.the_file_could_not_be_read'),
+    parse_failed: t('library.the_slice_details_could_not_be'),
+  }
+}
+export const unavailableReasons = reasons(english)
+
+export function plateReason(reason: string, t: Translate) {
+  return Object.prototype.hasOwnProperty.call(unavailableReasons, reason)
+    ? reasons(t)[reason as keyof typeof unavailableReasons] : reason
 }
 type FactsResult = PrintFilePlates | { status: 'not_available'; file_hash: string | null; reason: keyof typeof unavailableReasons }
 

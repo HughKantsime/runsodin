@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { nozzleType } from './printerLabels'
 import type { ReactNode } from 'react'
 import SlotLabel from './SlotLabel'
 import PrinterNumber from '../ui/PrinterNumber'
@@ -41,7 +42,7 @@ export default function InstalledNozzles({ nozzles, rack = false, slots, renderS
           const nozzle = tools.get(position)
           const slot = inventory.get(position)
           const ledgerExternal = slot?.externally_fed && slot.mapping_status
-          const tool = nozzle?.type && rackToolNames[nozzle.type]
+          const tool = nozzle?.type && Object.prototype.hasOwnProperty.call(rackToolNames, nozzle.type) && rackToolNames[nozzle.type]
           return <li key={position}>
             {position <= 9 ? t('slot.position', { number: position }) : t('slot.name', { number: position })}
             {nozzle && <> · {tool ? `${tool} (${nozzle.type})` : nozzle.type || t('rack.type')} · {nozzle.diameter == null ? t('rack.diameter') : `${nozzle.diameter} mm`}</>}
@@ -65,8 +66,8 @@ export default function InstalledNozzles({ nozzles, rack = false, slots, renderS
     <h2 className="font-medium">{t('rack.installed')}</h2>
     {!nozzles?.length ? <p>{t('rack.no_report')}</p> :
       <ul className="mt-2 space-y-3">{nozzles.map(nozzle => <li key={nozzle.extruder}>
-        <p className="capitalize">{t('rack.side', { side: sides[nozzle.side] ?? nozzle.side })}{nozzle.present === false ? ' · ' + t('rack.missing') : ''}</p>
-        <PrinterNumber as="p">{nozzle.diameter == null ? t('rack.diameter') : `${nozzle.diameter} mm`} · {nozzle.flow || t('rack.flow')} · {nozzle.material || t('slot.material')}</PrinterNumber>
+        <p className="capitalize">{t('rack.side', { side: Object.prototype.hasOwnProperty.call(sides, nozzle.side) ? sides[nozzle.side] : nozzle.side })}{nozzle.present === false ? ' · ' + t('rack.missing') : ''}</p>
+        <PrinterNumber as="p">{nozzle.diameter == null ? t('rack.diameter') : `${nozzle.diameter} mm`} · {nozzle.flow === 'High Flow' ? t('setupPrinter.high_flow') : nozzle.flow === 'Standard' ? t('setupPrinter.standard_flow') : nozzle.flow || t('rack.flow')} · {nozzle.material ? nozzleType(nozzle.material, t) : t('slot.material')}</PrinterNumber>
         <PrinterNumber as="p">{t('rack.wear', { value: nozzle.wear == null ? t('common.unknown') : nozzle.wear })}</PrinterNumber>
         <p className="text-xs">{before}<time dateTime={nozzle.observed_at}>{parseServerDate(nozzle.observed_at).toLocaleString(formatLocale)}</time>{after}</p>
       </li>)}</ul>}

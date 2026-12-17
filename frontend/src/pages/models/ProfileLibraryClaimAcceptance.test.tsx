@@ -37,7 +37,7 @@ it('library totals use authorized measured job statistics rather than model esti
   await models()
   expect(stat('Total Print Hours')).toHaveTextContent('4.5h')
   expect(stat('Most Printed')).toHaveTextContent('Fixture gear')
-  expect(screen.getByText(/Timing is unknown for 1 completed jobs/)).toBeInTheDocument()
+  expect(screen.getByText(/Timing is unknown for 1 completed job\./)).toBeInTheDocument()
 })
 it('missing job-statistics permission displays unavailable totals', async () => {
   await models()

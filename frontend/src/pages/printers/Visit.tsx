@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -10,17 +11,8 @@ import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { canDo } from '../../permissions'
 import { formatHours, materialLabel, parseServerDate } from '../../utils/shared'
 
-const states = {
-  ready_now: 'Idle',
-  finishes_before_visit: 'Finishes before the visit',
-  finishes_during_visit: 'Finishes during the visit',
-  still_printing: 'Still printing',
-  offline: 'Offline',
-  on_hold: 'On hold',
-}
-
-function time(value: string) {
-  return parseServerDate(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+function time(value: string, locale?: string) {
+  return parseServerDate(value).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 // Uncontrolled ticks live only for this line of this visit, including across list refreshes.
@@ -33,32 +25,41 @@ function Task({ phone, children }: { phone: boolean; children: ReactNode }) {
 }
 
 function PrinterCard({ row, check, phone }: { row: VisitRow; check?: NextVisit['unknown'][number]; phone: boolean }) {
+  const { t, formatLocale } = useTranslation()
+  const states = {
+    ready_now: t('printers.idle'),
+    finishes_before_visit: t('service.finishes_before_the_visit'),
+    finishes_during_visit: t('service.finishes_during_the_visit'),
+    still_printing: t('service.still_printing'),
+    offline: t('printers.offline'),
+    on_hold: t('service.on_hold'),
+  }
   const { printer, next_job: job, clear_plate: plate } = row
   return <Card className="space-y-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h2 className="font-display text-lg font-semibold">{printer.name}</h2>
-      <p className="text-[var(--brand-text-secondary)]">{states[row.state]}{row.finishes_at && <> · {time(row.finishes_at)}</>}</p>
+      <p className="text-[var(--brand-text-secondary)]">{Object.prototype.hasOwnProperty.call(states, row.state) ? states[row.state] : row.state}{row.finishes_at && <> · {time(row.finishes_at, formatLocale)}</>}</p>
     </div>
-    {phone && plate.needed && <Task phone key={plate.last_print_ended_at}>Clear the plate on {printer.name}</Task>}
+    {phone && plate.needed && <Task phone key={plate.last_print_ended_at}>{t('service.clear_the_plate_on_name', { name: printer.name })}</Task>}
     {(row.state === 'finishes_before_visit' || row.state === 'finishes_during_visit') &&
-      <Task phone={phone}>Clear the plate when this print finishes.</Task>}
+      <Task phone={phone}>{t('service.clear_the_plate_when_this_print')}</Task>}
     <PlateCleared printer={{ ...printer, nickname: null, plate_clear: plate, wait_for_plate_clear: plate.has_waiting_job }} />
     {job ? <div className="space-y-2" key={job.id}>
       {check && <Task phone={phone}>{check.reason}
         {check.required.map((item, index) => <span className="block font-medium" key={index}>
-          {item.material ? materialLabel(item.material) : 'Unknown material'} · {item.color || 'Unknown color'}
+          {item.material ? materialLabel(item.material) : t('spoolTag.unknown')} · {item.color || t('spools.unknown_color')}
         </span>)}
       </Task>}
       {row.load.map((item, i) => <Task key={[item.slot, item.material, item.color, i].join('-')} phone={phone}>
-        Load {materialLabel(item.material)} {item.color} in slot {item.slot}
+        {t('service.load_value_color_in_slot_slot', { value: materialLabel(item.material), color: item.color, slot: item.slot })}
       </Task>)}
-      {row.filament === 'no_change' && <p>No filament change needed.</p>}
+      {row.filament === 'no_change' && <p>{t('service.no_filament_change_needed')}</p>}
       <Task phone={phone}>
-        <strong>Next job · {job.name}</strong>{job.duration_hours != null && <> · {formatHours(job.duration_hours)}</>}
+        <strong>{t('service.next_job_name', { name: job.name })}</strong>{job.duration_hours != null && <> · {formatHours(job.duration_hours, t)}</>}
         <span className="block text-[var(--brand-text-secondary)]">{job.reason}</span>
-        {job.ends_at && <span className="block">Estimated finish · {time(job.ends_at)}
-          {job.ends_before_following_visit === true && ' · Before the following visit'}
-          {job.ends_before_following_visit === false && ' · At or after the following visit'}
+        {job.ends_at && <span className="block">{t('service.estimated_finish_time', { time: time(job.ends_at, formatLocale) })}
+          {job.ends_before_following_visit === true && t('service.before_the_following_visit')}
+          {job.ends_before_following_visit === false && t('service.at_or_after_the_following_visit')}
         </span>}
       </Task>
       {!phone && row.state === 'ready_now' && canDo('jobs.start') &&
@@ -68,6 +69,8 @@ function PrinterCard({ row, check, phone }: { row: VisitRow; check?: NextVisit['
 }
 
 export default function Visit() {
+  const { t, formatLocale } = useTranslation()
+  const names = (list: string[]) => t.locale === 'en' ? list.join(', ') : new Intl.ListFormat(t.locale).format(list)
   const phone = useMediaQuery('(pointer: coarse)') && Math.min(window.screen.width, window.screen.height) < 600
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['next-visit'], queryFn: nextVisit, refetchInterval: 60000,
@@ -75,30 +78,30 @@ export default function Visit() {
   const visit = data?.visit
   const checks = new Map(data?.unknown.map(item => [item.printer.id, item]))
   return <div className="mx-auto max-w-4xl space-y-4 p-4 text-sm [overflow-wrap:anywhere] md:p-6">
-    <PageHeader icon={CalendarClock} title={visit?.active ? 'Current visit' : 'Next visit'}
-      subtitle={visit ? [time(visit.start), visit.end && time(visit.end)].filter(Boolean).join(' – ') : undefined}>
-      <Button variant="secondary" icon={RefreshCw} disabled={isFetching} onClick={() => void refetch()}>Refresh</Button>
+    <PageHeader icon={CalendarClock} title={visit?.active ? t('service.current_visit') : t('service.next_visit')}
+      subtitle={visit ? [time(visit.start, formatLocale), visit.end && time(visit.end, formatLocale)].filter(Boolean).join(' – ') : undefined}>
+      <Button variant="secondary" icon={RefreshCw} disabled={isFetching} onClick={() => void refetch()}>{t('common.refresh')}</Button>
     </PageHeader>
-    {phone && <p className="text-[var(--brand-text-secondary)]">Start and manage prints on an iPad or in the web app.</p>}
-    {isError ? <p role="alert">Could not load the visit list. Try refreshing.</p>
-      : !data ? <p role="status">Loading visit list…</p>
+    {phone && <p className="text-[var(--brand-text-secondary)]">{t('service.start_and_manage_prints_on_an')}</p>}
+    {isError ? <p role="alert">{t('service.could_not_load_the_visit_list')}</p>
+      : !data ? <p role="status">{t('service.loading_visit_list')}</p>
       : !visit ? <Card>{data.reason} {phone
-        ? 'On an iPad or computer, go to Settings, then General, then Attended hours.'
-        : <Link className="underline" to="/settings?tab=general#settings-attended-hours">Open attended hours</Link>}</Card>
+        ? t('service.on_an_ipad_or_computer_go')
+        : <Link className="underline" to="/settings?tab=general#settings-attended-hours">{t('service.open_attended_hours')}</Link>}</Card>
       : <div key={visit.start} className="space-y-4">
         <Card className="space-y-2">
-          <h2 className="font-display text-lg font-semibold">Bring</h2>
-          {phone && <p>Check marks are only for this page. Use Plate cleared to confirm a cleared plate.</p>}
-          {!data.bring.length && <p>No confirmed filament changes.</p>}
+          <h2 className="font-display text-lg font-semibold">{t('service.bring')}</h2>
+          {phone && <p>{t('service.check_marks_are_only_for_this')}</p>}
+          {!data.bring.length && <p>{t('service.no_confirmed_filament_changes')}</p>}
           {data.bring.map(item => <Task key={[item.material, item.color, item.slots, ...item.printers].join('-')} phone={phone}>
-            <strong>{materialLabel(item.material)} {item.color}</strong> · {item.slots} {item.slots === 1 ? 'slot' : 'slots'}
-            {item.stock_g !== undefined && (item.stock_g === null ? ' · Stock unknown' : ` · ${item.stock_g.toLocaleString()} g on hand`)}
-            <span className="block text-[var(--brand-text-secondary)]">{item.printers.join(', ')}</span>
+            <strong>{materialLabel(item.material)} {item.color}</strong> · {t('service.count_slots', { count: item.slots })}
+            {item.stock_g !== undefined && (item.stock_g === null ? t('service.stock_unknown') : t('service.value_g_on_hand', { value: item.stock_g.toLocaleString(formatLocale) }))}
+            <span className="block text-[var(--brand-text-secondary)]">{names(item.printers)}</span>
           </Task>)}
-          {!!data.unknown.length && <p>Check filament at {data.unknown.map(item => item.printer.name).join(', ')}.</p>}
+          {!!data.unknown.length && <p>{t('service.check_filament_at_value', { value: names(data.unknown.map(item => item.printer.name)) })}</p>}
         </Card>
-        {data.following_visit_start && <p>Following visit · {time(data.following_visit_start)}</p>}
-        {!data.printers.length && <p>No printers to show.</p>}
+        {data.following_visit_start && <p>{t('service.following_visit_time', { time: time(data.following_visit_start, formatLocale) })}</p>}
+        {!data.printers.length && <p>{t('service.no_printers_to_show')}</p>}
         {data.printers.map(row => <PrinterCard key={row.printer.id} row={row} check={checks.get(row.printer.id)} phone={phone} />)}
       </div>}
   </div>

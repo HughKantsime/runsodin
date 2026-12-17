@@ -15,8 +15,8 @@ async function apply(){mount();await screen.findByText('Synthetic temperature');
 test.each([{applied:false,outcome:'failed',commands_sent:0,commands_failed:2},{applied:false,outcome:'partial',commands_sent:1,commands_failed:1}])('failed or partial outcome never announces success (%s)',async result=>{
  state.outcome=result;await apply();await waitFor(()=>expect(toast.error).toHaveBeenCalled());expect(toast.success).not.toHaveBeenCalled();expect(screen.getByRole('heading',{name:'Apply "Synthetic temperature"'})).toBeInTheDocument()
 })
-test('confirmed success reports command count and closes dialog',async()=>{
- state.outcome={applied:true,outcome:'applied',commands_sent:2,commands_failed:0};await apply();await waitFor(()=>expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('2 command(s)')));expect(screen.queryByRole('heading',{name:'Apply "Synthetic temperature"'})).not.toBeInTheDocument()
+test.each([[1, '1 command'], [2, '2 commands']] as const)('confirmed success reports %i and closes dialog',async(count, text)=>{
+ state.outcome={applied:true,outcome:'applied',commands_sent:count,commands_failed:0};await apply();await waitFor(()=>expect(toast.success).toHaveBeenCalledWith('Profile applied: '+text+' sent'));expect(screen.queryByRole('heading',{name:'Apply "Synthetic temperature"'})).not.toBeInTheDocument()
 })
 test('shared foreign printer is excluded from command targets',async()=>{
  mount();await screen.findByText('Synthetic temperature');fireEvent.click(screen.getByTitle('Apply to printer'));expect(screen.getByRole('option',{name:'Synthetic own'})).toBeInTheDocument();expect(screen.queryByRole('option',{name:'Synthetic shared foreign'})).not.toBeInTheDocument()

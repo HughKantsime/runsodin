@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import CameraFallback from './CameraFallback'
 import { useLayoutEffect, useRef, useState } from 'react'
 import useWebRTC from '../../hooks/useWebRTC'
@@ -17,6 +18,7 @@ function availableViewport() {
 }
 
 export default function CameraPipPlayer({ camera, onClose, warning }: { camera: Camera; onClose: () => void; warning?: boolean }) {
+  const { t } = useTranslation()
   const { videoRef, fallback, status, retry } = useWebRTC(camera.id)
   const [small, setSmall] = useState(false)
   const [viewport, setViewport] = useState(availableViewport)
@@ -32,7 +34,7 @@ export default function CameraPipPlayer({ camera, onClose, warning }: { camera: 
     window.addEventListener('resize', resize)
     return () => { drag.current = null; window.removeEventListener('resize', resize) }
   }, [])
-  return <section aria-label="Picture-in-picture camera" className="fixed z-[9999] rounded-md overflow-hidden shadow-2xl border border-[var(--brand-card-border)] bg-black text-white" style={{ left: displayed.x, top: displayed.y, width, height }}>
+  return <section aria-label={t('cameraView.picture_in_picture_camera')} className="fixed z-[9999] rounded-md overflow-hidden shadow-2xl border border-[var(--brand-card-border)] bg-black text-white" style={{ left: displayed.x, top: displayed.y, width, height }}>
     <header className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between bg-black/80 p-1" style={{ touchAction: 'none' }}
       onPointerDown={event => {
         if (event.button !== 0 || (event.target as Element).closest('button')) return
@@ -44,18 +46,18 @@ export default function CameraPipPlayer({ camera, onClose, warning }: { camera: 
       }}
       onPointerUp={event => { if (drag.current?.id === event.pointerId) { drag.current = null; event.currentTarget.releasePointerCapture?.(event.pointerId) } }}
       onPointerCancel={() => { drag.current = null }} onLostPointerCapture={() => { drag.current = null }}>
-      <span className="truncate text-xs">{camera.name || 'Camera'}</span>
+      <span className="truncate text-xs">{camera.name || t('cameraView.camera')}</span>
       <div className="flex gap-1">
-        <button aria-label="Resize camera player" onClick={() => setSmall(value => !value)} className="px-2 py-1 text-xs">{small ? 'Larger' : 'Smaller'}</button>
-        <button aria-label="Close camera player" onClick={onClose} className="px-2 py-1 text-xs">Close</button>
+        <button aria-label={t('cameraView.resize_camera_player')} onClick={() => setSmall(value => !value)} className="px-2 py-1 text-xs">{small ? t('cameraView.larger') : t('cameraView.smaller')}</button>
+        <button aria-label={t('cameraView.close_camera_player')} onClick={onClose} className="px-2 py-1 text-xs">{t('common.close')}</button>
       </div>
     </header>
-    <video ref={videoRef} autoPlay playsInline muted aria-label="Camera stream" className="h-full w-full object-contain" />
+    <video ref={videoRef} autoPlay playsInline muted aria-label={t('cameraView.camera_stream')} className="h-full w-full object-contain" />
       <CameraFallback cameraId={camera.id} active={!!fallback} />
     <div role="status" className="absolute bottom-0 left-0 right-0 bg-black/80 p-1 text-xs">
-      {status === 'live' ? 'LIVE' : status === 'connecting' ? 'Connecting' : status === 'disconnected' ? 'Disconnected' : 'Stream unavailable'}
-      {(status === 'error' || status === 'disconnected') && <button onClick={retry} className="ml-2 underline">Retry stream</button>}
-      {warning && <span className="block">Camera list unavailable. Access changes have not been checked.</span>}
+      {status === 'live' ? t('camera.live') : status === 'connecting' ? t('camera.connecting') : status === 'disconnected' ? t('setupPrinter.disconnected') : t('cameraView.stream_unavailable')}
+      {(status === 'error' || status === 'disconnected') && <button onClick={retry} className="ml-2 underline">{t('cameraView.retry_stream')}</button>}
+      {warning && <span className="block">{t('cameraView.camera_list_unavailable_access_changes_have')}</span>}
     </div>
   </section>
 }

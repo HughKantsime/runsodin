@@ -20,6 +20,7 @@ it('does not claim unknown nozzles were checked', () => {
 
 it.each([
   [{ preset: 'GFA01' }, 'GFA01'],
+  [{ source: 'manual', preset: 'GFA01' }, 'GFA01'],
   [{ color: 'AE96D4FF' }, '#AE96D4'],
   [{ color: '000000FF' }, '#000000'],
   [{ type: '', preset: 'GFA01', color: 'AE96D4FF' }, 'GFA01, #AE96D4'],

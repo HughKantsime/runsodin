@@ -1,3 +1,7 @@
+import { requestMessage } from '../../i18n/requestError'
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
+import { jobStatusLabel } from '../../components/jobs/jobUtils'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import ArchiveMaterial from '../../components/archives/ArchiveMaterial'
 import FilamentAccounting from './FilamentSettlement'
@@ -21,8 +25,12 @@ import { canDo } from '../../permissions'
 const ModelViewer = lazy(() => import('../../components/models/ModelViewer'))
 import { Archive, X, Trash2, Clock, ChevronLeft, ChevronRight, GitCompare, Tag, RotateCcw, Box } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { formatDurationSecs as formatDuration, formatDate } from '../../utils/shared'
+import { durationLabel, formatDurationSecs, formatDate } from '../../utils/shared'
 import { PageHeader, SearchInput, StatusBadge as SharedStatusBadge, Button, EmptyState, Modal } from '../../components/ui'
+
+function formatDuration(seconds: number | null | undefined, t: Translate) {
+  return seconds && t.locale !== 'en' ? durationLabel(Math.floor(seconds / 60), t) : formatDurationSecs(seconds)
+}
 
 const STATUS_BADGES = {
   completed: 'bg-green-600/20 text-green-400',
@@ -34,13 +42,13 @@ function TagChips({ tags, onTagClick }: { tags: string[]; onTagClick?: (tag: str
   if (!tags || tags.length === 0) return null
   return (
     <div className="flex flex-wrap gap-1">
-      {tags.map(t => (
+      {tags.map(tag => (
         <button
-          key={t}
-          onClick={e => { e.stopPropagation(); onTagClick?.(t) }}
+          key={tag}
+          onClick={e => { e.stopPropagation(); onTagClick?.(tag) }}
           className="px-1.5 py-0.5 bg-[var(--brand-primary)]/20 text-[var(--brand-primary)] rounded text-xs hover:bg-[var(--brand-primary)]/30 transition-colors"
         >
-          {t}
+          {tag}
         </button>
       ))}
     </div>
@@ -48,6 +56,7 @@ function TagChips({ tags, onTagClick }: { tags: string[]; onTagClick?: (tag: str
 }
 
 function TagEditor({ tags, onChange }) {
+  const { t } = useTranslation()
   const [input, setInput] = useState('')
 
   const addTag = () => {
@@ -60,12 +69,12 @@ function TagEditor({ tags, onChange }) {
 
   return (
     <div>
-      <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Tags</label>
+      <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('library.tags')}</label>
       <div className="flex flex-wrap gap-1 mb-2">
-        {tags.map(t => (
-          <span key={t} className="flex items-center gap-1 px-2 py-0.5 bg-[var(--brand-primary)]/20 text-[var(--brand-primary)] rounded text-xs">
-            {t}
-            <button aria-label={`Remove tag ${t}`} onClick={() => onChange(tags.filter(x => x !== t))} className="hover:text-red-400">
+        {tags.map(tag => (
+          <span key={tag} className="flex items-center gap-1 px-2 py-0.5 bg-[var(--brand-primary)]/20 text-[var(--brand-primary)] rounded text-xs">
+            {tag}
+            <button aria-label={t('archive.remove_tag_tag', { tag })} onClick={() => onChange(tags.filter(x => x !== tag))} className="hover:text-red-400">
               <X size={10} />
             </button>
           </span>
@@ -77,16 +86,17 @@ function TagEditor({ tags, onChange }) {
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTag() } }}
-          placeholder="Add tag..."
+          placeholder={t('archive.add_tag')}
           className="flex-1 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs"
         />
-        <button onClick={addTag} className="px-2 py-1 bg-[var(--brand-primary)] hover:opacity-90 rounded text-xs">Add</button>
+        <button onClick={addTag} className="px-2 py-1 bg-[var(--brand-primary)] hover:opacity-90 rounded text-xs">{t('common.add')}</button>
       </div>
     </div>
   )
 }
 
 function CompareModal({ a, b, onClose }) {
+  const { t, formatLocale } = useTranslation()
   const money = useMoney()
   const { data, isLoading } = useQuery({
     queryKey: ['archive-compare', a.id, b.id],
@@ -97,27 +107,27 @@ function CompareModal({ a, b, onClose }) {
     key, label, format: (archive: ArchiveDto) => format(archive[key]),
   })
   const fields = [
-    field('printer_display', 'Printer', v => v ?? '--'),
-    field('status', 'Status', v => v ?? '--'),
-    field('actual_duration_seconds', 'Duration', formatDuration),
-    field('filament_used_grams', 'Filament (g)', v => v != null ? `${v.toFixed(1)}g` : '--'),
-    field('cost_estimate', 'Cost', v => v != null ? money(v) : '--'),
-    field('started_at', 'Started', formatDate),
-    field('completed_at', 'Completed', formatDate),
+    field('printer_display', t('common.printer'), v => v ?? '--'),
+    field('status', t('common.status'), v => v == null ? '--' : jobStatusLabel(v, t)),
+    field('actual_duration_seconds', t('jobs.duration'), v => formatDuration(v, t)),
+    field('filament_used_grams', t('archive.filament_g'), v => v != null ? `${v.toFixed(1)}g` : '--'),
+    field('cost_estimate', t('models.cost'), v => v != null ? money(v) : '--'),
+    field('started_at', t('archive.started'), v => formatDate(v, formatLocale)),
+    field('completed_at', t('jobs.completed'), v => formatDate(v, formatLocale)),
   ]
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Compare Archives" size="xl" mobileSheet={false}>
+    <Modal isOpen={true} onClose={onClose} title={t('archive.compare_archives')} size="xl" mobileSheet={false}>
       {isLoading ? (
-        <PageState kind="loading" className="text-center py-8 text-[var(--brand-text-muted)]">Loading...</PageState>
+        <PageState kind="loading" className="text-center py-8 text-[var(--brand-text-muted)]">{t('common.loading')}</PageState>
       ) : data ? (
         <div className="overflow-x-auto">
           <Table className="w-full text-sm">
             <thead>
               <tr className="text-[var(--brand-text-muted)] text-xs border-b border-[var(--brand-card-border)]">
-                <th className="py-2 px-3 text-left">Field</th>
-                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.a)}</th>
-                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.b)}</th>
+                <th className="py-2 px-3 text-left">{t('archive.field')}</th>
+                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.a, t('common.unnamed_print'))}</th>
+                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.b, t('common.unnamed_print'))}</th>
               </tr>
             </thead>
             <tbody>
@@ -140,6 +150,7 @@ function CompareModal({ a, b, onClose }) {
 }
 
 function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate, printerList }) {
+  const { t, formatLocale } = useTranslation()
   const [notes, setNotes] = useState(archive.notes || '')
   const [saving, setSaving] = useState(false)
   const [archiveTags, setArchiveTags] = useState(archive.tags || [])
@@ -161,7 +172,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
   const canApplyMapping = supportsFilamentMapping(targetPrinter)
 
   const handleReprint = async () => {
-    if (!reprintPrinterId) return toast.error('Select a printer')
+    if (!reprintPrinterId) return toast.error(t('archive.select_a_printer'))
     setReprinting(true)
     try {
       const result = await archives.reprint(archive.id, {
@@ -171,10 +182,10 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
           ? { ams_mapping: mapping.value }
           : {}),
       })
-      toast.success(result.message || 'Reprint job created')
+      toast.success(result.message || t('archive.reprint_job_created'))
       setShowReprint(false)
     } catch (e) {
-      toast.error(e.message || 'Reprint failed')
+      toast.error(requestMessage(e, t) || t('archive.reprint_failed'))
     }
     setReprinting(false)
   }
@@ -183,8 +194,8 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
     setSaving(true)
     try {
       await onNotesUpdate(archive.id, notes)
-      toast.success('Notes saved')
-    } catch { toast.error('Failed to save') }
+      toast.success(t('archive.notes_saved'))
+    } catch { toast.error(t('archive.failed_to_save')) }
     setSaving(false)
   }
 
@@ -192,17 +203,17 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
     setArchiveTags(newTags)
     try {
       await onTagsUpdate(archive.id, newTags)
-      toast.success('Tags saved')
-    } catch { toast.error('Failed to save tags') }
+      toast.success(t('archive.tags_saved'))
+    } catch { toast.error(t('archive.failed_to_save_tags')) }
   }
 
   return (
     <>
-      <Modal isOpen={true} onClose={onClose} title={displayName(archive)} size="lg">
+      <Modal isOpen={true} onClose={onClose} title={displayName(archive, t('common.unnamed_print'))} size="lg">
         {/* Thumbnail */}
         {archive.thumbnail_b64 && (
           <div className="mb-4 rounded-md overflow-hidden bg-black flex items-center justify-center" style={{ maxHeight: '200px' }}>
-            <img src={`data:image/png;base64,${archive.thumbnail_b64}`} alt="Thumbnail" className="max-h-[200px] object-contain" />
+            <img src={`data:image/png;base64,${archive.thumbnail_b64}`} alt={t('archive.thumbnail')} className="max-h-[200px] object-contain" />
           </div>
         )}
 
@@ -212,41 +223,41 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
             onClick={() => setShow3DViewer(true)}
             className="w-full mb-4 py-2 rounded-md text-sm text-amber-400 bg-amber-600/10 hover:bg-amber-600/20 transition-colors flex items-center justify-center gap-2"
           >
-            <Box size={14} /> View 3D Model
+            <Box size={14} /> {t('models.view_3d')}
           </button>
         )}
 
         {/* Details grid */}
         <div className="grid grid-cols-2 gap-3 text-sm mb-4">
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Printer</span>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('common.printer')}</span>
             <p>{archive.printer_display}</p>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Status</span>
-            <p><span className={`px-2 py-0.5 rounded text-xs ${STATUS_BADGES[archive.status] || 'bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]'}`}>{archive.status}</span></p>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('common.status')}</span>
+            <p><span className={`px-2 py-0.5 rounded text-xs ${STATUS_BADGES[archive.status] || 'bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]'}`}>{jobStatusLabel(archive.status, t)}</span></p>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Started</span>
-            <p className="text-xs">{formatDate(archive.started_at)}</p>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('archive.started')}</span>
+            <p className="text-xs">{formatDate(archive.started_at, formatLocale)}</p>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Completed</span>
-            <p className="text-xs">{formatDate(archive.completed_at)}</p>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('jobs.completed')}</span>
+            <p className="text-xs">{formatDate(archive.completed_at, formatLocale)}</p>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Duration</span>
-            <p>{formatDuration(archive.actual_duration_seconds)}</p>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('jobs.duration')}</span>
+            <p>{formatDuration(archive.actual_duration_seconds, t)}</p>
           </div>
           <div>
-            <span className="text-[var(--brand-text-muted)] text-xs">Filament</span>
+            <span className="text-[var(--brand-text-muted)] text-xs">{t('slot.filament')}</span>
             <p>{archive.filament_used_grams != null ? `${archive.filament_used_grams.toFixed(1)}g` : '--'}</p>
           </div>
         </div>
 
         {!archive.failure_correction && !reviewingPrint && <OutcomeCorrection key={archive.id} jobId={archive.job_id} printId={archive.print_job_id} status={archive.status} onCorrected={onClose} />}
         <PrintFailureControl outcomeAnswer={archive.outcome_answer} outcomeAllowed={archive.outcome_answer_allowed} canCorrect={archive.failure_correction_allowed} inline key={reviewingPrint ? `outcome-${archive.id}` : `${archive.id}:${archive.status}`} printId={archive.print_job_id} status={archive.status} endedAt={archive.completed_at} correction={archive.failure_correction} onCorrected={onClose} />
-        <p>Material: <ArchiveMaterial archive={archive} /></p>
+        <p>{t('archive.material')} <ArchiveMaterial archive={archive} /></p>
         <FilamentAccounting archive={archive} />
 
         {/* Tags */}
@@ -256,7 +267,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
           </div>
         ) : archiveTags.length > 0 ? (
           <div className="mb-4">
-            <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Tags</label>
+            <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('library.tags')}</label>
             <TagChips tags={archiveTags} />
           </div>
         ) : null}
@@ -264,20 +275,20 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
         {/* Notes */}
         {canDo('printers.edit') && (
           <div className="mb-4">
-            <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Notes</label>
+            <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('common.notes')}</label>
             <textarea
               value={notes}
               onChange={e => setNotes(e.target.value)}
               rows={3}
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm resize-none"
-              placeholder="Add notes..."
+              placeholder={t('archive.add_notes')}
             />
             <button
               onClick={saveNotes}
               disabled={saving}
               className="mt-1 px-3 py-1 bg-[var(--brand-primary)] hover:opacity-90 rounded text-xs disabled:opacity-50"
             >
-              {saving ? 'Saving...' : 'Save Notes'}
+              {saving ? t('jobForm.saving') : t('archive.save_notes')}
             </button>
           </div>
         )}
@@ -290,17 +301,17 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
                 onClick={() => setShowReprint(true)}
                 className="w-full py-2 rounded-md text-sm text-[var(--brand-primary)] bg-[var(--brand-primary)]/10 hover:bg-[var(--brand-primary)]/20 transition-colors flex items-center justify-center gap-2"
               >
-                <RotateCcw size={14} /> Reprint
+                <RotateCcw size={14} /> {t('archive.reprint')}
               </button>
             ) : (
               <div className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md p-3 space-y-3">
-                <label className="block text-xs text-[var(--brand-text-muted)]">Target Printer</label>
+                <label className="block text-xs text-[var(--brand-text-muted)]">{t('archive.target_printer')}</label>
                 <select
                   value={reprintPrinterId}
                   onChange={e => setReprintPrinterId(e.target.value)}
                   className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded px-2 py-1.5 text-sm"
                 >
-                  <option value="">Select printer...</option>
+                  <option value="">{t('spoolForm.pick_printer')}</option>
                   {(printerList || []).filter(p => p.is_active).map(p => (
                     <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
                   ))}
@@ -312,7 +323,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
                 )}
                 {plateCount > 1 && (
                   <>
-                    <label className="block text-xs text-[var(--brand-text-muted)]">Plate</label>
+                    <label className="block text-xs text-[var(--brand-text-muted)]">{t('library.plate')}</label>
                     <div className="flex flex-wrap gap-2">
                       {Array.from({ length: plateCount }, (_, i) => (
                         <button
@@ -324,7 +335,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
                               : 'border-[var(--brand-card-border)] text-[var(--brand-text-muted)] hover:border-[var(--brand-text-muted)]'
                           }`}
                         >
-                          Plate {i + 1}
+                          {t('library.plate_number', { number: i + 1 })}
                         </button>
                       ))}
                     </div>
@@ -335,14 +346,14 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
                     onClick={() => setShowReprint(false)}
                     className="flex-1 py-1.5 rounded text-xs bg-[var(--brand-card-border)] hover:opacity-80 transition-colors"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                   <button
                     onClick={handleReprint}
                     disabled={reprinting || !reprintPrinterId}
                     className="flex-1 py-1.5 rounded text-xs bg-[var(--brand-primary)] hover:opacity-90 transition-colors disabled:opacity-50"
                   >
-                    {reprinting ? 'Creating...' : 'Reprint'}
+                    {reprinting ? t('archive.creating') : t('archive.reprint')}
                   </button>
                 </div>
               </div>
@@ -356,17 +367,17 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
             onClick={() => { onDelete(archive.id); onClose() }}
             className="w-full py-2 rounded-md text-sm text-red-400 bg-red-600/10 hover:bg-red-600/20 transition-colors"
           >
-            Delete Archive
+            {t('archive.delete_archive')}
           </button>
         )}
       </Modal>
 
       {/* 3D Model Viewer overlay */}
       {show3DViewer && archive.print_file_id && (
-        <Suspense fallback={<PageState kind="loading" className="flex items-center justify-center p-8 text-[var(--brand-text-muted)]">Loading 3D viewer...</PageState>}>
+        <Suspense fallback={<PageState kind="loading" className="flex items-center justify-center p-8 text-[var(--brand-text-muted)]">{t('library.loading_3d_viewer')}</PageState>}>
           <ModelViewer
             fileId={archive.print_file_id}
-            modelName={displayName(archive)}
+            modelName={displayName(archive, t('common.unnamed_print'))}
             onClose={() => setShow3DViewer(false)}
           />
         </Suspense>
@@ -376,6 +387,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
 }
 
 export default function ArchivesPage() {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const compact = useMediaQuery('(max-width: 639px)')
   const [searchParams, setSearchParams] = useSearchParams()
@@ -464,9 +476,9 @@ export default function ArchivesPage() {
     mutationFn: (id: Parameters<typeof archives.delete>[0]) => archives.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] })
-      toast.success('Archive deleted')
+      toast.success(t('archive.archive_deleted'))
     },
-    onError: (err: any) => toast.error('Delete archive failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('archive.delete_archive_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const toggleCompare = (id) => {
@@ -487,8 +499,8 @@ export default function ArchivesPage() {
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
-      <PageHeader icon={Archive} title="Print Archive" subtitle={`${total} archived prints`} />
-      <p className="text-sm text-[var(--brand-text-muted)] mb-4" data-testid="page-purpose">One record for each finished print. Print Log is the plain list you can export, Projects groups related prints, and Timelapses holds the videos.</p>
+      <PageHeader icon={Archive} title={t('archive.print_archive')} subtitle={t('archive.count_archived_prints', { count: total })} />
+      <p className="text-sm text-[var(--brand-text-muted)] mb-4" data-testid="page-purpose">{t('archive.one_record_for_each_finished_print')}</p>
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -496,34 +508,34 @@ export default function ArchivesPage() {
           value={searchInput}
           onChange={e => setSearchInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { setSearch(searchInput); setPage(1) } }}
-          placeholder="Search prints..."
+          placeholder={t('archive.search_prints')}
           className="flex-1 min-w-[200px] max-w-xs"
         />
-        <select aria-label="Filter by printer"
+        <select aria-label={t('archive.filter_by_printer')}
           value={filterPrinter}
           onChange={e => { setFilterPrinter(e.target.value); setPage(1) }}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm"
         >
-          <option value="">All Printers</option>
+          <option value="">{t('archive.all_printers')}</option>
           {(printerList || []).map(p => (
             <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
           ))}
         </select>
-        <select aria-label="Filter by status"
+        <select aria-label={t('order.filter_by_status')}
           value={filterStatus}
           onChange={e => { setFilterStatus(e.target.value); setPage(1) }}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm"
         >
-          <option value="">All Statuses</option>
-          <option value="completed">Completed</option>
-          <option value="failed">Failed</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="">{t('order.all_statuses')}</option>
+          <option value="completed">{t('jobs.completed')}</option>
+          <option value="failed">{t('jobs.failed')}</option>
+          <option value="cancelled">{t('jobs.cancelled')}</option>
         </select>
-        <select aria-label="Filter by filament accounting" value={filterAccounting}
+        <select aria-label={t('archive.filter_by_filament_accounting')} value={filterAccounting}
           onChange={e => { setFilterAccounting(e.target.value); updateSearchParams({ accounting: e.target.value }); setPage(1) }}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm">
-          <option value="">All filament records</option><option value="unresolved">Needs filament settled (last 30 days)</option>
-          <option value="reconciliation_required">Spool balance needs review</option>
+          <option value="">{t('archive.all_filament_records')}</option><option value="unresolved">{t('archive.needs_filament_settled_last_30_days')}</option>
+          <option value="reconciliation_required">{t('archive.spool_balance_needs_review')}</option>
         </select>
         {filterTag && (
           <button
@@ -535,51 +547,51 @@ export default function ArchivesPage() {
         )}
         {compareArr.length === 2 && (
           <Button icon={GitCompare} onClick={() => setShowCompare(true)}>
-            Compare
+            {t('archive.compare')}
           </Button>
         )}
       </div>
 
       {/* Table */}
       {isLoading ? (
-        <PageState kind="loading" className="text-center py-12 text-[var(--brand-text-muted)]">Loading...</PageState>
+        <PageState kind="loading" className="text-center py-12 text-[var(--brand-text-muted)]">{t('common.loading')}</PageState>
       ) : isError ? (
         <PageState kind="error" role="alert" className="py-8 text-center">
-          <p>Archive history unavailable</p>
-          <Button onClick={() => refetch()} className="mt-3">Retry</Button>
+          <p>{t('archive.archive_history_unavailable')}</p>
+          <Button onClick={() => refetch()} className="mt-3">{t('common.retry')}</Button>
         </PageState>
       ) : items.length === 0 ? (
         <EmptyState
           icon={Archive}
-          title={search || filterPrinter || filterStatus || filterAccounting || filterTag ? 'No prints match these filters' : 'No archived prints yet'}
-          description={search || filterPrinter || filterStatus || filterAccounting || filterTag ? 'Change or clear the filters to see more prints.' : 'Prints are automatically archived when they complete'}
+          title={search || filterPrinter || filterStatus || filterAccounting || filterTag ? t('archive.no_prints_match_these_filters') : t('archive.no_archived_prints_yet')}
+          description={search || filterPrinter || filterStatus || filterAccounting || filterTag ? t('archive.change_or_clear_the_filters_to') : t('archive.prints_are_automatically_archived_when_they')}
         />
       ) : (
         <>
           {compact ? (
-            <RowCardList label="Archives">
+            <RowCardList label={t('nav.archives')}>
               {items.map(item => (
                 <RowCard
                   key={item.id}
-                  title={displayName(item)}
+                  title={displayName(item, t('common.unnamed_print'))}
                   onOpen={() => setSelectedId(item.id)}
                   leading={
                     <CheckTarget><input
                       type="checkbox"
-                      aria-label={`Select ${displayName(item)} for comparison`}
+                      aria-label={t('archive.select_value_for_comparison', { value: displayName(item, t('common.unnamed_print')) })}
                       checked={compareIds.has(item.id)}
                       onChange={() => toggleCompare(item.id)}
                       disabled={!compareIds.has(item.id) && compareIds.size >= 2}
                       className="h-6 w-6 mt-2 shrink-0 accent-[var(--brand-primary)]"
                     /></CheckTarget>
                   }
-                  status={<SharedStatusBadge status={item.status} size="sm" kind="job" />}
+                  status={<SharedStatusBadge status={item.status} label={t.locale === 'en' ? undefined : jobStatusLabel(item.status, t)} size="sm" kind="job" />}
                   fields={[
-                    ['Printer', item.printer_display],
-                    ['Material', <ArchiveMaterial archive={item} />],
-                    ['Duration', formatDuration(item.actual_duration_seconds)],
-                    ['Filament', item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'],
-                    ['Date', formatDate(item.completed_at)],
+                    [t('common.printer'), item.printer_display],
+                    [t('spools.material'), <ArchiveMaterial archive={item} />],
+                    [t('jobs.duration'), formatDuration(item.actual_duration_seconds, t)],
+                    [t('slot.filament'), item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'],
+                    [t('order.date'), formatDate(item.completed_at, formatLocale)],
                   ]}
                 >
                   <AccountingBadge item={item} />
@@ -590,21 +602,21 @@ export default function ArchivesPage() {
               ))}
             </RowCardList>
           ) : (
-          <div tabIndex={0} role="region" aria-label="Archives" className="overflow-x-auto rounded-md border border-[var(--brand-card-border)]">
+          <div tabIndex={0} role="region" aria-label={t('nav.archives')} className="overflow-x-auto rounded-md border border-[var(--brand-card-border)]">
             <Table className="w-full text-sm">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] text-xs">
                   <th className="py-2 px-2 w-8">
-                    <span className="sr-only">Compare</span>
+                    <span className="sr-only">{t('archive.compare')}</span>
                   </th>
                   <th className="py-2 px-3 text-left w-10"></th>
-                  <th className="py-2 px-3 text-left">Name</th>
-                  <th className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
-                  <th className="py-2 px-3 text-left">Status</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
-                  <th scope="col" className="py-2 px-3 text-left">Material</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
-                  <th className="py-2 px-3 text-left">Date</th>
+                  <th className="py-2 px-3 text-left">{t('common.name')}</th>
+                  <th className="py-2 px-3 text-left hidden md:table-cell">{t('common.printer')}</th>
+                  <th className="py-2 px-3 text-left">{t('common.status')}</th>
+                  <th className="py-2 px-3 text-left hidden lg:table-cell">{t('jobs.duration')}</th>
+                  <th scope="col" className="py-2 px-3 text-left">{t('spools.material')}</th>
+                  <th className="py-2 px-3 text-left hidden lg:table-cell">{t('slot.filament')}</th>
+                  <th className="py-2 px-3 text-left">{t('order.date')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -617,7 +629,7 @@ export default function ArchivesPage() {
                     <td className="py-2 px-2" onClick={e => e.stopPropagation()}>
                       <CheckTarget><input
                         type="checkbox"
-                        aria-label={`Select ${displayName(item)} for comparison`}
+                        aria-label={t('archive.select_value_for_comparison', { value: displayName(item, t('common.unnamed_print')) })}
                         checked={compareIds.has(item.id)}
                         onChange={() => toggleCompare(item.id)}
                         disabled={!compareIds.has(item.id) && compareIds.size >= 2}
@@ -634,7 +646,7 @@ export default function ArchivesPage() {
                       )}
                     </td>
                     <td className="py-2 px-3">
-                      <div className="font-medium truncate max-w-[200px]">{displayName(item)}</div>
+                      <div className="font-medium truncate max-w-[200px]">{displayName(item, t('common.unnamed_print'))}</div>
                       <AccountingBadge item={item} />
                       {item.tags && item.tags.length > 0 && (
                         <TagChips tags={item.tags} onTagClick={t => { setFilterTag(t); setPage(1) }} />
@@ -642,16 +654,16 @@ export default function ArchivesPage() {
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden md:table-cell">{item.printer_display}</td>
                     <td className="py-2 px-3">
-                      <SharedStatusBadge status={item.status} size="sm" kind="job" />
+                      <SharedStatusBadge status={item.status} label={t.locale === 'en' ? undefined : jobStatusLabel(item.status, t)} size="sm" kind="job" />
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
-                      <span className="flex items-center gap-1"><Clock size={12} /> {formatDuration(item.actual_duration_seconds)}</span>
+                      <span className="flex items-center gap-1"><Clock size={12} /> {formatDuration(item.actual_duration_seconds, t)}</span>
                     </td>
                     <td className="py-2 px-3"><ArchiveMaterial archive={item} /></td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
                       {item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'}
                     </td>
-                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs">{formatDate(item.completed_at)}</td>
+                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs">{formatDate(item.completed_at, formatLocale)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -662,9 +674,9 @@ export default function ArchivesPage() {
           {/* Pagination */}
           {totalPages > 1 && (
             <div className="flex items-center justify-between mt-4">
-              <span className="text-xs text-[var(--brand-text-muted)]">{total} results</span>
+              <span className="text-xs text-[var(--brand-text-muted)]">{t('archive.count_results', { count: total })}</span>
               <div className="flex items-center gap-2">
-                <Button aria-label="Previous page"
+                <Button aria-label={t('archive.previous_page')}
                   variant="secondary"
                   size="icon"
                   icon={ChevronLeft}
@@ -672,7 +684,7 @@ export default function ArchivesPage() {
                   disabled={page === 1}
                 />
                 <span className="text-sm text-[var(--brand-text-muted)]">{page} / {totalPages}</span>
-                <Button aria-label="Next page"
+                <Button aria-label={t('archive.next_page')}
                   variant="secondary"
                   size="icon"
                   icon={ChevronRight}

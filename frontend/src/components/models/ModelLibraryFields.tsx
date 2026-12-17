@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { materialLabel } from '../../utils/shared'
 import ModelPlates from './ModelPlates'
@@ -12,6 +14,8 @@ import toast from 'react-hot-toast'
 import { formatGrams, formatHours } from '../../utils/shared'
 
 export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavorite, onView3D, onRevisions, onPlates = undefined, submitForApproval = false, pricingConfigured = true, actualCost = undefined }) {
+  const { t } = useTranslation()
+  const [actualBefore, actualAfter] = t('library.actual_cost_over_count_prints', { count: actualCost?.jobs_with_full_cost ?? 0 }).split('{cost}')
   const money = useMoney()
   const queryClient = useQueryClient()
   return (
@@ -42,7 +46,7 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
                 <span className="text-xs px-1.5 py-0.5 bg-[var(--brand-input-bg)] text-[var(--brand-muted)] rounded-md">{materialLabel(model.default_filament_type)}</span>
               )}
               {model.variant_count > 1 && (
-                <span className="text-xs px-1.5 py-0.5 bg-blue-500/20 text-blue-300 rounded-md">{model.variant_count} variants</span>
+                <span className="text-xs px-1.5 py-0.5 bg-blue-500/20 text-blue-300 rounded-md">{t('library.count_variants', { count: model.variant_count })}</span>
               )}
             </div>
           </div>
@@ -51,15 +55,15 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
             <button
               onClick={() => onView3D(model)}
               className="p-1.5 md:p-2 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-              aria-label="View 3D preview" title="View 3D preview"
+              aria-label={t('library.view_3d_preview')} title={t('library.view_3d_preview')}
             >
               <Package size={14} />
             </button>
             <button
               onClick={() => onToggleFavorite(model)}
               className={clsx("p-1.5 md:p-2 rounded-md transition-colors", model.is_favorite ? "text-yellow-400" : "text-[var(--brand-muted)] hover:text-yellow-400")}
-              aria-label={model.is_favorite ? "Remove from favorites" : "Add to favorites"}
-              title={model.is_favorite ? "Remove from favorites" : "Add to favorites"}
+              aria-label={model.is_favorite ? t('library.remove_from_favorites') : t('library.add_to_favorites')}
+              title={model.is_favorite ? t('library.remove_from_favorites') : t('library.add_to_favorites')}
             >
               <Star size={14} fill={model.is_favorite ? "currentColor" : "none"} />
             </button>
@@ -67,36 +71,36 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
             {canDo('models.edit') && <button
               onClick={() => onEdit(model)}
               className="p-1.5 md:p-2 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-              aria-label="Edit model" title="Edit model"
+              aria-label={t('library.edit_model_2')} title={t('library.edit_model_2')}
             >
               <Pencil size={14} />
             </button>}
             <button
               onClick={() => onRevisions(model)}
               className="p-1.5 md:p-2 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-              aria-label="View revisions" title="View revisions"
+              aria-label={t('library.view_revisions')} title={t('library.view_revisions')}
             >
               <History size={14} />
             </button>
-            {canDo('models.edit') && <button aria-label="Hide from library" title="Hide from library" onClick={async () => {
+            {canDo('models.edit') && <button aria-label={t('library.hide_from_library')} title={t('library.hide_from_library')} onClick={async () => {
               try {
                 const result = await fetchAPI<{ hidden: boolean }>(`/models/${model.id}/hide`, { method: 'POST' })
-                toast.success(result.hidden ? 'Hidden from library' : 'Model remains visible while Education work is live')
+                toast.success(result.hidden ? t('library.hidden_from_library') : t('library.model_remains_visible_while_education_work'))
                 await queryClient.invalidateQueries({ queryKey: ['models'] })
               }
-              catch (error) { toast.error(error instanceof Error ? error.message : 'Hide failed') }
+              catch (error) { toast.error(error instanceof Error ? requestMessage(error, t) : t('library.hide_failed')) }
             }}><EyeOff size={14} /></button>}
             {onPlates && <button
               onClick={() => onPlates(model)}
               className="p-1.5 md:p-2 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-              aria-label="View plates"
+              aria-label={t('library.view_plates')}
             >
               <Layers size={14} />
             </button>}
             {canDo('models.delete') && <button
               onClick={() => onDelete(model.id)}
               className="p-1.5 md:p-2 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/50 rounded-md transition-colors"
-              aria-label="Delete model" title="Delete model"
+              aria-label={t('library.delete_model_2')} title={t('library.delete_model_2')}
             >
               <Trash2 size={14} />
             </button>}
@@ -107,7 +111,7 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
           {model.build_time_hours > 0 && (
             <div className="flex items-center gap-1">
               <Clock size={12} />
-              <span>{formatHours(model.build_time_hours)}</span>
+              <span>{formatHours(model.build_time_hours, t)}</span>
             </div>
           )}
           {model.total_filament_grams > 0 && (
@@ -119,7 +123,7 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
         </div>
 
         {model.units_per_bed > 1 && (
-          <p className="mt-2 text-xs text-[var(--brand-muted)]">{model.units_per_bed} per plate</p>
+          <p className="mt-2 text-xs text-[var(--brand-muted)]">{t('library.count_per_plate', { count: model.units_per_bed })}</p>
         )}
 
         <PrinterFitLine fit={model.printer_fit} className="mt-2" />
@@ -130,27 +134,27 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
         {canDo('jobs.submit') && <button
           onClick={() => onSchedule(model)}
           className="mt-3 w-full flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium bg-[var(--brand-primary)] text-[var(--brand-on-primary)] hover:bg-[var(--brand-accent)] transition-colors"
-          aria-label={submitForApproval ? 'Submit for approval' : 'Schedule print job'}
+          aria-label={submitForApproval ? t('library.submit_for_approval') : t('library.schedule_print_job')}
         >
-          <CalendarPlus size={14} />{submitForApproval ? 'Submit for approval' : 'Schedule print'}
+          <CalendarPlus size={14} />{submitForApproval ? t('library.submit_for_approval') : t('library.schedule_print_2')}
         </button>}
 
         {pricingConfigured && (model.estimated_cost > 0 || model.suggested_price > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--brand-card-border)]">
             <div className="text-xs text-[var(--brand-muted)]">
-              Cost per item: <span className="text-[var(--brand-text-secondary)]">{money(model.estimated_cost, '—')}</span>
+              {t('library.cost_per_item_2')} <span className="text-[var(--brand-text-secondary)]">{money(model.estimated_cost, '—')}</span>
             </div>
             <div className="text-xs font-medium text-green-400">
-              Price per item: {money(model.suggested_price, '—')}
+              {t('library.price_per_item_value', { value: money(model.suggested_price, '—') })}
             </div>
           </div>
         )}
 
         {pricingConfigured && actualCost?.average_actual_per_piece != null && (
           <div className="mt-2 text-xs text-[var(--brand-muted)]" data-testid="model-actual-cost">
-            Actual: <span className="text-[var(--brand-text-secondary)]">{money(actualCost.average_actual_per_piece)} per piece</span> over {actualCost.jobs_with_full_cost} prints
+            {actualBefore}<span className="text-[var(--brand-text-secondary)]">{t('library.value_per_piece', { value: money(actualCost.average_actual_per_piece) })}</span>{actualAfter}
             {actualCost.variance_percent != null && actualCost.variance_percent !== 0 && (
-              <span className="block">Prints cost {Math.abs(actualCost.variance_percent)}% {actualCost.variance_percent > 0 ? 'more' : 'less'} than estimated</span>
+              <span className="block">{actualCost.variance_percent > 0 ? t('library.prints_cost_value_more_than_estimated', { value: Math.abs(actualCost.variance_percent) }) : t('library.prints_cost_value_less_than_estimated', { value: Math.abs(actualCost.variance_percent) })}</span>
             )}
           </div>
         )}
@@ -173,6 +177,7 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
 }
 
 export function FilamentSelector({ value, onChange, filamentData, placeholder }) {
+  const { t } = useTranslation()
   const [isOpen, setIsOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [displayValue, setDisplayValue] = useState(value || '')
@@ -230,10 +235,10 @@ export function FilamentSelector({ value, onChange, filamentData, placeholder })
           onFocus={handleFocus}
           onBlur={handleBlur}
           className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm pr-8"
-          placeholder={isOpen ? "Type to search..." : placeholder}
+          placeholder={isOpen ? t('library.type_to_search') : placeholder}
           aria-label={placeholder}
         />
-        <button aria-label={isOpen ? "Close filament list" : "Open filament list"}
+        <button aria-label={isOpen ? t('library.close_filament_list') : t('library.open_filament_list')}
           type="button"
           onMouseDown={(e) => {
             e.preventDefault()
@@ -249,7 +254,7 @@ export function FilamentSelector({ value, onChange, filamentData, placeholder })
         <div className="absolute z-50 mt-1 w-full max-h-56 overflow-auto bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md shadow-lg">
           {spoolmanFilaments.length > 0 && (
             <>
-              <div className="text-xs text-[var(--brand-primary)] font-medium px-3 py-1 bg-[var(--brand-card-bg)] sticky top-0">From Spoolman</div>
+              <div className="text-xs text-[var(--brand-primary)] font-medium px-3 py-1 bg-[var(--brand-card-bg)] sticky top-0">{t('slot.spoolman')}</div>
               {spoolmanFilaments.slice(0, 15).map(f => (
                 <div key={f.id} onMouseDown={(e) => { e.preventDefault(); handleSelect(f) }} className="flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--brand-card-border)] cursor-pointer">
                   <div className="w-4 h-4 rounded-md border border-[var(--brand-card-border)] shrink-0" style={{ backgroundColor: f.color_hex ? `#${f.color_hex}` : '#666' }} />
@@ -261,7 +266,7 @@ export function FilamentSelector({ value, onChange, filamentData, placeholder })
           )}
           {libraryFilaments.length > 0 && (
             <>
-              <div className="text-xs text-[var(--brand-muted)] font-medium px-3 py-1 bg-[var(--brand-card-bg)] sticky top-0">From Library</div>
+              <div className="text-xs text-[var(--brand-muted)] font-medium px-3 py-1 bg-[var(--brand-card-bg)] sticky top-0">{t('slot.library')}</div>
               {libraryFilaments.slice(0, 20).map(f => (
                 <div key={f.id} onMouseDown={(e) => { e.preventDefault(); handleSelect(f) }} className="flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--brand-card-border)] cursor-pointer">
                   <div className="w-4 h-4 rounded-md border border-[var(--brand-card-border)] shrink-0" style={{ backgroundColor: f.color_hex ? `#${f.color_hex}` : '#666' }} />
@@ -277,15 +282,16 @@ export function FilamentSelector({ value, onChange, filamentData, placeholder })
 }
 
 export function ColorSlotInput({ index, color, grams, onChange, onRemove, filamentData }) {
+  const { t } = useTranslation()
   return (
     <div className="flex items-center gap-2">
       <div className="flex-1">
-        <FilamentSelector value={color} onChange={(val) => onChange(index, 'color', val)} filamentData={filamentData} placeholder={`Color ${index + 1}`} />
+        <FilamentSelector value={color} onChange={(val) => onChange(index, 'color', val)} filamentData={filamentData} placeholder={t('library.color_value', { value: index + 1 })} />
       </div>
       <div className="w-20 md:w-24">
-        <input aria-label={`Color ${index + 1} grams`} type="number" min="0" step="0.1" value={grams} onChange={(e) => onChange(index, 'grams', e.target.value)} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 md:px-3 py-2 text-sm" placeholder="g" />
+        <input aria-label={t('library.color_value_grams', { value: index + 1 })} type="number" min="0" step="0.1" value={grams} onChange={(e) => onChange(index, 'grams', e.target.value)} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 md:px-3 py-2 text-sm" placeholder="g" />
       </div>
-      <button aria-label={`Remove color ${index + 1}`} type="button" onClick={() => onRemove(index)} className="p-2 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/30 rounded-md transition-colors">
+      <button aria-label={t('library.remove_color_value', { value: index + 1 })} type="button" onClick={() => onRemove(index)} className="p-2 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/30 rounded-md transition-colors">
         <X size={16} />
       </button>
     </div>

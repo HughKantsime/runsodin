@@ -141,13 +141,13 @@ for (const locale of ['de', 'es', 'it', 'ja'] as const) {
   })
 }
 
-const jobOrderFiles = ['jobs', 'orders'].flatMap(domain => ['pages', 'components'].map(folder => {
+const screenDirectories = ['jobs', 'orders', 'models', 'archives', 'printers'].flatMap(domain => ['pages', 'components'].map(folder => {
   const path = 'src/' + folder + '/' + domain
-  return { path, files: ts.sys.readDirectory(path, ['.tsx', '.ts'], ['**/*.test.*']) }
+  return { path, files: ts.sys.readDirectory(path, ['.tsx', '.ts'], ['**/*.test.*', '**/Timelapse*.tsx']) }
 }))
 
-it('scans production files in every Jobs and Orders directory', () => {
-  for (const { path, files } of jobOrderFiles) expect(files.length, path).toBeGreaterThan(0)
+it('scans production files in each translated directory', () => {
+  for (const { path, files } of screenDirectories) expect(files.length, path).toBeGreaterThan(0)
 })
 
 const screens = [
@@ -156,7 +156,6 @@ const screens = [
   'components/layout/NotFound.tsx',
   'components/layout/ThemePicker.tsx',
   'components/layout/ThemeToggle.tsx',
-  'pages/printers/Printers.tsx',
   'components/foundry/NeedsYouBanner.tsx',
   'components/foundry/PrinterCard.tsx',
   'components/foundry/PrinterRows.tsx',
@@ -167,41 +166,12 @@ const screens = [
   'components/foundry/ScheduleLane.tsx',
   'components/foundry/DoneBeforeWindowCard.tsx',
   'components/foundry/UnaccountedFilament.tsx',
-  'components/printers/PrinterCard.tsx',
-  'components/printers/PrintProgress.tsx',
-  'components/printers/LivePrintValues.tsx',
-  'components/printers/PlateCleared.tsx',
-  'components/printers/PauseCause.tsx',
-  'components/printers/FaultActions.tsx',
-  'components/printers/PrintControls.tsx',
-  'components/printers/EmergencyStop.tsx',
-  'components/printers/StartNextPanel.tsx',
-  'components/printers/AmsDrying.tsx',
-  'components/printers/PowerCutDialog.tsx',
   'pages/dashboard/Dashboard.tsx',
   'components/foundry/CameraView.tsx',
-  'components/printers/CameraFallback.tsx',
   'components/auth/LoginContinuation.tsx',
   'components/auth/RecoveryCodes.tsx',
   'components/auth/SSOButton.tsx',
   'components/inventory/PrinterGramReading.tsx',
-  'components/models/FileFacts.tsx',
-  'components/printers/ActiveHms.tsx',
-  'components/printers/AmsDryingControls.tsx',
-  'components/printers/DispatchRecoveryPanel.tsx',
-  'components/printers/FilamentSlotEditor.tsx',
-  'components/printers/InstalledNozzles.tsx',
-  'components/printers/MaintenanceBanner.tsx',
-  'components/printers/PowerBlockerCard.tsx',
-  'components/printers/PrintTimeComparison.tsx',
-  'components/printers/PrinterDetectionLink.tsx',
-  'components/printers/PrinterPanels.tsx',
-  'components/printers/ReadTags.tsx',
-  'components/printers/RestartQuestion.tsx',
-  'components/printers/SkipObjectsDialog.tsx',
-  'components/printers/SupportLevel.tsx',
-  'components/printers/TrayIdentityConfirm.tsx',
-  'components/printers/TraySettings.tsx',
   'components/shared/ControlledAudience.tsx',
   'components/shared/ControlledPart.tsx',
   'components/shared/ControlledRetention.tsx',
@@ -213,7 +183,6 @@ const screens = [
   'pages/notifications/AlertGroupRow.tsx',
   'pages/notifications/AlertTitle.tsx',
   'pages/notifications/Alerts.tsx',
-  'pages/printers/PrinterDetail.tsx',
   'pages/inventory/Spools.tsx',
   'components/inventory/SpoolCard.tsx',
   'components/inventory/SpoolGrid.tsx',
@@ -249,7 +218,9 @@ const screens = [
   'components/inventory/PrintLabelSheets.tsx',
   'components/ui/CodeScanner.tsx',
   'utils/bulkUpdate.ts',
-  ...jobOrderFiles.flatMap(({ files }) => files.map(file => file.slice(4))),
+  ...screenDirectories.flatMap(({ files }) => files.map(file => file.slice(4))),
+  'components/shared/UpgradeModal.tsx',
+  'components/ui/SearchInput.tsx',
   'components/shared/AmsMappingEditor.tsx',
   'components/shared/DetailDrawer.tsx',
   'components/shared/ConfirmModal.tsx',
@@ -266,10 +237,48 @@ function walk(node: ts.Node, visit: (child: ts.Node) => void) {
   ts.forEachChild(node, child => walk(child, visit))
 }
 
+const productionFiles = ts.sys.readDirectory('src', ['.ts', '.tsx'], ['**/*.test.*', '**/test/**'])
+
+it('keeps translated labels out of stored values, identifiers and comparisons', () => {
+  const violations: string[] = []
+  const identifiers = new Set(['option', 'key', 'value', 'name', 'id', 'htmlFor'])
+  const isTranslator = (expr: ts.Expression) => ts.isIdentifier(expr) && expr.text === 't'
+  for (const file of productionFiles) {
+    const text = ts.sys.readFile(file)!
+    if (!/\bt\b/.test(text)) continue
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+    function check(node: ts.Node) {
+      walk(node, child => {
+        if (!ts.isCallExpression(child)) return
+        if (isTranslator(child.expression) || child.arguments.some(isTranslator)) {
+          violations.push(`${file}:${source.getLineAndCharacterOfPosition(child.getStart()).line + 1} ${node.getText()}`)
+        }
+      })
+    }
+    walk(source, node => {
+      if (ts.isBinaryExpression(node) && /^(===?|!==?|[<>]=?)$/.test(node.operatorToken.getText())) check(node)
+      if (ts.isCaseClause(node) || ts.isSwitchStatement(node)) check(node.expression)
+      // Without an explicit value, the browser submits the option's label.
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText() === 'option' &&
+        !node.openingElement.attributes.properties.some(p => ts.isJsxAttribute(p) && p.name.getText() === 'value')) {
+        node.children.forEach(check)
+      }
+      if (!ts.isJsxAttribute(node) || !node.initializer) return
+      const name = node.name.getText()
+      if (!identifiers.has(name) && !name.startsWith('data-')) return
+      const tag = node.parent.parent.tagName.getText()
+      // These props are visible text in summaries and chart legends.
+      if (name === 'value' && ['StatCard', 'Row', 'Line'].includes(tag)) return
+      if (name === 'name' && tag === 'Line') return
+      check(node)
+    })
+  }
+  expect(violations).toEqual([])
+})
+
 it('resolves all literal translation calls and uses every new key', () => {
   const used = new Set<string>()
-  const files = ts.sys.readDirectory('src', ['.ts', '.tsx'], ['**/*.test.*', '**/test/**'])
-  for (const file of files) {
+  for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue
     walk(ts.createSourceFile(file, source, ts.ScriptTarget.Latest), node => {
@@ -277,9 +286,9 @@ it('resolves all literal translation calls and uses every new key', () => {
       const key = node.arguments[0]
       if (!key || !ts.isStringLiteralLike(key)) return
       used.add(key.text)
-      if (!/^src\/(pages|components)\/(jobs|orders)\//.test(file)) return
-      // These three tokens are replaced by React elements at render time.
-      if (['jobs.unresolved', 'jobs.checked', 'upload.pieces'].includes(key.text)) return
+      if (!/^src\/(pages|components)\/(jobs|orders|models|archives|printers)\//.test(file)) return
+      // These tokens are replaced by React elements at render time.
+      if (['rack.last', 'plate.at', 'jobs.unresolved', 'jobs.checked', 'upload.pieces', 'library.link_to_see_cost_and_price', 'library.actual_cost_over_count_prints'].includes(key.text)) return
       const values = node.arguments[1]
       const supplied: string[] = []
       if (values) {
@@ -303,7 +312,7 @@ it('resolves all literal translation calls and uses every new key', () => {
 
 // Theme and hardware names, units, version and count prefixes, priority and close glyph.
 const exceptions = new Set(['Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
-  'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
+  'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
   // Product names, materials, code examples, units, paper sizes and file formats.
   'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
   'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG', 'h', 'SHA-256:', 'ETSY-12345', 'YODA-001', 'SKU', 'SKU:', 'USPS', 'UPS', 'FedEx', 'DHL', 'store.myshopify.com', 'Square:'])
@@ -328,12 +337,8 @@ it('keeps visible English out of the daily screens', () => {
         expression(node.whenFalse)
       } else if (ts.isBinaryExpression(node)) expression(node.right)
     }
-    // Only the embedded camera controls appear on Printer Detail. The Cameras route is separate.
-    const roots = file === 'components/foundry/CameraView.tsx'
-      ? source.statements.filter(node => !ts.isFunctionDeclaration(node) || node.name?.text !== 'FoundryCameras')
-      : [source]
-    for (const root of roots) walk(root, node => {
-      if (ts.isCallExpression(node) && /^(toast(?:\.(?:error|success))?|setError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
+    walk(source, node => {
+      if (ts.isCallExpression(node) && /^(confirm|toast(?:\.(?:error|success))?|setError|setTestMessage|setSubmitError|setCameraMessage|setFailure|setRangeError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
         if (node.arguments[0]) expression(node.arguments[0])
       }
       if (ts.isJsxText(node)) check(node, node.text)

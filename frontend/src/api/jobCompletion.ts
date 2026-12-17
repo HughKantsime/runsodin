@@ -26,7 +26,7 @@ export const jobCompletion = {
         return { ...result, success: confirmation.confirmation === 'accepted',
           state: confirmation.confirmation === 'accepted' ? 'dispatched' : 'uncertain',
           color_warnings: confirmation.status?.color_warnings,
-          message: confirmation.status?.message || 'Dispatch is unconfirmed. Check the printer before trying again.' }
+          message: confirmation.status?.message }
       }
       return result
     },

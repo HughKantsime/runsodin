@@ -74,10 +74,11 @@ export default function CameraView({ cameras, printers = [], prints = [], initia
   </section>
 }
 export function FoundryCameras() {
+  const { t } = useTranslation()
   const { id } = useParams()
   const cameras = useCameraList()
   const { fleet, prints } = useFloorData()
-  return <div className="f-page"><div className="f-row"><h1>Cameras</h1><Link className="f-button" to="/timelapses">Timelapses</Link></div>
-    {cameras.isError ? <p role="alert">Could not load cameras. <button onClick={() => cameras.refetch()}>Retry</button></p> : !cameras.ready || cameras.isLoading ? <p role="status">Loading cameras…</p> : id && !cameras.data?.some(c => c.id === Number(id)) ? <p role="status">This camera is unavailable. <Link to="/cameras">View cameras</Link></p> : <CameraView key={id || 'wall-page'} cameras={cameras.data || []} printers={fleet.data} prints={prints.data} initialId={id ? Number(id) : undefined} />}
+  return <div className="f-page"><div className="f-row"><h1>{t('nav.cameras')}</h1><Link className="f-button" to="/timelapses">{t('nav.timelapses')}</Link></div>
+    {cameras.isError ? <p role="alert">{t('floor.camera_error')} <button onClick={() => cameras.refetch()}>{t('common.retry')}</button></p> : !cameras.ready || cameras.isLoading ? <p role="status">{t('cameraView.loading_cameras_2')}</p> : id && !cameras.data?.some(c => c.id === Number(id)) ? <p role="status">{t('cameraView.this_camera_is_unavailable')} <Link to="/cameras">{t('cameraView.view_cameras')}</Link></p> : <CameraView key={id || 'wall-page'} cameras={cameras.data || []} printers={fleet.data} prints={prints.data} initialId={id ? Number(id) : undefined} />}
   </div>
 }

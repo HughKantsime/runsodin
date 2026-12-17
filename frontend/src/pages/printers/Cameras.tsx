@@ -1,3 +1,5 @@
+import { cameraState } from '../../components/printers/printerLabels'
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryCameras } from '../../components/foundry/CameraView'
@@ -18,6 +20,7 @@ const API_BASE = '/api'
 
 
 function AiIndicator({ printerId }) {
+  const { t } = useTranslation()
   const { data } = useQuery({
     queryKey: ['vision-settings', printerId],
     queryFn: async () => {
@@ -30,7 +33,7 @@ function AiIndicator({ printerId }) {
   })
   if (!data || !data.enabled) return null
   return (
-    <div className="flex items-center gap-1 px-1.5 py-0.5 bg-purple-900/30 rounded-sm text-[10px] text-purple-300 font-medium" title="Vigil AI active">
+    <div className="flex items-center gap-1 px-1.5 py-0.5 bg-purple-900/30 rounded-sm text-[10px] text-purple-300 font-medium" title={t('cameraView.vigil_ai_active')}>
       <Eye size={10} />
       <div className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
       AI
@@ -39,6 +42,7 @@ function AiIndicator({ printerId }) {
 }
 
 function CameraCard({ camera, onExpand, onPip }) {
+  const { t } = useTranslation()
   const { videoRef, fallback, status, retry: handleRetry } = useWebRTC(camera.id)
 
   const dotColor = status === 'live' ? 'bg-green-500' : status === 'connecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'
@@ -50,7 +54,7 @@ function CameraCard({ camera, onExpand, onPip }) {
       <CameraFallback cameraId={camera.id} active={!!fallback} />
         {status === 'connecting' && (
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">Connecting...</div>
+            <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
           </div>
         )}
         {(status === 'error' || status === 'disconnected') && (
@@ -60,7 +64,7 @@ function CameraCard({ camera, onExpand, onPip }) {
               onClick={handleRetry}
               className="flex items-center gap-1.5 px-3 py-1 bg-[var(--brand-surface)] hover:bg-[var(--brand-surface)] rounded-lg text-xs text-[var(--brand-text-secondary)] transition-colors"
             >
-              <RefreshCw size={12} /> Retry
+              <RefreshCw size={12} /> {t('common.retry')}
             </button>
           </div>
         )}
@@ -68,14 +72,14 @@ function CameraCard({ camera, onExpand, onPip }) {
         {status === 'live' && (
           <div className="absolute bottom-2 left-2 flex items-center gap-1">
             <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
-            <span className="text-[10px] font-mono text-white/70">LIVE</span>
+            <span className="text-[10px] font-mono text-white/70">{t('camera.live')}</span>
           </div>
         )}
         <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={() => onPip(camera)}
             className="p-1.5 backdrop-blur-sm bg-black/40 rounded-md hover:bg-black/80"
-            title="Picture-in-Picture"
+            title={t('cameraView.picture_in_picture')}
           >
             <PictureInPicture2 size={16} />
           </button>
@@ -90,7 +94,7 @@ function CameraCard({ camera, onExpand, onPip }) {
           <Link to={`/cameras/${camera.id}`} className="font-medium text-sm hover:text-[var(--brand-primary)] transition-colors">{camera.name}</Link>
           <AiIndicator printerId={camera.id} />
         </div>
-        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{status}</span>
+        <span className="text-xs text-[var(--brand-text-muted)] capitalize">{cameraState(status, t)}</span>
       </div>
     </div>
   )
@@ -101,6 +105,7 @@ export default function Cameras() {
 }
 
 function ClassicCameras() {
+  const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const [expandedCamera, setExpandedCamera] = useState(null)
   const [columns, setColumns] = useState(2)
@@ -200,13 +205,13 @@ function ClassicCameras() {
     <div className="p-4 md:p-6">
       <PageHeader
         icon={Video}
-        title="Cameras"
-        subtitle={`${filteredCameras.length} camera${filteredCameras.length !== 1 ? 's' : ''} available`}
+        title={t('nav.cameras')}
+        subtitle={t('cameraView.count_cameras_available', { count: filteredCameras.length })}
       >
-        <Link to="/timelapses" className="flex items-center gap-2 text-sm"><Film size={16} />Timelapses</Link>
-        <input aria-label="Filter cameras"
+        <Link to="/timelapses" className="flex items-center gap-2 text-sm"><Film size={16} />{t('nav.timelapses')}</Link>
+        <input aria-label={t('cameraView.filter_cameras')}
           type="text"
-          placeholder="Filter cameras..."
+          placeholder={t('cameraView.filter_cameras_2')}
           value={filter}
           onChange={e => setFilter(e.target.value)}
           className="bg-transparent border-b border-[var(--brand-card-border)] focus:border-[var(--brand-primary)] rounded-none px-2 py-1.5 text-sm w-36 md:w-40 placeholder-[var(--brand-text-muted)] focus:outline-hidden"
@@ -232,24 +237,24 @@ function ClassicCameras() {
           size="icon"
           icon={Settings}
           onClick={() => setShowSettings(!showSettings)}
-          title="Camera Settings"
+          title={t('cameraView.camera_settings')}
         />
         <Button
           icon={Monitor}
           onClick={() => setControlRoom(true)}
-          title="Control Room Mode (Shift+F)"
+          title={t('cameraView.control_room_mode_shift_f')}
         >
-          <span className="hidden sm:inline">Control Room</span>
+          <span className="hidden sm:inline">{t('cameras.control_room')}</span>
         </Button>
         <a
           href="/tv"
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-surface)] hover:bg-[var(--brand-surface)] rounded-lg text-sm font-medium transition-colors text-[var(--brand-text-secondary)]"
-          title="Open TV Dashboard in new tab"
+          title={t('cameraView.open_tv_dashboard_in_new_tab')}
         >
           <Tv size={14} />
-          <span className="hidden sm:inline">TV Mode</span>
+          <span className="hidden sm:inline">{t('dashboard.tv')}</span>
         </a>
       </PageHeader>
 
@@ -257,14 +262,14 @@ function ClassicCameras() {
       {showSettings && (
         <Card className="mb-4">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="font-medium">Camera Settings</h3>
+            <h3 className="font-medium">{t('cameraView.camera_settings')}</h3>
             <Button variant="ghost" size="sm" onClick={() => setShowSettings(false)}>
-              Close
+              {t('common.close')}
             </Button>
           </div>
           <div className="space-y-2">
             {allPrinters.length === 0 && (
-              <p className="text-[var(--brand-text-muted)] text-sm">No printers with cameras configured</p>
+              <p className="text-[var(--brand-text-muted)] text-sm">{t('cameraView.no_printers_with_cameras_configured')}</p>
             )}
             {allPrinters.map(printer => (
               <div key={printer.id} className="flex items-center justify-between py-2 px-3 bg-[var(--brand-card-bg)] rounded-lg">
@@ -278,28 +283,28 @@ function ClassicCameras() {
                   icon={Power}
                   onClick={() => toggleCamera(printer.id)}
                 >
-                  {printer.camera_enabled !== false ? 'Enabled' : 'Disabled'}
+                  {printer.camera_enabled !== false ? t('cameraView.enabled') : t('cameraView.disabled')}
                 </Button>
               </div>
             ))}
           </div>
           <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-            Disabled cameras won't appear in the grid or Control Room.
+            {t('cameraView.disabled_cameras_won_t_appear_in')}
           </p>
         </Card>
       )}
 
-      {!ready && <PageState kind="error" role="alert">Camera access is not ready. Refresh your session.</PageState>}
-      {ready && isError && <PageState kind="error" role="alert">Unable to load cameras. <button onClick={() => refetch()}>Retry cameras</button></PageState>}
+      {!ready && <PageState kind="error" role="alert">{t('cameraView.camera_access_is_not_ready_refresh')}</PageState>}
+      {ready && isError && <PageState kind="error" role="alert">{t('cameraView.unable_to_load_cameras')} <button onClick={() => refetch()}>{t('cameraView.retry_cameras')}</button></PageState>}
       {isLoading && (
-        <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12 text-sm">Loading cameras...</PageState>
+        <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12 text-sm">{t('cameraView.loading_cameras')}</PageState>
       )}
 
       {filteredCameras.length === 0 && !isLoading && !isError && ready && (
         <EmptyState
           icon={VideoOff}
-          title="No cameras configured"
-          description="Add camera URLs in printer settings"
+          title={t('cameras.no_cameras')}
+          description={t('cameraView.add_camera_urls_in_printer_settings')}
         />
       )}
 
@@ -318,22 +323,22 @@ function ClassicCameras() {
 
       {/* Control Room Mode Overlay */}
       {controlRoom && (
-        <DialogSurface role="dialog" aria-modal="true" aria-label="Control room camera wall" className="fixed inset-0 z-50 bg-black">
+        <DialogSurface role="dialog" aria-modal="true" aria-label={t('cameraView.control_room_camera_wall')} className="fixed inset-0 z-50 bg-black">
           {/* Top bar with clock and exit button */}
           <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-3 bg-gradient-to-b from-black/80 to-transparent">
             <div className="flex items-center gap-3 text-white">
               <Monitor size={16} />
-              <span className="text-sm font-semibold">Control Room</span>
+              <span className="text-sm font-semibold">{t('cameras.control_room')}</span>
               <span className="text-xs text-[var(--brand-text-muted)]">
-                {filteredCameras.length} camera{filteredCameras.length !== 1 ? 's' : ''}
+                {t('cameraView.count_cameras', { count: filteredCameras.length })}
               </span>
             </div>
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2 text-white font-mono text-base">
                 <Clock size={14} />
-                {currentTime.toLocaleTimeString()}
+                {currentTime.toLocaleTimeString(formatLocale)}
               </div>
-              <button onClick={() => setControlRoom(false)} className="px-3 py-1 text-xs text-[var(--brand-text-secondary)] hover:text-white transition-colors">Exit (Esc)</button>
+              <button onClick={() => setControlRoom(false)} className="px-3 py-1 text-xs text-[var(--brand-text-secondary)] hover:text-white transition-colors">{t('cameraView.exit_esc')}</button>
             </div>
           </div>
 
@@ -365,6 +370,7 @@ function ClassicCameras() {
 
 // Simplified camera component for control room (no controls, just video)
 function ControlRoomCamera({ camera, delay = 0 }) {
+  const { t } = useTranslation()
   const [ready, setReady] = useState(false)
 
   // Stagger connections so cameras don't all hit go2rtc at once
@@ -385,13 +391,13 @@ function ControlRoomCamera({ camera, delay = 0 }) {
       <CameraFallback cameraId={camera.id} active={!!fallback} />
       {(!ready || status === 'connecting') && (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">Connecting...</div>
+          <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
         </div>
       )}
       {(status === 'error' || status === 'disconnected') && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
           <VideoOff size={32} className="text-[var(--brand-text-muted)]" />
-          <span className="text-xs text-[var(--brand-text-muted)]">Reconnecting...</span>
+          <span className="text-xs text-[var(--brand-text-muted)]">{t('cameraView.reconnecting')}</span>
         </div>
       )}
       {status === 'live' && (
@@ -404,6 +410,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
 }
 
 function FoundryCameraPresentation() {
+  const { t } = useTranslation()
   const [tools, setTools] = useState(false)
-  return <><FoundryCameras /><div className="f-planning"><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>Camera settings and controls</button>{tools && <ClassicCameras />}</div></>
+  return <><FoundryCameras /><div className="f-planning"><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>{t('cameraView.camera_settings_and_controls')}</button>{tools && <ClassicCameras />}</div></>
 }

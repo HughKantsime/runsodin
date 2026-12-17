@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import PrintTimeComparison from '../../components/printers/PrintTimeComparison'
@@ -100,7 +101,7 @@ export default function PrinterDetail() {
         </Button>
         <Card className="mt-4 text-center py-12">
           <p className="text-sm" style={{ color: 'var(--brand-text-secondary)' }}>
-            {error ? t('detail.failed', { error: error.message }) : t('detail.missing')}
+            {error ? t('detail.failed', { error: requestMessage(error, t) ?? '' }) : t('detail.missing')}
           </p>
         </Card>
       </div>

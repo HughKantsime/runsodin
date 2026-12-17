@@ -1,3 +1,4 @@
+import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import PowerCutDialog, { type BusyPlug } from '../../components/printers/PowerCutDialog'
 import { dataFolderLockMessage, type ApiError } from '../../api/client'
@@ -125,7 +126,7 @@ export default function Printers() {
   const { data: filamentsData } = useQuery({ queryKey: ['filaments-combined'], queryFn: () => filaments.combined() })
   const { data: spoolsData } = useQuery({ queryKey: ['spools'], queryFn: () => spoolsApi.list({ status: 'active' }) })
 
-  const mutErr = (message: (error: string) => string) => (err: Error) => toast.error(message(err?.message || t('common.unknown_error')))
+  const mutErr = (message: (error: string) => string) => (err: Error) => toast.error(message(requestMessage(err, t) || t('common.unknown_error')))
   // The settings modal hands smart-plug settings over as `plug`; they are
   // stored by PUT/DELETE /printers/{id}/plug, not by the printer PATCH/POST.
   const savePlug = async (printerId, plug) => {
@@ -377,7 +378,7 @@ export default function Printers() {
 
       {isError ? (
         <PageState kind="error" role="alert" className="text-center py-12">
-          <p>{t('printers.load_error', { error: error?.message || t('common.unknown_error') })}</p>
+          <p>{t('printers.load_error', { error: requestMessage(error, t) || t('common.unknown_error') })}</p>
           <Button onClick={() => refetch()}>{t('common.retry')}</Button>
         </PageState>
       ) : isLoading ? (
