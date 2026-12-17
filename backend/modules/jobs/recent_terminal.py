@@ -97,14 +97,20 @@ def _model(db,identifier,user):
     return row
 
 
-def project_recent(db,user,org_id=None):
-    effective=_get_org_filter(user,org_id)
-    tenant='(a.org_id=:org OR a.org_id IS NULL)' if should_filter_org(user,effective) else '1=1'
+def education_visibility():
+    """Submission, file and alias policy for a job projection named a."""
     provider=registry.get_provider('EducationPolicyProvider')
     audience=getattr(provider,'archive_audience_sql',None)
     # Require positive canonical association; canonical generic fallback cannot
     # authorize a marked alias with no exact current submission/job relationship.
     protected='(a.education_submission_id IS NOT NULL AND '+audience()+' AND '+_UNAMBIGUOUS_EDUCATION+')' if callable(audience) else '0=1'
+    return f'NOT ({_EDUCATION_ASSOCIATION}) OR {protected}'
+
+
+def project_recent(db,user,org_id=None):
+    effective=_get_org_filter(user,org_id)
+    tenant='(a.org_id=:org OR a.org_id IS NULL)' if should_filter_org(user,effective) else '1=1'
+    education=education_visibility()
     dialect=db.get_bind().dialect.name
     if dialect=='sqlite':
         db.connection().connection.driver_connection.create_function('odin_recent_terminal_time',1,_time_key,deterministic=True)
@@ -118,7 +124,7 @@ def project_recent(db,user,org_id=None):
  j.charged_to_org_id AS org_id,j.fail_reason,{timestamps},
  (SELECT MIN(s.id) FROM education_submissions s WHERE s.job_id=j.id) AS education_submission_id
  FROM jobs j WHERE j.status IN ('completed','failed')) a
- WHERE {tenant} AND (NOT ({_EDUCATION_ASSOCIATION}) OR {protected})
+ WHERE {tenant} AND ({education})
  ORDER BY {order} DESC NULLS LAST,a.id DESC LIMIT 8"""
     rows=db.execute(text(query),{'org':effective,'_arc_org':user.get('group_id'),'_arc_user':user['id'],  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted-plugin SQL from EducationPolicyProvider.archive_audience_sql() (constant per its interface contract) plus module-constant fragments; principal values are bound
         '_arc_admin':1 if user.get('role')=='admin' and user.get('group_id') is not None else 0}).mappings().all()

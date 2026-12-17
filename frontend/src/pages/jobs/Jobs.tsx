@@ -5,6 +5,7 @@ import Table from '../../components/ui/Table'
 import { displayName } from '../../utils/displayName'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import { RackSlotPreview } from '../../components/shared/AmsMappingEditor'
+import FilePrintRecord from '../../components/jobs/FilePrintRecord'
 import FilamentCheckPanel from '../../components/jobs/FilamentCheckPanel'
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -442,7 +443,7 @@ function JobQueue() {
     : !!dispatchTarget && (!linkedDetail || !!linkedDetail.ams_preview?.rack_mapping)
   const detail = useQuery({
     queryKey: ['job', dispatchTarget?.id], queryFn: () => jobs.get(dispatchTarget!.id),
-    enabled: showRackPreview, staleTime: 0,
+    enabled: !!dispatchTarget, staleTime: 0,
   })
 
   const selectableIds = [...(deepExtra ? [deepExtra.id] : []), ...filteredJobs.map(j => j.id)]
@@ -691,6 +692,8 @@ function JobQueue() {
         confirmVariant={confirmAction?.confirmVariant || 'danger'}
       >
         {dispatchTarget?.printer_id && <>
+          {detail.isSuccess && detail.data.id === dispatchTarget.id &&
+            <FilePrintRecord record={detail.data.file_print_record} showPrinter={detail.data.printer_id === dispatchTarget.printer_id} />}
           {showRackPreview && (detail.isLoading ? <p role="status">{t('jobs.rack')}</p>
             : detail.isError ? <p role="status">{t('jobs.no_preview')}</p>
             : <RackSlotPreview preview={detail.data?.ams_preview} />)}

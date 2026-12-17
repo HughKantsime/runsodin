@@ -422,6 +422,10 @@ def get_job(
             raise HTTPException(404, "Printer not found")
         if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
             detail.update(preview_print(db, job, current_user, printer))
+    from modules.jobs.file_print_record import records
+    record = records(db, current_user, [job_id], printer_id=manual_printer_id).get(job_id)
+    if record:
+        detail["file_print_record"] = record
     return detail
 
 

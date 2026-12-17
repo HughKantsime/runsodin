@@ -18,7 +18,14 @@ export interface ModelSummary {
   name: string;
 }
 
+type PrintCounts = { completed: number; failed: number; stopped: number }
+
 export interface Job {
+  file_print_record?: PrintCounts & {
+    total: number;
+    last_failed_reason: string | null;
+    on_this_printer: PrintCounts | null;
+  };
   ams_slot_nozzles?: { source_index: number; slot_number: number; nozzle: 'left' | 'right' | null }[];
   display_name?: string | null;
   ams_mapping?: number[] | null;

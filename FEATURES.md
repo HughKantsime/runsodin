@@ -235,6 +235,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 4. Job Management
 
 ### 4.1 Job Lifecycle
+- Job details and the start and send dialogs show how the last 3 to 10 prints of the same file turned out if any failed or stopped. Only prints you can see count.
 - States: Submitted (awaiting approval), Rejected (declined during review), Pending, Scheduled (assigned a printer and time), Printing, Paused, Completed, Failed, Cancelled
 - With approval mode: Submitted → Pending (on approval) → Printing → Completed/Failed; rejected submissions become Rejected
 - Rejected jobs can be resubmitted by the original submitter
@@ -733,7 +734,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Installable web app (v1.2.0)
 
 ### 16.5 Internationalization
-- Multi-language: EN, DE, JA, ES, IT (3584 keys covering the menu, phone header, printer cards and layouts, printer details, Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, sign-in, password reset, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing) and selected settings)
+- Multi-language: EN, DE, JA, ES, IT (3588 keys covering the menu, phone header, printer cards and layouts, printer details, Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, sign-in, password reset, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing) and selected settings)
 
 ### 16.6 Dashboard Layout
 - Responsive printer card grid that adapts to the screen width

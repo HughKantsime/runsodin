@@ -3582,5 +3582,9 @@
   "price.bed_price_units_per_bed_many": "Bed price ({count} units per bed):",
   "price.total_for_units_many": "Total for {count} units",
   "nextPrint.ready_many": "Queued {plates} for {product}, ready to schedule.",
-  "purchase.change_added_many": "{value} · added {count} pieces · {detail} · {reference}"
+  "purchase.change_added_many": "{value} · added {count} pieces · {detail} · {reference}",
+  "filePrint.recent": "Last {total} prints of this file: {completed} completed, {failed} failed, {stopped} stopped.",
+  "filePrint.reason": "Last failure: {reason}.",
+  "filePrint.here": "On this printer: {completed} completed, {failed} failed.",
+  "filePrint.hereStopped": "On this printer: {completed} completed, {failed} failed, {stopped} stopped."
 }

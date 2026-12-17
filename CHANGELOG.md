@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Before you start or send a job, see how often recent prints of the same file finished, failed or stopped.
 - Start or stop filament drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. This is Experimental and we have not tried it on a real printer yet.
 - On Pro, Education and Enterprise, turn on **Plan with real print times** in Settings → General to adjust planned end times for each printer. A printer needs 8 finished prints with estimates first.
 - See when a Bambu AMS is drying on printer cards and printer details. ODIN shows the time left, target temperature and filament when available, and warns you about drying faults. We have not seen it on a drying AMS yet.

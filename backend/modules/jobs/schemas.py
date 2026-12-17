@@ -172,6 +172,8 @@ class JobResponse(JobBase):
     def serialize_recovery_hint(self, handler):
         # An absent hint conveys no evidence about claims outside the caller's scope.
         result = handler(self)
+        if result.get('file_print_record') is None:
+            result.pop('file_print_record', None)
         if not self.outcome_correction_blocked:
             result.pop('outcome_correction_blocked', None)
         if self.no_start_state is None:
@@ -298,7 +300,20 @@ class JobResponse(JobBase):
         return to_wire(value)
 
 
+class PrintCounts(BaseModel):
+    completed: int
+    failed: int
+    stopped: int
+
+
+class FilePrintRecord(PrintCounts):
+    total: int
+    last_failed_reason: Optional[str]
+    on_this_printer: Optional[PrintCounts]
+
+
 class JobDetailResponse(JobResponse):
+    file_print_record: Optional[FilePrintRecord] = None
     manual_print_id: Optional[int] = None
     manual_print_name: Optional[str] = None
     move_printer_ids: Optional[List[int]] = None  # Only pending and scheduled jobs have move destinations.

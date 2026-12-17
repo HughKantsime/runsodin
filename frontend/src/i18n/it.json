@@ -3582,5 +3582,9 @@
   "price.bed_price_units_per_bed_many": "Prezzo per piatto ({count} unità per piatto):",
   "price.total_for_units_many": "Totale per {count} unità",
   "nextPrint.ready_many": "In coda per {product}: {plates}, pronti per la pianificazione.",
-  "purchase.change_added_many": "{value} · {count} pezzi aggiunti · {detail} · {reference}"
+  "purchase.change_added_many": "{value} · {count} pezzi aggiunti · {detail} · {reference}",
+  "filePrint.recent": "Ultime {total} stampe di questo file: {completed} completate, {failed} fallite, {stopped} interrotte.",
+  "filePrint.reason": "Motivo dell’ultimo errore: {reason}.",
+  "filePrint.here": "Su questa stampante: {completed} completate, {failed} fallite.",
+  "filePrint.hereStopped": "Su questa stampante: {completed} completate, {failed} fallite, {stopped} interrotte."
 }

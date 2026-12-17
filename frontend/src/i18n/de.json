@@ -3582,5 +3582,9 @@
   "price.bed_price_units_per_bed_many": "Plattenpreis ({count} Einheiten pro Platte):",
   "price.total_for_units_many": "Gesamt für {count} Einheiten",
   "nextPrint.ready_many": "Für {product} eingereiht und planbar: {plates}.",
-  "purchase.change_added_many": "{value} · hinzugefügt: {count} Stück · {detail} · {reference}"
+  "purchase.change_added_many": "{value} · hinzugefügt: {count} Stück · {detail} · {reference}",
+  "filePrint.recent": "Letzte {total} Drucke dieser Datei: {completed} abgeschlossen, {failed} fehlgeschlagen, {stopped} gestoppt.",
+  "filePrint.reason": "Letzter Fehldruck: {reason}.",
+  "filePrint.here": "Auf diesem Drucker: {completed} abgeschlossen, {failed} fehlgeschlagen.",
+  "filePrint.hereStopped": "Auf diesem Drucker: {completed} abgeschlossen, {failed} fehlgeschlagen, {stopped} gestoppt."
 }

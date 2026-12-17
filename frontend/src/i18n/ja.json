@@ -3582,5 +3582,9 @@
   "price.bed_price_units_per_bed_many": "プレート単価（1 枚あたり {count} 単位）：",
   "price.total_for_units_many": "{count} 単位の合計",
   "nextPrint.ready_many": "{product} 用に {plates} を待機列に追加しました。予定に組み込めます。",
-  "purchase.change_added_many": "{value}・追加 {count} 個・{detail}・{reference}"
+  "purchase.change_added_many": "{value}・追加 {count} 個・{detail}・{reference}",
+  "filePrint.recent": "このファイルの直近{total}回の印刷：完了{completed}回、失敗{failed}回、停止{stopped}回。",
+  "filePrint.reason": "前回の失敗理由：{reason}。",
+  "filePrint.here": "このプリンターでは完了{completed}回、失敗{failed}回。",
+  "filePrint.hereStopped": "このプリンターでは完了{completed}回、失敗{failed}回、停止{stopped}回。"
 }

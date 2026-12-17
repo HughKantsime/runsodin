@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../contexts/I18nContext'
 import Jobs from '../pages/jobs/Jobs'
 import Orders from '../pages/orders/Orders'
+import TimelineJobDetail from '../components/jobs/TimelineJobDetail'
 import ManualRun from '../components/jobs/ManualRun'
 import CompletionSummary from '../components/jobs/CompletionSummary'
 import ShippingPreparation from '../components/orders/ShippingPreparation'
@@ -144,11 +145,57 @@ for (const locale of ['de', 'ja'] as const) {
     expect(update).toHaveBeenCalledWith(7, { status: 'cancelled' })
   })
 
-  it(`warns in ${locale} that dispatch starts printing automatically`, () => {
+  const job = { id: 4, item_name: 'Clip', status: 'scheduled', printer_id: 9 } as Job
+  const detail = { ...job, file_print_record: {
+    total: 8, completed: 5, failed: 2, stopped: 1, last_failed_reason: 'first_layer',
+    on_this_printer: { completed: 1, failed: 2, stopped: 0 },
+  } }
+  const line = locale === 'de'
+    ? 'Letzte 8 Drucke dieser Datei: 5 abgeschlossen, 2 fehlgeschlagen, 1 gestoppt. Letzter Fehldruck: Erste Schicht haftete nicht. Auf diesem Drucker: 1 abgeschlossen, 2 fehlgeschlagen.'
+    : 'このファイルの直近8回の印刷：完了5回、失敗2回、停止1回。 前回の失敗理由：最初のレイヤーが定着しなかった。 このプリンターでは完了1回、失敗2回。'
+  it(`shows the ${locale} file record only after opening dispatch`, async () => {
+    const get = vi.spyOn(jobs, 'get').mockResolvedValue(detail)
+    const t = mount(locale, <Jobs />, '/jobs')
+    expect(get).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByLabelText(t('jobs.send'))[0])
+    expect(await within(screen.getByRole('alertdialog')).findByText(line)).toBeVisible()
+    expect(get).toHaveBeenCalledWith(4)
+  })
+
+  it(`shows the ${locale} file record in Timeline job details`, async () => {
+    vi.spyOn(jobs, 'get').mockResolvedValue(detail)
+    mount(locale, <TimelineJobDetail block={{ job_id: 4, printer_id: 9, printer_name: 'P-9' }} />)
+    expect(await screen.findByText(line)).toBeVisible()
+  })
+
+  it(`updates the ${locale} file record when changing printers in manual start`, async () => {
+    vi.spyOn(jobs, 'manualPreview').mockResolvedValueOnce(detail).mockResolvedValue({ ...job, manual_print_name: 'Next.gcode' })
+    const t = mount(locale, <ManualRun job={job} />)
+    vi.mocked(printers.list).mockResolvedValue([9, 10].map(id => ({ id, name: 'P-' + id, is_active: true })) as Awaited<ReturnType<typeof printers.list>>)
+    fireEvent.click(screen.getByText(t('jobRun.start_by_hand')))
+    expect(await screen.findByText(line)).toBeVisible()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '10' } })
+    await screen.findByText(/Next.gcode/)
+    expect(screen.queryByText(line)).toBeNull()
+    expect(screen.queryByText(/Letzte .* Drucke|このファイルの直近/)).toBeNull()
+  })
+
+  it(`omits the ${locale} record from job details when history is unavailable`, async () => {
+    vi.spyOn(jobs, 'get').mockResolvedValue(job)
+    mount(locale, <TimelineJobDetail block={{ job_id: 4, printer_id: 9, printer_name: 'P-9' }} />)
+    await screen.findByText('Clip')
+    expect(screen.queryByText(/Letzte .* Drucke|このファイルの直近/)).toBeNull()
+  })
+
+  it(`warns in ${locale} that dispatch starts printing automatically`, async () => {
+    const get = vi.spyOn(jobs, 'get').mockResolvedValue(job)
     const dispatch = vi.spyOn(jobs, 'dispatch').mockRejectedValue(new Error('Unexpected dispatch'))
     const t = mount(locale, <Jobs />, '/jobs')
     fireEvent.click(screen.getAllByLabelText(t('jobs.send'))[0])
     const dialog = screen.getByRole('alertdialog')
+    expect(get).toHaveBeenCalledWith(4)
+    await get.mock.results[0].value
+    expect(dialog).not.toHaveTextContent(/Letzte .* Drucke|このファイルの直近/)
     expect(dialog).toHaveTextContent(t('jobs.automatic', { name: 'Bracket', printer: 'P-9' }))
     expect(dialog).toHaveTextContent(t('jobs.clear_bed'))
     fireEvent.click(within(dialog).getByText(t('common.cancel')))

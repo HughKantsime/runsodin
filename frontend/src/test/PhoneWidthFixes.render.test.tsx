@@ -21,7 +21,7 @@ import EnergyTariffSetting from '../components/admin/EnergyTariffSetting'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { chromium, type Browser, type Page } from '@playwright/test'
@@ -60,6 +60,7 @@ import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
 import { libraryFolders } from '../api/libraryFolders'
 import { FolderDialog } from '../components/jobs/LibraryFolderPicker'
+import TimelineJobDetail from '../components/jobs/TimelineJobDetail'
 import ManualRun from '../components/jobs/ManualRun'
 import type { Job } from '../types'
 import ClassicPrinterCard from '../components/printers/PrinterCard'
@@ -890,6 +891,61 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
   })
+
+  it.each(['de', 'ja', 'it'] as const)('fits the %s file print record in job details and both start dialogs', async locale => {
+    const page = await browser.newPage()
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    const printer = { id: 9, name: 'P-9', is_active: true }
+    const job = { id: 4, item_name: 'Clip', status: 'scheduled', printer_id: 9, printer, priority: 3 } as Job
+    const record = { total: 8, completed: 5, failed: 2, stopped: 1, last_failed_reason: 'no_filament',
+      on_this_printer: { completed: 1, failed: 1, stopped: 1 } }
+    const { total, completed, failed, stopped } = record
+    const line = t('filePrint.recent', { total, completed, failed, stopped })
+    const detail = { ...job, file_print_record: record }
+    vi.spyOn(apiModule.jobs, 'get').mockResolvedValue(detail)
+    vi.spyOn(apiModule.jobs, 'manualPreview').mockResolvedValue(detail)
+    vi.spyOn(apiModule.printers, 'list').mockResolvedValue([printer] as Awaited<ReturnType<typeof apiModule.printers.list>>)
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+        client.setQueryData(['printers'], [printer])
+        client.setQueryData(['jobs', 'list', '', null, '', '', false], { pages: [{ items: [job], total: 1 }], pageParams: [0] })
+        const queue = mount(<I18nProvider><Jobs /></I18nProvider>, client, '/jobs')
+        fireEvent.click(screen.getAllByLabelText(t('jobs.send'))[0])
+        await screen.findByText(line, { exact: false })
+        const dispatch = screen.getByRole('alertdialog').outerHTML
+        queue.unmount()
+        const timeline = mount(<I18nProvider><TimelineJobDetail block={{ job_id: 4, printer_id: 9, printer_name: 'P-9' }} /></I18nProvider>, client)
+        await screen.findByText(line, { exact: false })
+        const details = timeline.container.innerHTML
+        fireEvent.click(screen.getByText(t('jobRun.start_by_hand')))
+        await within(screen.getByRole('dialog')).findByText(line, { exact: false })
+        const manual = screen.getByRole('dialog').outerHTML
+        timeline.unmount()
+        client.clear()
+        for (const width of [320, 360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          for (const html of [dispatch, details, manual]) {
+            await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main class="p-4">${html}</main></body></html>`)
+            const paragraph = page.getByText(line)
+            expect(await paragraph.isVisible()).toBe(true)
+            expect(await paragraph.evaluate(el => {
+              const rect = el.getBoundingClientRect()
+              return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+            })).toBe(true)
+            if (html === manual) expect((await page.getByRole('combobox').boundingBox())!.height).toBeGreaterThanOrEqual(44)
+          }
+        }
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  }, 30000)
 
   it.each([['pending', 'Start by hand'], ['printing', 'Mark complete']] as const)('shows the %s manual action at 375 px', async (status, label) => {
     const page = await browser.newPage({ viewport: { width: 375, height: 667 } })

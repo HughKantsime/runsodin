@@ -10,6 +10,12 @@ Large plate preparation does not consume the 30-second admission freshness windo
 
 Compatibility: append `?wait=true` to either POST for the previous synchronous result (HTTP 200 on success). The request stays open for the whole send, so a reverse proxy can answer 504 while the send continues. A proxy timeout is not a failure: read the job's dispatch status and never retry on it. Prefer the default 202 path. Internal scheduler callers retain synchronous `dispatch_job`. Web callers poll GET only, with no automatic POST retry; a bounded polling timeout leaves the attempt unconfirmed and fenced. No MCP tool definitions were found in this repository; external clients should adopt the handle or request the compatibility path.
 
+## Before you start a job
+
+Open a job on the Timeline, or choose **Start by hand** or **Dispatch** in Jobs. If you can see at least three finished prints of the same file and one of the last ten failed or stopped, ODIN shows the counts. Uploading the same file under a different name still counts. A matching name alone does not.
+
+The counts include earlier attempts and corrections. If someone recorded a reason for the most recent failed print, you’ll see it too. When at least three of those prints ran on the selected printer and the mix of outcomes differs, you’ll also see the counts for that printer. You can start the job as usual.
+
 ## Plan with real print times
 
 On Pro, Education and Enterprise, a platform administrator can turn on **Plan with real print times** in **Settings → General → Scheduler Settings**. It starts off. Each printer needs 8 finished prints with usable estimates first. Printer details show the comparison even when the setting is off.

@@ -3582,5 +3582,9 @@
   "price.bed_price_units_per_bed_many": "Precio por placa ({count} unidades por placa):",
   "price.total_for_units_many": "Total por {count} unidades",
   "nextPrint.ready_many": "En cola para {product}: {plates}, listas para programar.",
-  "purchase.change_added_many": "{value} · {count} piezas añadidas · {detail} · {reference}"
+  "purchase.change_added_many": "{value} · {count} piezas añadidas · {detail} · {reference}",
+  "filePrint.recent": "Últimas {total} impresiones de este archivo: {completed} completadas, {failed} fallidas, {stopped} detenidas.",
+  "filePrint.reason": "Motivo del último fallo: {reason}.",
+  "filePrint.here": "En esta impresora: {completed} completadas, {failed} fallidas.",
+  "filePrint.hereStopped": "En esta impresora: {completed} completadas, {failed} fallidas, {stopped} detenidas."
 }

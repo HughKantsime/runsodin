@@ -6,6 +6,7 @@ import type { ApiError } from '../../api/client'
 import { jobs, printers } from '../../api'
 import { canDo } from '../../permissions'
 import type { Job } from '../../types'
+import FilePrintRecord from './FilePrintRecord'
 import { Button, Modal } from '../ui'
 
 type Props = { job: Job; printerName?: string; onUpdated?: () => void }
@@ -35,13 +36,13 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
   const previewKey = ['manual-run-preview', job.id, printer?.id]
   const preview = useQuery({
     queryKey: previewKey,
-    queryFn: ({ signal }) => jobs.manualPreview(job.id, printer!.id, signal),
+    queryFn: ({ signal }) => printer ? jobs.manualPreview(job.id, printer.id, signal) : jobs.get(job.id),
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: 10_000,
-    enabled: starting && !!printer,
+    refetchInterval: printer ? 10_000 : false,
+    enabled: starting && (!choice || !!printer),
   })
   const { refetch } = preview
   useEffect(() => {
@@ -79,7 +80,7 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
     }}>
       {starting ? <>
         <label className="block">{t('common.printer')}
-          <select required className="block w-full rounded border p-2 bg-[var(--brand-input-bg)]" value={printer?.id ?? ''}
+          <select required className="block min-h-11 w-full rounded border p-2 bg-[var(--brand-input-bg)]" value={printer?.id ?? ''}
             disabled={save.isPending} onChange={e => { setChoice(e.target.value); save.reset() }}>
             <option value="">{t('jobRun.choose_a_printer')}</option>
             {fleet.data?.filter(p => p.is_active).map(p => <option key={p.id} value={p.id}>{p.nickname || p.name}</option>)}
@@ -89,6 +90,7 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
         {fleet.isSuccess && !fleet.data.some(p => p.is_active) && <p>{t('jobRun.no_active_printers_are_available')}</p>}
         {fleet.isError && <p role="alert">{fleet.error.message}</p>}
         <p>{t('jobRun.manual')}</p>
+        {preview.isSuccess && <FilePrintRecord record={preview.data.file_print_record} showPrinter={!!printer} />}
         {preview.isError && <p role="alert">{preview.error.message}</p>}
         {ready && preview.data?.manual_print_name && <p>{t('jobRun.detected', { manual_print_name: preview.data.manual_print_name })}</p>}
       </> : <p>{name ? t('jobRun.deduct', { name }) :
