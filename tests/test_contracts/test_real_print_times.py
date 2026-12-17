@@ -66,11 +66,15 @@ def test_newest_usable_by_finish_not_id_and_clamps(review_db, queue):
 
 
 @BOTH
-def test_reads_only_the_newest_120_prints(review_db, queue):
+def test_unusable_prints_do_not_hide_usable_ones_and_work_is_bounded(review_db, queue):
     db = review_db
-    history(db, [1.4] * 8 + [1] * 113 + [1.2] * 7)  # 1 means no real estimate.
+    history(db, [1.4] * 8)
+    history(db, [1.2] * 130, first=2000, quantity=2)
+    assert times.factors(db, [201]) == {201: times.PrintTimes(1.4, 8)}
+    history(db, [1] * 113, first=3000)  # 1 means the estimate was filled from the measured time.
+    history(db, [1.2] * 7, first=4000)
     assert times.factors(db, [201]) == {}
-    history(db, [1.2], first=1200)
+    history(db, [1.2], first=5000)
     assert times.factors(db, [201]) == {201: times.PrintTimes(1.2, 8)}
 
 
@@ -121,7 +125,7 @@ def test_off_keeps_entire_legacy_plan(review_db, planner, queue):
 def track_history(conn, calls):
     @event.listens_for(conn, "before_cursor_execute")
     def record(conn, cursor, statement, params, context, many):
-        if "AS newest" in statement:
+        if "print_jobs h JOIN jobs e" in statement:
             calls.append(statement)
 
 
@@ -206,7 +210,8 @@ def test_detail_only_aggregate_even_when_off(review_db, planner, enabled):
     calls = []
     track_history(db.connection(), calls)
     detail = get_printer(201, ADMIN, ADMIN, db)
-    assert PrinterDetailResponse.model_validate(detail).model_dump()["real_print_times"] == {"factor": 1.07, "samples": 8}
+    assert PrinterDetailResponse.model_validate(detail).model_dump()["real_print_times"] == {
+        "factor": 1.07, "samples": 8, "used_for_planning": enabled}
     assert len(calls) == 1
     printer = next(p for p in list_printers(current_user=ADMIN, db=db) if p.id == 201)
     assert "real_print_times" not in PrinterResponse.model_validate(printer).model_dump()

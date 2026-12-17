@@ -20,18 +20,34 @@ class PrintTimes:
     samples: int
 
 
-# Corrections to failed update print_jobs.status. The newest rows by id bound the work on
-# a large history. They leave room for prints without a usable estimate.
-_HISTORY = text("""
+# Corrections to failed update print_jobs.status. Both forms read the newest 120 likely prints per
+# printer, and leave room for those whose estimate turns out to be the measured time. SQLite finds
+# them through the printer index. PostgreSQL is faster ranking them in one pass.
+_SQLITE = text("""
     SELECT r.printer_id, r.id, r.started_at, r.ended_at, j.duration_hours
-    FROM (SELECT id, printer_id, scheduled_job_id, started_at, ended_at,
-                 ROW_NUMBER() OVER (PARTITION BY printer_id ORDER BY id DESC) AS newest
-          FROM print_jobs WHERE printer_id IN :ids AND status='completed') r
+    FROM printers p JOIN print_jobs r ON r.id IN (
+        SELECT h.id FROM print_jobs h JOIN jobs e ON e.id=h.scheduled_job_id
+        WHERE h.printer_id=p.id AND h.status='completed' AND (e.printer_id IS NULL OR e.printer_id=h.printer_id)
+          AND h.started_at IS NOT NULL AND h.ended_at IS NOT NULL
+          AND e.quantity=1 AND e.duration_hours >= :minimum
+        ORDER BY h.id DESC LIMIT 120)
     JOIN jobs j ON j.id=r.scheduled_job_id
-    WHERE r.newest <= 120 AND (j.printer_id IS NULL OR j.printer_id=r.printer_id)
-      AND r.started_at IS NOT NULL AND r.ended_at IS NOT NULL
-      AND j.quantity=1 AND j.duration_hours >= :minimum
+    WHERE p.id IN :ids
 """).bindparams(bindparam("ids", expanding=True))
+_POSTGRES = text("""
+    SELECT r.printer_id, r.id, r.started_at, r.ended_at, r.duration_hours
+    FROM (SELECT h.printer_id, h.id, h.started_at, h.ended_at, e.duration_hours,
+                 ROW_NUMBER() OVER (PARTITION BY h.printer_id ORDER BY h.id DESC) AS newest
+          FROM print_jobs h JOIN jobs e ON e.id=h.scheduled_job_id
+          WHERE h.printer_id IN :ids AND h.status='completed' AND (e.printer_id IS NULL OR e.printer_id=h.printer_id)
+            AND h.started_at IS NOT NULL AND h.ended_at IS NOT NULL
+            AND e.quantity=1 AND e.duration_hours >= :minimum) r
+    WHERE r.newest <= 120
+""").bindparams(bindparam("ids", expanding=True))
+
+
+def _dialect(db):
+    return (db.get_bind() if hasattr(db, "get_bind") else db).dialect.name
 
 
 def factors(db, printer_ids) -> dict[int, PrintTimes]:
@@ -39,7 +55,8 @@ def factors(db, printer_ids) -> dict[int, PrintTimes]:
     if not ids:
         return {}
     usable = defaultdict(list)
-    for pid, identifier, start, end, estimate in db.execute(_HISTORY, {"ids": ids, "minimum": 1 / 6}):
+    query = _POSTGRES if _dialect(db) == "postgresql" else _SQLITE
+    for pid, identifier, start, end, estimate in db.execute(query, {"ids": ids, "minimum": 1 / 6}):
         try:
             end = not_before.utc(end)
             actual = (end - not_before.utc(start)).total_seconds() / 3600
@@ -71,7 +88,7 @@ def set_enabled(db, value):
             return
         raise HTTPException(403, "Planning with real print times requires Pro, Education or Enterprise.",
                             headers={"X-ODIN-License-Feature": auto_plan.FEATURE})
-    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    dialect = postgresql if _dialect(db) == "postgresql" else sqlite
     table = SystemConfig.__table__
     insert = dialect.insert(table).values(key=KEY, value=value)
     db.execute(insert.on_conflict_do_update(index_elements=[table.c.key], set_={"value": insert.excluded.value}))

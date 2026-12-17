@@ -1,3 +1,4 @@
+import PrintTimeComparison from '../../components/printers/PrintTimeComparison'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
@@ -227,7 +228,12 @@ it.each([
 ] as const)('shows the printer comparison for a factor of %s', async (factor, samples, comparison) => {
   state.times = { factor, samples }
   mount()
-  expect(await screen.findByText(`Prints here usually take ${comparison} estimated (last ${samples} prints).`)).toBeVisible()
+  expect(await screen.findByText(`Prints here usually take ${comparison} estimated (last ${samples} prints). ODIN plans with the original estimates.`)).toBeVisible()
+})
+
+it('says when planning uses the real print times', () => {
+  render(<PrintTimeComparison factor={1.07} samples={30} used_for_planning />)
+  expect(screen.getByText('Prints here usually take 7% longer than estimated (last 30 prints). ODIN plans with this.')).toBeVisible()
 })
 
 it('leaves the comparison out without enough history', async () => {

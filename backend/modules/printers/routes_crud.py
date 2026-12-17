@@ -229,7 +229,7 @@ def get_printer(
     plan = real_print_times.load(db, [printer_id], history=history)
     rows = enrich_maintenance(db, enrich_catalogue_slots(db, name_printers(db, [printer], current_user), current_user))
     detail = enrich_printers(enrich_printer_facts(db, rows, current_user, print_plan=plan))[0]
-    return PrinterDetailResponse.with_times(detail, history.get(printer_id))
+    return PrinterDetailResponse.with_times(detail, history.get(printer_id), plan.times is not None)
 
 
 @router.patch("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])

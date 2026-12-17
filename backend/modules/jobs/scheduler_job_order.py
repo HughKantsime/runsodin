@@ -112,7 +112,7 @@ def ordered_jobs(db, rows, education_ids=(), *, now=None, duration=attrgetter("k
     if len(queue) < 2:
         return queue
     now = now or not_before.now_utc()
-    order = order or load_job_order(db, now, mode=mode)
+    order = order or load_job_order(db, now, mode=mode, printer_ids=[printer_id] if printer_id else None)
     if order.mode == "queue":
         return queue
     cutoff = age_cutoff(now)
