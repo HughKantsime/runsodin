@@ -1,3 +1,4 @@
+import { english } from '../../i18n/translate'
 import type { JobStatus } from '../../types'
 
 interface StatusOption {
@@ -23,13 +24,45 @@ export const statusOptions: StatusOption[] = [
   { value: 'cancelled', label: 'Cancelled' },
 ]
 
-export const priorityOptions: PriorityOption[] = [
-  { value: 1, label: '1 - Highest' },
-  { value: 2, label: '2 - High' },
-  { value: 3, label: '3 - Normal' },
-  { value: 4, label: '4 - Low' },
-  { value: 5, label: '5 - Lowest' },
+export const localizedPriorities = (t = english): PriorityOption[] => [
+  { value: 1, label: t('jobAction.1_highest') },
+  { value: 2, label: t('jobAction.2_high') },
+  { value: 3, label: t('jobAction.3_normal') },
+  { value: 4, label: t('jobAction.4_low') },
+  { value: 5, label: t('jobAction.5_lowest') },
 ]
+
+export const priorityOptions = localizedPriorities()
+
+export function jobStatusLabel(status: string, t = english) {
+  if (t.locale === 'en') return status
+  const labels: Record<string, string> = {
+    submitted: t('jobs.submitted'), rejected: t('jobs.rejected'), approved: t('jobs.approved'),
+    pending: t('jobs.pending'), scheduled: t('jobs.scheduled'), printing: t('printers.printing'),
+    paused: t('printers.paused'), completed: t('jobs.completed'), failed: t('jobs.failed'),
+    cancelled: t('jobs.cancelled'), queued: t('badge.queued'), running: t('printers.printing'),
+  }
+  return Object.prototype.hasOwnProperty.call(labels, status) ? labels[status] : status
+}
+
+export const failureReasons = (t = english) => [
+  { value: 'spaghetti', label: t('failureReason.spaghetti_detached') },
+  { value: 'adhesion', label: t('failureReason.bed_adhesion_failure') },
+  { value: 'clog', label: t('failureReason.nozzle_clog') },
+  { value: 'layer_shift', label: t('failureReason.layer_shift') },
+  { value: 'stringing', label: t('failureReason.excessive_stringing') },
+  { value: 'warping', label: t('failureReason.warping_curling') },
+  { value: 'filament_runout', label: t('failureReason.filament_runout') },
+  { value: 'filament_tangle', label: t('failureReason.filament_tangle') },
+  { value: 'power_loss', label: t('failureReason.power_loss') },
+  { value: 'firmware_error', label: t('failureReason.firmware_hms_error') },
+  { value: 'user_cancelled', label: t('failureReason.user_cancelled') },
+  { value: 'other', label: t('failure.misc') },
+]
+
+export function failureLabel(reason: string, t = english) {
+  return t.locale === 'en' ? reason : failureReasons(t).find(option => option.value === reason)?.label ?? reason
+}
 
 export const statusOrder: Record<string, number> = { printing: 0, paused: 1, scheduled: 2, pending: 3, failed: 4, cancelled: 5, completed: 6 }
 

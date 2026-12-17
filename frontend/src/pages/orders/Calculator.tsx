@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { hasTimePrices, tariffQuery } from '../../api/energyTariff'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { DisplayCurrency } from '../../contexts/DisplayCurrency'
@@ -64,6 +65,7 @@ function CostSection({ title, icon: Icon, cost, children }: { title: string; ico
 }
 
 function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { priced: PricedItem; failureRate: number; quantity: number; unitsPerBed?: number }) {
+  const { t } = useTranslation()
   const money = useMoney()
   // `priced` is per sellable item (per-plate inputs were divided by the unit count).
   const units = Number.isFinite(unitsPerBed) && unitsPerBed >= 1 ? unitsPerBed : 1
@@ -76,50 +78,50 @@ function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { 
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-3 md:p-4 lg:sticky lg:top-4">
-      <h3 className="font-display font-semibold mb-4 text-sm md:text-base">Final Pricing</h3>
+      <h3 className="font-display font-semibold mb-4 text-sm md:text-base">{t('price.final_pricing')}</h3>
       <div className="space-y-2 text-sm font-mono">
-        {row('Material Cost:', priced.material)}
-        {row('Labor Cost:', priced.labor)}
-        {row('Electricity:', priced.electricity)}
-        {row('Printer Depreciation:', priced.depreciation)}
-        {row('Packaging:', priced.packaging)}
-        {row(`Failure Buffer (${failureRate}%):`, priced.failure)}
-        {row('Overhead:', priced.overhead)}
-        {row('Other Costs:', priced.other)}
+        {row(t('price.material_cost'), priced.material)}
+        {row(t('price.labor_cost'), priced.labor)}
+        {row(t('price.electricity'), priced.electricity)}
+        {row(t('price.printer_depreciation'), priced.depreciation)}
+        {row(t('price.packaging'), priced.packaging)}
+        {row(t('price.failure_buffer', { failureRate }), priced.failure)}
+        {row(t('price.overhead'), priced.overhead)}
+        {row(t('price.other_costs'), priced.other)}
 
         <div className="border-t border-[var(--brand-card-border)] pt-2 mt-2">
-          <div className="flex justify-between font-medium"><span>Subtotal:</span><span>{money(priced.subtotal)}</span></div>
+          <div className="flex justify-between font-medium"><span>{t('price.subtotal')}</span><span>{money(priced.subtotal)}</span></div>
         </div>
 
         <div className="pt-2">
-          <div className="block text-sm text-[var(--brand-muted)] mb-1 font-sans">Markup <span className="text-xs">(added on top of cost)</span></div>
+          <div className="block text-sm text-[var(--brand-muted)] mb-1 font-sans">{t('price.markup')} <span className="text-xs">{t('price.cost_note')}</span></div>
           <div className="text-2xl font-bold text-center py-2" data-testid="markup-percent">{Number(priced.markup_percent.toFixed(2))}%</div>
         </div>
 
-        {hasFees && row('Selling fees:', priced.selling_fees)}
+        {hasFees && row(t('price.selling_fees'), priced.selling_fees)}
 
         {units > 1 && (
-          <div className="flex justify-between text-xs text-[var(--brand-muted)]"><span>Bed price ({units} units per bed):</span><span>{money(perUnit * units)}</span></div>
+          <div className="flex justify-between text-xs text-[var(--brand-muted)]"><span>{t('price.bed_price_units_per_bed', { units })}</span><span>{money(perUnit * units)}</span></div>
         )}
 
         <div className="bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md p-3 md:p-4 text-center">
-          <div className="text-xs md:text-sm text-[var(--brand-muted)]">Recommended Price (per unit)</div>
+          <div className="text-xs md:text-sm text-[var(--brand-muted)]">{t('price.recommended_price_per_unit')}</div>
           <div className="text-2xl md:text-3xl font-display font-bold text-[var(--brand-primary)] font-mono" data-testid="recommended-price">{money(perUnit)}</div>
         </div>
         <div className="text-xs text-[var(--brand-muted)] text-center font-sans" data-testid="margin-of-price">
-          Margin (of price): <span className="text-green-400 font-mono">{priced.margin_of_price_percent.toFixed(1)}%</span>{hasFees ? ' after selling fees' : ''}
+          {t('price.margin_of_price')} <span className="text-green-400 font-mono">{priced.margin_of_price_percent.toFixed(1)}%</span>{hasFees ? t('price.after_selling_fees') : ''}
         </div>
 
         {quantity > 1 && (
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 text-center">
-            <div className="text-xs md:text-sm text-[var(--brand-muted)]">Total for {quantity} units</div>
+            <div className="text-xs md:text-sm text-[var(--brand-muted)]">{t('price.total_for_units', { quantity })}</div>
             <div className="text-lg md:text-xl font-bold text-green-400 font-mono">{money(perUnit * quantity)}</div>
           </div>
         )}
 
         <div className="pt-2 space-y-1 text-xs text-[var(--brand-muted)]">
-          <div className="flex justify-between"><span>Cost per unit:</span><span>{money(priced.subtotal)}</span></div>
-          <div className="flex justify-between"><span>Profit per unit{hasFees ? ' (after fees)' : ''}:</span><span className="text-green-400">{money(profit)}</span></div>
+          <div className="flex justify-between"><span>{t('price.cost_per_unit')}</span><span>{money(priced.subtotal)}</span></div>
+          <div className="flex justify-between"><span>{t('price.profit_per_unit', { value: hasFees ? t('price.after_fees') : '' })}</span><span className="text-green-400">{money(profit)}</span></div>
         </div>
       </div>
     </div>
@@ -127,6 +129,7 @@ function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { 
 }
 
 export default function CalculatorPage() {
+  const { t } = useTranslation()
   const currency = useContext(DisplayCurrency)
   const money = useMoney()
   const { data: tariff } = useQuery(tariffQuery)
@@ -149,7 +152,7 @@ export default function CalculatorPage() {
       // The Models page reads the same settings under this key to decide whether to show prices.
       queryClient.invalidateQueries({ queryKey: ['pricing-config'] })
     },
-    onError: (err: any) => toast.error('Save pricing config failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('price.save_error', { error: err?.message || t('common.unknown_error') })),
   })
 
   const [selectedModel, setSelectedModel] = useState('')
@@ -228,7 +231,7 @@ export default function CalculatorPage() {
 
   // Save config
   const handleSaveConfig = () => {
-    if (!(sellingFeePercent >= 0 && sellingFeePercent < 100)) { toast.error('Selling fee must be under 100%'); return }
+    if (!(sellingFeePercent >= 0 && sellingFeePercent < 100)) { toast.error(t('price.selling_fee_must_be_under')); return }
     saveConfigMutation.mutate({
       spool_cost: spoolCost,
       spool_weight: spoolWeight,
@@ -302,7 +305,7 @@ export default function CalculatorPage() {
   const targetMargin = Number(marginFromMarkup(margin).toFixed(1))
   const setTargetMargin = (value: number) => {
     const markup = markupFromMargin(value)
-    if (markup === null) { toast.error('Target margin must be 0 or more and under 100%'); return }
+    if (markup === null) { toast.error(t('price.target_margin_must_be_0')); return }
     setMargin(Number(markup.toFixed(2)))
     setHasChanges(true)
   }
@@ -310,7 +313,7 @@ export default function CalculatorPage() {
   if (configLoading) {
     return (
       <div className="p-4 md:p-6 flex items-center justify-center min-h-[400px]">
-        <PageState kind="loading" className="text-[var(--brand-muted)]">Loading pricing configuration...</PageState>
+        <PageState kind="loading" className="text-[var(--brand-muted)]">{t('price.loading_pricing_configuration')}</PageState>
       </div>
     )
   }
@@ -322,9 +325,9 @@ export default function CalculatorPage() {
           <div>
             <div className="flex items-center gap-3">
               <Calculator className="text-[var(--brand-primary)]" size={24} />
-              <h1 className="text-xl md:text-2xl font-display font-bold">Pricing Calculator</h1>
+              <h1 className="text-xl md:text-2xl font-display font-bold">{t('price.pricing_calculator')}</h1>
             </div>
-            <p className="text-[var(--brand-muted)] text-sm mt-1">Calculate the true cost and recommended price for your prints</p>
+            <p className="text-[var(--brand-muted)] text-sm mt-1">{t('price.calculate_the_true_cost_and')}</p>
           </div>
           <div className="flex gap-2">
             {hasChanges && (
@@ -333,7 +336,7 @@ export default function CalculatorPage() {
                 className="flex items-center gap-2 px-3 py-2 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md text-sm hover:bg-[var(--brand-card-border)]"
               >
                 <RefreshCw size={16} />
-                Reset
+                {t('price.reset')}
               </button>
             )}
             <button
@@ -346,7 +349,7 @@ export default function CalculatorPage() {
               }`}
             >
               <Save size={16} />
-              {saveConfigMutation.isPending ? 'Saving...' : 'Save Config'}
+              {saveConfigMutation.isPending ? t('jobForm.saving') : t('price.save_config')}
             </button>
           </div>
         </div>
@@ -358,92 +361,92 @@ export default function CalculatorPage() {
           <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-3 md:p-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
               <div>
-                <label className="block text-xs md:text-sm text-[var(--brand-muted)] mb-1">Select Model (optional)</label>
-                <select aria-label="Select model"
+                <label className="block text-xs md:text-sm text-[var(--brand-muted)] mb-1">{t('price.select_model_optional')}</label>
+                <select aria-label={t('price.select_model')}
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                   className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
                 >
-                  <option value="">-- Manual Entry --</option>
+                  <option value="">{t('price.manual_entry')}</option>
                   {modelsData?.map(model => (
                     <option key={model.id} value={model.id}>{model.name}</option>
                   ))}
                 </select>
               </div>
-              <InputField label="Quantity" value={quantity} onChange={setQuantity} suffix="units" min={1} step={1} />
-              <InputField label="Units per Bed" value={unitsPerBed} onChange={setUnitsPerBed} suffix="units" min={1} step={1} />
+              <InputField label={t('jobForm.quantity')} value={quantity} onChange={setQuantity} suffix={t('price.units')} min={1} step={1} />
+              <InputField label={t('price.units_per_bed')} value={unitsPerBed} onChange={setUnitsPerBed} suffix={t('price.units')} min={1} step={1} />
             </div>
           </div>
 
           {/* Material Costs */}
-          <CostSection title="Material Costs" icon={Package} cost={materialCost}>
+          <CostSection title={t('price.material_costs')} icon={Package} cost={materialCost}>
             <div className="grid grid-cols-3 gap-2 md:gap-3">
-              <InputField label="Filament Used" value={filamentGrams} onChange={setFilamentGrams} suffix="g" />
-              <InputField label="Spool Cost" value={spoolCost} onChange={markChanged(setSpoolCost)} suffix={currency ?? undefined} />
-              <InputField label="Spool Weight" value={spoolWeight} onChange={markChanged(setSpoolWeight)} suffix="g" />
+              <InputField label={t('analytics.filament_used')} value={filamentGrams} onChange={setFilamentGrams} suffix="g" />
+              <InputField label={t('price.spool_cost')} value={spoolCost} onChange={markChanged(setSpoolCost)} suffix={currency ?? undefined} />
+              <InputField label={t('price.spool_weight')} value={spoolWeight} onChange={markChanged(setSpoolWeight)} suffix="g" />
             </div>
-            <div className="text-xs text-[var(--brand-muted)]">Cost per gram: {money(costPerGram, '—', 3)}</div>
+            <div className="text-xs text-[var(--brand-muted)]">{t('price.cost_per_gram', { value: money(costPerGram, '—', 3) })}</div>
           </CostSection>
 
           {/* Labor Costs */}
-          <CostSection title="Labor Costs" icon={Clock} cost={laborCost}>
+          <CostSection title={t('price.labor_costs')} icon={Clock} cost={laborCost}>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
-              <InputField label="Hourly Rate" value={hourlyRate} onChange={markChanged(setHourlyRate)} suffix={currency ? currency + "/hr" : "per hour"} icon={Coins} />
-              <InputField label="Post-Process" value={postProcessingMin} onChange={markChanged(setPostProcessingMin)} suffix="min" />
-              <InputField label="Packing" value={packingMin} onChange={markChanged(setPackingMin)} suffix="min" />
-              <InputField label="Support" value={supportMin} onChange={markChanged(setSupportMin)} suffix="min" />
+              <InputField label={t('price.hourly_rate')} value={hourlyRate} onChange={markChanged(setHourlyRate)} suffix={currency ? currency + "/hr" : t('price.per_hour')} icon={Coins} />
+              <InputField label={t('price.post_process')} value={postProcessingMin} onChange={markChanged(setPostProcessingMin)} suffix="min" />
+              <InputField label={t('price.packing')} value={packingMin} onChange={markChanged(setPackingMin)} suffix="min" />
+              <InputField label={t('price.support')} value={supportMin} onChange={markChanged(setSupportMin)} suffix="min" />
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
-              <InputField label="Plate handling" value={plateHandlingMin} onChange={markChanged(setPlateHandlingMin)} suffix="min" hint="per plate: clear it and start the next" />
+              <InputField label={t('price.plate_handling')} value={plateHandlingMin} onChange={markChanged(setPlateHandlingMin)} suffix="min" hint={t('price.per_plate_clear_it_and')} />
             </div>
-            <div className="text-xs text-[var(--brand-muted)]">Post-process, packing and support are minutes per item. Plate handling is minutes per plate, shared between the items on it.</div>
+            <div className="text-xs text-[var(--brand-muted)]">{t('price.post_process_packing_and_support')}</div>
           </CostSection>
 
           {/* Electricity Costs */}
-          <CostSection title="Electricity" icon={Zap} cost={electricityCost}>
-            {hasTimePrices(tariff) && <p className="text-sm">Job estimates use time-of-day electricity prices.</p>}
+          <CostSection title={t('price.electricity_title')} icon={Zap} cost={electricityCost}>
+            {hasTimePrices(tariff) && <p className="text-sm">{t('price.job_estimates_use_time_of')}</p>}
             <div className="grid grid-cols-3 gap-2 md:gap-3">
-              <InputField label="Rate" value={electricityRate} onChange={markChanged(setElectricityRate)} suffix={currency ? currency + "/kWh" : "per kWh"} />
-              <InputField label="Printer Watts" value={printerWattage} onChange={markChanged(setPrinterWattage)} suffix="W" />
-              <InputField label="Print Time" value={printTimeHours} onChange={setPrintTimeHours} suffix="hrs" />
+              <InputField label={t('price.rate')} value={electricityRate} onChange={markChanged(setElectricityRate)} suffix={currency ? currency + "/kWh" : t('price.per_kwh')} />
+              <InputField label={t('price.printer_watts')} value={printerWattage} onChange={markChanged(setPrinterWattage)} suffix="W" />
+              <InputField label={t('upload.time')} value={printTimeHours} onChange={setPrintTimeHours} suffix={t('price.hours')} />
             </div>
           </CostSection>
 
           {/* Printer Depreciation */}
-          <CostSection title="Printer Depreciation" icon={Printer} cost={depreciationCost}>
+          <CostSection title={t('price.depreciation')} icon={Printer} cost={depreciationCost}>
             <div className="grid grid-cols-2 gap-2 md:gap-3">
-              <InputField label="Printer Cost" value={printerCost} onChange={markChanged(setPrinterCost)} suffix={currency ?? undefined} />
-              <InputField label="Lifespan" value={printerLifespan} onChange={markChanged(setPrinterLifespan)} suffix="hrs" />
+              <InputField label={t('price.printer_cost')} value={printerCost} onChange={markChanged(setPrinterCost)} suffix={currency ?? undefined} />
+              <InputField label={t('price.lifespan')} value={printerLifespan} onChange={markChanged(setPrinterLifespan)} suffix={t('price.hours')} />
             </div>
           </CostSection>
 
           {/* Other Costs */}
-          <CostSection title="Other Costs" icon={Box} cost={packagingCost + overheadCost + otherCosts}>
+          <CostSection title={t('jobCost.other_costs')} icon={Box} cost={packagingCost + overheadCost + otherCosts}>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
-              <InputField label="Packaging" value={packagingCost} onChange={markChanged(setPackagingCost)} suffix={currency ?? undefined} />
-              <InputField label="Monthly Rent" value={monthlyRent} onChange={markChanged(setMonthlyRent)} suffix={currency ?? undefined} />
-              <InputField label="Parts/Month" value={partsPerMonth} onChange={markChanged(setPartsPerMonth)} suffix="pcs" />
-              <InputField label="Other" value={otherCosts} onChange={markChanged(setOtherCosts)} suffix={currency ?? undefined} />
+              <InputField label={t('jobCost.packaging')} value={packagingCost} onChange={markChanged(setPackagingCost)} suffix={currency ?? undefined} />
+              <InputField label={t('price.monthly_rent')} value={monthlyRent} onChange={markChanged(setMonthlyRent)} suffix={currency ?? undefined} />
+              <InputField label={t('price.parts_month')} value={partsPerMonth} onChange={markChanged(setPartsPerMonth)} suffix={t('price.pieces')} />
+              <InputField label={t('order.other')} value={otherCosts} onChange={markChanged(setOtherCosts)} suffix={currency ?? undefined} />
             </div>
           </CostSection>
 
           {/* Failure Buffer */}
-          <CostSection title="Failure Buffer" icon={AlertTriangle} cost={failureCost}>
+          <CostSection title={t('price.buffer')} icon={AlertTriangle} cost={failureCost}>
             <div className="grid grid-cols-2 gap-2 md:gap-3">
-              <InputField label="Failure Rate" value={failureRate} onChange={markChanged(setFailureRate)} suffix="%" icon={Percent} />
+              <InputField label={t('price.failure_rate')} value={failureRate} onChange={markChanged(setFailureRate)} suffix="%" icon={Percent} />
             </div>
           </CostSection>
 
           {/* Markup and selling fees */}
-          <CostSection title="Markup and Selling Fees" icon={TrendingUp} cost={priced.price - priced.subtotal}>
+          <CostSection title={t('price.markup_and_selling_fees')} icon={TrendingUp} cost={priced.price - priced.subtotal}>
             <div className="grid grid-cols-2 gap-2 md:gap-3">
-              <InputField label="Markup" value={margin} onChange={markChanged(setMargin)} suffix="%" icon={TrendingUp} hint="added on top of cost" />
-              <InputField label="Target margin" value={targetMargin} onChange={setTargetMargin} suffix="%" icon={Percent} max={99.9} hint="the same setting, as a share of the price" />
-              <InputField label="Selling fee" value={sellingFeePercent} onChange={markChanged(setSellingFeePercent)} suffix="%" icon={Percent} max={99.9} hint="card or marketplace share of the price" />
-              <InputField label="Fixed fee" value={sellingFeeFixed} onChange={markChanged(setSellingFeeFixed)} suffix={currency ?? undefined} icon={Coins} hint="per sale" />
+              <InputField label={t('price.markup')} value={margin} onChange={markChanged(setMargin)} suffix="%" icon={TrendingUp} hint={t('price.added_on_top_of_cost')} />
+              <InputField label={t('price.target_margin')} value={targetMargin} onChange={setTargetMargin} suffix="%" icon={Percent} max={99.9} hint={t('price.the_same_setting_as_a')} />
+              <InputField label={t('price.selling_fee')} value={sellingFeePercent} onChange={markChanged(setSellingFeePercent)} suffix="%" icon={Percent} max={99.9} hint={t('price.card_or_marketplace_share_of')} />
+              <InputField label={t('price.fixed_fee')} value={sellingFeeFixed} onChange={markChanged(setSellingFeeFixed)} suffix={currency ?? undefined} icon={Coins} hint={t('price.per_sale')} />
             </div>
-            {!feePercentValid && <div role="alert" className="text-xs text-red-400">Selling fee must be under 100%.</div>}
-            <div className="text-xs text-[var(--brand-muted)]">Markup and target margin are one setting: change either and the other follows. The price is raised so the selling fees are covered and your markup still applies to your cost.</div>
+            {!feePercentValid && <div role="alert" className="text-xs text-red-400">{t('price.invalid_fee')}</div>}
+            <div className="text-xs text-[var(--brand-muted)]">{t('price.linked')}</div>
           </CostSection>
         </div>
 

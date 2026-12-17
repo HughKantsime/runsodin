@@ -70,6 +70,7 @@ import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import Visit from '../pages/printers/Visit'
 import Jobs from '../pages/jobs/Jobs'
+import Orders from '../pages/orders/Orders'
 import GeneralTab from '../components/admin/GeneralTab'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
@@ -196,6 +197,68 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s orders, order form and job start at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ role: 'viewer', username: 'Viewer' })
+    vi.spyOn(apiModule.orders, 'list').mockResolvedValue([{ id: 1, status: 'pending', order_number: 'AB-12345',
+      platform: 'direct', customer_name: 'Alex', item_count: 2, revenue: 40 }] as any)
+    vi.spyOn(apiModule.products, 'list').mockResolvedValue([])
+    vi.spyOn(apiModule.printers, 'list').mockResolvedValue([])
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const view = mount(<I18nProvider><Orders /></I18nProvider>, undefined, '/orders')
+        await screen.findAllByTitle(t('order.view_details'))
+        const list = view.container.innerHTML
+        fireEvent.click(screen.getByText(t('orders.new')))
+        fireEvent.click(screen.getByText(t('order.add_item')))
+        const form = screen.getByRole('dialog').outerHTML
+        view.unmount()
+        const job = { id: 1, item_name: 'Bracket', status: 'pending' } as Job
+        const run = mount(<I18nProvider><ManualRun job={job} /></I18nProvider>, undefined, '/jobs')
+        fireEvent.click(screen.getByText(t('jobRun.start_by_hand')))
+        const dialog = screen.getByRole('dialog').outerHTML
+        run.unmount()
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          for (const [path, html, labels] of [
+            ['/orders', list, ['orders.new', 'order.average_margin', 'order.total_orders']],
+            ['/orders', form, ['order.order_number', 'order.line_items', 'order.add_item', 'order.create_order']],
+            ['/jobs', dialog, ['jobRun.manual', 'jobRun.start_by_hand', 'common.cancel']],
+          ] as const) {
+            await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="${path}">${html}</main></body></html>`)
+            const context = `${family} ${width} ${labels[0]}`
+            if (html === list) {
+              const visibleOrders = await page.getByText('AB-12345', { exact: true }).evaluateAll(items =>
+                items.filter(el => {
+                  const rect = el.getBoundingClientRect()
+                  return rect.width > 0 && rect.left >= -1 && rect.right <= innerWidth + 1
+                }).length)
+              expect(visibleOrders, context).toBe(1)
+            }
+            for (const key of labels) {
+              const line = page.getByText(t(key), { exact: true }).first()
+              expect(await line.isVisible(), context + ' ' + key).toBe(true)
+              expect(await line.evaluate(el => {
+                const rect = el.getBoundingClientRect()
+                return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+              }), context + ' ' + key).toBe(true)
+            }
+            expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('[role=dialog] > div, form')]
+              .every(el => el.scrollWidth <= el.clientWidth + 1)), context).toBe(true)
+          }
+        }
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  })
 
   it.each(['de', 'it'] as const)('fits %s spool list and edit form at 360 and 1280 px', async locale => {
     const t = translator(locale)

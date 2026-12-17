@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useFoundry } from '../../hooks/themePreferences'
 import { useEffect, useRef, useId, type ReactNode } from 'react'
 import { useDialogFocus } from './useDialogFocus'
@@ -31,7 +32,7 @@ export default function Modal({
   isOpen,
   onClose,
   title,
-  closeLabel = 'Close',
+  closeLabel,
   size = 'lg',
   mobileSheet = true,
   children,
@@ -44,6 +45,7 @@ export default function Modal({
   const phone = useMediaQuery('(max-width: 639px)')
   const modalRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  const { t } = useTranslation()
   const onCloseRef = useRef(onClose)
 
   // A new callback must not restart focus setup while a form is being edited.
@@ -111,7 +113,7 @@ export default function Modal({
                   ? 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)]'
                   // Classic phones already had a 44 px target; only desktop needs the margin offset.
                   : 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] min-h-11 min-w-11 sm:-my-3 -mr-3 flex items-center justify-center'}
-              aria-label={closeLabel}
+              aria-label={closeLabel ?? t('common.close')}
             >
               <X size={20} />
             </button>

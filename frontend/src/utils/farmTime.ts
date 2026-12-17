@@ -69,10 +69,10 @@ export function farmInstant(value: string, zone: string, t = english): string {
   throw new Error(t('customField.no_time', { zone }))
 }
 
-export function farmWindow(start: string, end: string, zone?: string) {
-  if (!zone) throw new Error('Load the farm time zone before saving.')
-  const entry = { start: farmInstant(start, zone), end: farmInstant(end, zone) }
-  if (entry.start >= entry.end) throw new Error('End time must be after start time.')
+export function farmWindow(start: string, end: string, zone?: string, t = english) {
+  if (!zone) throw new Error(t('jobAction.load_the_farm_time_zone'))
+  const entry = { start: farmInstant(start, zone, t), end: farmInstant(end, zone, t) }
+  if (entry.start >= entry.end) throw new Error(t('jobAction.end_time_must_be_after'))
   return entry
 }
 

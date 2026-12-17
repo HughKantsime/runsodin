@@ -1,3 +1,5 @@
+import { useTranslation } from '../contexts/I18nContext'
+import { english } from '../i18n/translate'
 import { useState } from 'react'
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { withColorWarnings } from '../api/jobDispatch'
@@ -5,13 +7,6 @@ import { jobs, approveJob, rejectJob, resubmitJob, bulkOps } from '../api'
 import { isH3C } from '../utils/shared'
 import toast from 'react-hot-toast'
 
-
-const REFUSAL_NEXT_STEP: Record<string, string> = {
-  ams_mapping_required: 'To fix it: open the job with the pencil button and choose a filament slot for each colour.',
-  printer_maintenance_hold: 'To fix it: release the maintenance hold on the printer page.',
-  printer_busy: 'Wait for the printer to finish, then try again.',
-}
-const RACK_MAPPING_NEXT_STEP = 'To fix it: open the job with the pencil button and choose a filament position for each colour.'
 
 type PrinterIdentity = Parameters<typeof isH3C>[0]
 
@@ -77,7 +72,13 @@ function isRackJob(queryClient: QueryClient, target: DispatchTarget): boolean {
 }
 
 /** A refusal arrives as "some_code: sentence". Show the sentence, and where to fix it when known. */
-export function plainRefusal(message: string | null | undefined, options?: { rack?: boolean } | (() => boolean)): string {
+export function plainRefusal(message: string | null | undefined, options?: { rack?: boolean } | (() => boolean), t = english): string {
+  const REFUSAL_NEXT_STEP: Record<string, string> = {
+    ams_mapping_required: t('jobAction.slot'),
+    printer_maintenance_hold: t('jobAction.release'),
+    printer_busy: t('jobAction.wait'),
+  }
+  const RACK_MAPPING_NEXT_STEP = t('jobAction.position')
   if (!message) return ''
   const match = /^([a-z][a-z0-9_]{2,60}): ([\s\S]+)$/.exec(message.trim())
   if (!match) return message.trim()
@@ -95,44 +96,45 @@ export function plainRefusal(message: string | null | undefined, options?: { rac
 }
 
 export function useJobMutations() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [dispatchFencedIds, setDispatchFencedIds] = useState<Set<number>>(() => new Set())
   const inv = () => queryClient.invalidateQueries({ queryKey: ['jobs'] })
 
   const runSchedulerMut = useMutation({
     mutationFn: () => import('../api').then(m => m.scheduler.run()),
-    onSuccess: () => { inv(); queryClient.invalidateQueries({ queryKey: ['stats'] }); toast.success('Scheduler run complete') },
-    onError: (err) => toast.error('Scheduler failed: ' + (err.message || 'Unknown error')),
+    onSuccess: () => { inv(); queryClient.invalidateQueries({ queryKey: ['stats'] }); toast.success(t('jobs.planned')) },
+    onError: (err) => toast.error(t('jobAction.scheduler_failed', { value: (err.message || t('common.unknown_error')) })),
   })
 
   const createJob = useMutation({
     mutationFn: jobs.create,
-    onSuccess: () => { inv(); toast.success('Job created') },
-    onError: (err) => toast.error('Create job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_created')) },
+    onError: (err) => toast.error(t('jobAction.create_job_failed', { message: err.message })),
   })
 
   const updateJob = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Parameters<typeof jobs.update>[1] }) => jobs.update(id, data),
-    onSuccess: () => { inv(); toast.success('Job updated') },
-    onError: (err) => toast.error('Update job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_updated')) },
+    onError: (err) => toast.error(t('jobAction.update_job_failed', { message: err.message })),
   })
 
   const cancelJob = useMutation({
     mutationFn: jobs.cancel,
-    onSuccess: () => { inv(); toast.success('Job cancelled') },
-    onError: (err) => toast.error('Cancel job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_cancelled')) },
+    onError: (err) => toast.error(t('jobAction.cancel_job_failed', { message: err.message })),
   })
 
   const failJob = useMutation({
     mutationFn: jobs.fail,
-    onSuccess: () => { inv(); toast.success('Job marked failed') },
-    onError: (err) => toast.error('Mark job failed failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_marked_failed')) },
+    onError: (err) => toast.error(t('jobAction.mark_job_failed_failed', { message: err.message })),
   })
 
   const deleteJob = useMutation({
     mutationFn: jobs.delete,
-    onSuccess: () => { inv(); toast.success('Job deleted') },
-    onError: (err) => toast.error('Delete job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_deleted')) },
+    onError: (err) => toast.error(t('jobAction.delete_job_failed', { message: err.message })),
   })
 
   const repeatJob = useMutation({
@@ -140,10 +142,10 @@ export function useJobMutations() {
     onSuccess: (result) => {
       inv()
       toast.success(result.held_for_planned_load
-        ? 'Job duplicated and held for planned filament loading. Review the job’s planned load before releasing.'
-        : 'Job duplicated')
+        ? t('jobAction.held')
+        : t('jobAction.job_duplicated'))
     },
-    onError: (err) => toast.error('Repeat job failed: ' + err.message),
+    onError: (err) => toast.error(t('jobAction.repeat_job_failed', { message: err.message })),
   })
 
   const dispatchJob = useMutation({
@@ -152,37 +154,37 @@ export function useJobMutations() {
     onSuccess: (result, target) => {
       setDispatchFencedIds(previous => new Set(previous).add(targetId(target)))
       inv()
-      if (['refused', 'needs_reconciliation'].includes(result.status?.phase || '')) toast.error(plainRefusal(result.status?.message, () => isRackJob(queryClient, target)) || 'Dispatch refused. Review the printer before trying again.', { duration: 15000 })
+      if (['refused', 'needs_reconciliation'].includes(result.status?.phase || '')) toast.error(plainRefusal(result.status?.message, () => isRackJob(queryClient, target), t) || t('jobAction.dispatch_refused_review_the_printer'), { duration: 15000 })
       else if (result.confirmation === 'accepted' || result.status?.phase === 'start_accepted') toast.success(
-        withColorWarnings('Start accepted. Waiting for printer progress.', result.status?.color_warnings || result.color_warnings))
-      else if (result.status?.phase === 'layer_observed') toast('Printer layer progress was observed for this attempt.')
-      else toast('Dispatch is unconfirmed. Check the printer and recorded attempt before trying again.', { duration: 10000 })
+        withColorWarnings(t('jobAction.start_accepted_waiting_for_printer'), result.status?.color_warnings || result.color_warnings))
+      else if (result.status?.phase === 'layer_observed') toast(t('jobAction.printer_layer_progress_was_observed'))
+      else toast(t('jobAction.dispatch_is_unconfirmed_check_the'), { duration: 10000 })
     },
-    onError: (err, target) => toast.error('Not sent: ' + (plainRefusal(err.message, () => isRackJob(queryClient, target)) || 'Unknown error'), { duration: 15000 }),
+    onError: (err, target) => toast.error(t('jobAction.not_sent', { value: (plainRefusal(err.message, () => isRackJob(queryClient, target), t) || t('common.unknown_error')) }), { duration: 15000 }),
   })
 
   const approveJobMut = useMutation({
     mutationFn: approveJob,
-    onSuccess: () => { inv(); toast.success('Job approved') },
-    onError: (err) => toast.error('Approve job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('alert_type.job_approved')) },
+    onError: (err) => toast.error(t('jobAction.approve_job_failed', { message: err.message })),
   })
 
   const rejectJobMut = useMutation({
     mutationFn: ({ jobId, reason }: { jobId: number; reason: string }) => rejectJob(jobId, reason),
-    onSuccess: () => { inv(); toast.success('Job rejected') },
-    onError: (err) => toast.error('Reject job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('alert_type.job_rejected')) },
+    onError: (err) => toast.error(t('jobAction.reject_job_failed', { message: err.message })),
   })
 
   const resubmitJobMut = useMutation({
     mutationFn: resubmitJob,
-    onSuccess: () => { inv(); toast.success('Job resubmitted') },
-    onError: (err) => toast.error('Resubmit job failed: ' + err.message),
+    onSuccess: () => { inv(); toast.success(t('jobAction.job_resubmitted')) },
+    onError: (err) => toast.error(t('jobAction.resubmit_job_failed', { message: err.message })),
   })
 
   const bulkAction = useMutation({
     mutationFn: ({ ids, action, extra }) => bulkOps.jobs(ids, action, extra),
-    onSuccess: (_, vars) => { inv(); toast.success(`Bulk ${vars.action} completed`) },
-    onError: (err, vars) => toast.error(`Bulk ${vars.action} failed: ${err.message}`),
+    onSuccess: (_, vars) => { inv(); toast.success(t('jobAction.bulk_completed', { action: vars.action })) },
+    onError: (err, vars) => toast.error(t('jobAction.bulk_failed', { action: vars.action, message: err.message })),
   })
 
   return {

@@ -1,3 +1,4 @@
+import { outputLabel } from '../orders/orderValues'
 import { useTranslation } from '../../contexts/I18nContext'
 import { displayName } from '../../utils/displayName'
 import MaintenanceBanner from '../printers/MaintenanceBanner'
@@ -15,7 +16,7 @@ export default function CompletionSummary({summary}:{summary:Summary}) {
     {expanded&&<div className="space-y-3 break-words">
       <p>{summary.printer} · {displayName(summary, t('common.unnamed_print'))} · {summary.actual_print_seconds===null?t('summary.unknown'):t('summary.time', { minutes: Math.round(summary.actual_print_seconds/60) })}</p>
       <p>{summary.recipe_state==='matched'?summary.product.join(t.locale === 'ja' ? '、' : ', '):summary.recipe_state}</p>
-      <ul>{summary.expected_outputs.map(o=><li key={`${o.product_id}-${o.kind}`}>{o.expected} {o.product_name} ({o.kind})</li>)}</ul>
+      <ul>{summary.expected_outputs.map(o=><li key={`${o.product_id}-${o.kind}`}>{o.expected} {o.product_name} ({outputLabel(o.kind,t)})</li>)}</ul>
       {summary.maintenance && summary.maintenance.state !== 'ok' && <p role="status">{t('summary.maintenance', { state: summary.maintenance.state, note: summary.maintenance.note ?? '' })}</p>}
       <p>{t('summary.health', { health: summary.health })}</p>
       <ul>{summary.health_events.map((e,i)=><li key={i}>{e.kind}{e.code?` · ${e.code}`:''}</li>)}</ul>

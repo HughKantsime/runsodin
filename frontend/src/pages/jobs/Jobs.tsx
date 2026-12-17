@@ -448,7 +448,7 @@ function JobQueue() {
   const selectableIds = [...(deepExtra ? [deepExtra.id] : []), ...filteredJobs.map(j => j.id)]
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={Briefcase} title={t('jobs.title')} subtitle={t('jobs.manage')}>
+      <PageHeader helpLabel={t('jobs.scheduling_help')} icon={Briefcase} title={t('jobs.title')} subtitle={t('jobs.manage')}>
         {autoPlan && (
           <div className="w-full sm:w-auto text-xs text-[var(--brand-text-secondary)]">
             <span className="block font-medium text-[var(--brand-text-primary)]">{t('jobs.auto')}</span>

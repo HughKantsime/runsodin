@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, Jobs list, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -17,7 +17,20 @@ The menu, phone header, printer cards and layouts, printer details, Jobs list, U
 | printer group tag | Tag | etiqueta | tag | タグ |
 | set aside (a Spoolman delivery: it is never sent) | vom Senden ausgenommen | excluido del envío | escluso dall’invio | 送信対象外 |
 | slot | Steckplatz | ranura | slot | スロット |
-| job | Druckjob | trabajo | lavoro | ジョブ |
+| order | Auftrag | pedido | ordine | 注文 |
+| line item | Position | línea | voce | 明細 |
+| product | Produkt | producto | prodotto | 商品 |
+| customer | Kunde | cliente | cliente | 顧客 |
+| quote | Angebot | presupuesto | preventivo | 見積書 |
+| invoice | Rechnung | factura | fattura | 請求書 |
+| shipment | Sendung | envío | spedizione | 発送 |
+| due date | Fälligkeitsdatum | fecha de vencimiento | scadenza | 期限 |
+| priority | Priorität | prioridad | priorità | 優先度 |
+| reprint | Nachdruck | reimpresión | ristampa | 再印刷 |
+| approve | genehmigen | aprobar | approvare | 承認 |
+| reject | ablehnen | rechazar | rifiutare | 却下 |
+| hold a job | Job zurückhalten | retener un trabajo | mettere un lavoro in sospeso | ジョブを保留 |
+| job | Job | trabajo | lavoro | ジョブ |
 | print | Druck | impresión | stampa | 印刷 |
 | queue | Warteschlange | cola | coda | 待機列 |
 | idle printer | Im Leerlauf | En espera | Inattiva | 待機中 |
@@ -42,4 +55,4 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
-The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. Keep printed label content, export columns, user-defined fields and data values unchanged. The exact list and scanned files are in `translations.test.ts`.
+The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. The exact list and scanned files are in `translations.test.ts`.

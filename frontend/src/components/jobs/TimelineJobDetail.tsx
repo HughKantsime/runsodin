@@ -1,3 +1,5 @@
+import { failureLabel, jobStatusLabel } from './jobUtils'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { useFoundry } from '../../hooks/themePreferences'
 import ControlledPart from '../shared/ControlledPart'
@@ -42,12 +44,14 @@ const statusColors = {
 type DetailProps = { block: Partial<TimelineSlot>; attendedEnabled?: boolean; printers?: Printer[]; onMoved?: () => void }
 
 export default function BlockDetail({ block, attendedEnabled = false, printers, onMoved }: DetailProps) {
+  const { t } = useTranslation()
   if (block.job_id) return <ScheduledJobDetail key={block.job_id} block={block} printers={printers} onMoved={onMoved} attendedEnabled={attendedEnabled} />
   if (block.mqtt_job_id) return <MqttJobDetail block={block} />
-  return <p className="text-[var(--brand-text-muted)] text-sm">No details available.</p>
+  return <p className="text-[var(--brand-text-muted)] text-sm">{t('planner.no_details_available')}</p>
 }
 
 function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: DetailProps) {
+  const { t } = useTranslation()
   const money = useMoney()
   const foundry = useFoundry()
   const { data: job, isLoading } = useQuery({
@@ -64,10 +68,10 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
     queryFn: () => serialSequences.job(job.id),
     enabled: showSerials,
   })
-  if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">Loading...</p>
-  if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">Job not found.</p>
+  if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">{t('common.loading')}</p>
+  if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">{t('planner.job_not_found')}</p>
 
-  const finishLine = attendedEnabled ? formatExpectedFinish(job) : null
+  const finishLine = attendedEnabled ? formatExpectedFinish(job, t) : null
   const start = parseUTC(block.start)
   const end = parseUTC(block.end)
   const durationMin = start && end ? differenceInMinutes(end, start) : null
@@ -79,10 +83,10 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {/* Status + name */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[var(--brand-text-primary)] font-medium">{displayName(job.display_name || job.item_name ? job : block)}</span>
-          <span className={clsx('px-2 py-0.5 rounded text-xs font-medium capitalize', foundry && job.hold ? 'bg-amber-900/30 text-amber-300' : statusColors[job.status] || 'bg-[var(--brand-card-border)]')}>{foundry && job.hold ? 'Waits for you (held)' : job.status}</span>
+          <span className="text-[var(--brand-text-primary)] font-medium">{displayName(job.display_name || job.item_name ? job : block, t('common.unnamed_print'))}</span>
+          <span className={clsx('px-2 py-0.5 rounded text-xs font-medium capitalize', foundry && job.hold ? 'bg-amber-900/30 text-amber-300' : statusColors[job.status] || 'bg-[var(--brand-card-border)]')}>{foundry && job.hold ? t('planner.waits_for_you_held') : jobStatusLabel(job.status, t)}</span>
         </div>
-        <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {block.printer_name}</p>
+        <p className="text-[var(--brand-text-secondary)] text-sm">{t('planner.printer', { printer_name: block.printer_name })}</p>
       </div>
 
       {onMoved && block.printer_id != null && block.start && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
@@ -99,7 +103,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {/* Color swatches */}
       {block.colors?.length > 0 && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Colors</h4>
+          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('jobs.colors')}</h4>
           <div className="flex gap-2 flex-wrap">
             {block.colors.map((c, i) => (
               <div key={i} className="w-6 h-6 rounded-full border border-[var(--brand-card-border)]" style={{ backgroundColor: c }} title={c} />
@@ -110,22 +114,22 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
 
       {/* Schedule & Duration */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Schedule</h4>
+        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('planner.schedule')}</h4>
         <div className="space-y-1.5 text-sm">
-          <Row icon={<Clock size={14} />} label="Start" value={start ? format(start, 'MMM d, HH:mm') : '—'} />
-          <Row icon={<Clock size={14} />} label="End" value={end ? format(end, 'MMM d, HH:mm') : '—'} />
-          <Row label="Duration" value={durationMin == null ? '—' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
+          <Row icon={<Clock size={14} />} label={t('jobTime.start')} value={start ? format(start, 'MMM d, HH:mm') : '—'} />
+          <Row icon={<Clock size={14} />} label={t('jobTime.end')} value={end ? format(end, 'MMM d, HH:mm') : '—'} />
+          <Row label={t('jobs.duration')} value={durationMin == null ? '—' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
           {finishLine && (
             <Row
-              label="Attendance"
+              label={t('planner.attendance')}
               value={<span data-testid="job-detail-finish-line" className={job.finish_attended === false ? 'text-amber-400' : ''}>{finishLine}</span>}
             />
           )}
           {job.deadline_state === 'late' && (
-            <Row label="Deadline" value={<span data-testid="job-detail-deadline" className="text-red-400 font-medium">Late — finishes after due date</span>} />
+            <Row label={t('planner.deadline')} value={<span data-testid="job-detail-deadline" className="text-red-400 font-medium">{t('planner.late_finishes_after_due_date')}</span>} />
           )}
           {job.deadline_state === 'tight' && (
-            <Row label="Deadline" value={<span data-testid="job-detail-deadline" className="text-amber-400 font-medium">Tight — close to due date</span>} />
+            <Row label={t('planner.deadline')} value={<span data-testid="job-detail-deadline" className="text-amber-400 font-medium">{t('planner.tight_close_to_due_date')}</span>} />
           )}
         </div>
       </div>
@@ -137,19 +141,19 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
         const fmt = (m) => { const h = Math.floor(m / 60), r = m % 60; return h > 0 ? `${h}h ${r}m` : `${r}m` }
         return (
           <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-            <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Print Time</h4>
+            <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('upload.time')}</h4>
             <div className="space-y-1.5 text-sm">
               {job.duration_hours != null && (
-                <Row label="Estimated" value={fmt(Math.round(job.duration_hours * 60))} />
+                <Row label={t('planner.estimated')} value={fmt(Math.round(job.duration_hours * 60))} />
               )}
               {job.actual_start && (
-                <Row icon={<Clock size={14} />} label="Actual start" value={format(parseUTC(job.actual_start), 'MMM d, HH:mm')} />
+                <Row icon={<Clock size={14} />} label={t('planner.actual_start')} value={format(parseUTC(job.actual_start), 'MMM d, HH:mm')} />
               )}
               {job.actual_end && (
-                <Row icon={<Clock size={14} />} label="Actual end" value={format(parseUTC(job.actual_end), 'MMM d, HH:mm')} />
+                <Row icon={<Clock size={14} />} label={t('planner.actual_end')} value={format(parseUTC(job.actual_end), 'MMM d, HH:mm')} />
               )}
               {actualMin != null && actualMin >= 0 && (
-                <Row label="Actual duration" value={fmt(actualMin)} />
+                <Row label={t('jobs.actual_duration')} value={fmt(actualMin)} />
               )}
             </div>
           </div>
@@ -158,19 +162,19 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
 
       {/* Job details */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Details</h4>
+        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('planner.details')}</h4>
         <div className="space-y-1.5 text-sm">
           {job.priority != null && (
-            <Row icon={<Star size={14} />} label="Priority" value={job.priority} />
+            <Row icon={<Star size={14} />} label={t('jobForm.priority')} value={job.priority} />
           )}
           {job.filament_type && (
-            <Row icon={<Layers size={14} />} label="Filament" value={job.filament_type} />
+            <Row icon={<Layers size={14} />} label={t('slot.filament')} value={job.filament_type} />
           )}
           {parseServerDay(job.due_date) && (
-            <Row label="Due" value={format(parseServerDay(job.due_date), 'MMM d, yyyy')} />
+            <Row label={t('planner.due')} value={format(parseServerDay(job.due_date), 'MMM d, yyyy')} />
           )}
           {job.match_score != null && (
-            <Row label="Match score" value={`${Math.round(job.match_score * 100)}%`} />
+            <Row label={t('planner.match_score')} value={`${Math.round(job.match_score * 100)}%`} />
           )}
         </div>
       </div>
@@ -178,10 +182,10 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {/* Cost / Price */}
       {(job.estimated_cost != null || job.suggested_price != null) && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Pricing</h4>
+          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('planner.pricing')}</h4>
           <div className="space-y-1.5 text-sm">
-            {job.estimated_cost != null && <Row label="Est. cost" value={money(Number(job.estimated_cost))} />}
-            {job.suggested_price != null && <Row label="Sugg. price" value={money(Number(job.suggested_price))} />}
+            {job.estimated_cost != null && <Row label={t('planner.est_cost')} value={money(Number(job.estimated_cost))} />}
+            {job.suggested_price != null && <Row label={t('planner.sugg_price')} value={money(Number(job.suggested_price))} />}
           </div>
         </div>
       )}
@@ -192,10 +196,10 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {job.status === 'failed' && (job.fail_reason || job.fail_notes) && (
         <div className="bg-red-900/30 rounded-md border border-red-800/50 p-4">
           <h4 className="text-red-400 text-xs uppercase tracking-wide mb-2 flex items-center gap-1.5">
-            <AlertTriangle size={14} /> Failure
+            <AlertTriangle size={14} /> {t('planner.failure')}
           </h4>
           <div className="space-y-1.5 text-sm">
-            {job.fail_reason && <Row label="Reason" value={job.fail_reason} />}
+            {job.fail_reason && <Row label={t('common.reason')} value={failureLabel(job.fail_reason, t)} />}
             {job.fail_notes && <p className="text-[var(--brand-text-secondary)] mt-1">{job.fail_notes}</p>}
           </div>
         </div>
@@ -204,7 +208,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {/* Notes */}
       {job.notes && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Notes</h4>
+          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('common.notes')}</h4>
           <p className="text-[var(--brand-text-secondary)] text-sm">{job.notes}</p>
         </div>
       )}
@@ -213,14 +217,15 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
 }
 
 function MqttJobDetail({ block }) {
+  const { t } = useTranslation()
   const { data: pj, isLoading } = useQuery({
     queryKey: ['printJob', block.mqtt_job_id],
     queryFn: () => printJobs.get(block.mqtt_job_id),
     enabled: !!block.mqtt_job_id,
   })
 
-  if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">Loading...</p>
-  if (!pj) return <p className="text-[var(--brand-text-muted)] text-sm">Print job not found.</p>
+  if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">{t('common.loading')}</p>
+  if (!pj) return <p className="text-[var(--brand-text-muted)] text-sm">{t('planner.print_job_not_found')}</p>
 
   const progress = pj.progress ?? pj.percent_complete ?? 0
 
@@ -229,16 +234,16 @@ function MqttJobDetail({ block }) {
       {/* Name + status */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[var(--brand-text-primary)] font-medium">{displayName(pj.display_name || pj.filename || pj.job_name ? pj : block)}</span>
-          <span className={clsx('px-2 py-0.5 rounded text-xs font-medium capitalize', statusColors[pj.status] || 'bg-[var(--brand-card-border)]')}>{pj.status}</span>
+          <span className="text-[var(--brand-text-primary)] font-medium">{displayName(pj.display_name || pj.filename || pj.job_name ? pj : block, t('common.unnamed_print'))}</span>
+          <span className={clsx('px-2 py-0.5 rounded text-xs font-medium capitalize', statusColors[pj.status] || 'bg-[var(--brand-card-border)]')}>{jobStatusLabel(pj.status, t)}</span>
         </div>
-        <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {pj.printer_name ?? block.printer_name}</p>
+        <p className="text-[var(--brand-text-secondary)] text-sm">{t('planner.printer', { printer_name: pj.printer_name ?? block.printer_name })}</p>
       </div>
 
       {/* Progress */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Progress</h4>
-        <div className="w-full bg-[var(--brand-input-bg)] rounded-full h-2.5 mb-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label="Job progress" aria-valuenow={Math.round(Math.min(Number(progress) || 0, 100))}>
+        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('printers.progress')}</h4>
+        <div className="w-full bg-[var(--brand-input-bg)] rounded-full h-2.5 mb-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label={t('planner.job_progress')} aria-valuenow={Math.round(Math.min(Number(progress) || 0, 100))}>
           <div
             className="bg-[var(--brand-primary)] h-2.5 rounded-full transition-all"
             style={{ width: `${Math.min(Number(progress), 100)}%` }}
@@ -249,16 +254,16 @@ function MqttJobDetail({ block }) {
 
       {/* Details */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Details</h4>
+        <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('planner.details')}</h4>
         <div className="space-y-1.5 text-sm">
           {pj.current_layer != null && pj.total_layers != null && (
-            <Row icon={<Layers size={14} />} label="Layer" value={`${pj.current_layer} / ${pj.total_layers}`} />
+            <Row icon={<Layers size={14} />} label={t('planner.layer')} value={`${pj.current_layer} / ${pj.total_layers}`} />
           )}
           {pj.remaining_time != null && (
-            <Row icon={<Clock size={14} />} label="Remaining" value={formatSeconds(pj.remaining_time)} />
+            <Row icon={<Clock size={14} />} label={t('printers.remaining')} value={formatSeconds(pj.remaining_time)} />
           )}
           {pj.total_duration != null && (
-            <Row icon={<Clock size={14} />} label="Total duration" value={formatSeconds(pj.total_duration)} />
+            <Row icon={<Clock size={14} />} label={t('planner.total_duration')} value={formatSeconds(pj.total_duration)} />
           )}
         </div>
       </div>
@@ -266,13 +271,13 @@ function MqttJobDetail({ block }) {
       {/* Temperatures */}
       {(pj.bed_temp_target != null || pj.nozzle_temp_target != null) && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
-          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Temperatures</h4>
+          <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('planner.temperatures')}</h4>
           <div className="space-y-1.5 text-sm">
             {pj.bed_temp_target != null && (
-              <Row icon={<Thermometer size={14} />} label="Bed target" value={`${pj.bed_temp_target}\u00B0C`} />
+              <Row icon={<Thermometer size={14} />} label={t('planner.bed_target')} value={`${pj.bed_temp_target}\u00B0C`} />
             )}
             {pj.nozzle_temp_target != null && (
-              <Row icon={<Thermometer size={14} />} label="Nozzle target" value={`${pj.nozzle_temp_target}\u00B0C`} />
+              <Row icon={<Thermometer size={14} />} label={t('planner.nozzle_target')} value={`${pj.nozzle_temp_target}\u00B0C`} />
             )}
           </div>
         </div>
@@ -282,7 +287,7 @@ function MqttJobDetail({ block }) {
       {pj.error_code && (
         <div className="bg-red-900/30 rounded-md border border-red-800/50 p-4">
           <h4 className="text-red-400 text-xs uppercase tracking-wide mb-2 flex items-center gap-1.5">
-            <AlertTriangle size={14} /> Error
+            <AlertTriangle size={14} /> {t('common.error')}
           </h4>
           <p className="text-[var(--brand-text-secondary)] text-sm">{pj.error_code}</p>
         </div>

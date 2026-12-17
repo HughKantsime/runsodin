@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,6 +21,7 @@ type Selection = { at: number } | { booking: PrinterReservation }
 // Use the painted widths so zoom, font changes and the sticky printer column
 // all participate in the same fit check as the reservation buttons.
 function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start: number; end: number }) {
+  const { t } = useTranslation()
   const ref = useRef<HTMLSpanElement>(null)
   const [fit, setFit] = useState<{ left: number; spare: number } | null>(null)
   useLayoutEffect(() => {
@@ -59,10 +61,11 @@ function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start:
   return <span ref={ref} aria-hidden="true"
     className="absolute top-1/2 -translate-y-1/2 z-30 w-max whitespace-nowrap bg-[var(--brand-card-bg)]"
     style={{ left: fit?.left ?? 0, visibility: fit ? 'visible' : 'hidden',
-      paddingInline: fit ? `min(0.25rem, ${Math.floor(fit.spare / 2)}px)` : 0 }}>Reserve</span>
+      paddingInline: fit ? `min(0.25rem, ${Math.floor(fit.spare / 2)}px)` : 0 }}>{t('planner.reserve')}</span>
 }
 
 export default function ReservationLane({ data, printer, start, end, list }: Props) {
+  const { t } = useTranslation()
   const [selection, setSelection] = useState<Selection | null>(null)
   const actor = getCurrentUser()
   const zone = data.farm_timezone
@@ -70,7 +73,7 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
   const rows = (data.reservations || []).filter(r => r.printer_id === printer.id)
   const canReserve = actor?.id && ['operator', 'admin'].includes(actor.role)
   const name = printer.nickname || printer.name
-  const reserve = canReserve ? <button type="button" aria-label={`Reserve ${name}`}
+  const reserve = canReserve ? <button type="button" aria-label={t('planner.reserve_name', { name })}
     className={list ? 'underline' : 'reserve-space absolute inset-0 w-full text-left hover:bg-[var(--brand-input-bg)]'}
     onClick={event => {
       event.stopPropagation()
@@ -79,12 +82,12 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
         : start + Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * (end - start)
       setSelection({ at: Math.floor(Math.min(at, end - 900000) / 900000) * 900000 })
     }}>
-    {list ? 'Reserve' : <ReserveLabel rows={rows} start={start} end={end} />}
+    {list ? t('planner.reserve') : <ReserveLabel rows={rows} start={start} end={end} />}
   </button> : null
 
   return <>
     <div className={list ? 'space-y-1 p-2' : 'reservation-lane absolute inset-x-0 bottom-0 h-5 overflow-hidden text-xs'}
-      aria-label={`${name} reservations`}>
+      aria-label={t('planner.reservations', { name })}>
       {list && (canReserve || rows.length > 0) && <strong className="mr-2">{name}</strong>}
       {reserve}
       {rows.map(r => {
@@ -112,6 +115,7 @@ function reservationTimes(row: PrinterReservation, zone: string) {
 function ReservationDrawer({ selection, printer, zone, close }: {
   selection: Selection; printer: Props['printer']; zone: string; close: () => void
 }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const actor = getCurrentUser()
   const booking = 'booking' in selection ? selection.booking : null
@@ -132,8 +136,8 @@ function ReservationDrawer({ selection, printer, zone, close }: {
     try {
       if (booking) await timeline.cancelReservation(booking.id)
       else {
-        const window = farmWindow(start, end, zone)
-        if (Date.parse(window.end) - Date.parse(window.start) > 14 * 86400000) throw new Error('Choose a reservation of 14 days or less.')
+        const window = farmWindow(start, end, zone, t)
+        if (Date.parse(window.end) - Date.parse(window.start) > 14 * 86400000) throw new Error(t('planner.choose_a_reservation_of_14'))
         const [type, id] = holder.split(':')
         await timeline.reserve(printer.id, { starts_at: window.start, ends_at: window.end, note,
           ...(type === 'user' && { reserved_for_user_id: Number(id) }), ...(type === 'org' && { org_id: Number(id) }) })
@@ -141,28 +145,28 @@ function ReservationDrawer({ selection, printer, zone, close }: {
       await Promise.all(['timeline', 'jobs'].map(key => queryClient.invalidateQueries({ queryKey: [key] })))
       close()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save this reservation.')
+      setError(e instanceof Error ? e.message : t('planner.could_not_save_this_reservation'))
     } finally { setSaving(false) }
   }
-  return <DetailDrawer open onClose={close} title={`${booking ? 'Reservation on' : 'Reserve'} ${printer.nickname || printer.name}`}>
+  return <DetailDrawer open onClose={close} title={booking ? t('planner.reservation_on', { value: printer.nickname || printer.name }) : t('planner.reserve_name', { name: printer.nickname || printer.name })}>
     {booking ? <div className="space-y-3">
       <p>{booking.holder}</p><p>{reservationTimes(booking, zone)}</p>{booking.note && <p>{booking.note}</p>}
-      {booking.can_cancel && <button type="button" disabled={saving} onClick={save}>Cancel reservation</button>}
+      {booking.can_cancel && <button type="button" disabled={saving} onClick={save}>{t('planner.cancel_reservation')}</button>}
     </div> : <form className="grid gap-4" onSubmit={e => { e.preventDefault(); void save() }}>
-      <p>Farm time ({zone})</p>
-      <label>Start<input className="block" type="datetime-local" required value={start} onChange={e => setStart(e.target.value)} /></label>
-      <label>End<input className="block" type="datetime-local" required value={end} onChange={e => setEnd(e.target.value)} /></label>
-      <label>Reserve for<select className="block" value={holder} onChange={e => setHolder(e.target.value)}>
-        <option value={`user:${actor?.id}`}>Me</option>
-        {actor?.group_id && <option value={`org:${actor.group_id}`}>My organisation</option>}
-        {admin && <option value="block">Block all jobs</option>}
+      <p>{t('planner.farm_time', { zone })}</p>
+      <label>{t('jobTime.start')}<input className="block" type="datetime-local" required value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>{t('jobTime.end')}<input className="block" type="datetime-local" required value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <label>{t('planner.reserve_for')}<select className="block" value={holder} onChange={e => setHolder(e.target.value)}>
+        <option value={`user:${actor?.id}`}>{t('planner.me')}</option>
+        {actor?.group_id && <option value={`org:${actor.group_id}`}>{t('planner.my_organisation')}</option>}
+        {admin && <option value="block">{t('planner.block_all_jobs')}</option>}
         {admin && people.data?.filter(u => u.id !== actor?.id && u.is_active && (!actor?.group_id || u.group_id === actor.group_id)).map(u =>
           <option key={u.id} value={`user:${u.id}`}>{u.username}</option>)}
         {admin && !actor?.group_id && groups.data?.map(g => <option key={g.id} value={`org:${g.id}`}>{g.name}</option>)}
       </select></label>
-      {(people.isError || groups.isError) && <p role="alert">Some reservation holders could not be loaded.</p>}
-      <label>Note<input className="block w-full" maxLength={120} value={note} onChange={e => setNote(e.target.value)} /></label>
-      <button type="submit" disabled={saving}>Reserve</button>
+      {(people.isError || groups.isError) && <p role="alert">{t('planner.some_reservation_holders_could_not')}</p>}
+      <label>{t('planner.note')}<input className="block w-full" maxLength={120} value={note} onChange={e => setNote(e.target.value)} /></label>
+      <button type="submit" disabled={saving}>{t('planner.reserve')}</button>
     </form>}
     {error && <p role="alert">{error}</p>}
   </DetailDrawer>

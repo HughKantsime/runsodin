@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { JobStartFields, jobTimeValues } from './JobStartFields'
 import { JobAmsMappingPanel } from './JobAmsMapping'
 import { useState, useEffect } from 'react'
@@ -5,10 +6,11 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import clsx from 'clsx'
 import { modelRevisions } from '../../api'
-import { priorityOptions } from './jobUtils'
+import { localizedPriorities } from './jobUtils'
 import { Modal } from '../ui'
 
 function BedMismatchWarning({ modelId, printerId, modelsData, printersData }: { modelId: any; printerId: any; modelsData: any[]; printersData: any[] }) {
+  const { t } = useTranslation()
   if (!modelId || !printerId || !modelsData || !printersData) return null
   const model = modelsData.find(m => m.id === Number(modelId))
   const printer = printersData.find(p => p.id === Number(printerId))
@@ -24,14 +26,14 @@ function BedMismatchWarning({ modelId, printerId, modelsData, printersData }: { 
     <div className="flex items-start gap-2 p-3 bg-yellow-900/30 border border-yellow-700/40 rounded-md text-xs text-yellow-300">
       <AlertTriangle size={14} className="mt-0.5 shrink-0 text-yellow-400" />
       <span>
-        File sliced for {modelX}x{modelY}mm — this printer's bed is {printerX}x{printerY}mm.
-        You can still dispatch but it will likely fail.
+        {t('jobForm.bed_warning', { modelX, modelY, printerX, printerY })}
       </span>
     </div>
   )
 }
 
 export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, modelsData, printersData }: { isOpen: boolean; onClose: () => void; onSubmit: (data: any) => void; onSavePreset?: (data: any) => void; modelsData?: any[]; printersData?: any[] }) {
+  const { t } = useTranslation()
   const [formData, setFormData] = useState({
     item_name: '',
     model_id: '',
@@ -88,12 +90,12 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Create New Job" size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title={t('jobForm.create_new_job')} size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model (optional)</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.model_optional')}</label>
           <select value={formData.model_id} onChange={(e) => handleModelSelect(e.target.value)} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-            <option value="">Select a model...</option>
+            <option value="">{t('jobForm.select_a_model')}</option>
             {modelsData?.map(model => (
               <option key={model.id} value={model.id}>{model.name}</option>
             ))}
@@ -101,9 +103,9 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
         </div>
         {formData.model_id && revisions?.length > 0 && (
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Revision</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.revision')}</label>
             <select value={formData.model_revision_id} onChange={(e) => setFormData(prev => ({ ...prev, model_revision_id: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value="">Latest</option>
+              <option value="">{t('jobForm.latest')}</option>
               {revisions.map(rev => (
                 <option key={rev.id} value={rev.id}>v{rev.revision_number}{rev.changelog ? ` — ${rev.changelog}` : ''}</option>
               ))}
@@ -111,34 +113,34 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           </div>
         )}
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Item Name *</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.required_name')}</label>
           <input type="text" required value={formData.item_name} onChange={(e) => setFormData(prev => ({ ...prev, item_name: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
         </div>
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Priority</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.priority')}</label>
             <select value={formData.priority} onChange={(e) => setFormData(prev => ({ ...prev, priority: Number(e.target.value) }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              {priorityOptions.map(opt => (
+              {localizedPriorities(t).map(opt => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Quantity</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.quantity')}</label>
             <input type="number" min="1" value={formData.quantity} onChange={(e) => setFormData(prev => ({ ...prev, quantity: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Duration (hours)</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.duration_hours')}</label>
             <input type="number" step="0.5" value={formData.duration_hours} onChange={(e) => setFormData(prev => ({ ...prev, duration_hours: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
           </div>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Printer Target</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.printer_target')}</label>
           <div className="flex gap-2 mb-2">
             {[
-              { value: 'specific', label: 'Specific Printer' },
-              { value: 'model', label: 'Any Model Type' },
-              { value: 'protocol', label: 'Any Protocol' },
+              { value: 'specific', label: t('jobForm.specific_printer') },
+              { value: 'model', label: t('jobForm.any_model_type') },
+              { value: 'protocol', label: t('jobForm.any_protocol') },
             ].map(opt => (
               <button
                 key={opt.value}
@@ -153,7 +155,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           {formData.target_type === 'specific' && (
             <>
               <select value={formData.printer_id} onChange={(e) => setFormData(prev => ({ ...prev, printer_id: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-                <option value="">Auto-assign</option>
+                <option value="">{t('jobForm.auto_assign')}</option>
                 {printersData?.map(p => (
                   <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
                 ))}
@@ -163,7 +165,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           )}
           {formData.target_type === 'model' && (
             <select value={formData.target_filter} onChange={(e) => setFormData(prev => ({ ...prev, target_filter: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value="">Select machine type...</option>
+              <option value="">{t('jobForm.select_machine_type')}</option>
               {[...new Set((printersData || []).map(p => p.machine_type).filter(Boolean))].map(mt => (
                 <option key={mt} value={mt}>{mt}</option>
               ))}
@@ -171,7 +173,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           )}
           {formData.target_type === 'protocol' && (
             <select value={formData.target_filter} onChange={(e) => setFormData(prev => ({ ...prev, target_filter: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value="">Select protocol...</option>
+              <option value="">{t('jobForm.select_protocol')}</option>
               {[...new Set((printersData || []).map(p => p.api_type).filter(Boolean))].map(pt => (
                 <option key={pt} value={pt}>{pt}</option>
               ))}
@@ -179,29 +181,29 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           )}
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Colors Required</label>
-          <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., black, white, green matte" />
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.colors_required')}</label>
+          <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('jobForm.colors_example')} />
         </div>
-        <JobStartFields dueLabel="Due Date (optional)" date={formData.due_date}
+        <JobStartFields dueLabel={t('jobForm.due_date_optional')} date={formData.due_date}
           setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Printer Tags (optional)</label>
-          <input type="text" value={formData.required_tags} onChange={(e) => setFormData(prev => ({ ...prev, required_tags: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Room A, Production" />
-          <p className="text-xs text-[var(--brand-text-muted)] mt-0.5">Only schedule on printers with these tags</p>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.printer_tags_optional')}</label>
+          <input type="text" value={formData.required_tags} onChange={(e) => setFormData(prev => ({ ...prev, required_tags: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('jobForm.tags_example')} />
+          <p className="text-xs text-[var(--brand-text-muted)] mt-0.5">{t('jobForm.tags_help')}</p>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Notes</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('common.notes')}</label>
           <textarea value={formData.notes} onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" rows={2} />
         </div>
         <div data-modal-footer className="flex justify-end gap-3 pt-4">
-          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">Cancel</button>
+          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">{t('common.cancel')}</button>
           {onSavePreset && formData.item_name && !showPresetInput && (
             <button
               type="button"
               onClick={() => { setPresetName(formData.item_name); setShowPresetInput(true) }}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded-md text-sm"
             >
-              Save Preset
+              {t('jobForm.save_preset')}
             </button>
           )}
           {showPresetInput && (
@@ -211,7 +213,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
                 value={presetName}
                 onChange={(e) => setPresetName(e.target.value)}
                 className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm w-40"
-                placeholder="Preset name"
+                placeholder={t('jobForm.preset_name')}
                 autoFocus
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') { setShowPresetInput(false); setPresetName('') }
@@ -256,11 +258,11 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
                 }}
                 className="px-3 py-2 bg-amber-600 hover:bg-amber-500 rounded-md text-sm"
               >
-                Save
+                {t('common.save')}
               </button>
             </div>
           )}
-          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/80 rounded-md text-sm">Create Job</button>
+          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/80 rounded-md text-sm">{t('jobForm.create_job')}</button>
         </div>
       </form>
     </Modal>
@@ -268,31 +270,32 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
 }
 
 export function RejectModal({ isOpen, onClose, onSubmit }: { isOpen: boolean; onClose: () => void; onSubmit: (reason: string) => void }) {
+  const { t } = useTranslation()
   const [reason, setReason] = useState('')
 
   const handleClose = () => { onClose(); setReason('') }
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="Reject Job" size="md">
+    <Modal isOpen={isOpen} onClose={handleClose} title={t('alerts.reject')} size="md">
       <div className="mb-4">
-        <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Reason (required)</label>
+        <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.reason_required')}</label>
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="e.g., Too much filament. Please re-slice with 10% infill."
+          placeholder={t('jobForm.rejection_example')}
           className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
           rows={3}
           autoFocus
         />
       </div>
       <div data-modal-footer className="flex justify-end gap-3">
-        <button onClick={handleClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">Cancel</button>
+        <button onClick={handleClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">{t('common.cancel')}</button>
         <button
           onClick={() => { if (reason.trim()) { onSubmit(reason.trim()); setReason(''); onClose() } }}
           disabled={!reason.trim()}
           className="px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 rounded-md text-sm text-white"
         >
-          Reject
+          {t('outcome.reject')}
         </button>
       </div>
     </Modal>
@@ -311,6 +314,7 @@ function pinFieldValue(job) {
 }
 
 export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, modelsData }: { isOpen: boolean; onClose: () => void; onSubmit: (id: number, data: any) => void; job: any; printersData?: any[]; modelsData?: any[] }) {
+  const { t } = useTranslation()
   const [formData, setFormData] = useState({})
 
   useEffect(() => {
@@ -353,38 +357,38 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
   if (!job) return null
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Edit Job (Job ${job.id})`} size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title={t('jobForm.edit', { id: job.id })} size="lg">
       {isOpen && job.ams_mapping !== undefined && <JobAmsMappingPanel jobId={job.id} />}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Item Name *</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.required_name')}</label>
           <input type="text" required value={formData.item_name} onChange={(e) => setFormData(prev => ({ ...prev, item_name: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Priority</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.priority')}</label>
             <select value={formData.priority} onChange={(e) => setFormData(prev => ({ ...prev, priority: Number(e.target.value) }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              {priorityOptions.map(opt => (
+              {localizedPriorities(t).map(opt => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Quantity</label>
-            <input aria-label="Quantity" placeholder={job.quantity == null ? "Unknown" : undefined} type="number" min="1" value={formData.quantity} onChange={(e) => setFormData(prev => ({ ...prev, quantity: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.quantity')}</label>
+            <input aria-label={t('jobForm.quantity')} placeholder={job.quantity == null ? t('common.unknown') : undefined} type="number" min="1" value={formData.quantity} onChange={(e) => setFormData(prev => ({ ...prev, quantity: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Duration (hours)</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.duration_hours')}</label>
             <input type="number" step="0.5" value={formData.duration_hours} onChange={(e) => setFormData(prev => ({ ...prev, duration_hours: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Pinned Printer</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.pinned_printer')}</label>
             <select value={formData.pinned_printer_id} onChange={(e) => setFormData(prev => ({ ...prev, pinned_printer_id: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value="">Any printer</option>
+              <option value="">{t('jobForm.any_printer')}</option>
               {pinFieldValue(job) === KEEP_PIN && (
-                <option value={KEEP_PIN}>{job.pinned_printer_issue === 'pinned_printer_deleted' ? 'Deleted printer — choose another' : 'Invalid pin — choose a printer'}</option>
+                <option value={KEEP_PIN}>{job.pinned_printer_issue === 'pinned_printer_deleted' ? t('jobForm.deleted_printer_choose_another') : t('jobForm.invalid_pin_choose_a_printer')}</option>
               )}
               {printersData?.map(p => (
                 <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
@@ -399,18 +403,18 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
           </div>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Colors Required</label>
-          <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., black, white, green matte" />
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.colors_required')}</label>
+          <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('jobForm.colors_example')} />
         </div>
-        <JobStartFields key={job.id} notBefore={job.not_before} due={job.due_date} dueLabel="Due Date" date={formData.due_date}
+        <JobStartFields key={job.id} notBefore={job.not_before} due={job.due_date} dueLabel={t('jobForm.due_date')} date={formData.due_date}
           setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Notes</label>
+          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('common.notes')}</label>
           <textarea value={formData.notes} onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" rows={2} />
         </div>
         <div data-modal-footer className="flex justify-end gap-3 pt-4">
-          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">Cancel</button>
-          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/80 rounded-md text-sm">Save Changes</button>
+          <button type="button" onClick={onClose} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm">{t('common.cancel')}</button>
+          <button type="submit" className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/80 rounded-md text-sm">{t('filamentForm.save')}</button>
         </div>
       </form>
     </Modal>

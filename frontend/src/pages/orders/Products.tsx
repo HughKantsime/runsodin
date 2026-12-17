@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import PageState from '../../components/ui/PageState'
 import Table from '../../components/ui/Table'
@@ -19,6 +20,7 @@ import { EmptyState } from '../../components/ui'
 import { DialogSurface } from '../../components/ui'
 
 export default function Products() {
+  const { t } = useTranslation()
   const money = useMoney()
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedInspection = Number(searchParams.get('inspect'))
@@ -43,13 +45,13 @@ export default function Products() {
     typeof product.price === 'number' && Number.isFinite(product.price) && product.price >= 0)
   const priceTotal = knownPrices ? productList.reduce((sum, product) => sum + product.price, 0) : null
   const averagePrice = priceTotal != null && Number.isFinite(priceTotal)
-    ? money(priceTotal / productList.length) : 'Unknown'
+    ? money(priceTotal / productList.length) : t('common.unknown')
 
   useEffect(() => {
     if (!linkedProduct) return
     let active = true
     products.get(linkedProduct).then(product => { if (active) setExpandedProduct(product) })
-      .catch(() => { if (active) toast.error('Could not open this product.') })
+      .catch(() => { if (active) toast.error(t('product.could_not_open_this_product')) })
     return () => { active = false }
   }, [linkedProduct])
 
@@ -108,7 +110,7 @@ export default function Products() {
       setComponents(full.components || [])
       setShowModal(true)
     } catch (err: any) {
-      if (request === editRequest.current) toast.error('Could not load product for editing')
+      if (request === editRequest.current) toast.error(t('product.could_not_load_product_for'))
     }
   }
 
@@ -150,21 +152,21 @@ export default function Products() {
       loadData()
     } catch (err: any) {
       console.error('Failed to save product:', err)
-      toast.error('Failed to save product')
+      toast.error(t('product.failed_to_save_product'))
     }
   }
 
   const handleDelete = (id) => {
     setConfirmAction({
-      title: 'Delete Product',
-      message: 'Delete this product? This cannot be undone.',
+      title: t('product.delete_product'),
+      message: t('product.deletion'),
       onConfirm: async () => {
         try {
           await products.delete(id)
-          toast.success('Product deleted')
+          toast.success(t('product.product_deleted'))
           loadData()
         } catch (err: any) {
-          toast.error('Failed to delete product')
+          toast.error(t('product.failed_to_delete_product'))
         }
         setConfirmAction(null)
       }
@@ -208,7 +210,7 @@ export default function Products() {
       loadData()
     } catch (err: any) {
       console.error('Failed to add consumable:', err)
-      toast.error('Failed to add consumable')
+      toast.error(t('product.failed_to_add_consumable'))
     }
   }
 
@@ -223,21 +225,21 @@ export default function Products() {
     }
   }
 
-  if (loading) return <PageState kind="loading" className="p-6 text-[var(--brand-text-secondary)]">Loading...</PageState>
+  if (loading) return <PageState kind="loading" className="p-6 text-[var(--brand-text-secondary)]">{t('common.loading')}</PageState>
 
   return (
     <div className="p-4 md:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div className="flex items-center gap-3">
           <Package className="text-[var(--brand-primary)]" size={24} />
-          <h1 className="text-xl md:text-2xl font-display font-bold">Products</h1>
+          <h1 className="text-xl md:text-2xl font-display font-bold">{t('nav.products')}</h1>
         </div>
         {canDo('products.create') && (
           <button
             onClick={openCreateModal}
             className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm flex items-center gap-2"
           >
-            <Plus size={16} /> New Product
+            <Plus size={16} /> {t('product.new_product')}
           </button>
         )}
       </div>
@@ -251,29 +253,29 @@ export default function Products() {
       <AssortmentPolicyPanel />
 
       {/* Product Summary */}
-      {hasProductFilter && <p className="mb-3">Showing one product. {!loading && visibleProducts.length === 0 && 'Not found. '}Totals cover all products.{' '}
+      {hasProductFilter && <p className="mb-3">{t('product.showing_one_product')} {!loading && visibleProducts.length === 0 && t('product.not_found')}{t('product.totals')}{' '}
         <button className="underline" onClick={() => {
           const next = new URLSearchParams(searchParams)
           next.delete('product')
           setSearchParams(next, { replace: true })
-        }}>Show all</button></p>}
+        }}>{t('product.show_all')}</button></p>}
       {productList.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
           <div className="bg-blue-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">
             <div className="text-lg md:text-xl font-bold tabular-nums text-blue-400">{productList.length}</div>
-            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">Products</div>
+            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">{t('nav.products')}</div>
           </div>
           <div className="bg-purple-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">
             <div className="text-lg md:text-xl font-bold tabular-nums text-purple-400">{productList.reduce((s, p) => s + (p.components?.length || 0), 0)}</div>
-            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">Components</div>
+            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">{t('product.components')}</div>
           </div>
           <div className="bg-emerald-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">
             <div className="text-lg md:text-xl font-bold tabular-nums text-emerald-400">{averagePrice}</div>
-            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">Avg Price</div>
+            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">{t('product.avg_price')}</div>
           </div>
           <div className="bg-yellow-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">
             <div className="text-lg md:text-xl font-bold tabular-nums text-yellow-400">{productList.filter(p => p.sku).length}</div>
-            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">With SKU</div>
+            <div className="text-xs text-[var(--brand-muted)] uppercase tracking-wide">{t('product.with_sku')}</div>
           </div>
         </div>
       )}
@@ -282,12 +284,12 @@ export default function Products() {
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
           <EmptyState
             icon={Package}
-            title="No products yet"
-            description="Create your first product to get started."
+            title={t('product.no_products_yet')}
+            description={t('product.create_your_first_product_to')}
           />
         </div>
       ) : (
-        <div tabIndex={0} role="region" aria-label="Products" className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
+        <div tabIndex={0} role="region" aria-label={t('nav.products')} className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
           {/* Mobile card view */}
           <div className="block md:hidden divide-y divide-[var(--brand-card-border)]">
             {visibleProducts.map(product => (
@@ -302,7 +304,7 @@ export default function Products() {
                   </button>
                   <div className="flex gap-1">
                     {canDo('products.edit') && (
-                      <button aria-label="Edit product"
+                      <button aria-label={t('product.edit')}
                         onClick={() => openEditModal(product)}
                         className="p-1 md:p-1.5 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
                       >
@@ -310,7 +312,7 @@ export default function Products() {
                       </button>
                     )}
                     {canDo('products.delete') && (
-                      <button aria-label="Delete product"
+                      <button aria-label={t('product.delete')}
                         onClick={() => handleDelete(product.id)}
                         className="p-1 md:p-1.5 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/50 rounded-md transition-colors"
                       >
@@ -321,46 +323,46 @@ export default function Products() {
                 </div>
                 <div className="text-sm space-y-1 text-[var(--brand-muted)]">
                   <div>SKU: {product.sku || '-'}</div>
-                  <div>Price: {product.price != null ? money(product.price) : '-'}</div>
-                  <div>Components: {product.component_count || 0} parts</div>
-                  <div>Est. COGS: {product.estimated_cogs != null ? money(product.estimated_cogs) : 'Unknown'}</div>
+                  <div>{t('product.price', { value: product.price != null ? money(product.price) : '-' })}</div>
+                  <div>{t('product.components_count', { count: product.component_count || 0 })}</div>
+                  <div>{t('product.est_cogs', { value: product.estimated_cogs != null ? money(product.estimated_cogs) : t('common.unknown') })}</div>
                 </div>
                 {expandedProduct?.id === product.id && (
                   <div className="mt-3 pt-3 border-t border-[var(--brand-card-border)]">
-                    <h4 className="font-medium mb-2 text-sm text-[var(--brand-text)]">Printed Components</h4>
+                    <h4 className="font-medium mb-2 text-sm text-[var(--brand-text)]">{t('product.printed_components')}</h4>
                     {expandedProduct.components.length === 0 ? (
-                      <p className="text-sm text-[var(--brand-muted)]">No components.</p>
+                      <p className="text-sm text-[var(--brand-muted)]">{t('product.no_components')}</p>
                     ) : (
                       <ul className="space-y-1">
                         {expandedProduct.components.map(comp => (
                           <li key={comp.id} className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)]">
                             <span className="px-2 py-0.5 rounded-md bg-[var(--brand-primary)]/20 text-[var(--brand-primary)]">{comp.quantity_needed}x</span>
-                            <span>{comp.model_name || `Model #${comp.model_id}`}</span>
+                            <span>{comp.model_name || t('product.model', { model_id: comp.model_id })}</span>
                           </li>
                         ))}
                       </ul>
                     )}
                     <h4 className="font-medium mb-2 mt-3 text-sm text-[var(--brand-text)] flex items-center justify-between">
-                      Consumables
-                      <button onClick={() => setAddingConsumable(addingConsumable === product.id ? null : product.id)} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1"><Plus size={12} /> Add</button>
+                      {t('nav.consumables')}
+                      <button onClick={() => setAddingConsumable(addingConsumable === product.id ? null : product.id)} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1"><Plus size={12} /> {t('common.add')}</button>
                     </h4>
                     {(expandedProduct.consumables || []).length === 0 && addingConsumable !== product.id && (
-                      <p className="text-sm text-[var(--brand-muted)]">No consumables in BOM.</p>
+                      <p className="text-sm text-[var(--brand-muted)]">{t('product.no_consumables_in_bom')}</p>
                     )}
                     {(expandedProduct.consumables || []).map(c => (
                       <div key={c.id} className="flex items-center justify-between text-sm text-[var(--brand-text-secondary)] py-1">
-                        <span><span className="px-2 py-0.5 rounded-md bg-amber-600/20 text-amber-400">{c.quantity_per_product}x</span> {c.consumable_name || `Consumable #${c.consumable_id}`}</span>
-                        <button aria-label="Remove consumable" onClick={() => handleRemoveConsumable(product.id, c.id)} className="p-1 text-[var(--brand-muted)] hover:text-red-400"><X size={12} /></button>
+                        <span><span className="px-2 py-0.5 rounded-md bg-amber-600/20 text-amber-400">{c.quantity_per_product}x</span> {c.consumable_name || t('product.consumable', { consumable_id: c.consumable_id })}</span>
+                        <button aria-label={t('product.remove_consumable')} onClick={() => handleRemoveConsumable(product.id, c.id)} className="p-1 text-[var(--brand-muted)] hover:text-red-400"><X size={12} /></button>
                       </div>
                     ))}
                     {addingConsumable === product.id && (
                       <div className="flex gap-2 items-center mt-2">
                         <select value={newConsumable.consumable_id} onChange={e => setNewConsumable({ ...newConsumable, consumable_id: e.target.value })} className="flex-1 rounded-md px-2 py-1 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]">
-                          <option value="">Select consumable...</option>
+                          <option value="">{t('product.select_consumable')}</option>
                           {consumableList.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
                         <input type="number" min="0.01" step="0.01" value={newConsumable.quantity_per_product} onChange={e => setNewConsumable({ ...newConsumable, quantity_per_product: e.target.value })} className="w-16 rounded-md px-2 py-1 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]" />
-                        <button onClick={() => handleAddConsumable(product.id)} className="px-2 py-1 text-xs bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md">Add</button>
+                        <button onClick={() => handleAddConsumable(product.id)} className="px-2 py-1 text-xs bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md">{t('common.add')}</button>
                       </div>
                     )}
                   </div>
@@ -373,12 +375,12 @@ export default function Products() {
           <Table className="w-full hidden md:table">
             <thead className="bg-[var(--brand-content-bg)]">
               <tr>
-                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">Name</th>
+                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('common.name')}</th>
                 <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">SKU</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">Price</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">Components</th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">Est. COGS</th>
-                <th className="px-4 py-3 text-right text-sm font-medium text-[var(--brand-muted)]">Actions</th>
+                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('models.price')}</th>
+                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('product.components')}</th>
+                <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('product.cost')}</th>
+                <th className="px-4 py-3 text-right text-sm font-medium text-[var(--brand-muted)]">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--brand-card-border)]">
@@ -398,18 +400,18 @@ export default function Products() {
                     <td className="px-4 py-3 text-[var(--brand-text)]">{product.price != null ? money(product.price) : '-'}</td>
                     <td className="px-4 py-3">
                       <span className="px-2 py-1 rounded-md text-sm bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">
-                        {product.component_count || 0} parts
+                        {t('product.parts', { count: product.component_count || 0 })}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-[var(--brand-text)]">
-                      {product.estimated_cogs != null ? money(product.estimated_cogs) : 'Unknown'}
+                      {product.estimated_cogs != null ? money(product.estimated_cogs) : t('common.unknown')}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {canDo('products.edit') && (
                         <button
                           onClick={() => openEditModal(product)}
                           className="p-1 md:p-1.5 text-[var(--brand-muted)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
-                          title="Edit"
+                          title={t('common.edit')}
                         >
                           <Pencil size={14} />
                         </button>
@@ -418,7 +420,7 @@ export default function Products() {
                         <button
                           onClick={() => handleDelete(product.id)}
                           className="p-1 md:p-1.5 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/50 rounded-md transition-colors ml-1"
-                          title="Delete"
+                          title={t('common.delete')}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -429,45 +431,45 @@ export default function Products() {
                     <tr>
                       <td colSpan={6} className="px-4 py-3 bg-[var(--brand-content-bg)]">
                         <div className="ml-4">
-                          <h4 className="font-medium mb-2 text-[var(--brand-text)]">Printed Components</h4>
+                          <h4 className="font-medium mb-2 text-[var(--brand-text)]">{t('product.printed_components')}</h4>
                           {expandedProduct.components.length === 0 ? (
-                            <p className="text-sm text-[var(--brand-muted)]">No printed components.</p>
+                            <p className="text-sm text-[var(--brand-muted)]">{t('product.no_printed_components')}</p>
                           ) : (
                             <ul className="space-y-1">
                               {expandedProduct.components.map(comp => (
                                 <li key={comp.id} className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)]">
                                   <span className="px-2 py-0.5 rounded-md bg-[var(--brand-primary)]/20 text-[var(--brand-primary)]">{comp.quantity_needed}x</span>
-                                  <span>{comp.model_name || `Model #${comp.model_id}`}</span>
+                                  <span>{comp.model_name || t('product.model', { model_id: comp.model_id })}</span>
                                 </li>
                               ))}
                             </ul>
                           )}
                           <h4 className="font-medium mb-2 mt-4 text-[var(--brand-text)] flex items-center justify-between">
-                            Consumables
-                            <button onClick={() => setAddingConsumable(addingConsumable === product.id ? null : product.id)} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1"><Plus size={14} /> Add</button>
+                            {t('nav.consumables')}
+                            <button onClick={() => setAddingConsumable(addingConsumable === product.id ? null : product.id)} className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1"><Plus size={14} /> {t('common.add')}</button>
                           </h4>
                           {(expandedProduct.consumables || []).length === 0 && addingConsumable !== product.id && (
-                            <p className="text-sm text-[var(--brand-muted)]">No consumables in BOM.</p>
+                            <p className="text-sm text-[var(--brand-muted)]">{t('product.no_consumables_in_bom')}</p>
                           )}
                           <ul className="space-y-1">
                             {(expandedProduct.consumables || []).map(c => (
                               <li key={c.id} className="flex items-center justify-between text-sm text-[var(--brand-text-secondary)]">
                                 <span className="flex items-center gap-2">
                                   <span className="px-2 py-0.5 rounded-md bg-amber-600/20 text-amber-400">{c.quantity_per_product}x</span>
-                                  <span>{c.consumable_name || `Consumable #${c.consumable_id}`}</span>
+                                  <span>{c.consumable_name || t('product.consumable', { consumable_id: c.consumable_id })}</span>
                                 </span>
-                                <button aria-label="Remove consumable" onClick={() => handleRemoveConsumable(product.id, c.id)} className="p-1 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/30 rounded-md transition-colors"><Trash2 size={12} /></button>
+                                <button aria-label={t('product.remove_consumable')} onClick={() => handleRemoveConsumable(product.id, c.id)} className="p-1 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/30 rounded-md transition-colors"><Trash2 size={12} /></button>
                               </li>
                             ))}
                           </ul>
                           {addingConsumable === product.id && (
                             <div className="flex gap-2 items-center mt-2">
                               <select value={newConsumable.consumable_id} onChange={e => setNewConsumable({ ...newConsumable, consumable_id: e.target.value })} className="flex-1 rounded-md px-2 py-1.5 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]">
-                                <option value="">Select consumable...</option>
+                                <option value="">{t('product.select_consumable')}</option>
                                 {consumableList.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                               </select>
-                              <input type="number" min="0.01" step="0.01" value={newConsumable.quantity_per_product} onChange={e => setNewConsumable({ ...newConsumable, quantity_per_product: e.target.value })} className="w-20 rounded-md px-2 py-1.5 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]" placeholder="Qty" />
-                              <button onClick={() => handleAddConsumable(product.id)} className="px-3 py-1.5 text-xs bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors">Add</button>
+                              <input type="number" min="0.01" step="0.01" value={newConsumable.quantity_per_product} onChange={e => setNewConsumable({ ...newConsumable, quantity_per_product: e.target.value })} className="w-20 rounded-md px-2 py-1.5 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]" placeholder={t('order.qty')} />
+                              <button onClick={() => handleAddConsumable(product.id)} className="px-3 py-1.5 text-xs bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors">{t('common.add')}</button>
                             </div>
                           )}
                         </div>
@@ -487,15 +489,15 @@ export default function Products() {
           <DialogSurface role="dialog" aria-modal="true" aria-labelledby="product-modal-title" className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b border-[var(--brand-card-border)] flex justify-between items-center">
               <h2 id="product-modal-title" className="text-lg font-semibold text-[var(--brand-text)]">
-                {editingProduct ? 'Edit Product' : 'New Product'}
+                {editingProduct ? t('product.edit_product') : t('product.new_product')}
               </h2>
-              <button onClick={closeModal} aria-label={editingProduct ? 'Close edit product dialog' : 'Close new product dialog'} className="p-1 text-[var(--brand-muted)] hover:text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors">
+              <button onClick={closeModal} aria-label={editingProduct ? t('product.close_edit_product_dialog') : t('product.close_new_product_dialog')} className="p-1 text-[var(--brand-muted)] hover:text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors">
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">Name *</label>
+                <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">{t('product.name')}</label>
                 <input
                   type="text"
                   value={formData.name}
@@ -516,7 +518,7 @@ export default function Products() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">Price</label>
+                  <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">{t('models.price')}</label>
                   <input
                     type="number"
                     step="0.01"
@@ -528,7 +530,7 @@ export default function Products() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">Description</label>
+                <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">{t('product.description')}</label>
                 <textarea
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
@@ -539,17 +541,17 @@ export default function Products() {
 
               <div>
                 <div className="flex justify-between items-center mb-2">
-                  <label className="block text-sm font-medium text-[var(--brand-text)]">Components (BOM)</label>
+                  <label className="block text-sm font-medium text-[var(--brand-text)]">{t('product.components_bom')}</label>
                   <button
                     type="button"
                     onClick={addComponent}
                     className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] flex items-center gap-1"
                   >
-                    <Plus size={14} /> Add
+                    <Plus size={14} /> {t('common.add')}
                   </button>
                 </div>
                 {components.length === 0 ? (
-                  <p className="text-sm text-[var(--brand-muted)]">No components = simple single-print product</p>
+                  <p className="text-sm text-[var(--brand-muted)]">{t('product.no_components_simple_single_print')}</p>
                 ) : (
                   <div className="space-y-2">
                     {components.map((comp, i) => (
@@ -560,7 +562,7 @@ export default function Products() {
                           className="flex-1 rounded-md px-2 py-1.5 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]"
                           required
                         >
-                          <option value="">Select model...</option>
+                          <option value="">{t('product.select_model')}</option>
                           {modelList.map(m => (
                             <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
@@ -571,9 +573,9 @@ export default function Products() {
                           value={comp.quantity_needed}
                           onChange={(e) => updateComponent(i, 'quantity_needed', e.target.value)}
                           className="w-16 rounded-md px-2 py-1.5 text-sm bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)]"
-                          placeholder="Qty"
+                          placeholder={t('order.qty')}
                         />
-                        <button aria-label="Remove component"
+                        <button aria-label={t('product.remove_component')}
                           type="button"
                           onClick={() => removeComponent(i)}
                           className="p-2 text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/30 rounded-md transition-colors"
@@ -592,13 +594,13 @@ export default function Products() {
                   onClick={closeModal}
                   className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md transition-colors text-sm"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md transition-colors text-sm"
                 >
-                  {editingProduct ? 'Save Changes' : 'Create Product'}
+                  {editingProduct ? t('filamentForm.save') : t('product.create_product')}
                 </button>
               </div>
             </form>
@@ -610,7 +612,7 @@ export default function Products() {
         open={!!confirmAction}
         title={confirmAction?.title || ''}
         message={confirmAction?.message || ''}
-        confirmText="Delete"
+        confirmText={t('common.delete')}
         onConfirm={() => confirmAction?.onConfirm()}
         onCancel={() => setConfirmAction(null)}
       />

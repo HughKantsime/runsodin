@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import PageState from '../../components/ui/PageState'
 import ShopifyOrders from '../../components/orders/ShopifyOrders'
@@ -37,6 +38,7 @@ const optionalAmount = (value) => {
 }
 
 function OrderStatsBar({ orders: ordersList }) {
+  const { t } = useTranslation()
   const money = useMoney()
   if (!ordersList.length) return null
   // Revenue counts only live orders: cancelled orders earned nothing (same basis as Average Margin).
@@ -52,23 +54,25 @@ function OrderStatsBar({ orders: ordersList }) {
   const weightedProfit = marginKnown.reduce((sum, order) => sum + order.estimated_profit, 0)
   const weightedMargin = marginKnown.length && Number.isFinite(weightedRevenue) && Number.isFinite(weightedProfit) && weightedRevenue > 0
     ? (weightedProfit / weightedRevenue) * 100 : null
-  const averageMargin = weightedMargin != null && Number.isFinite(weightedMargin) ? `${weightedMargin.toFixed(1)}%` : 'Unknown'
-  const marginSubtitle = `Revenue-weighted estimate · ${marginKnown.length} of ${marginEligible.length} orders`
-  const revenue = revenueTotal != null && Number.isFinite(revenueTotal) ? money(revenueTotal) : 'Unknown'
+  const averageMargin = weightedMargin != null && Number.isFinite(weightedMargin) ? `${weightedMargin.toFixed(1)}%` : t('common.unknown')
+  const marginSubtitle = t('order.weighted', { known: marginKnown.length, count: marginEligible.length })
+  const revenue = revenueTotal != null && Number.isFinite(revenueTotal) ? money(revenueTotal) : t('common.unknown')
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 md:gap-3 mb-6">
-      <StatCard label="Total Orders" value={ordersList.length} icon={Package} color="default" />
-      <StatCard label="Pending" value={ordersList.filter(o => o.status === 'pending').length} icon={Clock} color="amber" />
-      <StatCard label="In Progress" value={ordersList.filter(o => o.status === 'in_progress').length} icon={TrendingUp} color="blue" />
-      <StatCard label="Fulfilled" value={ordersList.filter(o => o.status === 'fulfilled').length} icon={Package} color="green" />
-      <StatCard label="Shipped" value={ordersList.filter(o => o.status === 'shipped').length} icon={Truck} color="purple" />
-      <StatCard label="Revenue" value={revenue} icon={DollarSign} color="green" />
-      <StatCard label="Average Margin" value={averageMargin} subtitle={marginSubtitle} icon={TrendingUp} color="default" />
+    <div className={t.locale === 'en' ? 'grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 md:gap-3 mb-6'
+      : 'grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 md:gap-3 mb-6 [overflow-wrap:anywhere]'}>
+      <StatCard label={t('order.total_orders')} value={ordersList.length} icon={Package} color="default" />
+      <StatCard label={t('orders.pending')} value={ordersList.filter(o => o.status === 'pending').length} icon={Clock} color="amber" />
+      <StatCard label={t('orders.in_progress')} value={ordersList.filter(o => o.status === 'in_progress').length} icon={TrendingUp} color="blue" />
+      <StatCard label={t('orders.fulfilled')} value={ordersList.filter(o => o.status === 'fulfilled').length} icon={Package} color="green" />
+      <StatCard label={t('orders.shipped')} value={ordersList.filter(o => o.status === 'shipped').length} icon={Truck} color="purple" />
+      <StatCard label={t('orders.revenue')} value={revenue} icon={DollarSign} color="green" />
+      <StatCard label={t('order.average_margin')} value={averageMargin} subtitle={marginSubtitle} icon={TrendingUp} color="default" />
     </div>
   )
 }
 
 export default function Orders() {
+  const { t } = useTranslation()
   const [orderList, setOrderList] = useState([])
   const [productList, setProductList] = useState([])
   const [loading, setLoading] = useState(true)
@@ -159,11 +163,11 @@ export default function Orders() {
       }
       await orders.create(data)
       setShowModal(false)
-      toast.success('Order created')
+      toast.success(t('order.order_created'))
       loadData()
     } catch (err: any) {
       console.error('Failed to create order:', err)
-      toast.error('Failed to create order')
+      toast.error(t('order.failed_to_create_order'))
     }
   }
 
@@ -194,7 +198,7 @@ export default function Orders() {
       setEditingOrder(full)
     } catch {
       if (request !== editRequest.current) return
-      toast.error('Could not load order for editing')
+      toast.error(t('order.could_not_load_order_for'))
     }
   }
 
@@ -238,27 +242,27 @@ export default function Orders() {
         }
       }
       setEditingOrder(null)
-      toast.success('Order updated')
+      toast.success(t('order.order_updated'))
       loadData()
     } catch (err: any) {
       console.error('Failed to update order:', err)
-      toast.error('Failed to update order')
+      toast.error(t('order.failed_to_update_order'))
     }
   }
 
-  const handleDelete = (id) => setConfirmAction({ title: 'Delete Order', message: 'Delete this order? This cannot be undone.', onConfirm: async () => { try { await orders.delete(id); toast.success('Order deleted'); loadData() } catch { toast.error('Failed to delete order') } setConfirmAction(null) } })
+  const handleDelete = (id) => setConfirmAction({ deleting: true, title: t('order.delete_order'), message: t('order.deletion'), onConfirm: async () => { try { await orders.delete(id); toast.success(t('order.order_deleted')); loadData() } catch { toast.error(t('order.failed_to_delete_order')) } setConfirmAction(null) } })
 
-  const handleSchedule = async (id) => { try { const r = await orders.schedule(id); toast.success(`Created ${r.jobs_created} jobs for this order`); loadData(); if (selectedOrder?.id === id) { const full = await orders.get(id); cacheOrder(full) } } catch { toast.error('Failed to schedule order') } }
+  const handleSchedule = async (id) => { try { const r = await orders.schedule(id); toast.success(t('order.jobs', { count: r.jobs_created })); loadData(); if (selectedOrder?.id === id) { const full = await orders.get(id); cacheOrder(full) } } catch { toast.error(t('order.failed_to_schedule_order')) } }
 
   const handleConfirmProduction = async (itemId: number, quantity: number) => {
     const orderId = selectedOrder.id
     try {
       const updated = await orders.confirmProduction(orderId, itemId, quantity)
       cacheOrder(updated)
-      toast.success('Production quantity confirmed')
+      toast.success(t('order.production_quantity_confirmed'))
       await loadData()
     } catch (error: any) {
-      toast.error(error?.message || 'Failed to confirm production')
+      toast.error(error?.message || t('order.failed_to_confirm_production'))
       throw error
     }
   }
@@ -277,7 +281,7 @@ export default function Orders() {
       setOrderList(current => current.map(row => row.id === orderId ? { ...row, ...committed } : row).filter(row => !statusFilter || row.status === statusFilter))
       setAllOrders(current => current.map(row => row.id === orderId ? { ...row, ...committed } : row))
       client.setQueryData<Order>(['orders', orderId], current => current && { ...current, ...committed })
-      toast.success('Order marked as shipped')
+      toast.success(t('order.order_marked_as_shipped'))
       setShippingOrder(current => current?.id === orderId ? null : current)
       if (!await loadData(committed)) throw new Error('Shipment refresh failed')
       if (selectedOrder?.id === orderId) {
@@ -285,16 +289,16 @@ export default function Orders() {
         cacheOrder({ ...full, status: committed.status, tracking_number: committed.tracking_number, shipped_date: committed.shipped_date })
       }
     } catch {
-      toast.error(shipped ? 'Order shipped, but details could not be refreshed' : 'Failed to mark as shipped')
+      toast.error(shipped ? t('order.order_shipped_but_details_could') : t('order.failed_to_mark_as_shipped'))
     } finally {
       shippingInFlight.current = false
       setShippingPending(false)
     }
   }
 
-  const handleCancel = (order) => setConfirmAction({ title: 'Cancel Order', message: `Cancel order ${order.order_number || '#' + order.id}?`, onConfirm: async () => { try { await orders.update(order.id, { status: 'cancelled' }); toast.success('Order cancelled'); loadData(); if (selectedOrder?.id === order.id) { const full = await orders.get(order.id); cacheOrder(full) } } catch { toast.error('Failed to cancel order') } setConfirmAction(null) } })
+  const handleCancel = (order) => setConfirmAction({ title: t('order.cancel_order'), message: t('order.cancel_question', { value: order.order_number || '#' + order.id }), onConfirm: async () => { try { await orders.update(order.id, { status: 'cancelled' }); toast.success(t('order.order_cancelled')); loadData(); if (selectedOrder?.id === order.id) { const full = await orders.get(order.id); cacheOrder(full) } } catch { toast.error(t('order.failed_to_cancel_order')) } setConfirmAction(null) } })
 
-  const handleDownloadInvoice = async (order) => { try { await orderInvoice(order.id, order.order_number) } catch { toast.error('Failed to download invoice') } }
+  const handleDownloadInvoice = async (order) => { try { await orderInvoice(order.id, order.order_number) } catch { toast.error(t('order.failed_to_download_invoice')) } }
 
   const filteredOrders = searchQuery.trim()
     ? orderList.filter(o => {
@@ -304,24 +308,24 @@ export default function Orders() {
       })
     : orderList
 
-  if (loading) return <PageState kind="loading" className="flex items-center justify-center py-12 text-[var(--brand-muted)] gap-2"><RefreshCw size={16} className="animate-spin" />Loading...</PageState>
+  if (loading) return <PageState kind="loading" className="flex items-center justify-center py-12 text-[var(--brand-muted)] gap-2"><RefreshCw size={16} className="animate-spin" />{t('common.loading')}</PageState>
 
   return (
     <div className="p-4 md:p-6">
-      <PageHeader icon={ShoppingCart} title="Orders">
-        <select aria-label="Filter by status"
+      <PageHeader helpLabel={t('order.help')} icon={ShoppingCart} title={t('nav.orders')}>
+        <select aria-label={t('order.filter_by_status')}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm"
         >
-          <option value="">All Statuses</option>
+          <option value="">{t('order.all_statuses')}</option>
           {ORDER_STATUSES.map(status => (
-            <option key={status} value={status}>{orderStatusLabel(status)}</option>
+            <option key={status} value={status}>{orderStatusLabel(status, t)}</option>
           ))}
         </select>
         {canDo('orders.create') && (
           <Button variant="primary" icon={Plus} onClick={openCreateModal}>
-            New Order
+            {t('orders.new')}
           </Button>
         )}
       </PageHeader>
@@ -329,9 +333,10 @@ export default function Orders() {
       {/* Search */}
       <div className="mb-4">
         <SearchInput
+          clearLabel={t('common.clear_search')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by order number or customer..."
+          placeholder={t('order.search_by_order_number_or')}
         />
       </div>
 
@@ -342,12 +347,12 @@ export default function Orders() {
       {filteredOrders.length === 0 ? (
         <EmptyState
           icon={ShoppingCart}
-          title="No orders yet"
-          description="Create your first order to start tracking."
+          title={t('order.no_orders_yet')}
+          description={t('order.create_your_first_order_to')}
         >
           {canDo('orders.create') && (
             <Button variant="primary" icon={Plus} onClick={openCreateModal}>
-              New Order
+              {t('orders.new')}
             </Button>
           )}
         </EmptyState>
@@ -416,7 +421,7 @@ export default function Orders() {
         open={!!confirmAction}
         title={confirmAction?.title || ''}
         message={confirmAction?.message || ''}
-        confirmText={confirmAction?.title === 'Delete Order' ? 'Delete' : 'Confirm'}
+        confirmText={confirmAction?.deleting ? t('common.delete') : t('common.confirm')}
         onConfirm={() => confirmAction?.onConfirm()}
         onCancel={() => setConfirmAction(null)}
       />

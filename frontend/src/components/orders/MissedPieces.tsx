@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState, type FormEvent } from 'react'
 import { production, type Inspection, type Recipe, type RecipeOutput } from '../../api/production'
 import { square } from '../../api/square'
@@ -11,6 +12,7 @@ type Props = {
 }
 
 export default function MissedPieces({receipt, products, admin, close, saved}: Props) {
+  const { t } = useTranslation()
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [selected, setSelected] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -62,7 +64,7 @@ export default function MissedPieces({receipt, products, admin, close, saved}: P
             rejected:Number(fields.get('rejected'+i)), baseline_disposition}
         })
         if (counts.some((o,i) => o.accepted + o.rejected !== outputs[i].expected)) {
-          throw new Error('The accepted and rejected pieces must add up to the expected count for each output.')
+          throw new Error(t('missed.the_accepted_and_rejected_pieces'))
         }
         const squareRevision = counts.some(o => o.accepted > 0) ? (await square.status()).revision : null
         await production.inspect({...details, recipe_id:revision.id, job_id:receipt.job_id, supplement_of:receipt.id,
@@ -70,44 +72,44 @@ export default function MissedPieces({receipt, products, admin, close, saved}: P
         saved()
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save these pieces. Check the inspection and try again.')
+      setError(e instanceof Error ? e.message : t('missed.could_not_save_these_pieces'))
     } finally { setBusy(false) }
   }
   return <div className="space-y-2">
-    <h4>Add pieces missed at inspection</h4>
-    <p>The original count above stays on its receipt.</p>
+    <h4>{t('missed.add_pieces_missed_at_inspection')}</h4>
+    <p>{t('missed.the_original_count_above_stays')}</p>
     {error && <p role="alert">{error}</p>}
-    {busy && <p role="status">Working…</p>}
-    <label className="block">Extended recipe<select className={input} disabled={busy} value={selected} onChange={e=>{setSelected(e.target.value);setConfirmed(false)}}>
-      <option value="">{admin?'Create a revision':'Choose a revision'}</option>
+    {busy && <p role="status">{t('piece.working')}</p>}
+    <label className="block">{t('missed.extended_recipe')}<select className={input} disabled={busy} value={selected} onChange={e=>{setSelected(e.target.value);setConfirmed(false)}}>
+      <option value="">{admin?t('missed.create_a_revision'):t('missed.choose_a_revision')}</option>
       {revisions.map(r=><option key={r.id} value={r.id}>{r.name} · {r.id.slice(0,8)}</option>)}
     </select></label>
     <form key={selected} onSubmit={submit} onChange={event=>{
       if (!(event.target instanceof HTMLInputElement && event.target.type === 'checkbox')) setConfirmed(false)
     }}><fieldset className="space-y-2" disabled={busy}>
       {revision ? <>
-        {outputs.map((o,i)=><fieldset key={o.product_id} className="space-y-2"><legend>{o.product_name} · {o.expected} flush pieces</legend>
-          <label>Accepted pieces<input className={input} type="number" name={'accepted'+i} min={0} max={o.expected} required/></label>
-          <label>Rejected pieces<input className={input} type="number" name={'rejected'+i} min={0} max={o.expected} required/></label>
-          <label>Baseline count<select className={input} name={'baseline'+i}><option value="">Choose if needed</option>
-            <option value="in_baseline">Counted in baseline</option><option value="send">Not counted, send</option></select></label>
+        {outputs.map((o,i)=><fieldset key={o.product_id} className="space-y-2"><legend>{t('missed.flush', { product_name: o.product_name, count: o.expected })}</legend>
+          <label>{t('missed.accepted_pieces')}<input className={input} type="number" name={'accepted'+i} min={0} max={o.expected} required/></label>
+          <label>{t('missed.rejected_pieces')}<input className={input} type="number" name={'rejected'+i} min={0} max={o.expected} required/></label>
+          <label>{t('missed.baseline_count')}<select className={input} name={'baseline'+i}><option value="">{t('missed.choose_if_needed')}</option>
+            <option value="in_baseline">{t('missed.counted_in_baseline')}</option><option value="send">{t('missed.not_counted_send')}</option></select></label>
         </fieldset>)}
         <InspectionFields disabled={busy}/>
-        <label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/> I inspected these pieces and confirmed they have not already been added to Square by hand.</label>
-        <button className={button} disabled={!confirmed}>Record additional pieces</button>
+        <label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/> {t('missed.i_inspected_these_pieces_and')}</label>
+        <button className={button} disabled={!confirmed}>{t('missed.record_additional_pieces')}</button>
       </> : admin && base?.reference_job_id ? <>
-        <p>Reference job {base.reference_job_id} · {base.materials}</p>
-        {extra.map((o,i)=><fieldset key={i}><legend>Added flush output {i+1}</legend>
-          <label>Product<select className={input} required value={o.product_id||''} onChange={e=>setExtra(old=>old.map((v,n)=>n===i?{...v,product_id:Number(e.target.value)}:v))}>
-            <option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>Expected pieces<input className={input} required type="number" min={1} max={10000} value={o.expected||''} onChange={e=>setExtra(old=>old.map((v,n)=>n===i?{...v,expected:Number(e.target.value)}:v))}/></label>
-          {extra.length>1 && <button className={button} type="button" onClick={()=>{setExtra(old=>old.filter((_,n)=>n!==i));setConfirmed(false)}}>Remove output</button>}
+        <p>{t('missed.reference_job', { reference_job_id: base.reference_job_id, materials: base.materials })}</p>
+        {extra.map((o,i)=><fieldset key={i}><legend>{t('missed.added_flush_output', { value: i+1 })}</legend>
+          <label>{t('labels.product')}<select className={input} required value={o.product_id||''} onChange={e=>setExtra(old=>old.map((v,n)=>n===i?{...v,product_id:Number(e.target.value)}:v))}>
+            <option value="">{t('missed.choose_product')}</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label>{t('missed.expected_pieces')}<input className={input} required type="number" min={1} max={10000} value={o.expected||''} onChange={e=>setExtra(old=>old.map((v,n)=>n===i?{...v,expected:Number(e.target.value)}:v))}/></label>
+          {extra.length>1 && <button className={button} type="button" onClick={()=>{setExtra(old=>old.filter((_,n)=>n!==i));setConfirmed(false)}}>{t('missed.remove_output')}</button>}
         </fieldset>)}
-        {base.outputs.length+extra.length<8 && <button className={button} type="button" onClick={()=>{setExtra(old=>[...old,{product_id:0,kind:'flush',expected:1}]);setConfirmed(false)}}>Add another flush output</button>}
-        <label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/> I verified the added pieces and their yield on the reference job.</label>
-        <button className={button} disabled={!confirmed}>Save extended recipe</button>
-      </> : !busy && <p>Choose a qualified revision that includes the missed pieces, or ask an administrator to add one.</p>}
+        {base.outputs.length+extra.length<8 && <button className={button} type="button" onClick={()=>{setExtra(old=>[...old,{product_id:0,kind:'flush',expected:1}]);setConfirmed(false)}}>{t('missed.add_another_flush_output')}</button>}
+        <label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/> {t('missed.i_verified_the_added_pieces')}</label>
+        <button className={button} disabled={!confirmed}>{t('missed.save_extended_recipe')}</button>
+      </> : !busy && <p>{t('missed.choose_a_qualified_revision_that')}</p>}
     </fieldset></form>
-    <button type="button" disabled={busy} className={button} onClick={close}>Close</button>
+    <button type="button" disabled={busy} className={button} onClick={close}>{t('common.close')}</button>
   </div>
 }

@@ -1,3 +1,5 @@
+import { english } from '../i18n/translate'
+
 /** Shared display labels for order platforms and order statuses. Stored/API values do not change. */
 
 export const ORDER_PLATFORMS = [
@@ -19,25 +21,6 @@ export const ORDER_STATUSES = [
   'cancelled',
 ] as const
 
-const ORDER_PLATFORM_LABELS: Record<string, string> = {
-  etsy: 'Etsy',
-  amazon: 'Amazon',
-  ebay: 'eBay',
-  direct: 'Direct',
-  wholesale: 'Wholesale',
-  show_ship_later: 'Show ship later',
-  other: 'Other',
-}
-
-const ORDER_STATUS_LABELS: Record<string, string> = {
-  pending: 'Pending',
-  in_progress: 'In progress',
-  partial: 'Partial',
-  fulfilled: 'Fulfilled',
-  shipped: 'Shipped',
-  cancelled: 'Cancelled',
-}
-
 /** Humanise a raw token into space-separated words with the first letter capitalised; never blank. */
 export function humanizeOrderToken(value: string | null | undefined, fallback = 'Unknown'): string {
   const words = (value ?? '')
@@ -50,15 +33,22 @@ export function humanizeOrderToken(value: string | null | undefined, fallback = 
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
-function orderLabel(labels: Record<string, string>, value: string | null | undefined): string {
-  const key = (value ?? '').trim().toLowerCase()
-  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : humanizeOrderToken(value)
+export function orderPlatformLabel(platform: string | null | undefined, t = english): string {
+  const labels: Record<string, string> = {
+    etsy: 'Etsy', amazon: 'Amazon', ebay: 'eBay', direct: t('order.direct'),
+    wholesale: t('order.wholesale'), show_ship_later: t('order.show'), other: t('order.other'),
+  }
+  const key = (platform ?? '').trim().toLowerCase()
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] :
+    t.locale === 'en' ? humanizeOrderToken(platform) : platform || t('common.unknown')
 }
 
-export function orderPlatformLabel(platform: string | null | undefined): string {
-  return orderLabel(ORDER_PLATFORM_LABELS, platform)
-}
-
-export function orderStatusLabel(status: string | null | undefined): string {
-  return orderLabel(ORDER_STATUS_LABELS, status)
+export function orderStatusLabel(status: string | null | undefined, t = english): string {
+  const labels: Record<string, string> = {
+    pending: t('orders.pending'), in_progress: t('order.progress_status'), partial: t('order.partial'),
+    fulfilled: t('orders.fulfilled'), shipped: t('orders.shipped'), cancelled: t('order.cancelled'),
+  }
+  const key = (status ?? '').trim().toLowerCase()
+  if (Object.prototype.hasOwnProperty.call(labels, key)) return labels[key]
+  return t.locale === 'en' ? humanizeOrderToken(status) : status || t('common.unknown')
 }

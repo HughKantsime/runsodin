@@ -1,3 +1,4 @@
+import { failureLabel, jobStatusLabel } from './jobUtils'
 import { useTranslation } from '../../contexts/I18nContext'
 import { waitingLine } from './waitingLine'
 import StopPrintLink from './StopPrintLink'
@@ -132,7 +133,7 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
       <JobCost jobId={job.id} status={job.status} compact />
       {job.fail_reason && (
         <div className="text-xs text-red-400 truncate max-w-xs">
-          <AlertTriangle size={10} className="shrink-0" /> {job.fail_reason.replace(/_/g, ' ')}{job.fail_notes ? `: ${job.fail_notes}` : ''}
+          <AlertTriangle size={10} className="shrink-0" /> {t.locale === 'en' ? job.fail_reason.replace(/_/g, ' ') : failureLabel(job.fail_reason, t)}{job.fail_notes ? `: ${job.fail_notes}` : ''}
         </div>
       )}
     </>
@@ -269,7 +270,7 @@ function JobCard({ job, onAction, isSelected, onToggleSelect, isDispatching, dis
         )}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <StatusBadge localized status={job.status} kind="job" />
+        <StatusBadge localized label={t.locale === 'en' ? undefined : jobStatusLabel(job.status, t)} status={job.status} kind="job" />
         {job.hold === true && !['completed', 'failed', 'cancelled', 'rejected'].includes(job.status) && (
           <span className="job-held px-2 py-0.5 rounded-md text-xs font-medium bg-amber-900/50 text-amber-400" title={t('jobs.hold_help')}>{t('jobs.held')}</span>
         )}
@@ -364,7 +365,7 @@ export default function JobRow({ job, onAction, dragProps, isSelected, onToggleS
       </td>
       <td className="px-3 md:px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <StatusBadge localized status={job.status} kind="job" />
+          <StatusBadge localized label={t.locale === 'en' ? undefined : jobStatusLabel(job.status, t)} status={job.status} kind="job" />
           {job.hold === true && !['completed', 'failed', 'cancelled', 'rejected'].includes(job.status) && (
             <span className="job-held px-2 py-0.5 rounded-md text-xs font-medium bg-amber-900/50 text-amber-400" title={t('jobs.hold_help')}>{t('jobs.held')}</span>
           )}

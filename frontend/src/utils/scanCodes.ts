@@ -1,7 +1,9 @@
-export function decodeLabelPart(value: string) {
+import { english } from '../i18n/translate'
+
+export function decodeLabelPart(value: string, t = english) {
   try {
     return decodeURIComponent(value)
   } catch {
-    throw new Error('That code is not a serial label.')
+    throw new Error(t('jobAction.that_code_is_not_a'))
   }
 }

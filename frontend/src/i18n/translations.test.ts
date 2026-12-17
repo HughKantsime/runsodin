@@ -104,13 +104,6 @@ const screens = [
   'components/printers/StartNextPanel.tsx',
   'components/printers/AmsDrying.tsx',
   'components/printers/PowerCutDialog.tsx',
-  'pages/jobs/Jobs.tsx',
-  'components/jobs/JobRow.tsx',
-  'components/jobs/JobTableHeader.tsx',
-  'components/jobs/RecentlyCompleted.tsx',
-  'components/jobs/JobNoStart.tsx',
-  'components/jobs/StopPrintLink.tsx',
-  'components/jobs/PrintOutcomePrompt.tsx',
   'pages/dashboard/Dashboard.tsx',
   'components/foundry/CameraView.tsx',
   'components/printers/CameraFallback.tsx',
@@ -118,10 +111,6 @@ const screens = [
   'components/auth/RecoveryCodes.tsx',
   'components/auth/SSOButton.tsx',
   'components/inventory/PrinterGramReading.tsx',
-  'components/jobs/CompletionSummary.tsx',
-  'components/jobs/LibraryFolderPicker.tsx',
-  'components/jobs/PrintFailureControl.tsx',
-  'components/jobs/PrintFailureForm.tsx',
   'components/models/FileFacts.tsx',
   'components/printers/ActiveHms.tsx',
   'components/printers/AmsDryingControls.tsx',
@@ -147,7 +136,6 @@ const screens = [
   'components/ui/StatusBadge.tsx',
   'pages/auth/Login.tsx',
   'pages/auth/ResetPassword.tsx',
-  'pages/jobs/Upload.tsx',
   'pages/notifications/AlertGroupRow.tsx',
   'pages/notifications/AlertTitle.tsx',
   'pages/notifications/Alerts.tsx',
@@ -187,6 +175,17 @@ const screens = [
   'components/inventory/PrintLabelSheets.tsx',
   'components/ui/CodeScanner.tsx',
   'utils/bulkUpdate.ts',
+  ...['jobs', 'orders'].flatMap(domain => ['pages', 'components'].flatMap(folder =>
+    ts.sys.readDirectory('src/' + folder + '/' + domain, ['.tsx', '.ts'], ['**/*.test.*']).map(file => file.slice(4)))),
+  'components/shared/AmsMappingEditor.tsx',
+  'components/shared/DetailDrawer.tsx',
+  'components/shared/ConfirmModal.tsx',
+  'components/ui/ExpandableNote.tsx',
+  'components/ui/Modal.tsx',
+  'hooks/useJobMutations.ts',
+  'utils/farmTime.ts',
+  'utils/scanCodes.ts',
+  'utils/orderLabels.ts',
 ]
 
 function walk(node: ts.Node, visit: (child: ts.Node) => void) {
@@ -203,7 +202,23 @@ it('resolves all literal translation calls and uses every new key', () => {
     walk(ts.createSourceFile(file, source, ts.ScriptTarget.Latest), node => {
       if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 't') return
       const key = node.arguments[0]
-      if (key && ts.isStringLiteralLike(key)) used.add(key.text)
+      if (!key || !ts.isStringLiteralLike(key)) return
+      used.add(key.text)
+      if (!/^src\/(pages|components)\/(jobs|orders)\//.test(file)) return
+      // These three tokens are replaced by React elements at render time.
+      if (['jobs.unresolved', 'jobs.checked', 'upload.pieces'].includes(key.text)) return
+      const values = node.arguments[1]
+      const supplied: string[] = []
+      if (values) {
+        if (!ts.isObjectLiteralExpression(values) || values.properties.some(ts.isSpreadAssignment)) return
+        for (const property of values.properties) {
+          if (property.name && ts.isIdentifier(property.name)) supplied.push(property.name.text)
+        }
+      }
+      const message = en[key.text] ?? en[key.text + '_other']
+      if (message) for (const token of placeholders(message)) {
+        expect(supplied, file + ' ' + key.text).toContain(token.slice(1, -1))
+      }
     })
   }
   const defined = new Set(keys.map(key => key.replace(plural, '')))
@@ -218,8 +233,8 @@ const exceptions = new Set(['Classic', 'Foundry', 'Fjord', 'Education', 'AMS', '
   'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
   // Product names, materials, code examples, units, paper sizes and file formats.
   'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
-  'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG'])
-const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel', 'helpLabel', 'text'])
+  'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG', 'h', 'SHA-256:', 'ETSY-12345', 'YODA-001', 'SKU', 'SKU:', 'USPS', 'UPS', 'FedEx', 'DHL', 'store.myshopify.com', 'Square:'])
+const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel', 'helpLabel', 'text', 'dueLabel'])
 
 it('keeps visible English out of the daily screens', () => {
   const violations: string[] = []

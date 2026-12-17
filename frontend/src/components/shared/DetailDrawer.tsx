@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { useDialogFocus } from '../ui/useDialogFocus'
 import { X } from 'lucide-react'
@@ -10,6 +11,7 @@ interface DetailDrawerProps {
 }
 
 export default function DetailDrawer({ open, onClose, title, children }: DetailDrawerProps) {
+  const { t } = useTranslation()
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   // A closed drawer stays mounted off-screen: inert removes it from the tab
@@ -46,7 +48,7 @@ export default function DetailDrawer({ open, onClose, title, children }: DetailD
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--brand-card-border)]">
           <h2 id={titleId} className="text-lg font-semibold text-[var(--brand-text-primary)] truncate">{title}</h2>
           <button
-            aria-label="Close"
+            aria-label={t('common.close')}
             onClick={onClose}
             className="p-1.5 hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
           >

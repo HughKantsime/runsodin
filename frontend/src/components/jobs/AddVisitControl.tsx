@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useFarmConfig } from '../../hooks/useFarmConfig'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -9,6 +10,7 @@ import { farmWindow } from '../../utils/farmTime'
 
 /** Timeline header quick action: add a one-off attended visit (start, end). */
 export default function AddVisitControl({ foundry = false }: { foundry?: boolean }) {
+  const { t } = useTranslation()
   const principal = getCurrentUser()
   const canEdit = principal?.role === 'admin' && principal?.group_id == null
   const queryClient = useQueryClient()
@@ -25,14 +27,14 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
       queryClient.invalidateQueries({ queryKey: ['config'] })
       queryClient.invalidateQueries({ queryKey: ['timeline'] })
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.success('Visit added')
+      toast.success(t('jobTime.visit_added'))
       setStart('')
       setEnd('')
       setError('')
       setOpen(false)
     },
     onError: (err: any) => {
-      const msg = err?.message || 'Could not add visit'
+      const msg = err?.message || t('jobTime.could_not_add_visit')
       setError(msg)
       toast.error(msg)
     },
@@ -44,11 +46,11 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!start || !end) {
-      setError('Choose both a start and end time.')
+      setError(t('jobTime.choose_both_a_start_and'))
       return
     }
     try {
-      saveVisit.mutate(farmWindow(start, end, zone))
+      saveVisit.mutate(farmWindow(start, end, zone, t))
       setError('')
     } catch (err) {
       setError((err as Error).message)
@@ -67,23 +69,23 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
             : 'px-3 py-1.5 md:py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md inline-flex items-center gap-1.5 text-sm'
         }
       >
-        <CalendarPlus size={14} /> Add a visit
+        <CalendarPlus size={14} /> {t('jobTime.add_a_visit')}
       </button>
 
       {open && (
         <form
           onSubmit={handleSubmit}
-          aria-label="Add a one-off visit"
+          aria-label={t('jobTime.add_a_one_off_visit')}
           className="absolute right-0 mt-2 z-40 w-72 max-w-[90vw] rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-3 shadow-lg space-y-2.5"
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Add a visit</span>
-            <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)]">
+            <span className="text-sm font-medium">{t('jobTime.add_a_visit')}</span>
+            <button type="button" aria-label={t('common.close')} onClick={() => setOpen(false)} className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)]">
               <X size={14} />
             </button>
           </div>
           <div>
-            <label htmlFor="quick-visit-start" className="block text-xs text-[var(--brand-text-secondary)] mb-1">Start {zone && `(${zone})`}</label>
+            <label htmlFor="quick-visit-start" className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('jobTime.start')} {zone && `(${zone})`}</label>
             <input
               id="quick-visit-start"
               type="datetime-local"
@@ -93,7 +95,7 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
             />
           </div>
           <div>
-            <label htmlFor="quick-visit-end" className="block text-xs text-[var(--brand-text-secondary)] mb-1">End {zone && `(${zone})`}</label>
+            <label htmlFor="quick-visit-end" className="block text-xs text-[var(--brand-text-secondary)] mb-1">{t('jobTime.end')} {zone && `(${zone})`}</label>
             <input
               id="quick-visit-end"
               type="datetime-local"
@@ -102,7 +104,7 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
               className="w-full bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded px-2 py-1.5 text-xs"
             />
           </div>
-          {isError && <p role="alert">Could not load the farm time zone. <button type="button" onClick={() => refetch()}>Retry</button></p>}
+          {isError && <p role="alert">{t('jobTime.zone_error')} <button type="button" onClick={() => refetch()}>{t('common.retry')}</button></p>}
           {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button
@@ -110,14 +112,14 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
               onClick={() => setOpen(false)}
               className="px-2.5 py-1 text-xs rounded border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={!zone || isError || saveVisit.isPending}
               className="px-3 py-1 text-xs font-medium rounded bg-[var(--brand-primary)] text-[var(--brand-content-bg)] disabled:opacity-60"
             >
-              {saveVisit.isPending ? 'Saving...' : 'Save visit'}
+              {saveVisit.isPending ? t('jobForm.saving') : t('jobTime.save_visit')}
             </button>
           </div>
         </form>

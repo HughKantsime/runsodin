@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Modal } from '../ui'
@@ -16,7 +17,8 @@ interface ConfirmModalProps {
   children?: ReactNode
 }
 
-export default function ConfirmModal({ open, onConfirm, onCancel, title, message, confirmText = 'Confirm', cancelText = 'Cancel', confirmVariant = 'danger', pending = false, confirmDisabled = false, children }: ConfirmModalProps) {
+export default function ConfirmModal({ open, onConfirm, onCancel, title, message, confirmText, cancelText, confirmVariant = 'danger', pending = false, confirmDisabled = false, children }: ConfirmModalProps) {
+  const { t } = useTranslation()
   const confirmRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function ConfirmModal({ open, onConfirm, onCancel, title, message
           onClick={onCancel}
           className="px-4 py-2 text-sm text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] rounded-md"
         >
-          {cancelText}
+          {cancelText ?? t('common.cancel')}
         </button>
         <button
           ref={confirmRef}
@@ -49,7 +51,7 @@ export default function ConfirmModal({ open, onConfirm, onCancel, title, message
           onClick={onConfirm}
           className={`px-4 py-2 text-sm rounded-md transition-colors ${btnClass}`}
         >
-          {confirmText}
+          {confirmText ?? t('common.confirm')}
         </button>
       </div>
     </Modal>

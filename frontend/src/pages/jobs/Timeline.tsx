@@ -1,3 +1,5 @@
+import { jobStatusLabel } from '../../components/jobs/jobUtils'
+import { useTranslation } from '../../contexts/I18nContext'
 import { farmDayBreaks } from '../../utils/farmTime'
 import ReservationLane from '../../components/jobs/ReservationLane'
 import PageState from '../../components/ui/PageState'
@@ -54,6 +56,7 @@ const statusColors = {
 }
 
 function TimelineHeader({ startDate, days, slotWidth, zone }) {
+  const { t } = useTranslation()
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const slots = []
   const totalSlots = days * (24 * 60 / SLOT_MINUTES)
@@ -88,7 +91,7 @@ function TimelineHeader({ startDate, days, slotWidth, zone }) {
         className="shrink-0 sticky left-0 z-[60] bg-[var(--brand-card-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 font-medium text-sm"
         style={{ width: PRINTER_COL_WIDTH }}
       >
-        Printer{zone && <div className="truncate text-xs font-normal" title={zone}>{zone}</div>}
+        {t('common.printer')}{zone && <div className="truncate text-xs font-normal" title={zone}>{zone}</div>}
       </div>
       <div className="flex overflow-hidden">
         {slots}
@@ -158,6 +161,7 @@ function NowIndicator({ startDate, slotWidth }) {
 }
 
 function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnabled }) {
+  const { t } = useTranslation()
   // Build a printer lookup map
   const printerMap = {}
   printersData?.forEach((p) => {
@@ -177,7 +181,7 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
         ...slot,
         _start: start,
         _durationLabel: hours > 0 ? `${hours}h ${mins}m` : `${mins}m`,
-        _printerName: slot.printer_name || printerMap[slot.printer_id] || `Printer #${slot.printer_id}`,
+        _printerName: slot.printer_name || printerMap[slot.printer_id] || t('planner.printer_number', { printer_id: slot.printer_id }),
       }
     })
     .sort((a, b) => (b._start?.getTime() || 0) - (a._start?.getTime() || 0))
@@ -186,7 +190,7 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
     return (
       <div className="flex flex-col items-center justify-center py-16 text-[var(--brand-text-muted)] gap-3">
         <CalendarX2 size={32} className="text-[var(--brand-text-muted)]" />
-        <p className="text-sm">No scheduled jobs</p>
+        <p className="text-sm">{t('dashboard.none')}</p>
       </div>
     )
   }
@@ -197,7 +201,7 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
   return (
     <div className="space-y-2 p-3">
       {items.map((item) => {
-        const dateLabel = item._start ? format(item._start, 'EEE, MMM d') : 'Unknown'
+        const dateLabel = item._start ? format(item._start, 'EEE, MMM d') : t('common.unknown')
         const showHeader = dateLabel !== lastDateLabel
         lastDateLabel = dateLabel
 
@@ -213,7 +217,7 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
               <span className="flex items-start justify-between gap-3">
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm font-medium text-[var(--brand-text-primary)] truncate">
-                    {displayName(item)}
+                    {displayName(item, t('common.unnamed_print'))}
                   </span>
                   <span className="block text-xs text-[var(--brand-text-secondary)] mt-0.5 truncate">
                     {item._printerName}
@@ -228,12 +232,12 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
                 </span>
                 <span className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
                   {item.deadline_state === 'late' && (
-                    <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
+                    <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">{t('jobs.late')}</span>
                   )}
                   {item.deadline_state === 'tight' && (
-                    <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
+                    <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">{t('jobs.tight')}</span>
                   )}
-                  <StatusBadge status={item.status} size="sm" kind="job" />
+                  <StatusBadge localized label={t.locale === 'en' ? undefined : jobStatusLabel(item.status, t)} status={item.status} size="sm" kind="job" />
                 </span>
               </span>
             </button>
@@ -245,10 +249,12 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
 }
 
 export default function Timeline() {
-  return useFoundry() ? <><FoundryTimeline /><details className="f-planning"><summary>Open the job planner</summary><ClassicTimeline /></details></> : <ClassicTimeline />
+  const { t } = useTranslation()
+  return useFoundry() ? <><FoundryTimeline /><details className="f-planning"><summary>{t('planner.open_the_job_planner')}</summary><ClassicTimeline /></details></> : <ClassicTimeline />
 }
 
 function ClassicTimeline() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const containerRef = useRef(null)
   const scrollAreaRef = useRef(null)
@@ -294,7 +300,7 @@ function ClassicTimeline() {
   const calendarZone = timelineData?.reservations_enabled ? timelineData.farm_timezone : undefined
   const canMove = canDo('timeline.move')
 
-  const moveJobMutation = useTimelineMove(error => toast.error('Move failed: ' + error.message))
+  const moveJobMutation = useTimelineMove(error => toast.error(t('planner.move_failed', { message: error.message })))
 
   const handleDragMove = useCallback((clientX, clientY) => {
     if (!dragRef.current.active || !containerRef.current) return
@@ -442,14 +448,14 @@ function ClassicTimeline() {
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 md:p-4 border-b border-[var(--brand-card-border)] bg-[var(--brand-content-bg)]">
         <div className="flex items-center gap-2">
-          <button aria-label="Previous week" onClick={goToPrevWeek} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md">
+          <button aria-label={t('planner.previous_week')} onClick={goToPrevWeek} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md">
             <ChevronLeft size={18} />
           </button>
           <button onClick={goToToday} className="px-3 py-1.5 md:px-4 md:py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md flex items-center gap-2 text-sm">
             <CalendarIcon size={14} />
-            Today
+            {t('planner.today')}
           </button>
-          <button aria-label="Next week" onClick={goToNextWeek} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md">
+          <button aria-label={t('planner.next_week')} onClick={goToNextWeek} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md">
             <ChevronRight size={18} />
           </button>
           <span className="ml-2 text-[var(--brand-text-secondary)] text-xs md:text-sm sm:hidden">
@@ -464,7 +470,7 @@ function ClassicTimeline() {
           {dragUI.active && <span className="text-xs text-[var(--brand-primary)] mr-2 hidden md:inline">{dragUI.label}</span>}
           {attendedEnabled && <AddVisitControl />}
           <div className="hidden md:flex items-center gap-2">
-            <button aria-label="Zoom out"
+            <button aria-label={t('planner.zoom_out')}
               onClick={() => setSlotWidth(w => Math.max(ZOOM_MIN, w - 5))}
               disabled={slotWidth <= ZOOM_MIN}
               className={clsx("p-1.5 md:p-2 rounded-md", slotWidth <= ZOOM_MIN ? "bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] cursor-not-allowed" : "bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)]")}
@@ -472,7 +478,7 @@ function ClassicTimeline() {
               <ZoomOut size={16} />
             </button>
             <span className="text-xs text-[var(--brand-text-muted)] tabular-nums w-6 text-center">{Math.round(((slotWidth - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100)}%</span>
-            <button aria-label="Zoom in"
+            <button aria-label={t('planner.zoom_in')}
               onClick={() => setSlotWidth(w => Math.min(ZOOM_MAX, w + 5))}
               disabled={slotWidth >= ZOOM_MAX}
               className={clsx("p-1.5 md:p-2 rounded-md", slotWidth >= ZOOM_MAX ? "bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] cursor-not-allowed" : "bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)]")}
@@ -480,10 +486,10 @@ function ClassicTimeline() {
               <ZoomIn size={16} />
             </button>
           </div>
-          <select aria-label="Days shown" value={days} onChange={(e) => setDays(Number(e.target.value))} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
-            <option value={3}>3 days</option>
-            <option value={7}>1 week</option>
-            <option value={14}>2 weeks</option>
+          <select aria-label={t('planner.days_shown')} value={days} onChange={(e) => setDays(Number(e.target.value))} className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
+            <option value={3}>{t('lane.days', { count: 3 })}</option>
+            <option value={7}>{t('planner.week')}</option>
+            <option value={14}>{t('planner.fortnight')}</option>
           </select>
         </div>
       </div>
@@ -491,7 +497,7 @@ function ClassicTimeline() {
       {/* Mobile chronological list (<md) */}
       <div ref={mobileListRef} className="flex-1 overflow-auto md:hidden">
         {isLoading ? (
-          <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm">Loading...</PageState>
+          <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm">{t('common.loading')}</PageState>
         ) : (
           <>
           {timelineData?.reservations_enabled && printersData?.map(printer => <ReservationLane key={printer.id} list
@@ -508,12 +514,12 @@ function ClassicTimeline() {
       {/* Desktop Gantt chart (md+) */}
       <div className="hidden md:flex flex-1 overflow-auto relative isolate" ref={scrollAreaRef}>
         {isLoading ? (
-          <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm w-full">Loading...</PageState>
+          <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm w-full">{t('common.loading')}</PageState>
         ) : (!timelineData?.slots?.length && !printersData?.length) ? (
           <div className="flex flex-col items-center justify-center h-64 text-[var(--brand-text-muted)] gap-3 w-full">
             <CalendarX2 size={32} className="text-[var(--brand-text-muted)]" />
-            <p className="text-sm">No scheduled jobs</p>
-            <button onClick={() => navigate('/jobs')} className="text-sm text-[var(--brand-primary)] hover:text-[var(--brand-primary)]/80 transition-colors">Go to Jobs &rarr;</button>
+            <p className="text-sm">{t('dashboard.none')}</p>
+            <button onClick={() => navigate('/jobs')} className="text-sm text-[var(--brand-primary)] hover:text-[var(--brand-primary)]/80 transition-colors">{t('planner.go_to_jobs')}</button>
           </div>
         ) : (
           <div className="min-w-max self-start">
@@ -607,13 +613,13 @@ function ClassicTimeline() {
                             <span className="flex items-center gap-1">
                               {canDrag && <GripVertical size={12} className="text-white/50" />}
                               <span className="text-xs font-medium truncate text-white/90">
-                                {block.is_setup ? 'Setup' : displayName(block)}
+                                {block.is_setup ? t('planner.setup') : displayName(block, t('common.unnamed_print'))}
                               </span>
                               {block.deadline_state === 'late' && (
-                                <span className="ml-auto shrink-0 rounded bg-red-900/80 px-1 text-[10px] font-semibold text-red-200">Late</span>
+                                <span className="ml-auto shrink-0 rounded bg-red-900/80 px-1 text-[10px] font-semibold text-red-200">{t('jobs.late')}</span>
                               )}
                               {block.deadline_state === 'tight' && (
-                                <span className="ml-auto shrink-0 rounded bg-amber-900/50 px-1 text-[10px] font-semibold text-amber-200">Tight</span>
+                                <span className="ml-auto shrink-0 rounded bg-amber-900/50 px-1 text-[10px] font-semibold text-amber-200">{t('jobs.tight')}</span>
                               )}
                             </span>
                           </Block>
@@ -630,17 +636,17 @@ function ClassicTimeline() {
 
       {/* Status legend (desktop only — mobile uses StatusBadge) */}
       <div className="hidden md:flex p-2 md:p-4 border-t border-[var(--brand-card-border)] bg-[var(--brand-content-bg)] items-center gap-3 md:gap-6 flex-wrap">
-        <span className="text-xs md:text-sm text-[var(--brand-text-muted)]">Status:</span>
+        <span className="text-xs md:text-sm text-[var(--brand-text-muted)]">{t('planner.status')}</span>
         {Object.entries(statusColors).map(([status, color]) => (
           <div key={status} className="flex items-center gap-1.5">
             <div className={clsx('w-2.5 h-2.5 md:w-3 md:h-3 rounded-md', color)} />
-            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)] capitalize">{status}</span>
+            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)] capitalize">{jobStatusLabel(status, t)}</span>
           </div>
         ))}
         {attendedEnabled && (
           <div className="flex items-center gap-1.5">
             <div className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-md bg-black/35 border border-[var(--brand-card-border)]" />
-            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Unattended</span>
+            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('planner.unattended')}</span>
           </div>
         )}
       </div>
@@ -649,7 +655,7 @@ function ClassicTimeline() {
       <DetailDrawer
         open={!!selectedBlock}
         onClose={detail.close}
-        title={selectedBlock ? displayName(selectedBlock) : 'Job Details'}
+        title={selectedBlock ? displayName(selectedBlock, t('common.unnamed_print')) : t('planner.job_details')}
       >
         {selectedBlock && <BlockDetail block={selectedBlock} printers={printersData} onMoved={detail.onMoved} attendedEnabled={attendedEnabled} />}
       </DetailDrawer>
