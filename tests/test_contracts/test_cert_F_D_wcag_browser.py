@@ -111,7 +111,9 @@ def test_api_docs_work_without_internet_under_the_normal_policy(build_dir, tmp_p
         page = ctx.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-        page.goto(odin.url + "/api/docs")
+        # Routes are skipped for a redirected page, so check the short address first and open its target.
+        assert ctx.request.get(odin.url + "/api/docs").url == odin.url + "/api/v1/docs"
+        page.goto(odin.url + "/api/v1/docs")
         # The viewer virtualizes long lists, so filter before locating an offscreen operation.
         expect(page.locator(".opblock").first).to_be_visible(timeout=60000)
         path = "/api/v1/health"
