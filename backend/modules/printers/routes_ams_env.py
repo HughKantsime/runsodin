@@ -609,9 +609,7 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
                 if not reported or not stored:
                     raise HTTPException(409, ams_drying.EMPTY)
                 profile = ams_drying.combined_limits(stored, reported)
-                if reason := profile.check(body.temp_c, body.hours):
-                    if not stored.check(body.temp_c, body.hours):
-                        reason = 'The printer reports a different or unknown filament in this AMS. ' + reason
+                if reason := ams_drying.limit_refusal(stored, profile, body.temp_c, body.hours):
                     raise HTTPException(422, reason)
                 return profile
 

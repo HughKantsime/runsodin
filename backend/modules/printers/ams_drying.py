@@ -95,6 +95,13 @@ def combined_limits(stored, live):
                   min(stored.cooling_temp, live.cooling_temp))
 
 
+def limit_refusal(stored, combined, temp_c, hours):
+    reason = combined.check(temp_c, hours)
+    if reason and not stored.check(temp_c, hours):
+        return 'The printer reports a different or unknown filament in this AMS. ' + reason
+    return reason
+
+
 def dryer_info(hardware, fields, fun2):
     """Shared by the monitor's form hints and the independent command check."""
     from modules.printers.monitors.mqtt_telemetry import _hex
