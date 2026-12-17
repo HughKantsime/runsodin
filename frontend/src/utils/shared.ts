@@ -409,9 +409,9 @@ export function connectionFailureMessage(reason: unknown, apiType: string, serve
     case 'no_free_slot':
       return t('setupPrinter.the_printer_has_no_free_connection')
     case 'unreachable':
-      return t('setupPrinter.odin_could_not_reach_a_printer') + (apiType === 'moonraker'
-        ? t('setupPrinter.check_the_address_and_add_the')
-        : t('setupPrinter.check_that_the_printer_is_on'))
+      return apiType === 'moonraker'
+        ? t('setupPrinter.unreachable_moonraker')
+        : t('setupPrinter.unreachable_printer')
     case 'auth':
       return t('setupPrinter.the_printer_answered_but_did_not', { value: connectionAuthFix(apiType, t) })
     case 'not_this_type':

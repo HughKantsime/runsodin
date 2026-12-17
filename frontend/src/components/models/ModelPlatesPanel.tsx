@@ -34,6 +34,17 @@ function PlateThumb({ fileId, plate, enabled }: { fileId: number; plate: number;
   )
 }
 
+function warningLevel(level: string | null, t: Translate) {
+  if (t.locale === 'en') return level
+  switch (level) {
+    case 'warning': return t('library.slicer_warning')
+    // The slicer reports numbers without defining their severity.
+    case '1':
+    case '3': return t('library.slicer_warning_level', { level })
+    default: return level
+  }
+}
+
 function PlateCard({ fileId, plate }: { fileId: number; plate: PlateFacts }) {
   const { t } = useTranslation()
   return (
@@ -67,7 +78,7 @@ function PlateCard({ fileId, plate }: { fileId: number; plate: PlateFacts }) {
             : (
               <div>
                 <p className="text-amber-400">{t('library.slicer_warnings')}</p>
-                <ul className="list-disc pl-4">{plate.warnings.map((w, i) => <li key={i}>{[w.level, w.message || w.code].filter(Boolean).join(': ') || t('alerts.warning')}</li>)}</ul>
+                <ul className="list-disc pl-4">{plate.warnings.map((w, i) => <li key={i}>{[warningLevel(w.level, t), w.message || w.code].filter(Boolean).join(': ') || t('alerts.warning')}</li>)}</ul>
               </div>
             )}
         </div>

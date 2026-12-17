@@ -26,7 +26,7 @@ const fixture = { vertices: [10,20,30,30,20,30,10,40,50], triangles: [0,1,2], ve
 const clients: QueryClient[] = []
 async function viewer() {
   const view = render(<ModelViewer modelId={9} modelName="Fixture geometry" onClose={vi.fn()} />)
-  await screen.findByText('3 vertices · 1 triangles'); await waitFor(() => expect(boundary.instances).toHaveLength(1))
+  await screen.findByText('3 vertices · 1 triangle'); await waitFor(() => expect(boundary.instances).toHaveLength(1))
   const renderer = boundary.instances[0]; return { ...view, renderer, camera: renderer.camera, canvas: renderer.domElement as HTMLCanvasElement }
 }
 function mouse(canvas: HTMLElement, button: number, dx: number, dy: number) { fireEvent.mouseDown(canvas, { button, clientX: 100, clientY: 100 }); fireEvent.mouseMove(canvas, { clientX: 100+dx, clientY: 100+dy }); fireEvent.mouseUp(canvas, { button }) }

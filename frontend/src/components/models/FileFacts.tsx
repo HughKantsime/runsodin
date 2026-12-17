@@ -42,17 +42,20 @@ export function PrinterFitLine({ fit, className = '' }: { fit?: PrinterFit | nul
 }
 
 const plateLabel = (value: string, t: Translate) => {
-  if (t.locale !== 'en') {
-    switch (value) {
-      case 'textured_plate': return t('library.textured_plate')
-      case 'smooth_plate': return t('library.smooth_plate')
-      case 'cool_plate': return t('library.cool_plate')
-      case 'hot_plate': return t('library.hot_plate')
-      default: return value
-    }
+  switch (value) {
+    case 'textured_plate': return t('library.textured_plate')
+    case 'smooth_plate': return t('library.smooth_plate')
+    case 'cool_plate': return t('library.cool_plate')
+    case 'hot_plate': return t('library.hot_plate')
+    case 'Textured PEI Plate': return t('library.textured_pei_plate')
+    case 'Engineering Plate': return t('library.engineering_plate')
+    case 'High Temp Plate': return t.locale === 'en' ? value : t('library.hot_plate')
+    case 'Cool Plate': return t.locale === 'en' ? value : t('library.cool_plate')
+    case 'Textured Cool Plate': return t('library.textured_cool_plate')
+    case 'Cool Plate (SuperTack)': return t('library.cool_plate_supertack')
+    case 'SuperTack Plate': return t('library.supertack_plate')
+    default: return value
   }
-  const text = value.replace(/_/g, ' ').trim()
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : ''
 }
 
 function colorLabel(name: string, t: Translate) {
@@ -95,7 +98,8 @@ export function fileFactLabels(facts?: FileFacts | null, t: Translate = english)
   const labels: string[] = []
   if (typeof facts.nozzle_diameter === 'number' && facts.nozzle_diameter > 0) labels.push(t('fit.nozzle', { size: facts.nozzle_diameter }))
   if (typeof facts.layer_height === 'number' && facts.layer_height > 0) labels.push(t('fit.layers', { size: facts.layer_height }))
-  if (typeof facts.plate_type === 'string' && facts.plate_type.trim()) labels.push(plateLabel(facts.plate_type, t))
+  const plate = typeof facts.plate_type === 'string' ? facts.plate_type.trim() : ''
+  if (plate) labels.push(plateLabel(plate, t))
   if (typeof facts.supports === 'boolean') labels.push(facts.supports ? t('fit.on') : t('fit.off'))
   const colors = new Set<string>()
   for (const hex of Array.isArray(facts.filament_colors) ? facts.filament_colors : []) {

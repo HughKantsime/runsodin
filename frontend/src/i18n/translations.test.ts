@@ -237,10 +237,48 @@ function walk(node: ts.Node, visit: (child: ts.Node) => void) {
   ts.forEachChild(node, child => walk(child, visit))
 }
 
+const productionFiles = ts.sys.readDirectory('src', ['.ts', '.tsx'], ['**/*.test.*', '**/test/**'])
+
+it('keeps translated labels out of stored values, identifiers and comparisons', () => {
+  const violations: string[] = []
+  const identifiers = new Set(['option', 'key', 'value', 'name', 'id', 'htmlFor'])
+  const isTranslator = (expr: ts.Expression) => ts.isIdentifier(expr) && expr.text === 't'
+  for (const file of productionFiles) {
+    const text = ts.sys.readFile(file)!
+    if (!/\bt\b/.test(text)) continue
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+    function check(node: ts.Node) {
+      walk(node, child => {
+        if (!ts.isCallExpression(child)) return
+        if (isTranslator(child.expression) || child.arguments.some(isTranslator)) {
+          violations.push(`${file}:${source.getLineAndCharacterOfPosition(child.getStart()).line + 1} ${node.getText()}`)
+        }
+      })
+    }
+    walk(source, node => {
+      if (ts.isBinaryExpression(node) && /^(===?|!==?|[<>]=?)$/.test(node.operatorToken.getText())) check(node)
+      if (ts.isCaseClause(node) || ts.isSwitchStatement(node)) check(node.expression)
+      // Without an explicit value, the browser submits the option's label.
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText() === 'option' &&
+        !node.openingElement.attributes.properties.some(p => ts.isJsxAttribute(p) && p.name.getText() === 'value')) {
+        node.children.forEach(check)
+      }
+      if (!ts.isJsxAttribute(node) || !node.initializer) return
+      const name = node.name.getText()
+      if (!identifiers.has(name) && !name.startsWith('data-')) return
+      const tag = node.parent.parent.tagName.getText()
+      // These props are visible text in summaries and chart legends.
+      if (name === 'value' && ['StatCard', 'Row', 'Line'].includes(tag)) return
+      if (name === 'name' && tag === 'Line') return
+      check(node)
+    })
+  }
+  expect(violations).toEqual([])
+})
+
 it('resolves all literal translation calls and uses every new key', () => {
   const used = new Set<string>()
-  const files = ts.sys.readDirectory('src', ['.ts', '.tsx'], ['**/*.test.*', '**/test/**'])
-  for (const file of files) {
+  for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue
     walk(ts.createSourceFile(file, source, ts.ScriptTarget.Latest), node => {

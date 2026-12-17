@@ -55,7 +55,7 @@ export default function CameraPipPlayer({ camera, onClose, warning }: { camera: 
     <video ref={videoRef} autoPlay playsInline muted aria-label={t('cameraView.camera_stream')} className="h-full w-full object-contain" />
       <CameraFallback cameraId={camera.id} active={!!fallback} />
     <div role="status" className="absolute bottom-0 left-0 right-0 bg-black/80 p-1 text-xs">
-      {status === 'live' ? t('camera.live') : status === 'connecting' ? t('camera.connecting') : status === 'disconnected' ? t('setupPrinter.disconnected') : status === 'mjpeg' || status === 'error' ? t('cameraView.stream_unavailable') : status}
+      {status === 'live' ? t('camera.live') : status === 'connecting' ? t('camera.connecting') : status === 'disconnected' ? t('setupPrinter.disconnected') : t('cameraView.stream_unavailable')}
       {(status === 'error' || status === 'disconnected') && <button onClick={retry} className="ml-2 underline">{t('cameraView.retry_stream')}</button>}
       {warning && <span className="block">{t('cameraView.camera_list_unavailable_access_changes_have')}</span>}
     </div>

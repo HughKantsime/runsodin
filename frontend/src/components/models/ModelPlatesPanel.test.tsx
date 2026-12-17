@@ -1,8 +1,11 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ variants: vi.fn(), facts: vi.fn(), thumb: vi.fn(), history: vi.fn(), repeat: vi.fn(), can: vi.fn() }))
+vi.mock('../../api', () => ({ fetchAPI: async () => ({}) }))
 vi.mock('../../api/models', () => ({ models: { getVariants: api.variants } }))
 vi.mock('../../api/printFilePlates', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/printFilePlates')>(),
@@ -23,7 +26,7 @@ const facts = (plates = [plate()]) => ({ version: 1, file_hash: 'h', slicer: { n
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}><ModelPlatesPanel modelId={5} modelName="Bracket" onClose={() => {}} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={client}><I18nProvider><ModelPlatesPanel modelId={5} modelName="Bracket" onClose={() => {}} /></I18nProvider></QueryClientProvider>)
 }
 
 beforeEach(() => {
@@ -34,7 +37,10 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:plate-1')
   URL.revokeObjectURL = vi.fn()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  localStorage.removeItem('odin-locale')
+})
 
 it('shows a loading state while the files load', () => {
   api.variants.mockReturnValue(new Promise(() => {}))
@@ -100,6 +106,21 @@ it('fetches the picture through the thumbnail route and shows a placeholder with
   expect(api.thumb.mock.calls[0][0]).toBe(11)
   expect(api.thumb.mock.calls[0][1]).toBe(1)
   await waitFor(() => expect(screen.getAllByText('No picture')).toHaveLength(1))
+})
+
+it('labels known slicer levels and preserves diagnostics, codes and unfamiliar levels', async () => {
+  localStorage.setItem('odin-locale', 'de')
+  api.facts.mockResolvedValue(facts([plate({ warnings: [
+    { level: 'warning', message: 'Floating region' },
+    { level: '1', code: '1000C001' },
+    { level: '3', message: 'bed_temperature_too_high_than_filament' },
+    { level: 'new_level', message: 'Detail' },
+  ] })]))
+  mount()
+  expect(await screen.findByText('Warnung: Floating region')).toBeVisible()
+  expect(screen.getByText('Warnstufe 1: 1000C001')).toBeVisible()
+  expect(screen.getByText('Warnstufe 3: bed_temperature_too_high_than_filament')).toBeVisible()
+  expect(screen.getByText('new_level: Detail')).toBeVisible()
 })
 
 it('stacks the plate card on a phone and puts it beside the picture from sm up', async () => {

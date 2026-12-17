@@ -1,8 +1,9 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { X } from 'lucide-react'
+import type { TelemetryDataPoint } from '../../types/printer'
 import { printerTelemetry } from '../../api'
 import { fanSpeedDisplay, parseServerDate } from '../../utils/shared'
 
@@ -13,18 +14,10 @@ interface PrinterTelemetryChartProps {
   onClose?: () => void
 }
 
-interface FormattedTelemetryPoint {
-  time: string
-  bed: number | null
-  nozzle: number | null
-  fan: number | null
-  [key: string]: any // TODO: type this properly
-}
-
 export default function PrinterTelemetryChart({ printerId, apiType, onClose }: PrinterTelemetryChartProps) {
   const { t, formatLocale } = useTranslation()
   const fanUnit = (apiType || '').toLowerCase() === 'prusalink' ? 'RPM' : '%'
-  const [data, setData] = useState<FormattedTelemetryPoint[]>([])
+  const [readings, setReadings] = useState<TelemetryDataPoint[]>([])
   const [hours, setHours] = useState(24)
   const [loading, setLoading] = useState(true)
 
@@ -32,18 +25,19 @@ export default function PrinterTelemetryChart({ printerId, apiType, onClose }: P
     loadData()
   }, [printerId, hours])
 
+  const data = useMemo(() => readings.map(d => ({
+    ...d,
+    time: parseServerDate(d.recorded_at).toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit' }),
+    bed: d.bed_temp != null ? parseFloat(d.bed_temp.toFixed(1)) : null,
+    nozzle: d.nozzle_temp != null ? parseFloat(d.nozzle_temp.toFixed(1)) : null,
+    fan: fanSpeedDisplay(apiType, d.fan_speed)?.value ?? null,
+  })), [readings, formatLocale, apiType])
+
   const loadData = async () => {
     setLoading(true)
     try {
       const result = await printerTelemetry.get(printerId, hours)
-      const formatted = (result || []).map((d: any) => ({
-        ...d,
-        time: parseServerDate(d.recorded_at).toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit' }),
-        bed: d.bed_temp != null ? parseFloat(d.bed_temp.toFixed(1)) : null,
-        nozzle: d.nozzle_temp != null ? parseFloat(d.nozzle_temp.toFixed(1)) : null,
-        fan: fanSpeedDisplay(apiType, d.fan_speed)?.value ?? null,
-      }))
-      setData(formatted)
+      setReadings(result || [])
     } catch (err) {
       console.error('Failed to load telemetry data:', err)
     } finally {

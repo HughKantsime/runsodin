@@ -181,7 +181,7 @@ export function ProjectDetail({ project, onClose, onDelete }) {
                     className="mt-0.5 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded px-2 py-1 text-xs w-full"
                   >
                     {STATUS_OPTIONS.map(s => (
-                      <option key={projectStatus(s, t)} value={projectStatus(s, t)}>{projectStatus(s, t)}</option>
+                      <option key={s} value={s}>{projectStatus(s, t)}</option>
                     ))}
                   </select>
                 ) : (
@@ -361,7 +361,7 @@ export default function ProjectsPage() {
         >
           <option value="">{t('order.all_statuses')}</option>
           {STATUS_OPTIONS.map(s => (
-            <option key={projectStatus(s, t)} value={projectStatus(s, t)}>{t.locale === 'en' ? s.charAt(0).toUpperCase() + s.slice(1) : projectStatus(s, t)}</option>
+            <option key={s} value={s}>{t.locale === 'en' ? s.charAt(0).toUpperCase() + s.slice(1) : projectStatus(s, t)}</option>
           ))}
         </select>
       </div>

@@ -638,7 +638,8 @@ export default function Models() {
         </details>
       )}
 
-      {selectedModelId !== null && <p className="mb-3">{t('library.showing_one_model')} {!isLoading && !modelsError && !modelsData?.some(m => m.id === Number(selectedModelId)) && t('product.not_found')}
+      {selectedModelId !== null && <p className="mb-3">{t('library.showing_one_model')}{' '}
+        {!isLoading && !modelsError && !modelsData?.some(m => m.id === Number(selectedModelId)) && <>{t('product.not_found').trimEnd()}{' '}</>}
         <button className="underline" onClick={() => updateSearchParams({ model: '' })}>{t('product.show_all')}</button></p>}
       {isLoading ? (
         <PageState kind="loading" className="text-center py-12 text-[var(--brand-muted)] text-sm">{t('library.loading_models')}</PageState>

@@ -11,7 +11,7 @@ export function RackFilamentReading({ slot, rawId }: { slot?: FilamentSlot; rawI
   const reading = slot?.rack_filament?.id === rawId ? slot?.rack_filament : null
   const reported = reading && [reading.type, reading.preset,
     reading.color && reading.color !== '00000000' && `#${reading.color.slice(0, 6)}`].filter(Boolean).join(', ')
-  return reported ? <div>{reading?.source === 'printer' ? t('rack.report', { reading: reported }) : reading?.source == null ? t('rack.manual', { reading: reported }) : reading.source} <small>ID {rawId}</small></div> : null
+  return reported ? <div>{reading?.source === 'printer' ? t('rack.report', { reading: reported }) : t('rack.manual', { reading: reported })} <small>ID {rawId}</small></div> : null
 }
 
 export default function InstalledNozzles({ nozzles, rack = false, slots, renderSlot, feedingSlot, humidity }: {

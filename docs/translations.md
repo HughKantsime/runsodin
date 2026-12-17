@@ -50,7 +50,7 @@ The menu, phone header, printer cards and layouts, printer details, printer setu
 | print archive | Druckarchiv | archivo de impresiones | archivio stampe | 印刷アーカイブ |
 | timelapse archive folder | Zeitraffer-Archivordner | carpeta de archivo de timelapses | cartella di archivio dei timelapse | タイムラプスの保管フォルダー |
 | hotend | Hotend | hotend | hotend | ホットエンド |
-| rack | Gestell | bastidor | telaio | ラック |
+| rack | Gestell | bastidor | rastrelliera | ラック |
 | chamber | Bauraum | cámara de impresión | camera di stampa | チャンバー |
 | heated bed | Heizbett | cama caliente | piano riscaldato | ヒートベッド |
 | build plate | Druckplatte | placa | piatto | プレート |

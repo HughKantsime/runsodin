@@ -42,6 +42,6 @@ test('a rendered triangle has no empty-state overlay', async () => {
   })
   render(<ModelViewer fileId={12} onClose={() => {}} />)
   await waitFor(() => expect(draw).toHaveBeenCalled())
-  expect(await screen.findByText(/3 vertices · 1 triangles/)).toBeInTheDocument()
+  expect(await screen.findByText('3 vertices · 1 triangle')).toBeInTheDocument()
   expect(screen.queryByText('No 3D preview available')).not.toBeInTheDocument()
 })
