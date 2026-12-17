@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -83,8 +84,8 @@ function WebRTCPlayer({ cameraId, className }) {
           <span className="text-[10px] font-mono text-white/70">{t('camera.live')}</span>
         </div>
       )}
-      {!stalled && status === 'live' && (
-        <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity">
+      {status === 'live' && (
+        <div className={clsx('absolute top-3 right-3', !stalled && 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity')}>
           <button
             onClick={handleSnapshot}
             className="p-1.5 backdrop-blur-sm bg-black/40 rounded-md hover:bg-black/80 transition-colors text-white/70 hover:text-white"

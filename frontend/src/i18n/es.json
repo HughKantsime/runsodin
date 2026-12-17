@@ -7749,5 +7749,11 @@
   "tl.reason_manifest_limit": "Se ha alcanzado el límite de verificación",
   "tl.reason_object_changed": "Ha cambiado el archivo o la carpeta",
   "tl.facts": "Datos de archivo distintos: {fields}",
-  "tl.retirement_pending": "la eliminación de las grabaciones sigue pendiente"
+  "tl.retirement_pending": "la eliminación de las grabaciones sigue pendiente",
+  "planner.of_which_held_one": "de los cuales {count} retenido",
+  "planner.of_which_held_many": "de los cuales {count} retenidos",
+  "planner.of_which_held_other": "de los cuales {count} retenidos",
+  "planner.scheduled_held_one": "Programado y retenido ({count})",
+  "planner.scheduled_held_many": "Programados y retenidos ({count})",
+  "planner.scheduled_held_other": "Programados y retenidos ({count})"
 }

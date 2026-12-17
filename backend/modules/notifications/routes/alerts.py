@@ -161,7 +161,7 @@ async def list_alerts(
         ranked = db.query(
             Alert.id,
             func.row_number().over(
-                partition_by=Alert.printer_id,
+                partition_by=(Alert.printer_id, func.lower(cast(Alert.alert_type, String))),
                 order_by=(Alert.created_at.desc(), Alert.id.desc()),
             ).label("position"),
         ).join(Printer, Printer.id == Alert.printer_id).filter(
@@ -179,6 +179,13 @@ async def list_alerts(
         alerts = query.order_by(Alert.created_at.desc(), Alert.id.desc()).offset(offset).limit(limit).all()
 
     active = conditions(db, alerts, current_user)
+    if needs_you:
+        # Newest first. A cleared fault must not displace a continuing pause.
+        causes = {}
+        for alert in alerts:
+            if active.get(alert.id) is not False:
+                causes.setdefault(alert.printer_id, alert)
+        alerts = list(causes.values())
     if current_only:
         alerts = [a for a in alerts if active.get(a.id) is not False]
         start = max(offset, 0)

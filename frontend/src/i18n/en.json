@@ -7749,5 +7749,11 @@
   "tl.reason_manifest_limit": "manifest_limit",
   "tl.reason_object_changed": "object_changed",
   "tl.facts": "facts_differ:{fields}",
-  "tl.retirement_pending": "lifetime_retirement_pending"
+  "tl.retirement_pending": "lifetime_retirement_pending",
+  "planner.of_which_held_one": "of which {count} held",
+  "planner.of_which_held_many": "of which {count} held",
+  "planner.of_which_held_other": "of which {count} held",
+  "planner.scheduled_held_one": "Scheduled on hold ({count})",
+  "planner.scheduled_held_many": "Scheduled on hold ({count})",
+  "planner.scheduled_held_other": "Scheduled on hold ({count})"
 }

@@ -15,6 +15,7 @@ export function ReleaseHold({ jobId, loads = [], busy, onUpdated }: {
       client.invalidateQueries({ queryKey: ['job', jobId] })
       client.invalidateQueries({ queryKey: ['jobs'] })
       client.invalidateQueries({ queryKey: ['timeline'] })
+      client.invalidateQueries({ queryKey: ['job-timeline', jobId] })
       onUpdated?.()
     },
     onError: () => { client.invalidateQueries({ queryKey: ['job', jobId] }) },

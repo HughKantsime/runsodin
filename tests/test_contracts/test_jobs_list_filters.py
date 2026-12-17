@@ -168,3 +168,14 @@ def test_a_stored_time_with_an_offset_is_ordered_by_its_utc_instant(many_jobs, r
                 dict(id=identifier, created=stamp(now - timedelta(days=1)), end=end))
     mine = [i for i in ids(many_jobs.get('/jobs', params={'order': 'recent', 'limit': 100})) if i in (7201, 7202)]
     assert mine == [7201, 7202]
+
+
+def test_waiting_totals_match_pending_and_held_subset(many_jobs, review_db):
+    with review_db.get_bind().begin() as connection:
+        connection.execute(text('UPDATE jobs SET hold=TRUE WHERE id IN (6000,6100)'))
+    for query, expected in [('status=pending', set(range(6000, 6012))), ('status=pending&held=true', {6000}),
+                            ('status=scheduled&held=true', {6100})]:
+        first = many_jobs.get('/jobs?' + query + '&limit=1')
+        assert len(ids(first)) == 1
+        assert int(first.headers['X-Total-Count']) == len(expected)
+        assert set(ids(many_jobs.get('/jobs?' + query))) == expected

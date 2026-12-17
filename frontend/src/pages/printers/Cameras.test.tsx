@@ -49,3 +49,16 @@ test('Film navigation points to the real Timelapses route from Cameras', async()
  render(<Harness/>);await screen.findByRole('link',{name:'Synthetic camera'})
  expect(screen.getByRole('link',{name:'Timelapses'})).toHaveAttribute('href','/timelapses')
 })
+
+test('camera search includes the original name even when a nickname replaces it', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ ...camera, nickname: 'Bench', model: 'Printer 12' }]))
+  render(<Harness />)
+  const tile = await screen.findByRole('link', { name: 'Bench · Printer 12' })
+  const filter = screen.getByPlaceholderText('Filter cameras...')
+  for (const value of ['SYNTHETIC', 'bench', 'printer 12']) {
+    fireEvent.change(filter, { target: { value } })
+    expect(tile).toBeInTheDocument()
+  }
+  fireEvent.change(filter, { target: { value: 'absent' } })
+  expect(tile).not.toBeInTheDocument()
+})

@@ -77,9 +77,16 @@ it('F04-4.7-02 job detail drawer for a completed job shows its actual print dura
 
 it('uses each matching Jobs total even with printers but no scheduled work', async () => {
   api.timeline.mockResolvedValue({ ...wire.timeline, slots: [] })
-  api.list.mockImplementation(async (_statuses, _org, params, total) => { total(params.held ? 4 : 800); return [] })
+  const waiting = [{ status: 'pending', hold: false }, { status: 'pending', hold: true }, { status: 'scheduled', hold: true }]
+  api.list.mockImplementation(async (statuses, _org, params, total) => {
+    const rows = waiting.filter(job => statuses.includes(job.status) && (!params.held || job.hold))
+    total(rows.length)
+    return rows.slice(0, params.limit)
+  })
   mount()
-  expect(await screen.findByRole('link', { name: 'Pending (800)' })).toHaveAttribute('href', '/jobs?status=pending')
-  expect(screen.getByRole('link', { name: 'Held (4)' })).toHaveAttribute('href', '/jobs?held=1')
+  expect(await screen.findByRole('link', { name: 'Pending (2)' })).toHaveAttribute('href', '/jobs?status=pending')
+  expect(screen.getByRole('link', { name: 'of which 1 held' })).toHaveAttribute('href', '/jobs?status=pending&held=1')
+  expect(screen.getByRole('link', { name: 'Scheduled on hold (1)' })).toHaveAttribute('href', '/jobs?status=scheduled&held=1')
+  expect(api.list).toHaveBeenCalledWith(['pending'], null, expect.objectContaining({ limit: 1, held: true }), expect.any(Function))
   expect(api.list).toHaveBeenCalledWith(['pending'], null, expect.objectContaining({ limit: 1, held: false }), expect.any(Function))
 })

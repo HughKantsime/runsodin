@@ -188,8 +188,9 @@ function ClassicCameras() {
 
   const { data: cameras, isLoading, isError, refetch, ready } = useCameraList()
 
+  const search = filter.trim().toLowerCase()
   const filteredCameras = (cameras || []).filter(cam =>
-    !filter || cameraLabel(cam).toLowerCase().includes(filter.toLowerCase())
+    !search || [cam.name, cam.nickname, cam.model].some(value => value?.toLowerCase().includes(search))
   )
 
   // Auto-calculate optimal columns based on camera count

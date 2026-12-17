@@ -105,3 +105,17 @@ it('never asks on connection and delivers background notifications when already 
     expect(request).not.toHaveBeenCalled()
   } finally { hidden.mockRestore() }
 })
+
+it('refreshes both dashboard summaries, TV and printer notices on a local alert change', async () => {
+  const { client } = mount()
+  const keys = [['dash-alert-summary'], ['alert-summary'], ['alert-summary-tv'], ['alerts', 'foundry']]
+  const observers = keys.map(queryKey => {
+    const queryFn = vi.fn(async () => 0)
+    client.setQueryData(queryKey, 1)
+    return new QueryObserver(client, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {})
+  })
+  try {
+    act(() => window.dispatchEvent(new Event('odin:alerts-changed')))
+    await waitFor(() => expect(keys.map(key => client.getQueryData(key))).toEqual([0, 0, 0, 0]))
+  } finally { observers.forEach(stop => stop()) }
+})

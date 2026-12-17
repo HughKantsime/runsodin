@@ -155,3 +155,12 @@ test('empty alert history has no mark-all action or unread subtitle', async () =
   expect(screen.queryByText(/\d+ unread/i)).toBeNull()
   expect(screen.queryByRole('button', { name: /mark all/i })).toBeNull()
 })
+
+test.each(['current', 'dashboard', 'unread'])('refreshes an open %s link when alerts change elsewhere', async filter => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=' + filter]}><Alerts /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText(row.title)
+  vi.mocked(api.list).mockResolvedValueOnce([])
+  act(() => window.dispatchEvent(new Event('odin:alerts-changed')))
+  await screen.findByText(/no alerts/i)
+  expect(api.list).toHaveBeenCalledTimes(2)
+})

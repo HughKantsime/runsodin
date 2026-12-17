@@ -14,6 +14,10 @@ import { Button, Modal } from '../ui'
 import { canDo } from '../../permissions'
 import type { PurchasePrincipal } from './PurchaseEvidenceModal'
 
+function stockColorKey(material: string | null | undefined, color: string) {
+  return [material?.trim() || 'UNKNOWN', color.trim().replace(/^#+/, '')].join(':').toUpperCase()
+}
+
 export default function StockReliability({ orgId, inventory = [] }: { orgId?: number | null; inventory?: Spool[] }) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -38,7 +42,7 @@ export default function StockReliability({ orgId, inventory = [] }: { orgId?: nu
   for (const spool of inventory) {
     const hex = colorCode(spool.color_hex) || colorCode(spool.filament_color_hex)
     if (!hex || !spool.color_name) continue
-    const key = [spool.filament_material || 'UNKNOWN', spool.color_name.trim()].join(':').toUpperCase()
+    const key = stockColorKey(spool.filament_material, spool.color_name)
     colors.set(key, colors.has(key) && colors.get(key) !== hex ? null : hex)
   }
   return <StockSection section="reorder" title={rollup.isError ? t('stock.failed') : t('stock.to_order')}
@@ -56,7 +60,7 @@ export default function StockReliability({ orgId, inventory = [] }: { orgId?: nu
       <thead><tr>{[t('spools.material'), t('spools.color'), t('stock.sealed'), t('stock.open'), t('stock.total'), t('stock.threshold'), t('stock.order')].map(label => <th scope="col" key={label} className="p-2">{label}</th>)}</tr></thead>
       <tbody>{rollup.data.map(row => <tr key={`${row.material}:${row.color}`}>
         <td className="p-2">{materialLabel(row.material)}</td><td className="p-2"><SpoolColor label={row.color_name || row.color}
-          hex={colors.get(`${row.material}:${row.color}`) || colorCode(row.color)} /></td>
+          hex={colors.get(stockColorKey(row.material, row.color)) || colorCode(row.color)} /></td>
         <td className="p-2">{t('stock.rolls', { count: row.sealed_rolls, weight: row.sealed_g.toFixed(0) })}</td><td className="p-2">{row.open_g.toFixed(0)} g</td><td className="p-2">{row.total_g.toFixed(0)} g</td>
         <td className="p-2">{editable ? <button className="underline" aria-label={t('stock.set', { material: materialLabel(row.material), color: row.color })} onClick={() => { policy.reset(); setEditing(row); setThreshold(String(row.threshold_g)) }}>{row.threshold_g} g</button> : `${row.threshold_g} g`}</td>
         <td className="p-2">{row.reorder ? t('stock.buy', { weight: row.shortfall_g.toFixed(0) }) : t('stock.sufficient')}</td>

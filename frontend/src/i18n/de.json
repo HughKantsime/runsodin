@@ -7749,5 +7749,11 @@
   "tl.reason_manifest_limit": "Prüfgrenze erreicht",
   "tl.reason_object_changed": "Datei oder Ordner geändert",
   "tl.facts": "Abweichende Dateiangaben: {fields}",
-  "tl.retirement_pending": "Löschung der Aufnahmen steht noch aus"
+  "tl.retirement_pending": "Löschung der Aufnahmen steht noch aus",
+  "planner.of_which_held_one": "davon {count} zurückgehalten",
+  "planner.of_which_held_many": "davon {count} zurückgehalten",
+  "planner.of_which_held_other": "davon {count} zurückgehalten",
+  "planner.scheduled_held_one": "Geplant und zurückgehalten ({count})",
+  "planner.scheduled_held_many": "Geplant und zurückgehalten ({count})",
+  "planner.scheduled_held_other": "Geplant und zurückgehalten ({count})"
 }

@@ -201,15 +201,16 @@ async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
   await page.addScriptTag({ content: timelineScript })
 }
 
-const reviewCases = (['de', 'ja'] as const).flatMap(locale => [390, 1280].map(width => ({ locale, width })))
+const reviewCases = (['de', 'ja', 'it'] as const).flatMap(locale =>
+  (locale === 'de' ? [360, 390, 1280] : locale === 'it' ? [360, 1280] : [390, 1280]).map(width => ({ locale, width })))
 
-async function reviewScreens(locale: 'de' | 'ja', width: number) {
+async function reviewScreens(locale: 'de' | 'ja' | 'it', width: number) {
   const { default: Dashboard } = await vi.importActual<typeof import('../pages/dashboard/Dashboard')>('../pages/dashboard/Dashboard')
   const t = translator(locale)
   localStorage.setItem('odin-locale', locale)
   localStorage.removeItem('odin-spools-reorder')
   document.documentElement.dataset.themeFamily = 'classic'
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: width === 390 && query === '(max-width: 639px)' }))
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: width < 640 && query === '(max-width: 639px)' }))
   const camera = { id: 9, name: 'Printer 9', model: 'Model 12', nickname: 'Bench', camera_enabled: true, filament_slots: [], gcode_state: 'IDLE' }
   vi.stubGlobal('fetch', vi.fn(async url => Response.json(String(url) === '/api/cameras' ? [camera] : [])))
   vi.spyOn(apiModule.alerts, 'unreadCount').mockResolvedValue({ unread_count: 400 })
@@ -234,7 +235,7 @@ async function reviewScreens(locale: 'de' | 'ja', width: number) {
   client.setQueryData(['alert-summary'], { total: 3, print_failed: 0, spool_low: 3, maintenance_overdue: 0 })
   client.setQueryData(['jobs', 'list', '', null, '', '', false], { pages: [{ items: [job], total: 1 }], pageParams: [0] })
   client.setQueryData(['timeline', start.toISOString(), 7], { slots: [] })
-  client.setQueryData(['jobs', 'waiting-counts', null], [8, 3])
+  client.setQueryData(['jobs', 'waiting-counts', null], [8, 3, 2])
   for (const status of ['active', 'all']) client.setQueryData(['spools', status, null], [spool])
   client.setQueryData(['spools', 'reorder', null], [{ material: 'PLA', color: 'SKY', color_name: 'Sky', reorder: true,
     sealed_rolls: 0, sealed_g: 0, open_g: 50, total_g: 50, threshold_g: 100, shortfall_g: 50 }])
@@ -248,7 +249,9 @@ async function reviewScreens(locale: 'de' | 'ja', width: number) {
   expect(screen.getByRole('button', { name: t('frame.unread', { count: 400 }) })).toHaveTextContent('99+')
   expect(screen.queryByText(t('jobRun.start_by_hand'))).toBeNull()
   expect(screen.getByText(t('jobMapping.release_hold'))).toBeVisible()
-  expect(screen.getByText(t('jobs.held') + ' (3)')).toHaveAttribute('href', '/jobs?held=1')
+  expect(screen.getByText(t('planner.of_which_held', { count: 3 }))).toHaveAttribute('href', '/jobs?status=pending&held=1')
+  expect(screen.getByText(t('planner.scheduled_held', { count: 2 }))).toHaveAttribute('href', '/jobs?status=scheduled&held=1')
+  expect(screen.getByTitle(t('cameraView.take_snapshot'))).toBeVisible()
   expect(screen.getByText(t('dashboard.alerts')).closest('a')).toHaveAttribute('href', '/alerts?filter=dashboard')
   expect(screen.getAllByText(stalled)).toHaveLength(2)
   for (const key of ['alerts.still', 'alerts.resolved', 'waiting.hold', 'dashboard.alert_history'] as const) {
@@ -310,7 +313,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="classic"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${html}</main></body></html>`)
       for (const text of [t('alerts.unread_count', { count: 400 }), t('alerts.still'), t('alerts.resolved'), t('dashboard.alerts'),
         t('dashboard.alert_history'), t('notify.enable_push'), t('waiting.hold'), t('jobMapping.release_hold'), t('planner.waiting'),
-        t('jobs.held') + ' (3)', t('stock.to_order') + ' (1)', '#13579B', 'Bench · Model 12', stalled]) {
+        t('planner.of_which_held', { count: 3 }), t('planner.scheduled_held', { count: 2 }), t('stock.to_order') + ' (1)', '#13579B', 'Bench · Model 12', stalled]) {
         const line = page.getByText(text, { exact: text !== t('planner.waiting') }).filter({ visible: true }).first()
         expect(await line.isVisible(), text).toBe(true)
         expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), text).toBe(true)

@@ -7749,5 +7749,11 @@
   "tl.reason_manifest_limit": "Limite di verifica raggiunto",
   "tl.reason_object_changed": "Il file o la cartella ha subito modifiche",
   "tl.facts": "Dati del file diversi: {fields}",
-  "tl.retirement_pending": "l’eliminazione delle registrazioni è ancora in sospeso"
+  "tl.retirement_pending": "l’eliminazione delle registrazioni è ancora in sospeso",
+  "planner.of_which_held_one": "di cui {count} in sospeso",
+  "planner.of_which_held_many": "di cui {count} in sospeso",
+  "planner.of_which_held_other": "di cui {count} in sospeso",
+  "planner.scheduled_held_one": "Pianificato in sospeso ({count})",
+  "planner.scheduled_held_many": "Pianificati in sospeso ({count})",
+  "planner.scheduled_held_other": "Pianificati in sospeso ({count})"
 }

@@ -433,6 +433,15 @@ def experimental_refusal(db, printer_id, api_type):
     return _refusal(db, printer_id, api_type)
 
 
+def alert_printer_presence(db, ids, org, scoped):
+    from modules.printers.models import Printer
+    query = db.query(Printer.id, Printer.gcode_state, Printer.last_seen).filter(
+        Printer.is_active.is_(True), Printer.id.in_(ids))
+    if scoped:
+        query = query.filter(Printer.shared.is_(True) | Printer.org_id.is_(None) | (Printer.org_id == org))
+    return query.all()
+
+
 def printer_wait_states(db, printers, now, actor, *, printing_only=False):
     """Why work assigned to these printers is not starting, in one read however many printers.
 

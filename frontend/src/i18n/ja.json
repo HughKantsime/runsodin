@@ -7749,5 +7749,11 @@
   "tl.reason_manifest_limit": "検証の上限に達しました",
   "tl.reason_object_changed": "ファイルまたはフォルダーが変更されました",
   "tl.facts": "異なるファイル情報：{fields}",
-  "tl.retirement_pending": "録画の削除は保留中です"
+  "tl.retirement_pending": "録画の削除は保留中です",
+  "planner.of_which_held_one": "うち保留中 {count} 件",
+  "planner.of_which_held_many": "うち保留中 {count} 件",
+  "planner.of_which_held_other": "うち保留中 {count} 件",
+  "planner.scheduled_held_one": "予定済みで保留中のジョブ（{count} 件）",
+  "planner.scheduled_held_many": "予定済みで保留中のジョブ（{count} 件）",
+  "planner.scheduled_held_other": "予定済みで保留中のジョブ（{count} 件）"
 }

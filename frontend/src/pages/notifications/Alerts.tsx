@@ -140,6 +140,7 @@ export default function Alerts() {
   const [loading, setLoading] = useState(true)
   const activeTab = searchParams.get('filter') || 'all'
   const dashboard = activeTab === 'dashboard' || activeTab === 'current'
+  const reloadOnChange = dashboard || activeTab === 'unread'
   if (dashboard) tabs.push({ key: activeTab, label: t('nav.dashboard') })
   const [hasMore, setHasMore] = useState(false)
   const [offset, setOffset] = useState(0)
@@ -199,8 +200,13 @@ export default function Alerts() {
   }
 
   useEffect(() => {
-    loadAlerts(true)
-  }, [activeTab, alertType])
+    const refresh = () => { void loadAlerts(true) }
+    refresh()
+    // These lists lose rows when the bell or another view marks alerts read.
+    if (!reloadOnChange) return
+    window.addEventListener('odin:alerts-changed', refresh)
+    return () => window.removeEventListener('odin:alerts-changed', refresh)
+  }, [activeTab, alertType, reloadOnChange])
 
   const handleTabChange = useCallback((tab) => {
     updateSearchParams({ filter: tab })
@@ -210,8 +216,7 @@ export default function Alerts() {
     try {
       await alertsApi.markRead(alertId)
       window.dispatchEvent(new Event('odin:alerts-changed'))
-      if (dashboard || activeTab === 'unread') reloadRef.current()
-      else setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
+      if (!reloadOnChange) setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
     } catch (err: any) {
       toast.error(t('alerts.read_failed'))
     }
@@ -278,8 +283,7 @@ export default function Alerts() {
     try {
       await alertsApi.markAllRead()
       window.dispatchEvent(new Event('odin:alerts-changed'))
-      if (dashboard || activeTab === 'unread') reloadRef.current()
-      else setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
+      if (!reloadOnChange) setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
     } catch (err: any) {
       toast.error(t('alerts.all_failed'))
     }
@@ -365,20 +369,17 @@ export default function Alerts() {
   // After a group action the list is read again from the start, under whatever filter is on
   // screen by then. Patching the loaded rows and the paging offset by hand went wrong whenever
   // the filter changed mid-action, or when marking read removed rows from the Unread list.
-  const reloadRef = useRef<() => void>(() => {})
-  reloadRef.current = () => { void loadAlerts(true) }
+  const afterGroup = useRef<() => void>(() => {})
+  afterGroup.current = () => {
+    if (!reloadOnChange) void loadAlerts(true)
+    window.dispatchEvent(new Event('odin:alerts-changed'))
+  }
 
   const handleGroupMarkRead = (ids: number[]) =>
-    runGroupAction(ids, id => alertsApi.markRead(id), 'read', () => {
-      reloadRef.current()
-      window.dispatchEvent(new Event('odin:alerts-changed'))
-    })
+    runGroupAction(ids, id => alertsApi.markRead(id), 'read', () => afterGroup.current())
 
   const handleGroupDismiss = (ids: number[]) =>
-    runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss', () => {
-      reloadRef.current()
-      window.dispatchEvent(new Event('odin:alerts-changed'))
-    })
+    runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss', () => afterGroup.current())
 
   // Per-alert action buttons, shared by single rows and group members.
   const renderActions = (alert) => (

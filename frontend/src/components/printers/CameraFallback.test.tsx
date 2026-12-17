@@ -11,7 +11,7 @@ test('tries same-origin MJPEG first and keeps a loaded stream', () => {
   expect(screen.getByRole('status')).toHaveTextContent('Live video (MJPEG) over this connection')
   act(() => vi.advanceTimersByTime(20000))
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/9/mjpeg')
-  expect(screen.getByRole('status')).toHaveTextContent('No new picture since')
+  expect(screen.getByRole('status')).toHaveTextContent('Live video')
   fireEvent.load(screen.getByRole('img'))
   act(() => vi.advanceTimersByTime(1000))
   expect(screen.getByRole('status')).toHaveTextContent('Live video')
@@ -45,7 +45,7 @@ test('camera changes and unmount clear the previous transport and timer', () => 
   rerender(<CameraFallback cameraId={10} active />)
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/10/mjpeg')
   expect(screen.getByRole('status')).toHaveTextContent('Connecting')
-  expect(vi.getTimerCount()).toBe(2)
+  expect(vi.getTimerCount()).toBe(1)
   unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -65,7 +65,7 @@ test('a decoded MJPEG frame satisfies the timeout even without a load event', ()
   act(() => vi.advanceTimersByTime(5000))
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/cameras/9/mjpeg')
   expect(screen.getByRole('status')).toHaveTextContent('Live video (MJPEG) over this connection')
-  expect(vi.getTimerCount()).toBe(2)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 test('Foundry hides undecoded images and removes failed snapshots, while allowing a retry', () => {
@@ -81,19 +81,52 @@ test('Foundry hides undecoded images and removes failed snapshots, while allowin
   expect(screen.getByRole('img')).toBeVisible()
 })
 
-test('a changing MJPEG image stays live in browsers with no per-frame load event', () => {
+test('a motionless MJPEG stream never needs pixel sampling and falls back when it ends', () => {
   vi.useFakeTimers()
-  let sample = 0
-  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-    drawImage: vi.fn(), getImageData: () => ({ data: new Uint8ClampedArray([sample++]) }),
-  } as any)
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
   try {
     render(<CameraFallback cameraId={9} active />)
     const img = screen.getByRole('img')
     Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
     fireEvent.load(img)
     act(() => vi.advanceTimersByTime(30000))
-    expect(sample).toBeGreaterThan(1)
+    expect(context).not.toHaveBeenCalled()
     expect(screen.getByRole('status')).toHaveTextContent('Live video')
+    fireEvent.ended(img)
+    expect(screen.getByRole('img')).toHaveAttribute('alt', 'Camera snapshot')
+    act(() => vi.advanceTimersByTime(12000))
+    expect(screen.getByRole('status')).toHaveTextContent('No new picture since')
   } finally { context.mockRestore() }
+})
+
+test('snapshots count successful loads, resume timing on tab return and keep failure text', () => {
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  try {
+    render(<CameraFallback cameraId={9} active />)
+    fireEvent.error(screen.getByRole('img'))
+    const img = screen.getByRole('img')
+    for (let i = 0; i < 4; i++) {
+      fireEvent.load(img)
+      act(() => vi.advanceTimersByTime(5000))
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('Showing snapshots')
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    act(() => vi.advanceTimersByTime(30000))
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    act(() => vi.advanceTimersByTime(11000))
+    expect(screen.getByRole('status')).toHaveTextContent('Showing snapshots')
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByRole('status')).toHaveTextContent('No new picture since')
+    fireEvent.load(img)
+    expect(screen.getByRole('status')).toHaveTextContent('Showing snapshots')
+    act(() => vi.advanceTimersByTime(12000))
+    fireEvent.error(img)
+    act(() => vi.advanceTimersByTime(15000))
+    expect(screen.getByRole('status')).toHaveTextContent('Camera snapshots unavailable')
+    fireEvent.load(img)
+    expect(screen.getByRole('status')).toHaveTextContent('Showing snapshots')
+  } finally { hidden.mockRestore() }
 })

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from core.base import SpoolStatus
 from core.printer_presence import heartbeat_time, is_online
 from core.rbac import get_org_scope, should_filter_org
+from modules.printers.services import alert_printer_presence
 from modules.system.services import alert_task_stages, is_admin_database_alert
 
 DASHBOARD_TYPES = ("print_failed", "spool_low", "maintenance_overdue")
@@ -41,21 +42,48 @@ def conditions(db, rows, user):
                 if row.alert_type.lower() == "maintenance_overdue" and row.printer and row.printer.is_active
                 and isinstance(row.metadata_json, dict) and row.metadata_json.get("kind") == "maintenance_task"}
     stages = alert_task_stages(db, printers, now)
-    return {row.id: _condition(row, stages, now) for row in rows}
+    groups = {}
+    for row in rows:
+        meta = row.metadata_json
+        if isinstance(meta, dict) and meta.get("kind") == "group_outage":
+            ids = meta.get("printer_ids")
+            groups[row.id] = ids if isinstance(ids, list) and all(
+                type(i) is int and 0 < i < 2**63 for i in ids) else []
+    ids = {pid for members in groups.values() for pid in members}
+    offline = {p.id: _offline(p, now) for p in alert_printer_presence(db, ids, org, scoped)} if ids else {}
+    result = {}
+    for row in rows:
+        if row.id in groups:
+            states = {offline.get(pid) for pid in groups[row.id]}
+            result[row.id] = True if True in states else False if states == {False} else None
+        else:
+            result[row.id] = _condition(row, stages, now)
+    return result
+
+
+def _offline(printer, now):
+    state = (printer.gcode_state or "").strip().upper()
+    if state == "OFFLINE":
+        return True
+    seen = heartbeat_time(printer.last_seen)
+    return not is_online(state, seen, now) if seen and seen <= now else None
 
 
 def _condition(row, stages, now):
     kind = row.alert_type.lower()
     meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
     if kind == "spool_low":
+        if row.spool and row.spool.status in (SpoolStatus.EMPTY, SpoolStatus.ARCHIVED):
+            return False
         threshold = meta.get("threshold_g")
         grams = row.spool.remaining_weight_g if row.spool else None
         if (type(threshold) in (int, float) and 0 < threshold < math.inf
                 and grams is not None and 0 <= grams < math.inf):
-            # An empty or archived spool needs no refill.
             return row.spool.status == SpoolStatus.ACTIVE and grams < threshold
         return None
 
+    if kind == "print_paused" and row.job and row.job.status in ("completed", "failed", "cancelled"):
+        return False
     printer = row.printer
     if not printer or not printer.is_active:
         return None
@@ -68,16 +96,11 @@ def _condition(row, stages, now):
                 return stage == "overdue" or stage == meta["stage"]
         return None
 
-    state = (printer.gcode_state or "").strip().upper()
-    seen = heartbeat_time(printer.last_seen)
     if kind == "printer_offline":
-        if state == "OFFLINE":
-            return True
-        return not is_online(state, seen, now) if seen and seen <= now else None
-    if not is_online(state, seen, now):
+        return _offline(printer, now)
+    state = (printer.gcode_state or "").strip().upper()
+    if not is_online(state, printer.last_seen, now):
         return None
-    if kind == "print_paused" and row.job and row.job.status in ("completed", "failed", "cancelled"):
-        return False
     if kind == "printer_error" and meta.get("source") == "bambu_hms" and meta.get("code"):
         try:
             errors = json.loads(printer.hms_errors or "null")

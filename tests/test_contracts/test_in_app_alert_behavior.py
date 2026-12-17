@@ -250,3 +250,114 @@ def test_due_soon_service_that_became_overdue_and_an_archived_spool(alert_client
     assert read() | {'Soon': True, 'Low': True} == read()
     spool.status = SpoolStatus.ARCHIVED
     assert read()['Low'] is False
+
+
+def test_needs_you_chooses_latest_unresolved_cause_per_printer(alert_client, review_db):
+    from modules.notifications.models import Alert
+    from modules.printers.models import Printer
+
+    client, _ = alert_client
+    printer = review_db.get(Printer, 9)
+    printer.last_seen = datetime.utcnow()
+    printer.gcode_state = 'PAUSE'
+    printer.hms_errors = '[]'
+    now = datetime.utcnow()
+    for title, kind, meta in [
+        ('Previous', 'print_paused', None), ('Pause', 'print_paused', None),
+        ('Fault', 'printer_error', {'source': 'bambu_hms', 'code': 'A'}),
+    ]:
+        review_db.add(Alert(user_id=3, printer_id=9, severity='warning', alert_type=kind,
+                            title=title, created_at=now, metadata_json=meta))
+
+    def read():
+        review_db.commit()
+        return [(a['title'], a['condition_active']) for a in client.get('/alerts?needs_you=true').json()]
+
+    assert read() == [('Pause', True)]
+    printer.hms_errors = '[{"code":"A"}]'
+    assert read() == [('Fault', True)]
+    printer.hms_errors = None
+    assert read() == [('Fault', None)]
+    printer.hms_errors = '[]'
+    printer.gcode_state = 'IDLE'
+    assert read() == []
+
+
+@pytest.mark.parametrize('status', ['empty', 'archived'])
+def test_inactive_spool_resolves_even_with_missing_measurements(alert_client, review_db, status):
+    from modules.inventory.models import FilamentLibrary, Spool
+    from modules.notifications.models import Alert
+
+    client, _ = alert_client
+    spool = Spool(filament=FilamentLibrary(brand='Synthetic', name='Blue'), status=status)
+    review_db.add(spool)
+    review_db.flush()
+    spool.remaining_weight_g = None
+    review_db.add(Alert(user_id=3, spool_id=spool.id, severity='warning', alert_type='spool_low', title='Low'))
+    review_db.commit()
+    assert next(a for a in client.get('/alerts').json() if a['title'] == 'Low')['condition_active'] is False
+    assert client.get('/alerts/summary?current_only=true').json()['total'] == 1
+
+
+@pytest.mark.parametrize('status', ['completed', 'failed', 'cancelled'])
+def test_ended_job_resolves_pause_while_offline(alert_client, review_db, status):
+    from modules.notifications.models import Alert
+    from modules.printers.models import Printer
+
+    client, _ = alert_client
+    review_db.get(Printer, 9).gcode_state = 'OFFLINE'
+    review_db.execute(text('UPDATE jobs SET status=:status WHERE id=13'), {'status': status})
+    review_db.add(Alert(user_id=3, printer_id=9, job_id=13, severity='warning',
+                        alert_type='print_paused', title='Ended'))
+    review_db.commit()
+    assert next(a for a in client.get('/alerts').json() if a['title'] == 'Ended')['condition_active'] is False
+    assert client.get('/alerts?needs_you=true').json() == []
+
+
+def test_group_outages_share_lookup_and_respect_printer_access(alert_client, review_db):
+    from sqlalchemy import event
+    from modules.notifications.models import Alert
+    from modules.printers.models import Printer
+
+    client, user = alert_client
+    first, second = [review_db.get(Printer, pid) for pid in (9, 10)]
+    first.last_seen = second.last_seen = datetime.utcnow()
+    first.gcode_state, second.gcode_state = 'IDLE', 'OFFLINE'
+
+    def add(title, **meta):
+        review_db.add(Alert(user_id=3, printer_id=9, severity='warning', alert_type='printer_offline',
+                            title=title, metadata_json={'kind': 'group_outage', **meta}))
+
+    def read():
+        review_db.commit()
+        queries = []
+
+        def track(conn, cursor, statement, *args):
+            if statement.lstrip().upper().startswith('SELECT'):
+                queries.append(statement)
+
+        event.listen(review_db.get_bind(), 'before_cursor_execute', track)
+        try:
+            rows = client.get('/alerts').json()
+        finally:
+            event.remove(review_db.get_bind(), 'before_cursor_execute', track)
+        return {a['title']: a['condition_active'] for a in rows}, len(queries)
+
+    add('Both', printer_ids=[9, 10])
+    one, calls = read()
+    assert one['Both'] is True
+    add('Missing')
+    add('Empty', printer_ids=[])
+    add('Unknown', printer_ids=[9, 999])
+    for n in range(10):
+        add(str(n), printer_ids=[10, 9])
+    second.gcode_state = 'IDLE'
+    many, more_calls = read()
+    assert more_calls == calls
+    assert many['Both'] is many['9'] is False
+    assert many['Missing'] is many['Empty'] is many['Unknown'] is None
+    second.last_seen -= timedelta(minutes=10)
+    assert read()[0]['Both'] is True
+    first.shared = True
+    user['group_id'] = 2
+    assert read()[0]['Both'] is None
