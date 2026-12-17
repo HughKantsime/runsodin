@@ -602,6 +602,7 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
 
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
+    """Get current configuration."""
     from core.scheduler_settings import get_blackout, get_blackout_timezone
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
@@ -669,15 +670,12 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         mode_change["farm_timezone"] = {"from": get_farm_timezone(db), "to": set_farm_timezone(db, config.farm_timezone)}
     if config.scheduler_material_mode is not None:
         mode_change["scheduler_material_mode"] = {"from": get_mode(db), "to": set_mode(db, config.scheduler_material_mode)}
-    if config.attended_hours is not None:
-        attended = save_attendance(db, config.attended_hours)
+    attended = None if config.attended_hours is None else save_attendance(db, config.attended_hours)
 
     log_audit(db, "config.updated", "system", details={"keys": list(config.model_dump(exclude_unset=True, exclude_none=True)), **mode_change})
     db.commit()
-    result = {"success": True, "message": "Config updated."}
-    if config.attended_hours is not None:
-        result["attended_hours"] = attended
-    return result
+    return {"success": True, "message": "Config updated.",
+            **({} if config.attended_hours is None else {"attended_hours": attended})}
 
 
 @router.get("/spoolman/test", tags=["Spoolman"])
