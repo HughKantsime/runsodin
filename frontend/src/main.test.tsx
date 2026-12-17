@@ -59,6 +59,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   unmount()
+  history.replaceState(null, '', '/')
   vi.restoreAllMocks()
   vi.useRealTimers()
   localStorage.clear()
@@ -245,4 +246,20 @@ it('does not apply or save a user pick that loads after unmount', async () => {
   await choice
   expect(saved()).toBe('en')
   expect(puts()).toEqual([])
+})
+
+it.each(['/login', '/setup', '/reset-password', '/tv', '/overlay/7'])('uses the browser locale at %s until entering the app', async path => {
+  history.replaceState(null, '', path)
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE')
+  api.mockResolvedValue({ language: 'en' })
+  await act(async () => { await import('./main') })
+  await act(async () => { de.finish(); await vi.dynamicImportSettled() })
+  expect(screen()).toBe('Übersicht')
+  expect(api).not.toHaveBeenCalled()
+  await act(async () => {
+    history.pushState(null, '', '/account')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  expect(api).toHaveBeenCalledWith('/settings/language')
+  expect(screen()).toBe('Dashboard')
 })

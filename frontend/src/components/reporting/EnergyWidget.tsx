@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import type { PrintJob } from '../../types/job'
 import PageState from '../ui/PageState'
@@ -11,7 +12,8 @@ const CHART_TOOLTIP = { backgroundColor: 'var(--chart-tooltip-bg)', border: 'non
 type EnergyRow = Pick<PrintJob, 'energy_kwh' | 'energy_cost' | 'carbon_g' | 'ended_at'>
 
 export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: EnergyRow[]; timePrices?: boolean }) {
-  const money = useMoney()
+  const { t, formatLocale } = useTranslation()
+  const money = useMoney(formatLocale)
   const [rate, setRate] = useState<number | null>(null)
   const [editing, setEditing] = useState(false)
   const [tempRate, setTempRate] = useState('')
@@ -33,7 +35,7 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
       if (!validRate(data?.energy_cost_per_kwh)) throw new Error('Invalid rate response')
       setRate(data.energy_cost_per_kwh); setTempRate(String(data.energy_cost_per_kwh))
     } catch {
-      if (version === requestVersion.current) setError('Energy rate unavailable')
+      if (version === requestVersion.current) setError(t('energy.unavailable'))
     } finally {
       if (version === requestVersion.current) setLoading(false)
     }
@@ -41,7 +43,7 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
   const saveRate = async () => {
     if (saving) return
     const value = tempRate.trim() === '' ? NaN : Number(tempRate)
-    if (!validRate(value)) { setError('Enter a finite nonnegative energy rate'); return }
+    if (!validRate(value)) { setError(t('energy.valid')); return }
     const version = ++requestVersion.current
     setSaving(true); setError(null)
     try {
@@ -50,7 +52,7 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
       if (!validRate(data?.energy_cost_per_kwh)) throw new Error('Invalid rate response')
       setRate(data.energy_cost_per_kwh); setTempRate(String(data.energy_cost_per_kwh)); setEditing(false)
     } catch {
-      if (version === requestVersion.current) setError('Could not save energy rate')
+      if (version === requestVersion.current) setError(t('energy.failed'))
     } finally {
       if (version === requestVersion.current) setSaving(false)
     }
@@ -83,7 +85,7 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
     const cost = jobCost(j)
     bucket.cost = bucket.cost === null || cost === null ? null : bucket.cost + cost
   })
-  const label = (day: string) => day === 'Unknown' ? day : new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const label = (day: string) => day === 'Unknown' ? t('common.unknown') : new Date(`${day}T00:00:00Z`).toLocaleDateString(formatLocale ?? 'en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
   const chartData = Object.entries(byDay)
     .sort(([a], [b]) => (a === 'Unknown' ? 1 : b === 'Unknown' ? -1 : a.localeCompare(b)))
     .map(([day, v]) => ({ day: label(day), kwh: parseFloat(v.kwh.toFixed(2)), cost: v.cost === null ? null : parseFloat(v.cost.toFixed(2)) }))
@@ -93,32 +95,32 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Zap size={18} className="text-yellow-400" />
-          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>Energy Consumption</h3>
+          <h3 className="font-semibold" style={{ color: 'var(--brand-text-primary)' }}>{t('energy.consumption')}</h3>
         </div>
         <div className="flex items-center gap-2 text-xs">
           {editing ? (
             <>
-              <span className="text-[var(--brand-text-muted)]">Cost per kWh:</span>
+              <span className="text-[var(--brand-text-muted)]">{t('energy.per')}</span>
               <input
                 type="number"
                 step="0.01"
                 min="0"
                 disabled={saving}
-                aria-label="Energy rate per kWh"
+                aria-label={t('energy.rate')}
                 value={tempRate}
                 onChange={(e) => setTempRate(e.target.value)}
                 className="w-20 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1 text-sm"
                 autoFocus
                 onKeyDown={(e) => e.key === 'Enter' && saveRate()}
               />
-              <button disabled={saving} onClick={saveRate} className="text-green-400 hover:text-green-300">{saving ? 'Saving...' : 'Save'}</button>
-              <button disabled={saving} onClick={() => { setEditing(false); setError(null); setTempRate(String(rate)) }} className="text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">Cancel</button>
+              <button disabled={saving} onClick={saveRate} className="text-green-400 hover:text-green-300">{saving ? t('jobForm.saving') : t('common.save')}</button>
+              <button disabled={saving} onClick={() => { setEditing(false); setError(null); setTempRate(String(rate)) }} className="text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">{t('common.cancel')}</button>
             </>
           ) : rate === null ? (
-            <span>{loading ? 'Loading energy rate...' : 'Rate unavailable'}</span>
+            <span>{loading ? t('energy.loading') : t('energy.missing')}</span>
           ) : (
             <button onClick={() => setEditing(true)} className="text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors">
-              {money(rate, 'Unknown', 'rate')}/kWh <Pencil size={10} className="inline ml-1" />
+              {money(rate, t('common.unknown'), 'rate')}/kWh <Pencil size={10} className="inline ml-1" />
             </button>
           )}
         </div>
@@ -126,42 +128,43 @@ export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: Ener
 
       {error && <PageState kind="error" role="alert" className="mb-3 text-sm text-red-400">
         {error}
-        {rate === null && <button disabled={loading} onClick={loadRate} className="ml-2 underline">Retry</button>}
+        {rate === null && <button disabled={loading} onClick={loadRate} className="ml-2 underline">{t('common.retry')}</button>}
       </PageState>}
       <div className="grid grid-cols-3 gap-4 mb-4">
         <div className="text-center">
-          <div className="text-2xl font-bold text-yellow-400">{totalKwh.toFixed(1)}</div>
-          <div className="text-xs text-[var(--brand-text-muted)]">Total kWh</div>
+          <div className="text-2xl font-bold text-yellow-400">{formatLocale ? Number(totalKwh.toFixed(1)).toLocaleString(formatLocale, { minimumFractionDigits: 1 }) : totalKwh.toFixed(1)}</div>
+          <div className="text-xs text-[var(--brand-text-muted)]">{t('energy.total')}</div>
         </div>
         <div className="text-center">
           <div className="text-2xl font-bold text-green-400">{totalCost === null ? '--' : money(totalCost)}</div>
-          <div className="text-xs text-[var(--brand-text-muted)]">Total Cost</div>
+          <div className="text-xs text-[var(--brand-text-muted)]">{t('energy.cost')}</div>
         </div>
         <div className="text-center">
           <div className="text-2xl font-bold text-[var(--brand-text-secondary)]">{jobsWithEnergy.length}</div>
-          <div className="text-xs text-[var(--brand-text-muted)]">Jobs Tracked</div>
+          <div className="text-xs text-[var(--brand-text-muted)]">{t('energy.jobs')}</div>
         </div>
       </div>
 
-      {timePrices && <p className="text-sm">Time-of-day electricity prices are on.</p>}
-      {carbonRows.length > 0 && <p className="text-sm">Carbon (estimate): {Math.round(carbon).toLocaleString()} g CO2e
-        {' '}from {carbonRows.length} measured {carbonRows.length === 1 ? 'print' : 'prints'} with a known grid intensity.</p>}
+      {timePrices && <p className="text-sm">{t('energy.timed')}</p>}
+      {carbonRows.length > 0 && <p className="text-sm">{t('energy.carbon', {
+        grams: Math.round(carbon).toLocaleString(formatLocale), count: carbonRows.length,
+      })}</p>}
       {chartData.length > 0 ? (
         <ResponsiveContainer width="100%" height={150}>
           <BarChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1A1D25" />
             <XAxis dataKey="day" tick={{ fill: '#3D4559', fontSize: 11 }} />
-            <YAxis tick={{ fill: '#3D4559', fontSize: 11 }} />
+            <YAxis tickFormatter={formatLocale ? value => Number(value).toLocaleString(formatLocale) : undefined} tick={{ fill: '#3D4559', fontSize: 11 }} />
             <Tooltip
               contentStyle={CHART_TOOLTIP}
-              formatter={(val, name) => [name === 'kwh' ? `${val} kWh` : money(val), name === 'kwh' ? 'Energy' : 'Cost']}
+              formatter={(val, name) => [name === 'kwh' ? `${typeof val === 'number' && formatLocale ? val.toLocaleString(formatLocale) : val} kWh` : money(val), name === 'kwh' ? t('energy.energy') : t('models.cost')]}
             />
             <Bar dataKey="kwh" fill="#F59E0B" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       ) : (
         <PageState kind="empty" className="text-center py-6 text-[var(--brand-text-muted)] text-sm">
-          No energy data yet. Connect a smart plug to track per-job power usage.
+          {t('energy.empty')}
         </PageState>
       )}
     </div>

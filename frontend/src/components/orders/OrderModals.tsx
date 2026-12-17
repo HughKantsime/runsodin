@@ -15,8 +15,8 @@ import { Modal } from '../ui'
 import { ORDER_PLATFORMS, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
 
 export function CreateOrderModal({ isOpen, onClose, onSubmit, formData, setFormData, items, setItems, productList }: { isOpen: boolean; onClose: () => void; onSubmit: (e: React.FormEvent) => void; formData: any; setFormData: (d: any) => void; items: any[]; setItems: (items: any[]) => void; productList: any[] }) {
-  const { t } = useTranslation()
-  const money = useMoney()
+  const { t, formatLocale } = useTranslation()
+  const money = useMoney(formatLocale)
   if (!isOpen) return null
 
   const addItem = () => setItems([...items, { product_id: '', quantity: 1, unit_price: '' }])
@@ -219,8 +219,8 @@ export function ProductionConfirmation({ item, onConfirm }: { item: any; onConfi
 
 
 export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number, fresh?: Order)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
-  const { t } = useTranslation()
-  const money = useMoney()
+  const { t, formatLocale } = useTranslation()
+  const money = useMoney(formatLocale)
   const { hasFeature } = useLicense()
   const [packingOrder, setPackingOrder] = useState<number | null>(null)
   useEffect(() => {

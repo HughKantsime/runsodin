@@ -1,3 +1,6 @@
+import { jobStatusLabel } from '../../components/jobs/jobUtils'
+import { metricFormat } from './metricFormat'
+import { useTranslation } from '../../contexts/I18nContext'
 import PrintFailureControl from '../../components/jobs/PrintFailureControl'
 import PageState from '../../components/ui/PageState'
 import ExpandableNote from '../../components/ui/ExpandableNote'
@@ -9,7 +12,7 @@ import toast from 'react-hot-toast'
 import { useQuery } from '@tanstack/react-query'
 import { archives, printers as printersApi } from '../../api'
 import { ClipboardList, Search, Download, Clock, ChevronLeft, ChevronRight } from 'lucide-react'
-import { formatDurationSecs as formatDuration, formatDate } from '../../utils/shared'
+import { durationLabel, formatDate } from '../../utils/shared'
 import { RowCard, RowCardList } from '../../components/ui/RowCard'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 
@@ -20,6 +23,9 @@ const STATUS_BADGES = {
 }
 
 export default function PrintLog() {
+  const { t, formatLocale } = useTranslation()
+  const { number, countOf } = metricFormat(t)
+  const formatDuration = (seconds: number | null) => seconds ? durationLabel(Math.floor(seconds / 60), t) : '--'
   const [searchParams, setSearchParams] = useSearchParams()
   const [exporting, setExporting] = useState(false)
   const compact = useMediaQuery('(max-width: 639px)')
@@ -90,7 +96,7 @@ export default function PrintLog() {
         printer_id: filterPrinter || undefined,
         status: filterStatus || undefined,
       })
-      if (typeof csv !== 'string') throw new Error('Unexpected export response')
+      if (typeof csv !== 'string') throw new Error(t('printHistory.unexpected'))
       const blob = new Blob([csv], { type: 'text/csv' })
       url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -98,7 +104,7 @@ export default function PrintLog() {
       a.download = 'print_log.csv'
       a.click()
     } catch (err: any) {
-      toast.error('Export failed: ' + (err?.message || 'Unknown error'))
+      toast.error(t('printHistory.error', { error: err?.message || t('common.unknown_error') }))
     } finally {
       if (url) URL.revokeObjectURL(url)
       setExporting(false)
@@ -115,9 +121,9 @@ export default function PrintLog() {
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <ClipboardList className="text-[var(--brand-primary)]" size={24} />
         <div>
-          <h1 className="text-xl md:text-2xl font-display font-bold">Print Log</h1>
-          <p className="text-[var(--brand-text-muted)] text-sm mt-1">{total} entries</p>
-          <p className="text-[var(--brand-text-muted)] text-xs mt-1" data-testid="page-purpose">Every print in order, as a list you can filter and export. The full record of each print is in Archives.</p>
+          <h1 className="text-xl md:text-2xl font-display font-bold">{t('nav.log')}</h1>
+          <p className="text-[var(--brand-text-muted)] text-sm mt-1">{t('printHistory.entries', countOf(total))}</p>
+          <p className="text-[var(--brand-text-muted)] text-xs mt-1" data-testid="page-purpose">{t('printHistory.description')}</p>
         </div>
       </div>
 
@@ -125,34 +131,34 @@ export default function PrintLog() {
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-xs">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)]" />
-          <input aria-label="Search prints"
+          <input aria-label={t('printHistory.search')}
             type="text"
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { setSearch(searchInput); setPage(1) } }}
-            placeholder="Search prints..."
+            placeholder={t('archive.search_prints')}
             className="w-full pl-9 pr-3 py-2 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md text-sm"
           />
         </div>
-        <select aria-label="Filter by printer"
+        <select aria-label={t('archive.filter_by_printer')}
           value={filterPrinter}
           onChange={e => setFilterPrinter(e.target.value)}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm"
         >
-          <option value="">All Printers</option>
+          <option value="">{t('archive.all_printers')}</option>
           {(printerList || []).map(p => (
             <option key={p.id} value={p.id}>{p.nickname || p.name}</option>
           ))}
         </select>
-        <select aria-label="Filter by status"
+        <select aria-label={t('order.filter_by_status')}
           value={filterStatus}
           onChange={e => setFilterStatus(e.target.value)}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm"
         >
-          <option value="">All Statuses</option>
-          <option value="completed">Completed</option>
-          <option value="failed">Failed</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="">{t('order.all_statuses')}</option>
+          <option value="completed">{t('jobs.completed')}</option>
+          <option value="failed">{t('jobs.failed')}</option>
+          <option value="cancelled">{t('jobs.cancelled')}</option>
         </select>
         <button
           onClick={handleExport}
@@ -160,79 +166,79 @@ export default function PrintLog() {
           className="flex items-center gap-1.5 px-3 py-2 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md text-sm hover:bg-[var(--brand-card-border)] transition-colors"
         >
           <Download size={14} />
-          Export CSV
+          {t('auditLogs.export_csv')}
         </button>
       </div>
 
       {/* Table */}
       {isLoading ? (
-        <PageState kind="loading" className="text-center py-12 text-[var(--brand-text-muted)]">Loading...</PageState>
+        <PageState kind="loading" className="text-center py-12 text-[var(--brand-text-muted)]">{t('common.loading')}</PageState>
       ) : isError ? (
         <PageState kind="error" role="alert" className="py-8 text-center">
-          <p>Print log unavailable</p>
-          <button onClick={() => refetch()} className="mt-3 px-3 py-2 rounded bg-[var(--brand-input-bg)]">Retry</button>
+          <p>{t('printHistory.unavailable')}</p>
+          <button onClick={() => refetch()} className="mt-3 px-3 py-2 rounded bg-[var(--brand-input-bg)]">{t('common.retry')}</button>
         </PageState>
       ) : items.length === 0 ? (
         <div className="text-center py-12 text-[var(--brand-text-muted)]">
           <ClipboardList size={40} className="mx-auto mb-3 opacity-30" />
-          <p>No print log entries</p>
+          <p>{t('printHistory.empty')}</p>
         </div>
       ) : (
         <>
           {compact ? (
-            <RowCardList label="Print log">
+            <RowCardList label={t('printHistory.log')}>
               {items.map(item => (
                 <RowCard
                   key={item.id}
-                  title={displayName(item)}
+                  title={displayName(item, t('common.unnamed_print'))}
                   status={
                     <span className={`px-2 py-0.5 rounded text-xs ${STATUS_BADGES[item.status] || 'bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]'}`}>
-                      {item.status}
+                      {jobStatusLabel(item.status, t)}
                     </span>
                   }
                   actions={<PrintFailureControl outcomeAnswer={item.outcome_answer} outcomeAllowed={item.outcome_answer_allowed} canCorrect={item.failure_correction_allowed} printId={item.print_job_id} status={item.status} endedAt={item.completed_at} correction={item.failure_correction} />}
                   fields={[
-                    ['Date', formatDate(item.completed_at)],
-                    ['Printer', item.printer_display],
-                    ['User', item.user_name || '--'],
-                    ['Duration', formatDuration(item.actual_duration_seconds)],
-                    ['Filament', item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'],
-                    ...(item.recording_note ? [['Recording', item.recording_note]] : []),
+                    [t('order.date'), formatDate(item.completed_at, formatLocale)],
+                    [t('common.printer'), item.printer_display],
+                    [t('quota.user'), item.user_name || '--'],
+                    [t('jobs.duration'), formatDuration(item.actual_duration_seconds)],
+                    [t('slot.filament'), item.filament_used_grams != null ? `${number(item.filament_used_grams, 1)}g` : '--'],
+                    ...(item.recording_note ? [[t('printHistory.recording'), item.recording_note]] : []),
                   ]}
                 />
               ))}
             </RowCardList>
           ) : (
-          <div tabIndex={0} role="region" aria-label="Print log" className="overflow-x-auto rounded-md border border-[var(--brand-card-border)]">
+          <div tabIndex={0} role="region" aria-label={t('printHistory.log')} className="overflow-x-auto rounded-md border border-[var(--brand-card-border)]">
             <Table className="w-full text-sm">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] text-xs">
-                  <th className="py-2 px-3 text-left">Date</th>
-                  <th className="py-2 px-3 text-left">Name</th>
-                  <th className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">User</th>
-                  <th className="py-2 px-3 text-left">Status</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
+                  <th scope="col" className="py-2 px-3 text-left">{t('order.date')}</th>
+                  <th scope="col" className="py-2 px-3 text-left">{t('common.name')}</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden md:table-cell">{t('common.printer')}</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">{t('quota.user')}</th>
+                  <th scope="col" className="py-2 px-3 text-left">{t('common.status')}</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">{t('jobs.duration')}</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">{t('slot.filament')}</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map(item => (
                   <tr key={item.id} className="border-t border-[var(--brand-card-border)] hover:bg-[var(--brand-input-bg)]/50 transition-colors">
-                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs whitespace-nowrap font-mono">{formatDate(item.completed_at)}</td>
-                    <td className="py-2 px-3 font-medium max-w-[200px]">{displayName(item)}<PrintFailureControl compactNote outcomeAnswer={item.outcome_answer} outcomeAllowed={item.outcome_answer_allowed} canCorrect={item.failure_correction_allowed} printId={item.print_job_id} status={item.status} endedAt={item.completed_at} correction={item.failure_correction} />{item.recording_note && <ExpandableNote text={item.recording_note} />}</td>
+                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs whitespace-nowrap font-mono">{formatDate(item.completed_at, formatLocale)}</td>
+                    <td className="py-2 px-3 font-medium max-w-[200px]">{displayName(item, t('common.unnamed_print'))}<PrintFailureControl compactNote outcomeAnswer={item.outcome_answer} outcomeAllowed={item.outcome_answer_allowed} canCorrect={item.failure_correction_allowed} printId={item.print_job_id} status={item.status} endedAt={item.completed_at} correction={item.failure_correction} />{item.recording_note && <ExpandableNote text={item.recording_note} />}</td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden md:table-cell">{item.printer_display}</td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">{item.user_name || '--'}</td>
                     <td className="py-2 px-3">
                       <span className={`px-2 py-0.5 rounded text-xs ${STATUS_BADGES[item.status] || 'bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]'}`}>
-                        {item.status}
+                        {jobStatusLabel(item.status, t)}
                       </span>
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
                       <span className="flex items-center gap-1"><Clock size={12} /> {formatDuration(item.actual_duration_seconds)}</span>
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
-                      {item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'}
+                      {item.filament_used_grams != null ? `${number(item.filament_used_grams, 1)}g` : '--'}
                     </td>
                   </tr>
                 ))}
@@ -244,17 +250,17 @@ export default function PrintLog() {
           {/* Pagination */}
           {totalPages > 1 && (
             <div className="flex items-center justify-between mt-4">
-              <span className="text-xs text-[var(--brand-text-muted)]">{total} results</span>
+              <span className="text-xs text-[var(--brand-text-muted)]">{t('printHistory.results', countOf(total))}</span>
               <div className="flex items-center gap-2">
-                <button aria-label="Previous page"
+                <button aria-label={t('archive.previous_page')}
                   onClick={() => { const p = Math.max(1, page - 1); setPage(p); updateSearchParams({ page: p > 1 ? String(p) : '' }) }}
                   disabled={page === 1}
                   className="p-1.5 rounded-md bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)] hover:bg-[var(--brand-card-border)] disabled:opacity-30"
                 >
                   <ChevronLeft size={16} />
                 </button>
-                <span className="text-sm text-[var(--brand-text-muted)]">{page} / {totalPages}</span>
-                <button aria-label="Next page"
+                <span className="text-sm text-[var(--brand-text-muted)]">{number(page)} / {number(totalPages)}</span>
+                <button aria-label={t('archive.next_page')}
                   onClick={() => { const p = Math.min(totalPages, page + 1); setPage(p); updateSearchParams({ page: p > 1 ? String(p) : '' }) }}
                   disabled={page === totalPages}
                   className="p-1.5 rounded-md bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)] hover:bg-[var(--brand-card-border)] disabled:opacity-30"

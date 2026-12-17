@@ -27,8 +27,10 @@ export function loadLocale(locale: Locale): Promise<void> {
 export function savedLocale(): Locale {
   try {
     const saved = localStorage.getItem('odin-locale')
-    return isSupportedLocale(saved) ? saved : 'en'
-  } catch { return 'en' }
+    if (saved !== null) return isSupportedLocale(saved) ? saved : 'en'
+  } catch { /* Storage can be blocked before sign-in. */ }
+  const browser = typeof navigator !== 'undefined' && navigator.language?.split('-')[0].toLowerCase()
+  return isSupportedLocale(browser) ? browser : 'en'
 }
 
 type Values = Record<string, string | number>

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import ActiveHms from '../../components/printers/ActiveHms'
 import { hmsFaults } from '../../utils/hms'
 import PageState from '../../components/ui/PageState'
@@ -15,6 +16,7 @@ import useWebRTC from '../../hooks/useWebRTC'
 const CARDS_PER_PAGE = 12
 
 function TVCameraStream({ cameraId }: { cameraId: number }) {
+  const { t } = useTranslation()
   const { videoRef, fallback, status } = useWebRTC(cameraId)
 
   return (
@@ -23,7 +25,7 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
       <CameraFallback cameraId={cameraId} active={!!fallback} />
       {status === 'connecting' && (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div className="text-[var(--brand-text-muted)] text-xs animate-pulse">Connecting...</div>
+          <div className="text-[var(--brand-text-muted)] text-xs animate-pulse">{t('cameraView.connecting')}</div>
         </div>
       )}
       {status === 'error' && (
@@ -41,6 +43,7 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
 }
 
 function TVPrinterCard({ printer }: { printer: any }) {
+  const { t } = useTranslation()
   const online = isOnline(printer)
   const isPrinting = isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0
@@ -49,16 +52,16 @@ function TVPrinterCard({ printer }: { printer: any }) {
   const remaining = printer.mc_remaining_time
   // displayName never returns empty; show a job line only when the printer reports one.
   const jobName = printer.current_print_display_name || printer.gcode_file
-    ? displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file }) : null
+    ? displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file }, t('common.unnamed_print')) : null
 
   const formatTime = (minutes) => {
     if (!minutes) return ''
-    if (minutes < 60) return `${Math.round(minutes)}m`
-    return `${Math.floor(minutes / 60)}h ${Math.round(minutes % 60)}m`
+    if (minutes < 60) return t('detail.minutes', { minutes: Math.round(minutes) })
+    return t('detail.hours', { hours: Math.floor(minutes / 60), minutes: Math.round(minutes % 60) })
   }
 
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
-  const statusLabel = hasError ? 'Error' : isPrinting ? 'Printing' : online ? 'Idle' : 'Offline'
+  const statusLabel = hasError ? t('common.error') : isPrinting ? t('printers.printing') : online ? t('printers.idle') : t('printers.offline')
 
   return (
     <div
@@ -94,9 +97,9 @@ function TVPrinterCard({ printer }: { printer: any }) {
             {jobName && <p data-testid="tv-printer-job" className="text-sm text-[var(--brand-text-secondary)] truncate mb-2">{jobName}</p>}
             <div className="flex items-center justify-between mb-1.5">
               <span data-testid="tv-printer-progress" className="text-2xl font-bold font-mono text-[var(--status-completed)] tabular-nums">{progress}%</span>
-              {remaining && <span className="text-sm text-[var(--brand-text-muted)]">ETA {formatTime(remaining)}</span>}
+              {remaining && <span className="text-sm text-[var(--brand-text-muted)]">{t('display.eta', { time: formatTime(remaining) })}</span>}
             </div>
-            <div className="w-full bg-[var(--brand-input-bg)] rounded-full h-3" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label="Print progress" aria-valuenow={Math.round(Math.min(Number(progress) || 0, 100))}>
+            <div className="w-full bg-[var(--brand-input-bg)] rounded-full h-3" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label={t('floor.progress')} aria-valuenow={Math.round(Math.min(Number(progress) || 0, 100))}>
               <div className="bg-[var(--status-completed)] h-3 rounded-full transition-all duration-500" style={{ width: `${progress}%` }} />
             </div>
           </div>
@@ -105,7 +108,7 @@ function TVPrinterCard({ printer }: { printer: any }) {
         {hasError && !isPrinting && (
           <div className="mt-auto flex items-center gap-2 text-[var(--status-failed)] text-sm">
             <AlertTriangle size={14} />
-            <span className="truncate">{hmsFaults(printer.hms_errors)[0]?.code || 'Error'}</span>
+            <span className="truncate">{hmsFaults(printer.hms_errors)[0]?.code || t('common.error')}</span>
           </div>
         )}
       </div>
@@ -114,6 +117,7 @@ function TVPrinterCard({ printer }: { printer: any }) {
 }
 
 export default function TVDashboard() {
+  const { t, formatLocale } = useTranslation()
   const navigate = useNavigate()
   const branding = useBranding()
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -186,23 +190,23 @@ export default function TVDashboard() {
             {branding.app_name || 'O.D.I.N.'}
           </h1>
           <div className="flex items-center gap-4 text-sm">
-            {!printersLoading && !printersError && <span className="text-[var(--status-completed)] font-medium">{printingCount}/{allPrinters.length} Printing</span>}
-            {!printersError && errorCount > 0 && <span className="text-[var(--status-failed)] font-medium">{errorCount} Error{errorCount !== 1 ? 's' : ''}</span>}
+            {!printersLoading && !printersError && <span className="text-[var(--status-completed)] font-medium">{t('display.printing', { printing: printingCount, total: allPrinters.length })}</span>}
+            {!printersError && errorCount > 0 && <span className="text-[var(--status-failed)] font-medium">{t('display.errors', { count: errorCount })}</span>}
           </div>
         </div>
         <div className="flex items-center gap-6">
           <div className="text-right">
             <div className="font-mono text-xl text-[var(--brand-text-primary)] tabular-nums">
-              {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {currentTime.toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit' })}
             </div>
             <div className="text-xs text-[var(--brand-text-muted)]">
-              {currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+              {currentTime.toLocaleDateString(formatLocale, { weekday: 'short', month: 'short', day: 'numeric' })}
             </div>
           </div>
           <button
             onClick={() => navigate('/')}
             className="p-1.5 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)] transition-colors rounded-md"
-            title="Exit TV Mode (Esc)"
+            title={t('display.exit')}
           >
             <X size={18} />
           </button>
@@ -213,12 +217,12 @@ export default function TVDashboard() {
       <div className="flex-1 overflow-hidden p-4">
         {printersError ? (
           <PageState kind="error" role="alert" className="flex flex-col items-center justify-center gap-3 h-full">
-            <p>Printer data unavailable</p>
-            <button onClick={() => retryPrinters()} className="underline">Retry printer data</button>
+            <p>{t('cameraView.printer_data_unavailable')}</p>
+            <button onClick={() => retryPrinters()} className="underline">{t('cameraView.retry_printer_data')}</button>
           </PageState>
         ) : printersLoading ? (
           <PageState kind="loading" role="status" className="flex items-center justify-center gap-2 h-full">
-            <span>Loading printers</span>
+            <span>{t('display.printers')}</span>
             <Loader2 size={32} className="animate-spin text-[var(--brand-text-muted)]" />
           </PageState>
         ) : (
@@ -233,17 +237,17 @@ export default function TVDashboard() {
       {/* Stats bar */}
       <div className="flex items-center justify-between px-6 py-2.5 border-t border-[var(--brand-card-border)] shrink-0 text-sm">
         <div className="flex items-center gap-6 text-[var(--brand-text-secondary)]">
-          {alertsError && <span>Alert status unavailable</span>}
-          {alertsLoading && <span>Loading alerts</span>}
+          {alertsError && <span>{t('display.unavailable')}</span>}
+          {alertsLoading && <span>{t('display.loading')}</span>}
           {!alertsError && !alertsLoading && unreadAlerts > 0 && (
-            <span className="text-amber-400">{unreadAlerts} Active Alert{unreadAlerts !== 1 ? 's' : ''}</span>
+            <span className="text-amber-400">{t('display.alerts', { count: unreadAlerts })}</span>
           )}
-          {!alertsError && !alertsLoading && unreadAlerts === 0 && <span className="text-[var(--brand-text-muted)]">No active alerts</span>}
+          {!alertsError && !alertsLoading && unreadAlerts === 0 && <span className="text-[var(--brand-text-muted)]">{t('display.none')}</span>}
         </div>
         <div className="flex items-center gap-3">
           {totalPages > 1 && (
             <div className="flex items-center gap-2">
-              <button onClick={() => { setPage(p => (p - 1 + totalPages) % totalPages); resetAutoPage() }} aria-label="Previous page of printers" className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">
+              <button onClick={() => { setPage(p => (p - 1 + totalPages) % totalPages); resetAutoPage() }} aria-label={t('display.prev')} className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">
                 <ChevronLeft size={16} aria-hidden="true" />
               </button>
               <div className="flex items-center gap-1">
@@ -254,12 +258,12 @@ export default function TVDashboard() {
                   />
                 ))}
               </div>
-              <button onClick={() => { setPage(p => (p + 1) % totalPages); resetAutoPage() }} aria-label="Next page of printers" className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">
+              <button onClick={() => { setPage(p => (p + 1) % totalPages); resetAutoPage() }} aria-label={t('display.next')} className="p-1 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
             </div>
           )}
-          <span className="text-[10px] text-[var(--brand-text-muted)]">Powered by O.D.I.N.</span>
+          <span className="text-[10px] text-[var(--brand-text-muted)]">{t('login.powered')}</span>
         </div>
       </div>
     </div>

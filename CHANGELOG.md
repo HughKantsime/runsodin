@@ -30,7 +30,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Changed
 
 - Your browser downloads only English and the language you use, so ODIN opens faster.
-- The menu, Printers (including setup, maintenance and cameras), Models, Profiles, Projects, the Print Archive, Jobs and the timeline, Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools, sign-in, password reset, Settings, Permissions, audit logs, licensing, branding and user administration now show more text in German, Spanish, Italian and Japanese.
+- The menu, Printers (including setup, maintenance and cameras), Models, Profiles, Projects, the Print Archive, Jobs and the timeline, Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log and printer utilization, Settings, Permissions, audit logs, licensing, branding and user administration now show more text in German, Spanish, Italian and Japanese.
 - PostgreSQL backups made with ODIN 2.11.0 can be restored after a later update changes the database schema.
 - Send Test Email now tells you whether the mail server accepted the message and explains what went wrong if it did not.
 

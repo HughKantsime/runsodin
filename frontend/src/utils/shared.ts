@@ -334,8 +334,6 @@ export function bambuSlotCounts(model?: string | null, machine_type?: string | n
 
 type BambuIdentity = { serial?: string | null; api_type?: string | null; model?: string | null; machine_type?: string | null }
 
-export const P3C_MONITORING = 'ODIN can monitor the P3C but cannot send prints to it yet.'
-
 export function isP3CSerial(serial?: string | null): boolean {
   return !!serial?.trim().startsWith('331')
 }
@@ -372,9 +370,6 @@ export function filamentSlotGroup(apiType: string | null | undefined, slotNumber
   }
   return null
 }
-
-/** Shown wherever a Bambu printer is added: the usual reason a connection fails. */
-export const BAMBU_LAN_NOTE = english('setupPrinter.current_bambu_firmware_only_accepts_odin')
 
 /** What to check when a connection test fails, by printer type. */
 export function connectionFailureHelp(apiType: string, t: Translate = english): string {

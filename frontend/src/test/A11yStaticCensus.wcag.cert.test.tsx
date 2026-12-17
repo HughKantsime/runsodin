@@ -225,7 +225,8 @@ it('F12-12.7-06 census: scope="col" exists only on a minority of table headers',
   // Electricity bands share one mapped, scoped header element.
   // Order print progress adds five scoped column headers and one model row header.
   // Filament demand adds one mapped column header and one material row header.
-  expect(summary.th_scope_col).toBe(36)
+  // Consumables, Print Log and Utilization now scope 7, 7 and 6 existing columns.
+  expect(summary.th_scope_col).toBe(56)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
@@ -233,7 +234,8 @@ it('F12-12.7-06 census: scope="col" exists only on a minority of table headers',
   expect(summary.th_total).toBe(142)
   expect(summary.th_scope_col * 2).toBeLessThan(summary.th_total)
   expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/FilamentDemand.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
-    'components/orders/OrderOwed.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx', 'pages/archives/Archives.tsx'])
+    'components/orders/OrderOwed.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx',
+    'pages/analytics/PrintLog.tsx', 'pages/analytics/Utilization.tsx', 'pages/archives/Archives.tsx', 'pages/inventory/Consumables.tsx'])
 })
 
 it('F12-12.7-07 census: role="progressbar" is on every progress-style bar', () => {

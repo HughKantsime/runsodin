@@ -87,8 +87,8 @@ it('keeps future waiting codes verbatim and labels reservations without losing s
 
 it('preserves English sentences and selects units, seconds and plate counts independently', () => {
   const t = translator('en')
-  expect(t('nextPrint.wait', { minutes: 2, count: 1 })).toBe('Counts are read at most every 2 minutes; the next read is possible in about 1 seconds.')
-  expect(t('nextPrint.reads', { count: 1 })).toBe('Counts are read at most every 1 minutes.')
+  expect(t('nextPrint.wait', { minutes: t('nextPrint.interval', { count: 2 }), count: 1 })).toBe('Counts are read at most every 2 minutes; the next read is possible in about 1 second.')
+  expect(t('nextPrint.reads', { count: 1 })).toBe('Counts are read at most every 1 minute.')
   expect(t('nextPrint.queue_all_suggested', { plates: '3 plates' })).toBe('Queue all suggested (3 plates)')
   expect(t('nextPrint.queue_next_products', { MAX_PRODUCTS: 100, plates: '100 plates' })).toBe('Queue next 100 products (100 plates)')
   expect(t('outside.bound_qualified', { print_job_id: 5 })).toBe('Outside print 5 bound and recipe qualified. Inspect the pieces before stock acceptance.')
@@ -96,7 +96,7 @@ it('preserves English sentences and selects units, seconds and plate counts inde
   const es = translator('es')
   expect(es('price.total_for_units', { count: 1 })).toBe('Total por 1 unidad')
   expect(es('price.bed_price_units_per_bed', { count: 1 })).toContain('1 unidad por placa')
-  expect(es('nextPrint.wait', { minutes: 2, count: 1 })).toContain('1 segundo.')
+  expect(es('nextPrint.wait', { minutes: es('nextPrint.interval', { count: 2 }), count: 1 })).toContain('1 segundo.')
   for (const count of [1, 2]) {
     expect(es('nextPrint.ready', { count, plates: es('nextPrint.plates', { count }), product: 'Mini' }))
       .toContain(count === 1 ? '1 placa, lista' : '2 placas, listas')
@@ -203,7 +203,43 @@ const settingsScreens = [
   'utils/auditSentence.ts',
 ]
 
+const frameScreens = [
+  'App.tsx',
+  'api/system.ts',
+  'components/shared/GlobalSearch.tsx',
+  'components/shared/ErrorBoundary.tsx',
+  'components/shared/GettingStartedChecklist.tsx',
+  'components/shared/KeyboardShortcutsModal.tsx',
+  'components/shared/ProBadge.tsx',
+  'components/shared/ProGate.tsx',
+  'components/shared/UpgradeBanner.tsx',
+  'components/ui/HelpTooltip.tsx',
+  'components/ui/MobileBottomNav.tsx',
+  'components/notifications/AlertBell.tsx',
+  ...['pages/auth', 'components/auth'].flatMap(path =>
+    ts.sys.readDirectory('src/' + path, ['.tsx', '.ts'], ['**/*.test.*']).map(file => file.slice(4))),
+]
+
+const inventoryAndDashboard = [
+  'pages/inventory/Consumables.tsx',
+  'components/reporting/EnergyWidget.tsx',
+  'pages/dashboard/TVDashboard.tsx',
+  'pages/dashboard/Overlay.tsx',
+  'pages/dashboard/SectionErrorBoundary.tsx',
+]
+
+const analyticsScreens = [
+  'pages/analytics/Analytics.tsx',
+  'pages/analytics/CostPerPrint.tsx',
+  'pages/analytics/PrintLog.tsx',
+  'pages/analytics/Utilization.tsx',
+  'pages/analytics/metricFormat.ts',
+]
+
 const screens = [
+  ...analyticsScreens,
+  ...inventoryAndDashboard,
+  ...frameScreens,
   ...settingsScreens,
   'components/layout/Sidebar.tsx',
   'components/layout/MobileHeader.tsx',
@@ -222,9 +258,6 @@ const screens = [
   'components/foundry/UnaccountedFilament.tsx',
   'pages/dashboard/Dashboard.tsx',
   'components/foundry/CameraView.tsx',
-  'components/auth/LoginContinuation.tsx',
-  'components/auth/RecoveryCodes.tsx',
-  'components/auth/SSOButton.tsx',
   'components/inventory/PrinterGramReading.tsx',
   'components/shared/ControlledAudience.tsx',
   'components/shared/ControlledPart.tsx',
@@ -232,8 +265,6 @@ const screens = [
   'components/ui/PageHeader.tsx',
   'components/ui/SpoolRing.tsx',
   'components/ui/StatusBadge.tsx',
-  'pages/auth/Login.tsx',
-  'pages/auth/ResetPassword.tsx',
   'pages/notifications/AlertGroupRow.tsx',
   'pages/notifications/AlertTitle.tsx',
   'pages/notifications/Alerts.tsx',
@@ -340,7 +371,9 @@ it('resolves all literal translation calls and uses every new key', () => {
       const key = node.arguments[0]
       if (!key || !ts.isStringLiteralLike(key)) return
       used.add(key.text)
-      if (!settingsScreens.includes(file.slice(4)) && !/^src\/(pages|components)\/(jobs|orders|models|archives|printers)\//.test(file)) return
+      if (!settingsScreens.includes(file.slice(4)) && !frameScreens.includes(file.slice(4)) && !inventoryAndDashboard.includes(file.slice(4)) &&
+        !analyticsScreens.includes(file.slice(4)) &&
+        !/^src\/(pages|components)\/(jobs|orders|models|archives|printers)\//.test(file)) return
       // These tokens are replaced by React elements at render time.
       if (['general.apply_reporting', 'general.upgrade_finish', 'general.upgrade_real_times', 'general.upgrade_planning', 'notify.register_app',
         'rack.last', 'plate.at', 'jobs.unresolved', 'jobs.checked', 'upload.pieces', 'library.link_to_see_cost_and_price', 'library.actual_cost_over_count_prints'].includes(key.text)) return
@@ -370,6 +403,8 @@ it('resolves all literal translation calls and uses every new key', () => {
 
 // Theme and hardware names, units, version and count prefixes, priority and close glyph.
 const exceptions = new Set([
+  // Product names, ODIN's expanded name, and example username and license format.
+  'PRO', 'Bambu Lab', 'Prusa', 'Klipper', 'Orchestrated Dispatch & Inventory Network', 'admin', 'ODIN-XXXX-XXXX-XXXX-XXXX',
   // The stored English branding defaults.
   'Scheduler', 'System Online',
   // Literal activation examples and addresses, CSV headers, font specimens and code samples.
@@ -377,7 +412,7 @@ const exceptions = new Set([
   'username,email,password,role', 'Aa Bb Cc 0123456789', 'const printer = await connect("192.168.1.100")', 'printer.status = "idle"',
   'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam.',
   // Units, file patterns, webhook addresses and credential formats, example field key.
-  'GiB', '*.old.3mf', 'https://discord.com/api/webhooks/...', 'https://hooks.slack.com/services/...', 'https://ntfy.sh/your-topic',
+  '/kWh', 'GiB', '*.old.3mf', 'https://discord.com/api/webhooks/...', 'https://hooks.slack.com/services/...', 'https://ntfy.sh/your-topic',
   'bot_token|chat_id', 'user_key|api_token', 'phone_number_id|recipient_phone|access_token', '@BotFather', '@userinfobot',
   '· HTTP', 'purchase_order', 'admin@example.com',
   // Identity provider names, protocols, URL examples and callback paths.
@@ -411,7 +446,7 @@ it('keeps visible English out of the daily screens', () => {
       } else if (ts.isBinaryExpression(node)) expression(node.right)
     }
     walk(source, node => {
-      if (ts.isCallExpression(node) && /^(confirm|toast(?:\.(?:error|success))?|setError|setTestMessage|setSubmitError|setCameraMessage|setFailure|setAlertPrefsError|setSmtpError|window\.confirm|setRangeError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
+      if (ts.isCallExpression(node) && /^(alert|setTierError|confirm|toast(?:\.(?:error|success))?|setError|setTestMessage|setSubmitError|setCameraMessage|setFailure|setAlertPrefsError|setSmtpError|window\.confirm|setRangeError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
         if (node.arguments[0]) expression(node.arguments[0])
       }
       if (ts.isJsxText(node)) check(node, node.text)

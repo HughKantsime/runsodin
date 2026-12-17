@@ -1,3 +1,4 @@
+import { useTranslation } from './contexts/I18nContext'
 import { CurrencyProvider } from './contexts/DisplayCurrency'
 import { FleetSummary } from './components/foundry/Floor'
 // Self-hosted fonts (GDPR — no Google Fonts CDN)
@@ -83,6 +84,7 @@ import NotFound from './components/layout/NotFound'
 
 
 export default function App() {
+  const { t } = useTranslation()
 
   useWebSocket()
   const { showHelp, setShowHelp } = useKeyboardShortcuts()
@@ -138,7 +140,7 @@ export default function App() {
       <div className="h-screen flex flex-col md:flex-row overflow-hidden">
         {/* Skip to content — WCAG 2.4.1 */}
         <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:bg-[var(--brand-primary)] focus:text-[var(--brand-on-primary)] focus:rounded-lg focus:text-sm">
-          Skip to content
+          {t('frame.skip')}
         </a>
 
         {/* Mobile header with hamburger */}
@@ -153,7 +155,7 @@ export default function App() {
         {/* Main content */}
         <div className="flex-1 flex flex-col overflow-hidden mb-[calc(3.5rem+env(safe-area-inset-bottom))] md:mb-0">
           {/* Desktop search header */}
-          <div className="hidden md:flex items-center justify-end gap-3 px-4 py-2 border-b border-[var(--brand-card-border)]" role="toolbar" aria-label="Global actions" style={{ backgroundColor: 'var(--brand-content-bg)' }}>
+          <div className="hidden md:flex items-center justify-end gap-3 px-4 py-2 border-b border-[var(--brand-card-border)]" role="toolbar" aria-label={t('frame.actions')} style={{ backgroundColor: 'var(--brand-content-bg)' }}>
             <FleetSummary />
             <GlobalSearch />
             <ThemeToggle />
@@ -205,7 +207,7 @@ export default function App() {
           <Toast />
       {showHelp && <KeyboardShortcutsModal onClose={() => setShowHelp(false)} />}
             <EmergencyStop />
-            <div className="text-center py-4 text-[10px] text-[var(--brand-text-muted)] select-none">Powered by O.D.I.N.</div>
+            <div className="text-center py-4 text-[10px] text-[var(--brand-text-muted)] select-none">{t('login.powered')}</div>
             {/* Spacer for mobile bottom nav */}
             <div className="h-14 md:hidden" />
           </main>

@@ -1,3 +1,6 @@
+import { renderNamed } from '../../i18n/renderNamed'
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import { canAccessPage } from '../../permissions'
 import { Modal } from '../ui'
 
@@ -12,27 +15,27 @@ interface ShortcutGroup {
   items: ShortcutItem[]
 }
 
-const shortcuts: ShortcutGroup[] = [
-  { category: 'Navigation (press g then letter)', items: [
-    { keys: ['g', 'd'], action: 'Dashboard' },
-    { keys: ['g', 'j'], action: 'Jobs' },
-    { keys: ['g', 'p'], action: 'Printers' },
-    { keys: ['g', 'c'], action: 'Cameras' },
-    { keys: ['g', 'u'], action: 'Upload' },
-    { keys: ['g', 'm'], action: 'Models' },
-    { keys: ['g', 's'], action: 'Spools' },
-    { keys: ['g', 'o'], action: 'Orders' },
-    { keys: ['g', 'a'], action: 'Analytics' },
-    { keys: ['g', 't'], action: 'Timeline' },
-    { keys: ['g', 'l'], action: 'Alerts' },
-    { keys: ['g', 'x'], action: 'Settings', page: 'settings' },
+const shortcuts = (t: Translate): ShortcutGroup[] => [
+  { category: t('frame.navigation'), items: [
+    { keys: ['g', 'd'], action: t('nav.dashboard') },
+    { keys: ['g', 'j'], action: t('nav.jobs') },
+    { keys: ['g', 'p'], action: t('nav.printers') },
+    { keys: ['g', 'c'], action: t('nav.cameras') },
+    { keys: ['g', 'u'], action: t('nav.upload') },
+    { keys: ['g', 'm'], action: t('nav.models') },
+    { keys: ['g', 's'], action: t('nav.spools') },
+    { keys: ['g', 'o'], action: t('nav.orders') },
+    { keys: ['g', 'a'], action: t('nav.analytics') },
+    { keys: ['g', 't'], action: t('nav.timeline') },
+    { keys: ['g', 'l'], action: t('nav.alerts') },
+    { keys: ['g', 'x'], action: t('nav.settings'), page: 'settings' },
   ]},
-  { category: 'Actions', items: [
-    { keys: ['⌘', 'K'], action: 'Global search' },
-    { keys: ['?'], action: 'Show this help' },
-    { keys: ['Esc'], action: 'Close modal / cancel' },
-    { keys: ['f'], action: 'Control Room mode (on Cameras page)' },
-    { keys: ['n'], action: 'New item (Upload on Jobs/Models, context action on Spools/Orders)' },
+  { category: t('common.actions'), items: [
+    { keys: ['⌘', 'K'], action: t('frame.global') },
+    { keys: ['?'], action: t('frame.show_help') },
+    { keys: ['Esc'], action: t('frame.cancel') },
+    { keys: ['f'], action: t('frame.control_room') },
+    { keys: ['n'], action: t('frame.new_item') },
   ]},
 ]
 
@@ -41,17 +44,18 @@ interface KeyboardShortcutsModalProps {
 }
 
 export default function KeyboardShortcutsModal({ onClose }: KeyboardShortcutsModalProps) {
+  const { t } = useTranslation()
   return (
-    <Modal isOpen={true} onClose={onClose} title="Keyboard Shortcuts" size="lg" mobileSheet={false}>
+    <Modal isOpen={true} onClose={onClose} title={t('frame.shortcuts')} size="lg" mobileSheet={false}>
       <div className="space-y-5">
-        {shortcuts.map(group => (
-          <div key={group.category}>
+        {shortcuts(t).map(group => (
+          <div key={group.items[0].keys[0]}>
             <h3 className="text-xs font-medium text-[var(--brand-text-secondary)] uppercase tracking-wider mb-2">
               {group.category}
             </h3>
             <div className="space-y-1.5">
               {group.items.filter(item => !item.page || canAccessPage(item.page)).map(item => (
-                <div key={item.action} className="flex items-center justify-between py-1">
+                <div key={item.keys.join('-')} className="flex items-center justify-between py-1">
                   <span className="text-sm text-[var(--brand-text-muted)]">{item.action}</span>
                   <div className="flex items-center gap-1">
                     {item.keys.map((key, i) => (
@@ -70,7 +74,7 @@ export default function KeyboardShortcutsModal({ onClose }: KeyboardShortcutsMod
         ))}
       </div>
       <div className="pt-3 border-t border-[var(--brand-card-border)] text-center mt-4">
-        <span className="text-xs text-[var(--brand-text-muted)]">Press <kbd className="px-1 py-0.5 text-xs font-mono bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md">?</kbd> to toggle this help</span>
+        <span className="text-xs text-[var(--brand-text-muted)]">{renderNamed(t('frame.toggle'), { key: <kbd className="px-1 py-0.5 text-xs font-mono bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md">?</kbd> })}</span>
       </div>
     </Modal>
   )

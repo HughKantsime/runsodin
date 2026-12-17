@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -10,6 +11,7 @@ import type { SlicerArrival, User } from '../../types'
 import { connectionFile, setupSteps, slicerCentersQuery, slicers, verifiedDownloads, type Slicer, type DownloadSlicer } from './slicerConnection'
 
 function DownloadConnection({ slicer, address, token, id }: { slicer: DownloadSlicer; address: string; token: string; id: number }) {
+  const { t } = useTranslation()
   const [parent, setParent] = useState('')
   const download = () => {
     const file = connectionFile(slicer, address, token, parent.trim(), id)
@@ -21,16 +23,17 @@ function DownloadConnection({ slicer, address, token, id }: { slicer: DownloadSl
     setTimeout(() => URL.revokeObjectURL(url), 0)
   }
   return <div className="space-y-3">
-    <p>A connection file contains your API key. Keep it private.</p>
-    <Input label="Installed printer preset name" value={parent} onChange={e => setParent(e.target.value)} />
-    <Button variant="secondary" disabled={!parent.trim()} onClick={download}>Download connection file</Button>
+    <p>{t('slicerSetup.private')}</p>
+    <Input label={t('slicerSetup.preset_name')} value={parent} onChange={e => setParent(e.target.value)} />
+    <Button variant="secondary" disabled={!parent.trim()} onClick={download}>{t('slicerSetup.download')}</Button>
     <p>{slicer === 'SuperSlicer' || slicer === 'PrusaSlicer'
-      ? 'In the File menu, choose Import, then Import Config Bundle.'
-      : 'Use Import Configs and select the downloaded printer preset.'}</p>
+      ? t('slicerSetup.bundle')
+      : t('slicerSetup.configs')}</p>
   </div>
 }
 
 export default function ConnectSlicer({ user }: { user?: User }) {
+  const { t } = useTranslation()
   const phone = useMediaQuery('(max-width: 639px)')
   const [slicer, setSlicer] = useState<Slicer>('OrcaSlicer')
   const [arrival, setArrival] = useState<SlicerArrival>('library')
@@ -71,68 +74,68 @@ export default function ConnectSlicer({ user }: { user?: User }) {
       })
       setCreated({ token, id })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create the slicer key. Try again.')
+      setError(err instanceof Error ? err.message : t('slicerSetup.failed'))
     } finally { setPending(false) }
   }
   const form = created ? <section className="space-y-3">
-    <h2>Your API key</h2>
-    <p>Copy this key now. It’s shown only once.</p>
+    <h2>{t('slicerSetup.key')}</h2>
+    <p>{t('slicerSetup.once')}</p>
     <code className="block break-all select-all rounded bg-[var(--brand-input-bg)] p-3">{created.token}</code>
     <div className="flex flex-wrap gap-2">
       <Button variant="secondary" onClick={async () => {
-        try { await navigator.clipboard.writeText(created.token); setMessage('Key copied.') }
-        catch { setMessage('Select the key and copy it manually.') }
-      }}>Copy key</Button>
-      <Link to="/account" className="self-center underline">Done</Link>
+        try { await navigator.clipboard.writeText(created.token); setMessage(t('slicerSetup.copied')) }
+        catch { setMessage(t('slicerSetup.manual')) }
+      }}>{t('slicerSetup.copy')}</Button>
+      <Link to="/account" className="self-center underline">{t('common.done')}</Link>
     </div>
     <p role="status">{message}</p>
     {slicer !== 'Cura' && verifiedDownloads[slicer] && <DownloadConnection
       slicer={slicer} address={address} token={created.token} id={created.id} />}
   </section> : <form onSubmit={create} className="space-y-3">
-    <Select label="When a file arrives" value={arrival} disabled={pending} onChange={e => setArrival(e.target.value as SlicerArrival)}>
-      <option value="library">Save to library</option>
-      {canQueue && <option value="queue">Add to print queue</option>}
-      {canReview && <option value="education">Send to teacher for review</option>}
+    <Select label={t('slicerSetup.arrival')} value={arrival} disabled={pending} onChange={e => setArrival(e.target.value as SlicerArrival)}>
+      <option value="library">{t('apiToken.library')}</option>
+      {canQueue && <option value="queue">{t('slicerSetup.queue')}</option>}
+      {canReview && <option value="education">{t('slicerSetup.teacher')}</option>}
     </Select>
     {arrival === 'queue' && <>
-      <Select label="Printer (optional)" value={printer} disabled={pending} onChange={e => setPrinter(e.target.value)}>
-        <option value="">Any printer</option>
+      <Select label={t('slicerSetup.printer')} value={printer} disabled={pending} onChange={e => setPrinter(e.target.value)}>
+        <option value="">{t('jobForm.any_printer')}</option>
         {fleet.data?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </Select>
-      {fleet.isError && <p role="alert">Couldn’t load your printers. You can still choose Any printer.</p>}
-      <p>Upload holds the job in the queue. Upload and print requests a start under your usual approval and printer settings.</p>
+      {fleet.isError && <p role="alert">{t('slicerSetup.printers_failed')}</p>}
+      <p>{t('slicerSetup.start')}</p>
     </>}
     {arrival === 'education' && <>
-      <Select label="Cost center" value={center} disabled={pending} onChange={e => setCenter(e.target.value)}>
-        <option value="">Choose a cost center</option>
+      <Select label={t('slicerSetup.center')} value={center} disabled={pending} onChange={e => setCenter(e.target.value)}>
+        <option value="">{t('slicerSetup.select')}</option>
         {choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </Select>
-      <p>Send a sliced 3MF file for teacher review.</p>
-      {centers.isError && <p role="alert">Couldn’t load your cost centers. Reopen this page to try again.</p>}
+      <p>{t('slicerSetup.submit')}</p>
+      {centers.isError && <p role="alert">{t('slicerSetup.centers_failed')}</p>}
     </>}
-    {eduLicense && capabilities.isError && <p role="alert">Couldn’t check your access to teacher review. Reopen this page to try again.</p>}
+    {eduLicense && capabilities.isError && <p role="alert">{t('slicerSetup.review_failed')}</p>}
     {error && <p role="alert">{error}</p>}
-    <Button type="submit" disabled={!allowed} loading={pending}>Create slicer key</Button>
+    <Button type="submit" disabled={!allowed} loading={pending}>{t('slicerSetup.create')}</Button>
   </form>
   return <div className="min-w-0 max-w-3xl p-4 md:p-6">
-    <Link to="/account" className="underline">Account</Link>
-    <PageHeader title="Connect a slicer" />
+    <Link to="/account" className="underline">{t('nav.account')}</Link>
+    <PageHeader title={t('slicerSetup.connect')} />
     <Card><div className="min-w-0 space-y-4 text-sm">
-      <Select label="Slicer" value={slicer} disabled={pending || !!created} onChange={e => setSlicer(e.target.value as Slicer)}>
+      <Select label={t('slicerSetup.slicer')} value={slicer} disabled={pending || !!created} onChange={e => setSlicer(e.target.value as Slicer)}>
         {slicers.map(name => <option key={name}>{name}</option>)}
       </Select>
-      {phone && editable && <p>Paste the key into the slicer on your computer.</p>}
-      {slicer === 'Cura' ? <p>Cura’s OctoPrint Connection plugin needs a connection check that ODIN doesn’t support yet.</p>
+      {phone && editable && <p>{t('slicerSetup.paste')}</p>}
+      {slicer === 'Cura' ? <p>{t('slicerSetup.cura')}</p>
         : editable ? form
-        : <p>Ask an administrator for permission to upload files before creating a slicer key.</p>}
+        : <p>{t('slicerSetup.permission')}</p>}
       <section className="space-y-2">
-        <h2>Set up {slicer}</h2>
+        <h2>{t('slicerSetup.setup', { slicer })}</h2>
         {slicer !== 'Cura' && <div>
-          <p>Host address</p>
+          <p>{t('slicerSetup.address')}</p>
           <code className="block break-all select-all">{address}</code>
         </div>}
-        <ol className="list-decimal space-y-1 pl-5">{setupSteps(slicer).map(step => <li key={step}>{step}</li>)}</ol>
-        {slicer !== 'Cura' && !verifiedDownloads[slicer] && <p>Connection file not yet verified in {slicer}. Use the steps above.</p>}
+        <ol className="list-decimal space-y-1 pl-5">{setupSteps(slicer, t).map((step, index) => <li key={index}>{step}</li>)}</ol>
+        {slicer !== 'Cura' && !verifiedDownloads[slicer] && <p>{t('slicerSetup.unverified', { slicer })}</p>}
       </section>
     </div></Card>
   </div>

@@ -1,4 +1,6 @@
 import './preloadLocales'
+import Setup from '../pages/auth/Setup'
+import Consumables from '../pages/inventory/Consumables'
 import Spools from '../pages/inventory/Spools'
 import Upload from '../pages/jobs/Upload'
 import PrinterDetail from '../pages/printers/PrinterDetail'
@@ -68,6 +70,9 @@ import TraySettings from '../components/printers/TraySettings'
 import App from '../App'
 import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
+import Analytics from '../pages/analytics/Analytics'
+import analyticsWire from '../test-fixtures/cert-E-ana-analytics.json'
+import failuresWire from '../test-fixtures/cert-E-ana-failures.json'
 import PrintLog from '../pages/analytics/PrintLog'
 import Visit from '../pages/printers/Visit'
 import Jobs from '../pages/jobs/Jobs'
@@ -202,6 +207,116 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s first setup at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ has_users: false })))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const view = mount(<I18nProvider localOnly><Setup /></I18nProvider>, undefined, '/setup')
+        for (const [index, label] of [t('wizard.start'), t('wizard.create')].entries()) {
+          const button = await view.findByRole('button', { name: label })
+          expect(button).toBeVisible()
+          const html = view.container.innerHTML
+          for (const width of [360, 1280]) {
+            await page.setViewportSize({ width, height: 800 })
+            await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/setup">${html}</main></body></html>`)
+            expect(await page.getByRole('button', { name: label }).isVisible()).toBe(true)
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+            expect(await page.locator('button, h1, h2, p, label').evaluateAll(elements => elements.every(el => {
+              const rect = el.getBoundingClientRect()
+              return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+            }))).toBe(true)
+          }
+          if (index === 0) fireEvent.click(button)
+        }
+        view.unmount()
+      }
+    } finally {
+      await page.close()
+      vi.unstubAllGlobals()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each(['de', 'it'] as const)('fits %s consumables at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(permissions, 'canDo').mockImplementation(action => action !== 'products.edit')
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+        client.setQueryData(['consumables', ''], [{ id: 1, name: 'M4', unit: 'box', current_stock: 2, status: 'active' }])
+        const view = mount(<I18nProvider localOnly><Consumables /></I18nProvider>, client, '/consumables')
+        expect(await view.findByRole('button', { name: t('supply.add') })).toBeVisible()
+        expect(await view.findByTitle(t('supply.adjust_stock'))).toBeVisible()
+        const html = view.container.innerHTML
+        view.unmount()
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/consumables">${html}</main></body></html>`)
+          expect(await page.getByRole('button', { name: t('supply.add') }).isVisible()).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+          expect(await page.locator('h1, button, select, input').evaluateAll(elements => elements.every(el => {
+            // A wide table scrolls inside its own card.
+            for (let box = el.closest('table')?.parentElement; box; box = box.parentElement) {
+              if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX)) return true
+            }
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+          }))).toBe(true)
+        }
+      }
+    } finally {
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each(['de', 'it'] as const)('fits %s Analytics at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'getEnergyRate').mockResolvedValue({ energy_cost_per_kwh: 0.2 })
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+        client.setQueryData(['analytics', 30], analyticsWire)
+        client.setQueryData(['failure-analytics', 30], failuresWire)
+        const view = mount(<I18nProvider localOnly><Analytics /></I18nProvider>, client, '/analytics')
+        expect(await view.findByText(t('metrics.subtitle'))).toBeVisible()
+        expect(await view.findByText(t('metrics.ranked'))).toBeVisible()
+        const html = view.container.innerHTML
+        view.unmount()
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/analytics">${html}</main></body></html>`)
+          expect(await page.getByText(t('metrics.subtitle')).isVisible()).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+          expect(await page.locator('h1, h3, select, th').evaluateAll(elements => elements.every(el => {
+            // A wide table scrolls inside its own card.
+            for (let box = el.closest('table')?.parentElement; box; box = box.parentElement) {
+              if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX)) return true
+            }
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+          }))).toBe(true)
+        }
+      }
+    } finally {
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
 
   it.each(['de', 'it'] as const)('fits the %s license screen at 360 and 1280 px', async locale => {
     localStorage.setItem('odin-locale', locale)

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { Link, useSearchParams } from 'react-router-dom'
 import ConnectSlicer from './ConnectSlicer'
 import { UserRound } from 'lucide-react'
@@ -11,6 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { User } from '../../types'
 
 export default function Account() {
+  const { t } = useTranslation()
   const { data: user } = useQuery<User>({ queryKey: ['auth', 'me'], enabled: false })
   const [sessionVersion, setSessionVersion] = useState(0)
   const [params] = useSearchParams()
@@ -18,13 +20,13 @@ export default function Account() {
     return <ConnectSlicer key={user?.id} user={user} />
   }
   return <div className="p-4 md:p-6" key={user?.id}>
-    <PageHeader icon={UserRound} title="Account" subtitle={user?.username} />
+    <PageHeader icon={UserRound} title={t('nav.account')} subtitle={user?.username} />
     <div className="max-w-3xl space-y-4">
       {user?.has_local_password !== undefined && <PasswordCard hasLocalPassword={user.has_local_password}
         onChanged={() => setSessionVersion(version => version + 1)} />}
       <Card><MFASetup principalKey={user?.id} /></Card>
       <Card>
-        <Link to="?tab=slicer" className="font-medium text-[var(--brand-text-primary)] underline">Connect a slicer</Link>
+        <Link to="?tab=slicer" className="font-medium text-[var(--brand-text-primary)] underline">{t('slicerSetup.connect')}</Link>
       </Card>
       <Card><APITokenManager user={user} /></Card>
       <Card><SessionManager key={sessionVersion} /></Card>

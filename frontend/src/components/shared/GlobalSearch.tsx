@@ -1,3 +1,5 @@
+import { jobStatusLabel } from '../jobs/jobUtils'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, X, Package, ListTodo, Printer, Database } from 'lucide-react'
@@ -44,6 +46,7 @@ function Highlight({ text, query }: HighlightProps) {
 // Rendered twice (desktop header and MobileHeader): each instance needs its own ids so its
 // label and results list stay associated with its own input.
 export default function GlobalSearch({ id = 'global-search' }: { id?: string } = {}) {
+  const { t } = useTranslation()
   const resultsId = `${id}-results`
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResults | null>(null)
@@ -134,7 +137,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
       {/* Search Input */}
       <div className="relative" role="search">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)]" aria-hidden="true" />
-        <label htmlFor={id} className="sr-only">Search printers, jobs, models, spools, orders, products</label>
+        <label htmlFor={id} className="sr-only">{t('frame.search')}</label>
         <input
           id={id}
           ref={inputRef}
@@ -142,7 +145,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setIsOpen(true)}
-          placeholder="Search... (⌘K)"
+          placeholder={t('frame.placeholder')}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={isOpen && query.length >= 2}
@@ -154,7 +157,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
           <button
             onClick={() => { setQuery(''); setResults(null) }}
             className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]"
-            aria-label="Clear search"
+            aria-label={t('common.clear_search')}
           >
             <X size={14} />
           </button>
@@ -163,22 +166,22 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
 
       {/* Results Dropdown */}
       {isOpen && query.length >= 2 && (
-        <div id={resultsId} role="listbox" aria-label="Search results" className="absolute top-full left-0 right-0 md:w-80 mt-2 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-xl z-50 max-h-96 overflow-auto">
+        <div id={resultsId} role="listbox" aria-label={t('frame.results')} className="absolute top-full left-0 right-0 md:w-80 mt-2 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-xl z-50 max-h-96 overflow-auto">
           {loading ? (
-            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">Searching...</div>
+            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.searching')}</div>
           ) : totalResults === 0 ? (
-            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">No results for "{query}"</div>
+            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.no_results', { query })}</div>
           ) : (
             <>
               {(['orders', 'products'] as const).map(group => results![group].length > 0 && (
                 <div key={group}>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{group === 'orders' ? 'Orders' : 'Products'}</div>
+                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{group === 'orders' ? t('nav.orders') : t('nav.products')}</div>
                   {results![group].map(item => <button key={`${group}-${item.id}`} aria-label={item.name} onClick={() => handleSelect(group === 'orders' ? 'order' : 'product', item.id)} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"><Package size={14} /><span className="truncate"><Highlight text={item.name} query={query} /></span></button>)}
                 </div>
               ))}
               {results!.models.length > 0 && (
                 <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">Models</div>
+                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.models')}</div>
                   {results!.models.map((item) => (
                     <button
                       key={`model-${item.id}`}
@@ -193,7 +196,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
               )}
               {results!.jobs.length > 0 && (
                 <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">Jobs</div>
+                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.jobs')}</div>
                   {results!.jobs.map((item) => (
                     <button
                       key={`job-${item.id}`}
@@ -206,14 +209,14 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
                         item.status === 'completed' ? 'bg-green-900/50 text-green-400' :
                         item.status === 'failed' ? 'bg-red-900/50 text-red-400' :
                         'bg-[var(--brand-surface)] text-[var(--brand-text-secondary)]'
-                      }`}>{item.status}</span>
+                      }`}>{item.status && jobStatusLabel(item.status, t)}</span>
                     </button>
                   ))}
                 </div>
               )}
               {results!.spools.length > 0 && (
                 <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">Spools</div>
+                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.spools')}</div>
                   {results!.spools.map((item) => (
                     <button
                       key={`spool-${item.id}`}
@@ -228,7 +231,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
               )}
               {results!.printers.length > 0 && (
                 <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">Printers</div>
+                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.printers')}</div>
                   {results!.printers.map((item) => (
                     <button
                       key={`printer-${item.id}`}

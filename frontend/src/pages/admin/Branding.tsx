@@ -261,7 +261,7 @@ export default function Branding() {
       case 'sidebar_bg': return t('branding.sidebar_bg')
       case 'sidebar_active_text': return t('branding.sidebar_active_text')
       case 'sidebar_active_bg': return t('branding.sidebar_active_bg')
-      default: return code.replace(/_/g, ' ')
+      default: return code
     }
   }
   const contrastWarnings = brandingContrastWarnings(draft)

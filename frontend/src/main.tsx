@@ -1,10 +1,11 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter } from 'react-router-dom'
+import { BrowserRouter, useLocation } from 'react-router-dom'
 import { sharePrinterData } from './utils/printerLiveValues'
 import App from './App'
 import OIDCBootstrap from './components/auth/OIDCBootstrap'
+import ErrorBoundary from './components/shared/ErrorBoundary'
 import { BrandingProvider } from './BrandingContext'
 import { LicenseProvider } from './LicenseContext'
 import { I18nProvider } from './contexts/I18nContext'
@@ -37,18 +38,26 @@ if ('serviceWorker' in navigator) {
   })
 }
 
+function LocalizedApp({ pendingLocale }: { pendingLocale?: Promise<Locale> }) {
+  const { pathname } = useLocation()
+  const localOnly = ['/login', '/setup', '/reset-password', '/tv'].includes(pathname) || pathname.startsWith('/overlay/')
+  return <I18nProvider pendingLocale={pendingLocale} localOnly={localOnly}><App /></I18nProvider>
+}
+
 function renderApp(pendingLocale?: Promise<Locale>) {
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-      <OIDCBootstrap>
-        <QueryClientProvider client={queryClient}>
-          <BrowserRouter>
-            <BrandingProvider><LicenseProvider><OrgProvider>
-              <I18nProvider pendingLocale={pendingLocale}><App /></I18nProvider>
-            </OrgProvider></LicenseProvider></BrandingProvider>
-          </BrowserRouter>
-        </QueryClientProvider>
-      </OIDCBootstrap>
+      <ErrorBoundary>
+        <OIDCBootstrap pendingLocale={pendingLocale}>
+          <QueryClientProvider client={queryClient}>
+            <BrowserRouter>
+              <BrandingProvider><LicenseProvider><OrgProvider>
+                <LocalizedApp pendingLocale={pendingLocale} />
+              </OrgProvider></LicenseProvider></BrandingProvider>
+            </BrowserRouter>
+          </QueryClientProvider>
+        </OIDCBootstrap>
+      </ErrorBoundary>
     </React.StrictMode>,
   )
 }

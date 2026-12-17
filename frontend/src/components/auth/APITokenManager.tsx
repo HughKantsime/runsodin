@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
 import { useState, useEffect } from 'react'
 import { Key, Plus, Trash2, Copy, CheckCircle, AlertTriangle, Clock, Loader2 } from 'lucide-react'
@@ -9,31 +11,33 @@ import type { ApiToken, ManagedSquareGrant, Printer, User } from '../../types'
 import { slicerCentersQuery } from '../../pages/auth/slicerConnection'
 import { useLicense } from '../../LicenseContext'
 
-const AVAILABLE_SCOPES = [
-  { value: 'read:printers', label: 'Read Printers' },
-  { value: 'write:printers', label: 'Write Printers' },
-  { value: 'read:jobs', label: 'Read Jobs' },
-  { value: 'write:jobs', label: 'Write Jobs' },
-  { value: 'read:spools', label: 'Read Spools' },
-  { value: 'write:spools', label: 'Write Spools' },
-  { value: 'write:tag_scan', label: 'Tag reader scans — Lets a tag reader report scans. Nothing else.' },
-  { value: 'read:models', label: 'Read Models' },
-  { value: 'write:models', label: 'Write Models' },
-  { value: 'write:production', label: 'Record production inspections and send accepted stock to Square' },
-  { value: 'read:analytics', label: 'Read Analytics' },
-  { value: 'read:cameras', label: 'Read Cameras (OBS overlay only: must be the sole scope, up to 365 days)' },
-  { value: 'read:education', label: 'Read Education' },
-  { value: 'write:education', label: 'Write Education' },
-  { value: 'admin', label: 'Full Admin' },
+const scopeOptions = (t: Translate) => [
+  { value: 'read:printers', label: t('apiToken.read_printers') },
+  { value: 'write:printers', label: t('apiToken.write_printers') },
+  { value: 'read:jobs', label: t('apiToken.read_jobs') },
+  { value: 'write:jobs', label: t('apiToken.write_jobs') },
+  { value: 'read:spools', label: t('apiToken.read_spools') },
+  { value: 'write:spools', label: t('apiToken.write_spools') },
+  { value: 'write:tag_scan', label: t('apiToken.scans') },
+  { value: 'read:models', label: t('apiToken.read_models') },
+  { value: 'write:models', label: t('apiToken.write_models') },
+  { value: 'write:production', label: t('apiToken.inspect') },
+  { value: 'read:analytics', label: t('apiToken.read_analytics') },
+  { value: 'read:cameras', label: t('apiToken.read_cameras') },
+  { value: 'read:education', label: t('apiToken.read_education') },
+  { value: 'write:education', label: t('apiToken.write_education') },
+  { value: 'admin', label: t('apiToken.admin') },
 ]
 
 function SlicerDestination({ token, user }: { token: ApiToken; user?: User }) {
+  const { t } = useTranslation()
   if (user?.id != null) return <NamedSlicerDestination token={token} user={user} />
-  if (token.arrival === 'education') return 'Teacher review'
-  return token.printer_id == null ? 'Print queue · Any printer' : 'Print queue · a printer'
+  if (token.arrival === 'education') return t('apiToken.review')
+  return token.printer_id == null ? t('apiToken.any') : t('apiToken.printer')
 }
 
 function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const audience = [user.id, user.role, user.group_id]
   const fleet = client.getQueryData<Printer[]>(['slicer-printers', ...audience])
@@ -49,20 +53,21 @@ function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }
     enabled: token.arrival === 'education' && token.cost_center_id != null })
   if (token.arrival === 'education') {
     const center = centers.data?.find(item => item.id === token.cost_center_id)
-    if (center) return 'Teacher review · ' + center.name
-    return centers.isLoading ? 'Teacher review' : 'Teacher review · Cost center unavailable'
+    if (center) return t('apiToken.center', { name: center.name })
+    return centers.isLoading ? t('apiToken.review') : t('apiToken.missing_center')
   }
-  if (token.printer_id == null) return 'Print queue · Any printer'
-  if (printer.data) return 'Print queue · ' + printer.data.name
-  if (printer.error && 'status' in printer.error && printer.error.status === 404) return 'Print queue · a printer that was removed'
-  return printer.isError ? 'Print queue · Printer unavailable' : 'Print queue'
+  if (token.printer_id == null) return t('apiToken.any')
+  if (printer.data) return t('apiToken.target', { name: printer.data.name })
+  if (printer.error && 'status' in printer.error && printer.error.status === 404) return t('apiToken.removed')
+  return printer.isError ? t('apiToken.unavailable') : t('apiToken.queue')
 }
 
 export default function APITokenManager({ user }: { user?: User }) {
+  const { t, formatLocale } = useTranslation()
   const license = useLicense()
   const role = getCurrentUser()?.role
   const isAdmin = role === 'admin'
-  const availableScopes = AVAILABLE_SCOPES.filter(scope =>
+  const availableScopes = scopeOptions(t).filter(scope =>
     (scope.value !== 'admin' || isAdmin)
     && (scope.value !== 'write:production' || isAdmin || role === 'operator')
     && (scope.value !== 'write:tag_scan' || isAdmin || role === 'operator'))
@@ -83,7 +88,7 @@ export default function APITokenManager({ user }: { user?: User }) {
     try {
       const data = await apiTokens.list(isAdmin)
       setTokens(data)
-    } catch { setError('Unable to load API tokens. Try again.') }
+    } catch { setError(t('apiToken.load')) }
     setLoading(false)
   }
 
@@ -104,7 +109,7 @@ export default function APITokenManager({ user }: { user?: User }) {
   }, [tokens, now])
 
   const handleSquareSetup = async (id: number, enabled: boolean) => {
-    if (enabled && !window.confirm("Allow this token to map new products to Square and record their first stock baseline in ODIN?")) return
+    if (enabled && !window.confirm(t('apiToken.allow'))) return
     setActionLoading(true)
     setError('')
     try {
@@ -113,7 +118,7 @@ export default function APITokenManager({ user }: { user?: User }) {
         .map(token => token.id === id ? { ...token, scopes: updated.scopes } : token))
     } catch (error) {
       setError(error instanceof Error && 'detail' in error && typeof error.detail === 'string'
-        ? error.detail : 'Unable to change Square setup permission. Reload the token list and try again.')
+        ? error.detail : t('apiToken.change_failed'))
     }
     finally { setActionLoading(false) }
   }
@@ -122,7 +127,7 @@ export default function APITokenManager({ user }: { user?: User }) {
     e.preventDefault()
     setError('')
     if (scopes.length === 0) {
-      setError('Select at least one permission for this token.')
+      setError(t('apiToken.choose'))
       return
     }
     setActionLoading(true)
@@ -139,18 +144,18 @@ export default function APITokenManager({ user }: { user?: User }) {
       setShowCreate(false)
       loadTokens()
     } catch (err: any) {
-      setError(err.message || 'Failed to create token')
+      setError(err.message || t('apiToken.create_failed'))
     } finally {
       setActionLoading(false)
     }
   }
 
   const handleRevoke = async (id) => {
-    if (!confirm('Revoke this token? This cannot be undone.')) return
+    if (!confirm(t('apiToken.revoke'))) return
     try {
       await apiTokens.revoke(id)
-      setTokens(tokens.filter(t => t.id !== id))
-    } catch { setError('Unable to revoke this token. Try again.') }
+      setTokens(tokens.filter(token => token.id !== id))
+    } catch { setError(t('apiToken.revoke_failed')) }
   }
 
   const copyToken = () => {
@@ -167,26 +172,26 @@ export default function APITokenManager({ user }: { user?: User }) {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <Key size={20} className="text-[var(--brand-primary)]" />
-          <h3 className="text-lg font-semibold">API Tokens</h3>
+          <h3 className="text-lg font-semibold">{t('apiToken.title')}</h3>
         </div>
         {!showCreate && !newToken && (
           <button
             onClick={() => setShowCreate(true)}
             className="flex items-center gap-2 px-3 py-1.5 rounded bg-[var(--brand-primary)] hover:opacity-90 text-white text-sm"
           >
-            <Plus size={14} /> New Token
+            <Plus size={14} /> {t('apiToken.new')}
           </button>
         )}
       </div>
 
       <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-        Create personal API tokens with specific permissions for scripts, integrations, and CI/CD.
+        {t('apiToken.intro')}
       </p>
       {isAdmin && <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-        Square setup permission is off by default. It allows this administrator's token to map products that have no mapping and record their first stock baseline in ODIN. Repeating the same mapping changes nothing. Changing a mapping or baseline needs a signed-in administrator. The baseline must match Square's live count; if Square cannot be read or ITAR mode is on, nothing is changed. The baseline time must be no more than 15 minutes old and no more than 60 seconds in the future. It does not write to Square. Each call needs an approval note naming who approved, where and when. The approval note is a record, not a verification. ODIN does not check the approval.
+        {t('apiToken.square')}
       </p>}
 
       {error && (
@@ -198,17 +203,17 @@ export default function APITokenManager({ user }: { user?: User }) {
       {/* New token reveal */}
       {newToken && (
         <div className="mb-4 p-4 bg-green-900/20 border border-green-700 rounded-md">
-          <p className="text-sm text-green-400 mb-2 font-medium">Token created. Copy it now. It won't be shown again.</p>
+          <p className="text-sm text-green-400 mb-2 font-medium">{t('apiToken.once')}</p>
           <div className="flex items-center gap-2">
             <code className="flex-1 text-xs bg-[var(--brand-card-bg)] px-3 py-2 rounded font-mono text-[var(--brand-text-primary)] select-all break-all">
               {newToken}
             </code>
-            <button aria-label="Copy API token" onClick={copyToken} className="p-2 rounded hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] shrink-0">
+            <button aria-label={t('apiToken.copy')} onClick={copyToken} className="p-2 rounded hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] shrink-0">
               {copied ? <CheckCircle size={16} className="text-green-400" /> : <Copy size={16} />}
             </button>
           </div>
           <button onClick={() => setNewToken(null)} className="mt-2 text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]">
-            Dismiss
+            {t('frame.dismiss')}
           </button>
         </div>
       )}
@@ -217,20 +222,20 @@ export default function APITokenManager({ user }: { user?: User }) {
       {showCreate && (
         <form onSubmit={handleCreate} className="mb-4 p-4 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] space-y-4">
           <div>
-            <label htmlFor="api-token-name" className="block text-sm text-[var(--brand-text-secondary)] mb-1">Token name</label>
+            <label htmlFor="api-token-name" className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('apiToken.name')}</label>
             <input
               type="text"
               id="api-token-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded px-3 py-2 text-sm"
-              placeholder="e.g. CI Pipeline, Monitoring Script"
+              placeholder={t('apiToken.example')}
               required
               autoFocus
             />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Scopes</label>
+            <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('apiToken.scopes')}</label>
             <div className="flex flex-wrap gap-2">
               {availableScopes.map(s => (
                 <button
@@ -250,7 +255,7 @@ export default function APITokenManager({ user }: { user?: User }) {
             </div>
           </div>
           <div>
-            <label htmlFor="api-token-expiry" className="block text-sm text-[var(--brand-text-secondary)] mb-1">Expires in (days, blank = never)</label>
+            <label htmlFor="api-token-expiry" className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('apiToken.expiry')}</label>
             <input
               type="number"
               id="api-token-expiry"
@@ -259,24 +264,24 @@ export default function APITokenManager({ user }: { user?: User }) {
               value={expiresDays}
               onChange={(e) => setExpiresDays(e.target.value)}
               className="w-32 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded px-3 py-2 text-sm"
-              placeholder="Never"
+              placeholder={t('serial.never')}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="submit"
               disabled={actionLoading || !name.trim() || scopes.length === 0}
               className="flex items-center gap-2 px-4 py-2 rounded bg-[var(--brand-primary)] hover:opacity-90 text-white text-sm disabled:opacity-50"
             >
               {actionLoading ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
-              Create Token
+              {t('apiToken.create')}
             </button>
             <button
               type="button"
               onClick={() => { setShowCreate(false); setError('') }}
               className="px-4 py-2 rounded bg-[var(--brand-input-bg)] hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] text-sm"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </form>
@@ -285,53 +290,53 @@ export default function APITokenManager({ user }: { user?: User }) {
       {/* Token list */}
       {tokens.length > 0 ? (
         <div className="space-y-2">
-          {tokens.map(t => (
-            <div key={t.id} className="flex items-center justify-between p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="font-medium text-sm">{t.name}</span>
-                  {'owner_username' in t
-                    ? <span className="text-xs text-[var(--brand-text-muted)]">Owned by {t.owner_username}</span>
-                    : <code className="text-xs text-[var(--brand-text-muted)] font-mono">{t.prefix}...</code>}
+          {tokens.map(token => (
+            <div key={token.id} className="flex flex-wrap items-center justify-between p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
+              <div className="flex-1 min-w-0 max-sm:basis-full max-sm:break-all">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="font-medium text-sm">{token.name}</span>
+                  {'owner_username' in token
+                    ? <span className="text-xs text-[var(--brand-text-muted)]">{t('apiToken.owner', { name: token.owner_username })}</span>
+                    : <code className="text-xs text-[var(--brand-text-muted)] font-mono">{token.prefix}...</code>}
                 </div>
-                {'arrival' in t && t.arrival && <p className="mb-1 text-sm">
-                  {t.arrival === 'library' && 'Save to library'}
-                  {(t.arrival === 'queue' || t.arrival === 'education') && <SlicerDestination token={t} user={user} />}
+                {'arrival' in token && token.arrival && <p className="mb-1 text-sm">
+                  {token.arrival === 'library' && t('apiToken.library')}
+                  {(token.arrival === 'queue' || token.arrival === 'education') && <SlicerDestination token={token} user={user} />}
                 </p>}
                 <div className="flex flex-wrap gap-1">
-                  {(t.scopes || []).map(s => (
+                  {(token.scopes || []).map(s => (
                     <span key={s} className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">{s}</span>
                   ))}
-                  {(!t.scopes || t.scopes.length === 0) && (
-                    <span className="text-xs text-[var(--brand-text-muted)] italic">Invalid legacy token. Revoke it and create one with permissions.</span>
+                  {(!token.scopes || token.scopes.length === 0) && (
+                    <span className="text-xs text-[var(--brand-text-muted)] italic">{t('apiToken.legacy')}</span>
                   )}
                 </div>
-                <div className="flex gap-3 mt-1 text-xs text-[var(--brand-text-muted)]">
-                  {'expires_at' in t && t.expires_at && (
+                <div className="flex flex-wrap gap-3 mt-1 text-xs text-[var(--brand-text-muted)]">
+                  {'expires_at' in token && token.expires_at && (
                     <span className="flex items-center gap-1">
-                      <Clock size={10} /> Expires {parseServerDate(t.expires_at).toLocaleDateString()}
+                      <Clock size={10} /> {t('apiToken.expires', { date: parseServerDate(token.expires_at).toLocaleDateString(formatLocale) })}
                     </span>
                   )}
-                  {'last_used_at' in t && t.last_used_at && (
-                    <span>Last used {parseServerDate(t.last_used_at).toLocaleDateString()}</span>
+                  {'last_used_at' in token && token.last_used_at && (
+                    <span>{t('apiToken.last', { date: parseServerDate(token.last_used_at).toLocaleDateString(formatLocale) })}</span>
                   )}
                 </div>
               </div>
-              {isAdmin && t.scopes?.length > 0 && !t.scopes.includes('read:cameras') && !t.scopes.includes('submit:slicer') && (
-                t.scopes.includes('write:square_setup') || (!('owner_username' in t) && license.hasFeature('products') && !educationMode &&
-                  (!t.expires_at || parseServerDate(t.expires_at).getTime() > now))
+              {isAdmin && token.scopes?.length > 0 && !token.scopes.includes('read:cameras') && !token.scopes.includes('submit:slicer') && (
+                token.scopes.includes('write:square_setup') || (!('owner_username' in token) && license.hasFeature('products') && !educationMode &&
+                  (!token.expires_at || parseServerDate(token.expires_at).getTime() > now))
               ) && <button
                 type="button"
                 disabled={actionLoading}
-                aria-label={`${t.scopes.includes('write:square_setup') ? 'Revoke' : 'Grant'} Square setup for ${t.name}`}
-                onClick={() => handleSquareSetup(t.id, !t.scopes.includes('write:square_setup'))}
+                aria-label={token.scopes.includes('write:square_setup') ? t('apiToken.revoke_named', { name: token.name }) : t('apiToken.grant_named', { name: token.name })}
+                onClick={() => handleSquareSetup(token.id, !token.scopes.includes('write:square_setup'))}
                 className="px-3 py-2 rounded text-sm text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)] disabled:opacity-50"
               >
-                {t.scopes.includes('write:square_setup') ? 'Revoke Square setup' : 'Grant Square setup'}
+                {token.scopes.includes('write:square_setup') ? t('apiToken.remove') : t('apiToken.grant')}
               </button>}
-              {!('owner_username' in t) && <button
-                aria-label={`Revoke token ${t.name}`}
-                onClick={() => handleRevoke(t.id)}
+              {!('owner_username' in token) && <button
+                aria-label={t('apiToken.revoke_token', { name: token.name })}
+                onClick={() => handleRevoke(token.id)}
                 className="p-2 rounded hover:bg-red-900/30 text-[var(--brand-text-muted)] hover:text-red-400"
               >
                 <Trash2 size={14} />
@@ -340,7 +345,7 @@ export default function APITokenManager({ user }: { user?: User }) {
           ))}
         </div>
       ) : !showCreate && (
-        <p className="text-sm text-[var(--brand-text-muted)] italic">No API tokens created yet.</p>
+        <p className="text-sm text-[var(--brand-text-muted)] italic">{t('apiToken.empty')}</p>
       )}
     </div>
   )

@@ -10,8 +10,8 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   return <DisplayCurrency.Provider value={query.data?.currency ?? null}>{children}</DisplayCurrency.Provider>
 }
 
-export function useMoney() {
+export function useMoney(locale?: string) {
   const currency = useContext(DisplayCurrency)
   return (amount: unknown, fallback = 'Unknown', precision?: number | 'rate') =>
-    formatMoney(amount, currency, precision, fallback)
+    formatMoney(amount, currency, precision, fallback, locale)
 }

@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in, password reset, Settings (General, Notifications, security, organizations, quotas, retention, System, backups, integrations, reports, budgets and licenses), Permissions, audit logs, Branding and user administration use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log and printer utilization, Settings (General, Notifications, security, organizations, quotas, retention, System, backups, integrations, reports, budgets and licenses), Permissions, audit logs, Branding and user administration use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -101,6 +101,29 @@ The menu, phone header, printer cards and layouts, printer details, printer setu
 | alert | Meldung | alerta | avviso | アラート |
 | notification | Benachrichtigung | notificación | notifica | 通知 |
 | branding | Branding | identidad de marca | branding | ブランド設定 |
+| sign in | Anmelden | Iniciar sesión | Accedi | ログイン |
+| sign out | Abmelden | Cerrar sesión | Esci | ログアウト |
+| session | Sitzung | sesión | sessione | セッション |
+| recovery code | Wiederherstellungscode | código de recuperación | codice di recupero | リカバリーコード |
+| token | Token | token | token | トークン |
+| setup | Einrichtung | configuración inicial | configurazione iniziale | 初期設定 |
+| consumable | Verbrauchsmaterial | consumible | materiale di consumo | 消耗品 |
+| utilization | Auslastung | ocupación de impresoras | utilizzo | 稼働率 |
+| uptime | Betriebszeit | tiempo de actividad | tempo di attività | 稼働時間 |
+| idle | Im Leerlauf | En espera | Inattiva | 待機中 |
+| success rate | Erfolgsquote | tasa de éxito | percentuale di successo | 成功率 |
+| cost per print | Kosten pro Druck | coste por impresión | costo per stampa | 印刷 1 回あたりのコスト |
+| class | Klasse | clase | classe | クラス |
+| program | Programm | programa | programma | プログラム |
+| assignment | Aufgabe | tarea | compito | 課題 |
+| submission | Einreichung | entrega | consegna | 提出物 |
+| review | Prüfung | revisión | revisione | 審査 |
+| portfolio | Portfolio | portafolio | portfolio | ポートフォリオ |
+| training (people) | Schulung | formación | formazione | 研修 |
+| cost center | Kostenstelle | centro de costes | centro di costo | コストセンター |
+| detection | Erkennung | detección | rilevamento | 検出 |
+| confidence | Konfidenz | confianza | confidenza | 信頼度 |
+| training photo | Trainingsfoto | foto de entrenamiento | foto di addestramento | 学習用写真 |
 
 Keep the panel name **Dispatch Recovery** in English. A maintenance hold blocks the printer. It does not say that someone is servicing it. Use the same surface name in all clearance instructions. Temperature labels can use the usual word for the heated bed. Reserve Japanese 待機中 for an idle printer. For AMS sync, use German *Abgleich / abgleichen* and make it clear that ODIN reads the filament state from the printer.
 
@@ -115,8 +138,10 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 1. Append a descriptive key to all five JSON files. Keep the English text exact, including punctuation and spaces. Reuse a key only when it has the same meaning.
 2. Get `t` from `useTranslation()`. Call it with a literal key and named values, for example `t('jobs.select', { name: displayName(job) })`. Translate the entire sentence. Keep server text and names intact. Translate status labels separately from stored values.
 3. For plurals pass a numeric `count` to the base key, as in `t('nav.queue', { count })`. Add `_one`, `_many` and `_other` to every catalog so their keys match. Spanish and Italian use the many category for some large counts. Japanese uses only other. Keep the same placeholders in all forms.
-4. For styled text, split the translated sentence on a single placeholder such as `{link}` and put the React element between the two parts. Render values as plain text. Never insert HTML.
+4. For a link, code or emphasis, use `renderNamed` with a named placeholder for each React element. Keep the final punctuation in the catalog. Render values as plain text. Never insert HTML.
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
 The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. For printer setup it allows AI, X mm, Y mm, Tasmota (HTTP), Home Assistant and Moonraker / PrusaLink. Keep file names, ZIP manifests, profile contents and diffs, and server-supplied diagnostics unchanged. Timelapse-only screens are outside this scan. Settings also allows example addresses, SMTP.SendAsApp and Microsoft 365. Keep tab IDs, anchors, time zones, currency codes, environment variable names, PowerShell commands and outgoing messages unchanged. The administration screens also allow protocol names, literal paths, license and credential examples, CSV headers, font samples and code examples. Keep stored role and permission codes, raw audit records and log lines, webhook previews and payloads, scheduled email and report content, exports, activation files and custom branding text unchanged. The exact list and scanned files are in `translations.test.ts`.
+
+Keep external menu paths in quotes in English unless this glossary gives a localized name. Preserve example usernames, license formats, slicer names, token scopes and URLs. In charts translate the legend and format displayed values separately from the series keys and numeric data. Leave CSV headers and exported values unchanged.

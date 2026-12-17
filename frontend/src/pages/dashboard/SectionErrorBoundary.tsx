@@ -1,17 +1,19 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { Component } from 'react'
 import { AlertCircle, RefreshCw } from 'lucide-react'
 
 function SectionErrorFallback({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation()
   return (
     <div className="bg-[var(--brand-card-bg)]/50 border border-[var(--brand-card-border)] rounded-md p-6 flex flex-col items-center justify-center text-center">
       <AlertCircle size={24} className="text-[var(--brand-text-muted)] mb-2" />
-      <p className="text-sm text-[var(--brand-text-secondary)] mb-3">This section couldn't load</p>
+      <p className="text-sm text-[var(--brand-text-secondary)] mb-3">{t('display.section')}</p>
       <button
         onClick={onRetry}
         className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--brand-text-primary)] bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md transition-colors"
       >
         <RefreshCw size={12} />
-        Retry
+        {t('common.retry')}
       </button>
     </div>
   )

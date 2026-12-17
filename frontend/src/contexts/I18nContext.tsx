@@ -20,7 +20,11 @@ interface I18nValue {
 }
 const I18nContext = createContext<I18nValue | null>(null)
 
-export function I18nProvider({ children, pendingLocale }: { children: ReactNode, pendingLocale?: Promise<Locale> }) {
+export function I18nProvider({ children, pendingLocale, localOnly = false }: {
+  children: ReactNode
+  pendingLocale?: Promise<Locale>
+  localOnly?: boolean
+}) {
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = savedLocale()
     return localeLoaded(saved) ? saved : 'en'
@@ -38,7 +42,7 @@ export function I18nProvider({ children, pendingLocale }: { children: ReactNode,
     pendingLocale?.then(language => {
       if (active && savedLocale() === language) setLocale(language)
     }).catch(() => {})
-    fetchAPI<{ language: unknown }>('/settings/language').then(async data => {
+    if (!localOnly) fetchAPI<{ language: unknown }>('/settings/language').then(async data => {
       const language = data?.language
       if (!active || revision !== pickRevision.current || !isSupportedLocale(language)) return
       // A matching preference may still be loading, or have failed at startup.
@@ -49,7 +53,7 @@ export function I18nProvider({ children, pendingLocale }: { children: ReactNode,
       localStorage.setItem('odin-locale', language)
     }).catch(() => {})
     return () => { active = false; mounted.current = false }
-  }, [pendingLocale])
+  }, [pendingLocale, localOnly])
 
   const changeLocale = useCallback(async (newLocale: string) => {
     if (!mounted.current || !isSupportedLocale(newLocale)) return
