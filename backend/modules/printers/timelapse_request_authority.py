@@ -31,3 +31,23 @@ def selected_evidence(request,db,principal,*,provider,purpose,query_allowed=Fals
     from core.audit_actor import bind_verified_actor
     bind_verified_actor(db, principal)
     return provider.capture_action_credential(request,db,credential,kind=kind,carrier=carrier,purpose=purpose,selected=principal)
+
+
+def restore_recording(request, db, principal, root, tid):
+    import re
+    from core.interfaces.timelapse_media import require_timelapse_media_provider
+    from core.timelapse_media_errors import RetirementUnavailable
+    from modules.archives.services import restore_timelapse
+    values = request.headers.getlist('if-match')
+    if not values:
+        raise HTTPException(428, 'Choose a recording version.')
+    if len(values) != 1 or not re.fullmatch(r'"[A-Za-z0-9_-]{1,64}"', values[0]):
+        raise HTTPException(400, 'Invalid recording version.')
+    try:
+        evidence = selected_evidence(request, db, principal, provider=require_timelapse_media_provider(), purpose='edit')
+        engine = db.get_bind()
+        db.rollback()
+        db.close()
+        return restore_timelapse(engine, root, tid, evidence, values[0][1:-1])
+    except RetirementUnavailable:
+        raise HTTPException(503, 'Could not confirm access to this recording.') from None

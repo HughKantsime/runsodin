@@ -16,7 +16,7 @@ export type TimelapseCaptureStatus = {
   frames_captured: number; last_frame_at: string | null; last_error: string | null;
   will_capture_external_prints: boolean;
 }
-function mediaVersion(path: string, etag?: string) { return path + (etag ? `?version=${encodeURIComponent(etag)}` : '') }
+function mediaVersion(etag?: string) { return etag ? `?version=${encodeURIComponent(etag)}` : '' }
 // ============== Timelapses ==============
 export const timelapses = {
   recheckFacts: async (selection: { all_ready: true } | { timelapse_ids: number[] }, afterId = 0, signal?: AbortSignal): Promise<TimelapseRecheckPage> => {
@@ -39,8 +39,8 @@ export const timelapses = {
     return response.json()
   },
   videoUrl: (id: number): string => `/api/timelapses/${id}/video`,
-  streamUrl: (id: number, etag?: string): string => mediaVersion(`/api/timelapses/${id}/stream`, etag),
-  downloadUrl: (id: number, etag?: string): string => mediaVersion(`/api/timelapses/${id}/download`, etag),
+  streamUrl: (id: number, etag?: string): string => `/api/timelapses/${id}/stream` + mediaVersion(etag),
+  downloadUrl: (id: number, etag?: string): string => `/api/timelapses/${id}/download` + mediaVersion(etag),
   trim: (id: number, startSeconds: number, endSeconds: number, etag: string, operationId: string, signal?: AbortSignal): Promise<TimelapseEditReceipt> => timelapses.edit(id, 'trim', { start_seconds: startSeconds, end_seconds: endSeconds }, etag, operationId, signal),
   speed: (id: number, multiplier: number, etag: string, operationId: string, signal?: AbortSignal): Promise<TimelapseEditReceipt> => timelapses.edit(id, 'speed', { multiplier }, etag, operationId, signal),
   edit: async (id: number, kind: 'trim' | 'speed', body: Record<string, number>, etag: string, operationId: string, signal?: AbortSignal): Promise<TimelapseEditReceipt> => {
@@ -65,8 +65,14 @@ export const timelapses = {
     if (row.id !== id || !/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('This recording has no verified lifetime precondition. Deletion is unavailable.')
     return { row, etag }
   },
-  checkMedia: async (id: number, signal?: AbortSignal): Promise<void> => {
-    const response = await fetch(`/api/timelapses/${id}/download`, { method: 'HEAD', credentials: 'include', signal })
+  restore: async (id: number, etag: string, signal?: AbortSignal): Promise<void> => {
+    const response = await fetch(`/api/timelapses/${id}/restore`, { method: 'POST', credentials: 'include', signal, headers: { 'If-Match': etag } })
+    if (!response.ok) throw await timelapseError(response)
+  },
+  checkMedia: async (id: number, signal?: AbortSignal, etag?: string): Promise<void> => {
+    const response = await fetch(`/api/timelapses/${id}/download` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
+    if (response.headers?.get('X-Archive-Error') === 'offline') throw new Error('This recording is in the archive, and the archive folder is offline.')
+    if (response.headers?.get('X-Archive-Error') === 'changed') throw new Error('The archive copy is missing or has changed.')
     if (!response.ok) throw new Error(`Media unavailable (${response.status}). Historical recordings without verified lifetime provenance are refused. Check access or retry.`)
   },
   leftovers: (offset = 0): Promise<{ leftovers: (NonNullable<Timelapse['leftovers']>[number] & {

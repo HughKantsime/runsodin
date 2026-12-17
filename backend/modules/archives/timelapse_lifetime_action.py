@@ -401,6 +401,11 @@ def _complete(db,principal,plan):
     if changed.rowcount!=1:_refuse('ownership_changed')
     db.execute(intent.update().where(intent.c.operation_id==nonce,intent.c.revision==plan['intent']['revision']).values(state='complete',completed_at=stamp,revision=plan['intent']['revision']+1,reason_code=None))
     from core.audit import log_audit
+    from .timelapse_archive import copies, now
+    checking=(copies.c.phase=='claimed') & copies.c.reason.is_not(None)
+    db.execute(copies.update().where(copies.c.nonce==nonce,(copies.c.original=='removed') | checking,
+        copies.c.timelapse_id==plan['intent']['timelapse_id']).values(
+        phase='delete_pending',next_attempt_at=None,attempts=0,reason=None,updated_at=now()))
     log_audit(db,'retirement_complete','timelapse',plan['intent']['timelapse_id'],{'operation_id':nonce,'actor_id':principal['id']})
     from core.controlled_retention import RetentionPrincipal
     released=db.execute(select(leftovers.c.relative_path,leftovers.c.byte_count,leftovers.c.reason,leftovers.c.actor_id)

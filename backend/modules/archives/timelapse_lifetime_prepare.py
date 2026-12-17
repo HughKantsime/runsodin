@@ -27,8 +27,30 @@ def _bounded(db,table,condition=None):
  rows=[dict(r) for r in db.execute(q.limit(MAX_OBJECTS+1)).mappings()]
  if len(rows)>MAX_OBJECTS:_refuse('manifest_limit')
  return sorted(rows,key=lambda r:tuple(str(r[k]) for k in table.primary_key.columns.keys()))
+def _archive_digest(receipt, fact, deadline):
+ if not receipt:return fact['digest_sha256']
+ if receipt['digest']!=fact['digest_sha256'] or receipt['byte_count']!=fact['byte_count']:_refuse('object_changed')
+ # capture_evidence hashes every byte. Keep the real digest of the zero-filled file
+ # in the movement journal so staging and unlink verify exactly those bytes again.
+ import hashlib
+ from core.timelapse_digest import MAX_BYTES
+ remaining=fact['byte_count']
+ if not 0<=remaining<=MAX_BYTES:_refuse('manifest_limit')
+ digest=hashlib.sha256();block=bytes(1<<20)
+ while remaining:
+  check_deadline(deadline)
+  length=min(remaining,len(block));digest.update(block[:length]);remaining-=length
+ return digest.hexdigest()
+
+
 def _inventory(db,media,owner,*,graph_scope=None):
  nonce=media.ownership_operation_id
+ from .timelapse_archive import copies
+ receipt=db.execute(select(copies.c.timelapse_id,copies.c.original,copies.c.digest,copies.c.byte_count).where(
+     copies.c.nonce==nonce,copies.c.original!='present')).mappings().first()
+ if receipt:
+  if receipt['original']!='removed':_refuse('writer_active')
+  if receipt['timelapse_id']!=media.id:_refuse('object_changed')
  version=db.execute(select(versions).where(versions.c.version_nonce==nonce)).mappings().first()
  life=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==version['lifetime_nonce'])).mappings().one()) if version else None
  lifetime=life['lifetime_nonce'] if life else nonce
@@ -54,7 +76,7 @@ def _inventory(db,media,owner,*,graph_scope=None):
   audited=db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_failed' AND entity_type='timelapse' AND entity_id=:id LIMIT :limit"),{'id':media.id,'limit':MAX_OBJECTS+1}).scalars().all()
   if len(audited)>MAX_OBJECTS:_refuse('manifest_limit')
   if sum((json.loads(x) if type(x) is str else x)==expected for x in audited)!=1:_refuse('phase_uncertain')
- return dict(lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
+ return dict(archive=receipt,lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
   abandoned_frames=abandoned,spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
   orphans=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),
       leftovers.c.relative_path.startswith('frames_'))).scalars()) if zero else set(),
@@ -243,7 +265,7 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None):
   manifest=MediaManifest(identity,tuple(parent_facts[k] for k in sorted(parent_facts) if k in required),tuple(results[k] for k in sorted(results)))
  return manifest
 
-def _sealed_links(plan):
+def _sealed_links(plan,receipt=None,deadline=None):
  """Recheck only original members. Never adopt a newly discovered file or identity."""
  links={};expected={}
  membership={r['object_index']:r for r in plan['members']}
@@ -258,7 +280,7 @@ def _sealed_links(plan):
   if not absent and row['kind']=='file':
    digest=movement[index]['digest_sha256']
    key=member['publication_id'],member['fact_role'],member['fact_path']
-   if facts[key]['digest_sha256']!=digest:_refuse('phase_uncertain')
+   if _archive_digest(receipt if member['role']=='current_video' else None,facts[key],deadline)!=digest:_refuse('phase_uncertain')
    fact=dict(row,digest_sha256=digest)
   expected[path]=dict(kind=row['kind'],absent=absent,fact=fact,op=dict(published_ctime_ns=row['ctime_ns']))
  return links,expected
@@ -318,7 +340,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     if not sealed and _evidence is not None and not any(s['phase']=='retiring' for s in inv['spaces']):
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
    deadline=_budget.deadline if _budget else begin_capture_deadline()
-   links,expected=_sealed_links(sealed) if sealed else _links(inv)
+   links,expected=_sealed_links(sealed,inv['archive'],deadline) if sealed else _links(inv)
    issues={}
    manifest=_capture(root,identity,inv,links,expected,deadline,issues)
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
@@ -326,7 +348,8 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
    for row in movement:
     path=manifest.objects[row['object_index']].relative_path
     f=expected[path].get('fact')
-    if f and row['kind']=='file' and row['digest_sha256']!=f['digest_sha256']:
+    receipt=inv['archive'] if not sealed and links[path]['role']=='current_video' else None
+    if f and row['kind']=='file' and row['digest_sha256']!=_archive_digest(receipt,f,deadline):
      issues[path]=leftover(path,f['byte_count'],'object_changed')
    if any(path in links for path in issues):
     manifest,directory_rows,movement=_exclude_digests(manifest,links,issues,directory_rows,movement)

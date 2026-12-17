@@ -1,5 +1,5 @@
 """Ready publication admission to a single owned readonly descriptor."""
-import os,hashlib,errno
+import os,hashlib,errno,fcntl
 from contextlib import ExitStack
 from sqlalchemy import select,text
 from sqlalchemy.orm import Session
@@ -26,7 +26,8 @@ def _publication_snapshot(db,media,*,lock=False):
     nonce=media.ownership_operation_id
     anchor=db.execute(text("SELECT timelapse_id,printer_id,filename,scheduled_job_id FROM timelapse_ownership_anchors WHERE operation_id=:n"),{"n":nonce}).first()
     if anchor is None or tuple(anchor)!=(media.id,media.printer_id,media.filename,media.print_job_id):_refuse("ownership_changed")
-    version=db.execute(select(versions).where(versions.c.version_nonce==nonce)).mappings().one()
+    version=db.execute(select(versions).where(versions.c.version_nonce==nonce)).mappings().one_or_none()
+    if version is None:_refuse('phase_uncertain')
     life=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==version['lifetime_nonce'])).mappings().one())
     ops=db.execute(select(publications).where(publications.c.result_nonce==nonce,publications.c.kind!='frame').limit(2)).mappings().all()
     if len(ops)!=1:_refuse('phase_uncertain')
@@ -82,6 +83,9 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
                 if error.errno!=errno.ELOOP:raise
                 _refuse('object_changed')
             os.set_inheritable(fd,False)
+            # In-place release would change even an already admitted descriptor.
+            try:fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:_refuse('writer_active')
             output=live(before['output']);value=_facts(path,os.fstat(fd))
             keys=('device','uid','gid','mode','link_count','byte_count')
             if any(getattr(value,k)!=output[k] for k in keys):_refuse('object_changed')
@@ -107,9 +111,25 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
 
 def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
     if evidence.purpose!='read':_refuse('unknown_authority')
+    from .timelapse_archive import location, policy
+    from .timelapse_archive_read import admit
+    from fastapi import HTTPException
     def snapshot(db,*,lock=False):
         return _snapshot(db,evidence,tid,lock=lock)
-    owned,size=_admitted_file(engine,root,tid,snapshot,expected_nonce)
+    with Session(engine) as db:
+        fence_authorization(db)
+        before = snapshot(db)
+        nonce = before['media'][4]
+        if expected_nonce is not None and nonce != expected_nonce:
+            raise HTTPException(412, 'Recording version changed')
+        row = location(db, before)
+        marker = policy(db)[2] if row else None
+    remote = None
+    if row:
+        owned, remote = admit(engine, root, snapshot, before, row, marker)
+        size = remote.st_size
+    else:
+        owned,size=_admitted_file(engine,root,tid,snapshot,nonce)
     from core.license_lock import enabled, authorize_user
     authorize = None
     if enabled():
@@ -117,5 +137,6 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
         def authorize():
             with Session(engine) as current:
                 authorize_user(current, user_id)
-    response=AdmittedFDResponse(owned,size=size,range_header=range_header,head=head,filename=filename,authorize=authorize)
+    response=AdmittedFDResponse(owned,size=size,range_header=range_header,head=head,filename=filename,authorize=authorize,remote=remote)
+    response.headers["ETag"] = f'"{nonce}"'
     return response

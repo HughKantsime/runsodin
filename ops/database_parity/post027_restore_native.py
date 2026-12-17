@@ -1297,8 +1297,8 @@ def main(root, timings, unit=None):
                            "VALUES(990100,'tool.gcode',990100,32,1799999999999999999)"))
             # Migration 099: keep the receipt, but require verification on the restored mount.
             c.execute(text("INSERT INTO timelapse_archive_copies(nonce,timelapse_id,digest,byte_count,"
-                           "relative_name,phase,verified_at) VALUES('roundtrip099',990099,:digest,123,"
-                           "'2026/roundtrip.mp4','verified',CURRENT_TIMESTAMP)"), {'digest': 'a'*64})
+                           "relative_name,phase,verified_at,original,original_changed_at) VALUES('roundtrip099',990099,:digest,123,"
+                           "'2026/roundtrip.mp4','verified',CURRENT_TIMESTAMP,'removed',CURRENT_TIMESTAMP)"), {'digest': 'a'*64})
             # Migration 034: an undispatched alert outbox row (with its job) survives too.
             c.execute(text("INSERT INTO jobs(id,item_name,status) VALUES(990034,'roundtrip034','pending')"))
             c.execute(text("INSERT INTO " + OUTBOX + "(job_id,alert_kind) VALUES(990034,'queue_added')"))
@@ -1414,9 +1414,9 @@ def main(root, timings, unit=None):
             assert c.execute(text("SELECT id,title FROM " + DEFERRED)).all() == [('roundtrip032', 'kept')]
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
-            assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at IS NOT NULL "
+            assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at IS NOT NULL,original,original_changed_at IS NOT NULL "
                                   "FROM timelapse_archive_copies WHERE nonce='roundtrip099'")).one() == (
-                990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', True)
+                990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', True, 'removed', True)
             assert c.execute(text("SELECT f.name,f.relpath,f.org_id,f.excludes,l.relpath,l.print_file_id,l.size,l.mtime_ns "
                                   "FROM library_folders f JOIN library_folder_files l ON l.folder_id=f.id "
                                   "WHERE f.id=990100")).one() == (

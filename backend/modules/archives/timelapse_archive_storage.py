@@ -172,7 +172,7 @@ def remove_temp(fd, row, root, archive, marker):
         sync_directory(fd)
 
 
-def verified(fd, name, row, stop, *, delete_from=None):
+def verified(fd, name, row, stop, *, delete_from=None, retain=False):
     try:
         source = os.open(name, READ, dir_fd=fd)
     except FileNotFoundError:
@@ -192,6 +192,8 @@ def verified(fd, name, row, stop, *, delete_from=None):
         if (digest.hexdigest() != row['digest'] or not os.path.samestat(before, current)
                 or current.st_size != before.st_size or current.st_mtime_ns != before.st_mtime_ns):
             raise ArchiveError('The archive file does not match the recording.')
+        if retain:
+            return os.dup(source), before
         if delete_from:
             os.unlink(name, dir_fd=fd)
             sync_directory(fd)
@@ -230,3 +232,73 @@ def publish(fd, row, stop, root, archive, marker):
             raise
         remove_temp(fd, row, root, archive, marker)
     sync_directory(fd)
+
+
+class CopyChanged(ArchiveError):
+    pass
+
+
+class CopyMissing(CopyChanged):
+    pass
+
+
+def check_copy(root, archive, marker, row, before):
+    recheck(root, archive, marker)
+    _, name = names(row)
+    with year_folder(archive, row) as year:
+        if year is None:
+            raise CopyMissing('The archive copy is missing.')
+        current = os.stat(name, dir_fd=year, follow_symlinks=False)
+        if (not os.path.samestat(current, before) or current.st_size != before.st_size
+                or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
+            raise CopyChanged('The archive copy has changed.')
+
+
+def open_copy(root, marker, row, stop):
+    if not marker:
+        raise ArchiveError('The archive folder is offline.')
+    with folder(root, marker) as (archive, _):
+        try:
+            _, name = names(row)
+            with year_folder(archive, row) as year:
+                result = year is not None and verified(year, name, row, stop, retain=True)
+        except ArchiveError as error:
+            raise CopyChanged(str(error)) from None
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+                raise CopyChanged('The archive copy is missing or has changed.') from None
+            raise
+        if not result:
+            recheck(root, archive, marker)
+            raise CopyMissing('The archive copy is missing.')
+        source, before = result
+        try:
+            check_copy(root, archive, marker, row, before)
+            return result
+        except BaseException:
+            os.close(source)
+            raise
+
+
+def unlisted(root, marker, known):
+    if not marker:
+        raise ArchiveError('The archive folder is offline.')
+    with folder(root, marker) as (archive, _):
+        result = []
+        for name in os.listdir(archive):
+            if not re.fullmatch('[0-9]{4}', name):
+                if name.endswith(('.mp4', '.part')) and stat.S_ISREG(os.stat(
+                        name, dir_fd=archive, follow_symlinks=False).st_mode):
+                    result.append(name)
+                continue
+            year = os.open(name, DIRECTORY, dir_fd=archive)
+            try:
+                with os.scandir(year) as entries:
+                    for entry in entries:
+                        path = name + '/' + entry.name
+                        if path not in known and entry.is_file(follow_symlinks=False):
+                            result.append(path)
+            finally:
+                os.close(year)
+        recheck(root, archive, marker)
+        return sorted(result)

@@ -171,6 +171,7 @@ POST027_RAW_TABLES = {
         "power_operation_observations": frozenset("operation_nonce host_boot_id first_seen_boottime_ns".split()),
     },
     "python:101-ams-drying": {},
+    "python:102-timelapse-original": {},
     "python:100-library-folders": {
         "library_folders": frozenset("id name relpath org_id excludes created_at updated_at".split()),
         "library_folder_files": frozenset("id folder_id relpath print_file_id size mtime_ns added_at".split()),
@@ -248,6 +249,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["timelapse_publications"] = sorted([*expected_columns["timelapse_publications"], "abandoned_at", "abandoned_reason"])
     expected_columns["power_target_operations"] = sorted([*expected_columns["power_target_operations"],
                                                          "attested_at", "attested_by", "attested_by_name"])
+    expected_columns["timelapse_archive_copies"] = sorted([*expected_columns["timelapse_archive_copies"], "original", "original_changed_at"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib

@@ -36,7 +36,7 @@ def preserve_job_identity(database, floor, *, clear_send_claims=False):
             if inspect(connection).has_table('power_operation_observations'):
                 connection.exec_driver_sql('DELETE FROM power_operation_observations')
             if inspect(connection).has_table('timelapse_archive_copies'):
-                importlib.import_module('core.schema.migrations.099_timelapse_archive').after_restore(connection)
+                importlib.import_module('core.schema.migrations.102_timelapse_original').after_restore(connection)
             if clear_send_claims and inspect(connection).has_table('alert_send_claims'):
                 connection.exec_driver_sql('DELETE FROM alert_send_claims')
     finally:

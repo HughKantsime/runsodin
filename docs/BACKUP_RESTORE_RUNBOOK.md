@@ -36,7 +36,7 @@ and ODIN keeps the saved settings. See [Library folders](LIBRARY_FOLDERS.md).
 
 ## Timelapse archive
 
-ODIN keeps the original videos in this version. Archiving is off by default.
+Copying and removing originals are separate settings. Both are off by default.
 Database backups contain the copy records, **not the videos**. Back up your video folders separately.
 
 1. Mount a dedicated, writable folder on the host. If you use a network drive, confirm that it is mounted before you start ODIN or turn on archiving. Keep it separate from the data and timelapse folders.
@@ -57,11 +57,16 @@ Database backups contain the copy records, **not the videos**. Back up your vide
 4. Keep the hidden `.odin-archive` file in place. It identifies this installation. If the folder goes offline, check the mount and restore the original marker. ODIN never creates the archive folder or replaces a missing marker.
 
 ODIN checks each copy before showing **Copied to archive** on the Timelapses page.
+
+To free space, turn on **Remove the original after copying** and confirm the number and size of eligible recordings. ODIN waits at least 24 hours after verifying each copy, then checks the entire copy again. **In archive only** means that folder holds the only video. Back up the archive folder yourself, including its hidden marker. The file in ODIN’s data folder still shows its original size but contains no video. Copying the data folder is not a video backup.
+
+Play and download work while the archive is online. Choose **Bring back from archive** in Timelapses before editing or disconnecting the folder. Make sure ODIN has room for the video. ODIN keeps the restored original for at least 30 days. Turn off removal to keep it longer. Turning off removal does not bring back earlier recordings.
+
 Controlled, Education and shared recordings stay in ODIN, as do recordings that need attention, are being edited or cannot be verified.
-Deleting a recording also queues its archive copy for deletion. The same applies if a recording becomes restricted. Turning off new copies does not cancel these deletions. Keep the mount and setting available until the queue is empty.
+Deleting a recording also queues its archive copy for deletion. If a recording becomes restricted, ODIN first brings back an archive-only video and verifies it. If there is no space or the folder is offline, ODIN keeps the archive copy and the recording’s access rules still apply. Turning off new copies does not cancel these deletions. Keep the mount and setting available until the queue is empty.
 After a database restore, ODIN checks saved copies again. If the name or contents differ, it leaves the file alone and reports the problem in Settings.
 
-The database may have no record of copies made after the backup. Restoring the archive folder can also bring back copies you deleted. ODIN neither lists nor deletes these files. Compare the videos in the archive’s year folders with the Timelapses list in ODIN. Check the printer, date and recording ID before removing any unwanted copies by hand.
+The database may have no record of copies made after the backup. Restoring the archive folder can also bring back copies you deleted. ODIN checks the expected names of recordings in the restored database. Use **Check for files without a recording** to list other files. ODIN never deletes those files automatically. Compare the videos in the archive’s year folders with the Timelapses list in ODIN. Check the printer, date and recording ID before removing any unwanted copies by hand.
 
 ## SQLite backup
 

@@ -346,10 +346,17 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         switch (new URL(route.request().url()).pathname) {
           case '/': return route.fulfill({ contentType: 'text/html', body:
             `<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root"></div>` })
-          case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'admin', group_id: 1, username: 'Admin' } })
+          case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'admin', group_id: null, username: 'Admin' } })
           case '/api/permissions': return route.fulfill({ json: { action_access: { 'printers.edit': ['admin'] } } })
-          case '/api/timelapses': return route.fulfill({ json: { total: 1, timelapses: [{ id: 7, printer_id: 1,
-            status: 'failed', frame_count: 2, needs_attention: true, attention_reason: 'A frame is missing.' }] } })
+          case '/api/config/timelapse-archive': return route.fulfill({ json: {
+            enabled: true, days: 14, folder: 'ready', verified: 3, bytes: 6024, waiting: 0, kept: 1,
+            remove_original: false, eligible: 2, eligible_bytes: 4000, archive_only: 1, removed: 1, freed_bytes: 2024,
+            delete_pending: 0, failed: 0, reasons: [], last_run: null,
+          } })
+          case '/api/timelapses': return route.fulfill({ json: { total: 2, timelapses: [{ id: 7, printer_id: 1,
+            status: 'failed', frame_count: 2, needs_attention: true, attention_reason: 'A frame is missing.' },
+            { id: 8, printer_id: 1, status: 'ready', frame_count: 100, original: 'removed',
+              archived_at: '2026-12-17T00:00:00Z', archive_version: 'archived' }] } })
           case '/api/printers': return route.fulfill({ json: [] })
           default: return route.abort()
         }
@@ -360,6 +367,16 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       const release = page.getByRole('button', { name: 'Release recording 7' })
       expect(await release.count()).toBe(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      await page.setViewportSize({ width: 360, height: 800 })
+      await page.getByText(/In archive only/).waitFor()
+      expect(await page.getByRole('button', { name: 'Edit recording 8' }).isDisabled()).toBe(true)
+      await page.getByRole('button', { name: 'Bring back from archive' }).waitFor()
+      await page.getByRole('switch', { name: /Remove the original/ }).click()
+      const save = page.getByRole('button', { name: 'Save archive settings' })
+      expect(await save.isDisabled()).toBe(true)
+      await page.getByRole('checkbox', { name: /2 recordings.*4,?000 bytes/ }).click()
+      expect(await save.isEnabled()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
       await page.setViewportSize({ width: 768, height: 1024 })
       await release.waitFor()
       expect(errors).toEqual([])

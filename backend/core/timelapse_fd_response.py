@@ -23,11 +23,12 @@ def admitted_range(value,size):
     return start,end,206
 
 class AdmittedFDResponse(Response):
-    def __init__(self,fd,*,size,range_header=None,head=False,filename=None,authorize=None):
+    def __init__(self,fd,*,size,range_header=None,head=False,filename=None,authorize=None,remote=None):
         self.fd=fd
         self.authorize=authorize
         try:
-            self.original=os.fstat(fd);self.start,self.end,code=admitted_range(range_header,size)
+            self.remote=remote is not None
+            self.original=remote or os.fstat(fd);self.start,self.end,code=admitted_range(range_header,size)
             self.head=head;self.deadline=time.monotonic()+300
             headers={'Accept-Ranges':'bytes','Content-Length':str(max(0,self.end-self.start+1))}
             if code==206:headers['Content-Range']=f'bytes {self.start}-{self.end}/{size}'
@@ -37,6 +38,14 @@ class AdmittedFDResponse(Response):
     def close(self):
         fd,self.fd=self.fd,None
         if fd is not None:os.close(fd)
+    def _chunk(self,fd,size,position):
+        now=os.fstat(fd)
+        if any(getattr(now,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
+        chunk=os.pread(fd,size,position)
+        if not chunk:raise RuntimeError('Admitted media truncated')
+        after=os.fstat(fd)
+        if any(getattr(after,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
+        return chunk
     async def __call__(self,scope,receive,send):
         started = asyncio.Event()
         async def send_bounded(message):
@@ -57,12 +66,16 @@ class AdmittedFDResponse(Response):
             started.set()
             position=self.start;left=max(0,self.end-self.start+1)
             while left and not self.head:
-                now=os.fstat(self.fd)
-                if any(getattr(now,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
-                chunk=os.pread(self.fd,min(left,1<<20),position)
-                if not chunk:raise RuntimeError('Admitted media truncated')
-                after=os.fstat(self.fd)
-                if any(getattr(after,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
+                size=min(left,1<<20)
+                if self.remote:
+                    # Give the thread its own descriptor so cancellation cannot reuse the fd.
+                    fd=os.dup(self.fd)
+                    def read_remote(fd=fd, size=size, position=position):
+                        try:return self._chunk(fd,size,position)
+                        finally:os.close(fd)
+                    chunk=await asyncio.wait_for(asyncio.shield(asyncio.to_thread(read_remote)),15)
+                else:
+                    chunk=self._chunk(self.fd,size,position)
                 position+=len(chunk);left-=len(chunk)
                 await send_bounded({'type':'http.response.body','body':chunk,'more_body':True})
             await send_bounded({'type':'http.response.body','body':b'','more_body':False})

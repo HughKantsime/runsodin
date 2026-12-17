@@ -232,7 +232,7 @@ def _restore_postgres_archive(archive: service.Path, target_url: str, password_f
             preserve_job_identity(connection, identity_floor)
             if _contract is None and 'timelapse_archive_copies' in service.canonical_tables():
                 from importlib import import_module
-                import_module('core.schema.migrations.099_timelapse_archive').after_restore(connection)
+                import_module('core.schema.migrations.102_timelapse_original').after_restore(connection)
             if clear_send_claims:
                 connection.exec_driver_sql('DELETE FROM public.alert_send_claims')
             install_trusted_guards(connection,_contract=_contract)

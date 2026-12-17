@@ -47,6 +47,7 @@ class ArchiveSetting(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: StrictBool
     same_disk: StrictBool = False
+    remove_original: StrictBool = False
     days: int = Field(strict=True, ge=0, le=3650)
 
 
@@ -55,10 +56,21 @@ def get_archive(current_user: dict = Depends(require_superadmin()), db: Session 
     return archive_status(db, TIMELAPSE_ROOT)
 
 
+@router.get('/config/timelapse-archive/unlisted', tags=['Config'])
+def unlisted(current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
+    from modules.archives.services import unlisted_archive_files
+    try:
+        files = unlisted_archive_files(db, TIMELAPSE_ROOT)
+        return {'count': len(files), 'files': files}
+    except (ValueError, OSError, RuntimeError):
+        raise HTTPException(503, 'Could not check the archive folder. Check its connection and try again.') from None
+
+
 @router.put('/config/timelapse-archive', tags=['Config'])
 def set_archive(body: ArchiveSetting, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
     try:
-        configure_archive(db, TIMELAPSE_ROOT, body.enabled, body.days, same_disk=body.same_disk)
+        configure_archive(db, TIMELAPSE_ROOT, body.enabled, body.days, same_disk=body.same_disk,
+                          remove_original=body.remove_original)
     except SameDisk as error:
         raise HTTPException(409, {'code': 'same_disk', 'message': str(error)}) from None
     except ValueError as error:

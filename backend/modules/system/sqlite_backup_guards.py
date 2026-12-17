@@ -323,6 +323,11 @@ def validate_archive_copies(connection, columns):
     name = migration.copies.name
     recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
         'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    successor = importlib.import_module('core.schema.migrations.102_timelapse_original')
+    if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+            'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (successor.MIGRATION_ID,)).fetchone():
+        migration = successor
+        recorded = True
     if recorded or name in columns:
         expected = str(CreateTable(migration.copies).compile(dialect=dialect()))
         actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()

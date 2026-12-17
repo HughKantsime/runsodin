@@ -58,6 +58,90 @@ def _source_references(db, snapshot, *, lock=False):
     return ops, rows
 
 
+def open_output(stack, root_fd, identity, guard, before, *, writable=False, interrupted=False):
+    stored_device = before['life']['root_device']
+    def live(row):
+        return root_relative_facts(row, stored_device, identity.device)
+    root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
+    if any(getattr(identity, key) != root_facts[key] for key in STABLE_KEYS):
+        raise RecheckRefused('root_changed')
+    guard.assert_root_identity(identity)
+    path = before['media'][3]
+    parts = _parts(path)
+    known = {row['relative_path']: live(row) for row in before['facts'] if row['role'] == 'output_parent'}
+    if any('/'.join(parts[:i]) not in known for i in range(1, len(parts))):
+        raise RecheckRefused('parent_facts_missing')
+    parents = {}
+    parent, name = stack.enter_context(_parent(root_fd, parts, identity, parents))
+    for relative, value in parents.items():
+        if any(getattr(value, key) != known[relative][key] for key in STABLE_KEYS):
+            raise RecheckRefused('parent_changed')
+    fd = os.open(name, (os.O_RDWR if writable else os.O_RDONLY) | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    stack.callback(os.close, fd)
+    value = _facts(path, os.fstat(fd))
+    output = live(before['output'])
+    keys = FILE_KEYS[:-2] if interrupted else FILE_KEYS
+    differences = [key for key in keys if getattr(value, key) != output[key]]
+    if value.kind != output['kind']:
+        differences.append('kind')
+    if differences:
+        raise RecheckRefused('facts_differ:' + ','.join(differences))
+    def check(current, active_guard=guard):
+        active_guard.assert_root_identity(identity)
+        if _facts(path, os.fstat(fd)) != current or _facts(path, os.stat(name, dir_fd=parent, follow_symlinks=False)) != current:
+            raise RecheckRefused('file_changed_during_verification')
+        with _parent(root_fd, parts, identity, dict(parents)) as (check_parent, check_name):
+            if _facts(path, os.stat(check_name, dir_fd=check_parent, follow_symlinks=False)) != current:
+                raise RecheckRefused('file_changed_during_verification')
+    check(value)
+    return fd, value, check
+
+
+def _refresh_ctime(db, before, references, value):
+    tid, _, _, path, _ = before['media']
+    old = before['op']['published_ctime_ns']
+    if old == value.ctime_ns:
+        return {'timelapse_id': tid, 'status': 'unchanged'}
+    op = before['op']
+    result = db.execute(update(publications).where(
+        publications.c.operation_id == op['operation_id'],
+        publications.c.revision == op['revision'],
+        publications.c.published_ctime_ns == old,
+        publications.c.phase == 'complete', publications.c.state == 'complete',
+    ).values(published_ctime_ns=value.ctime_ns, revision=op['revision'] + 1))
+    if result.rowcount != 1:
+        raise RecheckRefused('publication_changed')
+    for dependent, source in zip(*references):
+        changed = db.execute(update(facts).where(
+            facts.c.operation_id == source['operation_id'], facts.c.role == 'source',
+            facts.c.relative_path == source['relative_path'], facts.c.ctime_ns == old,
+        ).values(ctime_ns=value.ctime_ns))
+        revised = db.execute(update(publications).where(
+            publications.c.operation_id == dependent['operation_id'],
+            publications.c.revision == dependent['revision'],
+        ).values(revision=dependent['revision'] + 1))
+        if changed.rowcount != 1 or revised.rowcount != 1:
+            raise RecheckRefused('source_reference_changed')
+    db.execute(leftovers.delete().where(leftovers.c.version_nonce == before['media'][4],
+                                        leftovers.c.relative_path == path, leftovers.c.state == 'attention'))
+    return {'timelapse_id': tid, 'old_ctime_ns': old, 'new_ctime_ns': value.ctime_ns, 'status': 'reverified'}
+
+
+def commit_verified(db, before, references, value, check, *, original=None):
+    """Commit the recheck, dependent facts and any staged archive change together."""
+    result = _refresh_ctime(db, before, references, value)
+    tid = result['timelapse_id']
+    if result['status'] == 'reverified':
+        details = {key: item for key, item in result.items() if key != 'status'}
+        log_audit(db, 'timelapse.facts_reverified', 'timelapse', tid, details)
+    if original:
+        log_audit(db, 'timelapse.archive_' + original, 'timelapse', tid, {'version': before['media'][4]})
+    db.flush()  # Audit failures roll back the ctime update as well.
+    check(value)
+    db.commit()
+    return result
+
+
 def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
     """Verify a ready video under the reader's fences; atomically audit its refresh.
 
@@ -73,33 +157,12 @@ def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
             fence_authorization(db)
             require_admin(db, evidence)
             before = _snapshot(db, evidence, tid)
+            from .timelapse_archive import location
+            if location(db, before):
+                raise RecheckRefused('Bring this recording back from the archive first.')
             references = _source_references(db, before)
-        stored_device = before['life']['root_device']
-        def live(row):
-            return root_relative_facts(row, stored_device, identity.device)
-        root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
-        if any(getattr(identity, key) != root_facts[key] for key in STABLE_KEYS):
-            raise RecheckRefused('root_changed')
-        guard.assert_root_identity(identity)
-        path = before['media'][3]
-        parts = _parts(path)
-        known = {row['relative_path']: live(row) for row in before['facts'] if row['role'] == 'output_parent'}
-        if any('/'.join(parts[:i]) not in known for i in range(1, len(parts))):
-            raise RecheckRefused('parent_facts_missing')
-        parents = {}
-        parent, name = stack.enter_context(_parent(root_fd, parts, identity, parents))
-        for relative, value in parents.items():
-            if any(getattr(value, key) != known[relative][key] for key in STABLE_KEYS):
-                raise RecheckRefused('parent_changed')
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        stack.callback(os.close, fd)
-        value = _facts(path, os.fstat(fd))
-        output = live(before['output'])
-        differences = [key for key in FILE_KEYS if getattr(value, key) != output[key]]
-        if value.kind != output['kind']:
-            differences.append('kind')
-        if differences:
-            raise RecheckRefused('facts_differ:' + ','.join(differences))
+        fd, value, check = open_output(stack, root_fd, identity, guard, before)
+        output = before['output']
         budget.consume(value.byte_count)
         digest = hashlib.sha256()
         position = 0
@@ -120,51 +183,11 @@ def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
             if _source_references(db, before, lock=True) != references:
                 raise RecheckRefused('source_reference_changed')
             budget.check()
-            guard.assert_root_identity(identity)
-            if _facts(path, os.fstat(fd)) != value or _facts(path, os.stat(name, dir_fd=parent, follow_symlinks=False)) != value:
-                raise RecheckRefused('file_changed_during_verification')
+            check(value)
             with _root(root) as (_, current_root):
                 if any(getattr(current_root, key) != getattr(identity, key) for key in STABLE_KEYS):
                     raise RecheckRefused('root_changed')
-                with _parent(root_fd, parts, identity, dict(parents)) as (check_parent, check_name):
-                    if _facts(path, os.stat(check_name, dir_fd=check_parent, follow_symlinks=False)) != value:
-                        raise RecheckRefused('file_changed_during_verification')
-            old = before['op']['published_ctime_ns']
-            if old == value.ctime_ns:
-                return {'timelapse_id': tid, 'status': 'unchanged'}
-            op = before['op']
-            result = db.execute(update(publications).where(
-                publications.c.operation_id == op['operation_id'],
-                publications.c.revision == op['revision'],
-                publications.c.published_ctime_ns == old,
-                publications.c.phase == 'complete', publications.c.state == 'complete',
-            ).values(published_ctime_ns=value.ctime_ns, revision=op['revision'] + 1))
-            if result.rowcount != 1:
-                raise RecheckRefused('publication_changed')
-            for dependent, source in zip(*references):
-                changed = db.execute(update(facts).where(
-                    facts.c.operation_id == source['operation_id'], facts.c.role == 'source',
-                    facts.c.relative_path == source['relative_path'], facts.c.ctime_ns == old,
-                ).values(ctime_ns=value.ctime_ns))
-                revised = db.execute(update(publications).where(
-                    publications.c.operation_id == dependent['operation_id'],
-                    publications.c.revision == dependent['revision'],
-                ).values(revision=dependent['revision'] + 1))
-                if changed.rowcount != 1 or revised.rowcount != 1:
-                    raise RecheckRefused('source_reference_changed')
-            db.execute(leftovers.delete().where(leftovers.c.version_nonce == before['media'][4],
-                                                leftovers.c.relative_path == path, leftovers.c.state == 'attention'))
-            details = {'timelapse_id': tid, 'old_ctime_ns': old, 'new_ctime_ns': value.ctime_ns}
-            log_audit(db, 'timelapse.facts_reverified', 'timelapse', tid, details)
-            db.flush()  # Audit failures roll back the ctime update as well.
-            guard.assert_root_identity(identity)
-            if _facts(path, os.fstat(fd)) != value or _facts(path, os.stat(name, dir_fd=parent, follow_symlinks=False)) != value:
-                raise RecheckRefused('file_changed_during_verification')
-            with _parent(root_fd, parts, identity, dict(parents)) as (check_parent, check_name):
-                if _facts(path, os.stat(check_name, dir_fd=check_parent, follow_symlinks=False)) != value:
-                    raise RecheckRefused('file_changed_during_verification')
-            db.commit()
-            return {**details, 'status': 'reverified'}
+            return commit_verified(db, before, references, value, check)
 
 
 def recheck_facts(engine, root, evidence, *, timelapse_ids=None, after_id=0):

@@ -12,16 +12,18 @@ from tests.test_contracts.test_education_classes_migration import native_engine,
 
 def test_archive_upgrade_replay_and_phase_guard(native_engine):
     migration = import_module('core.schema.migrations.099_timelapse_archive')
+    successor = import_module('core.schema.migrations.102_timelapse_original')
     table = migration.copies
     assert migration.MIGRATION_ID in bootstrap_database(native_engine)['applied']
     with native_engine.begin() as c:
         assert any(i['column_names'] == ['phase', 'created_at'] for i in inspect(c).get_indexes(table.name))
         c.exec_driver_sql('DROP INDEX ix_timelapse_archive_queue')
         with pytest.raises(MigrationError):
-            migration.validate(c)
+            successor.validate(c)
         table.drop(c)
+        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': successor.MIGRATION_ID})
         c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration.MIGRATION_ID})
-    assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID]
+    assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, successor.MIGRATION_ID]
     with native_engine.begin() as c:
         assert not inspect(c).get_foreign_keys(table.name)
         insert = table.insert().values(timelapse_id=1, digest='a'*64, byte_count=10, relative_name='x')
@@ -29,14 +31,14 @@ def test_archive_upgrade_replay_and_phase_guard(native_engine):
         c.execute(insert.values(nonce='second', phase='claimed'))
         with pytest.raises(IntegrityError), c.begin_nested():
             c.execute(insert.values(nonce='third', phase='unknown'))
-        migration.apply(c)
+        successor.apply(c)
         migration.after_restore(c)
         assert c.execute(text('SELECT phase FROM timelapse_archive_copies ORDER BY nonce')).scalars().all() == ['claimed', 'claimed']
     assert bootstrap_database(native_engine)['applied'] == []
     with native_engine.begin() as c:
         c.exec_driver_sql('ALTER TABLE timelapse_archive_copies DROP COLUMN reason')
         with pytest.raises(MigrationError):
-            migration.validate(c)
+            successor.validate(c)
 
 
 def test_sqlite_archive_receipt_restore_and_missing_table(tmp_path):
