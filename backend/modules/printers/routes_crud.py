@@ -36,7 +36,7 @@ from modules.printers.services import bambu_tray_counts, apply_printer_updates, 
 from modules.printers.models import Printer, FilamentSlot
 from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refuse_delete_while_flagged, slots_removable_by_count
 from modules.printers.schemas import (
-    PrinterCreate, PrinterUpdate, PrinterResponse, FilamentSlotUpdate, FilamentSlotResponse,
+    PrinterCreate, PrinterUpdate, PrinterResponse, PrinterDetailResponse, FilamentSlotUpdate, FilamentSlotResponse,
 )
 from modules.printers.support_levels import enrich_response_opt_ins, matches_protocol_target, printer_type_for_write
 from modules.printers.ledger_display import enrich_printers, ensure_local_filaments
@@ -207,7 +207,7 @@ def get_all_printers_live_status_early(
     return stored_fleet_status(db, query.all(), current_user)
 
 
-@router.get("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])
+@router.get("/printers/{printer_id}", response_model=PrinterDetailResponse, tags=["Printers"])
 def get_printer(
     printer_id: int,
     current_user: dict = Depends(require_role("viewer")),
@@ -216,7 +216,6 @@ def get_printer(
     ),
     db: Session = Depends(get_db),
 ):
-    """Get a specific printer."""
     printer = printer_status_query(db).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -225,7 +224,12 @@ def get_printer(
     enrich_live_values(db, [printer], current_user)
     enrich_controls(db, [printer])
     enrich_response_opt_ins(db, [printer])
-    return enrich_printers(enrich_printer_facts(db, enrich_maintenance(db, enrich_catalogue_slots(db, name_printers(db, [printer], current_user), current_user)), current_user))[0]
+    from modules.jobs.services import real_print_times
+    history = real_print_times.factors(db, [printer_id])
+    plan = real_print_times.load(db, [printer_id], history=history)
+    rows = enrich_maintenance(db, enrich_catalogue_slots(db, name_printers(db, [printer], current_user), current_user))
+    detail = enrich_printers(enrich_printer_facts(db, rows, current_user, print_plan=plan))[0]
+    return PrinterDetailResponse.with_times(detail, history.get(printer_id))
 
 
 @router.patch("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])

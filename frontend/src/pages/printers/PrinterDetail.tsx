@@ -1,3 +1,4 @@
+import PrintTimeComparison from '../../components/printers/PrintTimeComparison'
 import LivePrintValues, { useTelemetryAge } from '../../components/printers/LivePrintValues'
 import { controlActivity } from '../../utils/printControl'
 import { PrintControls } from '../../components/printers/PrintControls'
@@ -133,6 +134,7 @@ export default function PrinterDetail() {
         {foundry ? <PrinterStatusBadge printer={printer} /> : <StatusBadge status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
       </PageHeader>
 
+      {printer.real_print_times && <PrintTimeComparison {...printer.real_print_times} />}
       {!foundry && <PlateCleared printer={printer} />}
       <ExperimentalOptIn printer={printer} />
       {isH3C(printer) && !printer.unidentified_rack && printer.support_source && <p className="text-sm">{printer.support_source}</p>}

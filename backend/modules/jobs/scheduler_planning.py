@@ -9,6 +9,7 @@ from core.registry import registry
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
 from modules.jobs.models import Job
+from modules.jobs import real_print_times
 from modules.jobs.occupancy import booking_conflict, lock_booking_printer, sqlite_writer
 
 
@@ -60,7 +61,7 @@ def _attended_fits(waiting):
                 break
 
 
-def _attended_candidates(jobs, education_ids, prepare, find_fit, standing, printer_states, now):
+def _attended_candidates(jobs, education_ids, prepare, find_fit, standing, printer_states, now, print_plan):
     """Fill only generic slots, one at a time, against the last accepted assignment."""
     from modules.jobs.scheduler_job_order import age_cutoff, age_key
 
@@ -68,7 +69,7 @@ def _attended_candidates(jobs, education_ids, prepare, find_fit, standing, print
 
     def rank(job, fit):
         clear = printer_states[fit["printer_id"]].printer.bed_clear_minutes
-        hours = job.known_duration
+        hours = print_plan.hours(fit["printer_id"], job.known_duration)
         return (*age_key(job, cutoff), hours is None, standing(fit["start_time"], hours, clear))
 
     generic = (job for job in jobs if job.id not in education_ids)
@@ -173,6 +174,7 @@ class SchedulerPlanning:
         }
         from core import printer_reservations as calendar
         reservations = calendar.windows(db, raw_authorities, start_date, self._slot_to_time(total_slots, start_date))
+        self.print_plan = result.print_plan = real_print_times.load(db, raw_authorities)
         displaced = self._displaced_bookings(db, candidates, reservations)
         released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
@@ -428,7 +430,7 @@ class SchedulerPlanning:
 
         if order.standing:
             work = _attended_candidates(pending_jobs, education_ids, prepare, find_fit,
-                                        order.standing, printer_states, planning_now)
+                                        order.standing, printer_states, planning_now, self.print_plan)
         else:
             work = map(prepare, pending_jobs)
         for candidate in work:
@@ -629,8 +631,9 @@ class SchedulerPlanning:
 
         def conflict(job, windows, groups, runs):
             start, finish = calendar.utc(job.scheduled_start), calendar.utc(job.scheduled_end)
-            if job.known_duration:
-                finish = max(finish, start + timedelta(hours=job.known_duration))
+            hours = self.print_plan.hours(job.printer_id, job.known_duration)
+            if hours:
+                finish = max(finish, start + timedelta(hours=hours))
             if any(began < finish and start < ready for began, ready in runs):
                 return True
             uid = calendar.job_user(job)
@@ -664,6 +667,7 @@ class SchedulerPlanning:
             raise HTTPException(409, "The schedule is being updated. Try again in a moment.")
         if printer is None or not printer.is_active or hold_reason(db, printer.id):
             return None
+        self.print_plan = real_print_times.load(db, [printer.id])
         start = self._round_up_to_next_slot(now)
         if start < now:
             start = self._slot_to_time(1, start)
@@ -692,7 +696,8 @@ class SchedulerPlanning:
                 if attended else fit["end_slot"])
         since = self._slot_to_time(first, start)
         job = db.get(Job, job_id)
-        physical_end = max(utc(fit["end_time"]), utc(fit["start_time"]) + timedelta(hours=job.effective_duration))
+        hours = self.print_plan.hours(printer.id, job.effective_duration)
+        physical_end = max(utc(fit["end_time"]), utc(fit["start_time"]) + timedelta(hours=hours))
 
         def ready_at(end):
             if attended and (refit or utc(end) > utc(start)):
@@ -718,7 +723,7 @@ class SchedulerPlanning:
         if attended_enabled:
             from modules.printers.services import uncleared_printers
             manual = [state.printer for state in printer_states.values() if needs_person_between_jobs(state.printer)]
-            for pid in uncleared_printers(db, manual):
+            for pid in uncleared_printers(db, manual, print_plan=self.print_plan):
                 ready = self._printer_ready_slot(planning_now, start_date, total_slots, printer_states[pid].printer.bed_clear_minutes)
                 for slot in range(min(ready, total_slots)):
                     usage_map[(pid, slot)] = "CLEAR"
@@ -749,8 +754,12 @@ class SchedulerPlanning:
                     usage_map[(job.printer_id, slot)] = str(job.id)
                 errors.append(f'Printer {job.printer_id} has job {job.id} with unknown quantity; capacity cannot be established')
                 continue
-            duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
-            end_slot = start_slot + duration_slots
+            hours = self.print_plan.hours(job.printer_id, job.effective_duration)
+            if self.print_plan.times is None:
+                end_slot = start_slot + self.print_plan.slots(hours, self.slot_minutes)
+            else:
+                # A manual or immediate start may fall between grid lines.
+                end_slot = self._time_to_slot_ceil(job.scheduled_start + timedelta(hours=hours), start_date)
             occupied_until = end_slot
             if job.scheduled_end is not None and (exclude_job is not None or job.status != JobStatus.COMPLETED):
                 # A manually booked slot can end between grid lines or exceed its estimate.

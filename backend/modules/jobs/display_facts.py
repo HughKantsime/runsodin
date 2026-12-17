@@ -57,6 +57,8 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False):
     fleet = any(may_lack_a_printer(job) for job in jobs)
     wanted = or_(Printer.id.in_(ids), Printer.is_active.is_(True)) if fleet else Printer.id.in_(ids)
     loaded = db.query(Printer).options(selectinload(Printer.filament_slots)).filter(wanted).all() if ids or fleet else []
+    from modules.jobs import real_print_times
+    print_plan = real_print_times.load(db, [p.id for p in loaded]) if loaded else real_print_times.Plan()
     printers = [p for p in loaded if p.id in ids]
     by_id = {p.id: p for p in printers}
     # JobResponse also expands the assigned printer. Seed that relationship
@@ -73,7 +75,7 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False):
         from modules.printers.services import next_on_printers
         targets = {job.id: job.printer_id or job_pin(job) for job in jobs
                    if job.status in ('pending', 'scheduled', 'submitted')}
-        picks = next_on_printers(db.connection(), set(targets.values()) & visible.keys())
+        picks = next_on_printers(db.connection(), set(targets.values()) & visible.keys(), print_plan=print_plan)
         for job in jobs:
             pick = picks.get(targets.get(job.id))
             job.next_on_printer = pick[1] if pick and pick[0] == job.id else None
@@ -141,7 +143,7 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False):
         status_val = getattr(job.status, "value", job.status)
         job.expected_end = live_ends.get(job.id, job.scheduled_end)
         if status_val in active_statuses:
-            dur_h = job.effective_duration
+            dur_h = print_plan.hours(job.printer_id or job_pin(job), job.effective_duration)
             if dur_h is None and job.scheduled_start is not None and job.scheduled_end is not None:
                 s = job.scheduled_start
                 e = job.scheduled_end
@@ -157,4 +159,4 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False):
         job.finish_attended = finish_info["finish_attended"]
         job.ready_at = finish_info["ready_at"]
         job.deadline_state = finish_info["deadline_state"]
-    return add_waiting_reasons(db, jobs, actor, active_printers=[p for p in loaded if p.is_active is True] if fleet else None)
+    return add_waiting_reasons(db, jobs, actor, print_plan=print_plan, active_printers=[p for p in loaded if p.is_active is True] if fleet else None)

@@ -82,7 +82,9 @@ def start(db, printer, user, data, *, background=False):
         raise HTTPException(422, 'A Kobra S1 start must say who confirmed the bed is clear')
     visible = lambda job: check_org_access(user, job.charged_to_org_id)
     from modules.jobs.models import Job
-    from modules.jobs.services import require_job_write
+    from modules.jobs.services import require_job_write, load_job_order, not_before
+    now = not_before.now_utc()
+    order = load_job_order(db, now, printer_ids=[printer_id])
     requested = db.get(Job, data.suggested_job_id)
     if requested is not None and visible(requested):
         require_job_write(user, requested)
@@ -92,18 +94,17 @@ def start(db, printer, user, data, *, background=False):
                     'request_id': str(data.request_id), 'code': 'printer_dispatch_unsupported',
                     'message': P3C_MONITORING}
         from core.controlled_parts import allowed
-        from modules.jobs.services import not_before
         if not_before.blocks(requested.not_before) and allowed(db, 'job', requested.id, user):
             return {'success': False, 'state': 'refused', 'job_id': requested.id,
                     'request_id': str(data.request_id), 'code': 'not_before',
                     'message': not_before.message(requested.not_before, db)}
         if requested.printer_id in (None, printer_id) and allowed(db, 'job', requested.id, user):
             from core import printer_reservations as calendar
-            now = not_before.now_utc()
-            conflict = calendar.start_conflict(db, printer_id, requested, now, requested.known_duration)
+            hours = order.print_plan.hours(printer_id, requested.known_duration)
+            conflict = calendar.start_conflict(db, printer_id, requested, now, hours)
             if conflict:
                 raise HTTPException(409, calendar.manual_message(db, conflict, now))
-    suggestion = next_suggestion(db, printer, visible=visible, actor=user)
+    suggestion = next_suggestion(db, printer, visible=visible, actor=user, order=order)
     if suggestion['job_id'] != data.suggested_job_id or suggestion['fingerprint'] != data.suggestion_fingerprint:
         raise HTTPException(409, {'message': 'Suggestion changed. Review the new suggestion.', 'suggestion': suggestion})
     record = {'actor': principal(user), 'printer_id': printer_id, 'job_id': data.suggested_job_id,

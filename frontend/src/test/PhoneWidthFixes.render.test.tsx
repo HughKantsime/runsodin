@@ -20,6 +20,7 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
+import PrintTimeComparison from '../components/printers/PrintTimeComparison'
 import PowerBlockerCard from '../components/printers/PowerBlockerCard'
 import PowerCutDialog from '../components/printers/PowerCutDialog'
 import PrinterModal from '../components/printers/PrinterModal'
@@ -185,6 +186,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('fits real print times and the settings switch at 320 px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      client.setQueryData(['config'], { scheduler_real_print_times: true })
+      mount(<><PrintTimeComparison factor={1} samples={30} /><GeneralTab /></>, client)
+      await screen.findByRole('switch', { name: 'Plan with real print times' })
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body class="p-4">${document.body.innerHTML}</body></html>`)
+      const label = page.locator('label').filter({ hasText: 'Plan with real print times' })
+      expect((await label.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      for (const item of [label, page.locator('#scheduler-real-print-times-help'), page.getByText(/Prints here usually/)]) {
+        const box = await item.boundingBox()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(320)
+        expect(await item.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      }
+    } finally { await page.close() }
+  })
 
   it.each(['classic', 'foundry'])('keeps the attended job order and settings link on screen in %s', async family => {
     document.documentElement.dataset.themeFamily = family

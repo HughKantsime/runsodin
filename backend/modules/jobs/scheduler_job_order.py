@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.models import SystemConfig
-from modules.jobs import not_before
+from modules.jobs import not_before, real_print_times
 from modules.jobs.education_order import education_order
 from modules.jobs.models import known_duration_hours
 
@@ -52,27 +52,30 @@ def row_duration(row):
 
 class JobOrder(NamedTuple):
     mode: str
+    print_plan: real_print_times.Plan = real_print_times.Plan()
     standing: Callable[[datetime, float | None, int | None], float] | None = None
 
 
-def load_job_order(db, now, *, hours=None, zone=None, mode=None):
+def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=None, print_plan=None):
     """Resolve once per batch. Keep the saved choice across license and hours changes."""
     mode = mode or get_job_order(db)
+    if print_plan is None:
+        print_plan = real_print_times.load(db, printer_ids) if printer_ids else real_print_times.Plan()
     if mode != "attended_finish":
-        return JobOrder(mode)
+        return JobOrder(mode, print_plan)
     from license_manager import get_license
     from core.attended_hours import get_attended_hours, printer_ready_at
     from core.farm_time import farm_zone_source
 
     if not get_license().has_feature(mode):
-        return JobOrder("queue")
+        return JobOrder("queue", print_plan)
     if hours is None:
         # Dispatch holds a Connection, while Start next and plate-clear use a Session.
         with (nullcontext(db) if isinstance(db, Session) else Session(bind=db)) as session:
             hours = get_attended_hours(session, now=now)
             zone = farm_zone_source(session)[0]
     if not hours.get("enabled"):
-        return JobOrder("queue")
+        return JobOrder("queue", print_plan)
 
     @lru_cache(maxsize=512)
     def standing(start, duration, clear):
@@ -87,7 +90,7 @@ def load_job_order(db, now, *, hours=None, zone=None, mode=None):
         # Equal when there is no next window. Known times still precede unknown ones.
         return ceil((ready - end).total_seconds() / 900) if ready else float("inf")
 
-    return JobOrder(mode, standing)
+    return JobOrder(mode, print_plan, standing)
 
 
 def age_cutoff(now):
@@ -103,7 +106,7 @@ def age_key(job, cutoff):
 
 
 def ordered_jobs(db, rows, education_ids=(), *, now=None, duration=attrgetter("known_duration"),
-                 mode=None, order=None, bed_clear_minutes=None):
+                 mode=None, order=None, bed_clear_minutes=None, printer_id=None):
     """Stable ties retain native queue order, including the database's NULL timestamp order."""
     queue = education_order(rows, education_ids)
     if len(queue) < 2:
@@ -115,7 +118,7 @@ def ordered_jobs(db, rows, education_ids=(), *, now=None, duration=attrgetter("k
     cutoff = age_cutoff(now)
 
     def key(job):
-        hours = duration(job)
+        hours = order.print_plan.hours(printer_id, duration(job))
         priority = DEFAULT_JOB_PRIORITY if job.priority is None else job.priority
         rank = order.standing(now, hours, bed_clear_minutes) if order.standing else hours
         return priority, *age_key(job, cutoff), hours is None, rank

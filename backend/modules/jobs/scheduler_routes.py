@@ -19,6 +19,7 @@ from core.dependencies import get_current_user
 from core.rbac import require_role, get_org_scope, check_org_access
 from core.base import JobStatus
 from modules.jobs.models import Job, SchedulerRun
+from modules.jobs import real_print_times
 from modules.printers.models import Printer
 from modules.jobs.schemas import (
     SchedulerConfig as SchedulerConfigSchema, ScheduleResult, SchedulerRunResponse,
@@ -83,7 +84,8 @@ def run_scheduler_endpoint(
         if job.printer:
             printer_name = job.printer.name
         finish_info = compute_finish_facts(
-            job.scheduled_end, job.due_date, job.effective_duration, attended_cfg, zone_name
+            job.scheduled_end, job.due_date, result.print_plan.hours(job.printer_id, job.effective_duration),
+            attended_cfg, zone_name
         )
         job_summaries.append(JobSummary(
             id=job.id,
@@ -184,6 +186,7 @@ def get_timeline(
     printing_pairs = [(j.id, j.printer_id) for j in jobs if j.status == JobStatus.PRINTING]
     live_ends = running_job_ends(db, printing_pairs, now=now_utc) if printing_pairs else {}
 
+    print_plan = real_print_times.load(db, (p.id for p in printers))
     # Build timeline slots
     slots = []
     for job in name_jobs(db, jobs, current_user):
@@ -199,7 +202,7 @@ def get_timeline(
             if expected_end is None:
                 expected_end = job.scheduled_end
             finish_info = compute_finish_facts(
-                expected_end, job.due_date, job.effective_duration, attended_cfg, zone_name
+                expected_end, job.due_date, print_plan.hours(job.printer_id, job.effective_duration), attended_cfg, zone_name
             )
         else:
             finish_info = {"finish_attended": None, "ready_at": None,

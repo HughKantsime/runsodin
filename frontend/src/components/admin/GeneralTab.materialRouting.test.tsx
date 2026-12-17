@@ -184,3 +184,29 @@ it('allows turning off saved idle starts while automatic sending is off', async 
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ idle_start: false })))
 })
+
+it('defaults real print times to off and saves the choice independently', async () => {
+  api.config = {}
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Plan with real print times' })
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(field).not.toBeChecked()
+  expect(field).toHaveAccessibleDescription("ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished prints first.")
+  fireEvent.click(field)
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_real_print_times: true })))
+  expect(api.update.mock.calls[0][0]).not.toHaveProperty('scheduler_auto_plan')
+})
+
+it('lets a downgraded farm turn off real print times', async () => {
+  api.licensed = false
+  api.config = { scheduler_real_print_times: true }
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Plan with real print times' })
+  await waitFor(() => expect(field).toBeChecked())
+  expect(field).toHaveAccessibleDescription(/Upgrade to Pro.*original estimates/)
+  fireEvent.click(field)
+  expect(field).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_real_print_times: false })))
+})

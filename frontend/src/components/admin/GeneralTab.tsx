@@ -246,6 +246,7 @@ export default function GeneralTab() {
   const [settings, setSettings] = useState({
     spoolman_url: '',
     reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
+    realPrintTimes: false,
     autoPlan: false,
     idleStart: false,
     jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
@@ -268,6 +269,7 @@ export default function GeneralTab() {
       setSettings({
         spoolman_url: configData.spoolman_url || '',
         reporting: configData.spoolman_usage_reporting ?? 'legacy',
+        realPrintTimes: configData.scheduler_real_print_times ?? false,
         autoPlan: configData.scheduler_auto_plan ?? false,
         idleStart: configData.idle_start ?? false,
         jobOrder: configData.scheduler_job_order ?? 'queue',
@@ -324,11 +326,12 @@ export default function GeneralTab() {
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
     if (!validGap) return
-    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, autoPlan, idleStart, ...times } = settings
+    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, realPrintTimes, autoPlan, idleStart, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
       ...(configData && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
+      ...(realPrintTimes !== (configData?.scheduler_real_print_times ?? false) ? { scheduler_real_print_times: realPrintTimes } : {}),
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
@@ -513,6 +516,19 @@ export default function GeneralTab() {
                 <a href="#settings-attended-hours" className="underline">Set attended hours</a>
               </span>
             )}
+          </p>
+        </div>
+        <div className="mb-4 max-w-md">
+          <Switch role="switch" className="min-h-11" label="Plan with real print times" checked={settings.realPrintTimes}
+            aria-describedby="scheduler-real-print-times-help"
+            disabled={!isSuperadmin || !configData || (!canAutoPlan && !settings.realPrintTimes)}
+            onChange={e => setSettings(s => ({ ...s, realPrintTimes: e.target.checked }))} />
+          <p id="scheduler-real-print-times-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+            ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished prints first.
+            {!canAutoPlan && <span className="block mt-1">
+              <a href="https://runsodin.com/pricing" target="_blank" rel="noopener noreferrer" className="underline">{t('license.upgrade')}</a> to plan with real print times.
+              {settings.realPrintTimes && ' ODIN is using the original estimates.'}
+            </span>}
           </p>
         </div>
         <div className="mb-4 max-w-md">

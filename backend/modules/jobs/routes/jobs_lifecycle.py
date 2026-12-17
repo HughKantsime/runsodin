@@ -604,8 +604,8 @@ def move_job(
     if not_before.blocks(job.not_before, cutoff):
         raise HTTPException(422, not_before.message(job.not_before, db))
 
-    # Calculate end time based on job duration
-    duration_hours = job.effective_duration
+    from modules.jobs import real_print_times
+    duration_hours = real_print_times.load(db, [printer.id]).hours(printer.id, job.effective_duration)
     if duration_hours is None:
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)

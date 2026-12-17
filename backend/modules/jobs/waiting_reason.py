@@ -138,7 +138,7 @@ def may_lack_a_printer(job):
     return _status(job) == "pending" and job.hold is not True
 
 
-def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
+def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_plan=None):
     """Set job.waiting_reason on each already-visible job (None when it is not waiting on anything known).
 
     ``active_printers``: every active printer, when the caller has already read them.
@@ -186,6 +186,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
     reservations = calendar.windows(db, printer_ids, now)
     members = calendar.memberships(db, undecided) if reservations else {}
     if reservations:
+        from modules.jobs import real_print_times
+        print_plan = print_plan or real_print_times.load(db, reservations)
         from core.farm_time import farm_zone
         zone = farm_zone(db)
 
@@ -195,7 +197,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
         conflicts = []
         for printer_id in candidates:
             rows = reservations.get(printer_id)
-            conflict = calendar.job_conflict(rows, job, members, now, job.known_duration) if rows else None
+            conflict = calendar.job_conflict(rows, job, members, now, print_plan.hours(printer_id, job.known_duration)) if rows else None
             if not conflict:
                 return None  # A candidate can start without crossing a reservation.
             conflicts.append(conflict)
