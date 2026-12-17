@@ -422,10 +422,17 @@ def get_job(
             raise HTTPException(404, "Printer not found")
         if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
             detail.update(preview_print(db, job, current_user, printer))
-    from modules.jobs.file_print_record import records
-    record = records(db, current_user, [job_id], printer_id=manual_printer_id).get(job_id)
-    if record:
-        detail["file_print_record"] = record
+    try:
+        from modules.jobs.file_print_record import records, record_budget
+        from modules.jobs.schemas import FilePrintRecord
+        with db.begin_nested(), record_budget(db):
+            record = records(db, current_user, [job_id], printer_id=manual_printer_id).get(job_id)
+            if record:
+                record = FilePrintRecord.model_validate(record).model_dump()
+        if record:
+            detail["file_print_record"] = record
+    except Exception:
+        logger.warning("File print record unavailable")
     return detail
 
 

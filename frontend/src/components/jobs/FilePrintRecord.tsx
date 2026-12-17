@@ -16,5 +16,5 @@ export default function FilePrintRecord({ record, showPrinter = true }: {
   if (showPrinter && local) {
     parts.push(local.stopped ? t('filePrint.hereStopped', local) : t('filePrint.here', local))
   }
-  return <p className="text-sm text-[var(--brand-text-secondary)] [overflow-wrap:anywhere]">{parts.join(' ')}</p>
+  return <p className="text-sm text-[var(--brand-text-secondary)] [overflow-wrap:anywhere]">{parts.join(t.locale === 'ja' ? '' : ' ')}</p>
 }

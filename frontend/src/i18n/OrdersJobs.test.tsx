@@ -152,7 +152,7 @@ for (const locale of ['de', 'ja'] as const) {
   } }
   const line = locale === 'de'
     ? 'Letzte 8 Drucke dieser Datei: 5 abgeschlossen, 2 fehlgeschlagen, 1 gestoppt. Letzter Fehldruck: Erste Schicht haftete nicht. Auf diesem Drucker: 1 abgeschlossen, 2 fehlgeschlagen.'
-    : 'このファイルの直近8回の印刷：完了5回、失敗2回、停止1回。 前回の失敗理由：最初のレイヤーが定着しなかった。 このプリンターでは完了1回、失敗2回。'
+    : 'このファイルの直近8回の印刷：完了5回、失敗2回、停止1回。前回の失敗理由：最初のレイヤーが定着しなかった。このプリンターでは完了1回、失敗2回。'
   it(`shows the ${locale} file record only after opening dispatch`, async () => {
     const get = vi.spyOn(jobs, 'get').mockResolvedValue(detail)
     const t = mount(locale, <Jobs />, '/jobs')

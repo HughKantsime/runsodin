@@ -23,6 +23,8 @@ AUDITED_TEXT_SQL = {"backend/modules/jobs/manual_run.py", "backend/modules/jobs/
 
 
 CLASSIFICATIONS: dict[str, tuple[str, str]] = {
+    "backend/modules/jobs/file_print_record.py": (
+        "sqlite-provider-only", "Optional history disables SQLite busy waits and restores the caller timeout. PostgreSQL uses transaction-local timeouts."),
     "backend/modules/jobs/completion_materials.py": (
         "dialect-neutral", "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction."),
     "backend/modules/jobs/manual_run.py": (

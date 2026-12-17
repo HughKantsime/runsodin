@@ -2482,6 +2482,30 @@
     },
     {
       "classification": "sqlite-provider-only",
+      "line": 42,
+      "path": "backend/modules/jobs/file_print_record.py",
+      "pattern": "PRAGMA",
+      "reason": "Optional history disables SQLite busy waits and restores the caller timeout. PostgreSQL uses transaction-local timeouts.",
+      "source": "previous = connection.exec_driver_sql(\"PRAGMA busy_timeout\").scalar_one()"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 45,
+      "path": "backend/modules/jobs/file_print_record.py",
+      "pattern": "PRAGMA",
+      "reason": "Optional history disables SQLite busy waits and restores the caller timeout. PostgreSQL uses transaction-local timeouts.",
+      "source": "connection.exec_driver_sql(\"PRAGMA busy_timeout=0\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 50,
+      "path": "backend/modules/jobs/file_print_record.py",
+      "pattern": "PRAGMA",
+      "reason": "Optional history disables SQLite busy waits and restores the caller timeout. PostgreSQL uses transaction-local timeouts.",
+      "source": "connection.exec_driver_sql(f\"PRAGMA busy_timeout={int(previous)}\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
       "line": 21,
       "path": "backend/modules/jobs/list_query.py",
       "pattern": "qmark-parameter",
