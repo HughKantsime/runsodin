@@ -1,4 +1,6 @@
 /// <reference lib="es2022.object" />
+import { useTranslation } from '../../contexts/I18nContext'
+import { english } from '../../i18n/translate'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { customFields as customFieldsApi, type DefinitionScope } from '../../api/inventory'
@@ -27,19 +29,21 @@ export function useCustomFieldDefinitions(entity: CustomFieldEntity, scope: Defi
 }
 
 function useFieldFarmTime(definitions: CustomFieldDefinition[]) {
+  const { t } = useTranslation()
   const enabled = definitions.some(d => d.field_type === 'datetime')
   const config = useFarmConfig(enabled)
   const zone = config.data?.farm_timezone_effective?.zone
   const retry = enabled && !zone && config.isError ? () => { void config.refetch() } : undefined
-  const label = zone ?? (retry ? '' : 'Loading farm time')
+  const label = zone ?? (retry ? '' : t('customField.loading'))
   return { zone, label, retry }
 }
 
 function FarmTimeError({ retry }: { retry?: () => void }) {
+  const { t } = useTranslation()
   if (!retry) return null
   return <p role="alert">
-    Farm time could not be loaded.{' '}
-    <button type="button" className="underline" onClick={retry}>Try again</button>
+    {t('customField.load_failed')}{' '}
+    <button type="button" className="underline" onClick={retry}>{t('common.try_again')}</button>
   </p>
 }
 
@@ -66,6 +70,7 @@ export function buildCustomFieldsPayload(
   draft: CustomFieldDraft,
   farmZone: string | undefined,
   isCreate: boolean,
+  t = english,
 ): { payload: CustomFieldValues | undefined; error: string | null } {
   if (definitions.length === 0) return { payload: undefined, error: null }
   const out: CustomFieldValues = {}
@@ -80,7 +85,7 @@ export function buildCustomFieldsPayload(
       if (text === '') {
         if (!isCreate) out[def.key] = null
       } else {
-        if (text.length > 500) return { payload: undefined, error: `${def.label} must be at most 500 characters.` }
+        if (text.length > 500) return { payload: undefined, error: t('customField.max_chars', { field: def.label }) }
         out[def.key] = text
       }
       continue
@@ -92,7 +97,7 @@ export function buildCustomFieldsPayload(
         if (!isCreate) out[def.key] = null
       } else {
         const num = Number(text)
-        if (!Number.isSafeInteger(num)) return { payload: undefined, error: `${def.label} must be a whole number.` }
+        if (!Number.isSafeInteger(num)) return { payload: undefined, error: t('customField.integer', { field: def.label }) }
         out[def.key] = num
       }
       continue
@@ -104,7 +109,7 @@ export function buildCustomFieldsPayload(
         if (!isCreate) out[def.key] = null
       } else {
         const num = Number(text)
-        if (!Number.isFinite(num)) return { payload: undefined, error: `${def.label} must be a number.` }
+        if (!Number.isFinite(num)) return { payload: undefined, error: t('customField.number', { field: def.label }) }
         out[def.key] = num
       }
       continue
@@ -117,18 +122,18 @@ export function buildCustomFieldsPayload(
       if (lowText === '' && highText === '') {
         if (!isCreate) out[def.key] = null
       } else if (lowText === '' || highText === '') {
-        return { payload: undefined, error: `${def.label} requires both a minimum and maximum value.` }
+        return { payload: undefined, error: t('customField.range', { field: def.label }) }
       } else {
         const low = Number(lowText)
         const high = Number(highText)
         if (def.field_type === 'integer_range') {
           if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high)) {
-            return { payload: undefined, error: `${def.label} values must be whole numbers.` }
+            return { payload: undefined, error: t('customField.integers', { field: def.label }) }
           }
         } else if (!Number.isFinite(low) || !Number.isFinite(high)) {
-          return { payload: undefined, error: `${def.label} values must be numbers.` }
+          return { payload: undefined, error: t('customField.numbers', { field: def.label }) }
         }
-        if (low > high) return { payload: undefined, error: `${def.label} minimum cannot exceed maximum.` }
+        if (low > high) return { payload: undefined, error: t('customField.order', { field: def.label }) }
         out[def.key] = [low, high]
       }
       continue
@@ -140,8 +145,8 @@ export function buildCustomFieldsPayload(
         if (!isCreate) out[def.key] = null
       } else {
         try {
-          if (!farmZone) return { payload: undefined, error: 'Loading farm time' }
-          out[def.key] = farmInstant(text, farmZone)
+          if (!farmZone) return { payload: undefined, error: t('customField.loading') }
+          out[def.key] = farmInstant(text, farmZone, t)
         } catch (err) {
           return { payload: undefined, error: `${def.label}: ${(err as Error).message}` }
         }
@@ -193,6 +198,7 @@ export function CustomFieldsFormGroup({
   farmTime,
   idPrefix,
 }: CustomFieldsFormGroupProps) {
+  const { t } = useTranslation()
   if (definitions.length === 0) return null
 
   const inputClass =
@@ -204,7 +210,7 @@ export function CustomFieldsFormGroup({
 
   return (
     <fieldset className="space-y-3 border-t border-[var(--brand-card-border)] pt-3 min-w-0">
-      <legend className="text-sm font-medium text-[var(--brand-text-secondary)]">More details</legend>
+      <legend className="text-sm font-medium text-[var(--brand-text-secondary)]">{t('customField.more')}</legend>
       <FarmTimeError retry={farmTime.retry} />
       {definitions.map(def => {
         const fieldId = `${idPrefix}-cf-${def.key}`
@@ -255,7 +261,7 @@ export function CustomFieldsFormGroup({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="min-w-0">
                   <label htmlFor={`${fieldId}-min`} className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                    {def.label} minimum
+                    {t('customField.min', { field: def.label })}
                   </label>
                   <input
                     id={`${fieldId}-min`}
@@ -268,7 +274,7 @@ export function CustomFieldsFormGroup({
                 </div>
                 <div className="min-w-0">
                   <label htmlFor={`${fieldId}-max`} className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                    {def.label} maximum
+                    {t('customField.max', { field: def.label })}
                   </label>
                   <input
                     id={`${fieldId}-max`}
@@ -314,9 +320,9 @@ export function CustomFieldsFormGroup({
                 onChange={e => setKey(def.key, e.target.value)}
                 className={inputClass}
               >
-                <option value="">Not set</option>
-                <option value="true">Yes</option>
-                <option value="false">No</option>
+                <option value="">{t('spools.unset')}</option>
+                <option value="true">{t('common.yes')}</option>
+                <option value="false">{t('common.no')}</option>
               </select>
             </div>
           )
@@ -373,7 +379,7 @@ export function CustomFieldsFormGroup({
                 onChange={e => setKey(def.key, e.target.value)}
                 className={inputClass}
               >
-                <option value="">Not set</option>
+                <option value="">{t('spools.unset')}</option>
                 {options.map(choice => (
                   <option key={choice} value={choice}>{choice}</option>
                 ))}
@@ -392,22 +398,23 @@ export function formatCustomFieldDisplayValue(
   value: CustomFieldValue,
   def: CustomFieldDefinition | undefined,
   farmZone: string,
+  t = english,
 ): string {
   if (value === null || value === undefined) return ''
   if (def?.field_type === 'boolean' || typeof value === 'boolean') {
-    return value ? 'Yes' : 'No'
+    return value ? t('common.yes') : t('common.no')
   }
   if (Array.isArray(value)) {
     if (def?.field_type === 'integer_range' || def?.field_type === 'float_range') {
       return `${value[0]} – ${value[1]}`
     }
-    return value.join(', ')
+    return t.locale === 'en' ? value.join(', ') : new Intl.ListFormat(t.locale).format(value.map(String))
   }
   if (def?.field_type === 'datetime' && typeof value === 'string') {
     const dt = new Date(value)
     if (Number.isFinite(dt.getTime())) {
       try {
-        return new Intl.DateTimeFormat(undefined, {
+        return new Intl.DateTimeFormat(t.locale === 'en' ? undefined : t.locale, {
           timeZone: farmZone,
           dateStyle: 'medium',
           timeStyle: 'short',
@@ -421,8 +428,9 @@ export function formatCustomFieldDisplayValue(
 }
 
 function FarmDateValue({ value, def }: { value: CustomFieldValue; def: CustomFieldDefinition }) {
+  const { t } = useTranslation()
   const zone = useFarmConfig(true).data?.farm_timezone_effective?.zone
-  return zone ? formatCustomFieldDisplayValue(value, def, zone) : String(value)
+  return zone ? formatCustomFieldDisplayValue(value, def, zone, t) : String(value)
 }
 
 export function CustomFieldsDisplay({
@@ -432,6 +440,7 @@ export function CustomFieldsDisplay({
   values?: CustomFieldValues
   definitions?: CustomFieldDefinition[]
 }) {
+  const { t } = useTranslation()
   if (!values) return null
   const entries = (definitions
     ? definitions.map(def => ({ key: def.key, label: def.label, value: own(values, def.key), def }))
@@ -447,7 +456,7 @@ export function CustomFieldsDisplay({
           <dt className="min-w-0 break-words font-medium text-[var(--brand-text-secondary)]">{entry.label}:</dt>
           <dd className="break-words min-w-0">{entry.def?.field_type === 'datetime'
             ? <FarmDateValue value={entry.value} def={entry.def} />
-            : formatCustomFieldDisplayValue(entry.value, entry.def, '')}</dd>
+            : formatCustomFieldDisplayValue(entry.value, entry.def, '', t)}</dd>
         </div>
       ))}
     </dl>
@@ -537,6 +546,7 @@ export function useSpoolCustomFilters(visible: CustomFieldDefinition[], orgId?: 
 
 export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update, clear }:
   ReturnType<typeof useSpoolCustomFilters>['controls']) {
+  const { t } = useTranslation()
   if (definitions.length === 0) return null
 
   const inputClass =
@@ -550,14 +560,14 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
   return (
     <div className="mb-4 p-3 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] space-y-2 min-w-0">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-[var(--brand-text-secondary)]">Filter by custom fields</span>
+        <span className="text-xs font-medium text-[var(--brand-text-secondary)]">{t('customField.filter')}</span>
         {hasActive && (
           <button
             type="button"
             onClick={clear}
             className="text-xs underline text-[var(--brand-primary)] min-h-11 sm:min-h-0 px-1"
           >
-            Clear custom filters
+            {t('customField.clear')}
           </button>
         )}
       </div>
@@ -579,9 +589,9 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
                   onChange={e => update(def, e.target.value)}
                   className={inputClass}
                 >
-                  <option value="">Any</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
+                  <option value="">{t('customField.any')}</option>
+                  <option value="true">{t('common.yes')}</option>
+                  <option value="false">{t('common.no')}</option>
                 </select>
               </div>
             )
@@ -599,7 +609,7 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
                   onChange={e => update(def, e.target.value)}
                   className={inputClass}
                 >
-                  <option value="">Any</option>
+                  <option value="">{t('customField.any')}</option>
                   {(def.choices || []).map(choice => (
                     <option key={choice} value={choice}>{choice}</option>
                   ))}
@@ -619,7 +629,7 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
                   <input
                     disabled={!farmTime.zone}
                     type="datetime-local"
-                    aria-label={`${def.label} from`}
+                    aria-label={t('customField.from', { field: def.label })}
                     value={pair.start}
                     onChange={e => update(def, { ...pair, start: e.target.value })}
                     className={inputClass}
@@ -627,13 +637,13 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
                   <input
                     disabled={!farmTime.zone}
                     type="datetime-local"
-                    aria-label={`${def.label} to`}
+                    aria-label={t('customField.to', { field: def.label })}
                     value={pair.end}
                     onChange={e => update(def, { ...pair, end: e.target.value })}
                     className={inputClass}
                   />
                 </div>
-                {entries[def.id]?.invalid && <p role="alert">That time does not exist on that day.</p>}
+                {entries[def.id]?.invalid && <p role="alert">{t('customField.gap')}</p>}
               </fieldset>
             )
           }
@@ -654,7 +664,7 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update
                 step={def.field_type === 'integer' ? '1' : isNumber ? 'any' : undefined}
                 value={typeof current === 'string' ? current : ''}
                 onChange={e => update(def, e.target.value)}
-                placeholder={isNumber ? 'Value…' : 'Contains…'}
+                placeholder={isNumber ? t('customField.value') : t('customField.contains')}
                 className={inputClass}
               />
             </div>

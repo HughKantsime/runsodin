@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -5,32 +6,19 @@ import { spools, type DemandRow } from '../../api/inventory'
 import { materialLabel, parseServerDate } from '../../utils/shared'
 import Table from '../ui/Table'
 
-const grams = (value: number) => `${value.toLocaleString(undefined, { maximumFractionDigits: 3 })} g`
+const grams = (value: number, locale?: string) => `${value.toLocaleString(locale, { maximumFractionDigits: 3 })} g`
 
-function scheduledTime(start: string, timeZone: string) {
+function scheduledTime(start: string, timeZone: string, locale?: string) {
   const date = parseServerDate(start)
   const options: Intl.DateTimeFormatOptions = {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   }
   try {
-    return date.toLocaleString(undefined, { ...options, timeZone })
+    return date.toLocaleString(locale, { ...options, timeZone })
   } catch (error) {
     if (!(error instanceof RangeError)) throw error
-    return date.toLocaleString(undefined, options)
+    return date.toLocaleString(locale, options)
   }
-}
-
-function shortage(row: DemandRow, timeZone: string) {
-  const job = row.first_short_job
-  let message = `Short by ${grams(row.shortfall_g)}.`
-  if (job) {
-    message += ` First job affected: ${job.name}`
-    if (job.scheduled_start) {
-      message += `, scheduled ${scheduledTime(job.scheduled_start, timeZone)}`
-    }
-    message += '.'
-  }
-  return message
 }
 
 function needsAttention(row: DemandRow) {
@@ -38,27 +26,35 @@ function needsAttention(row: DemandRow) {
 }
 
 function DemandAdvice({ row, timeZone }: { row: DemandRow; timeZone: string }) {
+  const { t, formatLocale } = useTranslation()
+  const job = row.first_short_job
   const days = row.days_left
   // The server has already selected the farm's calendar date.
-  const date = row.run_out_on && new Date(row.run_out_on).toLocaleDateString(undefined, {
+  const date = row.run_out_on && new Date(row.run_out_on).toLocaleDateString(formatLocale, {
     month: 'short', day: 'numeric', timeZone: 'UTC',
   })
   return <>
-    {row.short ? <p>{shortage(row, timeZone)}</p> : row.below_threshold_after && <p>Below the reorder threshold of {grams(row.threshold_g)}.</p>}
-    {days === 0 && !row.short && <p>{row.after_g > 0 ? 'Runs out today at the recent rate.' : 'Nothing is left after the queued work.'}</p>}
-    {days != null && days > 0 && date && <p>Lasts about {days} {days === 1 ? 'day' : 'days'} at the recent rate (runs out around {date}).</p>}
-    {row.buy_rolls > 0 && <p>Buy {row.buy_rolls} x {row.roll_g === 1000 ? '1 kg' : grams(row.roll_g)} {row.buy_rolls === 1 ? 'roll' : 'rolls'} to stay above the reorder level.</p>}
+    {row.short ? <p>
+      {t('filament.shortage', { amount: grams(row.shortfall_g, formatLocale) })}
+      {job && <>{' '}{job.scheduled_start
+        ? t('filament.scheduled', { name: job.name, time: scheduledTime(job.scheduled_start, timeZone, formatLocale) })
+        : t('filament.affected', { name: job.name })}</>}
+    </p> : row.below_threshold_after && <p>{t('filament.below', { amount: grams(row.threshold_g, formatLocale) })}</p>}
+    {days === 0 && !row.short && <p>{row.after_g > 0 ? t('filament.today') : t('filament.none_left')}</p>}
+    {days != null && days > 0 && date && <p>{t('filament.lasts', { count: days, date })}</p>}
+    {row.buy_rolls > 0 && <p>{t('filament.buy', { count: row.buy_rolls, weight: row.roll_g === 1000 ? '1 kg' : grams(row.roll_g, formatLocale) })}</p>}
   </>
 }
 
 function DemandTable({ rows, orders, label, timeZone }: { rows: DemandRow[]; orders: boolean; label: string; timeZone: string }) {
+  const { t, formatLocale } = useTranslation()
   const amounts = [
-    ['Stock', 'stock_g'], ['Queued', 'queued_g'], ...(orders ? [['Owed for orders', 'owed_g']] : []),
-    ['Left after', 'after_g'],
+    [t('filament.stock'), 'stock_g'], [t('filament.queued'), 'queued_g'], ...(orders ? [[t('filament.owed'), 'owed_g']] : []),
+    [t('filament.left'), 'after_g'],
   ] as [string, 'stock_g' | 'queued_g' | 'owed_g' | 'after_g'][]
   return <Table aria-label={label} className="block w-full text-left text-sm md:table">
     <thead className="sr-only md:not-sr-only md:table-header-group"><tr>
-      {['Material and color', ...amounts.map(([label]) => label)].map(label =>
+      {[t('filament.material'), ...amounts.map(([label]) => label)].map(label =>
         <th className="p-2" key={label} scope="col">{label}</th>)}
     </tr></thead>
     <tbody className="block md:table-row-group">{rows.map(row =>
@@ -67,7 +63,7 @@ function DemandTable({ rows, orders, label, timeZone }: { rows: DemandRow[]; ord
           <th scope="row" className="col-span-2 [overflow-wrap:anywhere] md:p-2">{materialLabel(row.material)} · {row.color_name || row.color}</th>
           {amounts.map(([label, key]) => <td key={key} className="min-w-0 [overflow-wrap:anywhere] md:p-2">
             <span aria-hidden="true" className="block text-[var(--brand-text-muted)] md:hidden">{label}</span>
-            {grams(row[key])}
+            {grams(row[key], formatLocale)}
           </td>)}
         </tr>
         {needsAttention(row) && <tr className="block md:table-row"><td className="block [overflow-wrap:anywhere] p-2 md:table-cell" colSpan={1 + amounts.length}>
@@ -78,21 +74,22 @@ function DemandTable({ rows, orders, label, timeZone }: { rows: DemandRow[]; ord
 }
 
 export default function FilamentDemand({ orgId, audience }: { orgId?: number | null; audience: string | null }) {
+  const { t } = useTranslation()
   const query = useQuery({ queryKey: ['spools', 'demand', orgId, audience], queryFn: () => spools.demand(orgId) })
   const plan = query.data
   const enough = plan?.rows.filter(row => !needsAttention(row)) || []
   const low = plan?.rows.filter(needsAttention) || []
-  return <section className="min-w-0 space-y-4 p-4 md:p-6" aria-label="Filament demand">
-    <Link className="underline" to="/spools">Back to spools</Link>
-    <h1 className="text-xl font-semibold">Demand</h1>
-    {query.isPending && <p>Loading filament demand…</p>}
-    {query.isError && <p role="alert">Could not load filament demand. <button className="underline" onClick={() => query.refetch()}>Retry</button></p>}
+  return <section className="min-w-0 space-y-4 p-4 md:p-6" aria-label={t('filament.title')}>
+    <Link className="underline" to="/spools">{t('filament.back')}</Link>
+    <h1 className="text-xl font-semibold">{t('spools.demand')}</h1>
+    {query.isPending && <p>{t('filament.pending')}</p>}
+    {query.isError && <p role="alert">{t('filament.error')} <button className="underline" onClick={() => query.refetch()}>{t('common.retry')}</button></p>}
     {plan && <>
-      {!plan.rows.some(row => row.queued_jobs) && !plan.unknown.some(item => item.kind === 'job') && <p>Nothing queued</p>}
-      {low.length > 0 && <DemandTable label="Stock needing attention" rows={low} orders={plan.includes_orders} timeZone={plan.farm_timezone} />}
-      {enough.length > 0 && <details><summary>Enough ({enough.length})</summary><DemandTable label="Enough stock" rows={enough} orders={plan.includes_orders} timeZone={plan.farm_timezone} /></details>}
-      {plan.rows.length > 0 && !plan.rows.some(row => row.daily_use_g != null) && <p>Run-out dates appear after a week of recorded filament use.</p>}
-      {plan.unknown.length > 0 && <div><h2 className="font-semibold">Unknown demand</h2>
+      {!plan.rows.some(row => row.queued_jobs) && !plan.unknown.some(item => item.kind === 'job') && <p>{t('filament.nothing')}</p>}
+      {low.length > 0 && <DemandTable label={t('filament.low')} rows={low} orders={plan.includes_orders} timeZone={plan.farm_timezone} />}
+      {enough.length > 0 && <details><summary>{t('filament.enough', { count: enough.length })}</summary><DemandTable label={t('filament.sufficient')} rows={enough} orders={plan.includes_orders} timeZone={plan.farm_timezone} /></details>}
+      {plan.rows.length > 0 && !plan.rows.some(row => row.daily_use_g != null) && <p>{t('filament.dates')}</p>}
+      {plan.unknown.length > 0 && <div><h2 className="font-semibold">{t('filament.unknown_demand')}</h2>
         <ul>{plan.unknown.map(item => <li key={JSON.stringify([item.kind, item.id, item.name])} className="[overflow-wrap:anywhere]">{item.name} — {item.reason}</li>)}</ul></div>}
       {plan.notes.map(note => <p className="text-sm text-[var(--brand-text-muted)]" key={note}>{note}</p>)}
     </>}

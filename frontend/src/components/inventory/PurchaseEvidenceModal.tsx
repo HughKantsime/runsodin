@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { spools } from '../../api/inventory'
@@ -12,14 +14,15 @@ export function PurchaseFields({ currency, price, weight, onChange }: {
   currency: string; price: string; weight: string;
   onChange: (field: 'currency' | 'price' | 'weight', value: string) => void
 }) {
+  const { t } = useTranslation()
   const inputStyle = "w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
   return <fieldset className="space-y-2">
-    <label className="block">Purchase currency<select className={inputStyle} required value={currency} onChange={e => onChange('currency', e.target.value)}>
-      <option value="">Select currency</option>{PURCHASE_CURRENCIES.map(code => <option key={code}>{code}</option>)}
+    <label className="block">{t('purchase.currency')}<select className={inputStyle} required value={currency} onChange={e => onChange('currency', e.target.value)}>
+      <option value="">{t('purchase.select')}</option>{PURCHASE_CURRENCIES.map(code => <option key={code}>{code}</option>)}
     </select></label>
-    <label className="block">Total purchase price<input className={inputStyle} required inputMode="decimal" value={price} onChange={e => onChange('price', e.target.value)} /></label>
-    <label className="block">Purchased net filament weight (g)<input className={inputStyle} required inputMode="decimal" value={weight} onChange={e => onChange('weight', e.target.value)} /></label>
-    <p className="text-sm">Use the explicit purchase amount and net filament weight. Operational spool defaults are not purchase evidence.</p>
+    <label className="block">{t('purchase.price')}<input className={inputStyle} required inputMode="decimal" value={price} onChange={e => onChange('price', e.target.value)} /></label>
+    <label className="block">{t('purchase.weight')}<input className={inputStyle} required inputMode="decimal" value={weight} onChange={e => onChange('weight', e.target.value)} /></label>
+    <p className="text-sm">{t('purchase.help')}</p>
   </fieldset>
 }
 export type PurchasePrincipal = { id: number; group_id: number | null; role: string }
@@ -35,6 +38,7 @@ export default function PurchaseEvidenceAction({ spool }: { spool: Spool }) {
   return owner ? <PurchaseEditor key={owner} spool={spool} owner={owner} /> : null
 }
 function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const currentAudience = () => purchaseAudience(queryClient.getQueryData<PurchasePrincipal | null>(['auth', 'me'])) === owner
@@ -42,7 +46,7 @@ function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
     queryKey: ['spool-purchase', owner, spool.id],
     queryFn: async () => {
       const value = await spools.purchaseEvidence(spool.id)
-      if (!currentAudience()) throw new Error('Purchase audience changed')
+      if (!currentAudience()) throw new Error(t('purchase.changed'))
       return value
     }, retry: false,
   })
@@ -51,10 +55,10 @@ function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
   const [error, setError] = useState('')
   const [needsReload, setNeedsReload] = useState(false)
   if (!currentAudience()) return null
-  if (isPending) return <p className="text-xs text-[var(--brand-text-muted)]">Purchase evidence loading…</p>
-  if (isError) return <div className="text-xs text-[var(--brand-text-muted)]"><p>Purchase evidence unavailable</p><button type="button" onClick={() => { if (currentAudience()) void refetch() }}>Retry purchase evidence</button></div>
-  if (!evidence || evidence.state === 'unavailable') return <p className="text-xs text-[var(--brand-text-muted)]">Purchase evidence unavailable</p>
-  if (!evidence.can_write) return <p className="text-xs text-[var(--brand-text-muted)]">{evidence.state === 'recorded' ? `Purchase: ${evidence.currency} ${evidence.price_decimal} / ${evidence.net_weight_g_decimal} g` : 'Purchase evidence unknown'}</p>
+  if (isPending) return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.loading')}</p>
+  if (isError) return <div className="text-xs text-[var(--brand-text-muted)]"><p>{t('purchase.unavailable')}</p><button type="button" onClick={() => { if (currentAudience()) void refetch() }}>{t('purchase.retry')}</button></div>
+  if (!evidence || evidence.state === 'unavailable') return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.unavailable')}</p>
+  if (!evidence.can_write) return <p className="text-xs text-[var(--brand-text-muted)]">{evidence.state === 'recorded' ? t('purchase.summary', { currency: evidence.currency, price: evidence.price_decimal, weight: evidence.net_weight_g_decimal }) : t('purchase.unknown')}</p>
   const save = async (purchase: PurchaseInput | null) => {
     if (!evidence || evidence.state === 'unavailable' || !evidence.can_write || pending || needsReload || !currentAudience()) return
     setPending(true); setError('')
@@ -67,33 +71,33 @@ function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
       if (currentAudience()) setOpen(false)
     } catch (cause) {
       if (!currentAudience()) return
-      setError(cause instanceof Error ? cause.message : 'Purchase evidence could not be saved')
+      setError(cause instanceof Error ? requestMessage(cause, t) : t('purchase.save_failed'))
       setNeedsReload(true)
     } finally { setPending(false) }
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!PURCHASE_CURRENCIES.includes(fields.currency as PurchaseInput['currency']) || !validPurchaseDecimal(fields.price, false) || !validPurchaseDecimal(fields.weight, true)) {
-      setError('Enter a supported currency, plain nonnegative price and positive net weight.'); return
+      setError(t('purchase.invalid')); return
     }
     void save({ currency: fields.currency as PurchaseInput['currency'], price: fields.price, net_weight_g: fields.weight })
   }
   const reload = async () => {
     setPending(true)
-    try { const result = await refetch(); if (!currentAudience()) return; if (result.error) throw result.error; setNeedsReload(false); setError('Review the latest evidence and confirm your change again.') }
-    catch { if (!currentAudience()) return; setError('Latest purchase evidence could not be loaded. Try reload again.') }
+    try { const result = await refetch(); if (!currentAudience()) return; if (result.error) throw result.error; setNeedsReload(false); setError(t('purchase.reconfirm')) }
+    catch { if (!currentAudience()) return; setError(t('purchase.reload_failed')) }
     finally { setPending(false) }
   }
   return <>
-    <button className="text-xs text-[var(--brand-text-secondary)] border border-[var(--brand-card-border)] rounded-md px-2 py-1" type="button" onClick={() => { setOpen(true); if (!needsReload) setError('') }}>Purchase evidence</button>
-    {open && <Modal isOpen onClose={() => { if (!pending) setOpen(false) }} title="Purchase evidence" size="md">
-      <p>{evidence?.state === 'recorded' ? `${evidence.currency} ${evidence.price_decimal} / ${evidence.net_weight_g_decimal} g` : 'Purchase evidence unknown'}</p>
+    <button className="text-xs text-[var(--brand-text-secondary)] border border-[var(--brand-card-border)] rounded-md px-2 py-1" type="button" onClick={() => { setOpen(true); if (!needsReload) setError('') }}>{t('purchase.title')}</button>
+    {open && <Modal closeLabel={t('common.close')} isOpen onClose={() => { if (!pending) setOpen(false) }} title={t('purchase.title')} size="md">
+      <p>{evidence?.state === 'recorded' ? `${evidence.currency} ${evidence.price_decimal} / ${evidence.net_weight_g_decimal} g` : t('purchase.unknown')}</p>
       <form onSubmit={submit} className="space-y-3">
         <PurchaseFields {...fields} onChange={(field, value) => setFields({ ...fields, [field]: value })} />
         {error && <p role="alert">{error}</p>}
-        {needsReload && <button type="button" disabled={pending} onClick={() => void reload()}>Reload latest evidence</button>}
-        <button type="submit" disabled={pending || needsReload || !evidence?.can_write}>Record purchase evidence</button>
-        {evidence?.state === 'recorded' && <button type="button" disabled={pending || needsReload || !evidence.can_write} onClick={() => void save(null)}>Clear purchase evidence</button>}
+        {needsReload && <button type="button" disabled={pending} onClick={() => void reload()}>{t('purchase.reload')}</button>}
+        <button type="submit" disabled={pending || needsReload || !evidence?.can_write}>{t('purchase.record')}</button>
+        {evidence?.state === 'recorded' && <button type="button" disabled={pending || needsReload || !evidence.can_write} onClick={() => void save(null)}>{t('purchase.clear')}</button>}
       </form>
     </Modal>}
   </>

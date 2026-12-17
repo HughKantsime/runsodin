@@ -152,6 +152,41 @@ const screens = [
   'pages/notifications/AlertTitle.tsx',
   'pages/notifications/Alerts.tsx',
   'pages/printers/PrinterDetail.tsx',
+  'pages/inventory/Spools.tsx',
+  'components/inventory/SpoolCard.tsx',
+  'components/inventory/SpoolGrid.tsx',
+  'components/inventory/SpoolFilters.tsx',
+  'components/inventory/SpoolHistory.tsx',
+  'components/inventory/spoolLength.ts',
+  'components/inventory/SpoolModals.tsx',
+  'components/inventory/SpoolEditModals.tsx',
+  'components/inventory/CustomFieldsInputs.tsx',
+  'components/inventory/PurchaseEvidenceModal.tsx',
+  'components/inventory/BulkReceive.tsx',
+  'components/inventory/receivingCsv.ts',
+  'components/inventory/SpoolTagsSection.tsx',
+  'components/inventory/CataloguePicker.tsx',
+  'components/inventory/FindByTagModal.tsx',
+  'components/inventory/CreateFromTag.tsx',
+  'components/inventory/LastScanPicker.tsx',
+  'components/inventory/QRScannerModal.tsx',
+  'components/inventory/RfidMatchNotice.tsx',
+  'components/inventory/RfidOnboarding.tsx',
+  'components/inventory/webNfc.ts',
+  'components/inventory/FilamentLibraryView.tsx',
+  'components/inventory/OpenCatalogueSearch.tsx',
+  'components/inventory/FilamentDemand.tsx',
+  'components/inventory/StockReliability.tsx',
+  'components/inventory/InventoryConflicts.tsx',
+  'components/inventory/InventoryExport.tsx',
+  'components/inventory/SpoolmanImportModal.tsx',
+  'components/inventory/SpoolmanDeliveries.tsx',
+  'components/inventory/SpoolmanLinkConflicts.tsx',
+  'pages/inventory/LabelDesigner.tsx',
+  'components/inventory/LabelCanvas.tsx',
+  'components/inventory/PrintLabelSheets.tsx',
+  'components/ui/CodeScanner.tsx',
+  'utils/bulkUpdate.ts',
 ]
 
 function walk(node: ts.Node, visit: (child: ts.Node) => void) {
@@ -180,7 +215,10 @@ it('resolves all literal translation calls and uses every new key', () => {
 
 // Theme and hardware names, units, version and count prefixes, priority and close glyph.
 const exceptions = new Set(['Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
-  'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x'])
+  'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
+  // Product names, materials, code examples, units, paper sizes and file formats.
+  'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
+  'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG'])
 const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel', 'helpLabel', 'text'])
 
 it('keeps visible English out of the daily screens', () => {
@@ -207,7 +245,7 @@ it('keeps visible English out of the daily screens', () => {
       ? source.statements.filter(node => !ts.isFunctionDeclaration(node) || node.name?.text !== 'FoundryCameras')
       : [source]
     for (const root of roots) walk(root, node => {
-      if (ts.isCallExpression(node) && /^(toast(?:\.(?:error|success))?|setError|setNotice|setMessage|setForgotError|setCatalogueError)$/.test(node.expression.getText())) {
+      if (ts.isCallExpression(node) && /^(toast(?:\.(?:error|success))?|setError|setNotice|setMessage|setForgotError|setCatalogueError|setPurchaseError|setFormError|setProblem|report)$/.test(node.expression.getText())) {
         if (node.arguments[0]) expression(node.arguments[0])
       }
       if (ts.isJsxText(node)) check(node, node.text)

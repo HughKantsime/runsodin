@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { spools as spoolsApi } from '../../api'
@@ -20,6 +22,7 @@ export default function SpoolTagsSection({
   editable,
   onTagsChanged,
 }: SpoolTagsSectionProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [tags, setTags] = useState<SpoolTag[]>(() => initialTags ?? [])
   const [uid, setUid] = useState('')
@@ -39,7 +42,7 @@ export default function SpoolTagsSection({
     cancelReaderRefresh.current?.()
     const trimmed = uid.trim()
     if (!trimmed) {
-      setError('Enter or scan a tag UID.')
+      setError(t('spoolTag.enter'))
       return
     }
     setBusy(true)
@@ -56,7 +59,7 @@ export default function SpoolTagsSection({
       onTagsChanged?.(next)
       queryClient.invalidateQueries({ queryKey: ['spools'] })
     } catch (err: any) {
-      setError(err?.message || 'Could not link this tag.')
+      setError(requestMessage(err, t) || t('spoolTag.link_failed'))
     } finally {
       setBusy(false)
     }
@@ -72,7 +75,7 @@ export default function SpoolTagsSection({
       onTagsChanged?.(next)
       queryClient.invalidateQueries({ queryKey: ['spools'] })
     } catch (err: any) {
-      setError(err?.message || 'Could not remove this tag.')
+      setError(requestMessage(err, t) || t('spoolTag.remove_failed'))
     } finally {
       setBusy(false)
     }
@@ -89,7 +92,7 @@ export default function SpoolTagsSection({
     setScanningPhone(true)
     setError('')
     try {
-      const scannedUid = await scanWebNfcUid(controller.signal)
+      const scannedUid = await scanWebNfcUid(controller.signal, t)
       setUid(scannedUid)
     } catch (err: any) {
       if (err?.message && err.message !== 'Tag scan cancelled.') {
@@ -102,9 +105,9 @@ export default function SpoolTagsSection({
   }
 
   return (
-    <section aria-label="Tags" className="mt-5 pt-4 border-t border-[var(--brand-card-border)] space-y-3">
+    <section aria-label={t('spools.tags')} className="mt-5 pt-4 border-t border-[var(--brand-card-border)] space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-sm font-medium text-[var(--brand-text-primary)]">Tags</h4>
+        <h4 className="text-sm font-medium text-[var(--brand-text-primary)]">{t('spools.tags')}</h4>
         <span className="text-xs text-[var(--brand-text-muted)]">{tags.length} / 10</span>
       </div>
 
@@ -132,36 +135,36 @@ export default function SpoolTagsSection({
                   onClick={() => handleRemove(tag.uid)}
                   className="px-2 py-1 rounded text-xs text-red-400 hover:bg-red-900/30 disabled:opacity-50"
                 >
-                  Remove
+                  {t('common.remove')}
                 </button>
               )}
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-[var(--brand-text-muted)]">No tags linked to this spool yet.</p>
+        <p className="text-xs text-[var(--brand-text-muted)]">{t('spoolTag.none')}</p>
       )}
 
       {editable && tags.length < 10 && (
         <div className="space-y-2 pt-1">
-          <div className="text-xs font-medium text-[var(--brand-text-secondary)]">Link a tag</div>
+          <div className="text-xs font-medium text-[var(--brand-text-secondary)]">{t('spoolTag.link_title')}</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label htmlFor={`spool-tag-uid-${spoolId}`} className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                Tag UID
+                {t('spoolTag.uid')}
               </label>
               <input
                 id={`spool-tag-uid-${spoolId}`}
                 type="text"
                 value={uid}
                 onChange={e => setUid(e.target.value)}
-                placeholder="e.g. 04:A1:B2:C3:D4:E5:F6"
+                placeholder={t('spoolTag.example')}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2.5 py-1.5 text-xs font-mono text-[var(--brand-text-primary)]"
               />
             </div>
             <div>
               <label htmlFor={`spool-tag-label-${spoolId}`} className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                Label (optional)
+                {t('spoolTag.label')}
               </label>
               <input
                 id={`spool-tag-label-${spoolId}`}
@@ -169,7 +172,7 @@ export default function SpoolTagsSection({
                 maxLength={40}
                 value={label}
                 onChange={e => setLabel(e.target.value)}
-                placeholder="e.g. Rim sticker"
+                placeholder={t('spoolTag.sticker')}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2.5 py-1.5 text-xs text-[var(--brand-text-primary)]"
               />
             </div>
@@ -182,7 +185,7 @@ export default function SpoolTagsSection({
               onClick={handleLink}
               className="px-3 py-1.5 rounded-md bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs font-medium disabled:opacity-50"
             >
-              Link tag
+              {t('spoolTag.link')}
             </button>
             {nfcAvailable && (
               <button
@@ -191,12 +194,12 @@ export default function SpoolTagsSection({
                 onClick={handlePhoneScan}
                 className="px-3 py-1.5 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] hover:opacity-90 text-[var(--brand-text-secondary)] text-xs font-medium disabled:opacity-50"
               >
-                {scanningPhone ? 'Cancel phone scan' : 'Scan with this phone'}
+                {scanningPhone ? t('spoolTag.cancel') : t('spoolTag.scan')}
               </button>
             )}
           </div>
           {scanningPhone && (
-            <p className="text-xs text-[var(--brand-text-muted)]">Hold the tag against the back of this phone.</p>
+            <p className="text-xs text-[var(--brand-text-muted)]">{t('spoolTag.hold')}</p>
           )}
 
           <LastScanPicker key={orgId} orgId={orgId} disabled={busy} cancelRefreshRef={cancelReaderRefresh}

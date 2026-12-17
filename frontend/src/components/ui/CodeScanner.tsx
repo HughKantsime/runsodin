@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import jsQR from 'jsqr'
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -13,8 +14,9 @@ interface Props {
   normalizeTyped?: (text: string) => string
 }
 
-export default function CodeScanner({ onCode, label, placeholder, submitLabel = 'Use code',
+export default function CodeScanner({ onCode, label, placeholder, submitLabel,
   active = true, hidden = false, disabled = false, onCameraError, normalizeTyped }: Props) {
+  const { t } = useTranslation()
   const inputId = useId()
   const video = useRef<HTMLVideoElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -33,7 +35,7 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
     if (!code || busy.current || paused.current) return
     busy.current = true
     try { return await handle.current(code) !== false }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not read this code.'); return false }
+    catch (e) { setError(e instanceof Error ? e.message : t('rfid.unreadable')); return false }
     finally { busy.current = false }
   }
 
@@ -78,15 +80,15 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
             (typeof err === 'object' && err !== null && 'name' in err && err.name === 'NotFoundError')
           setNoCamera(unavailable)
           const report = onCameraError ?? setError
-          report(unavailable ? 'No camera available on this device. Type the code instead.'
-            : 'Could not access camera. Use manual entry instead.')
+          report(unavailable ? t('rfid.no_camera')
+            : t('rfid.denied'))
           setManual(true)
         }
       }
     }
     void start()
     return () => { closed = true; clearInterval(interval); stream?.getTracks().forEach(track => track.stop()); setScanning(false) }
-  }, [active, hidden, manual, onCameraError])
+  }, [active, hidden, manual, onCameraError, t])
 
   if (!active || hidden) return null
   return <div className="min-w-0 space-y-2">
@@ -102,7 +104,7 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
       <div className="flex flex-wrap gap-2">
         <input id={inputId} className="min-w-0 flex-1 rounded-md border px-3 py-2" value={value} placeholder={placeholder}
           onChange={e => setValue(e.target.value)} />
-        <button type="submit" disabled={disabled} className="rounded-md bg-[var(--brand-primary)] px-4 py-2">{submitLabel}</button>
+        <button type="submit" disabled={disabled} className="rounded-md bg-[var(--brand-primary)] px-4 py-2">{submitLabel ?? t('rfid.use')}</button>
       </div>
     </form> : <div className="relative">
       <video ref={video} playsInline muted className="w-full rounded-md bg-black aspect-square object-cover" />
@@ -110,10 +112,10 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <div className="w-48 h-48 border-2 border-[var(--brand-primary)] rounded-md opacity-50" />
       </div>
-      {scanning && <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 px-3 rounded-full">Scanning...</span>}
+      {scanning && <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 px-3 rounded-full">{t('rfid.scanning')}</span>}
     </div>}
     {!noCamera && <button type="button" className="w-full text-sm underline" onClick={() => { setError(''); onCameraError?.(''); setManual(!manual) }}>
-      {manual ? '← Use camera instead' : 'Enter code manually →'}
+      {manual ? t('rfid.camera') : t('rfid.manual')}
     </button>}
   </div>
 }

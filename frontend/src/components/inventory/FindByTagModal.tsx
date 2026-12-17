@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { spools as spoolsApi, spoolTags } from '../../api'
@@ -28,6 +30,7 @@ function FindByTagContent({
   orgId = null,
   onOpenSpool,
 }: FindByTagModalProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const canEdit = canDo('spools.edit')
   const nfcAvailable = isWebNfcAvailable()
@@ -66,7 +69,7 @@ function FindByTagContent({
   const lookupUid = async (rawUid: string, source?: TagSource, readerTag?: OpenPrintTag) => {
     const trimmed = rawUid.trim()
     if (!trimmed) {
-      setError('Enter or scan a tag UID.')
+      setError(t('spoolTag.enter'))
       return
     }
     const request = ++lookupRequest.current
@@ -106,7 +109,7 @@ function FindByTagContent({
           setLinkSpoolId(String(editableSpools[0].id))
         }
       } else {
-        setError(err?.message || 'Could not look up that tag.')
+        setError(requestMessage(err, t) || t('spoolTag.lookup_failed'))
       }
     } finally {
       if (request === lookupRequest.current) setBusy(false)
@@ -127,7 +130,7 @@ function FindByTagContent({
     setScanningPhone(true)
     setError('')
     try {
-      const scan = await scanWebNfcTag(controller.signal)
+      const scan = await scanWebNfcTag(controller.signal, t)
       if (controller.signal.aborted) return
       setUid(scan.uid)
       await lookupUid(scan.uid, scan.payload_b64 === undefined ? undefined : {
@@ -156,7 +159,7 @@ function FindByTagContent({
         label: linkLabel.trim() || null,
       })
       queryClient.invalidateQueries({ queryKey: ['spools'] })
-      setLinkedNotice(`Linked tag ${linked.uid}${linked.label ? ` (${linked.label})` : ''} to spool #${targetId}.`)
+      setLinkedNotice(t('spoolTag.linked', { tag: linked.uid + (linked.label ? ` (${linked.label})` : ''), id: targetId }))
       setUnknownUid(null)
       setShowLinkPicker(false)
       setLinkLabel('')
@@ -166,7 +169,7 @@ function FindByTagContent({
         // The link is committed. Keep its confirmation if the detail refresh fails.
       }
     } catch (err: any) {
-      setError(err?.message || 'Could not link this tag to the selected spool.')
+      setError(requestMessage(err, t) || t('spoolTag.failed'))
     } finally {
       setBusy(false)
     }
@@ -174,12 +177,13 @@ function FindByTagContent({
 
   const matchedInList = found ? spoolsList.find(s => s.id === found.id) : null
 
+  const [beforeTag, afterTag] = t('spoolTag.missing').split('{uid}')
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Find by tag" size="md">
+    <Modal closeLabel={t('common.close')} isOpen={isOpen} onClose={onClose} title={t('spools.find')} size="md">
       <div className="space-y-4">
         <div className="space-y-2">
           <label htmlFor="find-by-tag-uid" className="block text-sm text-[var(--brand-text-secondary)]">
-            Tag UID
+            {t('spoolTag.uid')}
           </label>
           <div className="flex flex-wrap gap-2">
             <input
@@ -188,7 +192,7 @@ function FindByTagContent({
               value={uid}
               onChange={e => setUid(e.target.value)}
               onKeyDown={e => { if (!busy && e.key === 'Enter') { e.preventDefault(); lookupUid(uid) } }}
-              placeholder="e.g. 04:A1:B2:C3:D4:E5:F6"
+              placeholder={t('spoolTag.example')}
               className="flex-1 min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm font-mono text-[var(--brand-text-primary)]"
             />
             <button
@@ -197,7 +201,7 @@ function FindByTagContent({
               onClick={() => lookupUid(uid)}
               className="px-4 py-2 rounded-md bg-[var(--brand-primary)] hover:opacity-90 text-white text-sm font-medium disabled:opacity-50"
             >
-              Find spool
+              {t('spoolTag.find')}
             </button>
           </div>
           {nfcAvailable && (
@@ -208,11 +212,11 @@ function FindByTagContent({
                 onClick={handlePhoneScan}
                 className="px-3 py-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)] text-sm font-medium disabled:opacity-50"
               >
-                {scanningPhone ? 'Cancel phone scan' : 'Scan with this phone'}
+                {scanningPhone ? t('spoolTag.cancel') : t('spoolTag.scan')}
               </button>
               {scanningPhone && (
                 <p className="text-xs text-[var(--brand-text-muted)] mt-1">
-                  Hold the tag against the back of this phone.
+                  {t('spoolTag.hold')}
                 </p>
               )}
             </div>
@@ -245,16 +249,18 @@ function FindByTagContent({
               )}
               <div className="min-w-0">
                 <div className="font-medium text-sm text-[var(--brand-text-primary)] break-words">
-                  {[found.brand, found.name].filter(Boolean).join(' ') || `Spool #${found.id}`}
+                  {[found.brand, found.name].filter(Boolean).join(' ') || t('spoolTag.spool', { id: found.id })}
                 </div>
                 <div className="text-xs text-[var(--brand-text-muted)]">
-                  {found.material ? materialLabel(found.material) : 'Unknown material'}
-                  {found.remaining_weight != null ? ` · ${found.remaining_weight.toFixed(0)}g remaining` : ''}
+                  {found.material ? materialLabel(found.material) : t('spoolTag.unknown')}
+                  {found.remaining_weight != null ? t('spoolTag.remaining', { weight: found.remaining_weight.toFixed(0) }) : ''}
                 </div>
                 <div className="text-xs text-[var(--brand-text-muted)]">
                   {found.location_printer_id != null
-                    ? `Printer ${found.location_printer_id}${found.location_slot != null ? `, Slot ${found.location_slot}` : ''}`
-                    : matchedInList?.storage_location || 'Location unknown'}
+                    ? found.location_slot != null
+                      ? t('spools.position', { printer: t('spools.printer', { id: found.location_printer_id }), slot: found.location_slot })
+                      : t('spools.printer', { id: found.location_printer_id })
+                    : matchedInList?.storage_location || t('spoolTag.no_location')}
                 </div>
                 {found.qr_code && (
                   <div className="text-xs font-mono text-[var(--brand-text-muted)]">{found.qr_code}</div>
@@ -280,7 +286,7 @@ function FindByTagContent({
                   onClick={() => onOpenSpool(matchedInList)}
                   className="px-3 py-1.5 rounded-md bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs font-medium"
                 >
-                  Edit spool
+                  {t('spools.edit')}
                 </button>
               </div>
             )}
@@ -290,7 +296,7 @@ function FindByTagContent({
         {unknownUid && (
           <div className="p-3 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] space-y-3">
             <p className="text-sm text-[var(--brand-text-secondary)]">
-              No spool is linked to tag <span className="font-mono break-all">{unknownUid.toUpperCase()}</span>.
+              {beforeTag}<span className="font-mono break-all">{unknownUid.toUpperCase()}</span>{afterTag}
             </p>
             {canEdit && preview && !showLinkPicker && (creating ? (
               <CreateFromTag tag={preview.tag} busy={busy}
@@ -303,22 +309,22 @@ function FindByTagContent({
                     queryClient.invalidateQueries({ queryKey: ['spools'] })
                     queryClient.invalidateQueries({ queryKey: ['filaments'] })
                     setUnknownUid(null)
-                    setLinkedNotice(`Created spool #${created.spool_id} and linked tag ${created.uid}.`)
+                    setLinkedNotice(t('spoolTag.created', { id: created.spool_id, uid: created.uid }))
                   } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Could not create this spool.')
+                    setError(err instanceof Error ? requestMessage(err, t) : t('spoolTag.create_failed'))
                   } finally {
                     setBusy(false)
                   }
                 }} />
             ) : <button type="button" className="block text-sm text-[var(--brand-primary)] underline"
-              onClick={() => setCreating(true)}>Create a spool from this tag</button>)}
+              onClick={() => setCreating(true)}>{t('spoolTag.create_from')}</button>)}
             {canEdit && !showLinkPicker && !creating && (
               <button
                 type="button"
                 onClick={() => setShowLinkPicker(true)}
                 className="px-3 py-1.5 rounded-md bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs font-medium"
               >
-                Link this tag to a spool
+                {t('spoolTag.attach')}
               </button>
             )}
             {canEdit && showLinkPicker && (
@@ -327,7 +333,7 @@ function FindByTagContent({
                   <>
                     <div>
                       <label htmlFor="link-unknown-spool" className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                        Choose a spool
+                        {t('spoolTag.choose')}
                       </label>
                       <select
                         id="link-unknown-spool"
@@ -337,14 +343,14 @@ function FindByTagContent({
                       >
                         {editableSpools.map(s => (
                           <option key={s.id} value={String(s.id)}>
-                            {`${s.filament_brand || ''} ${s.filament_name || ''}`.trim() || `Spool #${s.id}`} ({s.qr_code || `#${s.id}`})
+                            {`${s.filament_brand || ''} ${s.filament_name || ''}`.trim() || t('spoolTag.spool', { id: s.id })} ({s.qr_code || `#${s.id}`})
                           </option>
                         ))}
                       </select>
                     </div>
                     <div>
                       <label htmlFor="link-unknown-label" className="block text-xs text-[var(--brand-text-muted)] mb-1">
-                        Label (optional)
+                        {t('spoolTag.label')}
                       </label>
                       <input
                         id="link-unknown-label"
@@ -352,7 +358,7 @@ function FindByTagContent({
                         maxLength={40}
                         value={linkLabel}
                         onChange={e => setLinkLabel(e.target.value)}
-                        placeholder="e.g. Rim sticker"
+                        placeholder={t('spoolTag.sticker')}
                         className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-2.5 py-1.5 text-xs text-[var(--brand-text-primary)]"
                       />
                     </div>
@@ -363,19 +369,19 @@ function FindByTagContent({
                         onClick={handleLinkToSpool}
                         className="px-3 py-1.5 rounded-md bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs font-medium disabled:opacity-50"
                       >
-                        Link tag
+                        {t('spoolTag.link')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowLinkPicker(false)}
                         className="px-3 py-1.5 rounded-md bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)] text-xs"
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </button>
                     </div>
                   </>
                 ) : (
-                  <p className="text-xs text-[var(--brand-text-muted)]">No editable spools available to link.</p>
+                  <p className="text-xs text-[var(--brand-text-muted)]">{t('spoolTag.unavailable')}</p>
                 )}
               </div>
             )}

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Box, Layout } from '../../api/labelDesigns'
 
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export default function LabelCanvas({ layout, image, selected, select, change, editable }: Props) {
+  const { t } = useTranslation()
   const canvas = useRef<HTMLDivElement>(null)
   const drag = useRef<{ index: number; startX: number; startY: number; box: Box; resize: boolean } | null>(null)
   const { width, height } = layout.page
@@ -56,19 +58,19 @@ export default function LabelCanvas({ layout, image, selected, select, change, e
     const dy = (event.clientY - state.startY) * height / rect.height
     adjust(state.index, state.box, state.resize, dx, dy, true)
   }
-  return <div ref={canvas} role="group" aria-label="Label preview" className="relative w-full overflow-hidden bg-white border"
+  return <div ref={canvas} role="group" aria-label={t('labels.preview')} className="relative w-full overflow-hidden bg-white border"
     style={{ aspectRatio: `${Math.max(10, width)} / ${Math.max(10, height)}` }}
     onPointerMove={move} onLostPointerCapture={() => { drag.current = null }}>
-    {image && <img src={image} alt="Printed label preview" className="absolute inset-0 h-full w-full" />}
+    {image && <img src={image} alt={t('labels.printed')} className="absolute inset-0 h-full w-full" />}
     {editable && layout.elements.map((box, index) => (
       <div key={index} className="absolute hidden md:block" style={{
         left: `${100 * box.x / width}%`, top: `${100 * box.y / height}%`,
         width: `${100 * box.width / width}%`, height: `${100 * box.height / height}%`,
       }}>
-        <button type="button" aria-label={`Move element ${index + 1}`} onClick={() => select(index)}
+        <button type="button" aria-label={t('labels.move', { number: index + 1 })} onClick={() => select(index)}
           className={`absolute inset-0 cursor-move border border-dashed ${selected === index ? 'border-blue-600' : 'border-gray-400'}`}
           onKeyDown={e => keyDown(e, index, false)} onPointerDown={e => start(e, index, false)} />
-        {selected === index && <button type="button" aria-label={`Resize element ${index + 1}`}
+        {selected === index && <button type="button" aria-label={t('labels.resize', { number: index + 1 })}
           className="absolute bottom-0 right-0 w-3 h-3 bg-blue-600 cursor-se-resize"
           onKeyDown={e => keyDown(e, index, true)} onPointerDown={e => start(e, index, true)} />}
       </div>

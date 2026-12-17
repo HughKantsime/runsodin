@@ -1,4 +1,5 @@
 import './preloadLocales'
+import Spools from '../pages/inventory/Spools'
 import Upload from '../pages/jobs/Upload'
 import PrinterDetail from '../pages/printers/PrinterDetail'
 import { I18nProvider } from '../contexts/I18nContext'
@@ -83,7 +84,9 @@ vi.mock('../components/layout/ThemeToggle', () => ({ default: () => null }))
 vi.mock('../pages/dashboard/Dashboard', () => ({
   default: () => <>{Array.from({ length: 60 }, (_, i) => <p key={i}>Print {i + 1}</p>)}<p>Last row</p></>,
 }))
-vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () => null }))
+vi.mock('../components/inventory/PurchaseEvidenceModal', async original => ({
+  ...await original<object>(), default: () => null,
+}))
 vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => true }) }))
 vi.mock('../hooks/usePushNotifications', () => ({
   default: () => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false }),
@@ -193,6 +196,53 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s spool list and edit form at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    vi.spyOn(apiModule.config, 'get').mockResolvedValue({ spoolman_url: null } as any)
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } })
+        const spool = { id: 7, filament_name: 'Sky', filament_brand: 'Test', filament_material: 'PLA',
+          status: 'active', percent_remaining: 5, remaining_weight_g: 50, initial_weight_g: 1000, org_write_allowed: true }
+        for (const status of ['active', 'all']) client.setQueryData(['spools', status, null], [spool])
+        const view = mount(<I18nProvider><Spools /></I18nProvider>, client, '/spools')
+        fireEvent.click(screen.getByLabelText(t('common.select_all')))
+        const list = view.container.innerHTML
+        fireEvent.click(screen.getByTitle(t('spools.edit')))
+        const form = screen.getByRole('dialog').outerHTML
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          for (const [html, labels] of [
+            [list, ['spools.library', 'spools.opened', 'spools.add', 'stock.receive', 'spools.print', 'spools.mark_sealed']],
+            [form, ['spoolForm.edit_title', 'spoolForm.threshold', 'spoolForm.direct', 'spoolForm.core_help', 'spoolTag.link_title']],
+          ] as const) {
+            await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/spools">${html}</main></body></html>`)
+            for (const key of labels) {
+              const line = page.getByText(t(key), { exact: true }).first()
+              const context = `${family} ${width} ${key}`
+              expect(await line.isVisible(), context).toBe(true)
+              expect(await line.evaluate(el => {
+                const rect = el.getBoundingClientRect()
+                return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+              }), context).toBe(true)
+            }
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+          }
+        }
+        view.unmount()
+        client.clear()
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  })
 
   it.each(['de', 'it'] as const)('fits %s upload and printer detail at 360 and 1280 px', async locale => {
     const t = translator(locale)

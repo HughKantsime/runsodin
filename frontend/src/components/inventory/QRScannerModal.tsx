@@ -1,6 +1,7 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { CustomFieldsDisplay, useCustomFieldDefinitions } from './CustomFieldsInputs'
 import { usedLengthText } from './spoolLength'
-import { materialLabel, spoolSlotNumbers, SLOT_NOT_REPORTED } from '../../utils/shared'
+import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
 import CodeScanner from '../ui/CodeScanner'
@@ -31,6 +32,7 @@ function ScannedCustomFields({ spool }: { spool: SpoolLookup }) {
 }
 
 export default function QRScannerModal({ isOpen, onClose, onAssigned, preselectedPrinter = null, preselectedSlot = null }: { isOpen: boolean; onClose: () => void; onAssigned?: (result: any) => void; preselectedPrinter?: number | null; preselectedSlot?: number | null }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const [scannedCode, setScannedCode] = useState(null);
   const [spoolData, setSpoolData] = useState<SpoolLookup | null>(null);
@@ -68,7 +70,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
       const data = await spools.lookup(code);
       setSpoolData(data);
     } catch (err: any) {
-      setError(`Spool not found: ${code}`);
+      setError(t('spoolTag.not_found', { code }));
       setSpoolData(null);
       return false;
     }
@@ -76,7 +78,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
 
   const handleAssign = async () => {
     if (!scannedCode || selectedPrinter === null || selectedSlot === null) {
-      setError('Please select a printer and slot');
+      setError(t('spoolTag.required'));
       return;
     }
 
@@ -97,7 +99,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
         setError(result.message);
       }
     } catch (err: any) {
-      setError('Failed to assign spool');
+      setError(t('spoolTag.assign_failed'));
     }
   };
 
@@ -121,7 +123,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
   const selectedPrinterData = printerList.find(p => p.id === selectedPrinter);
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="Scan Spool QR" size="md" mobileSheet={false}>
+    <Modal closeLabel={t('common.close')} isOpen={isOpen} onClose={handleClose} title={t('spoolTag.qr')} size="md" mobileSheet={false}>
       <div className="space-y-4">
         {/* Success message */}
         {success && (
@@ -139,8 +141,8 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
         )}
 
         {/* Camera / Scanner view */}
-        <CodeScanner active={isOpen} hidden={Boolean(scannedCode || success)} label="Enter spool code manually:" placeholder="SPL-XXXXXXXX"
-          onCameraError={setError} submitLabel="Look Up" onCode={handleScannedCode} normalizeTyped={text => {
+        <CodeScanner active={isOpen} hidden={Boolean(scannedCode || success)} label={t('spoolTag.manual')} placeholder="SPL-XXXXXXXX"
+          onCameraError={setError} submitLabel={t('spoolTag.lookup')} onCode={handleScannedCode} normalizeTyped={text => {
             const upper = text.toUpperCase()
             return upper.startsWith('SPL-') ? upper : 'SPL-' + upper
           }} />
@@ -158,7 +160,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                   <div className="font-medium">{spoolData.name}{spoolData.color_hex && <span className="text-[var(--brand-text-muted)] ml-2">({getColorName(spoolData.color_hex)})</span>}</div>
                   <div className="text-sm text-[var(--brand-text-muted)]">
                     {spoolData.brand} {spoolData.material && materialLabel(spoolData.material)} • {spoolData.remaining_weight ?? spoolData.initial_weight}g
-                    {spoolData.remaining_length_mm != null && ` · ${(spoolData.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spoolData)}`}
+                    {spoolData.remaining_length_mm != null && ` · ${(spoolData.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spoolData, t)}`}
                   </div>
                 </div>
               </div>
@@ -168,7 +170,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
 
             {/* Printer selection */}
             <div>
-              <label className="block text-sm text-[var(--brand-text-muted)] mb-2">Assign to printer:</label>
+              <label className="block text-sm text-[var(--brand-text-muted)] mb-2">{t('spoolTag.assign')}</label>
               <select
                 value={selectedPrinter || ''}
                 onChange={(e) => {
@@ -177,7 +179,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                 }}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
               >
-                <option value="">Select printer...</option>
+                <option value="">{t('spoolForm.pick_printer')}</option>
                 {printerList.map(p => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
@@ -187,7 +189,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
             {/* Slot selection */}
             {selectedPrinter && selectedPrinterData && (
               <div>
-                <label className="block text-sm text-[var(--brand-text-muted)] mb-2">Select slot:</label>
+                <label className="block text-sm text-[var(--brand-text-muted)] mb-2">{t('spoolTag.select')}</label>
                 <div className="grid grid-cols-4 gap-2">
                   {foundry ? (selectedPrinterData.filament_slots || []).map(slot => <button type="button" key={slot.slot_number} className="f-slot-button" aria-pressed={selectedSlot === slot.slot_number} onClick={() => setSelectedSlot(slot.slot_number)}>
                     <SlotTile expandable={false} slot={slot} apiType={selectedPrinterData.api_type} />
@@ -203,7 +205,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                     >
                       {n}
                       {selectedPrinterData.filament_slots?.find(s => s.slot_number === n)?.reported_by_printer === false &&
-                        <span className="block text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
+                        <span className="block text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
                     </button>
                   )))}
                 </div>
@@ -216,14 +218,14 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                 onClick={resetScan}
                 className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm"
               >
-                Scan Again
+                {t('spoolTag.again')}
               </button>
               <button
                 onClick={handleAssign}
                 disabled={selectedPrinter === null || selectedSlot === null}
                 className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm"
               >
-                Assign to Slot
+                {t('spoolTag.to_slot')}
               </button>
             </div>
           </div>

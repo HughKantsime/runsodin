@@ -1,8 +1,10 @@
+import { english, type Translate } from '../i18n/translate'
 import type { Dispatch, SetStateAction } from 'react'
 import toast, { type ToastOptions } from 'react-hot-toast'
 import type { BulkUpdateResult } from '../api/printers'
 
 type Options = {
+  t?: Translate
   item: 'printer' | 'job' | 'spool'
   selected: Set<number>
   setSelected: Dispatch<SetStateAction<Set<number>>>
@@ -22,7 +24,7 @@ const notice: ToastOptions = {
   },
 }
 
-export async function runBulkUpdate({ item, selected, setSelected, send, nameOf, batchSize = selected.size, onAllChanged }: Options) {
+export async function runBulkUpdate({ t = english, item, selected, setSelected, send, nameOf, batchSize = selected.size, onAllChanged }: Options) {
   const ids = [...selected]
   let affected = 0
   let unchanged = 0
@@ -39,9 +41,11 @@ export async function runBulkUpdate({ item, selected, setSelected, send, nameOf,
   }
 
   function summary() {
-    const lines = [`${affected} ${item}${affected === 1 ? '' : 's'} updated. ${unchanged} not changed.`]
+    const lines = [item === 'spool'
+      ? t('spools.bulk', { count: affected, unchanged })
+      : `${affected} ${item}${affected === 1 ? '' : 's'} updated. ${unchanged} not changed.`]
     for (const [reason, { count, names }] of reasons) {
-      lines.push(`${count}${names.length ? ` (${names.join(', ')})` : ''}: ${reason}`)
+      lines.push(`${count}${names.length ? ` (${t.locale === 'en' ? names.join(', ') : new Intl.ListFormat(t.locale).format(names)})` : ''}: ${reason}`)
     }
     return lines.join('\n')
   }
@@ -53,12 +57,12 @@ export async function runBulkUpdate({ item, selected, setSelected, send, nameOf,
       reply = await send(batch)
       if (!Number.isInteger(reply?.affected) || reply.affected < 0 || reply.affected > batch.length ||
           (typeof reply.skipped === 'number' && reply.skipped !== batch.length - reply.affected)) {
-        throw new Error('The update result is unavailable. Refresh the list.')
+        throw new Error(t('spools.no_result'))
       }
     } catch (error) {
       if (start === 0) throw error
       // Earlier job batches have already committed. Keep the unanswered rows selected.
-      toast.error(`${summary()}\nThe next batch failed. ${error instanceof Error ? error.message : 'Refresh the list.'}`, notice)
+      toast.error(`${summary()}\n${t('spools.next_batch', { error: error instanceof Error ? error.message : t('spools.refresh') })}`, notice)
       return
     }
     const skipped = 'skipped_items' in reply ? reply.skipped_items : Array.isArray(reply.skipped) ? reply.skipped : []
@@ -72,7 +76,7 @@ export async function runBulkUpdate({ item, selected, setSelected, send, nameOf,
     const unexplained = notChanged - kept.size
     if (unexplained > 0) {
       // With a mixed count-only result, the server does not identify these rows.
-      addReason('No reason was provided.', unexplained, reply.affected === 0 ? batch.filter(id => !kept.has(id)) : [])
+      addReason(t('spools.no_reason'), unexplained, reply.affected === 0 ? batch.filter(id => !kept.has(id)) : [])
     }
     if (reply.affected > 0) {
       setSelected(current => {

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import SpoolHistory from './SpoolHistory'
 import { SpoolDeliveries } from './SpoolmanDeliveries'
 import PrinterGramReading from './PrinterGramReading'
@@ -36,13 +37,14 @@ interface SpoolCardProps {
   customFieldDefs?: CustomFieldDefinition[]
 }
 export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers, customFieldDefs }: SpoolCardProps) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const fullName = `${spool.filament_brand || ''} ${spool.filament_name || ''}`.trim()
   const { ref: titleRef, overflow: titleClamped } = useTextOverflow<HTMLSpanElement>(fullName)
   const [nameOpen, setNameOpen] = useState(false)
   const title = <span ref={titleRef} className="line-clamp-2 md:line-clamp-3 break-normal [overflow-wrap:break-word]">{fullName}</span>
   const nameControl = titleClamped && <button type="button" className="min-h-11 text-xs underline text-[var(--brand-primary)]"
-    aria-expanded={nameOpen} onClick={event => { event.stopPropagation(); setNameOpen(true) }}>Show full filament name</button>
+    aria-expanded={nameOpen} onClick={event => { event.stopPropagation(); setNameOpen(true) }}>{t('spools.full_name')}</button>
   // The server sends remaining_weight_g = null when the balance is unknown (percent_remaining is then 0).
   // A row that still reports a percentage is known, even without the gram figure.
   const unknownRemaining = spool.remaining_weight_g == null && !(Number(spool.percent_remaining) > 0)
@@ -74,12 +76,12 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
           />
           {foundry ? <div className="f-spool-copy">
             <h3 className="font-medium">{title}</h3>
-            <p className={`text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || 'Unknown color'}</p>
+            <p className="text-sm">{spool.color_name || t('spools.unknown_color')}</p>
             <p className="text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div> : <div className="min-w-0">
             <h3 className="font-medium text-[var(--brand-text-primary)] text-sm md:text-base">
               {title}
-              <span className={`block text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || "Unknown color"}</span>
+              <span className="block text-sm">{spool.color_name || t('spools.unknown_color')}</span>
             </h3>
             <p className="text-xs md:text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div>}
@@ -90,13 +92,13 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
           spool.status === 'empty' ? "bg-red-500/20 text-red-400" :
           "bg-[var(--brand-input-bg)]/30 text-[var(--brand-text-muted)]"
         )}>
-          {spool.status}
+          {({ active: t('spools.active_status'), empty: t('spools.empty_status'), archived: t('spools.archived_status') })[spool.status] ?? spool.status}
         </span>
       </div>
 
-      {spool.sealed && <p className="mb-2 text-xs font-medium">Sealed</p>}
+      {spool.sealed && <p className="mb-2 text-xs font-medium">{t('spools.sealed')}</p>}
       {nameControl}
-      {nameOpen && createPortal(<Modal isOpen title="Filament name" onClose={() => setNameOpen(false)}>
+      {nameOpen && createPortal(<Modal closeLabel={t('common.close')} isOpen title={t('spools.filament_name')} onClose={() => setNameOpen(false)}>
         <p className="break-words">{fullName}</p>
       </Modal>, document.body)}
 
@@ -106,14 +108,15 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
 
       {/* Weight bar */}
       <div className="mb-3">
-        <div className="flex justify-between text-xs md:text-sm mb-1">
-          <span className="text-[var(--brand-text-muted)]">{spool.printer_reading ? 'ODIN balance' : 'Remaining'}</span>
+        <div className="flex flex-wrap justify-between gap-x-2 text-xs md:text-sm mb-1">
+          <span className="text-[var(--brand-text-muted)]">{spool.printer_reading ? t('spools.balance') : t('spools.remaining')}</span>
           <span className="text-[var(--brand-text-secondary)]">{unknownRemaining
-            ? (spool.printer_reading ? 'Unknown' : spool.location_printer_id ? 'Not measured on this printer model' : 'Not measured yet')
-            : `${spool.remaining_weight_g != null ? `${spool.remaining_weight_g.toFixed(0)}g` : `${Math.round(percentRemaining)}%`}${spool.initial_weight_g != null ? ` / ${spool.initial_weight_g.toFixed(0)}g` : ''}${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spool)}` : ''}`}</span>
+            ? (spool.printer_reading ? t('common.unknown') : spool.location_printer_id ? t('slot.not_measured') : t('spools.unmeasured'))
+            : `${spool.remaining_weight_g != null ? `${spool.remaining_weight_g.toFixed(0)}g` : `${Math.round(percentRemaining)}%`}${spool.initial_weight_g != null ? ` / ${spool.initial_weight_g.toFixed(0)}g` : ''}${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spool, t)}` : ''}`}</span>
         </div>
         <PrinterGramReading reading={spool.printer_reading} balance={spool.remaining_weight_g} />
         {!unknownRemaining && <ProgressBar
+          label={t('printers.progress')}
           value={percentRemaining}
           color={isEmpty ? 'red' : isLow ? 'yellow' : 'green'}
           size="md"
@@ -125,7 +128,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
         {spool.location_printer_id ? (
           <span className="flex items-center gap-1">
             <PrinterIcon size={14} />
-            {printers?.find(p => p.id === spool.location_printer_id)?.nickname || printers?.find(p => p.id === spool.location_printer_id)?.name || `Printer ${spool.location_printer_id}`}, Slot {spool.location_slot}
+            {t('spools.position', { printer: printers?.find(p => p.id === spool.location_printer_id)?.nickname || printers?.find(p => p.id === spool.location_printer_id)?.name || t('spools.printer', { id: spool.location_printer_id }), slot: spool.location_slot ?? '' })}
           </span>
         ) : spool.storage_location ? (
           <span className="flex items-center gap-1">
@@ -133,7 +136,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
             {spool.storage_location}
           </span>
         ) : (
-          <span className="text-[var(--brand-text-muted)]">No location set</span>
+          <span className="text-[var(--brand-text-muted)]">{t('spools.unset_location')}</span>
         )}
       </div>
 
@@ -144,7 +147,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
 
       {spool.tags && spool.tags.length > 0 && (
         <div className="mb-3">
-          <div className="text-xs text-[var(--brand-text-muted)] mb-1">Tags</div>
+          <div className="text-xs text-[var(--brand-text-muted)] mb-1">{t('spools.tags')}</div>
           <ul className="flex flex-wrap gap-1">
             {spool.tags.map(tag => (
               <li
@@ -160,7 +163,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
 
       {spool.pa_profile && (
         <div className="text-xs text-[var(--brand-text-muted)] mb-3">
-          PA profile: <span className="font-mono">{spool.pa_profile}</span>
+          {t('spools.pa')} <span className="font-mono">{spool.pa_profile}</span>
         </div>
       )}
 
@@ -170,7 +173,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
       {HYGROSCOPIC_TYPES.has(spool.filament_material) && (
         <div className="flex items-center gap-1.5 mb-3 text-xs text-amber-400">
           <Droplets size={12} />
-          <span>Hygroscopic — dry before use</span>
+          <span>{t('spools.hygroscopic')}</span>
         </div>
       )}
 
@@ -180,44 +183,44 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
 
       {/* Actions */}
       {!orgWriteAllowed && (canEdit || canArchive) && (
-        <p className="mb-2 text-xs text-[var(--brand-text-muted)]">Shared spool. A platform administrator can edit or archive it.</p>
+        <p className="mb-2 text-xs text-[var(--brand-text-muted)]">{t('spools.shared')}</p>
       )}
       <div className="flex gap-1.5 md:gap-2 flex-wrap">
         {canEdit && spool.location_printer_id ? (
-          <Button variant="secondary" size="sm" icon={Package} onClick={() => onUnload(spool)} title="Unload from printer">
-            <span className="hidden lg:inline">Unload</span>
+          <Button variant="secondary" size="sm" icon={Package} onClick={() => onUnload(spool)} title={t('spools.unload_tip')}>
+            <span className="hidden lg:inline">{t('spools.unload')}</span>
           </Button>
         ) : canEdit ? (
-          <Button variant="primary" size="sm" icon={PrinterIcon} onClick={() => onLoad(spool)} title="Load into printer">
-            <span className="hidden lg:inline">Load</span>
+          <Button variant="primary" size="sm" icon={PrinterIcon} onClick={() => onLoad(spool)} title={t('spools.load_tip')}>
+            <span className="hidden lg:inline">{t('spools.load')}</span>
           </Button>
         ) : null}
         <a
           href={`/api/spools/${spool.id}/label`}
-          aria-label={`Print label for ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`}
+          aria-label={t('spools.print_for', { name: spool.filament_name || spool.qr_code || t('spools.number', { id: spool.id }) })}
           target="_blank"
           rel="noopener noreferrer"
           className="px-2 md:px-3 py-1 text-xs rounded-md gap-1.5 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] text-[var(--brand-text-secondary)] inline-flex items-center justify-center font-medium transition-colors"
         >
           <QrCode size={14} />
-          <span className="hidden lg:inline">Label</span>
+          <span className="hidden lg:inline">{t('spools.label')}</span>
         </a>
         {onSetSealed && spool.org_write_allowed && canEdit && <Button variant="secondary" size="sm"
           onClick={() => onSetSealed({ id: spool.id, sealed: !spool.sealed })}>
-          {spool.sealed ? 'Mark as opened' : 'Mark as sealed'}
+          {spool.sealed ? t('spools.mark_open') : t('spools.mark_sealed')}
         </Button>}
-        {orgWriteAllowed && canEdit && <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(spool)} title="Edit spool">
-          <span className="hidden lg:inline">Edit</span>
+        {orgWriteAllowed && canEdit && <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(spool)} title={t('spools.edit')}>
+          <span className="hidden lg:inline">{t('common.edit')}</span>
         </Button>}
-        {canEdit && <Button variant="secondary" size="sm" icon={Scale} onClick={() => onUse(spool)} title="Record usage">
-          <span className="hidden lg:inline">Use</span>
+        {canEdit && <Button variant="secondary" size="sm" icon={Scale} onClick={() => onUse(spool)} title={t('spools.record')}>
+          <span className="hidden lg:inline">{t('spools.use')}</span>
         </Button>}
-        {canEdit && <Button variant="secondary" size="sm" icon={Droplets} onClick={() => onDry(spool)} title="Log drying session" className="hover:bg-amber-900 hover:text-amber-400">
-          <span className="hidden lg:inline">Dry</span>
+        {canEdit && <Button variant="secondary" size="sm" icon={Droplets} onClick={() => onDry(spool)} title={t('spools.log_dry')} className="hover:bg-amber-900 hover:text-amber-400">
+          <span className="hidden lg:inline">{t('spools.dry')}</span>
         </Button>}
         {orgWriteAllowed && canArchive && (
-          <Button variant="secondary" size="sm" icon={Archive} onClick={() => onArchive(spool)} title="Archive" className="hover:bg-red-900 hover:text-red-400">
-            <span className="hidden lg:inline">Archive</span>
+          <Button variant="secondary" size="sm" icon={Archive} onClick={() => onArchive(spool)} title={t('spools.archive')} className="hover:bg-red-900 hover:text-red-400">
+            <span className="hidden lg:inline">{t('spools.archive')}</span>
           </Button>
         )}
       </div>

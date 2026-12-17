@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { materialLabel } from '../../utils/shared'
 import PageState from '../ui/PageState'
@@ -13,6 +15,7 @@ import InventoryExport from './InventoryExport'
 import { SpoolCustomFieldFilters, useCustomFieldDefinitions, useSpoolCustomFilters } from './CustomFieldsInputs'
 
 export default function FilamentLibraryView() {
+  const { t, formatLocale } = useTranslation()
   const money = useMoney()
   const queryClient = useQueryClient()
   const [editingFilament, setEditingFilament] = useState(null)
@@ -39,15 +42,13 @@ export default function FilamentLibraryView() {
   const filaments = customActive ? matched : library
   const isLoading = customActive ? matchedLoading : libraryLoading
 
-  const mutErr = (label) => (err) => toast.error(`${label}: ${err?.message || 'Unknown error'}`)
-
   const createMutation = useMutation({
     mutationFn: filamentApi.create,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['filaments'] })
       setShowAddModal(false)
     },
-    onError: mutErr('Create filament failed'),
+    onError: err => toast.error(t('filament.create_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const updateMutation = useMutation({
@@ -56,7 +57,7 @@ export default function FilamentLibraryView() {
       queryClient.invalidateQueries({ queryKey: ['filaments'] })
       setEditingFilament(null)
     },
-    onError: mutErr('Update filament failed'),
+    onError: err => toast.error(t('filament.update_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const deleteMutation = useMutation({
@@ -65,7 +66,7 @@ export default function FilamentLibraryView() {
       queryClient.invalidateQueries({ queryKey: ['filaments'] })
       setDeleteConfirm(null)
     },
-    onError: mutErr('Delete filament failed'),
+    onError: err => toast.error(t('filament.delete_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   // Get unique materials for filter (from the whole library, so a custom filter cannot drop the chosen one)
@@ -93,18 +94,18 @@ export default function FilamentLibraryView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 md:mb-6 gap-3">
         <div>
-          <p className="text-[var(--brand-text-muted)] text-sm">{library?.length || 0} filament types in library</p>
+          <p className="text-[var(--brand-text-muted)] text-sm">{t('filament.total', { count: library?.length || 0 })}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <InventoryExport what="filaments" run={format => filamentApi.exportList(exportFilters, format)} />
-          <select aria-label="Material"
+          <select aria-label={t('spools.material')}
             value={materialFilter}
             onChange={(e) => setMaterialFilter(e.target.value)}
             className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm text-[var(--brand-text-secondary)]"
           >
-            <option value="">All Materials</option>
+            <option value="">{t('filament.all')}</option>
             {materials.map(([key, name]) => (
-              <option key={key} value={key}>{name ? materialLabel(name) : 'Unrecognised material'}</option>
+              <option key={key} value={key}>{name ? materialLabel(name) : t('filament.unknown')}</option>
             ))}
           </select>
           {canDo('spools.edit') && (
@@ -113,7 +114,7 @@ export default function FilamentLibraryView() {
               className="flex items-center gap-2 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white text-sm"
             >
               <Plus size={16} />
-              Add Filament
+              {t('filamentForm.add')}
             </button>
           )}
         </div>
@@ -121,16 +122,16 @@ export default function FilamentLibraryView() {
 
       <SpoolCustomFieldFilters {...controls} />
 
-      {isLoading && <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12">Loading filaments...</PageState>}
+      {isLoading && <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12">{t('filament.loading')}</PageState>}
 
       {!isLoading && filtered.length === 0 && (
         <PageState kind="empty" className="text-center text-[var(--brand-text-muted)] py-12 text-sm">
-          No filaments found. Add filament types to build your library.
+          {t('filament.empty')}
         </PageState>
       )}
 
       {/* Filament table grouped by brand */}
-      {Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([brand, brandFilaments]) => (
+      {Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b, formatLocale)).map(([brand, brandFilaments]) => (
         <div key={brand} className="mb-6">
           <h3 className="text-sm font-semibold text-[var(--brand-text-secondary)] mb-2 uppercase tracking-wide">{brand}</h3>
           <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
@@ -138,11 +139,11 @@ export default function FilamentLibraryView() {
               <div
                 key={f.id}
                 className={clsx(
-                  "flex items-center justify-between px-3 md:px-4 py-2.5 md:py-3 gap-3",
+                  "flex flex-wrap items-center justify-between px-3 md:px-4 py-2.5 md:py-3 gap-3",
                   idx > 0 && "border-t border-[var(--brand-card-border)]"
                 )}
               >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-3 min-w-0 flex-auto">
                   {f.color_hex ? (
                     <div
                       className="w-3 h-3 rounded-full shrink-0"
@@ -157,7 +158,7 @@ export default function FilamentLibraryView() {
                     <span className="text-sm text-[var(--brand-text-primary)] break-words block">{f.name}</span>
                   </div>
                   <span className="px-2 py-0.5 bg-[var(--brand-input-bg)] rounded-md text-xs text-[var(--brand-text-muted)] shrink-0">
-                    {f.material ? materialLabel(f.material) : 'Unrecognised material'}
+                    {f.material ? materialLabel(f.material) : t('filament.unknown')}
                   </span>
                   {f.cost_per_gram != null && (
                     <span className="px-2 py-0.5 bg-green-900/50 rounded-md text-xs text-green-400 shrink-0">
@@ -171,7 +172,7 @@ export default function FilamentLibraryView() {
                     <button
                       onClick={() => setEditingFilament(f)}
                       className="p-1.5 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] transition-colors"
-                      title="Edit"
+                      title={t('common.edit')}
                     >
                       <Pencil size={14} />
                     </button>
@@ -182,20 +183,20 @@ export default function FilamentLibraryView() {
                           disabled={deleteMutation.isPending}
                           className="px-2 py-1 bg-red-600 hover:bg-red-500 rounded-md text-white text-xs font-medium"
                         >
-                          Delete
+                          {t('common.delete')}
                         </button>
                         <button
                           onClick={() => setDeleteConfirm(null)}
                           className="px-2 py-1 bg-[var(--brand-card-border)] hover:bg-[var(--brand-input-bg)] rounded-md text-[var(--brand-text-secondary)] text-xs"
                         >
-                          No
+                          {t('common.no')}
                         </button>
                       </div>
                     ) : (
                       <button
                         onClick={() => setDeleteConfirm(f.id)}
                         className="p-1.5 bg-[var(--brand-input-bg)] hover:bg-red-900 rounded-md text-[var(--brand-text-secondary)] hover:text-red-400 transition-colors"
-                        title="Delete"
+                        title={t('common.delete')}
                       >
                         <Trash2 size={14} />
                       </button>

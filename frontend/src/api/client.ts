@@ -1,3 +1,5 @@
+import { RequestFallback } from '../i18n/requestError'
+import type { Translate } from '../i18n/translate'
 import toast from 'react-hot-toast'
 import { clearSensitiveBrowserState } from '../permissions'
 import { notifyLicenseRefusal } from './licenseEvents'
@@ -45,8 +47,9 @@ interface ApiErrorBody {
   error?: { storage_reason?: string; code?: string; reason?: string; retriable?: boolean }
 }
 
-function apiError(err: ApiErrorBody, fallback: string, status?: number): ApiError {
-  const error: ApiError = new Error(errorDetailMessage(err.detail) || errorDetailMessage(err.message) || fallback)
+function apiError(err: ApiErrorBody, fallback: (t: Translate) => string, status?: number): ApiError {
+  const message = errorDetailMessage(err.detail) || errorDetailMessage(err.message)
+  const error: ApiError = message ? new Error(message) : new RequestFallback(fallback)
   if (err.detail !== undefined) error.detail = err.detail
   if (typeof err.error?.code === 'string') error.code = err.error.code
   if (typeof err.error?.reason === 'string') error.reason = err.error.reason
@@ -61,7 +64,7 @@ function apiError(err: ApiErrorBody, fallback: string, status?: number): ApiErro
   return error
 }
 
-function refusal(response: Response, body: ApiErrorBody, fallback: string): ApiError {
+function refusal(response: Response, body: ApiErrorBody, fallback: (t: Translate) => string): ApiError {
   const error = apiError(body, fallback, response.status)
   const lock = notifyLicenseRefusal(response, body.detail)
   if (lock) error.code = lock
@@ -90,12 +93,12 @@ export async function fetchAPI<T = unknown>(endpoint: string, options: RequestIn
       headers,
     })
   } catch (networkError) {
-    throw new Error('Network error. Check your connection and try again.')
+    throw new RequestFallback(t => t('request.network'))
   }
   if (response.status === 401 && showUnauthorized !== true) {
     if (typeof showUnauthorized === 'string') {
       const err = await response.json().catch(() => null)
-      if (err?.detail?.code === showUnauthorized) throw apiError(err, 'Request failed. Please try again.', response.status)
+      if (err?.detail?.code === showUnauthorized) throw apiError(err, t => t('request.failed'), response.status)
     }
     await clearSensitiveBrowserState()
     if (window.location.pathname !== "/login" && window.location.pathname !== "/setup") {
@@ -105,16 +108,16 @@ export async function fetchAPI<T = unknown>(endpoint: string, options: RequestIn
   }
   if (response.status === 403) {
     const err = await response.json().catch(() => ({}))
-    throw refusal(response, err, 'You do not have permission to perform this action.')
+    throw refusal(response, err, t => t('request.denied'))
   }
   if (response.status === 404) {
     const err = await response.json().catch(() => ({}))
-    throw apiError(err, 'The requested resource was not found.', response.status)
+    throw apiError(err, t => t('request.missing'), response.status)
   }
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
     if (err.detail && !quiet) console.error('[API] Error detail:', err.detail)
-    throw apiError(err, 'Request failed. Please try again.', response.status)
+    throw apiError(err, t => t('request.failed'), response.status)
   }
   if (response.status === 204) {
     onResponse?.(response)
@@ -143,7 +146,7 @@ export const downloadBlobWithHeaders = async (endpoint: string, filename: string
   const res = await fetch(`${API_BASE}${endpoint}`, { credentials: 'include' })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw refusal(res, err, 'Export failed')
+    throw refusal(res, err, t => t('stock.export_failed'))
   }
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)

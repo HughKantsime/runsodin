@@ -62,11 +62,11 @@ export function farmInstants(value: string, zone: string): string[] {
 }
 
 /** Visits use the first occurrence of a repeated time. */
-export function farmInstant(value: string, zone: string): string {
-  if (!Number.isFinite(Date.parse(value + 'Z'))) throw new Error('Choose a valid date and time.')
+export function farmInstant(value: string, zone: string, t = english): string {
+  if (!Number.isFinite(Date.parse(value + 'Z'))) throw new Error(t('customField.invalid'))
   const [first] = farmInstants(value, zone)
   if (first) return first
-  throw new Error(`That clock time does not exist in ${zone}.`)
+  throw new Error(t('customField.no_time', { zone }))
 }
 
 export function farmWindow(start: string, end: string, zone?: string) {

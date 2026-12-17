@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
 import { useState } from 'react'
@@ -12,6 +14,7 @@ type Report = {
 }
 
 export default function InventoryConflicts({ audience }: { audience: string }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['inventory-conflicts', audience], queryFn: () => fetchAPI<Report>('/inventory/conflicts') })
@@ -22,19 +25,19 @@ export default function InventoryConflicts({ audience }: { audience: string }) {
   // Nothing to resolve (the usual case): the Spools page starts with spools, not an empty warning box.
   if (!query.isLoading && !query.error && !error && !ids.length) return null
   return <Card>
-    <h2 className="text-lg font-semibold">Resolve inventory conflicts</h2>
-    <p className="text-sm">Choose the true loaded slot or explicitly clear the spool. Each choice is audited.</p>
-    {(error || query.error) && <p role="alert">{error || query.error?.message}</p>}
-    {query.isLoading ? <p>Loading conflicts…</p> : !ids.length && !query.error ? <p>No inventory conflicts.</p> : ids.map(id => <div key={id} className="my-3 flex flex-wrap gap-2 items-center">
-      <span>Spool {id}: {query.data?.duplicates.some(r => r.spool_id === id) ? 'multiple slot links' : 'contradictory location'}</span>
-      {foundry ? <div className="f-slots" role="group" aria-label={`True slot for spool ${id}`}>
-        <button type="button" aria-pressed={choices[id] === 'clear'} onClick={() => setChoices({ ...choices, [id]: 'clear' })}>Clear location and all links</button>
+    <h2 className="text-lg font-semibold">{t('stock.resolve')}</h2>
+    <p className="text-sm">{t('stock.choose')}</p>
+    {(error || query.error) && <p role="alert">{error || requestMessage(query.error, t)}</p>}
+    {query.isLoading ? <p>{t('stock.conflicts_loading')}</p> : !ids.length && !query.error ? <p>{t('stock.no_conflicts')}</p> : ids.map(id => <div key={id} className="my-3 flex flex-wrap gap-2 items-center">
+      <span>{query.data?.duplicates.some(r => r.spool_id === id) ? t('stock.multiple', { id }) : t('stock.contradiction', { id })}</span>
+      {foundry ? <div className="f-slots" role="group" aria-label={t('stock.true_slot', { id })}>
+        <button type="button" aria-pressed={choices[id] === 'clear'} onClick={() => setChoices({ ...choices, [id]: 'clear' })}>{t('stock.clear')}</button>
         {query.data?.slots.map(slot => <button type="button" className="f-slot-button" key={slot.id} aria-pressed={choices[id] === String(slot.id)} onClick={() => setChoices({ ...choices, [id]: String(slot.id) })}>
-          <SlotTile slot={slot} label={`Printer ${slot.printer_id} · Slot ${slot.slot_number}`} />
+          <SlotTile slot={slot} label={t('stock.slot', { printer: slot.printer_id, slot: slot.slot_number })} />
         </button>)}
-      </div> : (      <select aria-label={`True slot for spool ${id}`} value={choices[id] ?? ''} onChange={e => setChoices({ ...choices, [id]: e.target.value })}>
-        <option value="">Choose a resolution</option><option value="clear">Clear location and all links</option>
-        {query.data?.slots.map(s => <option key={s.id} value={s.id}>Printer {s.printer_id}, slot {s.slot_number} (ID {s.id})</option>)}
+      </div> : ( <select className="max-w-full" aria-label={t('stock.true_slot', { id })} value={choices[id] ?? ''} onChange={e => setChoices({ ...choices, [id]: e.target.value })}>
+        <option value="">{t('stock.resolution')}</option><option value="clear">{t('stock.clear')}</option>
+        {query.data?.slots.map(s => <option key={s.id} value={s.id}>{t('stock.option', { printer: s.printer_id, slot: s.slot_number, id: s.id })}</option>)}
       </select>)}
       <Button disabled={!choices[id] || busy} onClick={async () => {
         setBusy(true)
@@ -43,9 +46,9 @@ export default function InventoryConflicts({ audience }: { audience: string }) {
           setError('')
           await queryClient.invalidateQueries({ queryKey: ['inventory-conflicts'] })
           await queryClient.invalidateQueries({ queryKey: ['spools'] })
-        } catch (e) { setError(e instanceof Error ? e.message : 'Resolution failed') }
+        } catch (e) { setError(e instanceof Error ? requestMessage(e, t) : t('stock.unresolved')) }
         finally { setBusy(false) }
-      }}>Apply resolution</Button>
+      }}>{t('stock.apply')}</Button>
     </div>)}
   </Card>
 }

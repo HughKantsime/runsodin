@@ -1,3 +1,6 @@
+import '../test/preloadLocales'
+import { translator } from '../i18n/translate'
+import { requestMessage } from '../i18n/requestError'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fetchAPI, dataFolderLockMessage } from './client'
 import { auth, sessions } from './auth'
@@ -68,4 +71,17 @@ test.each(['http', 'education'])('reads the storage refusal from the %s error en
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body, { status: 409 }))
   const refusal = await fetchAPI('/owned-test', { quiet: true }).catch(dataFolderLockMessage)
   expect(refusal).toBe(message)
+})
+
+test('only localizes client fallbacks, even when the server uses identical words', async () => {
+  const t = translator('de')
+  const fallback = 'The requested resource was not found.'
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ detail: fallback }, { status: 404 }))
+  const clientError = await fetchAPI<never>('/spools/7').catch((error: Error) => error)
+  expect(clientError.message).toBe(fallback)
+  expect(requestMessage(clientError, t)).toBe(t('request.missing'))
+  const serverError = await fetchAPI<never>('/spools/7').catch((error: Error) => error)
+  expect(requestMessage(serverError, t)).toBe(fallback)
 })

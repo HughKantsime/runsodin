@@ -1,7 +1,8 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import OpenCatalogueSearch from './OpenCatalogueSearch'
 import { usedLengthText } from './spoolLength'
 import type { AddedCatalogueFilament } from '../../api/inventory'
-import { materialLabel, spoolSlotNumbers, SLOT_NOT_REPORTED } from '../../utils/shared'
+import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -33,6 +34,7 @@ export function CreateSpoolModal(props: CreateSpoolProps) {
   return owner ? <CreateSpoolForm key={owner} {...props} owner={owner} /> : null
 }
 function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner }: CreateSpoolProps & { owner: string }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [form, setForm] = useState({
     filament_id: '',
@@ -55,10 +57,10 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
     e.preventDefault()
     if (pending || purchaseAudience(queryClient.getQueryData<PurchasePrincipal | null>(['auth', 'me'])) !== owner) return
     if (purchaseEnabled && (!PURCHASE_CURRENCIES.includes(purchase.currency as PurchaseInput['currency']) || !validPurchaseDecimal(purchase.price, false) || !validPurchaseDecimal(purchase.weight, true))) {
-      setPurchaseError('Enter a supported currency, plain nonnegative purchase price and positive purchased net weight.'); return
+      setPurchaseError(t('spoolForm.purchase_error')); return
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, farmTime.zone, true
+      spoolCustomDefs, customDraft, farmTime.zone, true, t
     )
     if (customError) {
       setPurchaseError(customError); return
@@ -74,7 +76,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   }
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Add New Spool" size="md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spoolForm.new')} size="md">
       <form onSubmit={handleSubmit} className="space-y-4">
         <OpenCatalogueSearch onSelect={entry => {
           setAdded(entry)
@@ -86,7 +88,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Net Weight (g)</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.net')}</label>
             <input
               type="number"
               value={form.initial_weight_g}
@@ -95,7 +97,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
             />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Spool Weight (g)</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.tare')}</label>
             <input
               type="number"
               value={form.spool_weight_g}
@@ -107,7 +109,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Vendor</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.vendor')}</label>
             <input
               type="text"
               value={form.vendor}
@@ -117,7 +119,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
             />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Price</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('models.price')}</label>
             <input
               type="number"
               step="0.01"
@@ -130,17 +132,17 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
         </div>
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Storage Location</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.storage')}</label>
           <input
             type="text"
             value={form.storage_location}
             onChange={(e) => setForm({ ...form, storage_location: e.target.value })}
-            placeholder="Shelf A1, Dry Box 2..."
+            placeholder={t('spoolForm.shelf')}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
         </div>
 
-        <label className="block"><input type="checkbox" checked={purchaseEnabled} onChange={e => setPurchaseEnabled(e.target.checked)} /> Record explicit purchase evidence</label>
+        <label className="block"><input type="checkbox" checked={purchaseEnabled} onChange={e => setPurchaseEnabled(e.target.checked)} /> {t('spoolForm.explicit')}</label>
         {purchaseEnabled && <PurchaseFields {...purchase} onChange={(field, value) => setPurchase({ ...purchase, [field]: value })} />}
         <CustomFieldsFormGroup
           definitions={spoolCustomDefs}
@@ -150,20 +152,20 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
           idPrefix="create-spool"
         />
         {purchaseError && <p role="alert">{purchaseError}</p>}
-        <div data-modal-footer className="flex gap-3 pt-2">
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             disabled={pending}
             className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white"
           >
-            Add Spool
+            {t('spools.add')}
           </button>
         </div>
       </form>
@@ -172,6 +174,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
 }
 
 export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: any; printers: any[]; onClose: () => void; onLoad: (data: any) => void }) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const [form, setForm] = useState({
     printer_id: '',
@@ -190,7 +193,7 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
   }
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Load Spool" size="md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spoolForm.load_title')} size="md">
       <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md flex items-center gap-3">
         {spool.filament_color_hex && (
           <div
@@ -205,14 +208,14 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Printer</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('common.printer')}</label>
           <select
             value={form.printer_id}
             onChange={(e) => setForm({ ...form, printer_id: e.target.value, slot_number: '' })}
             required
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           >
-            <option value="">Select printer...</option>
+            <option value="">{t('spoolForm.pick_printer')}</option>
             {printers?.map(p => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -221,8 +224,8 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
 
         {selectedPrinter && (
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Slot</label>
-            {foundry ? <div className="f-slots" role="group" aria-label="Slot">
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('tray.slot')}</label>
+            {foundry ? <div className="f-slots" role="group" aria-label={t('tray.slot')}>
               {(selectedPrinter.filament_slots || []).map(slot => <label key={slot.slot_number} className="f-slot-choice">
                 <input type="radio" name="foundry-slot" required value={slot.slot_number} checked={form.slot_number === String(slot.slot_number)} onChange={e => setForm({ ...form, slot_number: e.target.value })} />
                 <SlotTile expandable={false} slot={slot} apiType={selectedPrinter.api_type} />
@@ -233,12 +236,12 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
               required
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
             >
-              <option value="">Select slot...</option>
+              <option value="">{t('spoolForm.pick_slot')}</option>
               {spoolSlotNumbers(selectedPrinter).map(n => {
                 const slot = selectedPrinter.filament_slots?.find(s => s.slot_number === n)
                 return (
                   <option key={n} value={n}>
-                    Slot {n} {slot?.color ? `(${slot.color})` : '(empty)'}{slot?.reported_by_printer === false && ` · ${SLOT_NOT_REPORTED}`}
+                    {t('slot.name', { number: n })} {slot?.color ? `(${slot.color})` : t('spoolForm.empty_slot')}{slot?.reported_by_printer === false && ` · ${t('slot.missing')}`}
                   </option>
                 )
               })}
@@ -246,19 +249,19 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
           </div>
         )}
 
-        <div data-modal-footer className="flex gap-3 pt-2">
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white"
           >
-            Load
+            {t('spools.load')}
           </button>
         </div>
       </form>
@@ -267,6 +270,7 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
 }
 
 export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; onClose: () => void; onUse: (data: any) => void; error?: string | null }) {
+  const { t } = useTranslation()
   const hasLengthSpecs = spool.can_use_by_length
   const unknownWeight = spool.remaining_weight_g == null
   const [mode, setMode] = useState<'weight' | 'length'>('weight')
@@ -296,11 +300,11 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
   }
 
   const noticeMessage = unknownWeight
-    ? 'This spool has no known remaining weight. Weigh it first.'
+    ? t('spoolForm.weigh')
     : (error || null)
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Record Usage" size="md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spoolForm.usage_title')} size="md">
       <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md">
         <div className="flex items-center gap-3 mb-2">
           {spool.filament_color_hex && (
@@ -315,8 +319,11 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
         </div>
         <div className="text-sm text-[var(--brand-text-muted)]">
           {unknownWeight
-            ? 'Current: Not measured yet'
-            : `Current: ${spool.remaining_weight_g?.toFixed(0)}g${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining${spool.remaining_length_mm != null ? usedLengthText(spool) : ''}`}
+            ? t('spoolForm.current_unknown')
+            : t('spoolForm.current', {
+                amount: `${spool.remaining_weight_g?.toFixed(0)}g${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''}`,
+                used: spool.remaining_length_mm != null ? usedLengthText(spool, t) : '',
+              })}
         </div>
       </div>
 
@@ -331,7 +338,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
 
       <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
         <fieldset className="space-y-1.5">
-          <legend className="block text-sm text-[var(--brand-text-muted)] mb-1">Amount</legend>
+          <legend className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.amount')}</legend>
           <div className="flex flex-wrap gap-3">
             <label className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
               <input
@@ -341,7 +348,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
                 checked={mode === 'weight'}
                 onChange={() => setMode('weight')}
               />
-              <span>By weight (g)</span>
+              <span>{t('spoolForm.by_weight')}</span>
             </label>
             <label className={`flex items-center gap-2 text-sm min-h-[44px] sm:min-h-0 ${hasLengthSpecs ? 'text-[var(--brand-text-secondary)]' : 'text-[var(--brand-text-muted)] opacity-60'}`}>
               <input
@@ -352,19 +359,19 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
                 checked={mode === 'length'}
                 onChange={() => setMode('length')}
               />
-              <span>By length (m)</span>
+              <span>{t('spoolForm.by_length')}</span>
             </label>
           </div>
           {!hasLengthSpecs && (
             <p className="text-xs text-[var(--brand-text-muted)]">
-              Set density and diameter on this filament to enter a length.
+              {t('spoolForm.specs')}
             </p>
           )}
         </fieldset>
 
         {mode === 'length' && hasLengthSpecs ? (
           <div>
-            <label htmlFor="use-length-m" className="block text-sm text-[var(--brand-text-muted)] mb-1">Length Used (m)</label>
+            <label htmlFor="use-length-m" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.length_used')}</label>
             <input
               id="use-length-m"
               type="number"
@@ -380,7 +387,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
           </div>
         ) : (
           <div>
-            <label htmlFor="use-weight-g" className="block text-sm text-[var(--brand-text-muted)] mb-1">Weight Used (g)</label>
+            <label htmlFor="use-weight-g" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.weight_used')}</label>
             <input
               id="use-weight-g"
               type="number"
@@ -395,31 +402,31 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
         )}
 
         <div>
-          <label htmlFor="use-notes" className="block text-sm text-[var(--brand-text-muted)] mb-1">Notes (optional)</label>
+          <label htmlFor="use-notes" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.notes')}</label>
           <input
             id="use-notes"
             type="text"
             value={form.notes}
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            placeholder="Print job, waste..."
+            placeholder={t('spoolForm.example_usage')}
             className="w-full min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
         </div>
 
-        <div data-modal-footer className="flex gap-3 pt-2">
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             disabled={unknownWeight}
             className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-white"
           >
-            Record Usage
+            {t('spoolForm.usage_title')}
           </button>
         </div>
       </form>
@@ -428,6 +435,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
 }
 
 export function DryingModal({ spool, onClose, onSubmit }: { spool: any; onClose: () => void; onSubmit: (data: any) => void }) {
+  const { t, formatLocale } = useTranslation()
   const [form, setForm] = useState({ duration_hours: '', temp_c: '', method: 'dryer', notes: '' })
   const [history, setHistory] = useState([])
   const [loading, setLoading] = useState(true)
@@ -447,7 +455,7 @@ export function DryingModal({ spool, onClose, onSubmit }: { spool: any; onClose:
   }
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Log Drying Session" size="md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spoolForm.drying_title')} size="md">
       <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md">
         <div className="flex items-center gap-3">
           {spool.filament_color_hex && (
@@ -461,42 +469,42 @@ export function DryingModal({ spool, onClose, onSubmit }: { spool: any; onClose:
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Duration (hours) *</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.duration')}</label>
             <input type="number" step="0.5" required value={form.duration_hours} onChange={(e) => setForm({ ...form, duration_hours: e.target.value })} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" placeholder="4" />
           </div>
           <div>
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Temperature (°C)</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('drying.temp')}</label>
             <input type="number" value={form.temp_c} onChange={(e) => setForm({ ...form, temp_c: e.target.value })} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" placeholder="55" />
           </div>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Method</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.method')}</label>
           <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]">
-            <option value="dryer">Filament Dryer</option>
-            <option value="oven">Oven</option>
-            <option value="desiccant">Desiccant Box</option>
+            <option value="dryer">{t('spoolForm.dryer')}</option>
+            <option value="oven">{t('spoolForm.oven')}</option>
+            <option value="desiccant">{t('spoolForm.desiccant')}</option>
           </select>
         </div>
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Notes</label>
-          <input type="text" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" placeholder="Before printing nylon parts" />
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('common.notes')}</label>
+          <input type="text" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" placeholder={t('spoolForm.example_dry')} />
         </div>
-        <div data-modal-footer className="flex gap-3 pt-2">
-          <button type="button" onClick={onClose} className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]">Cancel</button>
-          <button type="submit" className="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded-md text-white">Log Drying</button>
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
+          <button type="button" onClick={onClose} className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]">{t('common.cancel')}</button>
+          <button type="submit" className="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded-md text-white">{t('spoolForm.drying')}</button>
         </div>
       </form>
 
       {/* History */}
       {history.length > 0 && (
         <div className="mt-4 border-t border-[var(--brand-card-border)] pt-4">
-          <h3 className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Drying History</h3>
+          <h3 className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">{t('spoolForm.history')}</h3>
           <div className="space-y-1.5 max-h-40 overflow-y-auto">
             {history.map(h => (
               <div key={h.id} className="flex items-center justify-between text-xs text-[var(--brand-text-muted)]">
-                <span>{h.dried_at ? parseServerDate(h.dried_at).toLocaleDateString() : '—'}</span>
+                <span>{h.dried_at ? parseServerDate(h.dried_at).toLocaleDateString(formatLocale) : '—'}</span>
                 <span>{h.duration_hours}h @ {h.temp_c ? h.temp_c + '°C' : '—'}</span>
-                <span className="capitalize">{h.method}</span>
+                <span className="capitalize">{t.locale === 'en' ? h.method : ({ dryer: t('spoolForm.dryer'), oven: t('spoolForm.oven'), desiccant: t('spoolForm.desiccant') })[h.method] ?? h.method}</span>
               </div>
             ))}
           </div>

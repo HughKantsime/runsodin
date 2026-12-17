@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   spoolman as spoolmanApi,
@@ -15,6 +17,7 @@ interface SpoolmanImportModalProps {
 type Step = 'preview' | 'confirm' | 'result'
 
 export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImportModalProps) {
+  const { t } = useTranslation()
   const [step, setStep] = useState<Step>('preview')
   const [includeArchived, setIncludeArchived] = useState(false)
   const [importCustomFields, setImportCustomFields] = useState(true)
@@ -46,11 +49,11 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
     } catch (err: any) {
       if (request !== latestRequest.current) return
       setPreview(null)
-      setError(err?.message || 'Failed to preview spools from Spoolman.')
+      setError(requestMessage(err, t) || t('spoolImport.preview_error'))
     } finally {
       if (request === latestRequest.current) setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     loadPreview(includeArchived)
@@ -107,9 +110,9 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
       setStep('result')
       onImported()
     } catch (err: any) {
-      const message = err?.message || 'Failed to import spools from Spoolman.'
+      const message = requestMessage(err, t) || t('spoolImport.import_error')
       setError(message)
-      if (err?.status === 409 || /preview again/i.test(message)) {
+      if (err?.status === 409 || /preview again/i.test(err?.message ?? '')) {
         setStaleSnapshot(true)
       }
     } finally {
@@ -117,12 +120,17 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
     }
   }
 
+  const count = selectedIds.size
+  const [before, after] = (selectedFilamentsToCreate.length
+    ? t('spoolImport.ready_create', { count, filaments: t('spoolImport.filaments', { count: selectedFilamentsToCreate.length }) })
+    : t('spoolImport.ready', { count })).split('{number}')
+
   return (
-    <Modal isOpen={true} onClose={onClose} title="Import from Spoolman" size="xl">
-      <div className="space-y-4 min-w-0">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spools.import')} size="xl">
+      <div className="space-y-4 min-w-0 [overflow-wrap:anywhere]">
         {loading && (
           <p className="text-sm text-[var(--brand-text-muted)] py-6 text-center">
-            Loading spools from Spoolman...
+            {t('spoolImport.loading')}
           </p>
         )}
 
@@ -134,7 +142,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             <p className="break-words">{error}</p>
             {(staleSnapshot || !preview) && (
               <Button variant="secondary" size="sm" onClick={() => loadPreview(includeArchived)}>
-                Preview again
+                {t('spoolImport.again')}
               </Button>
             )}
           </div>
@@ -149,67 +157,67 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                   checked={includeArchived}
                   onChange={e => setIncludeArchived(e.target.checked)}
                 />
-                <span>Include archived spools</span>
+                <span>{t('spoolImport.archived')}</span>
               </label>
               <Button variant="secondary" size="sm" onClick={() => loadPreview(includeArchived)}>
-                Refresh preview
+                {t('spoolImport.refresh')}
               </Button>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{preview.totals.new}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">New spools</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.new')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{preview.totals.filaments_to_create}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Filaments to create</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.to_create')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">
                   {preview.totals.linked + preview.totals.linked_elsewhere}
                 </div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Already linked</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.linked')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{preview.totals.skipped}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Skipped</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.skipped')}</div>
               </div>
             </div>
 
             {preview.ignored_values > 0 && (
               <p className="text-xs text-[var(--brand-text-muted)]">
-                {preview.ignored_values} out-of-range or unsupported value{preview.ignored_values === 1 ? '' : 's'} from Spoolman will be ignored.
+                {t('spoolImport.ignored', { count: preview.ignored_values })}
               </p>
             )}
 
             {hasFields && (
               <section className="space-y-2 min-w-0 text-sm">
-                <h3 className="font-medium">Custom fields</h3>
+                <h3 className="font-medium">{t('spoolImport.custom')}</h3>
                 <label className="flex items-center gap-2 min-h-[44px] sm:min-h-0 cursor-pointer">
                   <input type="checkbox" checked={importCustomFields} onChange={e => setImportCustomFields(e.target.checked)} />
-                  Import custom field values
+                  {t('spoolImport.import_custom')}
                 </label>
                 {(['spool', 'filament'] as const).map(entity => fields[entity].length > 0 && (
                   <div key={entity}>
-                    <h4 className="font-medium">{entity === 'spool' ? 'Spool fields' : 'Filament fields'}</h4>
+                    <h4 className="font-medium">{entity === 'spool' ? t('spoolImport.spool_fields') : t('spoolImport.filament_fields')}</h4>
                     <ul className="space-y-1 [overflow-wrap:anywhere]">
                       {fields[entity].map(field => (
                         <li key={field.spoolman_key}>
                           {field.spoolman_key}
                           {field.status === 'mapped'
-                            ? ` → ${field.label}, ${field.usable} ${field.usable === 1 ? 'value' : 'values'}`
-                            : ' — No custom field with this key. Add one in Settings, Custom fields, then preview again.'}
+                            ? t('spoolImport.mapped', { label: field.label, count: field.usable })
+                            : t('spoolImport.missing')}
                           {field.not_usable > 0 && (
-                            <p>{field.not_usable} {field.not_usable === 1 ? 'value does' : 'values do'} not fit the field's type and will be skipped.</p>
+                            <p>{t('spoolImport.invalid', { count: field.not_usable })}</p>
                           )}
                         </li>
                       ))}
                     </ul>
                   </div>
                 ))}
-                {fields.truncated && <p>Only the first 100 field names are shown for each list.</p>}
-                <p>Spools already linked are not changed.</p>
+                {fields.truncated && <p>{t('spoolImport.truncated')}</p>}
+                <p>{t('spoolImport.unchanged')}</p>
               </section>
             )}
 
@@ -217,7 +225,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             <section className="space-y-2 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-medium text-[var(--brand-text-primary)]">
-                  New spools ({preview.new.length})
+                  {t('spoolImport.new')} ({preview.new.length})
                 </h3>
                 {preview.new.length > 0 && (
                   <label className="flex items-center gap-2 text-xs text-[var(--brand-text-muted)] min-h-[44px] sm:min-h-0 cursor-pointer">
@@ -226,24 +234,24 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                       checked={selectedIds.size === preview.new.length}
                       onChange={toggleAllNew}
                     />
-                    <span>Select all new</span>
+                    <span>{t('spoolImport.select_all')}</span>
                   </label>
                 )}
               </div>
 
               {preview.new.length === 0 ? (
                 <p className="text-sm text-[var(--brand-text-muted)]">
-                  No new spools to import.
+                  {t('spoolImport.none')}
                 </p>
               ) : (
                 <div className="overflow-x-auto max-h-60 overflow-y-auto border border-[var(--brand-card-border)] rounded-md">
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]">
                       <tr>
-                        <th scope="col" className="p-2 w-10"><span className="sr-only">Select</span></th>
-                        <th scope="col" className="p-2">Spool</th>
-                        <th scope="col" className="p-2">Remaining now</th>
-                        <th scope="col" className="p-2">Filament</th>
+                        <th scope="col" className="p-2 w-10"><span className="sr-only">{t('spoolImport.select')}</span></th>
+                        <th scope="col" className="p-2">{t('stock.spool')}</th>
+                        <th scope="col" className="p-2">{t('spoolImport.remaining')}</th>
+                        <th scope="col" className="p-2">{t('slot.filament')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--brand-card-border)]">
@@ -252,7 +260,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                           <td className="p-2">
                             <input
                               type="checkbox"
-                              aria-label={`Select Spoolman spool ${row.spoolman_spool_id}`}
+                              aria-label={t('spoolImport.select_spool', { id: row.spoolman_spool_id })}
                               checked={selectedIds.has(row.spoolman_spool_id)}
                               onChange={() => toggleRow(row.spoolman_spool_id)}
                             />
@@ -272,14 +280,14 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                             <div className="text-xs text-[var(--brand-text-muted)] break-words">
                               {materialLabel(row.material)}
                               {row.storage_location ? ` · ${row.storage_location}` : ''}
-                              {row.archived ? ' · Archived' : ''}
+                              {row.archived ? t('spoolImport.archived_state') : ''}
                             </div>
                           </td>
                           <td className="p-2 whitespace-nowrap text-[var(--brand-text-secondary)]">
                             {Math.round(row.remaining_weight_g)}g / {Math.round(row.initial_weight_g)}g
                           </td>
                           <td className="p-2 text-xs text-[var(--brand-text-muted)] break-words">
-                            {row.filament_action === 'create' ? 'Create new filament' : `Use ${row.filament_label}`}
+                            {row.filament_action === 'create' ? t('spoolImport.create') : t('spoolImport.use', { name: row.filament_label })}
                           </td>
                         </tr>
                       ))}
@@ -293,7 +301,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             {selectedFilamentsToCreate.length > 0 && (
               <section className="space-y-1.5 min-w-0">
                 <h3 className="text-sm font-medium text-[var(--brand-text-primary)]">
-                  Filaments to be created ({selectedFilamentsToCreate.length})
+                  {t('spoolImport.creating', { count: selectedFilamentsToCreate.length })}
                 </h3>
                 <ul className="space-y-1 max-h-32 overflow-y-auto text-xs text-[var(--brand-text-secondary)] border border-[var(--brand-card-border)] rounded-md p-2">
                   {selectedFilamentsToCreate.map(fil => (
@@ -317,20 +325,21 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             {(preview.linked.length > 0 || preview.totals.linked_elsewhere > 0) && (
               <section className="space-y-1.5 min-w-0">
                 <h3 className="text-sm font-medium text-[var(--brand-text-primary)]">
-                  Already linked ({preview.linked.length + preview.totals.linked_elsewhere})
+                  {t('spoolImport.linked')} ({preview.linked.length + preview.totals.linked_elsewhere})
                 </h3>
                 {preview.totals.linked_elsewhere > 0 && (
                   <p className="text-xs text-[var(--brand-text-muted)]">
-                    {preview.totals.linked_elsewhere} spool{preview.totals.linked_elsewhere === 1 ? '' : 's'} linked in another organization.
+                    {t('spoolImport.elsewhere', { count: preview.totals.linked_elsewhere })}
                   </p>
                 )}
                 {preview.linked.length > 0 && (
                   <ul className="space-y-1 max-h-28 overflow-y-auto text-xs text-[var(--brand-text-muted)] border border-[var(--brand-card-border)] rounded-md p-2">
                     {preview.linked.map(row => (
                       <li key={row.spoolman_spool_id} className="break-words">
-                        Spoolman #{row.spoolman_spool_id}
-                        {row.brand || row.name ? ` · ${[row.brand, row.name].filter(Boolean).join(' ')}` : ''}
-                        {' '}— linked to {row.odin_qr_code || `spool #${row.odin_spool_id}`}
+                        {t('spoolImport.linked_to', {
+                          source: `Spoolman #${row.spoolman_spool_id}${row.brand || row.name ? ` · ${[row.brand, row.name].filter(Boolean).join(' ')}` : ''}`,
+                          target: row.odin_qr_code || t('spoolImport.target', { id: row.odin_spool_id }),
+                        })}
                       </li>
                     ))}
                   </ul>
@@ -342,12 +351,12 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             {preview.skipped.length > 0 && (
               <section className="space-y-1.5 min-w-0">
                 <h3 className="text-sm font-medium text-[var(--brand-text-primary)]">
-                  Skipped ({preview.skipped.length})
+                  {t('spoolImport.skipped')} ({preview.skipped.length})
                 </h3>
                 <ul className="space-y-1 max-h-32 overflow-y-auto text-xs text-[var(--brand-text-muted)] border border-[var(--brand-card-border)] rounded-md p-2">
                   {preview.skipped.map((row, index) => (
                     <li key={`${row.spoolman_spool_id ?? 'none'}-${index}`} className="break-words">
-                      {row.spoolman_spool_id != null ? `Spoolman #${row.spoolman_spool_id}` : 'Unknown spool'}
+                      {row.spoolman_spool_id != null ? `Spoolman #${row.spoolman_spool_id}` : t('spoolImport.unknown')}
                       {row.brand || row.name ? ` (${[row.brand, row.name].filter(Boolean).join(' ')})` : ''}
                       {': '}
                       {row.reason}
@@ -358,7 +367,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             )}
 
             <div data-modal-footer className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end pt-2">
-              <Button variant="secondary" onClick={onClose}>Cancel</Button>
+              <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
               <Button
                 disabled={selectedIds.size === 0}
                 onClick={() => {
@@ -367,7 +376,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                   setStep('confirm')
                 }}
               >
-                Continue ({selectedIds.size})
+                {t('spoolImport.continue', { count: selectedIds.size })}
               </Button>
             </div>
           </>
@@ -376,24 +385,20 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
         {!loading && preview && step === 'confirm' && (
           <div className="space-y-4">
             <p className="text-sm text-[var(--brand-text-secondary)]">
-              Ready to import <strong>{selectedIds.size}</strong> spool{selectedIds.size === 1 ? '' : 's'}
-              {selectedFilamentsToCreate.length > 0
-                ? ` and create ${selectedFilamentsToCreate.length} new filament${selectedFilamentsToCreate.length === 1 ? '' : 's'}`
-                : ''}.
-              Existing ODIN spools and filaments will not be changed.
+              {before}<strong>{count}</strong>{after} {t('spoolImport.preserve')}
             </p>
             <p className="text-sm text-[var(--brand-text-secondary)]">
-              Remaining weights are read again when you import.
+              {t('spoolImport.weights')}
             </p>
             <div className="p-3 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-sm text-[var(--brand-text-primary)]">
-              ODIN will report print usage on these spools back to Spoolman.
+              {t('spoolImport.report')}
             </div>
             <div data-modal-footer className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end pt-2">
               <Button variant="secondary" disabled={submitting} onClick={() => setStep('preview')}>
-                Back
+                {t('common.back')}
               </Button>
               <Button disabled={submitting || selectedIds.size === 0} onClick={handleConfirm}>
-                {submitting ? 'Importing...' : 'Import spools'}
+                {submitting ? t('spoolImport.importing') : t('spoolImport.import')}
               </Button>
             </div>
           </div>
@@ -402,30 +407,30 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
         {!loading && result && step === 'result' && (
           <div className="space-y-4">
             <p className="text-sm text-[var(--brand-text-primary)] font-medium">
-              Spoolman import complete.
+              {t('spoolImport.complete')}
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{result.created_spools}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Spools created</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.created')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{result.created_filaments}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Filaments created</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.created_filaments')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">
                   {result.linked + result.linked_elsewhere}
                 </div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Already linked</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.linked')}</div>
               </div>
               <div className="p-2 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)]">
                 <div className="text-lg font-semibold text-[var(--brand-text-primary)]">{result.skipped}</div>
-                <div className="text-xs text-[var(--brand-text-muted)]">Skipped</div>
+                <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolImport.skipped')}</div>
               </div>
             </div>
             <div data-modal-footer className="flex justify-end pt-2">
-              <Button onClick={onClose}>Done</Button>
+              <Button onClick={onClose}>{t('common.done')}</Button>
             </div>
           </div>
         )}

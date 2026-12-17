@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import SpoolHistory from './SpoolHistory'
 import OpenCatalogueSearch from './OpenCatalogueSearch'
 import { usedLengthText } from './spoolLength'
@@ -25,6 +26,7 @@ function catalogueMaterial(value: unknown): string | null {
 }
 
 export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spool: any; filaments?: any[]; onClose: () => void; onSave: (data: any) => void }) {
+  const { t } = useTranslation()
   const [form, setForm] = useState({
     filament_id: String(spool?.filament_id || ''),
     remaining_weight_g: spool?.remaining_weight_g ?? '',
@@ -44,29 +46,29 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
     e.preventDefault();
     const threshold = Number(form.low_stock_threshold_g);
     if (String(form.low_stock_threshold_g).trim() === '' || !Number.isSafeInteger(threshold) || threshold < 0 || threshold > 2_147_483_647) {
-      setError('Low-stock threshold must be a whole number from 0 to 2147483647.');
+      setError(t('spoolForm.invalid_threshold'));
       return;
     }
     const spoolmanText = String(form.spoolman_spool_id).trim();
     const spoolmanId = spoolmanText === '' ? null : Number(spoolmanText);
     if (spoolmanId !== null && (!Number.isSafeInteger(spoolmanId) || spoolmanId < 1)) {
-      setError('Spoolman spool ID must be a positive whole number, or blank to unlink.');
+      setError(t('spoolForm.invalid_id'));
       return;
     }
     const remainingText = String(form.remaining_weight_g).trim();
     const remaining = remainingText === '' ? null : Number(remainingText);
     if (remaining !== null && (!Number.isFinite(remaining) || remaining < 0)) {
-      setError('Remaining weight must be a number of grams, or blank when it is not measured.');
+      setError(t('spoolForm.invalid_weight'));
       return;
     }
     const coreText = String(form.spool_weight_g).trim();
     const core = coreText === '' ? null : Number(coreText);
     if ((core === null && spool.spool_weight_g != null) || (core !== null && (!Number.isFinite(core) || core < 0 || core > 10000))) {
-      setError('Empty-spool weight must be from 0 to 10000 g.');
+      setError(t('spoolForm.invalid_tare'));
       return;
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, farmTime.zone, false
+      spoolCustomDefs, customDraft, farmTime.zone, false, t
     );
     if (customError) {
       setError(customError);
@@ -97,13 +99,13 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
   ))
   if (!choices.some(f => String(f.id).replace('lib_', '') === String(spool.filament_id))) {
     choices.unshift({ id: spool.filament_id, brand: spool.filament_brand,
-      name: spool.filament_name || 'Current filament', material: spool.filament_material })
+      name: spool.filament_name || t('spoolForm.current_filament'), material: spool.filament_material })
   }
 
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Edit Spool" size="md">
-      <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={t('spoolForm.edit_title')} size="md">
+      <div className="mb-4 p-3 [overflow-wrap:anywhere] bg-[var(--brand-input-bg)] rounded-md">
         <div className="flex items-center gap-3 mb-2">
           {spool.filament_color_hex && (
             <div
@@ -116,7 +118,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
               {spool.filament_brand} {spool.filament_name}
             </div>
             <div className="text-xs text-[var(--brand-text-muted)] font-mono">{spool.qr_code}</div>
-            {spool.pa_profile && <div className="text-xs text-[var(--brand-text-muted)]">Stored PA profile: <span>{spool.pa_profile}</span></div>}
+            {spool.pa_profile && <div className="text-xs text-[var(--brand-text-muted)]">{t('spoolForm.stored_pa')} <span>{spool.pa_profile}</span></div>}
           </div>
         </div>
       </div>
@@ -127,30 +129,30 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
       <form onSubmit={handleSubmit} className="space-y-4">
         {filaments.length > 0 && <>
           <CataloguePicker filaments={choices} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />
-          <p className="text-sm text-[var(--brand-text-muted)]">Only the current filament and catalogue entries with the same material are shown.</p>
+          <p className="text-sm text-[var(--brand-text-muted)]">{t('spoolForm.same')}</p>
         </>}
         {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
         <div>
-          <label htmlFor="spool-pa-profile" className="block text-sm text-[var(--brand-text-muted)] mb-1">PA Profile</label>
+          <label htmlFor="spool-pa-profile" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.profile')}</label>
           <input id="spool-pa-profile" type="text" maxLength={50} value={form.pa_profile}
             onChange={e => setForm({ ...form, pa_profile: e.target.value })}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" />
         </div>
         <div>
-          <label htmlFor="spool-spoolman-id" className="block text-sm text-[var(--brand-text-muted)] mb-1">Spoolman spool ID</label>
+          <label htmlFor="spool-spoolman-id" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.spoolman_id')}</label>
           <input id="spool-spoolman-id" type="number" min="1" step="1" value={form.spoolman_spool_id}
             onChange={e => setForm({ ...form, spoolman_spool_id: e.target.value })}
-            placeholder="Blank = not linked"
+            placeholder={t('spoolForm.blank')}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" />
         </div>
         <div>
-          <label htmlFor="spool-low-stock" className="block text-sm text-[var(--brand-text-muted)] mb-1">Low-stock threshold (g)</label>
+          <label htmlFor="spool-low-stock" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.threshold')}</label>
           <input id="spool-low-stock" type="number" min="0" max="2147483647" step="1" required value={form.low_stock_threshold_g}
             onChange={e => setForm({ ...form, low_stock_threshold_g: e.target.value })}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" />
         </div>
         <div>
-          <label htmlFor="spool-remaining" className="block text-sm text-[var(--brand-text-muted)] mb-1">Remaining Weight (g)</label>
+          <label htmlFor="spool-remaining" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.remaining_weight')}</label>
           <input
             type="number"
             step="any"
@@ -158,43 +160,43 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
             id="spool-remaining"
             value={form.remaining_weight_g}
             onChange={(e) => setForm({ ...form, remaining_weight_g: e.target.value })}
-            placeholder="Not measured"
+            placeholder={t('spoolForm.not_measured')}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
           <div className="text-xs text-[var(--brand-text-muted)] mt-1">
-            Initial: {spool.initial_weight_g}g{spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m remaining${usedLengthText(spool)}` : ''}{spool.remaining_weight_g == null ? ' · Remaining is not measured; leave blank to keep it that way' : ''}
+            {t('spoolForm.initial', { weight: spool.initial_weight_g ?? '' })}{spool.remaining_length_mm != null ? t('spoolForm.remaining_length', { length: (spool.remaining_length_mm / 1000).toFixed(1), used: usedLengthText(spool, t) }) : ''}{spool.remaining_weight_g == null ? t('spoolForm.keep_unknown') : ''}
           </div>
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">Changing this sets the balance directly. To record filament you used, use Use.</p>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('spoolForm.direct')}</p>
         </div>
 
         <div>
-          <label htmlFor="spool-core-weight" className="block text-sm text-[var(--brand-text-muted)] mb-1">Empty spool weight (g)</label>
+          <label htmlFor="spool-core-weight" className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.core')}</label>
           <input id="spool-core-weight" type="number" min="0" max="10000" step="any" value={form.spool_weight_g}
             onChange={e => setForm({ ...form, spool_weight_g: e.target.value })}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]" />
           <div className="text-xs text-[var(--brand-text-muted)] mt-1">
-            The core or refill-core weight. Used to turn a scale reading into filament weight. Remaining weight is not changed.
+            {t('spoolForm.core_help')}
           </div>
         </div>
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Storage Location</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spoolForm.storage')}</label>
           <input
             type="text"
             value={form.storage_location}
             onChange={(e) => setForm({ ...form, storage_location: e.target.value })}
-            placeholder="Shelf A, Drawer 2..."
+            placeholder={t('spoolForm.drawer')}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
         </div>
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Notes</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('common.notes')}</label>
           <input
             type="text"
             value={form.notes}
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            placeholder="Any notes..."
+            placeholder={t('spoolForm.any_notes')}
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
         </div>
@@ -207,19 +209,19 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
           idPrefix="edit-spool"
         />
 
-        <div data-modal-footer className="flex gap-3 pt-2">
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white"
           >
-            Save
+            {t('common.save')}
           </button>
         </div>
       </form>
@@ -258,6 +260,7 @@ function formatBoolSelect(val: boolean | null | undefined): string {
 }
 
 export function EditFilamentModal({ filament, onClose, onSave }: { filament: any; onClose: () => void; onSave: (data: any) => void }) {
+  const { t } = useTranslation()
   const [selected, setSelected] = useState<AddedCatalogueFilament | null>(null)
   const isCatalogue = !!filament?.catalogue_code
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -306,13 +309,13 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     const nozzleMin = parseOptionalNumber(form.nozzle_temp_min_c)
     const nozzleMax = parseOptionalNumber(form.nozzle_temp_max_c)
     if (nozzleMin !== null && nozzleMax !== null && nozzleMin > nozzleMax) {
-      setFormError('Lowest nozzle temperature cannot be higher than highest nozzle temperature.')
+      setFormError(t('filamentForm.nozzle_error'))
       return
     }
     const bedMin = parseOptionalNumber(form.bed_temp_min_c)
     const bedMax = parseOptionalNumber(form.bed_temp_max_c)
     if (bedMin !== null && bedMax !== null && bedMin > bedMax) {
-      setFormError('Lowest bed temperature cannot be higher than highest bed temperature.')
+      setFormError(t('filamentForm.bed_error'))
       return
     }
 
@@ -351,15 +354,15 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
         payload.multi_color_direction = null
       } else {
         if (cleanedColors.length < 2 || cleanedColors.length > 8) {
-          setFormError('Enter between 2 and 8 colours for a multi-colour filament.')
+          setFormError(t('filamentForm.colors_error'))
           return
         }
         if (cleanedColors.some(c => !/^[0-9A-F]{6}$/.test(c))) {
-          setFormError('Each multi-colour value must be six hex digits.')
+          setFormError(t('filamentForm.hex_error'))
           return
         }
         if (!direction) {
-          setFormError('Choose how the colours are arranged.')
+          setFormError(t('filamentForm.arrange'))
           return
         }
         payload.multi_color_hexes = cleanedColors
@@ -368,7 +371,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     }
 
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      filamentCustomDefs, customDraft, farmTime.zone, !filament
+      filamentCustomDefs, customDraft, farmTime.zone, !filament, t
     )
     if (customError) {
       setFormError(customError)
@@ -384,15 +387,17 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
   const inputClass = 'w-full min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]'
 
   return (
-    <Modal isOpen={true} onClose={onClose} title={filament ? 'Edit Filament' : 'Add Filament'} size="md">
+    <Modal closeLabel={t('common.close')} isOpen={true} onClose={onClose} title={filament ? t('filamentForm.edit') : t('filamentForm.add')} size="md">
       {selected ? <div className="space-y-4 min-w-0">
-        <p role="status" className="break-words">{selected.brand} · {selected.name} · {materialLabel(selected.material)} {selected.existing ? 'is already in your library.' : 'was added to your library.'}</p>
-        <button type="button" className="min-h-11 px-4" onClick={onClose}>Done</button>
+        <p role="status" className="break-words">{selected.existing
+          ? t('filamentForm.existing', { name: `${selected.brand} · ${selected.name} · ${materialLabel(selected.material)}` })
+          : t('filamentForm.added', { name: `${selected.brand} · ${selected.name} · ${materialLabel(selected.material)}` })}</p>
+        <button type="button" className="min-h-11 px-4" onClick={onClose}>{t('common.done')}</button>
       </div> : <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
         {!filament && <OpenCatalogueSearch onSelect={setSelected} />}
         {formError && <p role="alert" className="text-red-400 text-sm">{formError}</p>}
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Brand</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spools.brand')}</label>
           <input
             type="text"
             value={form.brand}
@@ -405,20 +410,20 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
         </div>
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Name</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('common.name')}</label>
           <input
             type="text"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             required
-            placeholder="Matte Black, Silk Gold..."
+            placeholder={t('filamentForm.example')}
             className={inputClass}
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="min-w-0">
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Material</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('spools.material')}</label>
             <select
               // Normalize only the displayed choice. An unrelated edit must
               // preserve the stored spelling; explicit choices use exact labels.
@@ -428,10 +433,10 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
               onChange={(e) => setForm({ ...form, material: e.target.value })}
               className={inputClass}
             >
-              {form.material == null && <option value="">Material unrecognised</option>}
-              {form.material === 'OTHER' && <option value="OTHER">Other (material unrecognised)</option>}
+              {form.material == null && <option value="">{t('filamentForm.unknown')}</option>}
+              {form.material === 'OTHER' && <option value="OTHER">{t('filamentForm.other_material')}</option>}
               <option value="PLA">{materialLabel('PLA')}</option>
-              <option value="PLA-S">{materialLabel('PLA-S')} (Support)</option>
+              <option value="PLA-S">{materialLabel('PLA-S')} {t('filamentForm.support')}</option>
               <option value="PLA-CF">{materialLabel('PLA-CF')}</option>
               <option value="PETG">{materialLabel('PETG')}</option>
               <option value="PETG_CF">{materialLabel('PETG_CF')}</option>
@@ -452,12 +457,12 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
               <option value="PPS">{materialLabel('PPS')}</option>
               {/* PPS-CF existed before the other five: its stored value stays PPS_CF. */}
               <option value="PPS_CF">{materialLabel('PPS_CF')}</option>
-              <option value="PVA">{materialLabel('PVA')} (Support)</option>
+              <option value="PVA">{materialLabel('PVA')} {t('filamentForm.support')}</option>
               <option value="HIPS">{materialLabel('HIPS')}</option>
             </select>
           </div>
           <div className="min-w-0">
-            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Color Hex</label>
+            <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('filamentForm.hex')}</label>
             <div className="flex gap-2 min-w-0">
               <input
                 type="text"
@@ -478,17 +483,17 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
         </div>
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Cost per Gram</label>
+          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">{t('filamentForm.cost')}</label>
           <input
             type="number"
             step="0.001"
             min="0"
             value={form.cost_per_gram}
             onChange={(e) => setForm({ ...form, cost_per_gram: e.target.value })}
-            placeholder="0.025 (leave blank for global default)"
+            placeholder={t('filamentForm.default')}
             className={inputClass}
           />
-          <p className="text-xs text-[var(--brand-text-muted)] mt-1">Used for cost calculation. Leave blank to use system default.</p>
+          <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('filamentForm.cost_help')}</p>
         </div>
 
         <div className="border border-[var(--brand-card-border)] rounded-md">
@@ -499,7 +504,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
             onClick={() => setDetailsOpen(open => !open)}
             className="w-full min-h-[44px] flex items-center justify-between px-3 py-2 text-sm font-medium text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
           >
-            <span>Material details</span>
+            <span>{t('filamentForm.details')}</span>
             <span aria-hidden="true">{detailsOpen ? '−' : '+'}</span>
           </button>
 
@@ -507,91 +512,91 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
             <div id="filament-material-details" className="px-3 pb-3 pt-2 border-t border-[var(--brand-card-border)] space-y-3 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="min-w-0">
-                  <label htmlFor="fil-density" className="block text-xs text-[var(--brand-text-muted)] mb-1">Density (g/cm3)</label>
+                  <label htmlFor="fil-density" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.density')}</label>
                   <input id="fil-density" type="number" step="any" min="0.1" max="25" value={form.density_g_cm3}
-                    onChange={e => setForm({ ...form, density_g_cm3: e.target.value })} placeholder="e.g. 1.24" className={inputClass} />
+                    onChange={e => setForm({ ...form, density_g_cm3: e.target.value })} placeholder={t('filamentForm.example_number', { value: '1.24' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-diameter" className="block text-xs text-[var(--brand-text-muted)] mb-1">Diameter (mm)</label>
+                  <label htmlFor="fil-diameter" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.diameter')}</label>
                   <input id="fil-diameter" type="number" step="any" min="0.5" max="5" value={form.diameter_mm}
-                    onChange={e => setForm({ ...form, diameter_mm: e.target.value })} placeholder="e.g. 1.75" className={inputClass} />
+                    onChange={e => setForm({ ...form, diameter_mm: e.target.value })} placeholder={t('filamentForm.example_number', { value: '1.75' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-net-weight" className="block text-xs text-[var(--brand-text-muted)] mb-1">Net weight (g)</label>
+                  <label htmlFor="fil-net-weight" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.net')}</label>
                   <input id="fil-net-weight" type="number" step="any" min="0" max="100000" value={form.net_weight_g}
-                    onChange={e => setForm({ ...form, net_weight_g: e.target.value })} placeholder="e.g. 1000" className={inputClass} />
+                    onChange={e => setForm({ ...form, net_weight_g: e.target.value })} placeholder={t('filamentForm.example_number', { value: '1000' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-empty-weight" className="block text-xs text-[var(--brand-text-muted)] mb-1">Empty spool weight (g)</label>
+                  <label htmlFor="fil-empty-weight" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('spoolForm.core')}</label>
                   <input id="fil-empty-weight" type="number" step="any" min="0" max="100000" value={form.empty_spool_weight_g}
-                    onChange={e => setForm({ ...form, empty_spool_weight_g: e.target.value })} placeholder="e.g. 250" className={inputClass} />
+                    onChange={e => setForm({ ...form, empty_spool_weight_g: e.target.value })} placeholder={t('filamentForm.example_number', { value: '250' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-nozzle-min" className="block text-xs text-[var(--brand-text-muted)] mb-1">Nozzle temperature, lowest (C)</label>
+                  <label htmlFor="fil-nozzle-min" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.nozzle_min')}</label>
                   <input id="fil-nozzle-min" type="number" step="1" min="0" max="600" value={form.nozzle_temp_min_c}
-                    onChange={e => setForm({ ...form, nozzle_temp_min_c: e.target.value })} placeholder="e.g. 190" className={inputClass} />
+                    onChange={e => setForm({ ...form, nozzle_temp_min_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '190' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-nozzle-max" className="block text-xs text-[var(--brand-text-muted)] mb-1">Nozzle temperature, highest (C)</label>
+                  <label htmlFor="fil-nozzle-max" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.nozzle_max')}</label>
                   <input id="fil-nozzle-max" type="number" step="1" min="0" max="600" value={form.nozzle_temp_max_c}
-                    onChange={e => setForm({ ...form, nozzle_temp_max_c: e.target.value })} placeholder="e.g. 220" className={inputClass} />
+                    onChange={e => setForm({ ...form, nozzle_temp_max_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '220' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-bed-min" className="block text-xs text-[var(--brand-text-muted)] mb-1">Bed temperature, lowest (C)</label>
+                  <label htmlFor="fil-bed-min" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.bed_min')}</label>
                   <input id="fil-bed-min" type="number" step="1" min="0" max="600" value={form.bed_temp_min_c}
-                    onChange={e => setForm({ ...form, bed_temp_min_c: e.target.value })} placeholder="e.g. 50" className={inputClass} />
+                    onChange={e => setForm({ ...form, bed_temp_min_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '50' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-bed-max" className="block text-xs text-[var(--brand-text-muted)] mb-1">Bed temperature, highest (C)</label>
+                  <label htmlFor="fil-bed-max" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.bed_max')}</label>
                   <input id="fil-bed-max" type="number" step="1" min="0" max="600" value={form.bed_temp_max_c}
-                    onChange={e => setForm({ ...form, bed_temp_max_c: e.target.value })} placeholder="e.g. 65" className={inputClass} />
+                    onChange={e => setForm({ ...form, bed_temp_max_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '65' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-chamber-temp" className="block text-xs text-[var(--brand-text-muted)] mb-1">Chamber temperature (C)</label>
+                  <label htmlFor="fil-chamber-temp" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.chamber')}</label>
                   <input id="fil-chamber-temp" type="number" step="1" min="0" max="600" value={form.chamber_temp_c}
-                    onChange={e => setForm({ ...form, chamber_temp_c: e.target.value })} placeholder="e.g. 45" className={inputClass} />
+                    onChange={e => setForm({ ...form, chamber_temp_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '45' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-drying-temp" className="block text-xs text-[var(--brand-text-muted)] mb-1">Drying temperature (C)</label>
+                  <label htmlFor="fil-drying-temp" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.drying')}</label>
                   <input id="fil-drying-temp" type="number" step="1" min="0" max="600" value={form.drying_temp_c}
-                    onChange={e => setForm({ ...form, drying_temp_c: e.target.value })} placeholder="e.g. 55" className={inputClass} />
+                    onChange={e => setForm({ ...form, drying_temp_c: e.target.value })} placeholder={t('filamentForm.example_number', { value: '55' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-drying-hours" className="block text-xs text-[var(--brand-text-muted)] mb-1">Drying time (hours)</label>
+                  <label htmlFor="fil-drying-hours" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.hours')}</label>
                   <input id="fil-drying-hours" type="number" step="any" min="0" max="240" value={form.drying_hours}
-                    onChange={e => setForm({ ...form, drying_hours: e.target.value })} placeholder="e.g. 6" className={inputClass} />
+                    onChange={e => setForm({ ...form, drying_hours: e.target.value })} placeholder={t('filamentForm.example_number', { value: '6' })} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-article-number" className="block text-xs text-[var(--brand-text-muted)] mb-1">Article number</label>
+                  <label htmlFor="fil-article-number" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.article')}</label>
                   <input id="fil-article-number" type="text" maxLength={64} value={form.article_number}
-                    onChange={e => setForm({ ...form, article_number: e.target.value })} placeholder="SKU or part number" className={inputClass} />
+                    onChange={e => setForm({ ...form, article_number: e.target.value })} placeholder={t('filamentForm.sku')} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-finish" className="block text-xs text-[var(--brand-text-muted)] mb-1">Finish</label>
+                  <label htmlFor="fil-finish" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.finish')}</label>
                   <input id="fil-finish" type="text" maxLength={32} value={form.finish}
-                    onChange={e => setForm({ ...form, finish: e.target.value })} placeholder="Matte, Silk, Glossy..." className={inputClass} />
+                    onChange={e => setForm({ ...form, finish: e.target.value })} placeholder={t('filamentForm.finish_example')} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-pattern" className="block text-xs text-[var(--brand-text-muted)] mb-1">Pattern</label>
+                  <label htmlFor="fil-pattern" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.pattern')}</label>
                   <input id="fil-pattern" type="text" maxLength={32} value={form.pattern}
-                    onChange={e => setForm({ ...form, pattern: e.target.value })} placeholder="Marble, Sparkle..." className={inputClass} />
+                    onChange={e => setForm({ ...form, pattern: e.target.value })} placeholder={t('filamentForm.pattern_example')} className={inputClass} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-translucent" className="block text-xs text-[var(--brand-text-muted)] mb-1">Translucent</label>
+                  <label htmlFor="fil-translucent" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.translucent')}</label>
                   <select id="fil-translucent" value={form.translucent}
                     onChange={e => setForm({ ...form, translucent: e.target.value })} className={inputClass}>
-                    <option value="">Not set</option>
-                    <option value="true">Yes</option>
-                    <option value="false">No</option>
+                    <option value="">{t('spools.unset')}</option>
+                    <option value="true">{t('common.yes')}</option>
+                    <option value="false">{t('common.no')}</option>
                   </select>
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="fil-glow" className="block text-xs text-[var(--brand-text-muted)] mb-1">Glow</label>
+                  <label htmlFor="fil-glow" className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('filamentForm.glow')}</label>
                   <select id="fil-glow" value={form.glow}
                     onChange={e => setForm({ ...form, glow: e.target.value })} className={inputClass}>
-                    <option value="">Not set</option>
-                    <option value="true">Yes</option>
-                    <option value="false">No</option>
+                    <option value="">{t('spools.unset')}</option>
+                    <option value="true">{t('common.yes')}</option>
+                    <option value="false">{t('common.no')}</option>
                   </select>
                 </div>
               </div>
@@ -599,14 +604,14 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
               {!isCatalogue && (
                 <div className="pt-2 border-t border-[var(--brand-card-border)] space-y-2 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--brand-text-secondary)]">Multi-colour</span>
+                    <span className="text-xs font-medium text-[var(--brand-text-secondary)]">{t('filamentForm.multi')}</span>
                     <button
                       type="button"
                       disabled={multiColors.length >= 8}
                       onClick={() => setMultiColors(prev => [...prev, ''])}
                       className="px-2.5 py-1.5 min-h-[44px] sm:min-h-0 text-xs bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] disabled:opacity-50 rounded-md text-[var(--brand-text-secondary)]"
                     >
-                      Add colour
+                      {t('filamentForm.add_color')}
                     </button>
                   </div>
 
@@ -616,7 +621,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                         <div key={index} className="flex items-center gap-2 min-w-0">
                           <input
                             type="text"
-                            aria-label={`Colour ${index + 1} hex`}
+                            aria-label={t('filamentForm.color_hex', { number: index + 1 })}
                             value={hex}
                             maxLength={6}
                             placeholder="FF5733"
@@ -635,11 +640,11 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                           )}
                           <button
                             type="button"
-                            aria-label={`Remove colour ${index + 1}`}
+                            aria-label={t('filamentForm.remove_color', { number: index + 1 })}
                             onClick={() => updateColors(multiColors.filter((_, i) => i !== index))}
                             className="px-2 py-1.5 min-h-[44px] sm:min-h-0 text-xs bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)] shrink-0"
                           >
-                            Remove
+                            {t('common.remove')}
                           </button>
                         </div>
                       ))}
@@ -648,7 +653,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
 
                   {hasColourPair(multiColors) && (
                     <fieldset className="space-y-1.5">
-                      <legend className="text-xs text-[var(--brand-text-muted)]">Multi-colour arrangement</legend>
+                      <legend className="text-xs text-[var(--brand-text-muted)]">{t('filamentForm.arrangement')}</legend>
                       <div className="flex flex-wrap gap-3">
                         <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
                           <input
@@ -658,7 +663,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                             checked={form.multi_color_direction === 'longitudinal'}
                             onChange={() => setForm({ ...form, multi_color_direction: 'longitudinal' })}
                           />
-                          <span>Side by side along the length</span>
+                          <span>{t('filamentForm.side')}</span>
                         </label>
                         <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
                           <input
@@ -668,7 +673,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                             checked={form.multi_color_direction === 'coaxial'}
                             onChange={() => setForm({ ...form, multi_color_direction: 'coaxial' })}
                           />
-                          <span>One inside the other</span>
+                          <span>{t('filamentForm.inside')}</span>
                         </label>
                       </div>
                     </fieldset>
@@ -687,19 +692,19 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
           idPrefix="edit-filament"
         />
 
-        <div data-modal-footer className="flex gap-3 pt-2">
+        <div data-modal-footer className="flex flex-wrap gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             className="flex-1 px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)]"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white"
           >
-            {filament ? 'Save Changes' : 'Add Filament'}
+            {filament ? t('filamentForm.save') : t('filamentForm.add')}
           </button>
         </div>
       </form>}

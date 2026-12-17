@@ -1,3 +1,5 @@
+import { english } from '../../i18n/translate'
+
 /**
  * Browser Web NFC helper (Chromium on Android in a secure context).
  * Never instantiates NDEFReader or asks for permission until scanWebNfcUid is called.
@@ -25,14 +27,14 @@ export function isWebNfcAvailable(): boolean {
   return getNdefReaderCtor() !== null
 }
 
-export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
-  return (await scanWebNfcTag(signal)).uid
+export async function scanWebNfcUid(signal?: AbortSignal, t = english): Promise<string> {
+  return (await scanWebNfcTag(signal, t)).uid
 }
 
-export async function scanWebNfcTag(signal?: AbortSignal): Promise<{ uid: string; payload_b64?: string }> {
+export async function scanWebNfcTag(signal?: AbortSignal, t = english): Promise<{ uid: string; payload_b64?: string }> {
   const Ctor = getNdefReaderCtor()
   if (!Ctor) {
-    throw new Error('Phone NFC scanning is not available in this browser.')
+    throw new Error(t('spoolTag.no_nfc'))
   }
   const reader = new Ctor()
   const localController = new AbortController()
@@ -62,7 +64,7 @@ export async function scanWebNfcTag(signal?: AbortSignal): Promise<{ uid: string
     reader.addEventListener('reading', (event) => {
       const uid = (event.serialNumber || '').trim()
       if (!uid) {
-        finish(() => reject(new Error('This tag did not report a hardware UID.')))
+        finish(() => reject(new Error(t('spoolTag.no_uid'))))
         return
       }
       const record = event.message?.records.find(r => r.recordType === 'mime' && r.mediaType === 'application/vnd.openprinttag')
@@ -76,11 +78,11 @@ export async function scanWebNfcTag(signal?: AbortSignal): Promise<{ uid: string
     }, { signal: localController.signal })
 
     reader.addEventListener('readingerror', () => {
-      finish(() => reject(new Error('Could not read that tag. Hold it steady and try again.')))
+      finish(() => reject(new Error(t('spoolTag.read_failed'))))
     }, { signal: localController.signal })
 
     reader.scan({ signal: localController.signal }).catch((err: unknown) => {
-      const message = err instanceof Error && err.message ? err.message : 'Could not start phone NFC scan.'
+      const message = err instanceof Error && err.message ? err.message : t('spoolTag.start_failed')
       finish(() => reject(new Error(message)))
     })
   })

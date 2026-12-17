@@ -1,12 +1,19 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, Jobs list, Upload, Dashboard, Alerts, sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, Jobs list, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
 | printer | Drucker | impresora | stampante | プリンター |
 | plate or bed to clear | Druckplatte / Platte | placa | piatto | プレート |
 | spool | Spule | bobina | bobina | スプール |
+| filament | Filament | filamento | filamento | フィラメント |
+| remaining | Verbleibend | Restante | Rimanente | 残り |
+| weight | Gewicht | peso | peso | 重量 |
+| tare / empty spool weight | Leergewicht der Spule | peso de la bobina vacía | peso della bobina vuota | 空スプール重量 |
+| low stock | Niedriger Bestand | pocas existencias | scorte basse | 在庫少 |
+| batch / lot | Charge | lote | lotto | ロット |
+| tag | Tag | etiqueta | tag | タグ |
 | slot | Steckplatz | ranura | slot | スロット |
 | job | Druckjob | trabajo | lavoro | ジョブ |
 | print | Druck | impresión | stampa | 印刷 |
@@ -33,4 +40,4 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
-The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. The exact list and scanned files are in `translations.test.ts`.
+The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. Keep printed label content, export columns, user-defined fields and data values unchanged. The exact list and scanned files are in `translations.test.ts`.

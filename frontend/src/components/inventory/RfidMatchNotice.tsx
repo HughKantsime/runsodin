@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { spools, type RfidRoll } from '../../api/inventory'
@@ -23,6 +25,7 @@ export function SpoolMatchNotice({ spool, onResolved }: {
 export function RfidMatchNotice({ roll, writable = true, onResolved }: {
   roll: RfidRoll; writable?: boolean; onResolved?: () => void
 }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const correct = useMutation({
     mutationFn: async (choice: { target: number } | { binding: number }) => {
@@ -45,13 +48,13 @@ export function RfidMatchNotice({ roll, writable = true, onResolved }: {
 
   return <>
     {roll.possible_duplicate_spool_ids?.map(id =>
-      <p key={id} className={rowClass}>Possible sealed match: spool #{id}.
-        {action(`This is the sealed roll (#${id})`, () => correct.mutate({ target: id }))}</p>)}
+      <p key={id} className={rowClass}>{t('rfid.sealed', { id })}
+        {action(t('rfid.confirm', { id }), () => correct.mutate({ target: id }))}</p>)}
     {roll.possible_opened_spool_ids?.map(id =>
-      <p key={id} className={rowClass}>Possible duplicate of opened spool #{id}.
-        {action('Merge into spool #' + id, () => correct.mutate({ target: id }))}</p>)}
-    {roll.bound_event_id != null && <p className={rowClass}>This tag was matched to sealed spool #{roll.spool_id}.
-      {action('Not the sealed roll', () => correct.mutate({ binding: roll.bound_event_id! }))}</p>}
-    {correct.isError && <p role="alert">{correct.error.message || 'Could not update the spool.'}</p>}
+      <p key={id} className={rowClass}>{t('rfid.duplicate', { id })}
+        {action(t('rfid.merge', { id }), () => correct.mutate({ target: id }))}</p>)}
+    {roll.bound_event_id != null && <p className={rowClass}>{t('rfid.matched', { id: roll.spool_id })}
+      {action(t('rfid.undo'), () => correct.mutate({ binding: roll.bound_event_id! }))}</p>}
+    {correct.isError && <p role="alert">{requestMessage(correct.error, t) || t('spools.seal_failed')}</p>}
   </>
 }

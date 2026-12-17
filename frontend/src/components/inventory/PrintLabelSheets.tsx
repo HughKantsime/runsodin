@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { canDo } from '../../permissions'
@@ -9,6 +11,7 @@ type Props = { audience: string; orgId?: number | null } & (
 )
 
 export default function PrintLabelSheets(props: Props) {
+  const { t } = useTranslation()
   const { audience, orgId = null } = props
   const piece = props.subject === 'piece'
   const { data, error } = useQuery({ queryKey: [piece ? 'piece-label-designs' : 'label-designs', audience, orgId],
@@ -36,7 +39,7 @@ export default function PrintLabelSheets(props: Props) {
   async function print(items: number[], group?: SerialGroup) {
     clearFrame()
     const iframe = document.createElement('iframe')
-    iframe.title = piece ? 'Printable serial labels' : 'Printable spool labels'
+    iframe.title = piece ? t('labels.serial_labels') : t('labels.spool_labels')
     iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0'
     document.body.appendChild(iframe)
     frame.current = iframe
@@ -48,7 +51,7 @@ export default function PrintLabelSheets(props: Props) {
       doc.head.appendChild(style)
       for (let n = 1; n <= Math.ceil((group?.serials.length ?? items.length) / capacity); n++) {
         const image = doc.createElement('img')
-        image.alt = (piece ? 'Serial labels, page ' : 'Spool labels, page ') + n
+        image.alt = piece ? t('labels.serial_page', { page: n }) : t('labels.spool_page', { page: n })
         if (design) {
           const blob = group ? await renderSerialPage(design.id, group, n) : await renderLabelPage(design.id, items, n, orgId)
           if (!iframe.isConnected) return
@@ -65,7 +68,7 @@ export default function PrintLabelSheets(props: Props) {
       iframe.contentWindow!.focus()
       iframe.contentWindow!.print()
     } catch (error) {
-      setProblem(error instanceof Error && 'status' in error ? error.message : 'The label sheets could not be printed. Open the printable file and try again.')
+      setProblem(error instanceof Error && 'status' in error ? requestMessage(error, t) : t('labels.error'))
     } finally { setPrinting(false) }
   }
 
@@ -95,37 +98,38 @@ export default function PrintLabelSheets(props: Props) {
     }
   }
 
+  const total = batches.reduce((sum, batch) => sum + batch.count, 0)
   return <div className="space-y-3">
-    <label>Label design<select className="block w-full border rounded p-2 bg-[var(--brand-surface)]" value={id}
+    <label>{t('labels.layout')}<select className="block w-full border rounded p-2 bg-[var(--brand-surface)]" value={id}
       disabled={printing} onChange={e => { setId(e.target.value); setProblem('') }}>
-      {!piece && <option value="">Small labels on Letter paper</option>}
-      {data?.designs.map(row => <option key={row.id} value={row.id}>{row.name}{row.builtin ? ' (built-in)' : ''}</option>)}
+      {!piece && <option value="">{t('labels.small')}</option>}
+      {data?.designs.map(row => <option key={row.id} value={row.id}>{row.name}{row.builtin ? t('labels.built_in') : ''}</option>)}
     </select></label>
-    {!piece && canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">Label designer</Link>}
-    {piece && <label>File format<select value={format} onChange={e => setFormat(e.target.value as 'pdf' | 'png')}>
+    {!piece && canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">{t('spools.designer')}</Link>}
+    {piece && <label>{t('labels.format')}<select value={format} onChange={e => setFormat(e.target.value as 'pdf' | 'png')}>
       <option value="pdf">PDF</option><option value="png">PNG</option>
     </select></label>}
-    <p className="text-sm">Print at 100% scale. All {batches.reduce((sum, b) => sum + b.count, 0)} selected {piece ? 'pieces' : 'spools'} are included.</p>
+    <p className="text-sm">{piece ? t('labels.pieces', { count: total }) : t('labels.spools', { count: total })}</p>
     {batches.map(({ ids, group, count }, i) => {
       if (group && !design) return null
       const png = group && format === 'png'
       const pages = png ? Math.ceil(count / capacity) : 1
       return <div key={i} className="flex flex-wrap gap-3 items-center">
-        {group && <details><summary>Preview labels for job {group.job_id}, attempt {group.attempt}</summary>
-          <img loading="lazy" className="max-w-full max-h-72" alt="First sheet of serial labels"
+        {group && <details><summary>{t('labels.job', { id: group.job_id, attempt: group.attempt })}</summary>
+          <img loading="lazy" className="max-w-full max-h-72" alt={t('labels.first')}
             src={'/api' + serialRenderPath(id, group, 'png', 1)} />
         </details>}
         {design?.max_labels_per_request && count > design.max_labels_per_request
-          ? <p role="alert">Print fewer labels at a time: this design allows {design.max_labels_per_request} per request.</p>
+          ? <p role="alert">{t('labels.limit', { count: design.max_labels_per_request })}</p>
           : Array.from({ length: pages }, (_, n) => {
             const href = group ? '/api' + serialRenderPath(id, group, format, pages > 1 ? n + 1 : undefined)
               : design ? renderUrl(design.id, ids, 'pdf', undefined, orgId) : legacy(ids)
             return <a key={n} href={href} target="_blank" rel="noopener noreferrer" className="underline">
-              Open label sheet {i + 1}{png ? `, page ${n + 1}` : ` (${count} labels)`}</a>
+              {png ? t('labels.open_page', { sheet: i + 1, page: n + 1 }) : t('labels.open', { sheet: i + 1, count })}</a>
           })}
-        <button className="border rounded px-3 py-1" disabled={printing} onClick={() => print(ids, group)}>Print {i + 1}</button>
+        <button className="border rounded px-3 py-1" disabled={printing} onClick={() => print(ids, group)}>{t('labels.print', { number: i + 1 })}</button>
       </div>
     })}
-    {(error || problem) && <p role="alert">{problem || error?.message}</p>}
+    {(error || problem) && <p role="alert">{problem || requestMessage(error, t)}</p>}
   </div>
 }

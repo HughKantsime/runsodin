@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { spoolTags } from '../../api'
 import type { TagScanEntry } from '../../types/inventory'
@@ -10,6 +12,7 @@ interface LastScanPickerProps {
 }
 
 export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUse }: LastScanPickerProps) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [readers, setReaders] = useState<TagScanEntry[]>([])
@@ -37,10 +40,10 @@ export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUs
       setSelected(match?.reader_id ?? entries[0]?.reader_id ?? '')
       if (useSelected) {
         if (match) onUse(match.uid, match)
-        else setError('That reader no longer has a recent scan.')
+        else setError(t('spoolTag.expired'))
       }
     } catch (err) {
-      if (id === requestId.current) setError(err instanceof Error ? err.message : 'Could not check recent reader scans.')
+      if (id === requestId.current) setError(err instanceof Error ? requestMessage(err, t) : t('spoolTag.check_failed'))
     } finally {
       if (id === requestId.current) setLoading(false)
     }
@@ -57,15 +60,15 @@ export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUs
             setReaders([])
           } else void refresh(false)
         }}>
-        Use the last scan from a reader
+        {t('spoolTag.last')}
       </button>
       {open && (
         <div className="space-y-2">
           {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-          {loading && <p className="text-xs">Checking readers…</p>}
+          {loading && <p className="text-xs">{t('spoolTag.checking')}</p>}
           {readers.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              <select aria-label="Reader" value={selected} onChange={event => {
+              <select aria-label={t('spoolTag.reader')} value={selected} onChange={event => {
                 cancelRefresh()
                 setSelected(event.target.value)
               }}
@@ -74,10 +77,10 @@ export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUs
               </select>
               <button type="button" disabled={disabled || loading} onClick={() => void refresh(true)}
                 className="px-3 py-1.5 rounded-md bg-[var(--brand-primary)] text-white text-xs font-medium">
-                Use last scan
+                {t('spoolTag.use')}
               </button>
             </div>
-          ) : !loading && !error && <p className="text-xs text-[var(--brand-text-muted)]">No reader scans in the last 60 seconds.</p>}
+          ) : !loading && !error && <p className="text-xs text-[var(--brand-text-muted)]">{t('spoolTag.no_scans')}</p>}
         </div>
       )}
     </div>

@@ -87,7 +87,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   }
   /* Keep long identifiers inside the table's named scroll region at every width. */
   :is(div, section):has(> [data-foundry-ui="table"]) { overflow-x: auto; max-width: 100%; }
-  [data-foundry-page="/spools"] [aria-label="Reorder stock"] :is(th, td) { white-space: nowrap; }
+  [data-foundry-page="/spools"] [data-reorder-stock] :is(th, td) { white-space: nowrap; }
   :is([data-foundry-ui="empty"], [data-foundry-ui="loading"], [data-foundry-ui="error"]) {
     padding: 32px 20px; margin-block: 16px; border: 1px solid var(--foundry-surface-border);
     border-radius: 12px; background: var(--foundry-surface-panel); color: var(--foundry-text-secondary); font-size: 15px;
@@ -219,9 +219,9 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
     .sidebar > a[aria-label^="Fleet status:"] { display: block; }
     [data-foundry-page="/printers"] [data-foundry-ui="search"] { flex: 1 0 180px; min-width: min(180px, 100%); }
     [data-foundry-page="/spools"] .flex-wrap:has(> [data-foundry-ui="tabs"]) { max-width: 100%; }
-    [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex { flex-wrap: wrap; }
-    [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex h2 { flex-basis: 100%; }
-    [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex button { flex-shrink: 0; }
+    [data-foundry-page="/spools"] [data-reorder-stock] > .flex { flex-wrap: wrap; }
+    [data-foundry-page="/spools"] [data-reorder-stock] > .flex h2 { flex-basis: 100%; }
+    [data-foundry-page="/spools"] [data-reorder-stock] > .flex button { flex-shrink: 0; }
     [data-foundry-ui="table"] { min-width: 640px; }
     [data-foundry-ui="tabs"] { width: 100%; }
   }

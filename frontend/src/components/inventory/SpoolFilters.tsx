@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import type { Filament, Spool, SpoolListFilters } from '../../types'
 import { materialLabel } from '../../utils/shared'
 
@@ -5,7 +6,6 @@ const dropdownKeys = ['material', 'brand', 'storage_location'] as const
 const exactKeys = [...dropdownKeys, 'lot_number'] as const
 const scalarKeys = ['sealed', 'low_stock', 'color', 'color_distance'] as const
 const column = { material: 'filament_material', brand: 'filament_brand', storage_location: 'storage_location', lot_number: 'lot_number' } as const
-const label = { material: 'Material', brand: 'Brand', storage_location: 'Location', sealed: 'Sealed', low_stock: 'Low stock', color: 'Colour' }
 
 export function readSpoolFilters(params: URLSearchParams): SpoolListFilters {
   const filters: SpoolListFilters = {}
@@ -61,6 +61,8 @@ export function matchingSpools(spools: Spool[], filters: SpoolListFilters, filam
 export default function SpoolFilters({ spools, params, set }: {
   spools: Spool[]; params: URLSearchParams; set: (key: string, value: string | string[]) => void
 }) {
+  const { t } = useTranslation()
+  const label = { material: t('spools.material'), brand: t('spools.brand'), storage_location: t('spools.location'), sealed: t('spools.sealed'), low_stock: t('spools.low') }
   return <div className="flex flex-wrap gap-3 mb-4">
     {dropdownKeys.map(key => {
       const selected = params.getAll(key)
@@ -71,9 +73,9 @@ export default function SpoolFilters({ spools, params, set }: {
       return <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
         <select value={several ? 'several' : selected.length ? '=' + selected[0] : ''} className="max-w-48 truncate"
           onChange={e => set(key, e.target.value === '' ? [] : [e.target.value.slice(1)])}>
-          <option value="">All</option>
-          <option value="=">Not set</option>
-          {several && <option value="several" disabled>Several ({selected.length})</option>}
+          <option value="">{t('spools.all')}</option>
+          <option value="=">{t('spools.unset')}</option>
+          {several && <option value="several" disabled>{t('spools.several', { count: selected.length })}</option>}
           {[...names].sort().map(value => <option key={value} value={'=' + value}>
             {key === 'material' ? materialLabel(value) : value}
           </option>)}
@@ -82,17 +84,17 @@ export default function SpoolFilters({ spools, params, set }: {
     })}
     {(['sealed', 'low_stock'] as const).map(key => <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
       <select value={params.get(key) || ''} onChange={e => set(key, e.target.value)} className="max-w-48 truncate">
-        <option value="">All</option><option value="true">Yes</option><option value="false">No</option>
+        <option value="">{t('spools.all')}</option><option value="true">{t('common.yes')}</option><option value="false">{t('common.no')}</option>
       </select>
     </label>)}
     <label className="flex items-center gap-1 text-sm">
       <input type="checkbox" checked={params.has('color')} onChange={e => set('color', e.target.checked ? '000000' : '')} />
-      Filter by colour
+      {t('spools.filter_color')}
     </label>
     {params.has('color') && <>
-      <input aria-label="Choose colour" type="color" value={'#' + params.get('color').replace(/^#/, '')}
+      <input aria-label={t('spools.choose_color')} type="color" value={'#' + params.get('color').replace(/^#/, '')}
         onChange={e => set('color', e.target.value.slice(1))} />
-      <label className="text-sm">Colour distance <input className="w-16" type="number" min={0} max={100}
+      <label className="text-sm">{t('spools.distance')} <input className="w-16" type="number" min={0} max={100}
         value={params.get('color_distance') || '0'}
         onChange={e => set('color_distance', String(Math.max(0, Math.min(100, Number(e.target.value)))))} /></label>
     </>}

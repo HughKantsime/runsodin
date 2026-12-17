@@ -11,6 +11,7 @@ interface Tab {
 }
 
 interface TabBarProps {
+  wrap?: boolean
   tabs: (Tab | string)[]
   activeTab?: string
   active?: string
@@ -19,7 +20,7 @@ interface TabBarProps {
   variant?: 'default' | 'inline' | 'segment' | 'pill'
 }
 
-export default function TabBar({ tabs, activeTab, active, onTabChange, onChange, variant = 'default' }: TabBarProps) {
+export default function TabBar({ wrap, tabs, activeTab, active, onTabChange, onChange, variant = 'default' }: TabBarProps) {
   const foundry = useFoundry()
   // Backward compatibility: support old prop names
   const currentTab = activeTab ?? active
@@ -29,7 +30,7 @@ export default function TabBar({ tabs, activeTab, active, onTabChange, onChange,
 
   return (
     <div data-foundry-ui={foundry ? 'tabs' : undefined} className={clsx(
-      'flex gap-1',
+      'flex gap-1', wrap && 'flex-wrap min-w-0 max-w-full',
       resolvedVariant === 'inline' ? 'border-b border-[var(--brand-card-border)]' : 'bg-[var(--brand-card-bg)] rounded-md p-1'
     )}>
       {tabs.map(tab => {

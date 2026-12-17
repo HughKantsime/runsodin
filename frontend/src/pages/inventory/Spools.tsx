@@ -1,3 +1,5 @@
+import { requestMessage } from '../../i18n/requestError'
+import { useTranslation } from '../../contexts/I18nContext'
 import LabelDesigner from './LabelDesigner'
 import PrintLabelSheets from '../../components/inventory/PrintLabelSheets'
 import PageState from '../../components/ui/PageState'
@@ -47,6 +49,7 @@ export default function Spools() {
 }
 
 function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOrg>; createPrincipal?: PurchasePrincipal | null }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [view, setView] = useState('spools') // 'spools' | 'library'
@@ -159,9 +162,9 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
       if (!currentCreate(variables)) return
       queryClient.invalidateQueries({ queryKey: ['spools'] })
       closeCreate()
-      toast.success('Spool created')
+      toast.success(t('spools.created'))
     },
-    onError: (err, variables) => { if (currentCreate(variables)) toast.error(err.message || 'Failed to create spool') }
+    onError: (err, variables) => { if (currentCreate(variables)) toast.error(requestMessage(err, t) || t('spools.create_failed')) }
   })
 
   const loadMutation = useMutation({
@@ -170,9 +173,9 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
       queryClient.invalidateQueries({ queryKey: ['spools'] })
       queryClient.invalidateQueries({ queryKey: ['printers'] })
       setLoadingSpool(null)
-      toast.success('Spool loaded')
+      toast.success(t('spools.loaded'))
     },
-    onError: (err) => toast.error(err.message || 'Failed to load spool')
+    onError: (err) => toast.error(requestMessage(err, t) || t('spools.load_failed'))
   })
 
   const unloadMutation = useMutation({
@@ -180,9 +183,9 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spools'] })
       queryClient.invalidateQueries({ queryKey: ['printers'] })
-      toast.success('Spool unloaded')
+      toast.success(t('spools.unloaded'))
     },
-    onError: (err) => toast.error(err.message || 'Failed to unload spool')
+    onError: (err) => toast.error(requestMessage(err, t) || t('spools.unload_failed'))
   })
 
   const useMutation2 = useMutation({
@@ -190,24 +193,24 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spools'] })
       setUsingSpool(null)
-      toast.success('Usage recorded')
+      toast.success(t('spools.recorded'))
     },
-    onError: (err) => toast.error(err.message || 'Failed to record usage')
+    onError: (err) => toast.error(requestMessage(err, t) || t('spools.record_failed'))
   })
 
   const sealMutation = useMutation({
     mutationFn: ({ id, sealed }: { id: number; sealed: boolean }) => spoolsApi.setSealed(id, sealed),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['spools'] }),
-    onError: err => toast.error(err.message || 'Could not update the spool.')
+    onError: err => toast.error(requestMessage(err, t) || t('spools.seal_failed'))
   })
 
   const archiveMutation = useMutation({
     mutationFn: spoolsApi.archive,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spools'] })
-      toast.success('Spool archived')
+      toast.success(t('spools.archived_notice'))
     },
-    onError: (err) => toast.error(err.message || 'Failed to archive spool')
+    onError: (err) => toast.error(requestMessage(err, t) || t('spools.archive_failed'))
   })
 
   // Bulk selection
@@ -224,20 +227,20 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
   }
   const bulkSpoolAction = useMutation({
     mutationFn: ({ action }: { action: string }) => runBulkUpdate({
-      item: 'spool', selected: selectedSpools, setSelected: setSelectedSpools,
+      item: 'spool', t, selected: selectedSpools, setSelected: setSelectedSpools,
       send: ids => bulkOps.spools(ids, action),
       nameOf: id => spools?.find(spool => spool.id === id)?.filament_name,
     }),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['spools'] }) },
-    onError: (err: any) => toast.error('Bulk spool action failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('spools.bulk_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })
 
   const [confirmAction, setConfirmAction] = useState(null)
 
   const handleUnload = (spool) => {
     setConfirmAction({
-      title: 'Unload Spool',
-      message: `Unload ${spool.filament_brand} ${spool.filament_name} from printer?`,
+      title: t('spools.unload_title'),
+      message: t('spools.unload_question', { brand: spool.filament_brand, name: spool.filament_name }),
       onConfirm: () => { unloadMutation.mutate({ id: spool.id }); setConfirmAction(null) }
     })
   }
@@ -247,16 +250,16 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
       await spoolsApi.update(data);
       queryClient.invalidateQueries({ queryKey: ["spools"] });
       setEditingSpool(null);
-      toast.success('Spool updated')
+      toast.success(t('spools.updated'))
     } catch (err: any) {
-      toast.error(err.message || 'Failed to update spool')
+      toast.error(requestMessage(err, t) || t('spools.update_failed'))
     }
   };
 
   const handleArchive = (spool) => {
     setConfirmAction({
-      title: 'Archive Spool',
-      message: `Archive ${spool.filament_brand} ${spool.filament_name}? This will mark it as no longer in use.`,
+      title: t('spools.archive_title'),
+      message: t('spools.archive_question', { brand: spool.filament_brand, name: spool.filament_name }),
       onConfirm: () => { archiveMutation.mutate(spool.id); setConfirmAction(null) }
     })
   }
@@ -272,40 +275,40 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
   }
 
   return (
-    <RfidMatches orgId={org.orgId}><div className="p-4 md:p-6">
+    <RfidMatches orgId={org.orgId}><div className="p-4 md:p-6 [overflow-wrap:anywhere]">
       {createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
       {labelSpools.length > 0 && (
-        <Modal isOpen onClose={() => setLabelSpools([])} title="Print Spool Labels" size="md">
+        <Modal closeLabel={t('common.close')} isOpen onClose={() => setLabelSpools([])} title={t('spools.print_title')} size="md">
           <PrintLabelSheets key={`${createOwner}:${org.orgId}`} orgId={org.orgId} ids={labelSpools} audience={createOwner} />
         </Modal>
       )}
       {/* Header */}
-      <PageHeader icon={Package} title="Spools" subtitle="Track your filament inventory">
-        {canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">Label designer</Link>}
-        {highlighted && <Link className="underline" to="/spools">Show all spools</Link>}
-        <TabBar
+      <PageHeader helpLabel={t('spools.help')} icon={Package} title={t('spools.title')} subtitle={t('spools.subtitle')}>
+        {canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">{t('spools.designer')}</Link>}
+        {highlighted && <Link className="underline" to="/spools">{t('spools.show_all')}</Link>}
+        <TabBar wrap
           variant="segment"
           tabs={[
-            { value: 'spools', label: 'Spools' },
-            { value: 'library', label: 'Filament Library', icon: Beaker },
-            { value: 'rfid', label: 'Opened Bambu rolls', icon: Package },
+            { value: 'spools', label: t('spools.title') },
+            { value: 'library', label: t('spools.library'), icon: Beaker },
+            { value: 'rfid', label: t('spools.opened'), icon: Package },
           ]}
           active={view}
           onChange={setView}
         />
         {view === 'spools' && (
           <Button variant="secondary" icon={Tag} onClick={() => setShowFindByTag(true)}>
-            Find by tag
+            {t('spools.find')}
           </Button>
         )}
         {view === 'spools' && canImportSpoolman && (
           <Button variant="secondary" icon={Download} onClick={() => setShowSpoolmanImport(true)}>
-            Import from Spoolman
+            {t('spools.import')}
           </Button>
         )}
         {view === 'spools' && canDo('spools.edit') && (
           <Button icon={Plus} onClick={openCreate}>
-            Add Spool
+            {t('spools.add')}
           </Button>
         )}
       </PageHeader>
@@ -319,17 +322,17 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
         <>
           {/* Stats */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4 md:mb-6">
-            <StatCard label="Total Spools" value={allSpools?.length ?? '…'} icon={Package} />
-            <StatCard label="Active Spools" value={activeSpools.length} icon={Package} />
-            <StatCard label="Loaded" value={loadedSpools.length} color="blue" />
-            <StatCard label="Low (<20%)" value={lowSpools.length} color="amber" />
+            <StatCard label={t('spools.total')} value={allSpools?.length ?? '…'} icon={Package} />
+            <StatCard label={t('spools.active_total')} value={activeSpools.length} icon={Package} />
+            <StatCard label={t('spools.loaded_total')} value={loadedSpools.length} color="blue" />
+            <StatCard label={t('spools.low_total')} value={lowSpools.length} color="amber" />
             <StatCard
-              label="Total Filament"
+              label={t('spools.filament_total')}
               value={`${activeSpools.reduce((sum, s) => sum + (s.remaining_weight_g || 0), 0).toFixed(0)}g`}
             />
           </div>
 
-          <Link className="inline-block mb-2 underline" to="/spools?view=demand">Demand</Link>
+          <Link className="inline-block mb-2 underline" to="/spools?view=demand">{t('spools.demand')}</Link>
           <StockReliability key={`${createOwner}:${org.orgId}`} orgId={org.orgId} />
           <SpoolmanLinkConflicts />
           {/* Low warning */}
@@ -340,17 +343,17 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
             >
               <AlertTriangle className="text-yellow-500 shrink-0" size={20} />
               <span className="text-yellow-200 text-sm md:text-base">
-                {lowSpools.length} spool{lowSpools.length > 1 ? 's' : ''} running low on filament
+                {t('spools.running_low', { count: lowSpools.length })}
               </span>
             </button>
           )}
 
           {/* Search */}
           <div className="mb-4 md:mb-6">
-            <SearchInput
+            <SearchInput clearLabel={t('common.clear_search')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by brand, name, or material..."
+              placeholder={t('spools.search')}
             />
           </div>
 
@@ -358,36 +361,36 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
           <SpoolCustomFieldFilters {...controls} />
 
           {/* Filter tabs + Sort controls */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-4 md:mb-6">
-            <TabBar
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 sm:gap-4 mb-4 md:mb-6">
+            <TabBar wrap
               tabs={[
-                { value: 'active', label: 'Active' },
-                { value: 'empty', label: 'Empty' },
-                { value: 'archived', label: 'Archived' },
-                { value: 'all', label: 'All' },
+                { value: 'active', label: t('spools.active') },
+                { value: 'empty', label: t('spools.empty') },
+                { value: 'archived', label: t('spools.archived') },
+                { value: 'all', label: t('spools.all') },
               ]}
               active={filter}
               onChange={setFilter}
             />
 
             <div className="flex flex-wrap gap-3 items-center sm:ml-auto">
-              <span className="text-xs md:text-sm text-[var(--brand-text-muted)]">Sort:</span>
-              <select aria-label="Sort spools"
+              <span className="text-xs md:text-sm text-[var(--brand-text-muted)]">{t('spools.sort')}</span>
+              <select aria-label={t('spools.sort_label')}
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
                 className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 md:px-3 py-1 md:py-1.5 text-xs md:text-sm text-[var(--brand-text-secondary)]"
               >
-                <option value="printer">Printer/Slot</option>
-                <option value="name">Name</option>
-                <option value="remaining">Remaining %</option>
-                <option value="material">Material</option>
+                <option value="printer">{t('spools.printer_slot')}</option>
+                <option value="name">{t('common.name')}</option>
+                <option value="remaining">{t('spools.percent')}</option>
+                <option value="material">{t('spools.material')}</option>
               </select>
-              <label className="text-sm">Group by <select value={group} onChange={e => updateSearchParams({ group: e.target.value, view: '' })}>
-                <option value="printer">Printer</option><option value="material">Material</option>
-                <option value="brand">Brand</option><option value="storage_location">Location</option>
-                <option value="none">None</option>
+              <label className="text-sm">{t('spools.group')} <select value={group} onChange={e => updateSearchParams({ group: e.target.value, view: '' })}>
+                <option value="printer">{t('common.printer')}</option><option value="material">{t('spools.material')}</option>
+                <option value="brand">{t('spools.brand')}</option><option value="storage_location">{t('spools.location')}</option>
+                <option value="none">{t('common.none')}</option>
               </select></label>
-              <Button variant="secondary" aria-pressed={board} onClick={() => updateSearchParams({ view: board ? '' : 'locations' })}>By location</Button>
+              <Button variant="secondary" aria-pressed={board} onClick={() => updateSearchParams({ view: board ? '' : 'locations' })}>{t('spools.by_location')}</Button>
               {/* A highlighted spool is one row picked out of the list, not a filter the server knows. */}
               {!highlighted && <InventoryExport what="spools" run={format => spoolsApi.exportList(filters, format)} />}
             </div>
@@ -395,32 +398,32 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
 
           {selectedSpools.size > 0 && canDo('spools.edit') && (
             <div className="flex flex-wrap items-center gap-3 mb-4 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">
-              <span className="text-sm text-[var(--brand-text-secondary)]">{selectedSpools.size} selected</span>
-              <Button variant="secondary" size="sm" onClick={() => setLabelSpools([...selectedSpools].sort((a, b) => a - b))}>Print labels</Button>
-              <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>Archive</Button>
-              <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>Activate</Button>
-              <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ title: 'Delete Spools', message: `Delete ${selectedSpools.size} selected spool(s)? This cannot be undone.`, onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>Delete</Button>
-              <Button variant="secondary" size="sm" onClick={() => setSelectedSpools(new Set())}>Clear</Button>
+              <span className="text-sm text-[var(--brand-text-secondary)]">{t('spools.selected', { count: selectedSpools.size })}</span>
+              <Button variant="secondary" size="sm" onClick={() => setLabelSpools([...selectedSpools].sort((a, b) => a - b))}>{t('spools.print')}</Button>
+              <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>{t('spools.archive')}</Button>
+              <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>{t('spools.activate')}</Button>
+              <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ deleting: true, title: t('spools.delete_title'), message: t('spools.delete', { count: selectedSpools.size }), onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>{t('common.delete')}</Button>
+              <Button variant="secondary" size="sm" onClick={() => setSelectedSpools(new Set())}>{t('common.clear')}</Button>
             </div>
           )}
           {canDo('spools.edit') && spools?.length > 0 && (
             <div className="flex items-center gap-2 mb-3">
               <label className="flex items-center gap-1.5 text-xs text-[var(--brand-text-muted)] cursor-pointer">
                 <input type="checkbox" checked={selectedSpools.size === spools.length && spools.length > 0} onChange={() => toggleSelectAllSpools(spools.map(s => s.id))} className="rounded border-[var(--brand-card-border)]" />
-                Select all
+                {t('common.select_all')}
               </label>
             </div>
           )}
 
-          {isLoading && <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12">Loading spools...</PageState>}
+          {isLoading && <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12">{t('spools.loading')}</PageState>}
           {!isLoading && spools?.length === 0 && (
             <EmptyState
               icon={Package}
-              title="No spools found"
-              description="Add your first spool to get started!"
+              title={t('spools.none')}
+              description={t('spools.first')}
             >
               {canDo('spools.edit') && (
-                <Button icon={Plus} onClick={() => setShowCreateModal(true)}>Add Spool</Button>
+                <Button icon={Plus} onClick={() => setShowCreateModal(true)}>{t('spools.add')}</Button>
               )}
             </EmptyState>
           )}
@@ -439,7 +442,7 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
                 try {
                   await spoolsApi.update({ id, storage_location, if_unloaded: true })
                   queryClient.invalidateQueries({ queryKey: ['spools'] })
-                } catch (error) { toast.error(error.message || 'Could not move spool') }
+                } catch (error) { toast.error(requestMessage(error, t) || t('spools.move_failed')) }
               }}
               searchQuery=""
               selectedSpools={selectedSpools}
@@ -505,7 +508,7 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
       {usingSpool && (
         <UseSpoolModal
           spool={usingSpool}
-          error={useMutation2.error?.message || null}
+          error={requestMessage(useMutation2.error, t) || null}
           onClose={() => { useMutation2.reset(); setUsingSpool(null) }}
           onUse={useMutation2.mutate}
         />
@@ -526,10 +529,10 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
             try {
               const { id, ...rest } = data
               await spoolsApi.logDrying(id, rest)
-              toast.success('Drying session logged')
+              toast.success(t('spools.dried'))
               setDryingSpool(null)
             } catch (err: any) {
-              toast.error(err.message || 'Failed to log drying session')
+              toast.error(requestMessage(err, t) || t('spools.dry_failed'))
             }
           }}
         />
@@ -538,7 +541,8 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
         open={!!confirmAction}
         title={confirmAction?.title || ''}
         message={confirmAction?.message || ''}
-        confirmText={confirmAction?.title?.includes('Delete') ? 'Delete' : 'Confirm'}
+        cancelText={t('common.cancel')}
+        confirmText={confirmAction?.deleting ? t('common.delete') : t('common.confirm')}
         onConfirm={() => confirmAction?.onConfirm()}
         onCancel={() => setConfirmAction(null)}
       />
