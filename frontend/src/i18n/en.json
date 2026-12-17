@@ -2047,6 +2047,7 @@
   "delivery.sending": "Sending",
   "delivery.sent": "Sent",
   "delivery.aside": "Set aside",
+  "delivery.exclude": "Set aside",
   "delivery.address": "Could not reach the configured address.",
   "delivery.connection": "Could not connect to Spoolman.",
   "delivery.tls": "Could not verify the Spoolman certificate.",

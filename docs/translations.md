@@ -13,7 +13,9 @@ The menu, phone header, printer cards and layouts, printer details, Jobs list, U
 | tare / empty spool weight | Leergewicht der Spule | peso de la bobina vacía | peso della bobina vuota | 空スプール重量 |
 | low stock | Niedriger Bestand | pocas existencias | scorte basse | 在庫少 |
 | batch / lot | Charge | lote | lotto | ロット |
-| tag | Tag | etiqueta | tag | タグ |
+| tag on a spool | Tag | tag | tag | タグ |
+| printer group tag | Tag | etiqueta | tag | タグ |
+| set aside (a Spoolman delivery: it is never sent) | vom Senden ausgenommen | excluido del envío | escluso dall’invio | 送信対象外 |
 | slot | Steckplatz | ranura | slot | スロット |
 | job | Druckjob | trabajo | lavoro | ジョブ |
 | print | Druck | impresión | stampa | 印刷 |

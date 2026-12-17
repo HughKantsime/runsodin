@@ -135,7 +135,7 @@ function DeliveryHistory({ spoolId }: { spoolId: DeliverySpool }) {
             {(canCloseBoth || uncertain) && <Button size="sm" disabled={decide.isPending}
               onClick={() => decide.mutate({ row, action: 'mark_sent' })}>{t('delivery.mark')}</Button>}
             {(canCloseBoth || row.state !== 'pending' || row.legacy_hold) && <Button size="sm" variant="secondary" disabled={decide.isPending}
-              onClick={() => decide.mutate({ row, action: 'set_aside' })}>{t('delivery.aside')}</Button>}
+              onClick={() => decide.mutate({ row, action: 'set_aside' })}>{t('delivery.exclude')}</Button>}
           </div>}
         </li>
       })}
