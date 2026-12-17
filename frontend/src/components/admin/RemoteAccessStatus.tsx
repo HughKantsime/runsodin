@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { config as configApi } from '../../api'
 
@@ -19,43 +20,52 @@ function displayOrigin(value: unknown): string | null {
 }
 
 export default function RemoteAccessStatus() {
+  const { t } = useTranslation()
+  const messages = {
+    loading: t('accessStatus.loading_remote_access_status'),
+    unavailable: t('accessStatus.remote_access_status_unavailable'),
+    unset: t('accessStatus.remote_access_is_not_configured'),
+    invalid: t('accessStatus.remote_access_url_is_unavailable_use_an'),
+    connected: t('accessStatus.connected_through_the_configured_remote_url'),
+    configured: t('accessStatus.remote_access_is_configured_open_the_server'),
+  }
   const [url, setUrl] = useState<string | null>(null)
   const [tailnet, setTailnet] = useState(false)
   const [needsIce, setNeedsIce] = useState(false)
-  const [check, setCheck] = useState('Loading remote access status…')
+  const [check, setCheck] = useState<keyof typeof messages>('loading')
   useEffect(() => {
     const controller = new AbortController()
     let stopped = false
     const timer = setTimeout(() => {
       stopped = true
       controller.abort()
-      setCheck('Remote access status unavailable.')
+      setCheck('unavailable')
     }, 10000)
     configApi.getRemoteAccess(controller.signal).then(data => {
       if (stopped) return
       if (!data || typeof data.configured !== 'boolean') throw new Error('Invalid status')
       if (!data.configured) {
-        setCheck('Remote access is not configured.')
+        setCheck('unset')
         return
       }
       const origin = displayOrigin(data.url)
       setUrl(origin)
       setTailnet(data.tailnet === true)
       setNeedsIce(data.tailnet === true && data.tailnet_ice_configured === false)
-      setCheck(!origin ? 'Remote access URL is unavailable. Use an HTTPS hostname.'
-        : data.current_origin_verified === true ? 'Connected through the configured remote URL.'
-          : 'Remote access is configured. Open the server URL to check connectivity.')
+      setCheck(!origin ? 'invalid'
+        : data.current_origin_verified === true ? 'connected'
+          : 'configured')
     }).catch(() => {
-      if (!stopped) setCheck('Remote access status unavailable.')
+      if (!stopped) setCheck('unavailable')
     }).finally(() => clearTimeout(timer))
     return () => { stopped = true; controller.abort(); clearTimeout(timer) }
   }, [])
-  return <section className="mt-4 border-t border-[var(--brand-card-border)] pt-4" aria-label="Remote access">
-    <h3 className="font-semibold">Remote access</h3>
-    {url && <p className="text-sm break-all">iOS server URL: <a className="inline-block min-h-6 underline" href={url}>{url}</a></p>}
-    {url && tailnet && <p className="text-sm">Use this URL in the ODIN app, not a LAN hostname or IP.</p>}
-    {url && needsIce && <p className="text-sm">Live WebRTC video over Tailscale needs ODIN_TAILNET_IP (see the remote access guide). Cameras use the MJPEG/snapshot fallback meanwhile.</p>}
-    <p role="status" className="text-sm text-[var(--brand-text-muted)]">{check}</p>
-    {check === 'Remote access is not configured.' && <p className="text-xs">Set ODIN_PUBLIC_URL using the remote access guide.</p>}
+  return <section className="mt-4 border-t border-[var(--brand-card-border)] pt-4" aria-label={t('accessStatus.remote_access')}>
+    <h3 className="font-semibold">{t('accessStatus.remote_access')}</h3>
+    {url && <p className="text-sm break-all">{t('accessStatus.ios_server_url')} <a className="inline-block min-h-6 underline" href={url}>{url}</a></p>}
+    {url && tailnet && <p className="text-sm">{t('accessStatus.use_this_url_in_the_odin_app')}</p>}
+    {url && needsIce && <p className="text-sm">{t('accessStatus.live_webrtc_video_over_tailscale_needs_odin')}</p>}
+    <p role="status" className="text-sm text-[var(--brand-text-muted)]">{messages[check]}</p>
+    {check === 'unset' && <p className="text-xs">{t('accessStatus.set_odin_public_url_using_the_remote')}</p>}
   </section>
 }

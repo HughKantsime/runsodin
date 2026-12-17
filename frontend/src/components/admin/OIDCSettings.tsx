@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import OIDCGroupSettings from './OIDCGroupSettings'
 import PageState from '../ui/PageState'
 import { useCallback, useEffect, useState } from 'react'
@@ -42,6 +43,7 @@ const PROVIDERS: Record<OIDCProviderType, { name: string; discovery: string; hel
 }
 
 export default function OIDCSettings() {
+  const { t } = useTranslation()
   const hasOrganizations = useLicense().hasFeature('user_groups')
   const [config, setConfig] = useState<OIDCConfig>(DEFAULT_CONFIG)
   const [organizations, setOrganizations] = useState<Organization[]>([])
@@ -61,7 +63,7 @@ export default function OIDCSettings() {
       .then((loaded) => {
         if (!('configured' in loaded && loaded.configured === false)) setConfig({ ...DEFAULT_CONFIG, ...loaded })
       })
-      .catch((error) => setConfigLoadError(error instanceof Error ? error.message : 'Unable to load SSO settings.'))
+      .catch((error) => setConfigLoadError(error instanceof Error ? error.message : t('oidc.unable_to_load_sso_settings')))
       .finally(() => setLoading(false))
   }, [])
 
@@ -71,7 +73,7 @@ export default function OIDCSettings() {
     try {
       setOrganizations(await orgs.list())
     } catch (error) {
-      setOrganizationError(error instanceof Error ? error.message : 'Unable to load organizations.')
+      setOrganizationError(error instanceof Error ? error.message : t('oidc.unable_to_load_organizations'))
     } finally {
       setRefreshingOrganizations(false)
     }
@@ -116,21 +118,21 @@ export default function OIDCSettings() {
       })
       setClientSecret('')
       const loaded = await oidc.getConfig()
-      if ('configured' in loaded && loaded.configured === false) throw new Error('SSO configuration was not persisted. Please retry or contact support.')
+      if ('configured' in loaded && loaded.configured === false) throw new Error(t('oidc.sso_configuration_was_not_persisted_please_retry'))
       setConfig({ ...DEFAULT_CONFIG, ...loaded })
-      setMessage({ type: 'success', text: 'Single sign-on configuration saved.' })
+      setMessage({ type: 'success', text: t('oidc.single_sign_on_configuration_saved') })
     } catch (error) {
-      setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Unable to save SSO settings.' })
+      setMessage({ type: 'error', text: error instanceof Error ? error.message : t('oidc.unable_to_save_sso_settings') })
     } finally {
       setSaving(false)
     }
   }
 
-  if (loading) return <p className="text-sm text-[var(--brand-text-secondary)]">Loading single sign-on settings…</p>
+  if (loading) return <p className="text-sm text-[var(--brand-text-secondary)]">{t('oidc.loading_single_sign_on_settings')}</p>
   if (configLoadError) return (
     <PageState kind="error" className="space-y-3">
-      <p role="alert" className="text-sm text-[var(--status-failed)]">Unable to load SSO configuration: {configLoadError}</p>
-      <Button onClick={() => void loadConfig()}>Retry loading configuration</Button>
+      <p role="alert" className="text-sm text-[var(--status-failed)]">{t('oidc.unable_to_load_sso_configuration_error', { error: configLoadError })}</p>
+      <Button onClick={() => void loadConfig()}>{t('oidc.retry_loading_configuration')}</Button>
     </PageState>
   )
 
@@ -140,17 +142,17 @@ export default function OIDCSettings() {
       <div className="flex items-start gap-3">
         <ShieldCheck className="mt-0.5 shrink-0 text-[var(--brand-primary)]" size={22} aria-hidden="true" />
         <div>
-          <h3 className="font-semibold text-[var(--brand-text-primary)]">Single sign-on</h3>
+          <h3 className="font-semibold text-[var(--brand-text-primary)]">{t('settings.single_sign_on')}</h3>
           <p className="mt-1 text-sm text-[var(--brand-text-secondary)]">
-            Configure one identity provider for this ODIN installation. Google Classroom authorization is managed separately.
+            {t('oidc.configure_one_identity_provider_for_this_odin')}
           </p>
         </div>
       </div>
 
       <Card className="space-y-4 border border-[var(--brand-card-border)]">
         <Switch
-          label="Enable single sign-on"
-          description={`Show “Sign in with ${config.display_name || provider.name}” on the login page.`}
+          label={t('oidc.enable_single_sign_on')}
+          description={t('oidc.show_sign_in_with_value_on_the', { value: config.display_name || provider.name })}
           checked={config.is_enabled}
           onChange={(event) => change('is_enabled', event.target.checked)}
         />
@@ -158,72 +160,72 @@ export default function OIDCSettings() {
 
       <div className="grid gap-4 md:grid-cols-2">
         <Select
-          label="Identity provider"
+          label={t('oidc.identity_provider')}
           value={config.provider_type}
           onChange={(event) => changeProvider(event.target.value as OIDCProviderType)}
           options={[
             { value: 'microsoft', label: 'Microsoft Entra ID' },
             { value: 'google', label: 'Google Workspace' },
-            { value: 'generic', label: 'Generic OpenID Connect' },
+            { value: 'generic', label: t('oidc.generic_openid_connect') },
           ]}
         />
-        <Input label="Login button label" value={config.display_name} onChange={(event) => change('display_name', event.target.value)} placeholder={provider.name} />
+        <Input label={t('oidc.login_button_label')} value={config.display_name} onChange={(event) => change('display_name', event.target.value)} placeholder={provider.name} />
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Input label="OAuth client ID" value={config.client_id} onChange={(event) => change('client_id', event.target.value)} autoComplete="off" className="font-mono" />
+        <Input label={t('oidc.oauth_client_id')} value={config.client_id} onChange={(event) => change('client_id', event.target.value)} autoComplete="off" className="font-mono" />
         <div>
           <Input
-            label={config.has_client_secret ? 'OAuth client secret (configured)' : 'OAuth client secret'}
+            label={config.has_client_secret ? t('oidc.oauth_client_secret_configured') : t('oidc.oauth_client_secret')}
             type={showSecret ? 'text' : 'password'}
             value={clientSecret}
             onChange={(event) => setClientSecret(event.target.value)}
             autoComplete="new-password"
-            placeholder={config.has_client_secret ? 'Leave blank to keep current secret' : 'Enter client secret'}
+            placeholder={config.has_client_secret ? t('oidc.leave_blank_to_keep_current_secret') : t('oidc.enter_client_secret')}
             className="pr-10 font-mono"
           />
-          <Button type="button" variant="ghost" size="icon" aria-label={showSecret ? 'Hide client secret' : 'Show client secret'} onClick={() => setShowSecret((shown) => !shown)} className="float-right -mt-9 mr-1" icon={showSecret ? EyeOff : Eye} />
+          <Button type="button" variant="ghost" size="icon" aria-label={showSecret ? t('oidc.hide_client_secret') : t('oidc.show_client_secret')} onClick={() => setShowSecret((shown) => !shown)} className="float-right -mt-9 mr-1" icon={showSecret ? EyeOff : Eye} />
         </div>
       </div>
 
       {config.provider_type === 'microsoft' && (
-        <Input label="Microsoft directory tenant ID" value={config.tenant_id} onChange={(event) => change('tenant_id', event.target.value)} placeholder="Directory tenant UUID or domain" className="font-mono" />
+        <Input label={t('oidc.microsoft_directory_tenant_id')} value={config.tenant_id} onChange={(event) => change('tenant_id', event.target.value)} placeholder={t('oidc.directory_tenant_uuid_or_domain')} className="font-mono" />
       )}
 
       {config.provider_type === 'google' && (
-        <Input label="Allowed Google Workspace domains" value={config.allowed_domains} onChange={(event) => change('allowed_domains', event.target.value)} placeholder="ctechigh.org" className="font-mono" />
+        <Input label={t('oidc.allowed_google_workspace_domains')} value={config.allowed_domains} onChange={(event) => change('allowed_domains', event.target.value)} placeholder="school.example.org" className="font-mono" />
       )}
 
       <Input
-        label="OIDC discovery URL"
+        label={t('oidc.oidc_discovery_url')}
         value={config.discovery_url}
         onChange={(event) => change('discovery_url', event.target.value)}
-        placeholder={config.provider_type === 'microsoft' ? 'Leave blank for Microsoft commercial cloud' : 'https://provider.example/.well-known/openid-configuration'}
+        placeholder={config.provider_type === 'microsoft' ? t('oidc.leave_blank_for_microsoft_commercial_cloud') : 'https://provider.example/.well-known/openid-configuration'}
         className="font-mono text-xs"
       />
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Input label="Login scopes" value={config.scopes} onChange={(event) => change('scopes', event.target.value)} className="font-mono" />
-        {hasOrganizations && <Select label="ODIN tenant for SSO users" value={config.default_group_id ?? ''} onChange={(event) => change('default_group_id', event.target.value ? Number(event.target.value) : null)}>
-          <option value="">Select a tenant</option>
+        <Input label={t('oidc.login_scopes')} value={config.scopes} onChange={(event) => change('scopes', event.target.value)} className="font-mono" />
+        {hasOrganizations && <Select label={t('oidc.odin_tenant_for_sso_users')} value={config.default_group_id ?? ''} onChange={(event) => change('default_group_id', event.target.value ? Number(event.target.value) : null)}>
+          <option value="">{t('oidc.select_a_tenant')}</option>
           {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
         </Select>}
       </div>
 
       {hasOrganizations && <div className="space-y-2 text-sm text-[var(--brand-text-secondary)]">
-        <p>An ODIN tenant is an organization in this installation, not your Microsoft directory tenant.</p>
+        <p>{t('oidc.an_odin_tenant_is_an_organization_in')}</p>
         {!refreshingOrganizations && !organizationError && organizations.length === 0 && (
-          <p>No organizations yet. Open Organizations on this Access tab, choose New Org, then refresh the tenant list here.</p>
+          <p>{t('oidc.no_organizations_yet_open_organizations_on_this')}</p>
         )}
-        {organizationError && <p role="alert" className="text-[var(--status-failed)]">Unable to load tenants: {organizationError}</p>}
-        <Button variant="secondary" loading={refreshingOrganizations} onClick={() => void refreshOrganizations()}>Refresh tenant list</Button>
+        {organizationError && <p role="alert" className="text-[var(--status-failed)]">{t('oidc.unable_to_load_tenants_error', { error: organizationError })}</p>}
+        <Button variant="secondary" loading={refreshingOrganizations} onClick={() => void refreshOrganizations()}>{t('oidc.refresh_tenant_list')}</Button>
       </div>}
 
       <Card className="border border-[var(--brand-card-border)]">
         <Switch
-          label="Create new SSO users"
-          description={config.group_mapping.rules.length ? 'New users start as viewers unless a group rule assigns another role.'
-            : hasOrganizations ? 'New users start as viewers in the selected organization.' : 'New users are created as viewers'}
+          label={t('oidc.create_new_sso_users')}
+          description={config.group_mapping.rules.length ? t('oidc.new_users_start_as_viewers_unless_a')
+            : hasOrganizations ? t('oidc.new_users_start_as_viewers_in_the') : t('oidc.new_users_are_created_as_viewers')}
           checked={config.auto_create_users}
           onChange={(event) => change('auto_create_users', event.target.checked)}
         />
@@ -241,9 +243,9 @@ export default function OIDCSettings() {
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
         <a href={provider.help} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-[var(--brand-primary)] hover:text-[var(--brand-accent)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]">
-          Provider setup documentation <ExternalLink size={14} aria-hidden="true" />
+          {t('oidc.provider_setup_documentation')} <ExternalLink size={14} aria-hidden="true" />
         </a>
-        <Button icon={Save} loading={saving} onClick={save}>Save configuration</Button>
+        <Button icon={Save} loading={saving} onClick={save}>{t('oidc.save_configuration')}</Button>
       </div>
     </div>
   )

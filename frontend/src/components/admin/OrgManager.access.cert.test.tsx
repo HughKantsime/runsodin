@@ -61,7 +61,7 @@ afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0
 it('F11-11.5-03 Settings -> Access -> Organizations lists the wire organizations with member counts', async () => {
   const org = await organizations()
   for (const o of WIRE.orgs_list) expect(org.getByText(o.name)).toBeInTheDocument()
-  expect(org.getAllByText(`${alpha().member_count} members`).length).toBe(WIRE.orgs_list.filter((o: any) => o.member_count === alpha().member_count).length)
+  expect(org.getAllByText(`${alpha().member_count} member${alpha().member_count === 1 ? "" : "s"}`).length).toBe(WIRE.orgs_list.filter((o: any) => o.member_count === alpha().member_count).length)
   expect(org.getByRole('button', { name: /New Org/ })).toBeInTheDocument()
 })
 

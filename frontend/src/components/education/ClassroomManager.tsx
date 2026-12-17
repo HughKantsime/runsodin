@@ -134,7 +134,7 @@ export default function ClassroomManager({ centers }: { centers: EducationCostCe
             autoComplete="new-password"
             className="font-mono"
           />
-          <Input label="Allowed Workspace domains" value={domains} onChange={(event) => setDomains(event.target.value)} placeholder="ctechigh.org" className="font-mono" />
+          <Input label="Allowed Workspace domains" value={domains} onChange={(event) => setDomains(event.target.value)} placeholder="school.example.org" className="font-mono" />
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
           <Button variant="secondary" icon={Save} loading={configure.isPending} disabled={!clientId.trim() || !domains.trim() || (!status?.configured && !clientSecret)} onClick={() => configure.mutate()}>

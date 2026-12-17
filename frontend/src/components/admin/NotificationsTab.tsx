@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useId } from 'react'
 import { WifiOff, Play, Bell, Mail, Save, CheckCircle, AlertTriangle, RefreshCw, XCircle, Wrench, FileText, XOctagon, Thermometer, ListPlus, SkipForward } from 'lucide-react'
@@ -15,20 +16,21 @@ import PauseRemindersCard from './PauseRemindersCard'
 import { microsoftMailCommands } from './microsoftMailCommands'
 
 function MicrosoftMailSetup({ clientId, mailbox }: { clientId: string; mailbox: string }) {
+  const { t } = useTranslation()
   const commands = microsoftMailCommands(clientId, mailbox)
   return (
     <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
-      <h3 className="font-semibold">Set up Microsoft 365</h3>
-      <p>Ask your Microsoft 365 administrator to follow these steps. Microsoft’s security defaults block SMTP.</p>
+      <h3 className="font-semibold">{t('notify.set_up_microsoft_365')}</h3>
+      <p>{t('notify.ask_your_microsoft_365_administrator_to_follow')}</p>
       <ol className="list-decimal pl-5 space-y-2">
-        <li>Register an app in Microsoft Entra. Add the Office 365 Exchange Online application permission <code>SMTP.SendAsApp</code> and grant admin consent. Create a client secret and enter its value above.</li>
-        <li>In Exchange Online PowerShell, register the app using the object ID from Enterprise applications.
+        <li>{t('notify.register_app').split('{permission}')[0]}<code>SMTP.SendAsApp</code>{t('notify.register_app').split('{permission}')[1]}</li>
+        <li>{t('notify.in_exchange_online_powershell_register_the_app')}
           <code className="block mt-1 whitespace-normal">{commands.register}</code>
         </li>
-        <li>Give the service principal access to the mailbox.
+        <li>{t('notify.give_the_service_principal_access_to_the')}
           <code className="block mt-1 whitespace-normal">{commands.grant}</code>
         </li>
-        <li>Allow SMTP for the mailbox.
+        <li>{t('notify.allow_smtp_for_the_mailbox')}
           <code className="block mt-1 whitespace-normal">{commands.allow}</code>
         </li>
       </ol>
@@ -36,31 +38,35 @@ function MicrosoftMailSetup({ clientId, mailbox }: { clientId: string; mailbox: 
   )
 }
 
-const supportLabels = {
-  yes: 'Works on',
-  slicer: 'Needs layer information from the slicer',
-  no: 'Not available (the printer does not report layers)',
-} as const
-
 function FirstLayerSupport() {
-  const [lines, setLines] = useState<string[]>([])
+  const { t } = useTranslation()
+  const [printers, setPrinters] = useState<Awaited<ReturnType<typeof alertPreferences.firstLayerSupport>> | null>([])
   useEffect(() => {
     let active = true
-    alertPreferences.firstLayerSupport().then(printers => {
-      const groups = Object.entries(supportLabels).flatMap(([support, label]) => {
-        const names = printers.filter(printer => printer.support === support).map(printer => printer.name)
-        return names.length ? [`${label}: ${names.join(', ')}.`] : []
-      })
-      if (active) setLines(groups)
+    alertPreferences.firstLayerSupport().then(data => {
+      if (active) setPrinters(Array.isArray(data) ? data : null)
     }).catch(() => {
-      if (active) setLines(['Printer layer information could not be loaded.'])
+      if (active) setPrinters(null)
     })
     return () => { active = false }
   }, [])
-  return lines.map(line => <p key={line} className="mt-1 ml-6 text-xs text-[var(--brand-text-secondary)]">{line}</p>)
+  const style = 'mt-1 ml-6 text-xs text-[var(--brand-text-secondary)]'
+  if (!printers) return <p className={style}>{t('notify.printer_layer_information_could_not_be_loaded')}</p>
+  const types = new Set(['yes', 'slicer', 'no', ...printers.map(p => p.support)])
+  return Array.from(types, support => {
+    const group = printers.filter(p => p.support === support).map(p => p.name)
+    if (!group.length) return null
+    const names = group.join(t.locale === 'ja' ? '、' : ', ')
+    const line = support === 'yes' ? t('notify.works_on_names', { names })
+      : support === 'slicer' ? t('notify.needs_layer_information_from_the_slicer_names', { names })
+        : support === 'no' ? t('notify.not_available_the_printer_does_not_report', { names })
+          : support + ': ' + names
+    return <p key={support} className={style}>{line}</p>
+  })
 }
 
 export default function NotificationsTab() {
+  const { t } = useTranslation()
   const descriptionId = useId()
   const lic = useLicense()
   const emailAvailable = lic.hasFeature('email_notifications')
@@ -133,29 +139,29 @@ export default function NotificationsTab() {
       setAlertPrefsSaved(true)
       setTimeout(() => setAlertPrefsSaved(false), 3000)
     } catch (err) {
-      setAlertPrefsError('Failed to save alert preferences')
+      setAlertPrefsError(t('notify.failed_to_save_alert_preferences'))
       console.error(err)
     }
   }
 
   const alertTypeLabels = {
-    'print_started': { label: 'Print started', desc: 'When a printer begins a print, whether ODIN sent it or it was started at the printer.', icon: Play, color: 'var(--status-printing)' },
-    'print_complete':      { label: 'Print Complete',       desc: 'When a print job finishes successfully',          icon: CheckCircle,    color: 'var(--status-completed)' },
-    'print_paused':        { label: 'Print Paused',         desc: 'When a print pauses, including before printing', icon: AlertTriangle,  color: 'var(--status-failed)' },
-    'print_cancelled':     { label: 'Print Cancelled',      desc: 'When a printer or user cancels a print',         icon: XCircle,        color: 'var(--status-warning)' },
-    'print_failed':        { label: 'Print Failed',         desc: 'When a print fails or errors out',                icon: XCircle,        color: 'var(--status-failed)' },
-    'printer_error':      { label: 'Printer errors', desc: 'A printer reports an error, a temperature problem, or does not confirm a pause, resume or stop.', icon: AlertTriangle, color: 'var(--status-failed)' },
-    'printer_offline': { label: 'Printer offline', desc: 'When a printer stops reporting', icon: WifiOff, color: 'var(--status-warning)' },
-    'spool_low':           { label: 'Spool Low',            desc: 'When filament drops below threshold',             icon: AlertTriangle,  color: 'var(--status-warning)' },
-    'maintenance_overdue': { label: 'Maintenance Due',      desc: 'When printer maintenance is overdue',             icon: Wrench,         color: 'var(--brand-text-muted)' },
-    'job_submitted':       { label: 'Job Submitted',        desc: 'When a user submits a job for approval',          icon: FileText,       color: 'var(--brand-text-muted)' },
-    'job_approved':        { label: 'Job Approved',         desc: 'When a submitted job is approved',                icon: CheckCircle,    color: 'var(--status-printing)' },
-    'job_rejected':        { label: 'Job Rejected',         desc: 'When a submitted job is rejected',                icon: XOctagon,       color: 'var(--status-failed)' },
-    'first_layer_done': { label: 'First layer done', desc: 'When a print starts its second layer. MQTT republishing does not send this alert.', icon: CheckCircle, color: 'var(--status-printing)' },
-    'bed_cooled':          { label: 'Bed Cooled',           desc: 'When the bed cools below the set temperature after a print. Printers that report no bed temperature send no alert.',  icon: Thermometer,    color: 'var(--status-printing)' },
-    'queue_added':         { label: 'Job Queued',           desc: 'When a job enters the print queue',               icon: ListPlus,       color: 'var(--brand-text-muted)' },
-    'queue_skipped':       { label: 'Job Skipped',          desc: 'When a job is skipped (filament/printer mismatch)', icon: SkipForward,   color: 'var(--brand-text-muted)' },
-    'queue_failed_start':  { label: 'Job Failed to Start',  desc: 'When a job fails to dispatch to printer',         icon: AlertTriangle,  color: 'var(--status-failed)' },
+    'print_started': { label: t('alert_type.print_started'), desc: t('notify.when_a_printer_begins_a_print_whether'), icon: Play, color: 'var(--status-printing)' },
+    'print_complete':      { label: t('alerts.print_complete'),       desc: t('notify.when_a_print_job_finishes_successfully'),          icon: CheckCircle,    color: 'var(--status-completed)' },
+    'print_paused':        { label: t('notify.print_paused'),         desc: t('notify.when_a_print_pauses_including_before_printing'), icon: AlertTriangle,  color: 'var(--status-failed)' },
+    'print_cancelled':     { label: t('notify.print_cancelled'),      desc: t('notify.when_a_printer_or_user_cancels_a'),         icon: XCircle,        color: 'var(--status-warning)' },
+    'print_failed':        { label: t('alerts.print_failed'),         desc: t('notify.when_a_print_fails_or_errors_out'),                icon: XCircle,        color: 'var(--status-failed)' },
+    'printer_error':      { label: t('alert_type.printer_error'), desc: t('notify.a_printer_reports_an_error_a_temperature'), icon: AlertTriangle, color: 'var(--status-failed)' },
+    'printer_offline': { label: t('alert_type.printer_offline'), desc: t('notify.when_a_printer_stops_reporting'), icon: WifiOff, color: 'var(--status-warning)' },
+    'spool_low':           { label: t('alerts.spool_low'),            desc: t('notify.when_filament_drops_below_threshold'),             icon: AlertTriangle,  color: 'var(--status-warning)' },
+    'maintenance_overdue': { label: t('alerts.maintenance_due'),      desc: t('notify.when_printer_maintenance_is_overdue'),             icon: Wrench,         color: 'var(--brand-text-muted)' },
+    'job_submitted':       { label: t('notify.job_submitted'),        desc: t('notify.when_a_user_submits_a_job_for'),          icon: FileText,       color: 'var(--brand-text-muted)' },
+    'job_approved':        { label: t('notify.job_approved'),         desc: t('notify.when_a_submitted_job_is_approved'),                icon: CheckCircle,    color: 'var(--status-printing)' },
+    'job_rejected':        { label: t('notify.job_rejected'),         desc: t('notify.when_a_submitted_job_is_rejected'),                icon: XOctagon,       color: 'var(--status-failed)' },
+    'first_layer_done': { label: t('alert_type.first_layer_done'), desc: t('notify.when_a_print_starts_its_second_layer'), icon: CheckCircle, color: 'var(--status-printing)' },
+    'bed_cooled':          { label: t('notify.bed_cooled'),           desc: t('notify.when_the_bed_cools_below_the_set'),  icon: Thermometer,    color: 'var(--status-printing)' },
+    'queue_added':         { label: t('notify.job_queued'),           desc: t('notify.when_a_job_enters_the_print_queue'),               icon: ListPlus,       color: 'var(--brand-text-muted)' },
+    'queue_skipped':       { label: t('notify.job_skipped'),          desc: t('notify.when_a_job_is_skipped_filament_printer'), icon: SkipForward,   color: 'var(--brand-text-muted)' },
+    'queue_failed_start':  { label: t('notify.job_failed_to_start'),  desc: t('notify.when_a_job_fails_to_dispatch_to'),         icon: AlertTriangle,  color: 'var(--status-failed)' },
   }
 
   const normalizeType = (type) => type.toLowerCase()
@@ -250,7 +256,7 @@ export default function NotificationsTab() {
       setSmtpSaved(true)
       setTimeout(() => setSmtpSaved(false), 3000)
     } catch (err) {
-      setSmtpError(err instanceof Error ? `Failed to save SMTP configuration: ${err.message}` : 'Failed to save SMTP configuration')
+      setSmtpError(err instanceof Error ? t('notify.smtp_save_detail', { message: err.message }) : t('notify.failed_to_save_smtp_configuration'))
     } finally {
       setSmtpSaving(false)
     }
@@ -261,9 +267,9 @@ export default function NotificationsTab() {
       setSmtpTesting(true)
       setSmtpTestResult(null)
       const result = await smtpConfig.testEmail()
-      setSmtpTestResult({ success: true, message: result.message || 'Test email sent!' })
+      setSmtpTestResult({ success: true, message: result.message || t('notify.test_email_sent') })
     } catch (err) {
-      setSmtpTestResult({ success: false, message: err instanceof Error ? err.message : 'Failed to send test email' })
+      setSmtpTestResult({ success: false, message: err instanceof Error ? err.message : t('notify.failed_to_send_test_email') })
     } finally {
       setSmtpTesting(false)
     }
@@ -273,14 +279,14 @@ export default function NotificationsTab() {
   const isSuperadmin = currentUser?.role === 'admin' && !currentUser?.group_id
   const [rotating, setRotating] = useState(false)
   const rotatePushKeys = async () => {
-    if (!window.confirm('Rotate the Web Push keys? Every browser must re-enable push.')) return
+    if (!window.confirm(t('notify.rotate_confirm'))) return
     setRotating(true)
     try {
       const result = await pushKeys.rotate()
-      toast.success(`Push keys rotated; ${result.subscriptions_invalidated} subscription(s) reset`)
+      toast.success(t('notify.rotated', { count: result.subscriptions_invalidated }))
       if (pushSubscribed) await subscribePush()
     } catch (err: any) {
-      toast.error('Push key rotation failed: ' + (err?.message || 'Unknown error'))
+      toast.error(t('notify.push_key_rotation_failed_error', { error: err?.message || t('common.unknown_error') }))
     } finally {
       setRotating(false)
     }
@@ -295,26 +301,26 @@ export default function NotificationsTab() {
     try {
       const result = await pushTest.send()
       setPhoneTestLines(result.devices.length
-        ? result.devices.map(describePushTestDevice)
-        : ['No phones are registered to your account. Install the ODIN app, sign in and allow notifications.'])
+        ? result.devices.map(device => describePushTestDevice(device, t))
+        : [t('notify.no_phones_are_registered_to_your_account')])
     } catch (err: any) {
-      setPhoneTestLines(['Test failed: ' + (err?.message || 'Unknown error')])
+      setPhoneTestLines([t('notify.test_failed_error', { error: err?.message || t('common.unknown_error') })])
     } finally {
       setPhoneTesting(false)
     }
   }
 
   return (
-    <div className="max-w-4xl">
+    <div className="max-w-4xl [overflow-wrap:anywhere]">
       {/* Phone (ODIN app) test notification: not gated on browser push support, so it works from iOS Safari */}
       {isAdmin && (
         <div className="mb-6 p-4 bg-[var(--brand-card-bg)] rounded-md">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3 gap-3">
             <div>
-              <h4 className="font-medium">Phone Notifications</h4>
-              <p className="text-sm text-[var(--brand-text-secondary)] mt-1">Send a test notification to each phone signed in to the ODIN app as you. Quiet hours are ignored.</p>
+              <h4 className="font-medium">{t('notify.phone_notifications')}</h4>
+              <p className="text-sm text-[var(--brand-text-secondary)] mt-1">{t('notify.send_a_test_notification_to_each_phone')}</p>
             </div>
-            <Button variant="secondary" loading={phoneTesting} onClick={sendPhoneTest}>Send test notification</Button>
+            <Button variant="secondary" loading={phoneTesting} onClick={sendPhoneTest}>{t('notify.send_test_notification')}</Button>
           </div>
           {phoneTestLines && (
             <ul className="mt-3 space-y-1 text-sm" role="status">
@@ -326,15 +332,15 @@ export default function NotificationsTab() {
       {/* Push Notification Status */}
       {pushSupported && (
         <div className="mb-6 p-4 bg-[var(--brand-card-bg)] rounded-md">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
             <div>
-              <h4 className="font-medium">Browser Push Notifications</h4>
+              <h4 className="font-medium">{t('notify.browser_push_notifications')}</h4>
               <p className="text-sm text-[var(--brand-text-secondary)] mt-1">
                 {pushSubscribed
-                  ? 'Push notifications are enabled for this browser'
+                  ? t('notify.push_notifications_are_enabled_for_this_browser')
                   : pushPermission === 'denied'
-                    ? 'Push notifications are blocked. Enable in browser settings.'
-                    : 'Enable to receive alerts even when the tab is closed'}
+                    ? t('notify.push_notifications_are_blocked_enable_in_browser')
+                    : t('notify.enable_to_receive_alerts_even_when_the')}
               </p>
             </div>
             <Button
@@ -343,13 +349,13 @@ export default function NotificationsTab() {
               disabled={pushPermission === 'denied'}
               onClick={() => pushSubscribed ? unsubscribePush() : subscribePush()}
             >
-              {pushSubscribed ? 'Disable Push' : 'Enable Push'}
+              {pushSubscribed ? t('notify.disable_push') : t('notify.enable_push')}
             </Button>
           </div>
           {isSuperadmin && (
-            <div className="mt-3 flex items-center justify-between border-t border-[var(--brand-card-border)] pt-3">
-              <p className="text-xs text-[var(--brand-text-muted)]">Rotating the push keys signs out every browser from push; browsers re-register on their next visit.</p>
-              <Button variant="tertiary" size="sm" loading={rotating} onClick={rotatePushKeys}>Rotate push keys</Button>
+            <div className="mt-3 flex items-center justify-between max-sm:flex-wrap max-sm:gap-3 border-t border-[var(--brand-card-border)] pt-3">
+              <p className="text-xs text-[var(--brand-text-muted)]">{t('notify.rotating_the_push_keys_signs_out_every')}</p>
+              <Button variant="tertiary" size="sm" loading={rotating} onClick={rotatePushKeys}>{t('notify.rotate_push_keys')}</Button>
             </div>
           )}
         </div>
@@ -362,30 +368,30 @@ export default function NotificationsTab() {
       <Card padding="lg" className="mb-4 md:mb-6">
         <div className="flex items-center gap-2 md:gap-3 mb-4">
           <Bell size={18} className="text-[var(--brand-primary)]" />
-          <h2 className="text-lg md:text-xl font-display font-semibold">Alert Preferences</h2>
+          <h2 className="text-lg md:text-xl font-display font-semibold">{t('notify.alert_preferences')}</h2>
         </div>
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          Choose how you want to be notified for each type of alert.
+          {t('notify.choose_how_you_want_to_be_notified')}
         </p>
 
         {alertPrefsLoading ? (
-          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">Loading preferences...</PageState>
+          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">{t('notify.loading_preferences')}</PageState>
         ) : (
           <>
-            <span id={`${descriptionId}-push`} className="sr-only">Requires browser push setup</span>
+            <span id={`${descriptionId}-push`} className="sr-only">{t('notify.requires_browser_push_setup')}</span>
 
             {/* Header row */}
             <div className="hidden md:grid md:grid-cols-[1fr_80px_80px_80px] gap-3 mb-2 px-3">
-              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider">Alert Type</div>
-              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">In-App</div>
-              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">Push</div>
-              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">Email</div>
+              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider">{t('notify.alert_type')}</div>
+              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">{t('notify.in_app')}</div>
+              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">{t('notify.push')}</div>
+              <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider text-center">{t('notify.email')}</div>
             </div>
 
             <div className="space-y-2">
               {alertPrefs.map((pref) => {
                 const typeKey = normalizeType(pref.alert_type)
-                const meta = alertTypeLabels[typeKey] || { label: typeKey, desc: '', icon: Bell, color: 'var(--brand-text-muted)' }
+                const meta = Object.prototype.hasOwnProperty.call(alertTypeLabels, typeKey) ? alertTypeLabels[typeKey] : { label: pref.alert_type, desc: '', icon: Bell, color: 'var(--brand-text-muted)' }
                 const AlertIcon = meta.icon
                 return (
                   <div key={typeKey} className="bg-[var(--brand-card-bg)] rounded-md p-3">
@@ -401,12 +407,12 @@ export default function NotificationsTab() {
 
                       {/* Toggles */}
                       <div className="flex md:justify-center items-center gap-4 md:gap-0 mt-2 md:mt-0 ml-6 md:ml-0">
-                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">In-App</span>
+                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">{t('notify.in_app')}</span>
                         <button
                           type="button"
                           role="switch"
                           aria-checked={pref.in_app}
-                          aria-label={`In-app alerts for ${meta.label}`}
+                          aria-label={t('notify.in_app_alerts_for_label', { label: meta.label })}
                           onClick={() => toggleAlertPref(pref.alert_type, 'in_app')}
                           className={`w-10 h-5 rounded-full transition-colors relative ${pref.in_app ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
                         >
@@ -415,33 +421,33 @@ export default function NotificationsTab() {
                       </div>
 
                       <div className="flex md:justify-center items-center gap-4 md:gap-0 mt-1 md:mt-0 ml-6 md:ml-0">
-                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">Push</span>
+                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">{t('notify.push')}</span>
                         <button
                           type="button"
                           role="switch"
                           aria-checked={pref.browser_push}
-                          aria-label={`Push alerts for ${meta.label}`}
+                          aria-label={t('notify.push_alerts_for_label', { label: meta.label })}
                           aria-describedby={`${descriptionId}-push`}
                           onClick={() => toggleAlertPref(pref.alert_type, 'browser_push')}
                           className={`w-10 h-5 rounded-full transition-colors relative ${pref.browser_push ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
-                          title="Requires browser push setup"
+                          title={t('notify.requires_browser_push_setup')}
                         >
                           <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${pref.browser_push ? 'left-5' : 'left-0.5'}`} />
                         </button>
                       </div>
 
                       <div className="flex md:justify-center items-center gap-4 md:gap-0 mt-1 md:mt-0 ml-6 md:ml-0">
-                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">Email</span>
+                        <span className="text-xs text-[var(--brand-text-muted)] md:hidden mr-1">{t('notify.email')}</span>
                         <button
                           type="button"
                           role="switch"
                           disabled={!emailAvailable}
                           aria-checked={emailAvailable && pref.email}
-                          aria-label={`Email alerts for ${meta.label}`}
+                          aria-label={t('notify.email_alerts_for_label', { label: meta.label })}
                           aria-describedby={`${descriptionId}-email`}
                           onClick={() => toggleAlertPref(pref.alert_type, 'email')}
                           className={`w-10 h-5 rounded-full transition-colors relative ${emailAvailable && pref.email ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
-                          title={emailAvailable ? "Requires SMTP configuration" : "Email alerts are not part of this plan."}
+                          title={emailAvailable ? t('notify.requires_smtp_configuration') : t('notify.email_alerts_are_not_part_of_this')}
                         >
                           <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${emailAvailable && pref.email ? 'left-5' : 'left-0.5'}`} />
                         </button>
@@ -455,16 +461,16 @@ export default function NotificationsTab() {
                     {/* Threshold for spool_low */}
                     {typeKey === 'spool_low' && (
                       <div className="mt-3 pt-3 border-t border-[var(--brand-border)] ml-6 md:ml-0">
-                        <div className="flex items-center gap-3">
-                          <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap">{meta.label} threshold:</label>
-                          <input aria-label={`${meta.label} threshold`}
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap max-sm:whitespace-normal">{t('notify.label_threshold', { label: meta.label })}</label>
+                          <input aria-label={t('notify.threshold_input', { label: meta.label })}
                             type="range"
                             min="50"
                             max="500"
                             step="25"
                             value={pref.threshold_value || 100}
                             onChange={(e) => setThreshold(pref.alert_type, parseInt(e.target.value))}
-                            className="flex-1 accent-[var(--brand-primary)] max-w-[200px]"
+                            className="flex-1 min-w-20 accent-[var(--brand-primary)] max-w-[200px]"
                           />
                           <span className="text-sm font-mono text-[var(--brand-primary)] w-14 text-right">{pref.threshold_value || 100}g</span>
                         </div>
@@ -475,13 +481,13 @@ export default function NotificationsTab() {
               })}
             </div>
 
-            <div className="flex items-center gap-4 mt-4">
+            <div className="flex items-center gap-4 mt-4 flex-wrap">
               <Button variant="primary" icon={Save} onClick={saveAlertPrefs}>
-                Save Preferences
+                {t('notify.save_preferences')}
               </Button>
               {alertPrefsSaved && (
                 <span className="flex items-center gap-1 text-green-400 text-sm">
-                  <CheckCircle size={14} /> Preferences saved!
+                  <CheckCircle size={14} /> {t('notify.preferences_saved')}
                 </span>
               )}
               {alertPrefsError && (
@@ -492,7 +498,7 @@ export default function NotificationsTab() {
             </div>
 
             <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-              Push notifications require browser permission. <span id={`${descriptionId}-email`}>{emailAvailable ? 'Email notifications require SMTP configuration below.' : 'Email alerts are not part of this plan.'}</span>
+              {t('notify.push_notifications_require_browser_permission')} <span id={`${descriptionId}-email`}>{emailAvailable ? t('notify.email_notifications_require_smtp_configuration_below') : t('notify.email_alerts_are_not_part_of_this')}</span>
             </p>
           </>
         )}
@@ -505,12 +511,12 @@ export default function NotificationsTab() {
       <Card padding="lg" className="mb-4 md:mb-6">
         <div className="flex items-center gap-2 md:gap-3 mb-4">
           <Mail size={18} className="text-[var(--brand-primary)]" />
-          <h2 className="text-lg md:text-xl font-display font-semibold">Email Notifications (SMTP)</h2>
+          <h2 className="text-lg md:text-xl font-display font-semibold">{t('notify.email_notifications_smtp')}</h2>
           <button
             type="button"
             role="switch"
             aria-checked={smtp.enabled}
-            aria-label="Email notifications (SMTP)"
+            aria-label={t('notify.smtp_switch')}
             disabled={smtpSaving || smtpTesting}
             onClick={() => editSmtp({ enabled: !smtp.enabled })}
             className={`ml-auto shrink-0 w-10 h-5 rounded-full transition-colors relative ${smtp.enabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
@@ -520,47 +526,47 @@ export default function NotificationsTab() {
         </div>
 
         {smtpLoading ? (
-          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">Loading...</PageState>
+          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">{t('common.loading')}</PageState>
         ) : (
           <>
             <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-              Configure an SMTP server to receive alert notifications via email.
-              {!smtp.enabled && ' Enable the toggle above to activate email delivery.'}
+              {t('notify.configure_an_smtp_server_to_receive_alert')}
+              {!smtp.enabled && t('notify.enable_the_toggle_above_to_activate_email')}
             </p>
 
             <div ref={node => { node?.toggleAttribute('inert', !smtp.enabled || smtpSaving || smtpTesting) }}
               className={`space-y-3 ${!smtp.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
-              <Select label="Sign in with" value={smtp.auth} onChange={e => {
+              <Select label={t('notify.sign_in_with')} value={smtp.auth} onChange={e => {
                 editSmtp({ auth: e.target.value === 'microsoft365' ? 'microsoft365' : 'password', password: '', client_secret: '' })
                 setShowSmtpPassword(false)
               }}>
-                <option value="password">Username and password</option>
+                <option value="password">{t('notify.username_and_password')}</option>
                 <option value="microsoft365">Microsoft 365</option>
               </Select>
               {microsoft ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Input label="Directory (tenant) ID" value={smtp.tenant_id}
+                  <Input label={t('notify.directory_tenant_id')} value={smtp.tenant_id}
                     onChange={e => editSmtp({ tenant_id: e.target.value })} />
-                  <Input label="Application (client) ID" value={smtp.client_id}
+                  <Input label={t('notify.application_client_id')} value={smtp.client_id}
                     onChange={e => editSmtp({ client_id: e.target.value })} />
-                  <Input label="Client secret" type="password" autoComplete="new-password" value={smtp.client_secret}
-                    placeholder={secretSet ? 'Leave blank to keep the saved secret' : 'Enter the secret value'}
+                  <Input label={t('shopify.client_secret')} type="password" autoComplete="new-password" value={smtp.client_secret}
+                    placeholder={secretSet ? t('notify.leave_blank_to_keep_the_saved_secret') : t('notify.enter_the_secret_value')}
                     onChange={e => editSmtp({ client_secret: e.target.value })} />
-                  <Input label="Mailbox" type="email" value={smtp.username}
+                  <Input label={t('notify.mailbox')} type="email" value={smtp.username}
                     onChange={e => editSmtp({ username: e.target.value })} />
                 </div>
               ) : (
                 <>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <Input
-                      label="SMTP Host"
+                      label={t('notify.smtp_host')}
                       type="text"
                       value={smtp.host}
                       onChange={(e) => editSmtp({ host: e.target.value })}
                       placeholder="smtp.gmail.com"
                     />
                     <Input
-                      label="Port"
+                      label={t('notify.port')}
                       type="number"
                       value={smtp.port}
                       onChange={(e) => editSmtp({ port: parseInt(e.target.value) || 587 })}
@@ -569,20 +575,20 @@ export default function NotificationsTab() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <Input
-                      label="Username"
+                      label={t('login.username')}
                       type="text"
                       value={smtp.username}
                       onChange={(e) => editSmtp({ username: e.target.value })}
                       placeholder="your@email.com"
                     />
                     <div>
-                      <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Password</label>
+                      <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('login.password')}</label>
                       <div className="relative">
-                        <Input aria-label="SMTP password"
+                        <Input aria-label={t('notify.smtp_password')}
                           type={showSmtpPassword ? 'text' : 'password'}
                           value={smtp.password}
                           onChange={(e) => editSmtp({ password: e.target.value })}
-                          placeholder={passwordSet ? '--------  (saved)' : 'App password or SMTP password'}
+                          placeholder={passwordSet ? t('notify.saved') : t('notify.app_password_or_smtp_password')}
                           className="pr-16"
                         />
                         <button
@@ -590,7 +596,7 @@ export default function NotificationsTab() {
                           onClick={() => setShowSmtpPassword(!showSmtpPassword)}
                           className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
                         >
-                          {showSmtpPassword ? 'Hide' : 'Show'}
+                          {showSmtpPassword ? t('notify.hide') : t('lane.show')}
                         </button>
                       </div>
                     </div>
@@ -601,41 +607,41 @@ export default function NotificationsTab() {
                         <input type="checkbox" className="shrink-0" checked={!!smtp.verify_certificate}
                           aria-describedby={smtp.verify_certificate ? undefined : `${descriptionId}-certificate`}
                           onChange={e => editSmtp({ verify_certificate: e.target.checked })} />
-                        <span>Check the mail server's certificate (recommended)</span>
+                        <span>{t('notify.check_the_mail_server_s_certificate_recommended')}</span>
                       </label>
                       {smtp.verify_certificate ? (
                         <>
-                          <Textarea label="Certificate authority certificate (PEM)" rows={4} spellCheck={false}
+                          <Textarea label={t('notify.certificate_authority_certificate_pem')} rows={4} spellCheck={false}
                             aria-describedby={`${descriptionId}-pem`} className="font-mono"
                             value={smtp.ca_certificate}
                             onChange={e => editSmtp({ ca_certificate: e.target.value })} />
-                          <p id={`${descriptionId}-pem`}>Only needed if your mail server uses its own certificate.</p>
+                          <p id={`${descriptionId}-pem`}>{t('notify.only_needed_if_your_mail_server_uses')}</p>
                         </>
                       ) : (
                         <p id={`${descriptionId}-certificate`}>
-                          ODIN is not checking your mail server's certificate, so someone on your network could pose as it and read the mail password.
-                          {smtp.verify_certificate === undefined && ' Turn the check on, save, and send a test email.'}
+                          {t('notify.certificate_warning')}
+                          {smtp.verify_certificate === undefined && t('notify.turn_the_check_on_save_and_send')}
                         </p>
                       )}
                     </div>
                   )}
                   {smtp.host.trim().toLowerCase() === 'smtp.office365.com' && (
-                    <p className="text-sm">Microsoft is turning off password sign-in for mail from the end of December 2026. Use Microsoft 365 sign-in instead.</p>
+                    <p className="text-sm">{t('notify.microsoft_is_turning_off_password_sign_in')}</p>
                   )}
                 </>
               )}
 
               <Input
-                label={microsoft ? 'From address' : 'From Address'}
+                label={microsoft ? t('notify.from_address') : t('notify.smtp_from')}
                 type="text"
                 value={smtp.from_address}
                 onChange={(e) => editSmtp({ from_address: e.target.value })}
-                placeholder={microsoft ? 'Leave blank to use the mailbox' : 'odin@yourdomain.com'}
+                placeholder={microsoft ? t('notify.leave_blank_to_use_the_mailbox') : 'odin@yourdomain.com'}
                 wrapperClassName="max-w-md"
               />
 
               <Input
-                label="Application URL (used in password-reset links)"
+                label={t('notify.application_url_used_in_password_reset_links')}
                 type="url"
                 value={smtp.base_url}
                 onChange={(e) => editSmtp({ base_url: e.target.value })}
@@ -647,7 +653,7 @@ export default function NotificationsTab() {
 
             <div className="flex items-center gap-3 mt-4 flex-wrap">
               <Button variant="primary" icon={Save} loading={smtpSaving} disabled={smtpTesting} onClick={saveSmtp}>
-                Save SMTP
+                {t('notify.save_smtp')}
               </Button>
               <Button
                 variant="tertiary"
@@ -656,12 +662,12 @@ export default function NotificationsTab() {
                 disabled={!smtp.enabled || smtpDirty || smtpSaving || (!microsoft && !smtp.host)}
                 onClick={testEmail}
               >
-                Send Test Email
+                {t('notify.send_test_email')}
               </Button>
-              {smtpDirty && smtp.enabled && <span className="text-sm">Save changes before sending a test email.</span>}
+              {smtpDirty && smtp.enabled && <span className="text-sm">{t('notify.save_changes_before_sending_a_test_email')}</span>}
               {smtpSaved && (
                 <span role="status" className="flex items-center gap-1 text-green-400 text-sm">
-                  <CheckCircle size={14} /> SMTP saved!
+                  <CheckCircle size={14} /> {t('notify.smtp_saved')}
                 </span>
               )}
               {smtpError && (
@@ -680,7 +686,7 @@ export default function NotificationsTab() {
 
             {!microsoft && (
               <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-                For Gmail, use an App Password (not your regular password). Go to Google Account → Security → App passwords.
+                {t('notify.for_gmail_use_an_app_password_not')}
               </p>
             )}
           </>

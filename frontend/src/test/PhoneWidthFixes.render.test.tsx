@@ -7,6 +7,7 @@ import NeedsYouBanner from '../components/foundry/NeedsYouBanner'
 import { translator } from '../i18n/translate'
 import AmsDryingControls from '../components/printers/AmsDryingControls'
 import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
+import LicenseTab from '../components/admin/LicenseTab'
 import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
@@ -75,6 +76,8 @@ import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
 import GeneralTab from '../components/admin/GeneralTab'
+import Permissions from '../pages/admin/Permissions'
+import Settings from '../pages/admin/Settings'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
@@ -201,6 +204,122 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it.each(['de', 'it'] as const)('fits the %s license screen at 360 and 1280 px', async locale => {
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: locale, trial: true, valid: false, expired: true, tier: 'community' })))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', () => ({ matches: width < 640, addEventListener: noop, removeEventListener: noop }))
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
+          const view = mount(<I18nProvider><LicenseTab /></I18nProvider>, client)
+          expect(await view.findByText(translator(locale)('license.trial_ended'))).toBeVisible()
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/settings">${html}</main></body></html>`)
+          expect(await page.getByText(translator(locale)('license.trial_ended')).isVisible()).toBe(true)
+          expect(await page.locator('button').evaluateAll(buttons => buttons.length > 0 && buttons.every(el => {
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1
+          }))).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each(['de', 'it'] as const)('fits the %s permissions screen at 360 and 1280 px', async locale => {
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ language: locale })))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', () => ({ matches: width < 640, addEventListener: noop, removeEventListener: noop }))
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+          client.setQueryData(['permissions'], { page_access: { dashboard: ['admin'] }, action_access: { 'orders.shopify_manage': ['admin'] } })
+          const view = mount(<I18nProvider><Permissions /></I18nProvider>, client)
+          const heading = translator(locale)('permissions.action_permissions')
+          expect(await view.findByText(heading)).toBeVisible()
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/permissions">${html}</main></body></html>`)
+          expect(await page.getByText(heading, { exact: true }).isVisible()).toBe(true)
+          const switches = page.locator('table [role=switch]')
+          expect(await switches.count()).toBe(6)
+          for (const control of await switches.all()) {
+            await control.scrollIntoViewIfNeeded()
+            expect(await control.evaluate(el => {
+              const rect = el.getBoundingClientRect()
+              return rect.left >= 0 && rect.right <= innerWidth
+            })).toBe(true)
+          }
+          expect(await page.locator('th, td').evaluateAll(cells => cells.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+      localStorage.removeItem('odin-locale')
+    }
+  })
+
+  it.each(['de', 'it'] as const)('keeps every %s settings tab reachable at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(
+      path === '/api/settings/language' ? { language: locale } : { configured: false },
+    )))
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query === '(max-width: 639px)' && width < 640, addEventListener: () => {}, removeEventListener: () => {},
+          }))
+          const view = mount(<I18nProvider><Settings /></I18nProvider>, undefined, '/settings')
+          expect(await view.findByText(t('settings.notifications'), { selector: 'button' })).toBeVisible()
+          const html = view.container.innerHTML
+          view.unmount()
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/settings">${html}</main></body></html>`)
+          const tabs = page.locator('[data-scrolltabs] button')
+          expect(await tabs.count()).toBe(10)
+          expect(await tabs.allTextContents()).toContain(t('settings.notifications'))
+          for (const tab of await tabs.all()) {
+            await tab.evaluate(el => el.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
+            expect(await tab.evaluate(el => {
+              const rect = el.getBoundingClientRect()
+              const strip = el.closest('[data-scrolltabs]')!.firstElementChild!.getBoundingClientRect()
+              return rect.left >= Math.max(0, strip.left) - 1 && rect.right <= Math.min(innerWidth, strip.right) + 1
+                && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+            }), `${family} ${width} ${await tab.textContent()}`).toBe(true)
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  }, 60000)
+
   it.each(['de', 'it'] as const)('fits %s models, archives and printer setup at 360 and 1280 px', async locale => {
     const t = translator(locale)
     localStorage.setItem('odin-locale', locale)
@@ -221,14 +340,17 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
             { id: 1, print_name: 'Gear', printer_display: 'Synthetic', status: 'completed', tags: [] },
           ] })
           const library = mount(<I18nProvider><Models /></I18nProvider>, client, '/models')
+          expect(await library.findByText(t('library.add_model'))).toBeVisible()
           const list = library.container.innerHTML
           fireEvent.click(screen.getByText(t('library.add_model')))
           const form = screen.getByRole('dialog').outerHTML
           library.unmount()
           const archive = mount(<I18nProvider><Archives /></I18nProvider>, client, '/archives')
+          expect(await archive.findByText(t('archive.print_archive'))).toBeVisible()
           const rows = archive.container.innerHTML
           archive.unmount()
           const setup = mount(<I18nProvider><PrinterModal isOpen onClose={noop} onSubmit={vi.fn()} /></I18nProvider>, client, '/printers')
+          expect(await screen.findByText(t('setupPrinter.add_new_printer'))).toBeVisible()
           const dialog = screen.getByRole('dialog').outerHTML
           setup.unmount()
           client.clear()
@@ -275,6 +397,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       for (const family of ['classic', 'foundry']) {
         document.documentElement.dataset.themeFamily = family
         const view = mount(<I18nProvider><Orders /></I18nProvider>, undefined, '/orders')
+        expect(await screen.findByText(t('orders.new'))).toBeVisible()
         await screen.findAllByTitle(t('order.view_details'))
         const list = view.container.innerHTML
         fireEvent.click(screen.getByText(t('orders.new')))
@@ -283,7 +406,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         view.unmount()
         const job = { id: 1, item_name: 'Bracket', status: 'pending' } as Job
         const run = mount(<I18nProvider><ManualRun job={job} /></I18nProvider>, undefined, '/jobs')
-        fireEvent.click(screen.getByText(t('jobRun.start_by_hand')))
+        fireEvent.click(await screen.findByText(t('jobRun.start_by_hand')))
         const dialog = screen.getByRole('dialog').outerHTML
         run.unmount()
         for (const width of [360, 1280]) {
@@ -337,7 +460,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           status: 'active', percent_remaining: 5, remaining_weight_g: 50, initial_weight_g: 1000, org_write_allowed: true }
         for (const status of ['active', 'all']) client.setQueryData(['spools', status, null], [spool])
         const view = mount(<I18nProvider><Spools /></I18nProvider>, client, '/spools')
-        fireEvent.click(screen.getByLabelText(t('common.select_all')))
+        fireEvent.click(await screen.findByLabelText(t('common.select_all')))
         const list = view.container.innerHTML
         fireEvent.click(screen.getByTitle(t('spools.edit')))
         const form = screen.getByRole('dialog').outerHTML
@@ -396,7 +519,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           <Upload />
           <Routes><Route path="/:id" element={<PrinterDetail />} /></Routes>
         </I18nProvider>, client, '/3')
-        await screen.findByText(t('detail.back'))
+        expect(await screen.findByText(t('detail.back'))).toBeVisible()
         for (const width of [360, 1280]) {
           await page.setViewportSize({ width, height: 800 })
           await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
@@ -444,6 +567,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
             <Jobs />
           </I18nProvider>, client)
           await screen.findByText('Bracket')
+          expect(await screen.findByText(t('jobs.new'))).toBeVisible()
           await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
           for (const label of [t('drying.heat'), t('floor.check'), t('floor.camera'), t('jobs.filament'), t('jobs.new')]) {
             const line = page.getByText(label, { exact: false }).first()

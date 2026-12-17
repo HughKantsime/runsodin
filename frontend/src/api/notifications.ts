@@ -1,3 +1,4 @@
+import { english } from '../i18n/translate'
 import { fetchAPI } from './client'
 import type {
   Alert,
@@ -95,21 +96,21 @@ export const temperatureAlerts = {
   }),
 };
 
-const PUSH_TEST_COPY: Record<PushTestStatus, string> = {
-  sent: 'Sent. Check the phone.',
-  not_configured: 'Not sent: phone push is unavailable or not set up on this server.',
-  bad_device_token: 'Not sent: Apple no longer accepts this phone. Open the ODIN app on it to register again.',
-  topic_mismatch: "Not sent: the app's bundle ID does not match the server's Apple push setting.",
-  auth_error: "Not sent: Apple rejected the server's push key.",
-  education_scope: 'Not sent: push is turned off for education accounts.',
-  other: 'Not sent: the test could not be sent because of an unexpected error.',
-}
-
 /** Plain-words line for one device's test result. */
-export function describePushTestDevice(device: PushTestDevice): string {
-  const phone = device.token_fingerprint ? `Phone ending ${device.token_fingerprint}` : `Phone ${device.device_id}`
+export function describePushTestDevice(device: PushTestDevice, t = english): string {
+  const PUSH_TEST_COPY: Record<PushTestStatus, string> = {
+    sent: t('phoneTest.sent_check_the_phone'),
+    not_configured: t('phoneTest.push_unavailable'),
+    bad_device_token: t('phoneTest.push_rejected'),
+    topic_mismatch: t('phoneTest.push_mismatch'),
+    auth_error: t('phoneTest.push_key'),
+    education_scope: t('phoneTest.push_education'),
+    other: t('phoneTest.push_unexpected'),
+  }
+  const phone = device.token_fingerprint ? t('phoneTest.phone_ending_token_fingerprint', { token_fingerprint: device.token_fingerprint }) : t('phoneTest.phone_device_id', { device_id: device.device_id })
   const reason = device.status !== 'sent' && device.reason ? ` (${device.reason})` : ''
-  return `${phone}: ${PUSH_TEST_COPY[device.status] ?? PUSH_TEST_COPY.other}${reason}`
+  const status = Object.prototype.hasOwnProperty.call(PUSH_TEST_COPY, device.status) ? PUSH_TEST_COPY[device.status] : PUSH_TEST_COPY.other
+  return t('phoneTest.phone_status_reason', { phone, status, reason })
 }
 
 

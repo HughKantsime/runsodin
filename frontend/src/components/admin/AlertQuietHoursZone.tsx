@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { fetchAPI } from '../../api/client'
 import { Button, Card } from '../ui'
@@ -11,12 +12,13 @@ interface ZoneProps {
 }
 
 export function AlertQuietHoursZone({ zone, confirmed, confirm, pending, saving }: ZoneProps) {
+  const { t } = useTranslation()
   return <div className="text-sm space-y-1">
-    <p>{pending ? `Save settings to use ${zone} for alert quiet hours.` : `Alert quiet hours use ${confirmed ? zone : 'UTC'}.`}</p>
+    <p>{pending ? t('alertConfig.save_settings_to_use_zone_for_alert', { zone }) : t('alertConfig.alert_quiet_hours_use_value', { value: confirmed ? zone : 'UTC' })}</p>
     {!confirmed && <>
-      <p>These hours are still read as UTC. Confirm your time zone to apply them in local time. After confirmation, these hours will use {zone}.</p>
+      <p>{t('alertConfig.these_hours_are_still_read_as_utc', { zone })}</p>
       <Button type="button" variant="tertiary" size="sm" className="min-h-11 max-w-full whitespace-normal" disabled={saving} onClick={confirm}>
-        Confirm time zone ({zone})
+        {t('alertConfig.confirm_time_zone_zone', { zone })}
       </Button>
     </>}
   </div>
@@ -33,6 +35,7 @@ interface QuietHours {
 }
 
 export function FarmAlertQuietHours() {
+  const { t } = useTranslation()
   const [hours, setHours] = useState<QuietHours | null>(null)
   const [draft, setDraft] = useState<Partial<QuietHours>>({})
   const [error, setError] = useState('')
@@ -41,7 +44,7 @@ export function FarmAlertQuietHours() {
     let active = true
     fetchAPI<QuietHours>('/config/quiet-hours').then(data => {
       if (active) setHours(data)
-    }).catch(() => { if (active) setError('Could not load alert quiet hours.') })
+    }).catch(() => { if (active) setError(t('alertConfig.could_not_load_alert_quiet_hours')) })
     return () => { active = false }
   }, [])
 
@@ -55,7 +58,7 @@ export function FarmAlertQuietHours() {
       setHours(await fetchAPI<QuietHours>('/config/quiet-hours'))
       if (!changes.timezone_confirmed) setDraft({})
     } catch {
-      setError('Could not save quiet hours. Check the times and try again.')
+      setError(t('alertConfig.could_not_save_quiet_hours_check_the'))
     } finally {
       setSaving(false)
     }
@@ -72,22 +75,22 @@ export function FarmAlertQuietHours() {
   }
   const edit = (change: Partial<QuietHours>) => setDraft(previous => ({ ...previous, ...change }))
   return <Card padding="lg" className="mb-4 md:mb-6 space-y-2">
-    <h2 className="text-lg font-display font-semibold">Farm alert quiet hours</h2>
+    <h2 className="text-lg font-display font-semibold">{t('alertConfig.farm_alert_quiet_hours')}</h2>
     {error && <p role="alert">{error}</p>}
     {hours && <fieldset disabled={saving} className="min-w-0 space-y-3">
-      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.enabled} onChange={e => edit({ enabled: e.target.checked })} /> Enable farm alert quiet hours</label>
+      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.enabled} onChange={e => edit({ enabled: e.target.checked })} /> {t('alertConfig.enable_farm_alert_quiet_hours')}</label>
       {values.enabled && <>
         <div className="flex flex-wrap gap-4">
-          <label>Start <input className="min-h-11 max-w-full" type="time" value={values.start} onChange={e => edit({ start: e.target.value })} /></label>
-          <label>End <input className="min-h-11 max-w-full" type="time" value={values.end} onChange={e => edit({ end: e.target.value })} /></label>
+          <label>{t('jobTime.start')} <input className="min-h-11 max-w-full" type="time" value={values.start} onChange={e => edit({ start: e.target.value })} /></label>
+          <label>{t('jobTime.end')} <input className="min-h-11 max-w-full" type="time" value={values.end} onChange={e => edit({ end: e.target.value })} /></label>
         </div>
         <AlertQuietHoursZone zone={hours.local_timezone} confirmed={hours.timezone_confirmed}
           confirm={() => save({ timezone_confirmed: true })} saving={saving} />
-        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.digest ?? true} onChange={e => edit({ digest: e.target.checked })} /> Send a digest when quiet hours end</label>
-        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.critical_override ?? false} onChange={e => edit({ critical_override: e.target.checked })} /> Critical alerts ignore quiet hours</label>
+        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.digest ?? true} onChange={e => edit({ digest: e.target.checked })} /> {t('alertConfig.send_a_digest_when_quiet_hours_end')}</label>
+        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={values.critical_override ?? false} onChange={e => edit({ critical_override: e.target.checked })} /> {t('alertConfig.critical_alerts_ignore_quiet_hours')}</label>
       </>}
       <Button type="button" className="min-h-11" disabled={!Object.keys(draft).length || (values.enabled && !validWindow)}
-        onClick={saveDraft}>Save quiet hours</Button>
+        onClick={saveDraft}>{t('alertConfig.save_quiet_hours')}</Button>
     </fieldset>}
   </Card>
 }

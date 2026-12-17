@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { fetchAPI } from '../../api/client'
@@ -7,6 +8,7 @@ import minorUnits from '../../utils/currencyMinorUnits.json'
 export default function DisplayCurrencySetting({ saved, global, basis }: {
   saved: string | null; global: boolean; basis: 'organization' | 'global' | null
 }) {
+  const { t } = useTranslation()
   const [chosen, setChosen] = useState(saved ?? '')
   const cache = useQueryClient()
   const save = useMutation({
@@ -16,16 +18,16 @@ export default function DisplayCurrencySetting({ saved, global, basis }: {
     onSuccess: () => cache.invalidateQueries({ queryKey: ['config'] }),
   })
   return <Card padding="lg">
-    <label className="block font-semibold">Display currency
+    <label className="block font-semibold">{t('farmConfig.display_currency')}
       <select className="ml-3" value={chosen} onChange={e => setChosen(e.target.value)}>
-        <option value="">Not set</option>
+        <option value="">{t('farmConfig.not_set')}</option>
         {Object.keys(minorUnits).map(code => <option key={code}>{code}</option>)}
       </select>
     </label>
-    <p className="my-2 text-sm">{basis === 'organization' ? 'Set by your organization.' :
-      basis === 'global' ? 'Set for the installation.' : 'No display currency is set.'}</p>
-    <p className="my-2 text-sm">This currency labels amounts without converting them. Earlier estimates used the price settings in effect when they were saved.</p>
-    <Button onClick={() => save.mutate()} disabled={save.isPending || chosen === (saved ?? '')}>Save currency</Button>
+    <p className="my-2 text-sm">{basis === 'organization' ? t('farmConfig.set_by_your_organization') :
+      basis === 'global' ? t('farmConfig.set_for_the_installation') : t('farmConfig.no_display_currency_is_set')}</p>
+    <p className="my-2 text-sm">{t('farmConfig.this_currency_labels_amounts_without_converting_them')}</p>
+    <Button onClick={() => save.mutate()} disabled={save.isPending || chosen === (saved ?? '')}>{t('farmConfig.save_currency')}</Button>
     {save.isError && <p role="alert">{save.error.message}</p>}
   </Card>
 }

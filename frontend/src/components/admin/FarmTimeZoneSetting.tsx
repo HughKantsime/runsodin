@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Globe } from 'lucide-react'
@@ -6,15 +7,15 @@ import { config as configApi } from '../../api'
 import { Button } from '../ui'
 import { browserTimeZone, timeZoneChoices } from '../../utils/farmTime'
 
-const SOURCES: Record<string, string> = {
-  quiet_hours: 'the quiet-hours time zone',
-  server: "the server's TZ setting",
-  utc: 'UTC, because nothing else is set',
-}
-
 /** Settings > General: the one time zone the farm's "today" is counted in. With none saved the
  *  browser's zone is offered, unsaved; nothing is stored until the admin presses the button. */
 export default function FarmTimeZoneSetting({ config }: { config?: Record<string, unknown> }) {
+  const { t } = useTranslation()
+  const SOURCES: Record<string, string> = {
+    quiet_hours: t('farmConfig.the_quiet_hours_time_zone'),
+    server: t('farmConfig.the_server_s_tz_setting'),
+    utc: t('farmConfig.utc_because_nothing_else_is_set'),
+  }
   const queryClient = useQueryClient()
   const saved = (config?.farm_timezone as string | null | undefined) || ''
   const effective = config?.farm_timezone_effective as { zone?: string; source?: string } | undefined
@@ -27,19 +28,20 @@ export default function FarmTimeZoneSetting({ config }: { config?: Record<string
       queryClient.invalidateQueries({ queryKey: ['stats'] })
       queryClient.invalidateQueries({ queryKey: ['energy-tariff'] })
       queryClient.invalidateQueries({ queryKey: ['job-cost'] })
-      toast.success('Farm time zone saved')
+      toast.success(t('farmConfig.farm_time_zone_saved'))
     },
-    onError: (err: any) => toast.error('Save failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('general.save_failed_error', { error: err?.message || t('common.unknown_error') })),
   })
+  const source = effective?.source && Object.prototype.hasOwnProperty.call(SOURCES, effective.source) ? SOURCES[effective.source] : undefined
   if (!config) return null
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">
       <div className="flex items-center gap-2 md:gap-3 mb-4">
         <Globe size={18} className="text-[var(--brand-primary)]" />
-        <h2 id="settings-farm-timezone" className="text-lg md:text-xl font-display font-semibold scroll-mt-4">Farm time zone</h2>
+        <h2 id="settings-farm-timezone" className="text-lg md:text-xl font-display font-semibold scroll-mt-4">{t('general.farm_time_zone')}</h2>
       </div>
       <label htmlFor="farm-timezone" className="block text-sm text-[var(--brand-text-secondary)] mb-2">
-        Farm time zone: used for 'today', daily totals and quiet hours
+        {t('farmConfig.farm_time_zone_used_for_today_daily')}
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <select id="farm-timezone" value={zone} onChange={e => setZone(e.target.value)}
@@ -47,13 +49,16 @@ export default function FarmTimeZoneSetting({ config }: { config?: Record<string
           {timeZoneChoices(zone, saved, browserTimeZone()).map(z => <option key={z} value={z}>{z}</option>)}
         </select>
         <Button variant="primary" onClick={() => save.mutate(zone)} disabled={save.isPending || !zone || zone === saved}>
-          {saved ? 'Save farm time zone' : 'Save to use this for the whole farm'}
+          {saved ? t('farmConfig.save_farm_time_zone') : t('farmConfig.save_to_use_this_for_the_whole')}
         </Button>
       </div>
       <p className="text-xs text-[var(--brand-text-muted)] mt-2" data-testid="farm-timezone-status">
         {saved
-          ? `"Today" and daily totals start at midnight, ${saved} time.${zone !== saved ? ' Not saved yet.' : ''}`
-          : `Not set. ${zone} is your browser's time zone and is not saved yet. Until you save, "today" follows ${effective?.zone || 'UTC'}${effective?.source && SOURCES[effective.source] ? ` (${SOURCES[effective.source]})` : ''}.`}
+          ? t('farmConfig.today_and_daily_totals_start_at_midnight', { zone: saved })
+          : t('farmConfig.unsaved_zone', {
+            zone, effective: source ? `${effective?.zone || 'UTC'} (${source})` : effective?.zone || 'UTC',
+          })}
+        {saved && zone !== saved && t('farmConfig.not_saved_yet')}
       </p>
     </div>
   )

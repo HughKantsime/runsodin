@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import type { ReactNode } from 'react'
 import { AlertTriangle, Clock } from 'lucide-react'
 import { licenseExpiryMillis } from '../../LicenseContext'
@@ -21,11 +22,11 @@ export interface BannerLicense {
 export type BannerState = 'due' | 'not_renewed_yet' | 'canceled' | 'not_entitled'
 
 /** "November 18, 2026" in UTC (licenses end on UTC dates). Empty for no value. */
-export function formatLicenseDate(value: string | null | undefined): string {
+export function formatLicenseDate(value: string | null | undefined, formatLocale = 'en-US'): string {
   if (!value) return ''
   const ms = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value + 'T00:00:00Z') : licenseExpiryMillis(value)
   if (!Number.isFinite(ms)) return value
-  return new Date(ms).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
+  return new Date(ms).toLocaleDateString(formatLocale, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
 }
 
 /**
@@ -52,13 +53,14 @@ interface Props {
 }
 
 export default function LicenseRenewalBanner({ license, nowMs = Date.now(), actions }: Props) {
+  const { t, formatLocale } = useTranslation()
   const state = renewalBannerState(license, nowMs)
   if (!license || !state) return null
   const tier = license.tier_name || 'Pro'
-  const asOf = formatLicenseDate(license.last_refresh?.at)
+  const asOf = formatLicenseDate(license.last_refresh?.at, formatLocale)
   const manageLink = (
     <a href={MANAGE_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-medium underline">
-      Manage subscription
+      {t('licenseRenewalBanner.manage_subscription')}
     </a>
   )
 
@@ -66,29 +68,26 @@ export default function LicenseRenewalBanner({ license, nowMs = Date.now(), acti
   let body: ReactNode
   let extra: ReactNode = null
   if (state === 'due') {
-    title = 'Renewal due'
-    body = `Your ${tier} license file ends on ${formatLicenseDate(license.expires_at)}. If your subscription has renewed, click Refresh license to load the new file. This contacts the O.D.I.N. license portal once; offline servers can use the offline activation page instead.`
+    title = t('licenseRenewalBanner.renewal_due')
+    body = t('licenseRenewalBanner.your_tier_license_file_ends_on_value1', { tier, value1: formatLicenseDate(license.expires_at, formatLocale) })
   } else if (state === 'not_renewed_yet') {
-    title = 'Not renewed yet'
-    body = `As of your last refresh on ${asOf}, the license portal shows that your subscription has not renewed. If a payment was declined or is unpaid, update your card under Manage subscription, then refresh again.`
+    title = t('licenseRenewalBanner.not_renewed_yet')
+    body = t('licenseRenewalBanner.as_of_your_last_refresh_on_asof', { asOf })
     extra = manageLink
   } else if (state === 'canceled') {
     const endValue = license.last_refresh?.expires_at ?? license.expires_at
     const endMs = endValue ? (/^\d{4}-\d{2}-\d{2}$/.test(endValue) ? Date.parse(endValue + 'T00:00:00Z') + DAY : licenseExpiryMillis(endValue)) : NaN
-    const stop = Number.isFinite(endMs) && endMs <= nowMs ? 'stopped' : 'stop'
-    const stopSentence = endValue ? ` ${tier} features ${stop} on ${formatLicenseDate(endValue)}.` : ''
-    title = 'Subscription cancelled'
-    body = `As of your last refresh on ${asOf}, the license portal reports that your subscription was cancelled.${stopSentence} Nothing is deleted. You can resume your subscription under Manage subscription, then click Refresh license.`
+    const date = formatLicenseDate(endValue, formatLocale)
+    const stopSentence = !endValue ? '' : Number.isFinite(endMs) && endMs <= nowMs
+      ? t('licenseRenewalBanner.tier_features_stopped_on_date', { tier, date })
+      : t('licenseRenewalBanner.tier_features_stop_on_date', { tier, date })
+    title = t('licenseRenewalBanner.subscription_cancelled')
+    body = t('licenseRenewalBanner.as_of_your_last_refresh_on_asof_2', { asOf, stopSentence })
     extra = manageLink
   } else {
-    title = `${tier} has ended`
-    body = (
-      <>
-        As of your last refresh on {asOf}, the license portal reports that this license is no longer active. Nothing is deleted.
-        If you think this is a mistake, contact{' '}
-        <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium underline">{SUPPORT_EMAIL}</a>.
-      </>
-    )
+    title = t('licenseRenewalBanner.tier_has_ended', { tier })
+    const [before, after] = t('licenseRenewalBanner.as_of_your_last_refresh_on_asof_3', { asOf, email: '{email}' }).split('{email}')
+    body = <>{before}<a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium underline">{SUPPORT_EMAIL}</a>{after}</>
   }
 
   const ended = state === 'not_entitled'

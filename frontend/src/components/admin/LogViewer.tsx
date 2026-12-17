@@ -1,20 +1,7 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import Button from '../ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import { adminLogs } from '../../api'
-
-const LOG_SOURCES = [
-  { id: 'backend', label: 'Backend' },
-  { id: 'mqtt', label: 'MQTT' },
-  { id: 'moonraker', label: 'Moonraker' },
-  { id: 'prusalink', label: 'PrusaLink' },
-  { id: 'elegoo', label: 'Elegoo' },
-  { id: 'anycubic_lan', label: 'Anycubic LAN' },
-  { id: 'vision', label: 'Vision AI' },
-  { id: 'go2rtc', label: 'go2rtc' },
-  { id: 'timelapse', label: 'Timelapse' },
-  { id: 'reports', label: 'Reports' },
-  { id: 'supervisord', label: 'Supervisord' },
-]
 
 const LEVELS = ['ALL', 'DEBUG', 'INFO', 'WARNING', 'ERROR']
 
@@ -49,6 +36,30 @@ function highlight(line: string, keyword: string) {
 }
 
 export default function LogViewer() {
+  const { t } = useTranslation()
+  const LOG_SOURCES = [
+    { id: 'backend', label: t('logViewer.backend') },
+    { id: 'mqtt', label: 'MQTT' },
+    { id: 'moonraker', label: 'Moonraker' },
+    { id: 'prusalink', label: 'PrusaLink' },
+    { id: 'elegoo', label: 'Elegoo' },
+    { id: 'anycubic_lan', label: 'Anycubic LAN' },
+    { id: 'vision', label: 'Vision AI' },
+    { id: 'go2rtc', label: 'go2rtc' },
+    { id: 'timelapse', label: t('logViewer.timelapse') },
+    { id: 'reports', label: t('logViewer.reports') },
+    { id: 'supervisord', label: 'Supervisord' },
+  ]
+  const levelLabel = (code: string) => {
+    switch (code) {
+      case 'ALL': return t('logViewer.all')
+      case 'DEBUG': return t('logViewer.debug')
+      case 'INFO': return t('logViewer.info')
+      case 'WARNING': return t('logViewer.warning')
+      case 'ERROR': return t('logViewer.error')
+      default: return code
+    }
+  }
   const [acknowledged, setAcknowledged] = useState(false)
   const [source, setSource] = useState('backend')
   const [level, setLevel] = useState('ALL')
@@ -88,7 +99,7 @@ export default function LogViewer() {
       setHistory(previous)
       setAppliedSearch(search)
     } catch (failure) {
-      if (request === requestRef.current) setError(`Failed to load logs${failure instanceof Error ? ': ' + failure.message : ''}`)
+      if (request === requestRef.current) setError(failure instanceof Error ? t('logViewer.failed_to_load_logs_error', { error: failure.message }) : t('logViewer.failed_to_load_logs'))
     } finally {
       if (request === requestRef.current) setLoading(false)
     }
@@ -108,7 +119,7 @@ export default function LogViewer() {
     try {
       url = acknowledged ? await adminLogs.streamUrl(...args, true) : await adminLogs.streamUrl(...args)
     } catch (failure) {
-      if (request === requestRef.current) setError(`Failed to open stream: ${failure instanceof Error ? failure.message : 'Access refused'}`)
+      if (request === requestRef.current) setError(t('logViewer.failed_to_open_stream_error', { error: failure instanceof Error ? failure.message : t('logViewer.access_refused') }))
       return
     }
     if (request !== requestRef.current) return
@@ -142,13 +153,13 @@ export default function LogViewer() {
     <div className="space-y-3">
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={acknowledged} onChange={e => { setLines([]); setAcknowledged(e.target.checked) }} />
-        I acknowledge logs may contain controlled part names and details.
+        {t('logViewer.i_acknowledge_logs_may_contain_controlled_part')}
       </label>
       {/* Controls */}
       <div className="flex flex-wrap items-center gap-2">
         {/* Source selector */}
         <select
-          aria-label="Log source"
+          aria-label={t('logViewer.log_source')}
           value={source}
           onChange={(e) => setSource(e.target.value)}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm"
@@ -159,7 +170,7 @@ export default function LogViewer() {
         </select>
 
         {/* Level filter */}
-        <div className="flex gap-1">
+        <div className={t.locale === 'en' ? 'flex gap-1' : 'flex flex-wrap gap-1'}>
           {LEVELS.map(l => (
             <button
               key={l}
@@ -168,48 +179,48 @@ export default function LogViewer() {
                 level === l ? 'bg-[var(--brand-primary)] text-white' : 'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)]'
               }`}
             >
-              {l}
+              {levelLabel(l)}{t.locale !== 'en' && ` (${l})`}
             </button>
           ))}
         </div>
 
         {/* Search */}
-        <input aria-label="Search logs"
+        <input aria-label={t('logViewer.search_logs')}
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && loadLogs()}
-          placeholder="Search..."
+          placeholder={t('setupPrinter.search')}
           className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm w-40"
         />
 
         {/* Actions */}
         <button onClick={() => loadLogs()} className="px-2 py-1.5 rounded-md text-xs bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)]">
-          Refresh
+          {t('common.refresh')}
         </button>
         <button
           onClick={() => streaming ? stopStream() : startStream()}
           className={`px-2 py-1.5 rounded-md text-xs ${streaming ? 'bg-red-600/20 text-red-400' : 'bg-green-600/20 text-green-400'}`}
         >
-          {streaming ? 'Stop Stream' : 'Live Stream'}
+          {streaming ? t('logViewer.stop_stream') : t('logViewer.live_stream')}
         </button>
         <label className="flex items-center gap-1 text-xs text-[var(--brand-text-secondary)] ml-auto">
           <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} className="rounded" />
-          Auto-scroll
+          {t('logViewer.auto_scroll')}
         </label>
         <button onClick={() => setLines([])} className="px-2 py-1.5 rounded-md text-xs bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)] hover:bg-[var(--brand-input-bg)]">
-          Clear
+          {t('common.clear')}
         </button>
       </div>
 
       {error && <p role="alert">{error}</p>}
       <div className="flex items-center gap-2 text-sm">
         <Button variant="secondary" disabled={loading || streaming || search !== appliedSearch || history.length === 0}
-          onClick={() => loadLogs(history[history.length - 1], history.slice(0, -1))}>Newer logs</Button>
-        <span>Page {history.length + 1}</span>
+          onClick={() => loadLogs(history[history.length - 1], history.slice(0, -1))}>{t('logViewer.newer_logs')}</Button>
+        <span>{t('common.page', { page: history.length + 1 })}</span>
         <Button variant="secondary" disabled={loading || streaming || search !== appliedSearch || !nextCursor}
-          onClick={() => nextCursor && loadLogs(nextCursor, [...history, pageCursor])}>Older logs</Button>
-        {loading && <span role="status">Loading logs…</span>}
+          onClick={() => nextCursor && loadLogs(nextCursor, [...history, pageCursor])}>{t('logViewer.older_logs')}</Button>
+        {loading && <span role="status">{t('logViewer.loading_logs')}</span>}
       </div>
       {/* Log output */}
       <div
@@ -218,7 +229,7 @@ export default function LogViewer() {
         style={{ height: '500px' }}
       >
         {lines.length === 0 ? (
-          <span className="text-[var(--brand-text-muted)]">No log lines</span>
+          <span className="text-[var(--brand-text-muted)]">{t('logViewer.no_log_lines')}</span>
         ) : (
           lines.map((line, i) => {
             const lvl = detectLevel(line)

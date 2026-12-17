@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -6,15 +7,15 @@ import { AlertTriangle, Clock } from 'lucide-react'
 import { systemNotices, type SystemNotice } from '../../api/system'
 import { useOrg } from '../../contexts/OrgContext'
 
-const LINK_LABEL: Record<SystemNotice['kind'], string> = {
-  update_available: 'Release notes',
-  restore_quarantined: 'Open backups',
-  license_trial_ending: 'Open license',
-  license_expiring: 'Open license',
-}
-
 /** Dashboard notices for platform administrators. */
 export default function SystemNoticesBanner() {
+  const { t } = useTranslation()
+  const LINK_LABEL: Record<SystemNotice['kind'], string> = {
+    update_available: t('systemNoticesBanner.release_notes'),
+    restore_quarantined: t('systemNoticesBanner.open_backups'),
+    license_trial_ending: t('systemNoticesBanner.open_license'),
+    license_expiring: t('systemNoticesBanner.open_license'),
+  }
   const org = useOrg()
   const queryClient = useQueryClient()
   const [dismissing, setDismissing] = useState<string | null>(null)
@@ -62,7 +63,7 @@ export default function SystemNoticesBanner() {
             <div className="flex items-center gap-3 shrink-0">
               {notice.buy_url && (
                 <a href={notice.buy_url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium underline text-amber-200">
-                  {notice.kind === 'license_trial_ending' ? 'Buy Pro' : 'Renew license'}
+                  {notice.kind === 'license_trial_ending' ? t('systemNoticesBanner.buy_pro') : t('systemNoticesBanner.renew_license')}
                 </a>
               )}
               {notice.kind === 'update_available' ? (
@@ -70,7 +71,7 @@ export default function SystemNoticesBanner() {
                   {LINK_LABEL[notice.kind]}
                 </a>
               ) : <Link to={notice.link} className={linkClass}>
-                {LINK_LABEL[notice.kind] ?? 'Open'}
+                {LINK_LABEL[notice.kind] ?? t('systemNoticesBanner.open')}
               </Link>}
               {notice.dismissible && (
                 <button
@@ -79,7 +80,7 @@ export default function SystemNoticesBanner() {
                   disabled={dismissing === notice.kind}
                   className="text-xs font-medium text-amber-200 hover:text-amber-100 disabled:opacity-50"
                 >
-                  Dismiss
+                  {t('alerts.dismiss')}
                 </button>
               )}
             </div>

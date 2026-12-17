@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, the print archive and filament settlement, Jobs (including the timeline, reservations and traceability), Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools (including tags, filament library, demand, Spoolman and labels), sign-in, password reset, Settings (General, Notifications, security, organizations, quotas, retention, System, backups, integrations, reports, budgets and licenses), Permissions, audit logs, Branding and user administration use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -76,6 +76,31 @@ The menu, phone header, printer cards and layouts, printer details, printer setu
 | dispatch | Senden | Enviar | Invia | 送信 |
 | alerts | Meldungen | Alertas | Avvisi | アラート |
 | offline | Offline | Sin conexión | Offline | オフライン |
+| settings | Einstellungen | configuración | impostazioni | 設定 |
+| organization | Organisation | organización | organizzazione | 組織 |
+| group | Gruppe | grupo | gruppo | グループ |
+| role | Rolle | rol | ruolo | ロール |
+| permission | Berechtigung | permiso | permesso | 権限 |
+| quota | Kontingent | cuota | quota | 割り当て |
+| allow list | Zulassungsliste | lista de permitidos | elenco consentiti | 許可リスト |
+| audit log | Prüfprotokoll | registro de auditoría | registro di audit | 監査ログ |
+| retention | Aufbewahrung | conservación | conservazione | 保持 |
+| backup | Sicherung | copia de seguridad | backup | バックアップ |
+| restore | wiederherstellen | restaurar | ripristinare | 復元 |
+| webhook | Webhook | webhook | webhook | Webhook |
+| automation | Automatisierung | automatización | automazione | 自動化 |
+| license | Lizenz | licencia | licenza | ライセンス |
+| tier | Lizenzstufe | plan | piano | プラン |
+| trial | Testphase | periodo de prueba | periodo di prova | 試用期間 |
+| renewal | Verlängerung | renovación | rinnovo | 更新 |
+| budget | Budget | presupuesto | budget | 予算 |
+| chargeback | Kostenverrechnung | imputación de costes | addebito interno | 費用配賦 |
+| tariff | Tarif | tarifa | tariffa | 料金体系 |
+| quiet hours | Ruhezeit | horario de silencio | ore di silenzio | 静音時間帯 |
+| attended hours | Anwesenheitszeiten | horas con personal | orari di presenza | 在席時間 |
+| alert | Meldung | alerta | avviso | アラート |
+| notification | Benachrichtigung | notificación | notifica | 通知 |
+| branding | Branding | identidad de marca | branding | ブランド設定 |
 
 Keep the panel name **Dispatch Recovery** in English. A maintenance hold blocks the printer. It does not say that someone is servicing it. Use the same surface name in all clearance instructions. Temperature labels can use the usual word for the heated bed. Reserve Japanese 待機中 for an idle printer. For AMS sync, use German *Abgleich / abgleichen* and make it clear that ODIN reads the filament state from the printer.
 
@@ -94,4 +119,4 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
-The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. For printer setup it allows AI, X mm, Y mm, Tasmota (HTTP), Home Assistant and Moonraker / PrusaLink. Keep file names, ZIP manifests, profile contents and diffs, and server-supplied diagnostics unchanged. Timelapse-only screens are outside this scan. The exact list and scanned files are in `translations.test.ts`.
+The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. For Spools it also allows brand and material examples, code formats, units, paper sizes and file formats. For Jobs and Orders it allows carrier names, Square, SKU, SHA-256 and examples of order numbers, SKUs and store domains. Keep invoice PDFs, order tags, traceability documents, serial labels, email content and store payloads in their original form. Keep printed label content, export columns, user-defined fields and data values unchanged. For printer setup it allows AI, X mm, Y mm, Tasmota (HTTP), Home Assistant and Moonraker / PrusaLink. Keep file names, ZIP manifests, profile contents and diffs, and server-supplied diagnostics unchanged. Timelapse-only screens are outside this scan. Settings also allows example addresses, SMTP.SendAsApp and Microsoft 365. Keep tab IDs, anchors, time zones, currency codes, environment variable names, PowerShell commands and outgoing messages unchanged. The administration screens also allow protocol names, literal paths, license and credential examples, CSV headers, font samples and code examples. Keep stored role and permission codes, raw audit records and log lines, webhook previews and payloads, scheduled email and report content, exports, activation files and custom branding text unchanged. The exact list and scanned files are in `translations.test.ts`.

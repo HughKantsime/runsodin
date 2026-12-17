@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import SliceFactsBackfill from './SliceFactsBackfill'
 import UpdateSettings from './UpdateSettings'
 import PageState from '../ui/PageState'
@@ -26,6 +27,7 @@ function downloadExport(endpoint, filename) {
 }
 
 function NetworkTab() {
+  const { t } = useTranslation()
   const [hostIp, setHostIp] = useState('')
   const [detectedIp, setDetectedIp] = useState('')
   const [saving, setSaving] = useState(false)
@@ -66,20 +68,20 @@ function NetworkTab() {
     <Card padding="lg" className="mb-4 md:mb-6">
       <div className="flex items-center gap-2 md:gap-3 mb-4">
         <Wifi size={18} className="text-[var(--brand-primary)]" />
-        <h2 className="text-lg md:text-xl font-display font-semibold">Network & Camera Streaming</h2>
+        <h2 className="text-lg md:text-xl font-display font-semibold">{t('general.network_camera_streaming')}</h2>
       </div>
       <p className="text-[var(--brand-text-muted)] text-sm mb-4">
-        Configure the host IP address for WebRTC camera streaming. This should be the LAN IP of the server running O.D.I.N., reachable from your browser.
+        {t('general.configure_the_host_ip_address_for_webrtc')}
       </p>
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-[var(--brand-text-secondary)] mb-1.5">Host IP Address</label>
+          <label className="block text-sm font-medium text-[var(--brand-text-secondary)] mb-1.5">{t('general.host_ip_address')}</label>
           <div className="flex gap-2">
-            <Input aria-label="Host IP address"
+            <Input aria-label={t('general.host_ip_input')}
               type="text"
               value={hostIp}
               onChange={e => { setHostIp(e.target.value); setSaved(false) }}
-              placeholder="e.g. 192.168.1.100"
+              placeholder={t('general.e_g_192_168_1_100')}
               className="flex-1"
             />
             <Button
@@ -89,10 +91,10 @@ function NetworkTab() {
               disabled={!hostIp}
               onClick={handleSave}
             >
-              {saved ? 'Saved!' : 'Save'}
+              {saved ? t('general.saved') : t('common.save')}
             </Button>
           </div>
-          {detectedIp && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Auto-detected: {detectedIp} {detectedIp.startsWith('172.') && '(Docker internal — use your host LAN IP instead)'}</p>}
+          {detectedIp && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('system.auto_detected_ip', { ip: detectedIp })} {detectedIp.startsWith('172.') && t('system.docker_internal_use_your_host_lan_ip')}</p>}
         </div>
         {error && (
           <div className="p-3 bg-red-900/30 border border-red-700/50 rounded-md text-sm text-red-300">
@@ -100,7 +102,7 @@ function NetworkTab() {
           </div>
         )}
         <p className="text-xs text-[var(--brand-text-muted)]">
-          Without this setting, camera streams may show a black screen. The IP is used for WebRTC ICE candidates so your browser can connect to the go2rtc video relay. Changes take effect immediately.
+          {t('general.without_this_setting_camera_streams_may_show')}
         </p>
       </div>
     </Card>
@@ -108,6 +110,7 @@ function NetworkTab() {
 }
 
 function PrivacyDataCard() {
+  const { t } = useTranslation()
   const [exporting, setExporting] = useState(false)
   const [erasing, setErasing] = useState(false)
   const [confirmErase, setConfirmErase] = useState(false)
@@ -141,7 +144,7 @@ function PrivacyDataCard() {
     try {
       const userId = await getCurrentUserId()
       if (!userId) {
-        setMessage({ type: 'error', text: 'Could not determine user ID' })
+        setMessage({ type: 'error', text: t('system.could_not_determine_user_id') })
         return
       }
       const data = await gdpr.exportData(userId)
@@ -154,9 +157,9 @@ function PrivacyDataCard() {
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      setMessage({ type: 'success', text: 'Data exported successfully' })
+      setMessage({ type: 'success', text: t('system.data_exported_successfully') })
     } catch (err) {
-      setMessage({ type: 'error', text: err.message || 'Export failed' })
+      setMessage({ type: 'error', text: err.message || t('stock.export_failed') })
     } finally {
       setExporting(false)
     }
@@ -168,7 +171,7 @@ function PrivacyDataCard() {
     try {
       const userId = await getCurrentUserId()
       if (!userId) {
-        setMessage({ type: 'error', text: 'Could not determine user ID' })
+        setMessage({ type: 'error', text: t('system.could_not_determine_user_id') })
         return
       }
       await gdpr.eraseData(userId)
@@ -177,7 +180,7 @@ function PrivacyDataCard() {
       await clearSensitiveBrowserState()
       window.location.href = '/login'
     } catch (err) {
-      setMessage({ type: 'error', text: err.message || 'Erase failed' })
+      setMessage({ type: 'error', text: err.message || t('system.erase_failed') })
     } finally {
       setErasing(false)
       setConfirmErase(false)
@@ -188,14 +191,14 @@ function PrivacyDataCard() {
     <Card padding="lg" className="mb-4 md:mb-6">
       <div className="flex items-center gap-2 md:gap-3 mb-4">
         <Shield size={18} className="text-[var(--brand-primary)]" />
-        <h2 className="text-lg md:text-xl font-display font-semibold">Privacy & Data</h2>
+        <h2 className="text-lg md:text-xl font-display font-semibold">{t('system.privacy_data')}</h2>
       </div>
       <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-        Export or erase your personal data in compliance with GDPR. Exported data includes your profile, jobs, sessions, and preferences.
+        {t('system.export_or_erase_your_personal_data_in')}
       </p>
       <div className="flex flex-wrap gap-3">
         <Button variant="primary" icon={Download} loading={exporting} onClick={handleExport}>
-          Export My Data
+          {t('system.export_my_data')}
         </Button>
         {confirmErase ? (
           <div
@@ -207,17 +210,17 @@ function PrivacyDataCard() {
               if (event.key === 'Escape') setConfirmErase(false)
             }}
           >
-            <span id="erase-confirmation-title" className="sr-only">Confirm permanent erasure of your ODIN account data</span>
+            <span id="erase-confirmation-title" className="sr-only">{t('system.confirm_permanent_erasure_of_your_odin_account')}</span>
             <Button ref={confirmEraseRef} variant="danger" icon={Trash2} loading={erasing} onClick={handleErase}>
-              Confirm Erase
+              {t('system.confirm_erase')}
             </Button>
             <Button variant="tertiary" onClick={() => setConfirmErase(false)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
           </div>
         ) : (
           <Button ref={eraseButtonRef} variant="danger" icon={Trash2} onClick={() => setConfirmErase(true)} className="bg-red-900/50 hover:bg-red-800/50 text-red-300 border border-red-700/50">
-            Erase My Data
+            {t('system.erase_my_data')}
           </Button>
         )}
       </div>
@@ -227,13 +230,14 @@ function PrivacyDataCard() {
         </div>
       )}
       <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-        Erasing your data is permanent. Your account will be anonymized and you will be logged out.
+        {t('system.erasing_your_data_is_permanent_your_account')}
       </p>
     </Card>
   )
 }
 
 function InstallAppCard() {
+  const { t } = useTranslation()
   const [deferredPrompt, setDeferredPrompt] = useState(null)
   const [installed, setInstalled] = useState(false)
 
@@ -250,8 +254,8 @@ function InstallAppCard() {
     return (
       <div className="flex items-center gap-2 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">
         <Smartphone size={18} className="text-green-400" />
-        <span className="font-display font-semibold">App Installed</span>
-        <span className="text-[var(--brand-text-muted)] text-sm ml-auto">Running as standalone app</span>
+        <span className="font-display font-semibold">{t('system.app_installed')}</span>
+        <span className="text-[var(--brand-text-muted)] text-sm ml-auto">{t('system.running_as_standalone_app')}</span>
       </div>
     )
   }
@@ -262,15 +266,15 @@ function InstallAppCard() {
     <div className="flex items-center gap-2 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">
       <Smartphone size={18} className="text-[var(--brand-primary)]" />
       <div>
-        <span className="font-display font-semibold">Install App</span>
-        <p className="text-[var(--brand-text-muted)] text-sm">Add O.D.I.N. to your home screen for quick access</p>
+        <span className="font-display font-semibold">{t('system.install_app')}</span>
+        <p className="text-[var(--brand-text-muted)] text-sm">{t('system.add_o_d_i_n_to_your')}</p>
       </div>
       <Button
         variant="primary"
         onClick={() => { deferredPrompt.prompt(); deferredPrompt.userChoice.then(() => setDeferredPrompt(null)) }}
         className="ml-auto"
       >
-        Install
+        {t('system.install')}
       </Button>
     </div>
   )
@@ -278,24 +282,27 @@ function InstallAppCard() {
 
 /** Which ODIN this is. It used to sit in the sidebar footer. */
 function AboutVersion() {
+  const { t } = useTranslation()
   return (
     <p className="text-xs text-[var(--brand-text-muted)] mb-4 md:mb-6" data-testid="about-version">
-      O.D.I.N. version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'unknown'}
+      {t('system.o_d_i_n_version_version', { version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : t('slot.unknown') })}
     </p>
   )
 }
 
 function AuditLogLink() {
+  const { t } = useTranslation()
   return (
     <a href="/audit" className="flex items-center gap-2 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6 hover:bg-[var(--brand-input-bg)]/50 transition-colors">
       <FileText size={18} className="text-[var(--brand-primary)]" />
-      <span className="font-display font-semibold">Audit Log</span>
-      <span className="text-[var(--brand-text-muted)] text-sm ml-auto">View full audit log &rarr;</span>
+      <span className="font-display font-semibold">{t('auditLogs.audit_log')}</span>
+      <span className="text-[var(--brand-text-muted)] text-sm ml-auto">{t('system.view_full_audit_log')}</span>
     </a>
   )
 }
 
 export default function SystemTab() {
+  const { t, formatLocale } = useTranslation()
   const analyticsLicensed = useLicense().hasFeature('analytics')
   const [bundlePending, setBundlePending] = useState(false)
   const [bundleError, setBundleError] = useState('')
@@ -306,9 +313,9 @@ export default function SystemTab() {
     setBundlePending(true)
     setBundleError('')
     try {
-      await adminBundle.download()
+      await adminBundle.download(t)
     } catch (err) {
-      setBundleError(err instanceof Error ? err.message : 'Could not download support bundle. Please try again.')
+      setBundleError(err instanceof Error ? err.message : t('system.could_not_download_support_bundle_please_try'))
     } finally {
       bundleInFlight.current = false
       setBundlePending(false)
@@ -335,7 +342,7 @@ export default function SystemTab() {
 
   const formatDate = (dateStr) => {
     const d = parseServerDate(dateStr)
-    return d.toLocaleDateString('en-US', {
+    return d.toLocaleDateString(formatLocale ?? 'en-US', {
       month: 'short', day: 'numeric', year: 'numeric',
       hour: '2-digit', minute: '2-digit'
     })
@@ -345,19 +352,19 @@ export default function SystemTab() {
     mutationFn: backupsApi.create,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['backups'] })
-      toast.success('Backup created')
+      toast.success(t('system.backup_created'))
     },
-    onError: (err: any) => toast.error('Backup failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('system.backup_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   const stageBackup = useMutation({
-    mutationFn: backupsApi.stage,
+    mutationFn: (filename: string) => backupsApi.stage(filename, t),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['backups'] })
       queryClient.invalidateQueries({ queryKey: ['system-notices'] })
-      toast.success('Restore validated and staged. Restart ODIN to apply it.')
+      toast.success(t('system.restore_validated_and_staged_restart_odin_to'))
     },
-    onError: (err: any) => toast.error('Stage restore failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('system.stage_restore_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   const deleteBackup = useMutation({
@@ -367,7 +374,7 @@ export default function SystemTab() {
       queryClient.invalidateQueries({ queryKey: ['system-notices'] })
       setDeleteConfirm(null)
     },
-    onError: (err: any) => toast.error('Delete backup failed: ' + (err?.message || 'Unknown error')),
+    onError: (err: any) => toast.error(t('system.delete_backup_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   return (
@@ -376,24 +383,24 @@ export default function SystemTab() {
       <Card padding="lg" className="mb-4 md:mb-6">
         <div className="flex items-center gap-2 md:gap-3 mb-4">
           <Database size={18} className="text-[var(--brand-primary)]" />
-          <h2 className="text-lg md:text-xl font-display font-semibold">Database</h2>
+          <h2 className="text-lg md:text-xl font-display font-semibold">{t('system.database')}</h2>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
             <div className="text-xl md:text-2xl font-bold">{statsData?.printers?.total || 0}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Printers</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('nav.printers')}</div>
           </div>
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
             <div className="text-xl md:text-2xl font-bold">{statsData?.models || 0}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Models</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('nav.models')}</div>
           </div>
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
             <div className="text-xl md:text-2xl font-bold">{(statsData?.jobs?.pending || 0) + (statsData?.jobs?.scheduled || 0) + (statsData?.jobs?.printing || 0)}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Active Jobs</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('system.active_jobs')}</div>
           </div>
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
             <div className="text-xl md:text-2xl font-bold">{statsData?.jobs?.completed || 0}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Completed</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('jobs.completed')}</div>
           </div>
         </div>
       </Card>
@@ -401,10 +408,10 @@ export default function SystemTab() {
       <TroubleshootingPanel />
 
       <Card padding="lg" className="mb-4 md:mb-6">
-        <h2 className="text-lg font-display font-semibold mb-2">Support bundle</h2>
-        <p className="text-sm text-[var(--brand-text-muted)] mb-3">Download diagnostic information and redacted logs to review before sharing with support.</p>
+        <h2 className="text-lg font-display font-semibold mb-2">{t('system.support_bundle')}</h2>
+        <p className="text-sm text-[var(--brand-text-muted)] mb-3">{t('system.download_diagnostic_information_and_redacted_logs_to')}</p>
         <Button variant="secondary" icon={Download} disabled={bundlePending} onClick={downloadSupportBundle}>
-          {bundlePending ? 'Preparing support bundle...' : 'Download support bundle'}
+          {bundlePending ? t('system.preparing_support_bundle') : t('system.download_support_bundle')}
         </Button>
         {bundleError && <p role="alert" className="text-sm text-red-400 mt-2">{bundleError}</p>}
       </Card>
@@ -414,10 +421,10 @@ export default function SystemTab() {
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div className="flex items-center gap-2 md:gap-3">
             <HardDrive size={18} className="text-[var(--brand-primary)]" />
-            <h2 className="text-lg md:text-xl font-display font-semibold">Database Backups</h2>
+            <h2 className="text-lg md:text-xl font-display font-semibold">{t('alerts.backups')}</h2>
           </div>
           <Button variant="primary" icon={Plus} loading={createBackup.isPending} onClick={() => createBackup.mutate()}>
-            Create Backup
+            {t('system.create_backup')}
           </Button>
         </div>
 
@@ -425,7 +432,7 @@ export default function SystemTab() {
           <div className="mb-4 p-3 bg-green-500/10 border border-green-500/30 rounded-md flex items-center gap-2">
             <CheckCircle size={16} className="text-green-400 shrink-0" />
             <span className="text-green-200 text-sm">
-              Backup created: {createBackup.data?.filename} ({formatSize(createBackup.data?.size_bytes || 0)})
+              {t('system.backup_created_file_size', { file: createBackup.data?.filename ?? '', size: formatSize(createBackup.data?.size_bytes || 0) })}
             </span>
           </div>
         )}
@@ -433,17 +440,17 @@ export default function SystemTab() {
         {createBackup.isError && (
           <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-md flex items-center gap-2">
             <AlertTriangle size={16} className="text-red-400 shrink-0" />
-            <span className="text-red-200 text-sm">Failed to create backup</span>
+            <span className="text-red-200 text-sm">{t('system.failed_to_create_backup')}</span>
           </div>
         )}
 
         {backupsLoading && (
-          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">Loading backups...</PageState>
+          <PageState kind="loading" className="text-center text-[var(--brand-text-secondary)] py-6 text-sm">{t('system.loading_backups')}</PageState>
         )}
 
         {!backupsLoading && (!backups || backups.length === 0) && (
           <PageState kind="empty" className="text-center text-[var(--brand-text-muted)] py-6 text-sm">
-            No backups yet. Create your first backup to protect your data.
+            {t('system.no_backups_yet_create_your_first_backup')}
           </PageState>
         )}
 
@@ -452,43 +459,43 @@ export default function SystemTab() {
             {backups.map((backup) => (
               <div
                 key={backup.filename}
-                className="flex items-center justify-between p-3 bg-[var(--brand-input-bg)] rounded-md gap-3"
+                className={t.locale === 'en' ? 'flex items-center justify-between p-3 bg-[var(--brand-input-bg)] rounded-md gap-3' : 'flex flex-wrap items-center justify-between p-3 bg-[var(--brand-input-bg)] rounded-md gap-3'}
               >
-                <div className="min-w-0 flex-1">
+                <div className={t.locale === 'en' ? 'min-w-0 flex-1' : 'min-w-0 flex-1 basis-40'}>
                   <div className="text-sm text-[var(--brand-text-primary)] font-mono truncate">{backup.filename}</div>
                   <div className="text-xs text-[var(--brand-text-secondary)] mt-0.5">
                     {formatSize(backup.size_bytes)} · {formatDate(backup.created_at)}
                   </div>
                   {backup.quarantined && (
                     <PageState kind="error" role="alert" className="mt-1 text-xs text-amber-300">
-                      <span className="font-medium">Restore not applied (database unchanged).</span> {backup.reason} {backup.action}
+                      <span className="font-medium">{t('system.restore_not_applied_database_unchanged')}</span> {backup.reason} {backup.action}
                     </PageState>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className={t.locale === 'en' ? 'flex items-center gap-2 shrink-0' : 'flex flex-wrap items-center gap-2 shrink-0 max-w-full'}>
                   {backup.quarantined && (
                     <Button variant="secondary" size="sm" loading={stageBackup.isPending} onClick={() => stageBackup.mutate(backup.filename)}>
-                      Stage again
+                      {t('system.stage_again')}
                     </Button>
                   )}
                   <Button
                     variant="tertiary"
                     size="icon"
                     icon={Download}
-                    onClick={() => backupsApi.download(backup.filename)}
-                    title="Download backup"
+                    onClick={() => backupsApi.download(backup.filename, false, t)}
+                    title={t('system.download_backup')}
                   />
                   {backup.audit_keys && <Button variant="secondary" size="sm"
-                    onClick={() => backupsApi.download(backup.filename, true)}>
-                    Download with audit keys
+                    onClick={() => backupsApi.download(backup.filename, true, t)}>
+                    {t('system.download_with_audit_keys')}
                   </Button>}
                   {deleteConfirm === backup.filename ? (
                     <div className="flex items-center gap-1">
                       <Button variant="danger" size="sm" loading={deleteBackup.isPending} onClick={() => deleteBackup.mutate(backup.filename)}>
-                        Confirm
+                        {t('common.confirm')}
                       </Button>
                       <Button variant="tertiary" size="sm" onClick={() => setDeleteConfirm(null)}>
-                        Cancel
+                        {t('common.cancel')}
                       </Button>
                     </div>
                   ) : (
@@ -497,7 +504,7 @@ export default function SystemTab() {
                       size="icon"
                       icon={Trash2}
                       onClick={() => setDeleteConfirm(backup.filename)}
-                      title="Delete backup"
+                      title={t('system.delete_backup')}
                       className="hover:bg-red-900 hover:text-red-400"
                     />
                   )}
@@ -508,7 +515,7 @@ export default function SystemTab() {
         )}
 
         <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-          Backups use SQLite's online backup API — safe to create while the system is running.
+          {t('system.backups_use_sqlite_s_online_backup_api')}
         </p>
         <div className="border-t border-[var(--brand-card-border)] mt-4 pt-4">
           <BackupRestore />
@@ -519,23 +526,23 @@ export default function SystemTab() {
       <Card padding="lg" className="mb-4 md:mb-6">
         <div className="flex items-center gap-2 md:gap-3 mb-4">
           <FileSpreadsheet size={18} className="text-[var(--brand-primary)]" />
-          <h2 className="text-lg md:text-xl font-display font-semibold">Data Export</h2>
+          <h2 className="text-lg md:text-xl font-display font-semibold">{t('system.data_export')}</h2>
         </div>
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          Export your data as CSV files for analysis, reporting, or backup purposes.
+          {t('system.export_your_data_as_csv_files_for')}
         </p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <Button variant="secondary" icon={Download} onClick={() => downloadExport('/api/export/jobs', 'jobs_export.csv')} fullWidth className="py-3">
-            Jobs
+            {t('nav.jobs')}
           </Button>
           <Button variant="secondary" icon={Download} onClick={() => downloadExport('/api/export/models', 'models_export.csv')} fullWidth className="py-3">
-            Models
+            {t('nav.models')}
           </Button>
           <Button variant="secondary" icon={Download} onClick={() => downloadExport('/api/export/spools', 'spools_export.csv')} fullWidth className="py-3">
-            Spools
+            {t('nav.spools')}
           </Button>
           <Button variant="secondary" icon={Download} onClick={() => downloadExport('/api/export/filament-usage', 'filament_usage_export.csv')} fullWidth className="py-3">
-            Filament Usage
+            {t('system.filament_usage')}
           </Button>
         </div>
       </Card>
