@@ -191,6 +191,8 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/profiles/{profile_id}/apply"),
         ("POST", "/api/printers/{printer_id}/plate-cleared"),
         ("POST", "/api/printers/{printer_id}/ams/refresh"),
+        ("POST", "/api/printers/{printer_id}/ams/{unit}/drying/start"),
+        ("POST", "/api/printers/{printer_id}/ams/{unit}/drying/stop"),
         ("PUT", "/api/printers/{printer_id}/ams/{ams_id}/slots/{slot_id}"),
         ("POST", "/api/printers/{printer_id}/nozzle"),
         ("PATCH", "/api/printers/{printer_id}/nozzle/{nozzle_id}/retire"),

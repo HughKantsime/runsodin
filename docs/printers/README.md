@@ -7,3 +7,13 @@
 - [Creality K1](creality-k1.md)
 - [Moonraker discovery](moonraker-discovery.md)
 - [Confirming a clear build plate](plate-cleared.md)
+
+## AMS drying (Experimental)
+
+You can start and stop drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. We have not tried this on a real printer yet.
+
+A platform administrator can turn on **Allow starting AMS drying (Experimental)** in **Settings → General** for the whole installation. This lets anyone who can edit the printer turn on the AMS heater while the printer is idle.
+
+Check the filament in every slot first. Choose **Dry filament** and review the temperature and hours before choosing **Dry**. The filament with the lowest temperature limit sets the limit for the entire unit. ODIN uses 45 °C for unrecognized materials. If the button is unavailable, the explanation appears beside it.
+
+**Stop drying** sends a request immediately, even during a print or with starting turned off. Check the AMS if the printer does not answer. It may still be heating. The printer card shows the last reported status, so a change can take time to appear. For rack printers, use the printer itself.

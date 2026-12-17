@@ -129,7 +129,8 @@ BASELINE = {
                         'spool_change_pending': False, 'observed_state': None, 'externally_fed': False,
                         'rack_filament': None, 'preset': None, 'brand': None, 'material_type': 'PLA',
                         'display_name': None, 'mapping_status': None, 'external_spool_id': None}], []),
-    'ams/current': (3, 200, {'printer_id': 10, 'units': []}, []),
+    # Stop availability includes the rack check even before the first AMS sample.
+    'ams/current': (4, 200, {'printer_id': 10, 'units': [], 'can_stop_drying': True}, []),
     'ams/environment': (3, 200, {'printer_id': 10, 'hours': 24, 'units': {}, 'humidity_unit': 'level'}, []),
     'timelapse-status': (2, 200, {'enabled': False, 'capturing': False, 'print_job_id': None,
                                    'started_at': None, 'frames_captured': 0, 'last_frame_at': None,
@@ -317,7 +318,10 @@ def test_t2_locked(engines, monkeypatch):
     db = engines
     client, calls, actor = setup_routes(db, monkeypatch)
     for name in (*READS[2:], 'plate-cleared'):
-        assert recorded_body(name, request(client, name)) == BASELINE[name][2]
+        expected = BASELINE[name][2]
+        if name == 'ams/current':
+            expected = dict(expected, can_stop_drying=False)
+        assert recorded_body(name, request(client, name)) == expected
     for name in COMMANDS:
         if name == 'camera/rediscover':
             use_klipper(db)

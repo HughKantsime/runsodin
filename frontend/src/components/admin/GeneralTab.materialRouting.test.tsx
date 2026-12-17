@@ -184,3 +184,15 @@ it('allows turning off saved idle starts while automatic sending is off', async 
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ idle_start: false })))
 })
+
+it('saves only the Experimental AMS start setting and explains the heater', async () => {
+  api.config = {}
+  mount()
+  const toggle = await screen.findByRole('checkbox', { name: 'Allow starting AMS drying (Experimental)' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAccessibleDescription(/turns on a heater/)
+  fireEvent.click(toggle)
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith({ allow_ams_drying_start: true }))
+  await waitFor(() => expect(toggle).toBeChecked())
+})

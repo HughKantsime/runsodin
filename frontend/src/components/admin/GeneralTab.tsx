@@ -311,6 +311,15 @@ export default function GeneralTab() {
     onError: (err: any) => toast.error('Save failed: ' + (err?.message || 'Unknown error')),
   })
 
+  const drying = useMutation({
+    mutationFn: (enabled: boolean) => configApi.update({ allow_ams_drying_start: enabled }),
+    retry: false,
+    onSuccess: (_, enabled) => {
+      queryClient.setQueryData<AppConfig>(['config'], old => ({ ...old, allow_ams_drying_start: enabled }))
+      queryClient.invalidateQueries({ queryKey: ['ams-current'] })
+    },
+  })
+
   const testSpoolman = useMutation({
     mutationFn: () => configApi.testSpoolman(),
     onError: (err: any) => toast.error('Spoolman test failed: ' + (err?.message || 'Unknown error')),
@@ -480,6 +489,24 @@ export default function GeneralTab() {
       {principal?.role === 'admin' && configData && <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />}
       <FarmTimeZoneSetting config={configData} />
       {principal?.role === 'admin' && <EnergyTariffSetting />}
+
+      {isSuperadmin && (
+        <section className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">
+          <label className="flex items-center gap-3 min-h-11 cursor-pointer font-semibold">
+            <input type="checkbox" className="h-6 w-6 shrink-0" checked={configData?.allow_ams_drying_start === true}
+              disabled={!configData || drying.isPending} aria-describedby="ams-drying-help"
+              onChange={event => drying.mutate(event.target.checked)} />
+            Allow starting AMS drying (Experimental)
+          </label>
+          <p id="ams-drying-help" className="text-sm text-[var(--brand-text-secondary)]">
+            People who can edit printers can start drying in an AMS 2 Pro or AMS HT while the printer is idle.
+            This applies to all printers and turns on a heater. We have not tried it on a real printer yet.
+            You can still stop drying when this setting is off.
+          </p>
+          {drying.isPending && <p role="status">Saving…</p>}
+          {drying.isError && <p role="alert">Could not save the drying setting. Try again.</p>}
+        </section>
+      )}
 
       {/* Scheduler Settings */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">

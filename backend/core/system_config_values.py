@@ -56,3 +56,16 @@ def read_config_mapping(db, key):
         except ValueError:
             return {}
     return data if isinstance(data, dict) else {}
+
+
+def ams_drying_enabled(db):
+    from core.models import SystemConfig
+    row = db.get(SystemConfig, 'allow_ams_drying_start')
+    return row is not None and row.value is True
+
+
+def set_ams_drying(db, enabled, actor):
+    from core.models import SystemConfig
+    previous = ams_drying_enabled(db)
+    db.merge(SystemConfig(key='allow_ams_drying_start', value=enabled))
+    return {'from': previous, 'to': enabled, 'actor_token_id': actor.get('_token_id')}

@@ -18,6 +18,7 @@ import { displayName } from '../../utils/displayName'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import InstalledNozzles from '../../components/printers/InstalledNozzles'
 import PowerBlockerCard from '../../components/printers/PowerBlockerCard'
+import AmsDryingControls from '../../components/printers/AmsDryingControls'
 import TraySettings from '../../components/printers/TraySettings'
 import PauseCause from '../../components/printers/PauseCause'
 import { SupportLevelBadge, ExperimentalOptIn } from '../../components/printers/SupportLevel'
@@ -142,6 +143,7 @@ export default function PrinterDetail() {
       {!isP3C(printer) && !printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} printer={printer} />}
       {foundry && <PrinterDetailOverview printer={printer} />}
       {(!foundry || rack) && <div className="mb-6"><FilamentSlotsPanel printer={printer} rackDetail={rack} /></div>}
+      <AmsDryingControls key={printer.id} printer={printer} />
       {!printer.unidentified_rack && online && controlActivity(printer) && printer.api_type === 'bambu'
         && canDo('printers.edit') && ['operator', 'admin'].includes(getCurrentUser()?.role || '') && (
         <div className="mb-4"><Button variant="secondary" className="min-h-11" onClick={() => setSkipOpen(true)}>Skip objects</Button></div>

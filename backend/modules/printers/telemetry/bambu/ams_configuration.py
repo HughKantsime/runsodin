@@ -50,7 +50,7 @@ def _host(value):
     return value
 
 
-def load_ams_configuration(db, printer_id):
+def load_ams_configuration(db, printer_id, *, stopping_drying=False):
     """Load current facts. Caller must hold authority/transaction locks separately.
 
     No crypto.decrypt legacy plaintext fallback. No writes or network actions. Fixed TLS/8883 real-printer transport;
@@ -67,9 +67,9 @@ def load_ams_configuration(db, printer_id):
         owner = row['org_id']
         if owner is not None and (type(owner) is not int or owner <= 0):
             raise ValueError()
-        if _flag(row['shared']):
+        if not stopping_drying and _flag(row['shared']):
             raise AMSConfigurationUnavailable('Shared printers cannot be configured this way')
-        if not _flag(row['is_active']):
+        if not stopping_drying and not _flag(row['is_active']):
             raise ValueError()
         host = _host(row['api_host'])
         ciphertext = row['api_key']

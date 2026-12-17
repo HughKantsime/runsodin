@@ -3,9 +3,11 @@ import json
 import secrets
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 
 from core.printer_utils import is_idle_state
+from modules.printers.ams_drying_lease import LeaseUnavailable
 from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
 
 NOT_IDLE = 'The printer is no longer idle. Wait until it is idle and try again.'
@@ -24,6 +26,15 @@ class TraySettingAdapter(BambuCommandAdapter):
         self.status_requested = False
         self.status_received = threading.Event()
         self.disconnected = threading.Event()
+        self.drying_start = None
+        self.drying_unit = None
+        self.hardware_id = None
+        self.incomplete = deque(maxlen=20)
+        self.drying_report = None
+        self.lease = None
+        self.cancelled = False
+        self.report_changed = threading.Event()
+        self.drying_sent = False
         self.target = None
         self.sequence = None
         self.reply = None
@@ -49,6 +60,30 @@ class TraySettingAdapter(BambuCommandAdapter):
         if reason_codes and all(getattr(code, 'value', code) < 128 for code in reason_codes):
             self.subscribed.set()
 
+    def _drying_status(self, packet):
+        from modules.printers.ams_drying import RACK, resolve_unit, safety_changed
+        if self.drying_report is not None:
+            if self.drying_start and safety_changed(self.drying_report, packet):
+                self.report_changed.set()
+            return
+        unit, reason = resolve_unit(packet, self.drying_unit, self.drying_start, self.hardware_id)
+        full = isinstance(packet.get('gcode_state'), str)
+        ready = unit is not None and 'info' in unit and 'fun2' in packet
+        if self.drying_start:
+            ready = ready and full and 'dry_sf_reason' in unit
+        if ready or reason == RACK:
+            self.drying_report = packet
+            self.status_received.set()
+        elif packet:
+            self.incomplete.append((packet, unit is not None))
+
+    def selected_report(self):
+        with self._lock:
+            if self.drying_report is None and self.incomplete:
+                self.drying_report = next((p for p, resolved in reversed(self.incomplete) if resolved),
+                                          self.incomplete[-1][0])
+            return self.drying_report
+
     def _on_message(self, client, userdata, message):
         after_request = self.status_requested
         if getattr(message, 'retain', False):
@@ -59,12 +94,19 @@ class TraySettingAdapter(BambuCommandAdapter):
             if isinstance(state, str):
                 if not is_idle_state(state):
                     self.not_idle.set()
-                if after_request:
+                if after_request and self.drying_start is None:
                     self.status_received.set()
             with self._lock:
+                if after_request and self.drying_start is not None and not self.drying_sent:
+                    self._drying_status(packet)
                 if self.target is None or self.replied.is_set():
                     return
-                if self.sequence is not None:
+                if self.drying_start is not None:
+                    if (not self.drying_sent or packet.get('command') != 'ams_filament_drying'
+                            or str(packet.get('sequence_id')) != self.sequence
+                            or str(packet.get('ams_id', self.target)) != str(self.target)):
+                        return
+                elif self.sequence is not None:
                     if (packet.get('command') != 'ams_get_rfid'
                             or str(packet.get('sequence_id')) != self.sequence
                             or any(key in packet and str(packet[key]) != str(value)
@@ -75,22 +117,39 @@ class TraySettingAdapter(BambuCommandAdapter):
                     return
                 if isinstance(packet.get('result'), (str, int)):
                     self.reply = {key: packet.get(key) for key in ('result', 'reason')}
+                    if self.drying_start is not None and self.reply['reason'] is None:
+                        self.reply['reason'] = packet.get('dry_sf_reason')
                     self.replied.set()
         except (ValueError, TypeError, AttributeError, OverflowError):
             return
 
     def _publish_message(self, topic, encoded):
-        if self.disconnected.is_set() or (self.sequence is not None and self.not_idle.is_set()):
+        if self.disconnected.is_set() or (
+                self.sequence is not None and self.drying_start is not False and self.not_idle.is_set()):
             return None
         if self.target is None:
             # Only pushall precedes the first exchange. Arm at the MQTT call
             # because the report can arrive before publish() returns.
             self.status_requested = True
+        elif self.drying_start is not None:
+            if self.report_changed.is_set() or self.drying_sent:
+                return None
+            if self.lease:
+                # Include the commit in the window. Stop waits at most three seconds.
+                before = time.monotonic()
+                if not self.lease.sending() or time.monotonic() - before >= 2:
+                    self.cancelled = True
+                    return None
+                if self.disconnected.is_set() or self.not_idle.is_set() or self.report_changed.is_set():
+                    return None
+                # Even an exception from publish can leave delivery uncertain.
+                self.lease.publish_attempted = True
+            self.drying_sent = True
         return super()._publish_message(topic, encoded)
 
-    def request_state(self, deadline):
+    def request_state(self, deadline, limit=5.0):
         now = time.monotonic()
-        until = min(deadline, now + 5.0)
+        until = min(deadline, now + limit)
         if until <= now:
             return False
         self.PUBLISH_TIMEOUT_SEC = until - now
@@ -193,3 +252,67 @@ def read_tags(config, targets, recheck, *, timeout=15):
                 # Printer-supplied text may contain tag data. Keep it out of the audit.
                 slot.update(result='refused', reason='The printer refused to read the tag.')
     return slots
+
+
+def control_drying(config, unit, body, recheck, *, timeout=15, hardware_id=None, lease=None):
+    """One live report, one fresh database check and at most one heater command."""
+    from modules.printers.ams_drying import BUSY, MISMATCH, RACK, live_unit, refusal
+    starting = body is not None
+    if config.h3c:
+        return 409, RACK
+    unavailable = (503, 'ODIN could not confirm the AMS status. No drying command was sent.')
+    with _session(config, timeout) as (adapter, deadline, error):
+        adapter.drying_start = starting
+        adapter.drying_unit = unit
+        adapter.hardware_id = hardware_id
+        adapter.lease = lease
+        if error:
+            return unavailable
+        adapter.request_state(deadline, timeout / 3)
+        packet = adapter.selected_report()
+        if packet is None or adapter.disconnected.is_set():
+            return unavailable
+        target, reason = live_unit(packet, unit, starting, hardware_id)
+        if reason:
+            return 409, reason
+        if starting and adapter.not_idle.is_set():
+            return 409, BUSY
+        hardware = int(target['id'])
+        profile = recheck(target, packet)
+        sequence = str(secrets.randbelow(2_000_000_000) + 1)
+        command = {
+            'sequence_id': sequence, 'command': 'ams_filament_drying', 'ams_id': hardware,
+            **({'zone_id': 0} if starting else {}), 'mode': int(starting),
+            'filament': profile.filament if starting else '', 'temp': body.temp_c if starting else 0,
+            'duration': body.hours if starting else 0, 'humidity': 0, 'rotate_tray': False,
+            'cooling_temp': profile.cooling_temp if starting else 0, 'close_power_conflict': False,
+        }
+
+        def send():
+            published = adapter._publish_checked({'print': command})
+            if published and lease:
+                lease.sent()
+            return published
+
+        try:
+            reply = adapter.exchange(deadline, hardware, send, sequence=sequence)
+        except LeaseUnavailable:
+            raise
+        except Exception:
+            reply = {'result': None}
+        if not adapter.drying_sent:
+            if adapter.cancelled:
+                return 409, 'Drying was stopped before it started.'
+            if starting and adapter.not_idle.is_set():
+                return 409, BUSY
+            return (409, MISMATCH) if adapter.report_changed.is_set() else unavailable
+        if reply['result'] is None or time.monotonic() > deadline:
+            warning = 'It may still have started.' if starting else 'It may still be heating.'
+            return 503, f'{NO_ANSWER} {warning} Check the AMS.'
+        if str(reply['result']).lower() != 'success':
+            return 409, refusal(reply.get('reason'))
+        if not starting:
+            return 200, f'The printer agreed to stop drying AMS {unit}. Check the AMS as it cools.'
+        duration = '1 hour' if body.hours == 1 else f'{body.hours} hours'
+        return 200, (f'The printer agreed to dry AMS {unit} at {body.temp_c} °C for {duration}. '
+                     'The card shows it when the printer reports it.')

@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Start or stop filament drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. This is Experimental and we have not tried it on a real printer yet.
 - See when a Bambu AMS is drying on printer cards and printer details. ODIN shows the time left, target temperature and filament when available, and warns you about drying faults. We have not seen it on a drying AMS yet.
 - You can now send email with Microsoft 365 sign-in without saving a mailbox password. We have not tried this with a real Microsoft 365 account yet.
 - On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
@@ -31,6 +32,9 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- After you stop AMS drying, ODIN blocks new starts for 10 seconds and warns you if a start command may still be on its way.
+- You can stop AMS drying while a start request is still pending. ODIN also blocks repeat starts for 30 seconds and limits drying to 45 °C when the printer leaves a slot unaccounted for.
+- AMS drying checks the current filament and printer activity before starting. You can stop drying while waiting for the printer to confirm it started, even on a shared or inactive printer.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - On busy farms, filament shortage alerts are less likely to arrive an hour late because ODIN was saving something else at that moment.
 - The API documentation now opens without internet access. Existing ReDoc links open the same offline viewer.

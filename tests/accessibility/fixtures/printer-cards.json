@@ -144,5 +144,75 @@
       "note": ""
     }
   },
-  "GET /api/printers/1/plug/blockers": []
+  "GET /api/printers/1/plug/blockers": [],
+  "GET /api/printers/1/ams/current": {
+    "printer_id": 1,
+    "can_stop_drying": true,
+    "units": [
+      {
+        "unit": 0,
+        "humidity": 2,
+        "humidity_percent": null,
+        "temperature": 27.5,
+        "recorded_at": "$now",
+        "drying": {
+          "status": "off",
+          "minutes_left": null,
+          "target_temp_c": null,
+          "filament": null
+        },
+        "drying_control": {
+          "hardware_id": 0,
+          "reason": null,
+          "filament": "PLA",
+          "temp_c": 45,
+          "hours": 12,
+          "max_hours": 12
+        },
+        "humidity_label": "Low",
+        "humidity_index": 2,
+        "grade": "B"
+      },
+      {
+        "unit": 1,
+        "humidity": 2,
+        "humidity_percent": null,
+        "temperature": 27.5,
+        "recorded_at": "$now",
+        "drying": {
+          "status": "drying",
+          "minutes_left": 180,
+          "target_temp_c": 45,
+          "filament": "PLA"
+        },
+        "drying_control": {
+          "stop": true,
+          "hardware_id": 1
+        },
+        "humidity_label": "Low",
+        "humidity_index": 2,
+        "grade": "B"
+      },
+      {
+        "unit": 2,
+        "humidity": 2,
+        "humidity_percent": null,
+        "temperature": 27.5,
+        "recorded_at": "$now",
+        "drying": {
+          "status": "off",
+          "minutes_left": null,
+          "target_temp_c": null,
+          "filament": null
+        },
+        "drying_control": {
+          "hardware_id": 2,
+          "reason": "Connect the AMS power adapter before starting drying."
+        },
+        "humidity_label": "Low",
+        "humidity_index": 2,
+        "grade": "B"
+      }
+    ]
+  }
 }
