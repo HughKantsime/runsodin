@@ -18,7 +18,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
@@ -365,6 +366,29 @@ def test_shared_printer_read_visibility_survives_enrichment(db, fake):
     ).filament_source == "filament-ledger"
     assert list_filament_slots(9, user, db)[0].external_spool_id == 8301
     assert db_snapshot(db) == before
+
+
+@pytest.mark.parametrize("api_type", ["bambu", "moonraker"])
+def test_ledger_printers_open_over_http(db, fake, api_type):
+    from core.dependencies import get_current_user
+    from core.db import get_db
+    from modules.printers import routes_crud
+
+    db.execute(text("UPDATE printers SET api_type=:kind,model='X1C',camera_url=NULL WHERE id=9"), {"kind": api_type})
+    db.commit()
+    refresh_and_wait()
+    app = FastAPI()
+    app.include_router(routes_crud.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: {"id": 1, "username": "admin", "role": "admin", "group_id": None}
+    with TestClient(app) as client:
+        listed = next(row for row in client.get("/printers").json() if row["id"] == 9)
+        opened = client.get("/printers/9")
+    assert opened.status_code == 200
+    detail = opened.json()
+    times = detail.pop("real_print_times", None)
+    assert times is None and detail == listed
+    assert detail["filament_source"] == "filament-ledger" and len(detail["filament_slots"]) > 0
 
 
 def test_local_filament_mutation_routes_reject_configured_printer(db, fake):

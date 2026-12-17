@@ -507,9 +507,9 @@ class PrinterDetailResponse(PrinterResponse):
 
     @classmethod
     def with_times(cls, printer, times, used_for_planning):
-        # The filament ledger may already have built a response instead of an ORM row.
+        # The filament ledger already built a checked response instead of an ORM row.
         if isinstance(printer, PrinterResponse):
-            printer = cls.model_validate(printer)
+            printer = cls.model_construct(**{name: getattr(printer, name) for name in PrinterResponse.model_fields})
         printer.real_print_times = PrinterPrintTimes(
             factor=times.factor, samples=times.samples, used_for_planning=used_for_planning) if times else None
         return printer
