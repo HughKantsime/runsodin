@@ -23,7 +23,7 @@ def _docker(*args, timeout=60):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
 
 
-def owned_postgres_engine():
+def owned_postgres_engine(size="128m"):
     import psycopg  # noqa: F401 - the product driver (backend/requirements.txt); a missing driver fails loud
     if not shutil.which("docker") or _docker("info", timeout=20).returncode:
         pytest.skip("Docker unavailable")
@@ -31,7 +31,7 @@ def owned_postgres_engine():
     password = secrets.token_urlsafe(24)
     try:
         started = _docker("run", "-d", "--name", name, "-p", "127.0.0.1::5432", "--tmpfs",
-                          "/var/lib/postgresql/data:rw,size=128m", "-e", "POSTGRES_PASSWORD=" + password, IMAGE, timeout=180)
+                          f"/var/lib/postgresql/data:rw,size={size}", "-e", "POSTGRES_PASSWORD=" + password, IMAGE, timeout=180)
         assert started.returncode == 0, started.stderr
         deadline = time.monotonic() + 90
         while _docker("exec", name, "pg_isready", "-U", "postgres", "-h", "127.0.0.1", timeout=10).returncode:

@@ -52,7 +52,8 @@ def record_budget(db):
         # Rollback to the enclosing savepoint also restores both settings on error.
         previous = db.execute(text("SELECT current_setting('lock_timeout'), current_setting('statement_timeout')")).one()
         db.execute(text("SET LOCAL lock_timeout = '1ms'"))
-        db.execute(text("SET LOCAL statement_timeout = '250ms'"))
+        # Planning the access rules alone takes about 65 ms on a fast machine.
+        db.execute(text("SET LOCAL statement_timeout = '500ms'"))
         yield
         db.execute(text("SELECT set_config('lock_timeout',:lock,true), set_config('statement_timeout',:duration,true)"),
                    dict(lock=previous[0], duration=previous[1]))
@@ -144,7 +145,7 @@ def records(db, actor, job_ids, *, printer_id=None):
         order = 'CASE WHEN isfinite(ended_at) THEN ended_at END'
     digest = f"CASE WHEN ar.file_id IS NOT NULL THEN LOWER(TRIM(f.file_hash)) ELSE {_DIGEST} END"
     history = f"""
-        captured AS (
+        captured AS MATERIALIZED (
             SELECT a.print_job_id, MIN(a.print_file_id) AS file_id, MAX(a.print_file_id) AS last_file_id,
                    MIN(CASE WHEN {archives} THEN 1 ELSE 0 END) AS readable
             FROM print_archives a WHERE a.print_job_id IN (SELECT id FROM picked) GROUP BY a.print_job_id

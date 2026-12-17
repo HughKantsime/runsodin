@@ -7,13 +7,19 @@ import pytest
 from sqlalchemy import event, text
 
 from tests.test_contracts.test_education_review_workflow import review_session
-from tests.test_contracts.test_post027_migration_033_postgres import pg_engine  # noqa: F401
+from tests.test_contracts.test_post027_migration_033_postgres import owned_postgres_engine
 from tests.test_contracts.test_print_outcome_prompt import (
     BODY, client, completed, correction_client, post, review_db, token_client,
 )
 
 VIEWER = dict(id=4, role='viewer', group_id=1)
 DIGEST = 'a' * 64
+
+
+@pytest.fixture(scope='module')
+def pg_engine():
+    # 50,000 prints with their jobs and archives do not fit the usual 128 MB.
+    yield from owned_postgres_engine(size='1g')
 
 
 @pytest.fixture
@@ -349,6 +355,7 @@ def test_platform_admin_education_matches_recent_jobs(review_db, read):
 
 
 def measure_history(db, read):
+    from modules.jobs.file_print_record import record_budget
     db.execute(text("INSERT INTO print_files(id,filename,file_hash,org_id) VALUES(:id,'clip.3mf',:digest,1)"),
                [dict(id=1000 + i, digest=f'{i:064x}') for i in range(2000)])
     db.execute(text("""WITH RECURSIVE numbers(n) AS (
@@ -372,17 +379,19 @@ def measure_history(db, read):
             # Normal scheduled prints carry an attempt binding, even before any reset.
             for identifier in range(20990, 21000):
                 bind(db, identifier, identifier, 0)
+        conn.exec_driver_sql('ANALYZE')  # A live database has statistics.
         statements.clear()
         event.listen(conn, 'before_cursor_execute', capture)
         try:
             times = []
             for _ in range(4):
                 start = perf_counter()
-                assert read(db, VIEWER, [1000])[1000]['failed'] == 10
+                with record_budget(db):
+                    assert read(db, VIEWER, [1000])[1000]['failed'] == 10
                 times.append(perf_counter() - start)
         finally:
             event.remove(conn, 'before_cursor_execute', capture)
-        sql, params = statements[-1]
+        sql, params = next(item for item in reversed(statements) if 'picked' in item[0])
         explain = 'EXPLAIN QUERY PLAN ' if conn.dialect.name == 'sqlite' else 'EXPLAIN '
         plan = conn.exec_driver_sql(explain + sql, params).all()
         counts.append(sum(1 for _ in conn.exec_driver_sql(sql, params)))
