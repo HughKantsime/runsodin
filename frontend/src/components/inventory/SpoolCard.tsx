@@ -76,12 +76,12 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
           />
           {foundry ? <div className="f-spool-copy">
             <h3 className="font-medium">{title}</h3>
-            <p className="text-sm">{spool.color_name || t('spools.unknown_color')}</p>
+            <p className={`text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || t('spools.unknown_color')}</p>
             <p className="text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div> : <div className="min-w-0">
             <h3 className="font-medium text-[var(--brand-text-primary)] text-sm md:text-base">
               {title}
-              <span className="block text-sm">{spool.color_name || t('spools.unknown_color')}</span>
+              <span className={`block text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || t('spools.unknown_color')}</span>
             </h3>
             <p className="text-xs md:text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div>}
