@@ -688,3 +688,10 @@ def test_start_rechecks_authority_and_live_state_at_publish(farm, change):
     controls.deliver(9, thread.session, thread.fingerprint)
     assert controls.get(db, 'cc2_command:9')['error']
     assert 1020 not in broker.methods()
+
+
+def test_reported_firmware_history(farm):
+    db, broker, worker = farm
+    thread = worker()
+    thread.session.open()
+    assert db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=9')) == broker.attrs['firmware_version']

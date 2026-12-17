@@ -148,7 +148,7 @@ class BambuPrinter:
         on_connection_change: Optional[Callable[[], None]] = None,
         on_product_name: Optional[Callable[[str, Optional[bool]], None]] = None,
         printer_id: Optional[int] = None,
-        *, allow_print_start: bool = False, h3c: bool = False,
+        *, allow_print_start: bool = False, h3c: bool = False, on_firmware=None,
     ):
         """
         Initialize Bambu printer connection.
@@ -173,6 +173,7 @@ class BambuPrinter:
         self.on_status_update = on_status_update
         self.on_connection_change = on_connection_change
         self.on_product_name = on_product_name
+        self.on_firmware = on_firmware
         self._client_id = client_id or f"printfarm_{serial}"
         
         self._client: Optional[mqtt.Client] = None
@@ -601,6 +602,8 @@ class BambuPrinter:
             # reply (info.module[name=ota].product_name), never in print.
             from modules.printers.monitors.mqtt_telemetry import ota_product_name
             from modules.printers.printer_models import BAMBU_MODEL_IDS, bambu_model_name, p3c_serial
+            if self.on_firmware and payload.get("info"):
+                self.on_firmware(payload["info"], self._status.mqtt_retained)
             product = ota_product_name(payload.get("info"))
             print_data = payload.get("print") or {}
             raw_pt = print_data.get("printer_type", "")

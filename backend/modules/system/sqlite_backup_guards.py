@@ -300,6 +300,21 @@ def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=Fals
 
 
 
+def validate_printer_firmware(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateTable
+    migration = importlib.import_module('core.schema.migrations.103_printer_firmware')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or migration.history.name in columns:
+        expected = CreateTable(migration.history).compile(dialect=dialect())
+        actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                                    (migration.history.name,)).fetchone()
+        if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
+            raise BackupValidationError('Backup has incomplete printer firmware history')
+
+
 def validate_library_folders(connection, columns):
     from modules.system.backup_service import BackupValidationError
     from sqlalchemy.dialects.sqlite import dialect

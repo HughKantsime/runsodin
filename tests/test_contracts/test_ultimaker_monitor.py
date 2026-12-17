@@ -339,3 +339,9 @@ def test_daemon_selects_only_active_ultimaker_printers(world):
     inventory = world.module._inventory()
     assert list(inventory) == [501] and inventory[501][1] == ('Cert Um', '192.0.2.60')
     assert isinstance(world.module._session(501, 'Cert Um', '192.0.2.60'), world.module.UltimakerMonitorThread)
+
+
+def test_system_firmware(world):
+    world.run(1)
+    assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) == '8.3.0.20240617'
+    assert sum(request.path == S for request in world.http.requests) == 1

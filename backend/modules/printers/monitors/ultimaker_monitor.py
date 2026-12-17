@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from core.printer_presence import bed_reading, record_online_heartbeat
-from core.db import live_engine as engine
+from core.db import concrete_engine, live_engine as engine
 from core.db_compat import sql
 
 try:
@@ -135,6 +135,8 @@ class UltimakerMonitorThread(threading.Thread):
         try:
             info = self.client.get_system()
             if info:
+                from modules.printers.firmware import identity
+                identity(concrete_engine(engine), self.printer_id, info["firmware"])
                 log.info("[%s] %s, firmware %s", self.name, info["variant"] or "Ultimaker", info["firmware"] or "unknown")
         except Exception:
             log.debug("Ultimaker identity read failed for printer %s", self.printer_id)

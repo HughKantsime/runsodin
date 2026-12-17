@@ -1,10 +1,9 @@
 """Printer CRUD routes — create, read, update, delete, filament slots, test-connection, bulk-update."""
 from core.base import FilamentType, slot_filament_value
 from core.printer_maintenance import enrich_maintenance
-from modules.inventory.services import enrich_catalogue_slots
+from modules.inventory.services import assign_slot, enrich_catalogue_slots
 from core.printer_live_values import enrich_live_values
 from core.printer_display_facts import enrich_printer_facts, printer_status_query, visible_printer_list_query
-from modules.inventory.services import assign_slot
 
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -32,6 +31,7 @@ from modules.printers.connection_reasons import (
     AUTH, NOT_THIS_TYPE, UNKNOWN, failed, reason_for_exception, reason_for_http_status,
 )
 from modules.printers.moonraker_controls import enrich_controls
+from modules.printers.firmware import enrich_detail
 from modules.printers.services import bambu_tray_counts, apply_printer_updates, prepare_rack_slot_count, printer_write_targets
 from modules.printers.models import Printer, FilamentSlot
 from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refuse_delete_while_flagged, slots_removable_by_count
@@ -229,7 +229,7 @@ def get_printer(
     plan = real_print_times.load(db, [printer_id], history=history)
     rows = enrich_maintenance(db, enrich_catalogue_slots(db, name_printers(db, [printer], current_user), current_user))
     detail = enrich_printers(enrich_printer_facts(db, rows, current_user, print_plan=plan))[0]
-    return PrinterDetailResponse.with_times(detail, history.get(printer_id), plan.times is not None)
+    return enrich_detail(db, PrinterDetailResponse.with_times(detail, history.get(printer_id), plan.times is not None))
 
 
 @router.patch("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])

@@ -133,3 +133,28 @@ test('shows the last contact in the viewer’s time zone', async () => {
  show()
  expect(await screen.findByText(`Last seen at ${formatDate(seen)}. The print may still be running. ODIN cannot see its progress.`)).toBeVisible()
 })
+
+test.each([
+  ['de', 'Bambu-Drucker melden sich nicht mehr', 'Innerhalb von 10 Minuten', 'Orion von 1.2 auf 1.3', 'Zuerst das Netzwerk'],
+  ['ja', 'Bambuプリンターからの応答が途絶えました', '10分以内に', 'Orion（1.2から1.3へ）', 'まずネットワーク'],
+] as const)('shows the group outage and firmware facts in %s', async (locale, title, time, firmware, advice) => {
+  const { I18nProvider } = await import('../../contexts/I18nContext')
+  const { loadLocale } = await import('../../i18n/translate')
+  await loadLocale(locale)
+  localStorage.setItem('odin-locale', locale)
+  try {
+    vi.mocked(api.list).mockResolvedValue([{ ...row, alert_type: 'printer_offline', metadata_json: {
+      kind: 'group_outage', make: 'Bambu', printer_ids: [1, 2, 3], total: 6, minutes: 10,
+      others: 'online', changed: 1, examples: [{ name: 'Orion', old: '1.2', new: '1.3' }],
+    } }] as any)
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><I18nProvider localOnly>
+      <Alerts />
+    </I18nProvider></MemoryRouter></QueryClientProvider>)
+    expect(await screen.findByText(title)).toBeVisible()
+    const message = screen.getByText(time, { exact: false })
+    expect(message).toHaveTextContent(firmware)
+    expect(message).toHaveTextContent(advice)
+  } finally {
+    localStorage.removeItem('odin-locale')
+  }
+})

@@ -33,8 +33,9 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
-from core.db import live_engine as engine
+from core.db import concrete_engine, live_engine as engine
 from core.db_compat import sql
 
 # WebSocket push (same as all other monitors)
@@ -84,6 +85,7 @@ class ElegooMonitorThread(threading.Thread):
 
         # Register status callback on the adapter
         self.client.on_status(self._on_status_update)
+        self.client.on_firmware = self._on_firmware
         self.client.on_disconnect = lambda: interrupt(self)
 
     def stop(self):
@@ -152,6 +154,11 @@ class ElegooMonitorThread(threading.Thread):
                 log.info("Camera discovery completed for printer %s", self.printer_id)
         except Exception as e:
             log.warning("Camera discovery failed for printer %s", self.printer_id)
+
+    def _on_firmware(self, version):
+        with self._status_lock:
+            if not self._retired:
+                firmware.identity(concrete_engine(engine), self.printer_id, version)
 
     def _on_status_update(self, status: ElegooStatus):
         """Called by the adapter whenever a status WebSocket message arrives."""
@@ -309,6 +316,7 @@ class ElegooMonitorThread(threading.Thread):
                     reading = (getattr(status, 'bed_reading', None) if self.api_type == 'anycubic_lan'
                                else bed_reading(report.get('TempOfHotbed')))
                     record_online_heartbeat(conn, self.printer_id, bed=reading)
+                    firmware.observe(conn, self.printer_id, getattr(status, 'firmware_version', None))
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

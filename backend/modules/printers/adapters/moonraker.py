@@ -263,9 +263,12 @@ class MoonrakerPrinter:
                 return False
             
             # Cache device type
+            self.firmware_version = None
             printer_info = self._get("/printer/info")
             if printer_info and "result" in printer_info:
                 self._device_type = printer_info["result"].get("device_type", "")
+                # Klipper's version, distinct from Moonraker's /server/info.
+                self.firmware_version = printer_info["result"].get("software_version")
 
             # Discover available objects (sensors, fans, etc.)
             self._discover_objects()

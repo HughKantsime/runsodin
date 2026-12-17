@@ -7742,5 +7742,18 @@
   "tl.reason_manifest_limit": "Se ha alcanzado el límite de verificación",
   "tl.reason_object_changed": "Ha cambiado el archivo o la carpeta",
   "tl.facts": "Datos de archivo distintos: {fields}",
-  "tl.retirement_pending": "la eliminación de las grabaciones sigue pendiente"
+  "tl.retirement_pending": "la eliminación de las grabaciones sigue pendiente",
+  "detail.firmware_since": "{version}, desde el {date}",
+  "detail.firmware_update": "Actualización disponible: {version}",
+  "outage.title": "Las impresoras {make} dejaron de responder",
+  "outage.report_one": "En {count} minuto dejaron de responder {affected} de las {total} impresoras {make}.",
+  "outage.report_other": "En {count} minutos dejaron de responder {affected} de las {total} impresoras {make}.",
+  "outage.online": "Las impresoras de otras marcas siguen respondiendo.",
+  "outage.offline": "Otras impresoras también dejaron de responder.",
+  "outage.change": "{name} de {old} a {version}",
+  "outage.firmware_one": "En {count} de ellas cambió el firmware en los últimos 7 días: {examples}.",
+  "outage.check": "Comprueba primero la red y luego si el fabricante publicó una actualización. Algunas actualizaciones desactivan el acceso local.",
+  "outage.report_many": "En {count} minutos dejaron de responder {affected} de las {total} impresoras {make}.",
+  "outage.firmware_other": "En {count} de ellas cambió el firmware en los últimos 7 días: {examples}.",
+  "outage.firmware_many": "En {count} de ellas cambió el firmware en los últimos 7 días: {examples}."
 }

@@ -31,6 +31,7 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
@@ -311,6 +312,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                     )
                     from modules.printers.monitors.live_state import prusalink_bed
                     record_online_heartbeat(conn, self.printer_id, bed=bed_reading(prusalink_bed(status)))
+                    firmware.observe(conn, self.printer_id, firmware.status_version(status))
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

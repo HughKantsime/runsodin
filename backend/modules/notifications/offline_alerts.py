@@ -1,13 +1,17 @@
-"""One alert per printer outage, committed with its durable heartbeat marker."""
+"""Commit individual and grouped outages with their durable heartbeat markers."""
 import asyncio
 import json
 import logging
 import time
+from collections import defaultdict
+from dataclasses import dataclass
+from math import ceil
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import String, and_, cast, column, exists, func, or_, select, table
 
 from core.base import AlertSeverity, AlertType
+from core.controlled_parts import any_controlled_data, policies
 from core.db_compat import as_utc_datetime
 from core.printer_maintenance import maintenance_key
 from core.printer_presence import OFFLINE_STATE_KEY, heartbeat_time, is_online, last_online_key
@@ -27,7 +31,8 @@ def settings(db):
 
 
 def printer_facts(db):
-    printers = table("printers", *(column(name) for name in ("id", "is_active", "last_seen", "gcode_state")))
+    printers = table("printers", *(column(name) for name in (
+        "id", "is_active", "last_seen", "gcode_state", "api_type", "org_id", "shared", "name", "nickname")))
     scheduled = table("jobs", *(column(name) for name in ("printer_id", "actual_start", "actual_end", "status"))).c
     jobs = table("print_jobs", *(column(name) for name in ("printer_id", "started_at", "ended_at", "status")))
     config = table("system_config", column("key"), column("value"))
@@ -43,7 +48,7 @@ def printer_facts(db):
         instant(j.ended_at) > seen, and_(j.ended_at.is_(None), j.status.in_(("running", "printing")))))
     manual_print = exists().where(scheduled.printer_id == p.id, instant(scheduled.actual_start) <= seen, or_(
         instant(scheduled.actual_end) > seen, and_(scheduled.actual_end.is_(None), cast(scheduled.status, String) == "printing")))
-    return db.execute(select(p.id, p.is_active, p.last_seen, p.gcode_state,
+    return db.execute(select(printers,
                              online.c.value.label("last_online"),
                              config.c.key.label("maintenance_key"), config.c.value.label("maintenance"),
                              or_(printing, manual_print).label("printing"))
@@ -64,6 +69,109 @@ def maintenance_hold(value):
     return value["state"] == "hold"
 
 
+WINDOW = timedelta(minutes=30)
+MAKES = {"bambu": "Bambu", "moonraker": "Moonraker", "prusalink": "PrusaLink",
+         "elegoo": "Elegoo", "elegoo_cc2": "Elegoo CC2", "octoprint": "OctoPrint",
+         "ultimaker": "Ultimaker", "anycubic_lan": "Anycubic"}
+
+
+@dataclass
+class Outage:
+    id: int
+    name: str
+    since: datetime
+    running: bool
+    marker: dict
+
+
+def single(db, item):
+    plan = alert_dispatcher.stage_alert(
+        db, AlertType.PRINTER_OFFLINE, AlertSeverity.CRITICAL if item.running else AlertSeverity.WARNING,
+        "", printer_id=item.id, metadata={"last_seen": item.marker["last_seen"], "running": item.running})
+    item.marker["alerted"] = True
+    if item.running:
+        item.marker["printing_alert"] = True
+    return plan
+
+
+def group_alert(db, items, total, api, others, now):
+    from modules.printers.services import recent_firmware_changes
+
+    ids = [item.id for item in items]
+    running = any(item.running or item.marker.get("printing_alert") for item in items)
+    make = MAKES[api]
+    minutes = max(1, ceil((items[-1].since - items[0].since).total_seconds() / 60))
+    unit = "minute" if minutes == 1 else "minutes"
+    sentences = [f"{len(items)} of {total} {make} printers stopped answering within {minutes} {unit} of each other."]
+    if others == "offline":
+        sentences.append("Other printers stopped answering too.")
+    elif others == "online":
+        sentences.append("Printers of other makes still answer.")
+    changes = recent_firmware_changes(db, ids, now)
+    examples = [{"name": item.name, "old": changes[item.id][0], "new": changes[item.id][1]}
+                for item in items if item.id in changes][:3]
+    if examples:
+        names = ", ".join(f"{e['name']} {e['old']} to {e['new']}" for e in examples)
+        sentences.append(f"{len(changes)} of them changed firmware in the last 7 days: {names}.")
+    sentences.append("Check the network first, then whether the maker released an update. "
+                     "Some updates switch off local access.")
+    # All members have the same unrestricted owner scope. Keep the first
+    # printer as the resource for existing hooks, rechecks and deep links.
+    return alert_dispatcher.stage_alert(
+        db, AlertType.PRINTER_OFFLINE, AlertSeverity.CRITICAL if running else AlertSeverity.WARNING,
+        f"{make} printers stopped reporting", " ".join(sentences), printer_id=ids[0],
+        metadata={"kind": "group_outage", "printer_ids": ids, "make": make, "total": total,
+                  "minutes": minutes, "others": others, "running": running,
+                  "changed": len(changes), "examples": examples})
+
+
+def stage_group(db, key, fleet, now, grace):
+    org, api = key
+    members = fleet[key]
+    offline = sorted((x for x in members if x), key=lambda x: (x.since, x.id))
+    due = [x for x in offline if now - x.since >= grace and not x.marker["alerted"]]
+    if not due:
+        return
+    # Preserve the original start and send time. Late arrivals never roll
+    # the window forward, even if the first printer comes back online.
+    for item in offline:
+        group = item.marker.get("group")
+        if (group and group["org"] == org and group["api"] == api
+                and now - as_utc_datetime(group["sent"]) <= WINDOW):
+            start = as_utc_datetime(group["start"])
+            for arrival in due:
+                if start <= arrival.since <= start + WINDOW:
+                    arrival.marker.update(alerted=True, group=group)
+    candidates = [x for x in offline if now - x.since >= grace and not x.marker.get("group")
+                  and (not x.marker["alerted"] or x.marker.get("printing_alert"))]
+    # Slide past isolated older outages, never join two overlapping windows.
+    while len(candidates) >= 3 and len(candidates) * 2 >= len(members):
+        start = candidates[0].since
+        batch = [x for x in candidates if x.since - start <= WINDOW]
+        if len(batch) < 3 or len(batch) * 2 < len(members) or all(x.marker["alerted"] for x in batch):
+            candidates.pop(0)
+            continue
+        other = [x for (owner, kind), printers in fleet.items() if owner == org and kind != api for x in printers]
+        others = None
+        if any(x and batch[-1].since - WINDOW <= x.since <= start + WINDOW for x in other):
+            others = "offline"
+        elif None in other:
+            others = "online"
+        yield group_alert(db, batch, len(members), api, others, now)
+        group = {"org": org, "api": api, "start": start.isoformat(), "sent": now.isoformat()}
+        for item in batch:
+            item.marker.update(alerted=True, group=group)
+        candidates = candidates[len(batch):]
+    pending = [x for x in offline if not x.marker["alerted"] and now - x.since < grace]
+    for item in due:
+        if item.marker["alerted"]:
+            continue
+        if (not item.running and now - item.since < grace + timedelta(minutes=2)
+                and any(x.since - item.since <= WINDOW for x in pending)):
+            continue
+        yield single(db, item)
+
+
 def check(session_factory, *, uptime_seconds, now=None):
     plans = []
     with session_factory() as db:
@@ -72,6 +180,9 @@ def check(session_factory, *, uptime_seconds, now=None):
             grace = timedelta(minutes=settings(db)["grace_minutes"])
             previous = read_json(db, STATE_KEY)
             state = {}
+            eligible = []
+            affected_orgs = set()
+            ready = uptime_seconds >= grace.total_seconds()
             for row in printer_facts(db):
                 key = str(row["id"])
                 seen = heartbeat_time(row["last_seen"])
@@ -91,16 +202,36 @@ def check(session_factory, *, uptime_seconds, now=None):
                     outage["since"] = now.isoformat()
                 if outage:
                     state[key] = outage
-                if not offline or outage.get("out_of_service") or outage["alerted"]:
+                if not ready or outage.get("out_of_service"):
                     continue
-                if uptime_seconds < grace.total_seconds() or now - as_utc_datetime(outage["since"]) < grace:
-                    continue
+                since = as_utc_datetime(outage["since"]) if offline else None
                 running = bool(row["printing"]) or (row["gcode_state"] or "").strip().upper() in {"RUNNING", "PRINTING"}
-                plan = alert_dispatcher.stage_alert(
-                    db, AlertType.PRINTER_OFFLINE, AlertSeverity.CRITICAL if running else AlertSeverity.WARNING,
-                    "", printer_id=row["id"], metadata={"last_seen": seen.isoformat(), "running": running})
-                plans.append(plan)
-                outage["alerted"] = True
+                item = Outage(row["id"], row["nickname"] or row["name"], since, running, outage) if offline else None
+                api = "bambu" if row["api_type"] is None else row["api_type"].strip().lower()
+                # Shared and access-restricted printers keep the existing single
+                # recipient and redaction rules. Never mention them in a group.
+                recent = min(seen, since) if offline else seen
+                due = item is not None and not outage["alerted"] and now - since >= grace
+                if api in MAKES and not row["shared"] and now - recent <= timedelta(days=1):
+                    eligible.append((row["org_id"], api, row["id"], item, due))
+                    if due:
+                        affected_orgs.add(row["org_id"])
+                elif due:
+                    plans.append(single(db, item))
+            # Policy checks can inspect several jobs per printer. Skip them
+            # entirely for organizations where no notification is due.
+            fleet = defaultdict(list)
+            controlled = affected_orgs and any_controlled_data(db)
+            for org, api, pid, item, due in eligible:
+                if org not in affected_orgs:
+                    continue
+                if controlled and policies(db, "printer_names", pid):
+                    if due:
+                        plans.append(single(db, item))
+                else:
+                    fleet[org, api].append(item)
+            for key in fleet:
+                plans.extend(stage_group(db, key, fleet, now, grace))
             if state != previous:
                 write_config_text(db, STATE_KEY, json.dumps(state))
         for plan in plans:

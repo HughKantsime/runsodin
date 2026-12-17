@@ -110,7 +110,8 @@ def offline_outage(previous, seen, gcode_state, now, last_online):
     heartbeat = {"last_seen": stamp, "last_online": last_online}
     if ("since" in previous and previous.get("last_online") == last_online
             and (previous["last_seen"] == stamp or explicit_offline)):
-        return {**heartbeat, "since": previous["since"], "alerted": previous["alerted"]}
+        return {**heartbeat, "since": previous["since"], "alerted": previous["alerted"],
+                **{k: previous[k] for k in ("group", "printing_alert") if k in previous}}
     # Explicit disconnects have no timestamp. The earlier of first observation
     # and heartbeat expiry is the first instant we can prove it was offline.
     since = seen + timedelta(seconds=ONLINE_SECONDS)

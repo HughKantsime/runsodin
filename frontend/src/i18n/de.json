@@ -7742,5 +7742,18 @@
   "tl.reason_manifest_limit": "Prüfgrenze erreicht",
   "tl.reason_object_changed": "Datei oder Ordner geändert",
   "tl.facts": "Abweichende Dateiangaben: {fields}",
-  "tl.retirement_pending": "Löschung der Aufnahmen steht noch aus"
+  "tl.retirement_pending": "Löschung der Aufnahmen steht noch aus",
+  "detail.firmware_since": "{version}, seit {date}",
+  "detail.firmware_update": "Update verfügbar: {version}",
+  "outage.title": "{make}-Drucker melden sich nicht mehr",
+  "outage.report_one": "Innerhalb von {count} Minute haben {affected} von {total} {make}-Druckern aufgehört zu antworten.",
+  "outage.report_other": "Innerhalb von {count} Minuten haben {affected} von {total} {make}-Druckern aufgehört zu antworten.",
+  "outage.online": "Drucker anderer Hersteller antworten weiterhin.",
+  "outage.offline": "Auch andere Drucker antworten nicht mehr.",
+  "outage.change": "{name} von {old} auf {version}",
+  "outage.firmware_one": "Bei {count} davon hat sich in den letzten 7 Tagen die Firmware geändert: {examples}.",
+  "outage.check": "Zuerst das Netzwerk prüfen, dann nachsehen, ob der Hersteller ein Update veröffentlicht hat. Manche Updates deaktivieren den lokalen Zugriff.",
+  "outage.report_many": "Innerhalb von {count} Minuten haben {affected} von {total} {make}-Druckern aufgehört zu antworten.",
+  "outage.firmware_other": "Bei {count} davon hat sich in den letzten 7 Tagen die Firmware geändert: {examples}.",
+  "outage.firmware_many": "Bei {count} davon hat sich in den letzten 7 Tagen die Firmware geändert: {examples}."
 }

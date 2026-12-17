@@ -106,6 +106,9 @@ export interface Printer {
   ams_drying?: Array<AmsDryingReading & { unit: number; label?: string | null }>;
   ams_humidity?: { level: number | null; percent: number | null };
   chamber_temp?: number | null;
+  firmware_version?: string | null;
+  firmware_since?: string | null;
+  firmware_update?: string | null;
   real_print_times?: { factor: number; samples: number; used_for_planning?: boolean } | null;
   last_print_outcome?: { print_id: number; answer: 'good' | 'reject' | null; by: string | null; at: string | null; allowed: boolean; reason_label?: string | null } | null;
   plate_clear?: { needed: boolean; has_waiting_job: boolean; releases_job: { id: number; name: string } | null; last_print_ended_at: string | null } | null;

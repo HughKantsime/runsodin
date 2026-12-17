@@ -245,3 +245,14 @@ it('leaves the comparison out without enough history', async () => {
   await screen.findByRole('heading', { name: 'Printer detail', level: 1 })
   expect(screen.queryByText(/Prints here usually take/)).toBeNull()
 })
+
+it.each([false, true])('shows a firmware date only with previous history (changed=%s)', async changed => {
+  const { printers } = await import('../../api')
+  vi.mocked(printers.get).mockResolvedValueOnce({
+    id: 9, name: 'Orion', api_type: 'bambu', firmware_version: '01.08.02.00',
+    firmware_since: changed ? '2026-12-03T12:00:00Z' : null, firmware_update: changed ? '01.09.00.00' : null,
+  } as Awaited<ReturnType<typeof printers.get>>)
+  mount()
+  expect(await screen.findByText(changed ? '01.08.02.00, since Dec 3, 2026' : '01.08.02.00')).toBeVisible()
+  expect(!!screen.queryByText('Update available: 01.09.00.00')).toBe(changed)
+})

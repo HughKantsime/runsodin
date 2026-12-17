@@ -1,6 +1,6 @@
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
-import { alertMessage } from '../../utils/alertMessage'
+import { alertMessage, alertTitle } from '../../utils/alertMessage'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -172,11 +172,11 @@ export default function AlertBell() {
                         : <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 ${sev.dot}`} />}
                       <div className="min-w-0 flex-1">
                         <div className={`text-sm font-medium truncate ${!alert.is_read ? 'text-white' : ''}`} style={alert.is_read ? { color: 'var(--brand-text-secondary)' } : {}}>
-                          {alert.title}
+                          {alertTitle(alert, t)}
                         </div>
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
-                            {alertMessage(alert, formatLocale)}
+                            {alertMessage(alert, t, formatLocale)}
                           </div>
                         )}
                         <div className="text-[10px] mt-1" style={{ color: 'var(--brand-text-muted)' }}>

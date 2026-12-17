@@ -25,6 +25,7 @@ if __name__ == "__main__":
     setup_logging()
 
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
@@ -43,7 +44,7 @@ from modules.printers.adapters.moonraker import MoonrakerPrinter, MoonrakerState
 from core.order_production import (prepare_job_write, reconcile_job_write, prepare_print_job_write,
                                    ProductionLinkageChanged, retry_production_linkage)
 # Resolved at use time: never a stale engine bound at import.
-from core.db import live_engine as engine
+from core.db import concrete_engine, live_engine as engine
 from core.db_compat import as_utc_datetime, execute_insert_returning_id, sql
 
 # WebSocket push (same as mqtt_monitor)
@@ -233,6 +234,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         resume a plausible row, or close stale rows without terminal effects.
         """
         with self._status_lock:
+            if not self._retired:
+                firmware.identity(concrete_engine(engine), self.printer_id, getattr(self.printer, 'firmware_version', None))
             self._current_job_db_id = None
             self._last_filename = ""
             self._prev_state = None

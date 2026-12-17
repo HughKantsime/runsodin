@@ -58,6 +58,7 @@ def parse_status(data: dict[str, Any]) -> dict[str, Any]:
     return {
         "connected": True, "internal_state": _internal_state(status),
         "mainboard_id": data.get("MainboardID", ""),
+        "firmware_version": status.get("FirmwareVersion", data.get("FirmwareVersion", "")),
         "bed_temp": status.get("TempOfHotbed", 0.0), "nozzle_temp": status.get("TempOfNozzle", 0.0),
         "box_temp": status.get("TempOfBox", 0.0), "bed_target": status.get("TempTargetHotbed", 0.0),
         "nozzle_target": status.get("TempTargetNozzle", 0.0), "box_target": status.get("TempTargetBox", 0.0),

@@ -525,3 +525,31 @@ def test_elegoo_closed_socket_with_failed_reconnect_is_marked_offline(proto, ele
     elegoo.monitor.run()
     assert attempts[0] == 4  # > 120s without status
     assert row(proto.db, 403, "gcode_state")["gcode_state"] == "OFFLINE"
+
+
+def test_moonraker_records_klipper_from_existing_connect_reply(proto, moonraker):
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=401")) == "v0.12.0-300"
+    assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 1
+
+
+def test_prusalink_records_optional_status_firmware(proto, prusalink):
+    prusalink.http.status["printer"]["firmware"] = "6.1.2"
+    prusalink.run(1)
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=402")) == "6.1.2"
+    assert all(not request[1].endswith("/api/version") for request in prusalink.http.requests)
+
+
+def test_elegoo_records_optional_status_firmware(proto, elegoo):
+    frame = sdcp_frame(print_status=8)
+    frame["Status"]["FirmwareVersion"] = "1.2.3"
+    elegoo.push(frame)
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.3"
+
+
+def test_elegoo_attributes_do_not_advance_heartbeat(proto, elegoo):
+    elegoo.monitor.client.mainboard_id = "synthetic-mainboard"
+    elegoo.push({"Topic": "sdcp/attributes/other", "Attributes": {"FirmwareVersion": "wrong"}})
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+    elegoo.push({"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "1.2.4"}})
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.4"
+    assert row(proto.db, 403, "last_seen")["last_seen"] is None

@@ -7742,5 +7742,18 @@
   "tl.reason_manifest_limit": "Limite di verifica raggiunto",
   "tl.reason_object_changed": "Il file o la cartella ha subito modifiche",
   "tl.facts": "Dati del file diversi: {fields}",
-  "tl.retirement_pending": "l’eliminazione delle registrazioni è ancora in sospeso"
+  "tl.retirement_pending": "l’eliminazione delle registrazioni è ancora in sospeso",
+  "detail.firmware_since": "{version}, dal {date}",
+  "detail.firmware_update": "Aggiornamento disponibile: {version}",
+  "outage.title": "Le stampanti {make} non rispondono più",
+  "outage.report_one": "Nel giro di {count} minuto, {affected} stampanti {make} su {total} hanno smesso di rispondere.",
+  "outage.report_other": "Nel giro di {count} minuti, {affected} stampanti {make} su {total} hanno smesso di rispondere.",
+  "outage.online": "Le stampanti di altre marche rispondono ancora.",
+  "outage.offline": "Anche altre stampanti hanno smesso di rispondere.",
+  "outage.change": "{name} da {old} a {version}",
+  "outage.firmware_one": "Su {count} di queste il firmware è cambiato negli ultimi 7 giorni: {examples}.",
+  "outage.check": "Controlla prima la rete, poi verifica se il produttore ha rilasciato un aggiornamento. Alcuni aggiornamenti disattivano l’accesso locale.",
+  "outage.report_many": "Nel giro di {count} minuti, {affected} stampanti {make} su {total} hanno smesso di rispondere.",
+  "outage.firmware_other": "Su {count} di queste il firmware è cambiato negli ultimi 7 giorni: {examples}.",
+  "outage.firmware_many": "Su {count} di queste il firmware è cambiato negli ultimi 7 giorni: {examples}."
 }

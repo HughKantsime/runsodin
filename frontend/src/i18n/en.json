@@ -7742,5 +7742,18 @@
   "tl.reason_manifest_limit": "manifest_limit",
   "tl.reason_object_changed": "object_changed",
   "tl.facts": "facts_differ:{fields}",
-  "tl.retirement_pending": "lifetime_retirement_pending"
+  "tl.retirement_pending": "lifetime_retirement_pending",
+  "detail.firmware_since": "{version}, since {date}",
+  "detail.firmware_update": "Update available: {version}",
+  "outage.title": "{make} printers stopped reporting",
+  "outage.report_one": "{affected} of {total} {make} printers stopped answering within {count} minute of each other.",
+  "outage.report_other": "{affected} of {total} {make} printers stopped answering within {count} minutes of each other.",
+  "outage.online": "Printers of other makes still answer.",
+  "outage.offline": "Other printers stopped answering too.",
+  "outage.change": "{name} {old} to {version}",
+  "outage.firmware_one": "{count} of them changed firmware in the last 7 days: {examples}.",
+  "outage.check": "Check the network first, then whether the maker released an update. Some updates switch off local access.",
+  "outage.report_many": "{affected} of {total} {make} printers stopped answering within {count} minutes of each other.",
+  "outage.firmware_other": "{count} of them changed firmware in the last 7 days: {examples}.",
+  "outage.firmware_many": "{count} of them changed firmware in the last 7 days: {examples}."
 }

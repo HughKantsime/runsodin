@@ -9,6 +9,7 @@ import time
 from sqlalchemy import text
 
 from core import crypto
+from modules.printers import firmware
 from core.printer_presence import record_online_heartbeat
 from core.base import slot_filament_value
 from core.db import live_engine as engine
@@ -170,6 +171,8 @@ class Monitor(threading.Thread):
                               'bed_temp=:bed_temp,bed_target_temp=:bed_target,nozzle_temp=:nozzle_temp,'
                               'nozzle_target_temp=:nozzle_target,hms_errors=:faults WHERE id=:printer_id'), reading)
             record_online_heartbeat(conn, self.pid, bed=self.session.bed_reading)
+            version = self.session.identity()[1]
+            firmware.observe(conn, self.pid, version)
             if sample:
                 conn.execute(text('INSERT INTO printer_telemetry (printer_id,bed_temp,bed_target,nozzle_temp,nozzle_target) '
                                   'VALUES (:printer_id,:bed_temp,:bed_target,:nozzle_temp,:nozzle_target)'), reading)
@@ -195,7 +198,7 @@ class Monitor(threading.Thread):
                 'session': self.session.client_id, 'at': time.time(), 'fingerprint': self.fingerprint,
                 'address': connection_fingerprint(self.session.ip), 'printing': printing,
                 'slot_map': slot_map(canvas),
-                'canvas_slots': positions, 'state': display, 'firmware': self.session.identity()[1], 'status': diagnostics(raw)})
+                'canvas_slots': positions, 'state': display, 'firmware': version, 'status': diagnostics(raw)})
         self.last_canvas, self.canvas_slots = canvas, positions
         if sample:
             self.last_sample = now
