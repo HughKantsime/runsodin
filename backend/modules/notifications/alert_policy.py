@@ -1,4 +1,5 @@
 """Case-tolerant repeat suppression shared by API and daemons."""
+import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -99,6 +100,41 @@ def daemon_window_duplicate(db, alert_type, printer_id, job_id, spool_id, title,
         LIMIT 1
     """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id,
            "title": title, "message": message}).first() is not None
+
+
+def outage_ids(alert_type, metadata):
+    if (alert_type == "printer_offline" and isinstance(metadata, dict)
+            and metadata.get("kind") == "group_outage"):
+        return tuple(metadata.get("printer_ids") or ())
+    return ()
+
+
+def stage_outage_ids(db, kind, metadata, printer_id, org_id):
+    from core.recipient_policy import outage_available
+    ids = outage_ids(kind, metadata)
+    if ids and (ids[0] != printer_id or not outage_available(db, ids, org_id)):
+        raise ValueError("Group alert resources changed")
+    return ids
+
+
+def group_fields(ids):
+    return {"printer_ids": list(ids), "printer_count": len(ids)} if ids else {}
+
+
+# Neither delivery queue has a metadata column. Keep the membership with
+# the immutable copy, including for users who opted out of the inbox.
+_GROUP_PREFIX = "odin:group_outage:1:"
+
+
+def queued_message(message, ids):
+    return _GROUP_PREFIX + json.dumps([ids, message]) if ids else message
+
+
+def unpack_message(kind, message):
+    if kind == "printer_offline" and message and message.startswith(_GROUP_PREFIX):
+        ids, copy = json.loads(message[len(_GROUP_PREFIX):])
+        return tuple(ids), copy
+    return (), message
 
 
 def offline_outage(previous, seen, gcode_state, now, last_online):

@@ -25,6 +25,7 @@ from core.db_compat import as_utc_datetime
 from core.dispatch_connection import dispatch_transaction
 from core.interfaces.terminal_delivery import mobile_alert_copies
 from core.recipient_policy import resolve_plan_scope
+from modules.notifications.alert_policy import queued_message, unpack_message
 from core.registry import registry
 from modules.notifications.deferred_deliveries import org_webhook_key
 from modules.notifications.event_selection import selects_event
@@ -227,7 +228,8 @@ def stage(db, plan, source):
         rows.append(dict(id=rid, boot_id=pending.boot_id, user_id=user, org_id=plan.org_id, printer_id=plan.printer_id,
                          job_id=plan.job_id, spool_id=plan.spool_id, channel=channel, destination=destination,
                          fingerprint=stamp, alert_type=plan.alert_type.value, severity=plan.severity.value,
-                         title=title, message=message, source=source, detection_id=plan.detection_id,
+                         title=title, message=queued_message(message, plan.printer_ids), source=source,
+                         detection_id=plan.detection_id,
                          admin_database_alert=plan.admin_database_alert, operator_scoped=plan.operator_scoped,
                          claim_key=claim_key, claimed_at=claim.claimed_at if claim else None))
 
@@ -262,16 +264,17 @@ def stage(db, plan, source):
 
 def _plan(row):
     from modules.notifications.alert_dispatcher import StagedAlert
-    return StagedAlert(0, False, AlertType(row.alert_type), AlertSeverity(row.severity), row.title, row.message,
+    ids, message = unpack_message(row.alert_type, row.message)
+    return StagedAlert(0, False, AlertType(row.alert_type), AlertSeverity(row.severity), row.title, message,
                        row.printer_id, row.job_id, row.spool_id, row.org_id, False, (), (),
                        (row.user_id,) if row.channel == "native" else (), admin_database_alert=bool(row.admin_database_alert),
-                       operator_scoped=bool(row.operator_scoped), detection_id=row.detection_id)
+                       operator_scoped=bool(row.operator_scoped), detection_id=row.detection_id, printer_ids=ids)
 
 
-def _current(db, row, plan):
+def _current(db, row, plan, now):
     """True if eligible, False if withdrawn, None if all subscribed devices are quiet."""
     try:
-        eligible, org_id = resolve_plan_scope(db, plan)
+        eligible, org_id = resolve_plan_scope(db, plan, now=now)
     except ValueError:
         return False
     if org_id != row.org_id or (row.user_id is not None and row.user_id not in eligible):
@@ -295,27 +298,29 @@ def _handoff(engine, row, plan, claim):
         return True
     if row.channel == "system_webhook":
         return channels.send_webhook(
-            row.alert_type, row.title, row.message, row.severity, **scope, detection_id=row.detection_id,
+            row.alert_type, row.title, plan.message, row.severity, **scope, detection_id=row.detection_id,
+            printer_ids=plan.printer_ids,
             claim_engine=engine, destinations={row.destination: row.fingerprint},
             pending_claims={row.destination: claim} if claim else None)
     on_failure = {"on_failure": partial(claim.release, engine)} if claim else {}
     if row.channel == "org_webhook":
         with engine.connect() as conn:
             settings = _org_settings(conn, row.org_id)
-            copy = external_copy(row.title, row.message, **scope, db=conn)
+            copy = external_copy(row.title, plan.message, **scope, db=conn)
         url = settings.get("webhook_url")
         if not url or org_webhook_key(url) != row.destination or fingerprint(url) != row.fingerprint:
             return False
         return alert_dispatcher._send_org_webhook(
-            url, settings.get("webhook_type", "generic"), row.alert_type, *copy, row.severity, **on_failure
+            url, settings.get("webhook_type", "generic"), row.alert_type, *copy, row.severity, **on_failure,
+            **({"printer_ids": plan.printer_ids} if plan.printer_ids else {})
         ) is not False
     if row.source == "daemon":
-        args = (row.user_id, row.alert_type, row.title, row.message)
+        args = (row.user_id, row.alert_type, row.title, plan.message)
         if row.channel == "push":
             return channels.send_push_notification(*args, **scope, immediate_claim=bool(claim))
         return channels.send_email(*args, **scope)
     with Session(engine) as db:
-        args = (db, row.user_id, row.title, row.message, row.severity)
+        args = (db, row.user_id, row.title, plan.message, row.severity)
         if row.channel == "email":
             return alert_dispatcher._deliver_email(*args, **on_failure) is not False
         return alert_dispatcher._deliver_browser_push(*args)
@@ -355,7 +360,7 @@ def replay(engine, rid, now):
             return False
         plan = _plan(row)
         fresh = as_utc_datetime(row.created_at) >= now - timedelta(days=1)
-        current = fresh and _current(conn, row, plan)
+        current = fresh and _current(conn, row, plan, now)
         if current is False:
             conn.execute(remove, params)
             return False

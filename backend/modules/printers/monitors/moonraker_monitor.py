@@ -98,6 +98,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._consecutive_failures = 0
         self._status_lock = threading.RLock()
         self._retired = False
+        self._klippy_unavailable = False
         self._prev_state: Optional[str] = None
         self._current_job_db_id: Optional[int] = None
         self._last_progress_write = 0.0
@@ -164,11 +165,23 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 observed_at = datetime.now(timezone.utc)
                 status = self.printer.get_status()
                 if status.state == MoonrakerState.DISCONNECTED:
+                    self._klippy_unavailable = True
                     self._observe_control(status, observed_at=observed_at)
                     # The adapter swallows transport errors and returns a default
                     # DISCONNECTED status; treat it as a lost connection so the
                     # printer goes OFFLINE without refreshing its heartbeat.
                     raise ConnectionError("Moonraker status poll failed")
+                # webhooks.state describes Klipper, independently of print_stats.
+                # A short Klipper restart can finish before Moonraker reconnects.
+                state = getattr(status, "klippy_state", "")
+                if state and state != "ready":
+                    self._klippy_unavailable = True
+                elif state == "ready" and self._klippy_unavailable:
+                    self._klippy_unavailable = False
+                    self.printer.refresh_printer_info()
+                    with self._status_lock:
+                        if not self._retired:
+                            firmware.identity(concrete_engine(engine), self, self.printer.firmware_version)
                 self._process_status(status)
                 # A print start discovered by this poll counts against a pending Resume.
                 self._observe_control(status, observed_at=observed_at)
@@ -235,7 +248,9 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         """
         with self._status_lock:
             if not self._retired:
-                firmware.identity(concrete_engine(engine), self.printer_id, getattr(self.printer, 'firmware_version', None))
+                self._klippy_unavailable = False
+                self._last_firmware = None
+                firmware.identity(concrete_engine(engine), self, getattr(self.printer, 'firmware_version', None))
             self._current_job_db_id = None
             self._last_filename = ""
             self._prev_state = None

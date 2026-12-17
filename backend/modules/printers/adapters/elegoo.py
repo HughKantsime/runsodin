@@ -424,7 +424,7 @@ class ElegooPrinter:
                 # Unsolicited identity frames are not status heartbeats.
                 body = data.get("Data", data)
                 attrs = body.get("Attributes", body) if isinstance(body, dict) else None
-                board = self.mainboard_id or self._latest_status.mainboard_id or topic.split("/")[-1]
+                board = self.mainboard_id or self._latest_status.mainboard_id
                 if (board and topic == f"sdcp/attributes/{board}" and isinstance(attrs, dict)
                         and all(section.get("MainboardID", board) == board for section in (data, body, attrs))):
                     self.on_firmware(attrs.get("FirmwareVersion"))

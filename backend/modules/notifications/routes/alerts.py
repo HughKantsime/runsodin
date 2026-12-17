@@ -170,8 +170,16 @@ async def list_alerts(
     else:
         alerts = query.order_by(Alert.created_at.desc(), Alert.id.desc()).offset(offset).limit(limit).all()
 
+    from core.rbac import check_org_access
+    from core.recipient_policy import outage_available
+    from modules.notifications.alert_policy import outage_ids
+
     results = []
     for alert in alerts:
+        ids = outage_ids(alert.alert_type, alert.metadata_json)
+        if ids and (not alert.printer or not check_org_access(current_user, alert.printer.org_id)
+                    or not outage_available(db, ids, alert.printer.org_id)):
+            continue
         try:
             data = AlertResponse.model_validate(alert)
         except ValidationError:

@@ -136,7 +136,10 @@ class UltimakerMonitorThread(threading.Thread):
             info = self.client.get_system()
             if info:
                 from modules.printers.firmware import identity
-                identity(concrete_engine(engine), self.printer_id, info["firmware"])
+                with self._status_lock:
+                    if self._retired:
+                        return
+                    identity(concrete_engine(engine), self, info["firmware"])
                 log.info("[%s] %s, firmware %s", self.name, info["variant"] or "Ultimaker", info["firmware"] or "unknown")
         except Exception:
             log.debug("Ultimaker identity read failed for printer %s", self.printer_id)

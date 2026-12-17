@@ -172,7 +172,8 @@ class Monitor(threading.Thread):
                               'nozzle_target_temp=:nozzle_target,hms_errors=:faults WHERE id=:printer_id'), reading)
             record_online_heartbeat(conn, self.pid, bed=self.session.bed_reading)
             version = self.session.identity()[1]
-            firmware.observe(conn, self.pid, version)
+            observed = firmware.observe(conn, self.pid, version,
+                                        previous=getattr(self, "_last_firmware", None))
             if sample:
                 conn.execute(text('INSERT INTO printer_telemetry (printer_id,bed_temp,bed_target,nozzle_temp,nozzle_target) '
                                   'VALUES (:printer_id,:bed_temp,:bed_target,:nozzle_temp,:nozzle_target)'), reading)
@@ -199,6 +200,7 @@ class Monitor(threading.Thread):
                 'address': connection_fingerprint(self.session.ip), 'printing': printing,
                 'slot_map': slot_map(canvas),
                 'canvas_slots': positions, 'state': display, 'firmware': version, 'status': diagnostics(raw)})
+        self._last_firmware = observed
         self.last_canvas, self.canvas_slots = canvas, positions
         if sample:
             self.last_sample = now
@@ -234,6 +236,7 @@ class Monitor(threading.Thread):
                 if not separator:
                     raise Refusal('Enter the serial number and save the printer again.')
                 session = self.session = Session(self.host, serial, code, observe=self.observe)
+                self._last_firmware = None
                 self.last_write = float('-inf')
                 session.open()
                 down_since = None

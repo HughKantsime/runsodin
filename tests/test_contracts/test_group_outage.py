@@ -1,5 +1,5 @@
 """Group offline notifications through the regular staged delivery path."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -180,4 +180,209 @@ def test_group_quiet_preferences_and_one_automation_event(farm, monkeypatch):
     assert {tuple(r) for r in digest} == {("email", 2, 1), ("push", 1, 1)}
     event = json.loads(execute(farm, "SELECT payload FROM automation_hook_deliveries").scalar_one())
     assert event["event"] == "printer_offline" and event["printer"] == {"id": 1, "name": "Printer 1"}
-    assert "printer_ids" not in event
+    assert event["printer_ids"] == [1, 2, 3] and event["printer_count"] == 3
+
+
+both = pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)],
+                               indirect=True)
+
+
+@pytest.fixture
+def outage(native_engine, monkeypatch):
+    bootstrap_database(native_engine)
+    farm = SimpleNamespace(engine=native_engine, factory=sessionmaker(bind=native_engine), delivered=[])
+    monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: False)
+    monkeypatch.setattr(alert_dispatcher, "deliver_staged_alert", lambda db, plan: farm.delivered.append(plan))
+    with farm.factory() as db:
+        db.execute(text("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(1,'op','x','operator',true)"))
+        db.execute(text("INSERT INTO printers(id,name,api_type,is_active,last_seen) VALUES(:id,:name,'bambu',true,:at)")
+                   .bindparams(bindparam("at", type_=DateTime)),
+                   [{"id": pid, "name": f"Printer {pid}", "at": (BASE + timedelta(minutes=0 if pid <= 3 else 10))
+                     .replace(tzinfo=None)} for pid in range(1, 7)])
+        alert_dispatcher.seed_alert_preferences(db, 1)
+    return farm
+
+
+def contact(farm, ids, when, state="idle"):
+    with farm.engine.begin() as db:
+        db.execute(text("UPDATE printers SET last_seen=:at,gcode_state=:state WHERE id IN :ids")
+                   .bindparams(bindparam("at", type_=DateTime), bindparam("ids", expanding=True)),
+                   {"ids": ids, "at": when.replace(tzinfo=None), "state": state})
+
+
+@both
+@pytest.mark.parametrize("recovered", [False, True])
+def test_late_print_is_critical_idle_is_silent_even_across_recovery(outage, recovered):
+    from modules.notifications.offline_alerts import STATE_KEY, read_json
+    assert check(outage, 600) == 1
+    if recovered:
+        contact(outage, [1, 2, 3], BASE + timedelta(minutes=11))
+        assert check(outage, 660, uptime=0) == 0
+        contact(outage, [1, 2, 3], BASE + timedelta(minutes=17))
+    contact(outage, [4], BASE + timedelta(minutes=11), "RUNNING")
+    contact(outage, [5], BASE + timedelta(minutes=11))
+    contact(outage, [6], BASE + timedelta(minutes=17))
+    assert check(outage, 1050) == 1
+    assert check(outage, 1080) == 0
+    _, single = outage.delivered
+    assert single.printer_id == 4 and single.severity.value == "critical" and not single.printer_ids
+    if recovered:
+        contact(outage, [1, 2, 3], BASE + timedelta(minutes=41))
+    assert check(outage, 2500) == 1
+    assert outage.delivered[-1].printer_id == 6
+    with outage.factory() as db:
+        assert "groups" not in read_json(db, STATE_KEY)
+
+
+@both
+def test_print_in_initial_batch_has_own_alert_too(outage):
+    contact(outage, [2], BASE, "PRINTING")
+    assert check(outage, 600) == 2
+    single, group = outage.delivered
+    assert single.printer_id == 2 and group.printer_ids == (1, 2, 3)
+    assert single.severity.value == group.severity.value == "critical"
+    assert check(outage, 630) == 0
+
+
+@both
+@pytest.mark.parametrize("result", ["partial", "recovered", "moved"])
+def test_digest_rechecks_every_member_and_webhook_summary(outage, monkeypatch, result):
+    from modules.notifications import channels, digest_queue
+    from modules.reporting import report_digest
+
+    now = BASE + timedelta(minutes=12)
+    monkeypatch.setattr(digest_queue, "utc_now", lambda: now)
+    monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: True)
+    execute(outage, "INSERT INTO webhooks(name,url,webhook_type,is_enabled) VALUES('Group','unused','generic',true)")
+    execute(outage, "UPDATE alert_preferences SET in_app=false,email=true WHERE alert_type='printer_offline'")
+    assert check(outage, 600) == 1 and not alerts(outage)
+    contact(outage, [1, 2], now)
+    with outage.factory() as db:
+        rows = digest_queue.ready(db, "system", now)
+        assert {r["channel"] for r in rows} == {"email", "push", "webhook"}
+        assert all(r["message"] == outage.delivered[0].message for r in rows)
+        claimed = digest_queue.claim(db, rows)
+        if result == "recovered":
+            contact(outage, [3], now)
+        elif result == "moved":
+            execute(outage, "INSERT INTO groups(id,name,is_org) VALUES(2,'Other',true)")
+            execute(outage, "UPDATE printers SET org_id=2 WHERE id=2")
+        _, ready, _ = digest_queue.delivery_window(db, claimed)
+        if result != "partial":
+            assert not ready
+            return
+        assert len(ready) == 3
+        payloads = []
+        monkeypatch.setattr(channels, "post_typed_webhook",
+                            lambda *args, **kw: payloads.append(kw["generic_body"]) or True)
+        assert report_digest._deliver_digest_webhook("unused", "generic",
+            [r for r in ready if r["channel"] == "webhook"], "", now)
+        alert, = payloads[0]["alerts"]
+        assert alert["printer_ids"] == [1, 2, 3] and alert["printer_count"] == 3
+
+
+@both
+@pytest.mark.parametrize("recovered", [False, True])
+def test_outbox_replay_restores_group_and_rechecks_recovery(outage, monkeypatch, recovered):
+    from modules.notifications import external_handoffs
+
+    assert check(outage, 600) == 1
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    contact(outage, [1, 2, 3] if recovered else [1, 2], now)
+    rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='push'").scalar_one()
+    copies = []
+    monkeypatch.setattr(alert_dispatcher, "_deliver_browser_push", lambda db, user, title, message, severity:
+                        copies.append(message) or True)
+    assert external_handoffs.replay(outage.engine, rid, now) is not recovered
+    assert copies == ([] if recovered else [outage.delivered[0].message])
+
+
+def test_generic_webhooks_include_members_only_for_groups(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+    from core import license_manager, controlled_events
+    from modules.notifications import channels
+
+    payloads = []
+    connection = MagicMock()
+    connection.cursor.return_value.fetchall.return_value = [(1, "unused", "generic", None)]
+    monkeypatch.setattr(channels, "get_db", lambda: nullcontext(connection))
+    monkeypatch.setattr(license_manager, "get_license", lambda: SimpleNamespace(has_feature=lambda _: True))
+    monkeypatch.setattr(controlled_events, "external_copy_decision", lambda title, body, **kw: (title, body, True))
+    for module in (channels, alert_dispatcher):
+        monkeypatch.setattr(module, "threading", SimpleNamespace(
+            Thread=lambda target, **kw: SimpleNamespace(start=target)))
+        monkeypatch.setattr(module, "safe_post", lambda *args, **kw: payloads.append(kw["json"]) or True)
+    for ids in ((1, 2, 3), ()):
+        args = ("printer_offline", "Outage", "Message", "warning")
+        channels.send_webhook(*args, printer_id=1, printer_ids=ids)
+        alert_dispatcher._send_org_webhook("unused", "generic", *args, printer_ids=ids)
+    assert len(payloads) == 4
+    for body in payloads[:2]:
+        assert body["printer_ids"] == [1, 2, 3] and body["printer_count"] == 3
+    for body in payloads[2:]:
+        assert "printer_ids" not in body and "printer_count" not in body
+
+
+@both
+def test_member_moving_out_of_scope_blocks_inbox_replay_and_automation(outage, monkeypatch):
+    import asyncio
+    from modules.notifications import automation_hooks, automation_sender, external_handoffs
+    from modules.notifications.models import hooks
+    from modules.notifications.routes.alerts import list_alerts
+
+    monkeypatch.setattr(automation_hooks.license_manager, "get_license",
+                        lambda: SimpleNamespace(has_feature=lambda feature: feature == "webhooks"))
+    with outage.engine.begin() as db:
+        db.execute(hooks.insert().values(name="Offline", target_url="unused", secret="unused", events=["printer_offline"]))
+    assert check(outage, 600) == 1
+
+    def inbox():
+        with outage.factory() as db:
+            return asyncio.run(list_alerts(current_user=dict(id=1, role="operator", group_id=None), db=db))
+
+    assert len(inbox()) == 1
+    execute(outage, "INSERT INTO groups(id,name,is_org) VALUES(2,'Other',true)")
+    execute(outage, "UPDATE printers SET org_id=2 WHERE id=3")
+    assert not inbox()
+    rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='push'").scalar_one()
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    assert not external_handoffs.replay(outage.engine, rid, now)
+    delivery = execute(outage, "SELECT id FROM automation_hook_deliveries").scalar_one()
+    monkeypatch.setattr(automation_sender, "safe_post", lambda *a, **kw: pytest.fail("private alert sent"))
+    automation_sender.send_one(outage.engine, delivery)
+    assert execute(outage, "SELECT status FROM automation_hook_deliveries").scalar_one() == "failed"
+
+
+@both
+def test_replay_into_quiet_hours_keeps_membership_and_original_text(outage, monkeypatch):
+    from modules.notifications import digest_queue, external_handoffs, quiet_hours
+
+    assert check(outage, 600) == 1
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    contact(outage, [1, 2], now)
+    rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='push'").scalar_one()
+    monkeypatch.setattr(digest_queue, "utc_now", lambda: now)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **kw: True)
+    assert not external_handoffs.replay(outage.engine, rid, now)
+    with outage.factory() as db:
+        row, = digest_queue.ready(db, "system", now)
+        assert row["printer_ids"] == [1, 2, 3] and row["message"] == outage.delivered[0].message
+        contact(outage, [3], now)
+        assert not digest_queue.claim(db, [row])
+
+
+@both
+def test_group_webhook_replay_preserves_fields_and_text(outage, monkeypatch):
+    from modules.notifications import channels, external_handoffs
+
+    execute(outage, "INSERT INTO webhooks(name,url,webhook_type,is_enabled) VALUES('Group','unused','generic',true)")
+    assert check(outage, 600) == 1
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    contact(outage, [1], now)
+    rid = execute(outage, "SELECT id FROM alert_external_handoffs WHERE channel='system_webhook'").scalar_one()
+    calls = []
+    monkeypatch.setattr(channels, "send_webhook", lambda *args, **kw: calls.append((args, kw)) or True)
+    assert external_handoffs.replay(outage.engine, rid, now)
+    (args, kw), = calls
+    assert args[2] == outage.delivered[0].message and kw["printer_ids"] == (1, 2, 3)

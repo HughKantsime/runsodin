@@ -476,6 +476,10 @@ def _on_alert_dispatched(event) -> None:
         with Session(bind=concrete_engine(engine)) as db:
             _, org_id = resolve_alert_scope(db, printer_id=data.get("printer_id"),
                                            job_id=data.get("job_id"), spool_id=data.get("spool_id"))
+            if data.get("printer_ids"):
+                from core.recipient_policy import outage_available
+                if not outage_available(db, data["printer_ids"], org_id):
+                    return
             if should_suppress_notification(org_id=org_id, db=db) and not critical_bypasses_quiet_hours(data.get("severity"), org_id, db):
                 return
     except Exception:

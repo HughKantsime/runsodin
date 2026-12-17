@@ -71,11 +71,23 @@ def test_firmware_detail_and_visibility(review_db):
 
 
 def test_legacy_bambu_ota_only(wire_monitor, review_db):
-    _, socket, _, _ = wire_monitor
+    monitor, socket, _, _ = wire_monitor
+    attempts = []
+
+    @event.listens_for(review_db.get_bind(), "before_cursor_execute")
+    def count_writers(conn, cursor, statement, *_):
+        if statement == "BEGIN IMMEDIATE":
+            attempts.append(statement)
+
     info = next(payload["info"] for _, payload in load_frames("bambu-h2d-recovery") if "info" in payload)
     ota = next(m for m in info["module"] if m["name"] == "ota")
     ota["new_ver"] = "01.03.01.00"
     socket.deliver({"info": info})
+    socket.deliver({"info": info})
+    assert len(attempts) == 1
+    monitor._reset_live_connection(monitor._connection_generation)
+    socket.deliver({"info": info})
+    assert len(attempts) == 2
     ota["sw_ver"] = "stale"
     socket.deliver({"info": info}, retain=True)
     row = review_db.execute(firmware.latest(301)).one()
@@ -111,7 +123,7 @@ def test_server_version_is_not_firmware():
 def test_observation_failure_does_not_roll_back_heartbeat(monitor_db, monkeypatch):
     engine = monitor_db.get_bind()
 
-    def fail(conn, *args):
+    def fail(conn, *args, **kwargs):
         conn.execute(text("UPDATE printers SET name='Partial' WHERE id=9"))
         raise RuntimeError("observation failed")
 
@@ -120,3 +132,89 @@ def test_observation_failure_does_not_roll_back_heartbeat(monitor_db, monkeypatc
         db.execute(text("UPDATE printers SET name='Orion',gcode_state='IDLE' WHERE id=9"))
         firmware.observe(db, 9, "1.0")
     assert tuple(monitor_db.execute(text("SELECT name,gcode_state FROM printers WHERE id=9")).one()) == ("Orion", "IDLE")
+
+
+both = pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)],
+                               indirect=True)
+
+
+@both
+def test_delete_route_cascades_history_with_product_engine(native_engine, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import Session
+    from core.database_config import create_database_engine
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from core.registry import registry
+    from modules.organizations.services import EducationPolicyService
+    from modules.printers.routes_crud import router
+
+    from core import db_compat
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
+    monkeypatch.setattr(db_compat, "IS_POSTGRES", native_engine.dialect.name == "postgresql")
+    engine = create_database_engine(native_engine.url)
+    try:
+        bootstrap_database(engine)
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(1,'op','x','admin',true)"))
+            conn.execute(text("INSERT INTO printers(id,name) VALUES(9,'Old')"))
+            firmware.record(conn, 9, "1", now=BASE)
+            firmware.record(conn, 9, "2", "3", now=BASE + timedelta(days=1))
+        monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
+        app = FastAPI()
+        app.include_router(router)
+
+        def session():
+            with Session(engine) as db:
+                yield db
+
+        app.dependency_overrides[get_db] = session
+        app.dependency_overrides[get_current_user] = lambda: dict(id=1, role="admin", group_id=None)
+        with TestClient(app) as client:
+            response = client.delete("/printers/9")
+            assert response.status_code == 204, response.text
+            with engine.begin() as conn:
+                assert conn.execute(firmware.latest(9)).first() is None
+                conn.execute(text("INSERT INTO printers(id,name,is_active,shared,tags,slot_count,timelapse_enabled) "
+                                  "VALUES(9,'Replacement',true,false,'[]',4,false)"))
+            detail = client.get("/printers/9")
+            assert detail.status_code == 200, detail.text
+            assert all(detail.json()[field] is None for field in ("firmware_version", "firmware_since", "firmware_update"))
+    finally:
+        engine.dispose()
+
+
+@both
+def test_identity_caches_only_commits_and_retries_busy_writer(native_engine, monkeypatch):
+    from types import SimpleNamespace
+    from time import monotonic
+
+    bootstrap_database(native_engine)
+    with native_engine.begin() as db:
+        db.execute(text("INSERT INTO printers(id,name) VALUES(9,'Printer')"))
+    clock = [BASE]
+    monkeypatch.setattr(firmware, "datetime", SimpleNamespace(now=lambda zone: clock[0]))
+    monitor = SimpleNamespace(printer_id=9)
+    transactions = []
+    event.listen(native_engine, "begin", lambda conn: transactions.append(True))
+    with native_engine.begin() as busy:
+        busy.execute(text("UPDATE printers SET name='Busy' WHERE id=9"))
+        start = monotonic()
+        firmware.identity(native_engine, monitor, "1", "2")
+        assert monotonic() - start < 1
+        assert not busy.execute(firmware.latest(9)).first()
+    transactions.clear()
+    firmware.identity(native_engine, monitor, "1", "2")
+    firmware.identity(native_engine, monitor, "1", "2")
+    assert len(transactions) == 1
+    firmware.identity(native_engine, monitor, "1", "3")
+    firmware.identity(native_engine, monitor, "2", "3")
+    clock[0] += timedelta(days=1, seconds=1)
+    firmware.identity(native_engine, monitor, "2", "3")
+    firmware.identity(native_engine, monitor, "2", "3")
+    assert len(transactions) == 4
+    with native_engine.connect() as db:
+        current, older = db.execute(firmware.latest(9)).all()
+        assert (current.version, current.new_version, older.new_version) == ("2", "3", "3")
+        assert current.last_seen_at == clock[0].replace(tzinfo=None)

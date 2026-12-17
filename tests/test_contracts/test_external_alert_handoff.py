@@ -717,8 +717,8 @@ def test_concurrent_sweepers_claim_the_same_candidate_once(restart_db, monkeypat
     selected = Barrier(2)
     current = external_handoffs._current
 
-    def meet_before_update(conn, row, plan):
-        eligible = current(conn, row, plan)
+    def meet_before_update(conn, row, plan, now):
+        eligible = current(conn, row, plan, now)
         selected.wait(timeout=10)
         return eligible
 
@@ -744,7 +744,7 @@ def test_sweep_bounds_individually_quiet_candidates(restart_db, monkeypatch):
                [{"id": "later", "channel": "email", "stamp": stamp + timedelta(minutes=1)}])
     db.commit()
     monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
-    current = Mock(side_effect=lambda conn, row, plan: True if row.channel == "email" else None)
+    current = Mock(side_effect=lambda conn, row, plan, now: True if row.channel == "email" else None)
     monkeypatch.setattr(external_handoffs, "_current", current)
     send = Mock(return_value=True)
     monkeypatch.setattr(alert_dispatcher, "_deliver_email", send)

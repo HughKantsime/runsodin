@@ -93,6 +93,7 @@ class MoonrakerHTTP:
 
     def __init__(self):
         self.status = moonraker_status()
+        self.version = "v0.12.0-300"
         self.requests = []
         self.down = False
 
@@ -106,7 +107,7 @@ class MoonrakerHTTP:
             body = {"result": {"klippy_connected": True, "klippy_state": "ready", "moonraker_version": "v0.9.3"}}
         elif path == "/printer/info":
             body = {"result": {"state": "ready", "state_message": "Printer is ready", "hostname": "voron",
-                               "software_version": "v0.12.0-300"}}
+                               "software_version": self.version}}
         elif path == "/printer/objects/list":
             body = {"result": {"objects": MOONRAKER_OBJECTS}}
         elif path == "/printer/objects/query?configfile":
@@ -553,3 +554,23 @@ def test_elegoo_attributes_do_not_advance_heartbeat(proto, elegoo):
     elegoo.push({"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "1.2.4"}})
     assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.4"
     assert row(proto.db, 403, "last_seen")["last_seen"] is None
+
+
+def test_elegoo_attributes_cannot_supply_their_own_board_id(proto, elegoo):
+    elegoo.push({"Topic": "sdcp/attributes/unknown", "MainboardID": "unknown",
+                 "Attributes": {"MainboardID": "unknown", "FirmwareVersion": "unverified"}})
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+
+
+def test_klipper_ready_again_refreshes_version_once_without_reconnecting(proto, moonraker):
+    moonraker.poll()
+    hooks = moonraker.http.status["result"]["status"]["webhooks"]
+    hooks["state"] = "shutdown"
+    moonraker.poll()
+    moonraker.http.version = "v0.13.0"
+    hooks["state"] = "ready"
+    moonraker.poll(3)
+    assert sum(url.endswith("/server/info") for _, url in moonraker.http.requests) == 1
+    assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 2
+    assert proto.db.scalars(text("SELECT version FROM printer_firmware WHERE printer_id=401 "
+                                 "ORDER BY first_seen_at")).all() == ["v0.12.0-300", "v0.13.0"]

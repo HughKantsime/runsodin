@@ -312,7 +312,8 @@ class PrusaLinkMonitorThread(threading.Thread):
                     )
                     from modules.printers.monitors.live_state import prusalink_bed
                     record_online_heartbeat(conn, self.printer_id, bed=bed_reading(prusalink_bed(status)))
-                    firmware.observe(conn, self.printer_id, firmware.status_version(status))
+                    observed = firmware.observe(conn, self.printer_id, firmware.status_version(status),
+                                                previous=getattr(self, "_last_firmware", None))
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints
@@ -327,6 +328,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                         except Exception as e:
                             log.debug(f"[{self.name}] Telemetry insert: {e}")
 
+                self._last_firmware = observed
                 live_state_allowed = True
                 self._last_heartbeat = time.time()
                 self._marked_offline = False

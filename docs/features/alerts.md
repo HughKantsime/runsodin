@@ -36,7 +36,9 @@ A printer on maintenance hold, a deactivated printer, or one that has never repo
 
 ODIN sends one alert if at least three printers with the same connection type in one organization stop answering within 30 minutes and reach the alert delay together. They must account for at least half of the active printers of that type seen in the last 24 hours. Printers on maintenance hold do not count. Shared printers and printers with restricted access get individual alerts.
 
-An idle printer can wait up to two extra minutes if another printer in the group has stopped answering and its delay has not ended. A running print never waits those extra minutes. It still counts toward the group and makes the alert critical. Further printers joining the same outage within the original 30 minutes do not trigger another alert.
+An idle printer can wait up to two extra minutes if another printer in the group has stopped answering and its delay has not ended. A printer that was printing gets its own critical alert as soon as the configured delay ends, even during a group outage. It still counts toward the group and makes the group alert critical. Idle printers joining the same outage within the original 30 minutes do not trigger another alert, even if the first printers have recovered.
+
+During quiet hours, a group alert stays in the digest while any printer listed in it is still offline. Automation hooks and generic JSON webhooks include `printer_ids` (the affected printer IDs) and `printer_count` (how many stopped answering). In a webhook digest, these fields appear on the individual alert. The automation hook’s `printer` still identifies the first printer. Individual alerts keep their existing fields.
 
 The alert says whether other printer types are responding and how many affected printers changed firmware in the last seven days, with up to three examples. Check the network first, then check whether the maker released an update. Some updates turn off local access. A recent change alone cannot tell you why a printer went offline.
 

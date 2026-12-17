@@ -116,7 +116,7 @@ def group_alert(db, items, total, api, others, now):
     sentences.append("Check the network first, then whether the maker released an update. "
                      "Some updates switch off local access.")
     # All members have the same unrestricted owner scope. Keep the first
-    # printer as the resource for existing hooks, rechecks and deep links.
+    # printer for existing hooks and deep links. Delivery checks every member.
     return alert_dispatcher.stage_alert(
         db, AlertType.PRINTER_OFFLINE, AlertSeverity.CRITICAL if running else AlertSeverity.WARNING,
         f"{make} printers stopped reporting", " ".join(sentences), printer_id=ids[0],
@@ -125,30 +125,41 @@ def group_alert(db, items, total, api, others, now):
                   "changed": len(changes), "examples": examples})
 
 
-def stage_group(db, key, fleet, now, grace):
+def active_groups(previous, now):
+    # Older checks only stored the window on each affected printer. Import
+    # those once, before dropping markers for printers that recovered.
+    groups = {}
+    saved = list(previous.get("groups", []))
+    saved.extend(row["group"] for row in previous.values()
+                 if isinstance(row, dict) and isinstance(row.get("group"), dict))
+    for group in saved:
+        if now - as_utc_datetime(group["sent"]) <= WINDOW:
+            groups[group["org"], group["api"]] = group
+    return groups
+
+
+def stage_group(db, key, fleet, now, grace, groups):
     org, api = key
     members = fleet[key]
     offline = sorted((x for x in members if x), key=lambda x: (x.since, x.id))
     due = [x for x in offline if now - x.since >= grace and not x.marker["alerted"]]
     if not due:
         return
-    # Preserve the original start and send time. Late arrivals never roll
-    # the window forward, even if the first printer comes back online.
-    for item in offline:
-        group = item.marker.get("group")
-        if (group and group["org"] == org and group["api"] == api
-                and now - as_utc_datetime(group["sent"]) <= WINDOW):
-            start = as_utc_datetime(group["start"])
-            for arrival in due:
-                if start <= arrival.since <= start + WINDOW:
-                    arrival.marker.update(alerted=True, group=group)
+    due_ids = {item.id for item in due}
+    group = groups.get(key)
+    start = as_utc_datetime(group["start"]) if group else None
+    for item in due:
+        if item.running:
+            yield single(db, item)
+        if start and start <= item.since <= start + WINDOW:
+            item.marker.update(alerted=True, group=True)
     candidates = [x for x in offline if now - x.since >= grace and not x.marker.get("group")
                   and (not x.marker["alerted"] or x.marker.get("printing_alert"))]
     # Slide past isolated older outages, never join two overlapping windows.
     while len(candidates) >= 3 and len(candidates) * 2 >= len(members):
         start = candidates[0].since
         batch = [x for x in candidates if x.since - start <= WINDOW]
-        if len(batch) < 3 or len(batch) * 2 < len(members) or all(x.marker["alerted"] for x in batch):
+        if len(batch) < 3 or len(batch) * 2 < len(members) or not any(x.id in due_ids for x in batch):
             candidates.pop(0)
             continue
         other = [x for (owner, kind), printers in fleet.items() if owner == org and kind != api for x in printers]
@@ -158,9 +169,9 @@ def stage_group(db, key, fleet, now, grace):
         elif None in other:
             others = "online"
         yield group_alert(db, batch, len(members), api, others, now)
-        group = {"org": org, "api": api, "start": start.isoformat(), "sent": now.isoformat()}
+        groups[key] = {"org": org, "api": api, "start": start.isoformat(), "sent": now.isoformat()}
         for item in batch:
-            item.marker.update(alerted=True, group=group)
+            item.marker.update(alerted=True, group=True)
         candidates = candidates[len(batch):]
     pending = [x for x in offline if not x.marker["alerted"] and now - x.since < grace]
     for item in due:
@@ -179,6 +190,7 @@ def check(session_factory, *, uptime_seconds, now=None):
             now = now or datetime.now(timezone.utc)
             grace = timedelta(minutes=settings(db)["grace_minutes"])
             previous = read_json(db, STATE_KEY)
+            groups = active_groups(previous, now)
             state = {}
             eligible = []
             affected_orgs = set()
@@ -200,6 +212,8 @@ def check(session_factory, *, uptime_seconds, now=None):
                     outage["out_of_service"] = True
                 elif offline and prior.get("out_of_service"):
                     outage["since"] = now.isoformat()
+                if outage.get("group"):
+                    outage["group"] = True
                 if outage:
                     state[key] = outage
                 if not ready or outage.get("out_of_service"):
@@ -231,7 +245,9 @@ def check(session_factory, *, uptime_seconds, now=None):
                 else:
                     fleet[org, api].append(item)
             for key in fleet:
-                plans.extend(stage_group(db, key, fleet, now, grace))
+                plans.extend(stage_group(db, key, fleet, now, grace, groups))
+            if groups:
+                state["groups"] = list(groups.values())
             if state != previous:
                 write_config_text(db, STATE_KEY, json.dumps(state))
         for plan in plans:

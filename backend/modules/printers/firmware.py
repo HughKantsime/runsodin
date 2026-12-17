@@ -64,27 +64,50 @@ def record(conn, printer_id, version, new_version=None, *, now=None):
                                                history.c.first_seen_at < oldest.first_seen_at))
 
 
-def observe(connection, printer_id, version, new_version=None):
-    """Isolate failures from the heartbeat transaction, including on PostgreSQL."""
+def _observation(version, new_version, now):
     if not valid(version):
-        return
+        return None
+    # Invalid offers are ignored by record(), unlike an explicit cleared offer.
+    offer = new_version.strip() if valid(new_version) else None if new_version in (None, '') else False
+    return version.strip(), offer, now.date()
+
+
+def observe(connection, printer_id, version, new_version=None, *, previous=None):
+    """Return the marker to keep only after the heartbeat transaction commits."""
+    now = datetime.now(timezone.utc)
+    key = _observation(version, new_version, now)
+    if not key or key == previous:
+        return previous
     try:
         with connection.begin_nested():
-            record(connection, printer_id, version, new_version)
+            record(connection, printer_id, version, new_version, now=now)
+        return key
     except Exception:
         log.warning('Could not save firmware for printer %s', printer_id)
+        return previous
 
 
-def identity(engine, printer_id, version, new_version=None):
-    if not valid(version):
+def identity(engine, monitor, version, new_version=None):
+    """One committed observation per connection. Never queue behind another writer."""
+    now = datetime.now(timezone.utc)
+    key = _observation(version, new_version, now)
+    if not key or key == getattr(monitor, '_last_firmware', None):
         return
     try:
         with engine.begin() as connection:
             if connection.dialect.name == 'sqlite':
-                connection.exec_driver_sql('BEGIN IMMEDIATE')
-            record(connection, printer_id, version, new_version)
+                previous = connection.exec_driver_sql('PRAGMA busy_timeout').scalar_one()
+                try:
+                    connection.exec_driver_sql('PRAGMA busy_timeout=0')
+                    connection.exec_driver_sql('BEGIN IMMEDIATE')
+                finally:
+                    connection.exec_driver_sql(f'PRAGMA busy_timeout={int(previous)}')
+            else:
+                connection.exec_driver_sql("SET LOCAL lock_timeout = '1ms'")
+            record(connection, monitor.printer_id, version, new_version, now=now)
+        monitor._last_firmware = key
     except Exception:
-        log.warning('Could not save firmware for printer %s', printer_id)
+        log.warning('Could not save firmware for printer %s', monitor.printer_id)
 
 
 def enrich_detail(db, detail):

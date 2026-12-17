@@ -52,6 +52,7 @@ class AnycubicLANMonitorThread(ElegooMonitorThread):
         while self._running:
             if not self.client._connected:
                 self._start_witnessed = False
+                self._last_firmware = None
                 if not self.client.connect():
                     self._offline()
                     self._wake.wait(POLL_INTERVAL)

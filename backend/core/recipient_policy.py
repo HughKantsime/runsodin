@@ -1,5 +1,5 @@
 """Resolve alert resource scope before any recipient, event or channel delivery."""
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from core.rbac import check_org_access
 
 
@@ -51,12 +51,35 @@ def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None, oper
     return eligible, next(iter(tenants), None)
 
 
-def resolve_plan_scope(db, plan):
+def outage_available(db, ids, org_id, *, now=None):
+    """Group copy is safe only in the original unrestricted scope.
+    For queued delivery also require at least one outstanding outage.
+    """
+    from core.controlled_parts import any_controlled_data, policies
+    from core.printer_presence import is_online
+
+    if not ids or any(type(pid) is not int for pid in ids):
+        return False
+    rows = db.execute(text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids")
+                      .bindparams(bindparam("ids", expanding=True)), {"ids": list(ids)}).all()
+    if len(rows) != len(ids) or any(row.org_id != org_id for row in rows):
+        return False
+    if any_controlled_data(db) and any(policies(db, "printer_names", pid) for pid in ids):
+        return False
+    return now is None or any(not is_online(row.gcode_state, row.last_seen, now) for row in rows)
+
+
+def resolve_plan_scope(db, plan, *, now=None):
+    ids = getattr(plan, "printer_ids", ())
+    if ids and not outage_available(db, ids, plan.org_id, now=now):
+        raise ValueError("Group alert resources changed")
     return resolve_alert_scope(db, printer_id=plan.printer_id, job_id=plan.job_id, spool_id=plan.spool_id,
                                operator_group=plan.org_id if getattr(plan, 'operator_scoped', False) else RESOURCE_SCOPE)
 
 
 def resolve_deferred_scope(db, row):
+    if row.get("printer_ids") and not outage_available(db, row["printer_ids"], row["org_id"]):
+        raise ValueError("Group alert resources changed")
     group = RESOURCE_SCOPE
     # The deferral keeps the original ids even after deletion. Physical spool
     # alerts name a spool; dispatch filament checks name their job.

@@ -140,6 +140,7 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
                 "severity": a.get("severity"),
                 "title": a.get("title"),
                 "created_at": str(a.get("created_at") or ""),
+                **{key: a[key] for key in ("printer_ids", "printer_count") if key in a},
             }
             for a in alerts[:50]  # cap payload size
         ],

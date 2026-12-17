@@ -158,7 +158,7 @@ def _decrypt_webhook_url(url: str) -> str:
 
 def send_webhook(alert_type: str, title: str, message: str, severity: str = "info",
                  printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None,
-                 detection_id: int = None, destinations=None, on_handoff=None, before_handoff=None):
+                 detection_id: int = None, destinations=None, on_handoff=None, before_handoff=None, printer_ids=()):
     """Send alert to all matching enabled webhooks.
 
     Supports discord, slack, Gotify, ntfy, telegram, pushover, whatsapp, and generic.
@@ -313,11 +313,12 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         )
 
                 else:  # generic
+                    from modules.notifications.alert_policy import group_fields
                     response = safe_post(url, json={
                         "event": alert_type,
                         "title": title,
                         "message": message or "",
-                        "severity": severity
+                        "severity": severity, **group_fields(printer_ids)
                     }, timeout=10, allow_hook_private=live_allow_private(wtype))
 
                 if response is None:

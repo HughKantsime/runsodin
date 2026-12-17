@@ -29,6 +29,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "dialect-neutral", "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction."),
     "backend/modules/jobs/manual_run.py": (
         "dialect-neutral", "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling."),
+    "backend/modules/printers/firmware.py": (
+        "sqlite-provider-only", "Firmware identity writes temporarily disable SQLite busy waits. PostgreSQL uses a transaction-local lock timeout."),
     "backend/modules/printers/ams_drying_lease.py": (
         "sqlite-provider-only",
         "Drying reservations temporarily disable SQLite busy waits for bounded retries. PostgreSQL uses a transaction-local lock timeout.",

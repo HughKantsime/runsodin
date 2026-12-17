@@ -345,3 +345,17 @@ def test_system_firmware(world):
     world.run(1)
     assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) == '8.3.0.20240617'
     assert sum(request.path == S for request in world.http.requests) == 1
+
+
+def test_identity_reply_after_retirement_is_ignored(world, monkeypatch):
+    read = world.monitor.client.get_system
+
+    def retire_during_read():
+        reply = read()
+        world.monitor.stop()
+        return reply
+
+    monkeypatch.setattr(world.monitor.client, "get_system", retire_during_read)
+    world.monitor._log_identity()
+    assert world.monitor._retired
+    assert world.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=501")) is None

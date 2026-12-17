@@ -104,6 +104,7 @@ class ElegooMonitorThread(threading.Thread):
             if not self.client._connected:
                 log.info(f"[{self.name}] Connecting to {self.host}...")
                 self._start_witnessed = False
+                self._last_firmware = None
                 connected = self.client.connect()
                 if not connected:
                     # A closed socket that cannot reconnect still has to honour the
@@ -158,7 +159,7 @@ class ElegooMonitorThread(threading.Thread):
     def _on_firmware(self, version):
         with self._status_lock:
             if not self._retired:
-                firmware.identity(concrete_engine(engine), self.printer_id, version)
+                firmware.identity(concrete_engine(engine), self, version)
 
     def _on_status_update(self, status: ElegooStatus):
         """Called by the adapter whenever a status WebSocket message arrives."""
@@ -316,7 +317,8 @@ class ElegooMonitorThread(threading.Thread):
                     reading = (getattr(status, 'bed_reading', None) if self.api_type == 'anycubic_lan'
                                else bed_reading(report.get('TempOfHotbed')))
                     record_online_heartbeat(conn, self.printer_id, bed=reading)
-                    firmware.observe(conn, self.printer_id, getattr(status, 'firmware_version', None))
+                    observed = firmware.observe(conn, self.printer_id, getattr(status, 'firmware_version', None),
+                                                previous=getattr(self, "_last_firmware", None))
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints
@@ -346,6 +348,7 @@ class ElegooMonitorThread(threading.Thread):
                         except Exception as e:
                             log.debug(f"[{self.name}] Enclosure env capture: {e}")
 
+                self._last_firmware = observed
                 live_state_allowed = True
                 self._last_heartbeat = time.time()
                 self._marked_offline = False
