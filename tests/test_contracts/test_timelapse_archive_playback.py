@@ -1200,22 +1200,24 @@ def test_uncommitted_rollback(archive, copied, state, loss):
         assert video.read_bytes() == data
 
 
+@pytest.mark.parametrize('timed', [True, False])
 @pytest.mark.parametrize('policy', [False, True])
-def test_already_restored_after_lost_reply(archive, copied, edit, monkeypatch, policy):
+def test_already_restored_after_lost_reply(archive, copied, edit, monkeypatch, policy, timed):
     from modules.archives import timelapse_original as original
     worker, _, engine, root, tid, nonce, *_ = archive
     video, copy = copied
     worker.run_once(engine, root)
     info = video.stat()
     video.write_bytes(copy.read_bytes())
-    os.utime(video, ns=(info.st_atime_ns, info.st_mtime_ns))
+    if timed:  # Otherwise the process stopped before it set the time.
+        os.utime(video, ns=(info.st_atime_ns, info.st_mtime_ns))
     if policy:
         restrict(engine, tid)
     else:
         original.bring_back(engine, root, tid, edit[-1], nonce)
     monkeypatch.setattr(original, 'write_back', lambda *args: pytest.fail('rewrote an intact original'))
     worker.run_once(engine, root)
-    assert saved(archive)['original'] == 'present'
+    assert saved(archive)['original'] == 'present' and video.stat().st_mtime_ns == info.st_mtime_ns
     with engine.connect() as db:
         assert db.scalar(text("SELECT published_ctime_ns FROM timelapse_publications WHERE kind='encode'")) == video.stat().st_ctime_ns
 
@@ -1358,7 +1360,8 @@ def test_recent_archive_skips_cache(archive, copied, monkeypatch, stamp):
     assert len(reads) == 2
 
 
-def test_hash_waiters_leave_slots_for_other_recordings(archive, copied, monkeypatch):
+@pytest.mark.parametrize('recent', [False, True])
+def test_hash_waiters_leave_slots_for_other_recordings(archive, copied, monkeypatch, recent):
     from concurrent.futures import ThreadPoolExecutor
     from modules.archives import timelapse_archive_read as reader
     worker, folder, engine, root, *_ = archive
@@ -1381,6 +1384,8 @@ def test_hash_waiters_leave_slots_for_other_recordings(archive, copied, monkeypa
         fd, _ = reader.verified_copy(root, marker, item)
         os.close(fd)
 
+    now = time.time_ns()
+    monkeypatch.setattr(reader, 'time_ns', lambda: now + (0 if recent else 10**10))
     monkeypatch.setattr(reader, 'SLOTS', threading.BoundedSemaphore(2))
     monkeypatch.setattr(worker.storage, 'hash_copy', pause)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1395,7 +1400,7 @@ def test_hash_waiters_leave_slots_for_other_recordings(archive, copied, monkeypa
             release.set()
         first.result(2)
         second.result(2)
-    assert len(hashed) == 1
+    assert len(hashed) == 1 + recent  # A fresh file can change without changing its times.
 
 
 @pytest.mark.parametrize('failure', ['database', 'plan'])

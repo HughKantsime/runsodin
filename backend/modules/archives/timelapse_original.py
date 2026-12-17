@@ -66,7 +66,7 @@ def write_back(source, target, size):
 def freed_blocks(fd, blocks, size, *, emptied):
     # A restarted hole can still have ZFS metadata. Cap that allowance
     # at 1/16 of the file so at least 93.75% of the recording is sparse.
-    limit = size // (16 * 512) if emptied else blocks - 1
+    limit = max(16, size // (16 * 512)) if emptied else blocks - 1
     deadline = time.monotonic() + BLOCK_WAIT
     while os.fstat(fd).st_blocks > limit:
         remaining = deadline - time.monotonic()
@@ -128,7 +128,9 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
                 before, references = snapshot(db)
             try:
                 fd, value, check = open_output(stack, root_fd, identity, guard, before,
-                                               writable=not recovering, interrupted=resuming)
+                                               writable=not recovering,
+                                               # A restore is settled by content, or by the hole's ctime, below.
+                                               interrupted=resuming or action == 'restore')
             except FileNotFoundError:
                 raise storage.ArchiveError('The original recording is missing. The archive copy was kept.') from None
             try:
@@ -144,7 +146,7 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
         # Only a stamped, interrupted restore may contain a partial write.
         if not (intact or zero) and not (state == 'restoring' and resuming and not recovering):
             raise storage.ArchiveError(CHANGED)
-        already_back = action == 'restore' and intact and value.mtime_ns == before['output']['mtime_ns']
+        already_back = action == 'restore' and intact
         if not (resuming or recovering or already_back):
             if value.ctime_ns != before['op']['published_ctime_ns'] or (release and not intact):
                 raise storage.ArchiveError(CHANGED)
@@ -277,6 +279,8 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
 
         if not release:
             if already_back:
+                if value.mtime_ns != output['mtime_ns']:
+                    sync()  # Stopped after the last byte, before the original time was set.
                 finish('present')
                 return
             try:
@@ -337,6 +341,7 @@ def transition(engine, root, row, marker, source, archive_stat, *, action, evide
                 if intact:
                     if not isinstance(error, storage.CopyChanged):
                         raise
+                    row.pop('retry_present', None)
                     finish('present', copy_verified=False, reason=reason)
                     return
                 # A restarted release already holds an emptied original.
