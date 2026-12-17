@@ -597,6 +597,23 @@ def test_disable_at_final_tray_check_prevents_publish(sending, broker, monkeypat
     assert not ok and 'is off' in reason and sending.claim() is None
 
 
+def test_a_start_refused_before_it_is_queued_frees_the_printer(sending, broker, monkeypatch):
+    from modules.printers import dispatch, elegoo_cc2_controls as controls
+    from modules.printers.dispatch import NoStartMessage
+    gate = dispatch._post_upload_gate
+
+    def reconnect(before_start):
+        allowed = gate(before_start)
+        with controls.engine.begin() as conn:
+            controls.put(conn, 'cc2_live:59', {**controls.get(conn, 'cc2_live:59'), 'session': 'reconnected'})
+        return allowed
+
+    monkeypatch.setattr(dispatch, '_post_upload_gate', reconnect)
+    ok, reason = sending.send()
+    assert len(broker.puts) == 1 and 1020 not in broker.methods()
+    assert not ok and isinstance(reason, NoStartMessage) and sending.claim() is None
+
+
 def test_unloaded_tray_in_spacing_returns_known_refusal(sending, broker):
     from modules.printers import elegoo_cc2_controls as controls
     from modules.printers.dispatch import NoStartMessage

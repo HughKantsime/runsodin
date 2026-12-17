@@ -161,7 +161,7 @@ def test_setting_permission_audit_paths_and_defaults(review_db, tmp_path, monkey
             assert 'same_disk' in str(audit)
 
 
-@pytest.mark.parametrize('kind', ['controlled', 'shared', 'shared_printer', 'education', 'term', 'attention', 'undigested', 'edit'])
+@pytest.mark.parametrize('kind', ['controlled', 'shared', 'shared_printer', 'education', 'submitted', 'attention', 'undigested', 'edit'])
 def test_excluded_after_copy(archive, kind, edit, monkeypatch):
     from tests.test_contracts.test_controlled_parts_retention import mark
     from tests.test_contracts.test_timelapse_edit_publication import run
@@ -181,7 +181,7 @@ def test_excluded_after_copy(archive, kind, edit, monkeypatch):
             'shared': "UPDATE timelapse_ownership_anchors SET owner_state='shared', owner_org_id=NULL, capture_printer_shared=TRUE WHERE operation_id=:nonce",
             'shared_printer': "UPDATE timelapse_ownership_anchors SET capture_printer_shared=TRUE WHERE operation_id=:nonce",
             'education': "UPDATE timelapse_ownership_anchors SET education_submission_id=14 WHERE operation_id=:nonce",
-            'term': "INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at) VALUES(444,9,13,CURRENT_TIMESTAMP)",
+            'submitted': "UPDATE education_submissions SET job_id=444 WHERE job_id=13",
             'attention': """INSERT INTO timelapse_leftovers(id,timelapse_id,version_nonce,relative_path,reason,state)
                             VALUES ('attention',:tid,:nonce,'left.mp4','incomplete','attention')""",
             'undigested': """DELETE FROM timelapse_publication_facts WHERE role='output' AND operation_id IN
@@ -195,6 +195,15 @@ def test_excluded_after_copy(archive, kind, edit, monkeypatch):
     with Session(engine) as db:
         state = worker.status(db, root)
         assert state['kept'] == 1 and state['verified'] == state['waiting'] == 0
+
+
+def test_a_student_print_with_the_same_number_does_not_exclude_a_recording(archive):
+    worker, folder, engine, root, *_ = archive
+    with engine.begin() as c:
+        # Recording 444 names scheduled job 444. Physical print 444 is another job's.
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at) VALUES(444,9,13,CURRENT_TIMESTAMP)"))
+    worker.run_once(engine, root)
+    assert len(list(folder.glob('*/*.mp4'))) == 1
 
 
 @pytest.mark.parametrize('boundary', ['claimed', 'copying', 'written', 'published', 'verified', 'delete_pending', 'deleted'])

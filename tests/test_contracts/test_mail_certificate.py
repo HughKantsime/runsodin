@@ -170,7 +170,7 @@ def test_invalid_pem_and_mixed_private_key_never_echoed(admin_api, notif_env, au
     private = authority[0].private_bytes(
         PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
     marker = private.splitlines()[1]
-    for bad in (marker, [marker], private, pem + private, private + pem, pem.ljust(65537), pem + "\u00a0",
+    for bad in (marker, [marker], private, pem + private, private + pem, pem.ljust(65537), pem.replace("\n", "\n\u00a0", 2),
                 "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"):
         response = admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=bad))
         assert response.status_code == 400
@@ -178,3 +178,14 @@ def test_invalid_pem_and_mixed_private_key_never_echoed(admin_api, notif_env, au
     assert marker not in caplog.text and "PRIVATE KEY" not in caplog.text
     assert notif_env.get(SystemConfig, "smtp_config") is None
     assert admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=pem.ljust(65536))).status_code == 200
+
+
+def test_notes_from_openssl_are_dropped_and_long_spaces_stay_fast(admin_api, authority):
+    import time
+    pem = authority[1].public_bytes(PEM).decode()
+    notes = "Bag Attributes: <No Attributes>\nsubject=CN = Farm CA\n"
+    assert admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=notes + pem + notes + pem)).status_code == 200
+    assert admin_api.get("/smtp-config").json()["ca_certificate"] == pem + pem
+    started = time.monotonic()
+    admin_api.put("/smtp-config", json=dict(PASSWORD, ca_certificate=pem + " " * 60000 + "!"))
+    assert time.monotonic() - started < 2

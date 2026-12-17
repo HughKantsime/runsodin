@@ -157,13 +157,18 @@ class SmtpConfigBase(BaseModel):
         pem = data.get("ca_certificate", "")
         if pem != "":
             # OpenSSL can skip non-certificate blocks, including a private key
-            # pasted alongside a valid certificate. Accept only certificates.
+            # pasted alongside a valid certificate. Keep only certificates, without
+            # the notes that OpenSSL exports around them.
+            block = r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----"
             try:
-                if not isinstance(pem, str) or len(pem) > 65536 or not re.fullmatch(
-                    r"\s*(?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+", pem, re.ASCII
-                ):
+                if not isinstance(pem, str) or len(pem) > 65536:
                     raise ValueError
+                blocks = re.findall(block, pem, re.ASCII)
+                if not blocks or "-----" in re.sub(block, "", pem, flags=re.ASCII):
+                    raise ValueError
+                pem = "\n".join(blocks) + "\n"
                 ssl.create_default_context(cadata=pem)
+                data = {**data, "ca_certificate": pem}
             except (ValueError, ssl.SSLError):
                 raise HTTPException(400, "The certificate must be in PEM format.") from None
         if data.get("auth") == "microsoft365":
