@@ -432,7 +432,7 @@ for (const mode of ['light', 'dark'] as const) {
     theme(mode)
     // Read the real empty-state classes so a component change cannot evade this regression.
     const source = readFileSync('src/components/admin/LogViewer.tsx', 'utf8')
-    const classes = source.match(/className="([^"]+)">No log lines/)![1]
+    const classes = source.match(/className="([^"]+)">\{t\('logViewer\.no_log_lines'\)\}/)![1]
     render(<div className="bg-black font-mono"><span className={classes}>No log lines</span></div>)
     const label = screen.getByText('No log lines')
     expect(contrastRatio(color(label), color(label.parentElement!, 'background-color'))).toBeGreaterThanOrEqual(4.5)
