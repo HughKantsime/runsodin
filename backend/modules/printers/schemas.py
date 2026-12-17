@@ -495,6 +495,26 @@ class PrinterResponse(PrinterBase):
         return masked_camera_url(v)
 
 
+class PrinterPrintTimes(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    factor: float
+    samples: int
+    used_for_planning: bool = False
+
+
+class PrinterDetailResponse(PrinterResponse):
+    real_print_times: Optional[PrinterPrintTimes] = None
+
+    @classmethod
+    def with_times(cls, printer, times, used_for_planning):
+        # The filament ledger may already have built a response instead of an ORM row.
+        if isinstance(printer, PrinterResponse):
+            printer = cls.model_validate(printer)
+        printer.real_print_times = PrinterPrintTimes(
+            factor=times.factor, samples=times.samples, used_for_planning=used_for_planning) if times else None
+        return printer
+
+
 class PrinterSummary(BaseModel):
     """Lighter printer response for lists."""
     model_config = ConfigDict(from_attributes=True)

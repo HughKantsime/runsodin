@@ -240,6 +240,8 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Rejected jobs can be resubmitted by the original submitter
 
 ### 4.2 Scheduling
+
+- **Plan with real print times** (Pro, Education and Enterprise) adjusts planned end times using each printer’s last 30 usable prints. Each printer needs 8 finished prints with estimates first. The setting starts off. Printer details show how actual times compare with estimates even when it is off.
 - Set the earliest start or a finish time for a job, and choose how long each printer needs for bed clearing.
 - Smart scheduler with color-match scoring to minimize filament swaps
 - **Target type filtering** — jobs can target a specific printer, any printer matching a machine model, or any printer using a protocol (specific/model/protocol)

@@ -42,11 +42,11 @@ def validate_start(value):
     return utc(value) if value is not None else None
 
 
-def apply_due_hold(db, job, enabled):
+def apply_due_hold(db, job, enabled, *, print_plan=None):
     if enabled:
         db.flush()
         db.expire(job, ["model"])
-        job.not_before = start_for_due(db, job)
+        job.not_before = start_for_due(db, job, print_plan=print_plan)
 
 
 def adjust_scheduled_start(db, job, previous, old_booking):
@@ -84,11 +84,11 @@ def adjust_scheduled_start(db, job, previous, old_booking):
     return action, details, audience
 
 
-def apply_priced_due_hold(db, job, enabled):
+def apply_priced_due_hold(db, job, enabled, *, print_plan=None):
     """Price a due hold from the final start on the staged row."""
     if not enabled:
         return
-    apply_due_hold(db, job, enabled)
+    apply_due_hold(db, job, enabled, print_plan=print_plan)
     planned_start = job.scheduled_start or job.not_before
     if job.model_id and planned_start is not None:
         from modules.models_library.services import calculate_job_cost
@@ -96,7 +96,7 @@ def apply_priced_due_hold(db, job, enabled):
             db, model_id=job.model_id, planned_start=planned_start)
 
 
-def start_for_due(db, job):
+def start_for_due(db, job, *, print_plan=None):
     from core.attended_hours import bed_clear_minutes_for, get_attended_hours
     from modules.jobs.pinning import job_pin
     from modules.printers.services import printer_bed_clear_minutes
@@ -105,6 +105,10 @@ def start_for_due(db, job):
     if hours is None:
         raise HTTPException(422, "Set a quantity before holding the start time.")
     printer_id = job_pin(job) or job.printer_id
+    if printer_id:
+        from modules.jobs import real_print_times
+        print_plan = print_plan or real_print_times.load(db, [printer_id])
+        hours = print_plan.hours(printer_id, hours)
     minutes = printer_bed_clear_minutes(db, printer_id) if printer_id else None
     if minutes is None:
         minutes = bed_clear_minutes_for(get_attended_hours(db))

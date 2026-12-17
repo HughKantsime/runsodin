@@ -306,6 +306,23 @@ def test_callback_denial_sync_session_and_privacy(oidc_db, monkeypatch, caplog):
     assert validate_access_token(token, db)["role"] == "operator"
     assert callback().startswith("/#oidc_code=")
     assert validate_access_token(token, db)["role"] == "viewer"
+    # Refusing the sign-in must not leave the earlier session with the old role.
+    info["team"] = ["Staff"]
+    save(db, claim="team", only_listed=True, update_roles=True)
+    assert callback().startswith("/#oidc_code=")
+    assert validate_access_token(token, db)["role"] == "operator"
+    del info["team"]
+    assert callback() == "/?error=oidc_groups_unavailable"
+    assert validate_access_token(token, db)["role"] == "operator"
+    info["team"] = [sentinel]
+    listener = refuse_audit(db, "user.role_changed")
+    try:
+        assert callback() == "/?error=auth_failed"
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", listener)
+    assert validate_access_token(token, db)["role"] == "operator"
+    assert callback() == "/?error=oidc_group_not_allowed"
+    assert validate_access_token(token, db)["role"] == "viewer"
     db.execute(text("INSERT INTO groups(id,name,is_org) VALUES(2,'Other',TRUE)"))
     save(db, claim="team", rules=[dict(RULE, group_id=2)], update_roles=True, only_listed=True)
     info["team"].append("Staff")

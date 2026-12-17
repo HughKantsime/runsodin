@@ -589,9 +589,9 @@ def plate_waiting_jobs(db, printers, actor):
     return {state["releases_job"]["id"] for state in states.values() if state["releases_job"]}
 
 
-def uncleared_printers(db, printers):
+def uncleared_printers(db, printers, *, print_plan=None):
     from modules.printers.plate_clear import plate_clear_states
-    states = plate_clear_states(db, printers, {"role": "admin", "group_id": None}, include_candidate=False)
+    states = plate_clear_states(db, printers, {"role": "admin", "group_id": None}, include_candidate=False, print_plan=print_plan)
     return [pid for pid, state in states.items() if state["needed"]]
 
 def automatic_moonraker_pause(engine, printer_id, live_check, detection_id=None):

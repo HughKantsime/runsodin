@@ -131,7 +131,7 @@ def _resolve_oidc_user(
     if existing:
         if not bool(existing._mapping.get("is_active")):
             raise OIDCIdentityError("user_inactive", existing.username)
-        groups.require_allowed(existing)
+        groups.require_allowed(db, existing)
         resolved = dict(existing._mapping)
         groups.synchronize(db, resolved)
         db.execute(
@@ -158,7 +158,7 @@ def _resolve_oidc_user(
         row = legacy[0]
         if not bool(row._mapping.get("is_active")):
             raise OIDCIdentityError("user_inactive", row.username)
-        groups.require_allowed(row)
+        groups.require_allowed(db, row)
         try:
             changed = db.execute(
                 text(
@@ -181,7 +181,7 @@ def _resolve_oidc_user(
         bound["email"] = email
         return bound
 
-    groups.require_allowed()
+    groups.require_allowed(db)
     needs_group = get_license().has_feature("user_groups")
     group_id = config.get("default_group_id") if needs_group else None
     valid_group = group_id is not None and db.execute(
@@ -371,7 +371,15 @@ async def _oidc_callback(request: Request, code: str = None, state: str = None,
             user_info = await handler.get_user_info(tokens["access_token"])
         # Keep the signed claims intact. The resolver normalizes the email separately.
         _, verified_email = _provider_identity(config, id_token_claims, user_info)
-        resolved_user = _resolve_oidc_user(db, config, id_token_claims, user_info, verified_email=verified_email)
+        try:
+            resolved_user = _resolve_oidc_user(db, config, id_token_claims, user_info, verified_email=verified_email)
+        except OIDCIdentityError as refused:
+            if refused.demoted:
+                log_audit(db, "user.role_changed", "user", refused.demoted["id"],
+                          {"method": "oidc", "old_role": refused.demoted["_old_role"],
+                           "new_role": refused.demoted["role"]})
+                db.commit()
+            raise
         request.state.oidc_audit_username = resolved_user["username"]
         user_id = resolved_user["id"]
         from core.license_lock import authorize_user

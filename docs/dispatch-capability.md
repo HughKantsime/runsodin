@@ -10,6 +10,14 @@ Large plate preparation does not consume the 30-second admission freshness windo
 
 Compatibility: append `?wait=true` to either POST for the previous synchronous result (HTTP 200 on success). The request stays open for the whole send, so a reverse proxy can answer 504 while the send continues. A proxy timeout is not a failure: read the job's dispatch status and never retry on it. Prefer the default 202 path. Internal scheduler callers retain synchronous `dispatch_job`. Web callers poll GET only, with no automatic POST retry; a bounded polling timeout leaves the attempt unconfirmed and fenced. No MCP tool definitions were found in this repository; external clients should adopt the handle or request the compatibility path.
 
+## Plan with real print times
+
+On Pro, Education and Enterprise, a platform administrator can turn on **Plan with real print times** in **Settings → General → Scheduler Settings**. It starts off. Each printer needs 8 finished prints with usable estimates first. Printer details show the comparison even when the setting is off.
+
+ODIN compares how long each print took with its estimate and uses the median ratio from the last 30 usable prints on that printer. It leaves out very short jobs, multiple copies, failed prints and extreme differences. For example, if prints usually take 10% longer, ODIN allows 66 minutes for a one-hour job. The scheduler rounds up to a full time slot.
+
+Existing bookings keep their end times until they are planned again. The original estimates, costs and reports stay the same. For a running print, ODIN still uses the printer’s remaining time when available.
+
 ## Wait between automatic starts
 
 In Settings > General > Scheduler Settings, set **Wait between automatic starts** to 0–1800 seconds. Zero turns it off. The wait applies across the farm before ODIN powers a printer or begins sending a job. Each replay retries the longest-waiting printers first. A printer that becomes idle after the gap expires can start before the replay reaches them. ODIN checks again one minute after each replay finishes. A slow upload can extend the wait. A failed automatic attempt still counts. Manual starts bypass the wait. Sending a manual start command sets the wait for the next automatic attempt. File transfers and printer preparation can affect when heating begins.

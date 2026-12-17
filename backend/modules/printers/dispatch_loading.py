@@ -224,7 +224,7 @@ def _ordered_groups(conn, groups, now, order):
     for pid, group in groups.items():
         education = {r.id for r in group if r.education_submission_id is not None}
         yield pid, ordered_jobs(conn, group, education, now=now, duration=row_duration, order=order,
-                                bed_clear_minutes=clear_times.get(pid))
+                                printer_id=pid, bed_clear_minutes=clear_times.get(pid))
 
 
 def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False, order=None):
@@ -267,13 +267,16 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
     ).all()
     members = calendar.memberships(conn, rows) if reservations else {}
     refused = refused_dispatch_jobs(conn, rows)
+    from modules.jobs.services import load_job_order
+    order = order or load_job_order(conn, now, printer_ids=printer_ids)
     eligible = defaultdict(list)
     for row in rows:
         gate = person_start_refusal(row._mapping, now)
         if gate not in (None, "not_before") or row.id in refused:
             continue
         windows = reservations.get(row.printer_id)
-        reserved = windows and calendar.job_conflict(windows, row, members, now, row_duration(row))
+        reserved = windows and calendar.job_conflict(
+            windows, row, members, now, order.print_plan.hours(row.printer_id, row_duration(row)))
         # Deferred picks only retain the idle retry marker. Replay makes a fresh normal pick.
         if bool(gate or reserved) == deferred:
             eligible[row.printer_id].append(row)
@@ -282,8 +285,6 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
     for job in ordered_waiting_for_printers(conn, printer_ids):
         heads.setdefault(job['printer_id'], job)
     result = {}
-    from modules.jobs.services import load_job_order
-    order = order or load_job_order(conn, now)
     for pid, ordered in _ordered_groups(conn, eligible, now, order):
         # A blocked/pending head stalls Education only. Generic candidates remain.
         first = heads.get(pid)
@@ -309,7 +310,7 @@ def preview_jobs(conn, printer_ids, *, order=None, now=None):
     return _preview_ids(candidates)
 
 
-def next_on_printers(conn, printer_ids):
+def next_on_printers(conn, printer_ids, *, print_plan=None):
     """Pick before visibility filtering. Only an already-visible job can receive a marker."""
     from collections import defaultdict
     from sqlalchemy import bindparam, text
@@ -318,7 +319,7 @@ def next_on_printers(conn, printer_ids):
     if not printer_ids:
         return {}
     now = not_before.now_utc()
-    order = load_job_order(conn, now)
+    order = load_job_order(conn, now, printer_ids=printer_ids, print_plan=print_plan)
     candidates, heads = _candidates_by_printer(conn, printer_ids, now=now, display=True, order=order)
     picks = {pid: (jid, 'next') for pid, jid in _preview_ids(candidates).items()}
     remaining = printer_ids - picks.keys()

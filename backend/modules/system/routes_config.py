@@ -2,7 +2,7 @@
 
 import asyncio
 from core import auto_start_gap
-from modules.jobs.services import auto_plan, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
+from modules.jobs.services import auto_plan, real_print_times, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
 from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
 from sqlalchemy import inspect
 import json
@@ -621,6 +621,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
         **auto_plan.settings(db),
+        real_print_times.KEY: real_print_times.enabled(db),
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         **auto_start_gap.settings(db),
@@ -654,6 +655,8 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
     mode_change = {}
     if "allow_ams_drying_start" in config.model_fields_set:
         mode_change["allow_ams_drying_start"] = set_ams_drying(db, config.allow_ams_drying_start, current_user)
+    if real_print_times.KEY in config.model_fields_set:
+        real_print_times.set_enabled(db, config.scheduler_real_print_times)
     if "scheduler_auto_plan" in config.model_fields_set:
         auto_plan.set_enabled(db, config.scheduler_auto_plan)
     if "scheduler_job_order" in config.model_fields_set:
@@ -667,15 +670,12 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         mode_change["farm_timezone"] = {"from": get_farm_timezone(db), "to": set_farm_timezone(db, config.farm_timezone)}
     if config.scheduler_material_mode is not None:
         mode_change["scheduler_material_mode"] = {"from": get_mode(db), "to": set_mode(db, config.scheduler_material_mode)}
-    if config.attended_hours is not None:
-        attended = save_attendance(db, config.attended_hours)
+    attended = None if config.attended_hours is None else save_attendance(db, config.attended_hours)
 
     log_audit(db, "config.updated", "system", details={"keys": list(config.model_dump(exclude_unset=True, exclude_none=True)), **mode_change})
     db.commit()
-    result = {"success": True, "message": "Config updated."}
-    if config.attended_hours is not None:
-        result["attended_hours"] = attended
-    return result
+    return {"success": True, "message": "Config updated.",
+            **({} if config.attended_hours is None else {"attended_hours": attended})}
 
 
 @router.get("/spoolman/test", tags=["Spoolman"])

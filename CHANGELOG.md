@@ -7,11 +7,12 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - Start or stop filament drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. This is Experimental and we have not tried it on a real printer yet.
+- On Pro, Education and Enterprise, turn on **Plan with real print times** in Settings → General to adjust planned end times for each printer. A printer needs 8 finished prints with estimates first.
 - See when a Bambu AMS is drying on printer cards and printer details. ODIN shows the time left, target temperature and filament when available, and warns you about drying faults. We have not seen it on a drying AMS yet.
 - You can now send email with Microsoft 365 sign-in without saving a mailbox password. We have not tried this with a real Microsoft 365 account yet.
 - On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
 - Use single sign-on groups to assign new users an organization and a viewer or operator role. You can also limit sign-in to listed groups and update roles at each sign-in.
-- With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. Turn it on in Settings → General.
+- With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. PrusaLink and OctoPrint printers are not included. Turn it on in Settings → General.
 - On Pro, Education and Enterprise, turn on **Plan new jobs automatically** in Settings → General to check for waiting jobs every minute. Automatic sending stays a separate choice.
 - On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
 - Choose print files from a mounted folder on the Upload page. ODIN saves a copy so you can still print when the folder is offline.
@@ -33,9 +34,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- After you stop AMS drying, ODIN blocks new starts for 10 seconds and warns you if a start command may still be on its way.
-- You can stop AMS drying while a start request is still pending. ODIN also blocks repeat starts for 30 seconds and limits drying to 45 °C when the printer leaves a slot unaccounted for.
-- AMS drying checks the current filament and printer activity before starting. You can stop drying while waiting for the printer to confirm it started, even on a shared or inactive printer.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - On busy farms, filament shortage alerts are less likely to arrive an hour late because ODIN was saving something else at that moment.
 - The API documentation now opens without internet access. Existing ReDoc links open the same offline viewer.

@@ -247,9 +247,10 @@ def _book_started_job(executor, job_id):
     from modules.jobs.occupancy import immediate_booking_times
 
     db = _transaction_view(executor)
-    inputs = db.execute(text("SELECT j.duration_hours, m.build_time_hours, j.quantity FROM jobs j "
-                             "LEFT JOIN models m ON m.id=j.model_id WHERE j.id=:job"), {"job": job_id}).one()
-    fields = immediate_booking_times(known_duration_hours(*inputs))
+    hours, model_hours, quantity, printer_id = db.execute(text(
+        "SELECT j.duration_hours, m.build_time_hours, j.quantity, j.printer_id FROM jobs j "
+        "LEFT JOIN models m ON m.id=j.model_id WHERE j.id=:job"), {"job": job_id}).one()
+    fields = immediate_booking_times(db, printer_id, known_duration_hours(hours, model_hours, quantity))
     db.execute(text("UPDATE jobs SET scheduled_start=:scheduled_start, scheduled_end=:scheduled_end "
                     "WHERE id=:job"), {**fields, "job": job_id})
 

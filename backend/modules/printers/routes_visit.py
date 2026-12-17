@@ -87,7 +87,7 @@ def build_visit(db, actor, now):
 
     printers = enrich_maintenance(db, visible_printer_list_query(db, actor).all())
     ids = [p.id for p in printers]
-    order = load_job_order(db, now, hours=config, zone=zone)
+    order = load_job_order(db, now, hours=config, zone=zone, printer_ids=ids)
     selection = select_plate_clear(db, ids, order=order, now=now)
     plates = plate_clear_states(db, printers, actor, selection=selection, order=order, now=now)
     suggestions = {p.id: next_suggestion(db, p, actor=actor, at=now, order=order,
@@ -120,7 +120,8 @@ def build_visit(db, actor, now):
         elif busy or plate['needed']:
             ready = printer_ready_at(finish or now, config, zone, printer.bed_clear_minutes)
         duration = durations[jid]
-        projected = ready + timedelta(hours=duration) if ready and duration and (not end or ready < end) else None
+        hours = order.print_plan.hours(pid, duration)
+        projected = ready + timedelta(hours=hours) if ready and duration and (not end or ready < end) else None
         row['next_job'] = dict(id=jid, name=names[jid], reason=suggestion['reason'], duration_hours=duration,
                                ends_at=projected, ends_before_following_visit=projected < following[0]
                                if projected and following else None)
