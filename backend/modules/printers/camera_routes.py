@@ -307,7 +307,7 @@ def _edit_request(tid,request,body,db,principal,kind):
 def trim_timelapse(timelapse_id:int,request:Request,body:dict=Body(...),db:Session=Depends(get_db),current_user:dict=Depends(require_role('operator',scope='write:printers'))):
     return _edit_request(timelapse_id,request,body,db,current_user,'trim')
 
-@router.post('/timelapses/{timelapse_id}/restore', tags=['Timelapses'])
+@router.post('/timelapses/{timelapse_id}/restore', status_code=202, tags=['Timelapses'])
 def restore_timelapse(timelapse_id: int, request: Request, db: Session = Depends(get_db), current_user: dict = Depends(require_role('operator', scope='write:printers'))):
     from .timelapse_request_authority import restore_recording
     return restore_recording(request, db, current_user, TIMELAPSE_ROOT, timelapse_id)

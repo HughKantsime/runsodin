@@ -45,3 +45,10 @@ test('release requires an exact recording version and returns the untouched file
   expect(fetch.mock.calls[0]).toEqual(['/api/timelapses/17?release=true', { method: 'DELETE', credentials: 'include', headers: { 'If-Match': '"version"' }, signal: undefined }])
   expect(await timelapses.release(17, '"version"')).toEqual([])
 })
+
+test('distinguishes slow verification from an offline archive', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 503, headers: { 'X-Archive-Error': 'slow' } }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(timelapses.checkMedia(17)).rejects.toThrow(/taking too long/)
+  expect(fetch).toHaveBeenCalledWith('/api/timelapses/17/download', expect.objectContaining({ method: 'HEAD' }))
+})

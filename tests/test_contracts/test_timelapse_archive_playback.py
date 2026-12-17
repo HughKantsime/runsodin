@@ -1,6 +1,7 @@
 """Release, read, restore and retire a real published recording."""
 import os
 import threading
+import time
 from datetime import timedelta
 from importlib import import_module
 
@@ -9,9 +10,28 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_timelapse_archive import (
-    activated, archive, edit, encoder, frame_writer, native_engine, owned_postgres,
+    activated, archive, edit, encoder as base_encoder, frame_writer, native_engine, owned_postgres,
     owned_runtime, pg_engine, prepared_source, pytestmark, review_db, unconfigured,
 )
+
+
+def video_codec(data):
+    from core.timelapse_media_worker import file_facts
+
+    def codec(group, manifest, **kwargs):
+        fd = kwargs['output_fd']
+        assert os.write(fd, data) == len(data)
+        os.fsync(fd)
+        os.fsync(kwargs['private_parent_fd'])
+        return file_facts(fd)
+    return codec
+
+
+@pytest.fixture
+def encoder(base_encoder, request, monkeypatch):
+    if getattr(request, 'param', None) == 'large':
+        monkeypatch.setattr(base_encoder[4], 'complete_media_transport', video_codec(b'video' * 500000))
+    return base_encoder
 
 
 def saved(archive):
@@ -65,7 +85,11 @@ def test_in_place_read_and_restore(archive, copied):
         response = client.post(path + '/' + kind, headers=match,
                                json={'operation_id': 'a'*32, 'multiplier': 2, 'end_seconds': 1})
         assert response.status_code == 409 and 'Bring this recording back' in response.text
-    assert client.post(path + '/restore', headers=match).status_code == 200
+    assert client.post(path + '/restore', headers=match).status_code == 202
+    assert saved(archive)['original'] == 'restoring' and video.read_bytes() == bytes(len(original))
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT actor_user_id FROM audit_logs WHERE action='timelapse.archive_restoring'")) == 3
+    worker.run_once(engine, root)
     assert video.read_bytes() == copy.read_bytes() == original and video.stat().st_ino == before.st_ino
     worker.run_once(engine, root)
     assert saved(archive)['original'] == 'present'
@@ -131,7 +155,7 @@ def test_old_backup(archive, copied, missing_row):
     worker.run_once(engine, root)
     with engine.begin() as db:
         db.execute(worker.copies.delete() if missing_row else worker.copies.update().values(original='present'))
-    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code != 200
+    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code == 503
     with engine.begin() as db:
         import_module('core.schema.migrations.102_timelapse_original').after_restore(db)
     worker.run_once(engine, root)
@@ -158,6 +182,9 @@ def test_restore_restart(archive, copied, edit, monkeypatch, policy, boundary):
     worker.run_once(engine, root)
     if policy:
         restrict(engine, tid)
+    else:
+        bring_back(engine, root, tid, edit[-1], nonce)
+        assert saved(archive)['original'] == 'restoring'
     with monkeypatch.context() as patch:
         if boundary in ('commit', 'unlink'):
             if boundary == 'commit':
@@ -193,10 +220,7 @@ def test_restore_restart(archive, copied, edit, monkeypatch, policy, boundary):
                 return actual(fd, *args, **kw)
             patch.setattr(os, name, interrupt)
         with pytest.raises(SystemExit):
-            if policy:
-                worker.run_once(engine, root)
-            else:
-                bring_back(engine, root, tid, edit[-1], nonce)
+            worker.run_once(engine, root)
     if boundary not in ('commit', 'unlink'):
         assert saved(archive)['original'] == 'restoring'
         assert copy.read_bytes() == original
@@ -273,7 +297,7 @@ def test_policy_restore_without_space(archive, copied, monkeypatch):
     worker.run_once(engine, root)
     assert copied[1].exists() and saved(archive)['phase'] == 'verified'
     assert 'not enough space' in saved(archive)['reason']
-    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code != 200
+    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code == 404
 
 
 @pytest.mark.parametrize('source', ['school', 'controlled'])
@@ -317,8 +341,9 @@ def test_recheck_and_corrupt_copy(archive, copied, edit):
     copied[1].write_bytes(b'x' * copied[1].stat().st_size)
     response = client.get(f'/timelapses/{tid}/stream', headers=headers)
     assert response.status_code == 503 and response.json()['detail']['code'] == 'timelapse_archive_changed'
-    assert client.post(f'/timelapses/{tid}/restore', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 503
-    assert saved(archive)['original'] == 'removed'
+    assert client.post(f'/timelapses/{tid}/restore', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 202
+    worker.run_once(engine, root)
+    assert saved(archive)['original'] == 'restoring' and saved(archive)['reason']
 
 
 def test_speed_and_trim_before_release_and_hung_share(archive, edit, monkeypatch):
@@ -348,14 +373,16 @@ def test_speed_and_trim_before_release_and_hung_share(archive, edit, monkeypatch
         patch.setattr(worker.storage, 'open_copy', stuck)
         result = []
         waiting = threading.Thread(target=lambda: result.append(client.get(f'/timelapses/{tid}/stream', headers=headers)))
+        deadline = time.monotonic() + 2
         waiting.start()
         try:
             assert start.wait(2)
-            with acquire_media_guard(root, other):
+            with acquire_media_guard(root, tid):
                 pass
             assert client.get(f'/timelapses/{other}/stream', headers=headers).content.startswith(b'synthetic')
-            waiting.join(2)
-            assert result[0].status_code == 503
+            waiting.join(max(0, deadline - time.monotonic()))
+            assert not waiting.is_alive() and time.monotonic() < deadline
+            assert result[0].status_code == 503 and result[0].headers['X-Archive-Error'] == 'offline'
         finally:
             resume.set()
     def mutate(target, version, action):
@@ -365,7 +392,8 @@ def test_speed_and_trim_before_release_and_hung_share(archive, edit, monkeypatch
             return client.delete(path, headers=match)
         return client.post(path + '/' + action, headers=match,
                            json={'end_seconds': .09, 'operation_id': f'{target:032x}'})
-    assert mutate(tid, nonce, 'restore').status_code == 200
+    assert mutate(tid, nonce, 'restore').status_code == 202
+    worker.run_once(engine, root)
     for target, version in [(other, speed['result_nonce']), (tid, nonce)]:
         edited = mutate(target, version, 'trim')
         assert edited.status_code == 200, edited.text
@@ -385,6 +413,14 @@ def test_not_sparse_restores_at_once(archive, copied, monkeypatch):
     worker.run_once(engine, root)
     assert saved(archive)['original'] == 'present'
     assert 'cannot free' in saved(archive)['reason']
+    with Session(engine) as db:
+        db.execute(worker.copies.update().values(original_changed_at=None))
+        assert worker.removal_plan(db) is None
+        assert worker.status(db, root)['removal_paused'] is True
+        worker.configure(db, root, True, 0, remove_original=True)
+        db.commit()
+        status = worker.status(db, root)
+        assert not status['removal_paused'] and not status['reasons']
     assert video.read_bytes() == copy.read_bytes()
     assert client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 204
 
@@ -465,7 +501,7 @@ def test_archive_read_reauthorizes_and_restore_needs_edit(archive, copied, monke
             db.execute(text("UPDATE users SET is_active=FALSE WHERE id=3"))
         return result
     monkeypatch.setattr(worker.storage, 'open_copy', revoke)
-    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code != 200
+    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code == 503
     with engine.begin() as db:
         db.execute(text("UPDATE users SET is_active=TRUE, role='viewer' WHERE id=3"))
     assert client.post(f'/timelapses/{tid}/restore', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 403
@@ -514,24 +550,32 @@ def test_pending_cleanup_from_old_backup_cannot_delete_the_only_copy(archive, co
     assert copied[1].exists()
 
 
-def test_archive_id_reuse_cannot_play_the_previous_version(archive, copied):
+def test_archive_id_reuse_cannot_play_the_previous_version(archive, copied, encoder, monkeypatch):
     worker, _, engine, root, tid, nonce, client, headers = archive
     worker.run_once(engine, root)
     match = {**headers, 'If-Match': f'"{nonce}"'}
     assert client.delete(f'/timelapses/{tid}', headers=match).status_code == 204
-    with engine.begin() as db:
-        db.execute(text("INSERT INTO timelapses(id,printer_id,print_job_id,filename,status) "
-                        "VALUES(:id,77,444,'new.mp4','ready')"), {'id': tid})
-        from core.timelapse_ownership_schema import anchors
-        owner = db.execute(anchors.select().where(anchors.c.operation_id == nonce)).mappings().one()
-        db.execute(anchors.insert().values(**dict(owner, operation_id='new-owner', filename='new.mp4')))
-        db.execute(text("UPDATE timelapses SET ownership_operation_id='new-owner' WHERE id=:id"), {'id': tid})
-    assert client.get(f'/timelapses/{tid}/stream', headers=headers).status_code != 200
-    assert client.post(f'/timelapses/{tid}/restore', headers=match).status_code != 200
+    from tests.test_contracts.test_timelapse_encoder_publication import seed_frames
+    writer = encoder[0]
+    with Session(engine) as db:
+        db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
+        if engine.dialect.name == 'postgresql':
+            db.execute(text("SELECT setval(pg_get_serial_sequence('timelapses','id'),:tid,false)"), {'tid': tid})
+        ticket = writer.get_or_create_timelapse(db, 77, 444, return_ticket=True)
+        assert ticket.timelapse_id == tid
+        seed_frames(writer, tid, root, ticket.nonce)
+        db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
+        db.commit()
+    monkeypatch.setattr(encoder[4], 'complete_media_transport', video_codec(b'replacement'))
+    assert writer.encode_timelapse(tid, printer_id=77, nonce=ticket.nonce, job_id=444)
+    path = f'/timelapses/{tid}/stream'
+    assert client.get(path, headers=headers).content == b'replacement'
+    assert client.get(path, params={'version': match['If-Match']}, headers=headers).status_code == 412
+    assert client.post(f'/timelapses/{tid}/restore', headers=match).status_code == 412
     assert 'archived_at' not in client.get('/timelapses', headers=headers).json()['timelapses'][0]
 
 
-def test_restore_mount_failure_preserves_only_copy(archive, copied, monkeypatch):
+def test_restore_mount_failure_still_saves_the_recording(archive, copied, monkeypatch):
     worker, folder, engine, root, tid, *_ = archive
     worker.run_once(engine, root)
     restrict(engine, tid)
@@ -539,20 +583,14 @@ def test_restore_mount_failure_preserves_only_copy(archive, copied, monkeypatch)
     original = worker.storage.check_copy
     with monkeypatch.context() as patch:
         def unplug(*args):
-            if saved(archive)['original'] == 'restoring':
+            if saved(archive)['original'] == 'restoring' and marker.exists():
                 marker.rename(folder / 'hidden')
             original(*args)
         patch.setattr(worker.storage, 'check_copy', unplug)
         worker.run_once(engine, root)
     row = saved(archive)
-    assert row['original'] == 'restoring' and row['phase'] == 'verified' and copied[1].exists()
-    with Session(engine) as db:
-        status = worker.status(db, root)
-        assert status['archive_only'] == status['failed'] == 1
+    assert row['original'] == 'present' and row['reason'] and row['verified_at'] is None
     (folder / 'hidden').rename(marker)
-    with engine.begin() as db:
-        db.execute(worker.copies.update().values(next_attempt_at=None))
-    worker.run_once(engine, root)
     assert copied[0].read_bytes() == copied[1].read_bytes()
 
 
@@ -564,8 +602,550 @@ def test_marker_loss_during_write_does_not_queue_deletion(archive, copied, monke
 
     def unplug(*args):
         result = original(*args)
-        (folder / '.odin-archive').unlink()
+        (folder / '.odin-archive').unlink(missing_ok=True)
         return result
     monkeypatch.setattr(os, 'pwrite', unplug)
     worker.run_once(engine, root)
-    assert saved(archive)['phase'] == 'verified' and copied[1].exists()
+    assert saved(archive)['original'] == 'present' and saved(archive)['phase'] != 'delete_pending'
+    assert copied[0].read_bytes() == copied[1].read_bytes()
+
+
+@pytest.mark.parametrize('when', ['after_intent', 'after_truncate'])
+@pytest.mark.parametrize('loss', ['name', 'marker'])
+def test_release_loses_archive_name(archive, copied, monkeypatch, when, loss):
+    worker, folder, engine, root, *_ = archive
+    video, copy = copied
+    data, info = video.read_bytes(), video.stat()
+    checked, truncate = worker.storage.check_copy, os.ftruncate
+    changed = False
+    truncated = False
+
+    def lose():
+        nonlocal changed
+        changed = True
+        if loss == 'name':
+            replacement = folder / 'other'
+            replacement.write_bytes(b'x' * len(data))
+            replacement.replace(copy)
+        else:
+            (folder / '.odin-archive').unlink()
+
+    def check(*args):
+        checked(*args)
+        if when == 'after_intent' and not changed and saved(archive)['original'] == 'removing':
+            lose()
+
+    def cut(fd, length):
+        nonlocal truncated
+        truncate(fd, length)
+        if not length:
+            truncated = True
+            if when == 'after_truncate':
+                lose()
+
+    monkeypatch.setattr(worker.storage, 'check_copy', check)
+    monkeypatch.setattr(os, 'ftruncate', cut)
+    worker.run_once(engine, root)
+    assert changed and video.read_bytes() == data
+    assert video.stat().st_ino == info.st_ino and video.stat().st_mtime_ns == info.st_mtime_ns
+    assert truncated == (when == 'after_truncate')
+    assert saved(archive)['original'] == 'present'
+
+
+@pytest.mark.parametrize('failure', ['source', 'database', 'sync'])
+def test_release_live_failure(archive, copied, monkeypatch, failure):
+    from modules.archives import timelapse_facts_recheck as facts
+    worker, _, engine, root, *_ = archive
+    video, copy = copied
+    data = video.read_bytes()
+    sync = os.fsync
+    fired = False
+
+    def fault(fd):
+        nonlocal fired
+        sync(fd)
+        if not fired and os.fstat(fd).st_ino == video.stat().st_ino:
+            fired = True
+            if failure == 'source':
+                copy.write_bytes(b'x' * len(data))
+            if failure == 'sync':
+                raise OSError()
+
+    monkeypatch.setattr(os, 'fsync', fault)
+    if failure == 'database':
+        def fail(*args):
+            raise RuntimeError()
+        monkeypatch.setattr(facts, 'log_audit', fail)
+    worker.run_once(engine, root)
+    row = saved(archive)
+    assert fired
+    if failure == 'source':
+        assert row['original'] == 'removing'
+        assert row['reason'] == 'The archive copy changed while the original was being removed.'
+    else:
+        assert video.read_bytes() == data
+        assert row['original'] == ('restoring' if failure == 'database' else 'present')
+        assert row['reason']
+
+
+@pytest.mark.parametrize('play', [False, True])
+@pytest.mark.parametrize('loss', ['missing', 'changed'])
+@pytest.mark.parametrize('original', ['present', 'removing', 'removed', 'restoring'])
+def test_restored_receipt_with_intact_primary(archive, copied, edit, play, loss, original):
+    from modules.archives.timelapse_original import bring_back
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    video, copy = copied
+    data = video.read_bytes()
+    worker.run_once(engine, root)
+    old = dict(saved(archive), original=original)
+    bring_back(engine, root, tid, edit[-1], nonce)
+    worker.run_once(engine, root)
+    assert video.read_bytes() == data
+    if loss == 'missing':
+        copy.unlink()
+    else:
+        copy.write_bytes(b'x' * len(data))
+    with engine.begin() as db:
+        db.execute(worker.copies.update().values(**old))
+        worker.journal.after_restore(db)
+    if play:
+        response = client.get(f'/timelapses/{tid}/stream', headers=headers)
+        assert response.status_code == 200 and response.content == data
+    else:
+        worker.run_once(engine, root)
+    row = saved(archive)
+    assert row['original'] == 'present' and not row['reason'] and not row['verified_at']
+    assert row['phase'] == 'claimed'
+
+
+@pytest.mark.parametrize('stage', ['released', 'returned', 'cleaned', 'removed_then_cleaned'])
+def test_restore_pre_release_database(archive, copied, edit, stage):
+    import sqlite3
+    from contextlib import closing
+    from modules.archives.timelapse_original import bring_back
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    if engine.dialect.name != 'sqlite':
+        pytest.skip('Uses SQLite online backup')
+    video, copy = copied
+    data = video.read_bytes()
+    with closing(sqlite3.connect(':memory:')) as backup:
+        if stage == 'removed_then_cleaned':
+            worker.run_once(engine, root)
+        with engine.connect() as db:
+            db.connection.driver_connection.backup(backup)
+        if stage != 'removed_then_cleaned':
+            worker.run_once(engine, root)
+        if stage == 'returned':
+            bring_back(engine, root, tid, edit[-1], nonce)
+            worker.run_once(engine, root)
+        if stage.endswith('cleaned'):
+            restrict(engine, tid)
+            worker.run_once(engine, root)
+            worker.run_once(engine, root)
+            assert not copy.exists()
+        with engine.begin() as db:
+            backup.backup(db.connection.driver_connection)
+            worker.journal.after_restore(db)
+            assert db.scalar(text("SELECT published_ctime_ns FROM timelapse_publications WHERE kind='encode'")) != video.stat().st_ctime_ns
+    with Session(engine) as db:
+        status = worker.status(db, root)
+        assert status['failed'] == 0 and status['checking'] == 1 and not status['reasons']
+    worker.run_once(engine, root)
+    row = saved(archive)
+    assert row['original'] == ('removed' if stage == 'released' else 'present')
+    assert not row['reason'] and bool(row['verified_at']) == (not stage.endswith('cleaned'))
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT published_ctime_ns FROM timelapse_publications WHERE kind='encode'")) == video.stat().st_ctime_ns
+    assert client.get(f'/timelapses/{tid}/stream', headers=headers).content == data
+
+
+def test_release_hash_allows_playback(archive, edit, monkeypatch):
+    from core.timelapse_media_lock import acquire_media_guard
+    from core.timelapse_recipes import make_recipe
+    from modules.archives import timelapse_original as original
+    from tests.test_contracts.test_timelapse_edit_publication import run
+    worker, _, engine, root, tid, _, client, headers = archive
+    other = run(edit, recipe=make_recipe('speed', multiplier=.5))['result_tid']
+    for _ in range(2):
+        worker.run_once(engine, root)
+    enable(archive)
+    contents = original.contents
+    played = []
+
+    def during(*args):
+        with acquire_media_guard(root, tid):
+            pass
+        for recording in (tid, other):
+            played.append(client.get(f'/timelapses/{recording}/stream', headers=headers).status_code)
+        return contents(*args)
+
+    monkeypatch.setattr(original, 'contents', during)
+    worker.run_once(engine, root)
+    assert played == [200, 200, 200, 200]
+    assert saved(archive)['original'] == 'removed'
+
+
+def test_delayed_blocks_are_measured_outside_guard(archive, copied, monkeypatch):
+    from core.timelapse_media_lock import acquire_media_guard
+    from types import SimpleNamespace
+    worker, _, engine, root, tid, *_ = archive
+    info = copied[0].stat()
+    fstat = os.fstat
+    polls = []
+
+    class Late(SimpleNamespace):
+        def __getattr__(self, key):
+            if key == 'st_blocks':
+                with acquire_media_guard(root, tid):
+                    polls.append(True)
+                if len(polls) < 3:
+                    return info.st_blocks
+            return getattr(self.value, key)
+
+    def delayed(fd):
+        value = fstat(fd)
+        return Late(value=value) if value.st_ino == info.st_ino and not value.st_blocks else value
+
+    monkeypatch.setattr(os, 'fstat', delayed)
+    worker.run_once(engine, root)
+    assert len(polls) >= 3 and saved(archive)['original'] == 'removed'
+
+
+@pytest.mark.parametrize('encoder', ['large'], indirect=True)
+@pytest.mark.parametrize('route', ['stream', 'download'])
+def test_response_keeps_lock_through_last_chunk(archive, copied, route, monkeypatch):
+    from core.timelapse_fd_response import AdmittedFDResponse
+    worker, _, engine, root, tid, _, client, headers = archive
+    data = copied[0].read_bytes()
+    send_response = AdmittedFDResponse.__call__
+    sizes = []
+
+    async def intercept(response, scope, receive, send):
+        async def check(message):
+            if message.get('body'):
+                sizes.append(len(message['body']))
+                with engine.begin() as db:
+                    db.execute(worker.copies.update().values(next_attempt_at=None))
+                worker.run_once(engine, root)
+                assert saved(archive)['original'] == 'present'
+            await send(message)
+        await send_response(response, scope, receive, check)
+
+    monkeypatch.setattr(AdmittedFDResponse, '__call__', intercept)
+    response = client.get(f'/timelapses/{tid}/{route}', headers=headers)
+    assert response.status_code == 200 and response.content == data and len(sizes) > 2
+    with engine.begin() as db:
+        db.execute(worker.copies.update().values(next_attempt_at=None))
+    worker.run_once(engine, root)
+    assert saved(archive)['original'] == 'removed'
+
+
+@pytest.mark.parametrize('encoder', ['large'], indirect=True)
+@pytest.mark.parametrize('chunk', [1, 2, 3])
+def test_worker_restore_retries_partial_write(archive, copied, monkeypatch, chunk):
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    worker.run_once(engine, root)
+    path = f'/timelapses/{tid}/restore'
+    assert client.post(path, headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 202
+    write, calls = os.pwrite, []
+
+    def fail(fd, data, offset):
+        calls.append(offset)
+        if len(calls) == chunk:
+            write(fd, data[:3], offset)
+            raise OSError()
+        return write(fd, data, offset)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'pwrite', fail)
+        worker.run_once(engine, root)
+    row = saved(archive)
+    assert len(calls) == chunk and row['original'] == 'restoring' and row['reason']
+    item = client.get('/timelapses', headers=headers).json()['timelapses'][0]
+    assert item['original'] == 'restoring' and item['archive_reason'] == row['reason']
+    with engine.begin() as db:
+        db.execute(worker.copies.update().values(next_attempt_at=None))
+    worker.run_once(engine, root)
+    assert copied[0].read_bytes() == copied[1].read_bytes() and saved(archive)['original'] == 'present'
+
+
+def test_restore_preflight_space_and_missing_copy(archive, copied, monkeypatch):
+    from modules.archives import timelapse_original as original
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    worker.run_once(engine, root)
+    match = {**headers, 'If-Match': f'"{nonce}"'}
+    usage = original.shutil.disk_usage(root)
+    with monkeypatch.context() as patch:
+        patch.setattr(original.shutil, 'disk_usage', lambda path: usage._replace(free=0))
+        response = client.post(f'/timelapses/{tid}/restore', headers=match)
+        assert response.status_code == 409 and 'not enough space' in response.text
+    copied[1].unlink()
+    assert client.post(f'/timelapses/{tid}/restore', headers=match).status_code == 503
+    assert saved(archive)['original'] == 'removed'
+
+
+@pytest.mark.parametrize('encoder', ['large'], indirect=True)
+def test_progress_shared_hash_and_remote_pool(archive, copied, monkeypatch):
+    from modules.archives import timelapse_archive_read as reader
+    worker, folder, engine, root, tid, _, client, headers = archive
+    worker.run_once(engine, root)
+    path = f'/timelapses/{tid}/stream'
+    original, reads = os.pread, []
+    started = threading.Event()
+
+    def slow(fd, size, position):
+        if os.fstat(fd).st_ino == copied[1].stat().st_ino:
+            reads.append((position, threading.current_thread().name))
+            started.set()
+            time.sleep(.12)
+        return original(fd, size, position)
+
+    monkeypatch.setattr(os, 'pread', slow)
+    monkeypatch.setattr(reader, 'TIMEOUT', .25)
+    results = []
+    first = threading.Thread(target=lambda: results.append(client.head(path, headers=headers)))
+    first.start()
+    try:
+        assert started.wait(2)
+        results.append(client.head(path, headers=headers))
+    finally:
+        first.join(3)
+    assert [response.status_code for response in results] == [200, 200]
+    assert len(reads) == 3
+    assert client.get(path, headers={**headers, 'Range': 'bytes=1-3'}).status_code == 206
+    assert len(reads) == 4 and reads[-1][1].startswith('archive-chunk')
+    copy = copied[1]
+    old = copy.stat()
+    copy.write_bytes(b'x' * old.st_size)
+    os.utime(copy, ns=(old.st_atime_ns, old.st_mtime_ns))
+    response = client.head(path, headers=headers)
+    assert response.status_code == 503 and response.headers['X-Archive-Error'] == 'changed'
+    (folder / '.odin-archive').unlink()
+    response = client.head(path, headers=headers)
+    assert response.status_code == 503 and response.headers['X-Archive-Error'] == 'offline'
+
+
+def test_request_limit_allows_background_verification(archive, copied, monkeypatch):
+    from modules.archives import timelapse_archive_read as reader
+    from core.timelapse_request_budget import VerificationBudget
+    worker, _, engine, root, tid, _, client, headers = archive
+    worker.run_once(engine, root)
+    budget = VerificationBudget()
+    path = f'/timelapses/{tid}/stream'
+    original, reads = os.pread, []
+    done = threading.Event()
+
+    def slow(*args):
+        reads.append(1)
+        time.sleep(.4)
+        done.set()
+        return original(*args)
+
+    monkeypatch.setattr(os, 'pread', slow)
+    monkeypatch.setattr(reader, 'VerificationBudget', lambda: budget)
+    budget.deadline = time.monotonic() + .15
+    response = client.get(path, headers=headers)
+    assert response.status_code == 503 and response.headers['X-Archive-Error'] == 'slow'
+    assert 'taking too long' in response.text and done.wait(2)
+    budget.deadline = time.monotonic() + 3
+    assert client.head(path, headers=headers).status_code == 200 and len(reads) == 1
+
+
+def test_remote_ctime_checked_around_chunk(archive, copied, monkeypatch):
+    from core.timelapse_fd_response import AdmittedFDResponse
+    copy = copied[1]
+    fd = os.open(copy, os.O_RDONLY)
+    response = AdmittedFDResponse(fd, size=copy.stat().st_size, remote=os.fstat(fd))
+    read = os.pread
+
+    def change(*args):
+        data = read(*args)
+        copy.chmod(0o400)
+        return data
+
+    monkeypatch.setattr(os, 'pread', change)
+    try:
+        with pytest.raises(RuntimeError, match='changed'):
+            response._chunk(fd, 1, 0)
+    finally:
+        response.close()
+
+
+def test_queued_restore_still_proves_the_hole(archive, copied):
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    worker.run_once(engine, root)
+    path = f'/timelapses/{tid}/restore'
+    response = client.post(path, headers={**headers, 'If-Match': f'"{nonce}"'})
+    assert response.status_code == 202
+    video, copy = copied
+    old = video.stat()
+    video.write_bytes(b'x' * old.st_size)
+    os.utime(video, ns=(old.st_atime_ns, old.st_mtime_ns))
+    for _ in range(2):
+        worker.run_once(engine, root)
+        with engine.begin() as db:
+            db.execute(worker.copies.update().values(next_attempt_at=None))
+        assert video.read_bytes() == b'x' * old.st_size
+        assert copy.exists() and saved(archive)['reason']
+
+
+def test_queued_restore_reports_mount_loss(archive, copied):
+    worker, folder, engine, root, tid, nonce, client, headers = archive
+    worker.run_once(engine, root)
+    response = client.post(f'/timelapses/{tid}/restore', headers={**headers, 'If-Match': f'"{nonce}"'})
+    assert response.status_code == 202
+    (folder / '.odin-archive').unlink()
+    worker.run_once(engine, root)
+    item = client.get('/timelapses', headers=headers).json()['timelapses'][0]
+    assert 'offline' in item['archive_reason'] and item['original'] == 'restoring'
+
+
+def test_settings_share_probe_bounded(unconfigured, monkeypatch):
+    from modules.archives import timelapse_archive_read as reader
+    worker, _, engine, root, *_ = unconfigured
+    resume = threading.Event()
+    monkeypatch.setattr(reader, 'TIMEOUT', .1)
+    monkeypatch.setattr(worker.storage, 'probe', lambda *a, **kw: resume.wait(2))
+    with Session(engine) as db:
+        try:
+            started = time.monotonic()
+            with pytest.raises(worker.storage.ArchiveError):
+                worker.configure(db, root, True, 0, same_disk=True)
+            assert time.monotonic() - started < 1
+        finally:
+            resume.set()
+
+
+def test_primary_hash_does_not_hold_media_guard(archive, copied, monkeypatch):
+    from core.timelapse_media_lock import acquire_media_guard
+    worker, _, engine, root, tid, _, client, headers = archive
+    read = os.pread
+    checked = []
+
+    def observe(fd, length, offset):
+        if os.fstat(fd).st_ino == copied[0].stat().st_ino:
+            with acquire_media_guard(root, tid):
+                checked.append(offset)
+        return read(fd, length, offset)
+
+    monkeypatch.setattr(os, 'pread', observe)
+    response = client.head(f'/timelapses/{tid}/stream', headers=headers)
+    assert response.status_code == 200 and checked == [0]
+
+
+def test_release_lost_commit_reply_reconciles_both_facts(archive, copied, monkeypatch):
+    worker, _, engine, root, *_ = archive
+    commit = Session.commit
+    lost = []
+
+    def fail_after_commit(db):
+        commit(db)
+        if not lost and saved(archive)['original'] == 'removed':
+            lost.append(True)
+            raise RuntimeError('commit reply lost')
+
+    monkeypatch.setattr(Session, 'commit', fail_after_commit)
+    worker.run_once(engine, root)
+    assert lost and copied[0].read_bytes() == copied[1].read_bytes()
+    assert saved(archive)['original'] == 'present'
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT published_ctime_ns FROM timelapse_publications WHERE kind='encode'")) == copied[0].stat().st_ctime_ns
+
+
+def test_cache_expires_and_evicts(archive, copied, monkeypatch):
+    from collections import OrderedDict
+    from modules.archives import timelapse_archive_read as reader
+    worker, _, engine, root, tid, _, client, headers = archive
+    worker.run_once(engine, root)
+    clock = [time.monotonic()]
+    reads = []
+    original = worker.storage.hash_copy
+
+    def count(*args):
+        reads.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(reader, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(reader, 'VerificationBudget', lambda: type('Budget', (), {'deadline': clock[0] + 60}))
+    monkeypatch.setattr(reader, '_cache', OrderedDict((n, None) for n in range(256)))
+    monkeypatch.setattr(worker.storage, 'hash_copy', count)
+    for elapsed, expected in [(0, 1), (599, 1), (1, 2)]:
+        clock[0] += elapsed
+        response = client.head(f'/timelapses/{tid}/stream', headers=headers)
+        assert response.status_code == 200 and len(reads) == expected
+        assert len(reader._cache) == 256 and 0 not in reader._cache
+
+
+def test_restore_reauthorizes_after_preflight(archive, copied, monkeypatch):
+    worker, _, engine, root, tid, nonce, client, headers = archive
+    worker.run_once(engine, root)
+    inspect = worker.storage.inspect_copy
+
+    def revoke(*args):
+        inspect(*args)
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=FALSE WHERE id=3"))
+
+    monkeypatch.setattr(worker.storage, 'inspect_copy', revoke)
+    result = client.post(f'/timelapses/{tid}/restore', headers={**headers, 'If-Match': f'"{nonce}"'})
+    assert result.status_code == 503 and saved(archive)['original'] == 'removed'
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT count(*) FROM audit_logs WHERE action='timelapse.archive_restoring'")) == 0
+
+
+def test_live_rollback_keeps_unlinked_copy_through_transient_write_error(archive, copied, monkeypatch):
+    worker, _, engine, root, *_ = archive
+    video, copy = copied
+    data = video.read_bytes()
+    truncate, write = os.ftruncate, os.pwrite
+    attempts = []
+
+    def cut(fd, size):
+        truncate(fd, size)
+        if not size:
+            copy.unlink()
+
+    def interrupted(fd, block, offset):
+        attempts.append(offset)
+        if len(attempts) == 1:
+            write(fd, block[:3], offset)
+            raise OSError()
+        return write(fd, block, offset)
+
+    monkeypatch.setattr(os, 'ftruncate', cut)
+    monkeypatch.setattr(os, 'pwrite', interrupted)
+    worker.run_once(engine, root)
+    assert attempts == [0, 0] and not copy.exists()
+    assert video.read_bytes() == data and saved(archive)['original'] == 'present'
+
+
+@pytest.mark.parametrize('loss', ['name', 'marker'])
+@pytest.mark.parametrize('state', ['removing', 'restoring'])
+def test_archive_lost_while_resuming_is_written_back(archive, copied, monkeypatch, state, loss):
+    """The original is already empty, so the open descriptor can be the last copy."""
+    worker, folder, engine, root, *_ = archive
+    video, copy = copied
+    data = video.read_bytes()
+    worker.run_once(engine, root)
+    assert video.read_bytes() == bytes(len(data))
+    with engine.begin() as c:
+        c.execute(worker.copies.update().values(
+            original=state, original_changed_at=worker.now() if state == 'restoring' else None))
+    checked, calls = worker.storage.check_copy, []
+
+    def check(*args):
+        checked(*args)
+        calls.append(1)
+        if len(calls) == 1:  # open_copy has verified it; the transition has not started.
+            if loss == 'name':
+                replacement = folder / 'other'
+                replacement.write_bytes(b'x' * len(data))
+                replacement.replace(copy)
+            else:
+                (folder / '.odin-archive').unlink()
+
+    monkeypatch.setattr(worker.storage, 'check_copy', check)
+    worker.run_once(engine, root)
+    row = saved(archive)
+    assert video.read_bytes() == data
+    assert row['original'] == 'present' and row['reason'] and row['verified_at'] is None

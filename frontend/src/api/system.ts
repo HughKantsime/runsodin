@@ -240,8 +240,10 @@ export type FrameStorage = Record<'ready' | 'capturing' | 'failed' | 'attention'
 
 type ArchiveSettings = { enabled: boolean; days: number; same_disk?: boolean; remove_original?: boolean }
 type ArchiveStatus = ArchiveSettings & {
-  eligible: number
-  eligible_bytes: number
+  eligible?: number
+  eligible_bytes?: number
+  checking?: number
+  removal_paused?: boolean
   removed: number
   archive_only: number
   freed_bytes: number

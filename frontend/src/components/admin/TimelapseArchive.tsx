@@ -34,7 +34,8 @@ function ArchiveSettings() {
   })
   const data = query.data
   const values = draft ?? { enabled: data?.enabled ?? false, days: String(data?.days ?? 14), remove: !!data?.remove_original }
-  const removing = values.enabled && values.remove
+  const canRemove = typeof data?.eligible === 'number' && typeof data?.eligible_bytes === 'number'
+  const removing = canRemove && values.enabled && values.remove
   const confirmation = removing && !data?.remove_original ? `${data?.eligible}:${data?.eligible_bytes}` : ''
   const error = save.error as ApiError | null
   const detail = error?.detail
@@ -68,26 +69,28 @@ function ArchiveSettings() {
               onChange={event => setDraft({ ...values, days: event.target.value })} />
             days
           </label>
-          <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" role="switch" checked={removing} disabled={!values.enabled || save.isPending}
-              onChange={event => { setAccepted(''); setDraft({ ...values, remove: event.target.checked }) }} />
-            Remove the original after copying
-          </label>
-          <p>Frees space in ODIN. The recording then exists only in your archive folder: if that folder is lost or offline, the recording cannot be played.</p>
-          <p>ODIN waits at least 24 hours and verifies the copy again. Turning this off leaves archived recordings where they are.</p>
-          {confirmation && <label className="flex items-start gap-2">
-            <input type="checkbox" checked={accepted === confirmation}
-              onChange={event => setAccepted(event.target.checked ? confirmation : '')} />
-            Remove the originals for the {data.eligible} {data.eligible === 1 ? 'recording' : 'recordings'} ({data.eligible_bytes.toLocaleString()} bytes) eligible now and for future copies.
-          </label>}
+          {canRemove && <>
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" role="switch" checked={removing} disabled={!values.enabled || save.isPending}
+                onChange={event => { setAccepted(''); setDraft({ ...values, remove: event.target.checked }) }} />
+              Remove the original after copying
+            </label>
+            <p>Frees space in ODIN. The recording then exists only in your archive folder. If that folder is lost or offline, the recording cannot be played.</p>
+            <p>ODIN waits at least 24 hours and verifies the copy again. Turning this off leaves archived recordings where they are.</p>
+            {confirmation && <label className="flex items-start gap-2">
+              <input type="checkbox" checked={accepted === confirmation}
+                onChange={event => setAccepted(event.target.checked ? confirmation : '')} />
+              Remove the originals for the {data.eligible} {data.eligible === 1 ? 'recording' : 'recordings'} ({data.eligible_bytes.toLocaleString()} bytes) eligible now. The archive becomes the only copy. ODIN’s backups contain no videos. ODIN will remove future originals 24 hours after copying them.
+            </label>}
+          </>}
           {!valid && <p role="alert">Enter a whole number from 0 to 3650.</p>}
           {save.isError && <p role="alert">{save.error.message || 'Could not save the archive settings.'}</p>}
           {sameDisk && <label className="flex items-center gap-2">
             <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             Save copies on the same disk anyway
           </label>}
-          <Button disabled={!draft || !valid || save.isPending || query.isError || (sameDisk && !confirmed) || (!!confirmation && accepted !== confirmation)}
-            onClick={() => save.mutate({ enabled: values.enabled, days, ...((removing || data.remove_original) && { remove_original: removing }), ...(sameDisk && confirmed && { same_disk: true }) })}>
+          <Button disabled={(!draft && !data.removal_paused) || !valid || save.isPending || query.isError || (sameDisk && !confirmed) || (!!confirmation && accepted !== confirmation)}
+            onClick={() => save.mutate({ enabled: values.enabled, days, ...((removing || data.remove_original) && { remove_original: canRemove ? removing : data.remove_original }), ...(sameDisk && confirmed && { same_disk: true }) })}>
             {save.isPending ? 'Saving…' : 'Save archive settings'}
           </Button>
           {save.isSuccess && !draft && <p role="status">Archive settings saved.</p>}
@@ -97,6 +100,7 @@ function ArchiveSettings() {
               ['Originals removed', `${data.removed ?? 0} · ${(data.freed_bytes ?? 0).toLocaleString()} bytes freed`],
               ['Waiting to copy', data.waiting],
               ['Kept only in ODIN', data.kept],
+              ['Checking recordings after a database restore', data.checking ?? 0],
               ['Failed', data.failed],
               ['Last run', data.last_run ? new Date(data.last_run).toLocaleString() : 'Never'],
             ].map(([title, value]) => <div key={title} className="flex flex-wrap justify-between gap-2 py-2">
@@ -108,10 +112,11 @@ function ArchiveSettings() {
             onClick={() => unlisted.mutate()}>Check for files without a recording</Button>
           {unlisted.isError && <p role="alert">Could not check the archive folder. Try again.</p>}
           {unlisted.data && <>
-            <p>{unlisted.data.count} files without a recording. ODIN leaves these files alone.</p>
+            <p>{unlisted.data.count} {unlisted.data.count === 1 ? 'file' : 'files'} without a recording. ODIN leaves these files alone.</p>
             <ul className="[overflow-wrap:anywhere]">{unlisted.data.files.map(name => <li key={name}>{name}</li>)}</ul>
           </>}
           {data.reasons.map(reason => <p key={reason}>{reason}</p>)}
+          {data.removal_paused && <p>ODIN has paused removal because this disk could not free the space. Save the settings again to retry.</p>}
         </>}
         {data.delete_pending > 0 && <p>{data.delete_pending} {data.delete_pending === 1 ? 'copy' : 'copies'} waiting to be deleted</p>}
       </div>}

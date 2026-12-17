@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Free space in ODIN by keeping timelapses only in your archive folder after verification. Play them from the archive or bring them back to edit. Back up the folder yourself. ODIN’s database backups do not include videos.
+- Free space in ODIN by keeping timelapses only in your archive folder after verification. Removing originals is off by default. Play recordings from the archive or bring them back in the background to edit. Back up the folder yourself. ODIN’s database backups do not include videos.
 - Start or stop filament drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. This is Experimental and we have not tried it on a real printer yet.
 - On Pro, Education and Enterprise, turn on **Plan with real print times** in Settings → General to adjust planned end times for each printer. A printer needs 8 finished prints with estimates first.
 - See when a Bambu AMS is drying on printer cards and printer details. ODIN shows the time left, target temperature and filament when available, and warns you about drying faults. We have not seen it on a drying AMS yet.

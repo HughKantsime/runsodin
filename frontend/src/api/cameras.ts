@@ -71,9 +71,10 @@ export const timelapses = {
   },
   checkMedia: async (id: number, signal?: AbortSignal, etag?: string): Promise<void> => {
     const response = await fetch(`/api/timelapses/${id}/download` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
+    if (response.headers?.get('X-Archive-Error') === 'slow') throw new Error('This recording is taking too long to check. Try again shortly.')
     if (response.headers?.get('X-Archive-Error') === 'offline') throw new Error('This recording is in the archive, and the archive folder is offline.')
     if (response.headers?.get('X-Archive-Error') === 'changed') throw new Error('The archive copy is missing or has changed.')
-    if (!response.ok) throw new Error(`Media unavailable (${response.status}). Historical recordings without verified lifetime provenance are refused. Check access or retry.`)
+    if (!response.ok) throw new Error(`Media unavailable (${response.status}). Check your access and try again. ODIN cannot play older recordings it cannot verify.`)
   },
   leftovers: (offset = 0): Promise<{ leftovers: (NonNullable<Timelapse['leftovers']>[number] & {
     id: string; timelapse_id: number | null; actor_id: number | null; created_at: string; state: string

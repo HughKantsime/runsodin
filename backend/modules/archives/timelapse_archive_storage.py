@@ -242,42 +242,83 @@ class CopyMissing(CopyChanged):
     pass
 
 
+def readable(fd, size, digest):
+    """Whether an open copy still gives the recorded bytes, whatever its name now holds."""
+    try:
+        return os.fstat(fd).st_size == size and hash_copy(fd, size) == digest
+    except (OSError, ArchiveError):
+        return False
+
+
 def check_copy(root, archive, marker, row, before):
     recheck(root, archive, marker)
     _, name = names(row)
     with year_folder(archive, row) as year:
         if year is None:
             raise CopyMissing('The archive copy is missing.')
-        current = os.stat(name, dir_fd=year, follow_symlinks=False)
+        try:
+            current = os.stat(name, dir_fd=year, follow_symlinks=False)
+        except FileNotFoundError:
+            raise CopyMissing('The archive copy is missing.') from None
         if (not os.path.samestat(current, before) or current.st_size != before.st_size
                 or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
             raise CopyChanged('The archive copy has changed.')
 
 
-def open_copy(root, marker, row, stop):
+def inspect_copy(root, marker, row, verify=None):
+    """Open and recheck the named copy. Only transfer a descriptor after verification."""
     if not marker:
         raise ArchiveError('The archive folder is offline.')
     with folder(root, marker) as (archive, _):
         try:
             _, name = names(row)
             with year_folder(archive, row) as year:
-                result = year is not None and verified(year, name, row, stop, retain=True)
-        except ArchiveError as error:
-            raise CopyChanged(str(error)) from None
+                if year is None:
+                    raise FileNotFoundError(errno.ENOENT, 'Missing archive year')
+                source = os.open(name, READ, dir_fd=year)
         except OSError as error:
             if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
-                raise CopyChanged('The archive copy is missing or has changed.') from None
+                recheck(root, archive, marker)
+                raise CopyMissing('The archive copy is missing or has changed.') from None
             raise
-        if not result:
-            recheck(root, archive, marker)
-            raise CopyMissing('The archive copy is missing.')
-        source, before = result
         try:
+            before = os.fstat(source)
+            if not stat.S_ISREG(before.st_mode) or before.st_size != row['byte_count']:
+                raise CopyChanged('The archive file has a different size.')
+            if verify:
+                verify(source, before)
             check_copy(root, archive, marker, row, before)
-            return result
-        except BaseException:
+            if verify:
+                return os.dup(source), before
+        finally:
             os.close(source)
-            raise
+
+
+def hash_copy(fd, size, stop=None, progress=None):
+    digest = hashlib.sha256()
+    position = 0
+    while position < size:
+        if stop and stop.is_set():
+            raise InterruptedError()
+        chunk = os.pread(fd, min(1 << 20, size - position), position)
+        if not chunk:
+            raise CopyChanged('The archive copy has changed.')
+        if progress:
+            progress()
+        digest.update(chunk)
+        position += len(chunk)
+    return digest.hexdigest()
+
+
+def open_copy(root, marker, row, stop, verifier=None):
+    def verify(fd, info):
+        if verifier:
+            digest = verifier(fd, info)
+        else:
+            digest = hash_copy(fd, info.st_size, stop)
+        if digest != row['digest']:
+            raise CopyChanged('The archive file does not match the recording.')
+    return inspect_copy(root, marker, row, verify)
 
 
 def unlisted(root, marker, known):

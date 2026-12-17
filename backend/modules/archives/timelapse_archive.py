@@ -23,6 +23,7 @@ from .timelapse_read_lease import _admitted_file, _publication_snapshot
 journal = import_module('core.schema.migrations.102_timelapse_original')
 copies = journal.copies
 SETTING = 'timelapse_archive'
+PAUSED = 'timelapse_archive_removal_paused'
 LAST_RUN = 'timelapse_archive_last_run'
 log = logging.getLogger('odin.timelapse_archive')
 
@@ -52,25 +53,42 @@ def _configure(db, root, enabled, days, same_disk, remove_original):
     if enabled and not (saved.get('enabled') and saved.get('remove_original') and not remove_original
                         and days == saved.get('days')):
         db.rollback()
-        try:
+        from .timelapse_archive_read import bounded
+
+        def probe():
             with storage.folder(root, marker, pending=pending) as (fd, present):
                 if not present or not saved.get('enabled'):  # A full archive in use still accepts a new age.
                     storage.probe(fd, root, first=not present, same_disk=same_disk)
-                if not marker:
-                    # Enterprise runs several web processes. The first one to get here chooses the marker.
-                    if db.get_bind().dialect.name == 'postgresql':
-                        db.execute(text('SELECT pg_advisory_xact_lock(1330071888, 206)'))
-                    marker = read_config_mapping(db, SETTING).get('marker')
-                    if not marker:
-                        marker = uuid.uuid4().hex
-                        write_config_text(db, SETTING, json.dumps(dict(
-                            enabled=False, days=saved.get('days', 14), marker=marker, pending=True)))
-                    db.commit()
-                if not present:
+                return present, os.fstat(fd)
+
+        def install():
+            with storage.folder(root, marker, pending=True) as (fd, exists):
+                if not os.path.samestat(os.fstat(fd), checked):
+                    raise storage.ArchiveError('The archive folder changed. Check the mount.')
+                if not exists:
                     storage.write_marker(fd, marker)
-                pending = False
+
+        try:
+            present, checked = bounded(probe)
+            if not marker:
+                # Enterprise runs several web processes. The first one to get here chooses the marker.
+                if db.get_bind().dialect.name == 'postgresql':
+                    db.execute(text('SELECT pg_advisory_xact_lock(1330071888, 206)'))
+                marker = read_config_mapping(db, SETTING).get('marker')
+                if not marker:
+                    marker = uuid.uuid4().hex
+                    write_config_text(db, SETTING, json.dumps(dict(
+                        enabled=False, days=saved.get('days', 14), marker=marker, pending=True)))
+                db.commit()
+            if not present:
+                bounded(install)
+            pending = False
         except (OSError, RuntimeError):
             raise storage.ArchiveError('Cannot open the archive folder. Check its mount and permissions.') from None
+    if read_config_mapping(db, PAUSED):
+        from .timelapse_original import UNSUPPORTED
+        write_config_text(db, PAUSED, '{}')
+        db.execute(copies.update().where(copies.c.reason == UNSUPPORTED).values(reason=None))
     write_config_text(db, SETTING, json.dumps(dict(enabled=enabled, days=days, marker=marker, pending=pending, remove_original=remove_original)))
 
 
@@ -144,9 +162,11 @@ def match(snapshot, row):
         raise storage.ArchiveError('The saved copy details do not match the recording.')
 
 
-def location(db, snapshot):
-    row = db.execute(select(copies).where(copies.c.nonce == snapshot['media'][4],
-                     copies.c.original != 'present')).mappings().first()
+def location(db, snapshot, *, include_check=False):
+    needed = copies.c.original != 'present'
+    if include_check:
+        needed |= (copies.c.phase == 'claimed') & copies.c.reason.is_not(None)
+    row = db.execute(select(copies).where(copies.c.nonce == snapshot['media'][4], needed)).mappings().first()
     if row:
         from .timelapse_retirement import _refuse
         try:
@@ -158,10 +178,14 @@ def location(db, snapshot):
         return dict(row)
 
 
+def pause_removal(db):
+    write_config_text(db, PAUSED, '{"paused":true}')
+
+
 def can_remove(db, row):
     settings = read_config_mapping(db, SETTING)
     return (settings.get('enabled') is True and settings.get('remove_original') is True
-            and current(db, row) and db.scalar(select(copies.c.nonce).where(
+            and not read_config_mapping(db, PAUSED) and current(db, row) and db.scalar(select(copies.c.nonce).where(
                 copies.c.nonce == row['nonce'], copies.c.phase == 'verified',
                 copies.c.verified_at <= now() - timedelta(days=1),
                 copies.c.original_changed_at.is_(None) | (copies.c.original_changed_at <= now() - timedelta(days=30)))))
@@ -187,7 +211,7 @@ def status(db, root):
     saved = read_config_mapping(db, SETTING)
     enabled, days, marker = saved.get('enabled') is True, saved.get('days', 14), saved.get('marker')
     result = dict(enabled=enabled, days=days, folder='not_set', verified=0, bytes=0, waiting=0,
-                  kept=0, failed=0, reasons=[], delete_pending=0, removed=0, archive_only=0, freed_bytes=0,
+                  kept=0, checking=0, failed=0, reasons=[], delete_pending=0, removed=0, archive_only=0, freed_bytes=0,
                   remove_original=saved.get('remove_original') is True, eligible=0, eligible_bytes=0,
                   last_run=read_config_mapping(db, LAST_RUN).get('time'))
     if not os.getenv(storage.ENV) and not marker:
@@ -214,15 +238,20 @@ def status(db, root):
             count(CASE WHEN matching AND """ + _ELIGIBLE + """ THEN 1 END) AS eligible,
             coalesce(sum(CASE WHEN matching AND """ + _ELIGIBLE + """ THEN byte_count END),0) AS eligible_bytes,
             count(CASE WHEN (phase='delete_pending' OR (NOT active AND original='present')) AND NOT (""" + _EMPTY + """) THEN 1 END) AS delete_pending,
-            count(reason) AS failed FROM queue c"""
+            count(CASE WHEN reason=:checking THEN 1 END) AS checking,
+            count(CASE WHEN reason<>:checking THEN 1 END) AS failed FROM queue c"""
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments in this module; values are bound
-    result.update(db.execute(text(counts), {**_params, 'cutoff': cutoff(db, days),
+    result.update(db.execute(text(counts), {**_params, 'checking': journal.CHECKING, 'cutoff': cutoff(db, days),
         'day': now() - timedelta(days=1), 'month': now() - timedelta(days=30)}).mappings().one())
     for key in ('bytes', 'freed_bytes', 'eligible_bytes'):
         result[key] = int(result[key])  # PostgreSQL sums a BIGINT as a decimal.
     if result['failed']:
         result['reasons'] = list(db.scalars(select(copies.c.reason).where(
-            copies.c.phase != 'deleted', copies.c.reason.is_not(None)).distinct()))
+            copies.c.phase != 'deleted', copies.c.reason != journal.CHECKING).distinct()))
+    result['removal_paused'] = bool(read_config_mapping(db, PAUSED))
+    if result['removal_paused']:
+        from .timelapse_original import UNSUPPORTED
+        result['reasons'] = [reason for reason in result['reasons'] if reason != UNSUPPORTED]
     db.rollback()
     if marker:
         result['folder'] = 'offline'
@@ -256,6 +285,8 @@ def badges(db, items):
         if only or (stamp and row['phase'] == 'verified'):
             result[row['nonce']] = dict(archived_at=stamp.isoformat() + 'Z' if stamp else None,
                                         original=row['original'], archive_version=row['nonce'])
+            if row['original'] == 'restoring' and row['reason'] and row['reason'] != journal.CHECKING:
+                result[row['nonce']]['archive_reason'] = row['reason']
     return result
 
 
@@ -328,7 +359,7 @@ def recovery_plan(db, due):
 
 
 def removal_plan(db):
-    if read_config_mapping(db, SETTING).get('remove_original') is not True:
+    if read_config_mapping(db, SETTING).get('remove_original') is not True or read_config_mapping(db, PAUSED):
         return
     query = """SELECT * FROM (SELECT c.*, r.allowed AS active FROM timelapse_archive_copies c
         JOIN (""" + _RECORDINGS + """) r ON c.nonce=r.nonce AND c.timelapse_id=r.timelapse_id
@@ -410,16 +441,10 @@ def process(engine, root, archive, marker, row, enabled, stop):
         from .timelapse_original import transition
         try:
             source, info = storage.open_copy(root, marker, row, stop)
-        except storage.CopyMissing:
-            if row['action'] != 'check' or row['original'] != 'present':
+        except storage.CopyChanged:
+            if row['action'] != 'check' and row['phase'] != 'claimed':
                 raise
-            # A backup can predate both the copy and its claim. Only clear the
-            # restore flag if the primary really has the recording.
-            prove_primary(engine, root, row)
-            with engine.begin() as db:
-                db.execute(copies.update().where(copies.c.nonce == row['nonce'],
-                    copies.c.phase == 'claimed', copies.c.original == 'present').values(
-                    verified_at=None, reason=None, attempts=0, next_attempt_at=None, updated_at=now()))
+            transition(engine, root, row, marker, None, None, action='check')
             return
         try:
             if not stop.is_set():
@@ -526,6 +551,11 @@ def run_once(engine, root, stop=None):
                 change(engine, row, phase, attempts=attempts, reason=reason,
                        next_attempt_at=now() + timedelta(minutes=min(360, 2 ** min(9, attempts - 1))))
     except (OSError, RuntimeError, storage.ArchiveError):
+        from .timelapse_archive_read import OFFLINE
+        with engine.begin() as db:
+            db.execute(copies.update().where(
+                copies.c.original == 'restoring', copies.c.phase == 'verified',
+                copies.c.reason.is_(None)).values(reason=OFFLINE, updated_at=now()))
         return False
     return True
 

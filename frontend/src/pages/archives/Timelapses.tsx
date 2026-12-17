@@ -21,7 +21,7 @@ function durationLabel(seconds: number | null | undefined) {
   const whole = Math.floor(seconds)
   return `${Math.floor(whole / 60)}m ${whole % 60}s`
 }
-function archiveTag(row: Timelapse) { return row.archive_version ? `"${row.archive_version}"` : undefined }
+function archiveTag(row: Timelapse) { return inArchive(row) && row.archive_version ? `"${row.archive_version}"` : undefined }
 function inArchive(row: Timelapse) { return !!row.original && row.original !== 'present' }
 const provenance = 'Older recordings that ODIN cannot verify cannot be played or deleted. Trimming works on standard 30 fps recordings and keeps the previous version.'
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
@@ -37,7 +37,9 @@ export default function Timelapses() {
   const [error, setError] = useState(''), [pending, setPending] = useState(false), [confirm, setConfirm] = useState(false)
   const generation = useRef(0), pendingRef = useRef(false), controller = useRef<AbortController | null>(null)
   const limit = 24
-  const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }) })
+  const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
+    refetchInterval: query => query.state.data?.timelapses.some(row => row.original === 'removing' || row.original === 'restoring') ? 5000 : false,
+  })
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
   const retire = () => { generation.current++; controller.current?.abort(); controller.current = null; pendingRef.current = false; setPending(false); setSelection(null); setPlaying(null); setConfirm(false) }
   useEffect(() => { retire(); setEditing(null); setError(''); setOffset(0); setPrinter(''); setStatus(''); return () => { generation.current++; controller.current?.abort() } }, [owner])
@@ -115,18 +117,19 @@ export default function Timelapses() {
     }
   }
   async function playbackError(player: NonNullable<typeof playing>) {
-    let message = 'Playback unavailable. Check access and verified lifetime provenance, then retry playback.'
-    if (inArchive(player.row)) {
-      try { await timelapses.checkMedia(player.row.id, undefined, archiveTag(player.row)) }
-      catch (error) { if (error instanceof Error) message = error.message }
+    let message = 'Could not play this recording. Check your access and try again.'
+    try { await timelapses.checkMedia(player.row.id, undefined, archiveTag(player.row)) }
+    catch (error) { if (error instanceof Error) message = error.message }
+    if (current() && player.epoch === generation.current) {
+      setError(message)
+      client.invalidateQueries({ queryKey: ['timelapses', owner] })
     }
-    if (current() && player.epoch === generation.current) setError(message)
   }
   async function download(row: Timelapse) {
     if (!current() || pendingRef.current) return
     retire(); const epoch = generation.current; const abort = new AbortController(); controller.current = abort; pendingRef.current = true; setPending(true); setError('')
     try {
-      if (row.archive_version) await timelapses.checkMedia(row.id, abort.signal, archiveTag(row))
+      if (archiveTag(row)) await timelapses.checkMedia(row.id, abort.signal, archiveTag(row))
       else await timelapses.checkMedia(row.id, abort.signal)
       if (!current() || epoch !== generation.current) return
       const anchor = document.createElement('a'); anchor.href = timelapses.downloadUrl(row.id, archiveTag(row)); anchor.download = `odin_timelapse_${row.id}.mp4`; document.body.appendChild(anchor); anchor.click(); anchor.remove()
@@ -155,9 +158,10 @@ export default function Timelapses() {
       {durationLabel(row.duration_seconds) !== null && <p>{durationLabel(row.duration_seconds)}</p>}
       {Number.isInteger(row.print_job_id) && (row.print_job_id ?? 0) > 0 && (row.print_name ? <p className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.print_name}<span className="block text-sm text-[var(--brand-text-muted)]">Job #{row.print_job_id}</span></p> : <p>Job #{row.print_job_id}</p>)}
       {row.status === 'ready' && <><button onClick={() => { retire(); setError(''); setPlaying({ row, owner, epoch: generation.current }) }}>Play recording {row.id}</button><button disabled={pending} onClick={() => download(row)}>Download recording {row.id}</button></>}
-      {canEdit && row.status === 'ready' && inArchive(row) && <>
+      {row.status === 'ready' && inArchive(row) && (canEdit || row.original !== 'removed') && <>
         <p className="text-sm">{row.original === 'restoring' ? 'Bringing this recording back…' : row.original === 'removing' ? 'Freeing space in ODIN…' : 'Bring this recording back from the archive first.'}</p>
-        {row.original === 'removed' && <button disabled={pending} onClick={() => restore(row)}>Bring back from archive</button>}
+        {row.original === 'restoring' && row.archive_reason && <p role="status">{row.archive_reason} ODIN will try again.</p>}
+        {canEdit && row.original === 'removed' && <button disabled={pending} onClick={() => restore(row)}>Bring back from archive</button>}
       </>}
       {canEdit && row.status === 'ready' && <button disabled={pending || inArchive(row)} onClick={() => { if (current()) { retire(); setEditing({ row, owner }) } }}>Edit recording {row.id}</button>}
       {canDelete && row.needs_attention && !phone && <button disabled={pending} onClick={() => prepare(row)}>Release recording {row.id}</button>}

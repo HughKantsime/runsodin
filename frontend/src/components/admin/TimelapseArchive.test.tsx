@@ -5,11 +5,11 @@ import TimelapseArchive from './TimelapseArchive'
 
 const principal = vi.hoisted(() => ({ role: 'admin', group_id: null as number | null }))
 vi.mock('../../permissions', () => ({ getCurrentUser: () => principal }))
-function show(folder = 'ready') {
+function show(folder = 'ready', overrides = {}) {
   const fetch = vi.fn(async (_url: string, init: RequestInit = {}) => Response.json({
     folder, enabled: false, eligible: 2, eligible_bytes: 321, days: 14, verified: 2, bytes: 321, waiting: 1, failed: 1,
     reasons: ['The archive is full.'], kept: 3, delete_pending: 4, last_run: null,
-    ...JSON.parse(String(init.body || '{}')),
+    ...overrides, ...JSON.parse(String(init.body || '{}')),
   }))
   vi.stubGlobal('fetch', fetch)
   render(<QueryClientProvider client={new QueryClient()}><TimelapseArchive /></QueryClientProvider>)
@@ -69,7 +69,9 @@ it('requires confirmation with the current number and size before freeing space'
   fireEvent.click(screen.getByRole('switch', { name: /Remove the original/ }))
   const save = screen.getByRole('button', { name: /Save archive/ })
   expect(save).toBeDisabled()
-  fireEvent.click(screen.getByRole('checkbox', { name: /2 recordings.*321 bytes/ }))
+  const confirm = screen.getByRole('checkbox', { name: /2 recordings.*321 bytes/ })
+  expect(confirm).toHaveAccessibleName(/only copy.*backups.*no videos.*24 hours/i)
+  fireEvent.click(confirm)
   fireEvent.click(save)
   await screen.findByText('Archive settings saved.')
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({ remove_original: true })
@@ -82,6 +84,20 @@ it('lists files only on request and offers no deletion', async () => {
   fetch.mockResolvedValueOnce(Response.json({ count: 1, files: ['2026/unknown.mp4'] }))
   fireEvent.click(inspect)
   expect(await screen.findByText('2026/unknown.mp4')).toBeInTheDocument()
+  expect(screen.getByText(/1 file without a recording/)).toBeInTheDocument()
   expect(fetch.mock.calls[1][0]).toContain('/config/timelapse-archive/unlisted')
   expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
+})
+
+it.each(['eligible', 'eligible_bytes'])('hides removal without %s and separates restore checks', async key => {
+  show('ready', { [key]: undefined, checking: 4 })
+  await screen.findByRole('checkbox', { name: /Copy finished/ })
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.getByText(/Checking recordings after a database restore/).parentElement).toHaveTextContent('4')
+})
+
+it('lets an administrator retry after a disk cannot free space', async () => {
+  show('ready', { enabled: true, remove_original: true, removal_paused: true })
+  expect(await screen.findByText(/paused removal/i)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Save archive settings/ })).toBeEnabled()
 })

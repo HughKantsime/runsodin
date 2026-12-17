@@ -1,8 +1,11 @@
 """One admitted inode, bounded ASGI delivery, and unconditional descriptor cleanup."""
-import asyncio,os,time
+import asyncio,os,time,threading
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
 from starlette.responses import Response
 
+REMOTE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix='archive-chunk')
+REMOTE_SLOTS = threading.BoundedSemaphore(8)
 LIMIT=(1<<63)-1
 
 def admitted_range(value,size):
@@ -39,12 +42,14 @@ class AdmittedFDResponse(Response):
         fd,self.fd=self.fd,None
         if fd is not None:os.close(fd)
     def _chunk(self,fd,size,position):
+        keys=('st_dev','st_ino','st_size','st_mtime_ns')
+        if self.remote:keys+=('st_ctime_ns',)
         now=os.fstat(fd)
-        if any(getattr(now,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
+        if any(getattr(now,k)!=getattr(self.original,k) for k in keys):raise RuntimeError('Admitted media changed')
         chunk=os.pread(fd,size,position)
         if not chunk:raise RuntimeError('Admitted media truncated')
         after=os.fstat(fd)
-        if any(getattr(after,k)!=getattr(self.original,k) for k in ('st_dev','st_ino','st_size','st_mtime_ns')):raise RuntimeError('Admitted media changed')
+        if any(getattr(after,k)!=getattr(self.original,k) for k in keys):raise RuntimeError('Admitted media changed')
         return chunk
     async def __call__(self,scope,receive,send):
         started = asyncio.Event()
@@ -73,7 +78,17 @@ class AdmittedFDResponse(Response):
                     def read_remote(fd=fd, size=size, position=position):
                         try:return self._chunk(fd,size,position)
                         finally:os.close(fd)
-                    chunk=await asyncio.wait_for(asyncio.shield(asyncio.to_thread(read_remote)),15)
+                    if not REMOTE_SLOTS.acquire(blocking=False):
+                        os.close(fd)
+                        raise TimeoutError('Archive busy')
+                    try:
+                        pending = REMOTE_POOL.submit(read_remote)
+                    except BaseException:
+                        REMOTE_SLOTS.release()
+                        os.close(fd)
+                        raise
+                    pending.add_done_callback(lambda _: REMOTE_SLOTS.release())
+                    chunk=await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(pending)),15)
                 else:
                     chunk=self._chunk(self.fd,size,position)
                 position+=len(chunk);left-=len(chunk)
