@@ -7,13 +7,16 @@ import { I18nProvider } from '../contexts/I18nContext'
 import Jobs from '../pages/jobs/Jobs'
 import Orders from '../pages/orders/Orders'
 import ManualRun from '../components/jobs/ManualRun'
+import CompletionSummary from '../components/jobs/CompletionSummary'
+import ShippingPreparation from '../components/orders/ShippingPreparation'
+import type { ShowFacts } from '../api/showFulfillment'
 import { jobStatusLabel } from '../components/jobs/jobUtils'
 import { orderStatusLabel } from '../utils/orderLabels'
 import { jobs, orders, products, printers } from '../api'
 import type { Job, Order, OrderSummary, Product } from '../types'
 import { translator } from './translate'
 
-vi.mock('../permissions', () => ({ canDo: (action: string) => !action.startsWith('jobs.') || action === 'jobs.start', getCurrentUser: () => ({ role: 'viewer' }) }))
+vi.mock('../permissions', () => ({ canDo: (action: string) => !action.startsWith('jobs.') || action === 'jobs.start' || action === 'jobs.cancel', getCurrentUser: () => ({ role: 'viewer' }) }))
 vi.mock('../api', async original => ({ ...await original<object>(), fetchAPI: vi.fn(async () => ({})) }))
 vi.mock('../LicenseContext', () => ({ useLicense: () => ({ hasFeature: () => false }) }))
 
@@ -34,7 +37,7 @@ const order: Order = {
   })),
 }
 let client: QueryClient
-function mount(locale: 'de' | 'ja', children = <Orders />, path = '/orders') {
+function mount(locale: 'de' | 'ja' | 'es' | 'it', children = <Orders />, path = '/orders') {
   localStorage.setItem('odin-locale', locale)
   vi.spyOn(orders, 'list').mockResolvedValue([summary])
   vi.spyOn(orders, 'get').mockResolvedValue(order)
@@ -59,6 +62,52 @@ afterEach(() => {
   client.clear()
   localStorage.removeItem('odin-locale')
   vi.restoreAllMocks()
+})
+
+for (const locale of ['es', 'it'] as const) {
+  it(`distinguishes going back from cancelling the job in ${locale}`, () => {
+    const cancel = vi.spyOn(jobs, 'cancel').mockRejectedValue(new Error('Unexpected cancellation'))
+    const t = mount(locale, <Jobs />, '/jobs')
+    fireEvent.click(screen.getAllByLabelText(t('jobs.cancel'))[0])
+    const dialog = within(screen.getByRole('alertdialog'))
+    expect(dialog.getByRole('button', { name: t('jobs.cancel_title') })).toBeVisible()
+    fireEvent.click(dialog.getByRole('button', { name: t('common.back') }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it(`dismisses ${locale} order cancellation without changing the order`, async () => {
+    const t = mount(locale)
+    const update = vi.spyOn(orders, 'update').mockResolvedValue(order)
+    fireEvent.click((await screen.findAllByTitle(t('order.cancel_order')))[0])
+    const dialog = within(screen.getByRole('alertdialog'))
+    fireEvent.click(dialog.getByRole('button', { name: t('common.back') }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(update).not.toHaveBeenCalled()
+  })
+}
+
+it('localizes both occurrences of a recipe state and keeps notes, codes and the printer message intact', () => {
+  const t = mount('ja', <CompletionSummary summary={{
+    job_id: 3, job_name: 'Mini', printer_id: null, printer: 'P-9', actual_print_seconds: null,
+    recipe_state: 'Recipe ambiguous', product: [], expected_outputs: [],
+    maintenance: { state: 'hold', note: 'Note_{id}' }, health: 'attention required',
+    health_events: [{ kind: 'gate_refused', code: 'NEW_CODE' }], bed_line: 'Check P-9.',
+    inspection_available: false, inspection_unavailable_reason: 'Recipe ambiguous', square_projection: [],
+  }} />)
+  fireEvent.click(screen.getByText(t('summary.title', { id: 3 })))
+  expect(screen.getByText(t('summary.ambiguous'))).toBeVisible()
+  expect(screen.getByText(t('summary.unavailable', { reason: t('summary.ambiguous') }))).toBeVisible()
+  expect(screen.getByText(t('summary.maintenance', { state: t('summary.hold'), note: 'Note_{id}' }))).toBeVisible()
+  expect(screen.getByText(t('summary.health', { health: t('summary.attention') }))).toBeVisible()
+  expect(screen.getByText(t('jobEvent.gate_refused') + ' · NEW_CODE')).toBeVisible()
+  expect(screen.getByText('Check P-9.')).toBeVisible()
+})
+
+it.each([['manually_reviewed', 'manuell geprüft'], ['NEW_phase-2', 'NEW_phase-2']])('shows shipping state %s', (state, label) => {
+  const facts = { order_id: 1, revision: 'r1', shipping: { state, quote: null, carrier_verified: false } } as ShowFacts
+  const t = mount('de', <ShippingPreparation facts={facts} onSaved={() => {}} />)
+  expect(screen.getByText(t('shipping.saved_shipping_preparation_manual_quote', { value: label }))).toBeInTheDocument()
 })
 
 for (const locale of ['de', 'ja'] as const) {

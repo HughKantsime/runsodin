@@ -21,3 +21,38 @@ export function commitmentLabel(state: string, t: Translate) {
   }
   return Object.prototype.hasOwnProperty.call(labels, state) ? labels[state] : state
 }
+
+export function shippingStateLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'not_prepared': return t('shipping.not_prepared')
+    case 'manually_reviewed': return t('shipping.manually_reviewed')
+    case 'needs_review': return t('shipping.needs_review')
+    default: return value
+  }
+}
+
+export function conflictStateLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'conflict': return t('operations.conflict')
+    case 'unknown': return t('operations.unknown')
+    case 'within_entered_total': return t('operations.within_entered_total')
+    default: return value
+  }
+}
+
+export function purchaseRowLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'ready': return t('purchase.ready')
+    case 'already_recorded': return t('purchase.already_recorded')
+    case 'needs_review': return t('purchase.needs_review')
+    default: return value
+  }
+}
+
+export function finishStockLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'prepared': return t('finishing.prepared')
+    case 'no_sellable_output': return t('finishing.no_sellable_output')
+    default: return value
+  }
+}

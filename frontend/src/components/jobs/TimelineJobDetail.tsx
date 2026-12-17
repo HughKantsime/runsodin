@@ -22,7 +22,7 @@ import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
 import ManualRun from './ManualRun'
 import JobNoStart from './JobNoStart'
-import { parseServerDay } from '../../utils/shared'
+import { durationLabel, parseServerDay } from '../../utils/shared'
 import { formatExpectedFinish } from '../../utils/attendedHours'
 
 function parseUTC(dateStr) {
@@ -75,8 +75,6 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
   const start = parseUTC(block.start)
   const end = parseUTC(block.end)
   const durationMin = start && end ? differenceInMinutes(end, start) : null
-  const hours = Math.floor(durationMin / 60)
-  const mins = durationMin % 60
 
   return (
     <div className="space-y-3">
@@ -118,7 +116,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
         <div className="space-y-1.5 text-sm">
           <Row icon={<Clock size={14} />} label={t('jobTime.start')} value={start ? format(start, 'MMM d, HH:mm') : '—'} />
           <Row icon={<Clock size={14} />} label={t('jobTime.end')} value={end ? format(end, 'MMM d, HH:mm') : '—'} />
-          <Row label={t('jobs.duration')} value={durationMin == null ? '—' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
+          <Row label={t('jobs.duration')} value={durationMin == null ? '—' : durationLabel(durationMin, t)} />
           {finishLine && (
             <Row
               label={t('planner.attendance')}
@@ -138,13 +136,12 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       {(job.duration_hours != null || job.actual_start || job.actual_end) && (() => {
         const actualMin = job.actual_start && job.actual_end
           ? differenceInMinutes(parseUTC(job.actual_end), parseUTC(job.actual_start)) : null
-        const fmt = (m) => { const h = Math.floor(m / 60), r = m % 60; return h > 0 ? `${h}h ${r}m` : `${r}m` }
         return (
           <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
             <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">{t('upload.time')}</h4>
             <div className="space-y-1.5 text-sm">
               {job.duration_hours != null && (
-                <Row label={t('planner.estimated')} value={fmt(Math.round(job.duration_hours * 60))} />
+                <Row label={t('planner.estimated')} value={durationLabel(Math.round(job.duration_hours * 60), t)} />
               )}
               {job.actual_start && (
                 <Row icon={<Clock size={14} />} label={t('planner.actual_start')} value={format(parseUTC(job.actual_start), 'MMM d, HH:mm')} />
@@ -153,7 +150,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
                 <Row icon={<Clock size={14} />} label={t('planner.actual_end')} value={format(parseUTC(job.actual_end), 'MMM d, HH:mm')} />
               )}
               {actualMin != null && actualMin >= 0 && (
-                <Row label={t('jobs.actual_duration')} value={fmt(actualMin)} />
+                <Row label={t('jobs.actual_duration')} value={durationLabel(actualMin, t)} />
               )}
             </div>
           </div>
@@ -260,10 +257,10 @@ function MqttJobDetail({ block }) {
             <Row icon={<Layers size={14} />} label={t('planner.layer')} value={`${pj.current_layer} / ${pj.total_layers}`} />
           )}
           {pj.remaining_time != null && (
-            <Row icon={<Clock size={14} />} label={t('printers.remaining')} value={formatSeconds(pj.remaining_time)} />
+            <Row icon={<Clock size={14} />} label={t('printers.remaining')} value={durationLabel(Math.floor(Number(pj.remaining_time) / 60), t)} />
           )}
           {pj.total_duration != null && (
-            <Row icon={<Clock size={14} />} label={t('planner.total_duration')} value={formatSeconds(pj.total_duration)} />
+            <Row icon={<Clock size={14} />} label={t('planner.total_duration')} value={durationLabel(Math.floor(Number(pj.total_duration) / 60), t)} />
           )}
         </div>
       </div>
@@ -305,12 +302,4 @@ function Row({ icon, label, value }: { icon?: ReactNode; label: ReactNode; value
       <span className="text-[var(--brand-text-primary)]">{value}</span>
     </div>
   )
-}
-
-function formatSeconds(sec) {
-  if (sec == null) return '--'
-  const h = Math.floor(sec / 3600)
-  const m = Math.floor((sec % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m`
 }

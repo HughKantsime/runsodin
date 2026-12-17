@@ -10,9 +10,10 @@ export function waitingLine(reason: { code: string; detail?: string | null; unti
     printer_offline: t('waiting.offline'), printer_busy: t('waiting.busy'), quiet_hours: t('waiting.quiet'),
     staggered_start: t('waiting.staggered'), no_printer_can_run_it: t('waiting.unavailable'), dispatch_refused: t('waiting.refused'),
   }
+  const known = Object.prototype.hasOwnProperty.call(labels, reason.code)
   const detail = reason.detail?.trim()
   // The server words the missing material or tag and the refusal; the other codes are worded here.
-  if (detail && (reason.code === 'no_printer_can_run_it' || reason.code === 'dispatch_refused' || reason.code === 'staggered_start' || !labels[reason.code])) {
+  if (detail && (reason.code === 'no_printer_can_run_it' || reason.code === 'dispatch_refused' || reason.code === 'staggered_start' || !known)) {
     if ((locale ?? t.locale) !== 'en') return detail
     return detail.charAt(0).toUpperCase() + detail.slice(1)
   }
@@ -27,5 +28,8 @@ export function waitingLine(reason: { code: string; detail?: string | null; unti
       if (reason.code === 'quiet_hours') return t('waiting.quiet_until', { time })
     }
   }
-  return labels[reason.code] ?? reason.code.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+  if (known) return labels[reason.code]
+  if (reason.code === 'printer_reserved') return t('waiting.reserved')
+  if (reason.code === 'plate_clear') return t('waiting.plate_clear')
+  return t.locale === 'en' ? reason.code.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()) : reason.code
 }

@@ -1,3 +1,4 @@
+import { finishStockLabel } from './orderValues'
 import { useTranslation } from '../../contexts/I18nContext'
 import {InspectionFields, inspectionDetails, CountSummary} from './InspectionDetails'
 import {useState} from 'react'
@@ -47,6 +48,6 @@ export default function Finishing({products}:{products:{id:number;name:string}[]
  <InspectionFields disabled={busy||!!pending}/>
  <button className={button} disabled={busy||!!pending||!assembled||!hardware||(preview.bom.hardware.some(h=>h.managed)&&!usedConfirmed)}>{t('finishing.record_physical_finishing')}</button></form>}
  {pending&&<div><p>{t('finishing.keep_this_request_identity_until')}</p><button type="button" className={button} disabled={busy} onClick={()=>void run(()=>save(pending))}>{t('finishing.resolve_same_finishing_request')}</button></div>}
- <div><h3>{t('finishing.retained_finishing_history')}</h3>{state?.finishes.map(r=><p key={r.id}>{r.recipe_name} · {r.outputs.map(o=>t('finishing.result',{accepted:o.accepted,rejected:o.rejected})).join(', ')} · {r.stock_status.replace(/_/g,' ')} · {new Date(r.occurred_at).toLocaleString()}{r.material_use?.managed.length?t('finishing.actual_hardware', { value: r.material_use.managed.map(u=>`${u.used_units} ${u.name}${u.reason?` (${u.reason})`:``}`).join(', ') }):''}<CountSummary {...r}/></p>)}</div>
+ <div><h3>{t('finishing.retained_finishing_history')}</h3>{state?.finishes.map(r=><p key={r.id}>{r.recipe_name} · {r.outputs.map(o=>t('finishing.result',{accepted:o.accepted,rejected:o.rejected})).join(', ')} · {finishStockLabel(r.stock_status, t)} · {new Date(r.occurred_at).toLocaleString()}{r.material_use?.managed.length?t('finishing.actual_hardware', { value: r.material_use.managed.map(u=>`${u.used_units} ${u.name}${u.reason?` (${u.reason})`:``}`).join(', ') }):''}<CountSummary {...r}/></p>)}</div>
  </div>}</section>
 }

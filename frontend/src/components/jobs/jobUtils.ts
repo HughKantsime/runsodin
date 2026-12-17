@@ -1,4 +1,4 @@
-import { english } from '../../i18n/translate'
+import { english, type Translate } from '../../i18n/translate'
 import type { JobStatus } from '../../types'
 
 interface StatusOption {
@@ -43,6 +43,65 @@ export function jobStatusLabel(status: string, t = english) {
     cancelled: t('jobs.cancelled'), queued: t('badge.queued'), running: t('printers.printing'),
   }
   return Object.prototype.hasOwnProperty.call(labels, status) ? labels[status] : status
+}
+
+export function bulkActionLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'cancel': return t('jobAction.bulk_cancel')
+    case 'set_priority': return t('jobAction.bulk_set_priority')
+    case 'delete': return t('jobAction.bulk_delete')
+    case 'hold': return t('jobAction.bulk_hold')
+    case 'unhold': return t('jobAction.bulk_unhold')
+    case 'reschedule': return t('jobAction.bulk_reschedule')
+    default: return value
+  }
+}
+
+export function recipeStateLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'Recipe ambiguous': return t('summary.ambiguous')
+    case 'No qualified recipe': return t('summary.no_recipe')
+    default: return value
+  }
+}
+
+export function maintenanceStateLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'warn': return t('summary.warn')
+    case 'hold': return t('summary.hold')
+    default: return value
+  }
+}
+
+export function healthLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'history incomplete': return t('summary.incomplete')
+    case 'attention required': return t('summary.attention')
+    case 'none': return t('summary.none')
+    default: return value
+  }
+}
+
+export function timelineEventLabel(value: string, t: Translate) {
+  switch (value) {
+    case 'dispatch_uploading': return t('jobEvent.dispatch_uploading')
+    case 'dispatch_starting': return t('jobEvent.dispatch_starting')
+    case 'dispatch_dispatched': return t('jobEvent.dispatch_dispatched')
+    case 'dispatch_failed': return t('jobEvent.dispatch_failed')
+    case 'gate_refused': return t('jobEvent.gate_refused')
+    case 'started': return t('jobEvent.started')
+    case 'paused': return t('jobEvent.paused')
+    case 'resumed': return t('jobEvent.resumed')
+    case 'runout': return t('jobEvent.runout')
+    case 'hms': return t('jobEvent.hms')
+    case 'completed': return t('jobEvent.completed')
+    case 'failed': return t('jobEvent.failed')
+    case 'cancelled': return t('jobEvent.cancelled')
+    case 'inspection_recorded': return t('jobEvent.inspection_recorded')
+    case 'summary_sent': return t('jobEvent.summary_sent')
+    case 'bed_clear_confirmed': return t('jobEvent.bed_clear_confirmed')
+    default: return value
+  }
 }
 
 export const failureReasons = (t = english) => [

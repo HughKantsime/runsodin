@@ -30,16 +30,13 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Printer, Thermometer, Clock, Wifi, WifiOff, Activity } from 'lucide-react'
 import { printers, printerTelemetry, printJobs } from '../../api'
-import { isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerDate } from '../../utils/shared'
+import { durationLabel, isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerDate } from '../../utils/shared'
 import { PageHeader, Card, StatCard, StatusBadge, Button } from '../../components/ui'
 
 
 function formatDuration(seconds: number, t: Translate) {
   if (!seconds || seconds <= 0) return '--'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  if (h > 0) return t('detail.hours', { hours: h, minutes: m })
-  return t('detail.minutes', { minutes: m })
+  return durationLabel(Math.floor(seconds / 60), t)
 }
 
 function formatEta(minutes: number, age: string, t: Translate) {

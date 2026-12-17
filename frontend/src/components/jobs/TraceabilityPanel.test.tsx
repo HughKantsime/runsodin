@@ -1,3 +1,6 @@
+import '../../test/preloadLocales'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { translator } from '../../i18n/translate'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import TraceabilityPanel from './TraceabilityPanel'
@@ -8,7 +11,17 @@ vi.mock('../../permissions', () => ({ canDo: () => access.allowed, getCurrentUse
 vi.mock('../../api/traceability', () => ({ traceability: { get: vi.fn(), inspect: vi.fn(), deliver: vi.fn(), certificate: vi.fn(), batch: vi.fn(), policies: vi.fn(), policy: vi.fn() } }))
 const record = { job_id: 12, attempt: 0, captured_at: '2026-11-05', inspection_required: true, inspection: { inspection_result: null, inspection_notes: null, inspected_by: null, inspected_at: null }, delivery: { delivered_at: null, delivered_by: null }, file: { name: 'part.gcode', sha256: 'a'.repeat(64) } }
 beforeEach(() => { access.licensed = true; access.allowed = true; vi.mocked(traceability.get).mockResolvedValue(record) })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem('odin-locale') })
+it.each(['pass', 'fail', 'review_pending'])('only translates known inspection results: %s', async result => {
+  localStorage.setItem('odin-locale', 'ja')
+  const t = translator('ja')
+  vi.mocked(traceability.get).mockResolvedValueOnce({ ...record, inspection: { ...record.inspection, inspection_result: result as 'pass' | 'fail' } })
+  render(<I18nProvider><TraceabilityPanel /></I18nProvider>)
+  fireEvent.change(screen.getByLabelText(t('piece.traceability_job_id')), { target: { value: '12' } })
+  fireEvent.click(screen.getByText(t('piece.load_record')))
+  const value = result === 'review_pending' ? result : t('piece.' + result)
+  expect(await screen.findByText(t('piece.inspection', { value, other: t('piece.mandatory') }))).toBeInTheDocument()
+})
 it('hides the feature without entitlement or RBAC permission', () => {
   access.licensed = false
   const { rerender } = render(<TraceabilityPanel />)

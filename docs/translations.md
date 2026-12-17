@@ -18,6 +18,9 @@ The menu, phone header, printer cards and layouts, printer details, Jobs (includ
 | set aside (a Spoolman delivery: it is never sent) | vom Senden ausgenommen | excluido del envío | escluso dall’invio | 送信対象外 |
 | slot | Steckplatz | ranura | slot | スロット |
 | order | Auftrag | pedido | ordine | 注文 |
+| order tag | Auftragsetikett | tag del pedido | tag ordine | 注文タグ |
+| show order | Messeauftrag | pedido de feria | ordine in fiera | イベント注文 |
+| commitment | Zusage | compromiso | impegno | 確約 |
 | line item | Position | línea | voce | 明細 |
 | product | Produkt | producto | prodotto | 商品 |
 | customer | Kunde | cliente | cliente | 顧客 |
@@ -28,8 +31,22 @@ The menu, phone header, printer cards and layouts, printer details, Jobs (includ
 | priority | Priorität | prioridad | priorità | 優先度 |
 | reprint | Nachdruck | reimpresión | ristampa | 再印刷 |
 | approve | genehmigen | aprobar | approvare | 承認 |
+| submit for approval | zur Freigabe einreichen | presentar para aprobación | presentare per l’approvazione | 承認を申請 |
+| resubmit | erneut einreichen | volver a presentar | ripresentare | 再申請 |
 | reject | ablehnen | rechazar | rifiutare | 却下 |
 | hold a job | Job zurückhalten | retener un trabajo | mettere un lavoro in sospeso | ジョブを保留 |
+| release a held job | Job freigeben | liberar un trabajo | rilasciare un lavoro | ジョブの保留を解除 |
+| failed job | fehlgeschlagener Job | trabajo fallido | lavoro fallito | 失敗したジョブ |
+| pinned printer | festgelegter Drucker | impresora fijada | stampante fissata | 指定プリンター |
+| nozzle | Düse | boquilla | ugello | ノズル |
+| schedule (verb / noun) | planen / Zeitplan | programar / programación | pianificare / pianificazione | 予定に追加 / 予定 |
+| qualified recipe | freigegebene Rezeptur | receta validada | ricetta qualificata | 認定レシピ |
+| flush piece | Spülteil | pieza de purga | pezzo di spurgo | パージ品 |
+| consumption | Verbrauch | consumo | consumo | 使用量 |
+| actual cost | Istkosten | coste real | costo effettivo | 実際原価 |
+| stock addition | Bestandszugang | alta de existencias | aggiunta alle scorte | 在庫追加 |
+| in stock | Vorrätig | En stock | Disponibile | 在庫あり |
+| on hand | Bestand | Disponible | Disponibili | 手元在庫 |
 | job | Job | trabajo | lavoro | ジョブ |
 | print | Druck | impresión | stampa | 印刷 |
 | queue | Warteschlange | cola | coda | 待機列 |
@@ -43,6 +60,10 @@ The menu, phone header, printer cards and layouts, printer details, Jobs (includ
 | offline | Offline | Sin conexión | Offline | オフライン |
 
 Keep the panel name **Dispatch Recovery** in English. A maintenance hold blocks the printer. It does not say that someone is servicing it. Use the same surface name in all clearance instructions. Temperature labels can use the usual word for the heated bed. Reserve Japanese 待機中 for an idle printer. For AMS sync, use German *Abgleich / abgleichen* and make it clear that ODIN reads the filament state from the printer.
+
+Keep submitting a job for approval distinct from sending it to a printer. In Spanish and Italian cancellation dialogs, use *Atrás* and *Indietro* to go back. Use German *Druckerwahl* for a printer pin, *Zuordnung* for AMS mapping and *Status* for a job status. For inspections, use the same words for required and optional in the record and the policy. Translate only known result codes and preserve unfamiliar values exactly.
+
+Use an inclusive deadline for “by” (*a más tardar*). Handoff means giving the parcel to the carrier. Shipping charged is the customer’s shipping amount on the order. A prepared Square stock addition still requires an explicit send to the saved Square destination. Use *バリエーション* for a Square variation and *未納* for pieces still owed.
 
 Use neutral instructions in German, informal address in Spanish and Italian, and polite instructions in Japanese. Keep product names, plan names, hardware acronyms and material names unchanged. Use `materialLabel` for material codes. Keep the full force of every warning and describe what the action does.
 

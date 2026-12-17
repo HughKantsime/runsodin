@@ -1,3 +1,4 @@
+import { bulkActionLabel } from '../components/jobs/jobUtils'
 import { useTranslation } from '../contexts/I18nContext'
 import { english } from '../i18n/translate'
 import { useState } from 'react'
@@ -183,8 +184,8 @@ export function useJobMutations() {
 
   const bulkAction = useMutation({
     mutationFn: ({ ids, action, extra }) => bulkOps.jobs(ids, action, extra),
-    onSuccess: (_, vars) => { inv(); toast.success(t('jobAction.bulk_completed', { action: vars.action })) },
-    onError: (err, vars) => toast.error(t('jobAction.bulk_failed', { action: vars.action, message: err.message })),
+    onSuccess: (_, vars) => { inv(); toast.success(t('jobAction.bulk_completed', { action: bulkActionLabel(vars.action, t) })) },
+    onError: (err, vars) => toast.error(t('jobAction.bulk_failed', { action: bulkActionLabel(vars.action, t), message: err.message })),
   })
 
   return {

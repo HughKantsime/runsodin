@@ -2,9 +2,11 @@ import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
+import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLabel } from '../components/orders/orderValues'
+import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
 import { waitingLine } from '../components/jobs/waitingLine'
 import { displayName } from '../utils/displayName'
-import { getShortName, slotFullName } from '../utils/shared'
+import { durationLabel, getShortName, slotFullName } from '../utils/shared'
 import en from './en.json'
 import de from './de.json'
 import es from './es.json'
@@ -74,6 +76,78 @@ it('keeps the server’s case for waiting details outside English', () => {
   expect(waitingLine(reason)).toBe('ESun PLA required')
   expect(waitingLine(reason, translator('de'), 'de')).toBe(reason.detail)
   expect(waitingLine(reason, translator('ja'))).toBe(reason.detail)
+})
+
+it('keeps future waiting codes verbatim and labels reservations without losing server details', () => {
+  const t = translator('de')
+  for (const code of ['__proto__', 'NEW_phase-2']) expect(waitingLine({ code }, t)).toBe(code)
+  expect(waitingLine({ code: 'printer_reserved' }, t)).toBe('Drucker reserviert')
+  expect(waitingLine({ code: 'printer_reserved', detail: 'Until 18:20' }, t)).toBe('Until 18:20')
+})
+
+it('preserves English sentences and selects units, seconds and plate counts independently', () => {
+  const t = translator('en')
+  expect(t('nextPrint.wait', { minutes: 2, count: 1 })).toBe('Counts are read at most every 2 minutes; the next read is possible in about 1 seconds.')
+  expect(t('nextPrint.reads', { count: 1 })).toBe('Counts are read at most every 1 minutes.')
+  expect(t('nextPrint.queue_all_suggested', { plates: '3 plates' })).toBe('Queue all suggested (3 plates)')
+  expect(t('nextPrint.queue_next_products', { MAX_PRODUCTS: 100, plates: '100 plates' })).toBe('Queue next 100 products (100 plates)')
+  expect(t('outside.bound_qualified', { print_job_id: 5 })).toBe('Outside print 5 bound and recipe qualified. Inspect the pieces before stock acceptance.')
+  expect(t('price.total_for_units', { count: 1 })).toBe('Total for 1 units')
+  const es = translator('es')
+  expect(es('price.total_for_units', { count: 1 })).toBe('Total por 1 unidad')
+  expect(es('price.bed_price_units_per_bed', { count: 1 })).toContain('1 unidad por placa')
+  expect(es('nextPrint.wait', { minutes: 2, count: 1 })).toContain('1 segundo.')
+  for (const count of [1, 2]) {
+    expect(es('nextPrint.ready', { count, plates: es('nextPrint.plates', { count }), product: 'Mini' }))
+      .toContain(count === 1 ? '1 placa, lista' : '2 placas, listas')
+    expect(translator('it')('purchase.change', { count, value: 'Mini', detail: '12', reference: 'B' }))
+      .toContain(count === 1 ? '1 pezzo' : '2 pezzi')
+  }
+})
+
+it('keeps the original timeline units in English and localizes hours and minutes', () => {
+  expect(durationLabel(90, translator('ja'))).toBe('1時間30分')
+  expect(durationLabel(30, translator('de'))).toBe('30 Min.')
+  expect(durationLabel(120, translator('en'))).toBe('2h 0m')
+  expect(durationLabel(0, translator('en'))).toBe('0m')
+})
+
+const statusCodes = [
+  [shippingStateLabel, ['not_prepared', 'manually_reviewed', 'needs_review']],
+  [conflictStateLabel, ['conflict', 'unknown', 'within_entered_total']],
+  [purchaseRowLabel, ['ready', 'already_recorded', 'needs_review']],
+  [finishStockLabel, ['prepared', 'no_sellable_output']],
+  [bulkActionLabel, ['cancel', 'set_priority', 'delete', 'hold', 'unhold', 'reschedule']],
+  [recipeStateLabel, ['Recipe ambiguous', 'No qualified recipe']],
+  [maintenanceStateLabel, ['warn', 'hold']],
+  [healthLabel, ['history incomplete', 'attention required', 'none']],
+  [timelineEventLabel, ['dispatch_uploading', 'dispatch_starting', 'dispatch_dispatched', 'dispatch_failed', 'gate_refused', 'started', 'paused', 'resumed', 'runout', 'hms', 'completed', 'failed', 'cancelled', 'inspection_recorded', 'summary_sent', 'bed_clear_confirmed']],
+] as const
+
+for (const locale of ['de', 'es', 'it', 'ja'] as const) {
+  it(`labels stored values in ${locale} without guessing unknown values`, () => {
+    const t = translator(locale)
+    const en = translator('en')
+    for (const [label, values] of statusCodes) {
+      for (const value of values) {
+        const original = label === bulkActionLabel ? value : value.replace(/_/g, ' ')
+        expect(label(value, en)).toBe(original)
+        expect(label(value, t), value).not.toBe(original)
+      }
+      for (const unknown of ['NEW_phase-2', '__proto__', 'constructor']) expect(label(unknown, t)).toBe(unknown)
+    }
+    expect(t('piece.mandatory')).toContain(t('piece.required'))
+    expect(t('piece.elective')).toContain(t('piece.optional'))
+  })
+}
+
+const jobOrderFiles = ['jobs', 'orders'].flatMap(domain => ['pages', 'components'].map(folder => {
+  const path = 'src/' + folder + '/' + domain
+  return { path, files: ts.sys.readDirectory(path, ['.tsx', '.ts'], ['**/*.test.*']) }
+}))
+
+it('scans production files in every Jobs and Orders directory', () => {
+  for (const { path, files } of jobOrderFiles) expect(files.length, path).toBeGreaterThan(0)
 })
 
 const screens = [
@@ -175,8 +249,7 @@ const screens = [
   'components/inventory/PrintLabelSheets.tsx',
   'components/ui/CodeScanner.tsx',
   'utils/bulkUpdate.ts',
-  ...['jobs', 'orders'].flatMap(domain => ['pages', 'components'].flatMap(folder =>
-    ts.sys.readDirectory('src/' + folder + '/' + domain, ['.tsx', '.ts'], ['**/*.test.*']).map(file => file.slice(4)))),
+  ...jobOrderFiles.flatMap(({ files }) => files.map(file => file.slice(4))),
   'components/shared/AmsMappingEditor.tsx',
   'components/shared/DetailDrawer.tsx',
   'components/shared/ConfirmModal.tsx',

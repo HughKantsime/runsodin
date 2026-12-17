@@ -33,7 +33,8 @@ export default function OutsidePrintBinding({recipes,products,admin,onBound}:{
           name,materials,qualification_confirmed:true,outputs,attestation,
         }):await production.bindOutside(Number(printId),{recipe_id:recipeId,attestation})
         resetConfirmations()
-        setNotice(t('outside.outside_print_bound_inspect_the', { print_job_id: saved.print_job_id, other: qualify?t('outside.and_recipe_qualified'):'' }))
+        setNotice(qualify ? t('outside.bound_qualified', { print_job_id: saved.print_job_id })
+          : t('outside.outside_print_bound_inspect_the', { print_job_id: saved.print_job_id }))
         await onBound()
       }catch(e){setError(e instanceof Error?e.message:t('outside.could_not_bind_this_print'))}
       finally{setBusy(false)}

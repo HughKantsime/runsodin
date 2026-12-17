@@ -1,5 +1,6 @@
 import { jobStatusLabel } from '../../components/jobs/jobUtils'
 import { useTranslation } from '../../contexts/I18nContext'
+import { durationLabel } from '../../utils/shared'
 import { farmDayBreaks } from '../../utils/farmTime'
 import ReservationLane from '../../components/jobs/ReservationLane'
 import PageState from '../../components/ui/PageState'
@@ -175,12 +176,10 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
       const start = parseUTC(slot.start)
       const end = parseUTC(slot.end)
       const durationMin = start && end ? differenceInMinutes(end, start) : 0
-      const hours = Math.floor(durationMin / 60)
-      const mins = durationMin % 60
       return {
         ...slot,
         _start: start,
-        _durationLabel: hours > 0 ? `${hours}h ${mins}m` : `${mins}m`,
+        _durationLabel: durationLabel(durationMin, t),
         _printerName: slot.printer_name || printerMap[slot.printer_id] || t('planner.printer_number', { printer_id: slot.printer_id }),
       }
     })

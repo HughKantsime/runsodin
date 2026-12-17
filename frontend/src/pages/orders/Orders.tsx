@@ -421,6 +421,7 @@ export default function Orders() {
         open={!!confirmAction}
         title={confirmAction?.title || ''}
         message={confirmAction?.message || ''}
+        cancelText={!confirmAction?.deleting && (t.locale === 'es' || t.locale === 'it') ? t('common.back') : t('common.cancel')}
         confirmText={confirmAction?.deleting ? t('common.delete') : t('common.confirm')}
         onConfirm={() => confirmAction?.onConfirm()}
         onCancel={() => setConfirmAction(null)}

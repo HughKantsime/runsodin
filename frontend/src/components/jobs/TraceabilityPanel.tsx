@@ -28,6 +28,10 @@ export default function TraceabilityPanel() {
     try { await action() } catch (e) { setError(e instanceof Error ? e.message : t('piece.request_failed')) }
     finally { setBusy(false) }
   }
+  const resultCode = record?.inspection.inspection_result
+  const inspection = resultCode == null ? t('piece.not_inspected')
+    : t.locale === 'en' ? resultCode
+    : resultCode === 'pass' ? t('piece.pass') : resultCode === 'fail' ? t('piece.fail') : resultCode
   if (!hasFeature('traceability') || !canDo('jobs.traceability')) return null
   const input = 'rounded border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2'
   const button = 'rounded border border-[var(--brand-card-border)] px-3 py-2 disabled:opacity-50'
@@ -47,7 +51,7 @@ export default function TraceabilityPanel() {
         {record.serial_assignment_error && <p>{record.serial_assignment_error}</p>}
         <p>{t('piece.file', { value: record.file.name || t('piece.not_recorded') })}</p>
         <p className="break-all">SHA-256: {record.file.sha256 || t('piece.not_recorded')}</p>
-        <p>{t('piece.inspection', { value: record.inspection.inspection_result ? (t.locale === 'en' ? record.inspection.inspection_result : record.inspection.inspection_result === 'pass' ? t('piece.pass') : t('piece.fail')) : t('piece.not_inspected'), other: record.inspection_required ? t('piece.mandatory') : t('piece.elective') })}</p>
+        <p>{t('piece.inspection', { value: inspection, other: record.inspection_required ? t('piece.mandatory') : t('piece.elective') })}</p>
         <p>{t('piece.delivery', { value: record.delivery.delivered_at || t('piece.not_delivered') })}</p>
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={busy} onClick={() => void run(() => traceability.certificate(record.job_id))}>{t('piece.download_signed_certificate')}</button>

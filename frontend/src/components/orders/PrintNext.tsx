@@ -61,6 +61,7 @@ export default function PrintNext() {
   const planning = list?.work_hidden === false && rows.some(r => 'shortfall' in r)
   const suggested = planning ? rows.filter(r => r.status === 'below' && (r.plates_needed ?? 0) > 0 && r.recipe) : []
   const all = suggested.slice(0, MAX_PRODUCTS).map(queueItem)
+  const totalPlates = plates(all.reduce((sum, item) => sum + item.plates, 0))
   const names = new Map(rows.map(r => [r.product_id, r.product_name]))
   const stock = list?.stock
   return <section aria-labelledby="print-next-title" aria-busy={busy} className="mb-6 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-4">
@@ -74,19 +75,21 @@ export default function PrintNext() {
     {list?.work_hidden && <p role="status" className="mt-3 text-sm break-words">{t('nextPrint.work_in_progress_is_hidden')}</p>}
     {stock && <p className="mt-2 text-sm break-words" data-testid="print-next-stock">
       {stock.read_at ? t('nextPrint.stock_read_from_square', { value: age(stock.age_seconds ?? 0, t), other: new Date(stock.read_at).toLocaleString() }) : stock.connected ? t('nextPrint.no_live_stock_read_yet') : t('nextPrint.square_is_not_connected')}
-      {' '}{t('nextPrint.reads', { count: Math.round(stock.cache_seconds / 60), wait: !canRefresh && stock.refresh_in_seconds > 0 ? t('nextPrint.wait', { count: stock.refresh_in_seconds }) : '' })}
+      {' '}{!canRefresh && stock.refresh_in_seconds > 0
+        ? t('nextPrint.wait', { minutes: Math.round(stock.cache_seconds / 60), count: stock.refresh_in_seconds })
+        : t('nextPrint.reads', { count: Math.round(stock.cache_seconds / 60) })}
     </p>}
     {stock?.error && <p role="status" className="mt-2 rounded-md border border-amber-500/60 p-2 text-sm break-words">{t('nextPrint.square_could_not_be_read', { error: stock.error })}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-red-400 break-words">{error}</p>}
     {planning && result && <div role="status" className="mt-2 rounded-md border border-[var(--brand-card-border)] p-2 text-sm break-words">
-      {result.queued.map(q => <p key={q.product_id}>{q.held ? t('nextPrint.held', { plates: plates(q.plates), product: names.get(q.product_id) ?? t('nextPrint.product', { id: q.product_id }) }) : t('nextPrint.ready', { plates: plates(q.plates), product: names.get(q.product_id) ?? t('nextPrint.product', { id: q.product_id }) })}</p>)}
+      {result.queued.map(q => <p key={q.product_id}>{q.held ? t('nextPrint.held', { plates: plates(q.plates), product: names.get(q.product_id) ?? t('nextPrint.product', { id: q.product_id }) }) : t('nextPrint.ready', { count: q.plates, plates: plates(q.plates), product: names.get(q.product_id) ?? t('nextPrint.product', { id: q.product_id }) })}</p>)}
       {result.skipped.map(s => <p key={s.product_id}>{t('nextPrint.not_queued_for', { value: names.get(s.product_id) ?? t('nextPrint.product', { id: s.product_id }), reason: s.reason })}</p>)}
     </div>}
     {list && rows.length === 0 && <p className="mt-3 text-sm">{t('nextPrint.no_active_products_yet_set')}</p>}
     {list?.truncated && <p className="mt-2 text-sm">{t('nextPrint.only_the_first_1_000')}</p>}
     {suggested.length > 0 && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <label className="flex min-h-[44px] items-center gap-2 text-sm"><input type="checkbox" checked={ready} disabled={busy} onChange={e => setReady(e.target.checked)} />{t('nextPrint.queue_as_ready_skip_the')}</label>
-      <button type="button" className={button} disabled={busy} onClick={() => void send(all)}>{suggested.length > MAX_PRODUCTS ? t('nextPrint.queue_next_products', { MAX_PRODUCTS }) : t('nextPrint.queue_all_suggested')} ({plates(all.reduce((sum, item) => sum + item.plates, 0))})</button>
+      <button type="button" className={button} disabled={busy} onClick={() => void send(all)}>{suggested.length > MAX_PRODUCTS ? t('nextPrint.queue_next_products', { MAX_PRODUCTS, plates: totalPlates }) : t('nextPrint.queue_all_suggested', { plates: totalPlates })}</button>
     </div>}
     {suggested.length > MAX_PRODUCTS && <p className="mt-2 text-sm">{t('nextPrint.queue_up_to_products_at', { MAX_PRODUCTS })}</p>}
     {!list && busy && <p role="status" className="mt-3 text-sm">{t('nextPrint.reading_stock')}</p>}

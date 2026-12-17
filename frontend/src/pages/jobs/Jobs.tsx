@@ -680,7 +680,7 @@ function JobQueue() {
         onClose={() => { setShowRejectModal(false); setRejectingJobId(null) }}
         onSubmit={(reason) => rejectJobMut.mutate({ jobId: rejectingJobId, reason })}
       />
-      <ConfirmModal cancelText={t('common.cancel')}
+      <ConfirmModal cancelText={confirmAction?.action === 'cancel' && (t.locale === 'es' || t.locale === 'it') ? t('common.back') : t('common.cancel')}
         open={!!confirmAction}
         onConfirm={handleConfirmAction}
         onCancel={() => setConfirmAction(null)}

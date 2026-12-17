@@ -143,6 +143,12 @@ export function classicSlotAppearance(slot: Partial<FilamentSlot> & { type?: str
   }
 }
 
+export function durationLabel(totalMinutes: number, t: Translate): string {
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return hours > 0 ? t('detail.hours', { hours, minutes }) : t('detail.minutes', { minutes })
+}
+
 /** Format a duration given in minutes to "Xh Ym" display. */
 export function formatDuration(minutes: number | null | undefined): string {
   if (!minutes || minutes <= 0) return '0m'

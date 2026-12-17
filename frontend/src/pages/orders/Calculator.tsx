@@ -101,7 +101,7 @@ function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { 
         {hasFees && row(t('price.selling_fees'), priced.selling_fees)}
 
         {units > 1 && (
-          <div className="flex justify-between text-xs text-[var(--brand-muted)]"><span>{t('price.bed_price_units_per_bed', { units })}</span><span>{money(perUnit * units)}</span></div>
+          <div className="flex justify-between text-xs text-[var(--brand-muted)]"><span>{t('price.bed_price_units_per_bed', { count: units })}</span><span>{money(perUnit * units)}</span></div>
         )}
 
         <div className="bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md p-3 md:p-4 text-center">
@@ -114,7 +114,7 @@ function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { 
 
         {quantity > 1 && (
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 text-center">
-            <div className="text-xs md:text-sm text-[var(--brand-muted)]">{t('price.total_for_units', { quantity })}</div>
+            <div className="text-xs md:text-sm text-[var(--brand-muted)]">{t('price.total_for_units', { count: quantity })}</div>
             <div className="text-lg md:text-xl font-bold text-green-400 font-mono">{money(perUnit * quantity)}</div>
           </div>
         )}
