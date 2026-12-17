@@ -271,6 +271,10 @@ with engine.begin() as c:
     c.execute(text("INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state,attempts,"
                    "upstream_used_before,spool_birth_nonce,server_id) "
                    "VALUES('released090',990090,42,-1.5,'set_aside',3,120.5,'fixture-spool','fixture-server')"))
+    from core.power_target_operations import PowerFacts, _stage_operation, _stage_transition
+    owner = _stage_operation(c, PowerFacts(990090, 'a'*64, 'b'*64, 'c'*64, 'manual_on',
+                             request_nonce='d'*32, actor_user_id=1, auth_kind='bearer_jwt', authority_key='e'*64))
+    _stage_transition(c, owner, 0, 'preparing', 'command_started')
     for name in RELEASED090_CHECKS:
         importlib.import_module('core.schema.migrations.' + name).validate(c)
     print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
@@ -281,6 +285,8 @@ engine.dispose()
 def verify_released090_data(connection):
     from sqlalchemy import text
 
+    assert connection.execute(text("SELECT request_nonce,state,revision,attested_at FROM power_target_operations "
+                                   "WHERE printer_id=990090")).one() == ('d'*32, 'command_started', 1, None)
     assert connection.execute(text("SELECT channel,alert_type,severity,title,source,boot_id,attempts "
                                    "FROM alert_external_handoffs WHERE id='released087'")).one() == (
         'email', 'bed_cooled', 'info', 'Bed cooled', 'daemon', 'released090', 2)
@@ -294,7 +300,7 @@ def verify_released090_data(connection):
 
 
 def restore_pre098_power_guard(c):
-    """Recreate the empty predecessor for native archive and upgrade tests."""
+    """Recreate the empty predecessor for in-place upgrade tests."""
     from importlib import import_module
     from sqlalchemy import text
     migration = import_module('core.schema.migrations.096_power_unsent')
@@ -342,33 +348,6 @@ def restore_pre096_power_guard(c):
                           'LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog, public AS $$'
                           + migration.schema.pg_functions()[migration.FUNCTION] + '$$')
     migration.legacy.validate(c)
-
-
-def prepare_power_source(c, current_era, version, post_ids):
-    """Build the exact source ledger before seeding the power histories."""
-    from sqlalchemy import text
-    if current_era >= 101 and version < 101:
-        for column in ('dry_status', 'dry_minutes_left', 'dry_target_temp', 'dry_filament'):
-            c.exec_driver_sql(f'ALTER TABLE ams_telemetry DROP COLUMN {column}')
-        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:101-ams-drying'"))
-    if current_era >= 100 and version < 100:
-        c.exec_driver_sql('DROP TABLE library_folder_files')
-        c.exec_driver_sql('DROP TABLE library_folders')
-        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:100-library-folders'"))
-    if current_era >= 99 and version < 99:
-        c.exec_driver_sql('DROP TABLE timelapse_archive_copies')
-        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:099-timelapse-archive'"))
-    if version == 95:
-        restore_pre096_power_guard(c)
-    elif version in (96, 97):
-        restore_pre098_power_guard(c)
-    if version < 97:
-        c.exec_driver_sql('DROP TABLE store_order_lines')
-        c.exec_driver_sql('DROP TABLE store_sync_state')
-        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:097-store-orders'"))
-    source_ids = set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars())
-    assert source_ids.intersection(post_ids) == {key for key in post_ids
-                                                if int(key.split(':')[1][:3]) <= version}
 
 
 def stage_power_operation(c, pid):
@@ -505,7 +484,7 @@ def main(root, timings, unit=None):
 
     current_era = int(post_ids[-1].split(':')[1][:3])
     current_only = os.environ.get('POST027_CURRENT_ONLY') == '1'
-    units = (('era27',) if current_only else jobs.ERAS) + jobs.RELEASES + jobs.POWER + (jobs.PREVIOUS,)
+    units = (('era27',) if current_only else jobs.ERAS) + jobs.RELEASES + (jobs.PREVIOUS,)
     if unit is None:
         # 1. Fresh PostgreSQL boot, twice.
         boot = fresh('post027_fresh')
@@ -1069,70 +1048,6 @@ def main(root, timings, unit=None):
         timings.finish()
         print('post027-native-released057-independent-archive-frozen-stage-validated-staged-applied-feed-policy-relationships-preserved-no-leftovers-pass',flush=True)
 
-    if unit in jobs.POWER:
-        assert current_era >= 98
-        version = int(unit[5:])
-        source_name = f'post027_power_source{version}'
-        restore_name = f'post027_power_restore{version}'
-        power_block = f'released056-power{version}'
-        timings.start(power_block, 'source bootstrap')
-        power_source = fresh(source_name)
-        bootstrap_database(power_source)
-        timings.start(power_block, 'seed power history')
-        query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
-        with power_source.begin() as c:
-            prepare_power_source(c, current_era, version, post_ids)
-            stage_power_history(c)
-            if version >= 98:
-                historical_power_rows(c)
-                c.execute(text("""INSERT INTO power_operation_observations
-                    (operation_nonce,host_boot_id,first_seen_boottime_ns)
-                    SELECT operation_nonce,:boot,1234567890123 FROM power_target_operations
-                    WHERE printer_id IN (3,4)"""), dict(boot='a'*32))
-                c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
-                    outcome='operator_attested',attested_by=3,attested_by_name='admin',
-                    attested_at=now(),changed_at=now(),completed_at=now(),release_pending_at=now()
-                    WHERE printer_id=3"""))
-                assert c.scalar(text('SELECT count(*) FROM power_operation_observations')) == 1
-            originals = c.execute(query).all()
-        power_source.dispose()
-        archive = root / f'power{version}.dump'
-        timings.start(power_block, 'pg_dump')
-        dump_released(source_name, archive)
-        timings.start(power_block, 'validate')
-        assert b.validate_postgres_restore(archive, target, maintenance, **args)['restore_validated']
-        timings.start(power_block, 'target bootstrap')
-        restored = fresh(restore_name)
-        bootstrap_database(restored)
-        timings.start(power_block, 'restore archive')
-        b._restore_postgres_archive(archive, server + '/' + restore_name, str(credential), root)
-        timings.start(power_block, 'verify restored data')
-        with restored.connect() as c:
-            validate_executables(c)
-            rows = c.execute(query).all()
-            assert len(rows) == len(originals) == 6
-            for old, new in zip(originals, rows):
-                assert new.operation_nonce == old.operation_nonce
-                if old.printer_id == 2:
-                    assert new.state == 'complete' and new.outcome == 'not_sent'
-                elif old.printer_id in (1, 5) and new.state == 'complete':
-                    assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
-                else:
-                    assert new[:len(old)] == old
-            if version >= 98:
-                from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
-                row = rows[2]
-                assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
-                assert not c.scalar(text('SELECT count(*) FROM power_operation_observations'))
-                try:
-                    _lookup_replay(c, PowerFacts(**{k: getattr(row, k) for k in PowerFacts.__dataclass_fields__}))
-                except PowerStorageError as error:
-                    assert 'cannot be replayed' in str(error)
-                else:
-                    raise AssertionError('Restored power command allowed replay')
-        restored.dispose()
-        timings.finish()
-
     if unit == 'released056':
         # Released 056: the decisive proof that preserved056 runs. The archive is written by
         # the released commit's own sources, independent of the bundle being proved.
@@ -1295,7 +1210,6 @@ def main(root, timings, unit=None):
         return dict(jobs.unit_environment(folder, str(url)), POST027_FIXTURES=json.dumps(facts))
 
     peak = 0
-    power_cases = []
 
     def sample():
         nonlocal peak
@@ -1304,8 +1218,6 @@ def main(root, timings, unit=None):
 
     def finished(name):
         # Free space on the small PostgreSQL tmpfs before reusing this slot.
-        if name in jobs.POWER:
-            power_cases.append(int(name[5:]))
         with admin.connect() as c:
             owned = c.execute(text("SELECT datname FROM pg_database WHERE datdba = "
                                    "(SELECT oid FROM pg_roles WHERE rolname=:owner)"),
@@ -1321,7 +1233,6 @@ def main(root, timings, unit=None):
     with jobs.run_units(root, units, command, environment, timeout=deadline - time.time() - 10,
                         sample=sample, finished=finished):
         print(f'PostgreSQL client connections sampled peak {peak} of {limit}', flush=True)
-        assert sorted(power_cases) == [95, 96, 97, 98, 99], 'Historical power restore cases did not all run'
         assert leftover() == 0
         from core.schema import preserved056
         archive056 = root / 'released056' / 'released056.dump'
@@ -1335,7 +1246,24 @@ def main(root, timings, unit=None):
         from ops.database_parity.audit_integrity_native import exercise
         exercise(engine)
         # 5. Current-schema backup -> restore round trip keeps data, including a 032 row.
+        power_query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
         with engine.begin() as c:
+            stage_power_history(c)
+            historical_power_rows(c)
+            c.execute(text("""INSERT INTO power_operation_observations
+                (operation_nonce,host_boot_id,first_seen_boottime_ns)
+                SELECT operation_nonce,:boot,1234567890123 FROM power_target_operations
+                WHERE printer_id IN (3,4)"""), dict(boot='a'*32))
+            c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
+                outcome='operator_attested',attested_by=3,attested_by_name='admin',
+                attested_at=now(),changed_at=now(),completed_at=now(),release_pending_at=now()
+                WHERE printer_id=3"""))
+            assert c.scalar(text('SELECT count(*) FROM power_operation_observations')) == 1
+            originals = c.execute(power_query).all()
+            c.execute(text("INSERT INTO store_order_lines(owner,channel,external_order_id,external_line_id,"
+                           "order_name,ordered_at,fulfilment_status,quantity,state) "
+                           "VALUES(1,'shopify','order097','line097','#97',CURRENT_TIMESTAMP,'UNFULFILLED',2,'waiting')"))
+            c.execute(text("INSERT INTO store_sync_state(owner,channel,failures) VALUES(1,'shopify',3)"))
             # This round trip owns its parent rows; the released archives applied above do not contain them.
             c.execute(text("INSERT INTO groups(id,name,is_org) VALUES(1,'Roundtrip org',TRUE) ON CONFLICT(id) DO NOTHING"))
             c.execute(text("INSERT INTO users(id,username,password_hash,role,group_id,is_active) VALUES(3,'roundtrip-user','fixture','viewer',1,TRUE) ON CONFLICT(id) DO NOTHING"))
@@ -1404,7 +1332,8 @@ def main(root, timings, unit=None):
             c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at) "
                            "VALUES(990046,'ams',990070,17.5,CURRENT_TIMESTAMP)"))
             # 046 and 057: an observed, flagged slot on an ACE printer, with its confirmation.
-            c.execute(text("INSERT INTO printers(id,name,ace_status) VALUES(990046,'Roundtrip',:ace)"), {'ace':'{"auto_refill":1}'})
+            c.execute(text("INSERT INTO printers(id,name,ace_status,ams_reported_units) VALUES(990046,'Roundtrip',:ace,:units)"),
+                      {'ace':'{"auto_refill":1}', 'units':'{"units":[0]}'})
             c.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note) VALUES(990046,990046,990046,:state,TRUE,'Feed fault')"), {'state':'{"id":"roundtrip046"}'})
             c.execute(text("INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id) VALUES(:state,990046,'same',990046)"), {'state':'6'*32})
             c.execute(text("INSERT INTO printers(id,name) VALUES(990070,'Retired workshop')"))
@@ -1447,6 +1376,8 @@ def main(root, timings, unit=None):
             c.execute(text("UPDATE system_config SET value='\"after-backup\"' WHERE key='historical_marker'"))
             c.execute(text("DELETE FROM " + DEFERRED))
             c.execute(text("DELETE FROM " + TENANCY))
+            c.execute(text("DELETE FROM store_order_lines WHERE external_line_id='line097'"))
+            c.execute(text("DELETE FROM store_sync_state WHERE owner=1"))
             c.execute(text("DELETE FROM library_folders WHERE id=990100"))
             c.execute(text("DELETE FROM timelapse_archive_copies WHERE nonce='roundtrip099'"))
             c.execute(text("DELETE FROM " + OUTBOX))
@@ -1459,6 +1390,27 @@ def main(root, timings, unit=None):
         assert result['status'] == 'restored' and marker() == 'current-backup' and has_index(engine)
         with engine.connect() as c:
             validate_executables(c)
+            from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
+            rows = c.execute(power_query).all()
+            assert len(rows) == len(originals) == 6
+            for old, new in zip(originals, rows):
+                assert new.operation_nonce == old.operation_nonce
+                if old.printer_id in (1, 2, 5):
+                    assert new.state == 'complete' and new.outcome == ('on_observed' if old.printer_id == 5 else 'not_sent')
+                else:
+                    assert new == old
+            row = rows[2]
+            assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
+            assert not c.scalar(text('SELECT count(*) FROM power_operation_observations'))
+            try:
+                _lookup_replay(c, PowerFacts(**{k: getattr(row, k) for k in PowerFacts.__dataclass_fields__}))
+            except PowerStorageError as error:
+                assert 'cannot be replayed' in str(error)
+            else:
+                raise AssertionError('Restored power command allowed replay')
+            assert c.execute(text("SELECT external_order_id,quantity,state FROM store_order_lines "
+                                  "WHERE external_line_id='line097'")).one() == ('order097', 2, 'waiting')
+            assert c.scalar(text("SELECT failures FROM store_sync_state WHERE owner=1 AND channel='shopify'")) == 3
             assert c.execute(text("SELECT id,title FROM " + DEFERRED)).all() == [('roundtrip032', 'kept')]
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
@@ -1490,7 +1442,8 @@ def main(root, timings, unit=None):
             assert c.execute(text("SELECT tray_observation FROM filament_slots WHERE id=990046")).scalar_one() == '{"id":"roundtrip046"}'
             assert c.execute(text("SELECT decision,spool_id FROM tray_confirmations WHERE slot_id=990046")).one() == ('same',990046)
             assert c.execute(text("SELECT do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990046")).one() == (True,'Feed fault')
-            assert c.execute(text("SELECT ace_status FROM printers WHERE id=990046")).scalar_one() == '{"auto_refill":1}'
+            assert c.execute(text("SELECT ace_status,ams_reported_units FROM printers WHERE id=990046")).one() == (
+                '{"auto_refill":1}', '{"units":[0]}')
             after_restore = verify(c)
             assert after_restore['ok'], after_restore
             assert c.execute(text("SELECT name FROM audit_siem_destinations WHERE id='roundtrip_e1'")).scalar_one() == 'Owned SIEM'
@@ -1528,6 +1481,7 @@ def main(root, timings, unit=None):
                                   "WHERE print_job_id=990089")).one() == ("c" * 32, "tray", 3, {})
             assert c.execute(text("SELECT kind,claim,spool_id,grams FROM print_filament_evidence WHERE print_job_id=990061")).one() == ('usage',1,990061,40)
             assert c.execute(text("SELECT job_id,facts FROM dispatch_recovery_global_history WHERE actor_identity='roundtrip056'")).one() == (226, '{"owner_org_id":null}')
+        print('post027-native-current-backup-restore-roundtrip-095-to-101-power-history-and-data-pass', flush=True)
         print('post027-native-current-backup-restore-roundtrip-056-pass', flush=True)
         print('post027-native-current-backup-restore-roundtrip-051-pass', flush=True)
         print('post027-native-current-backup-restore-roundtrip-048-pass', flush=True)

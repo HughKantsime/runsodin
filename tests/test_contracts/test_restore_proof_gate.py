@@ -73,7 +73,8 @@ def test_offline_root_imports_and_fact_contract():
     for kind in ('native', 'coordinator'):
         facts = support.validate_facts(output(kind), kind)
         assert facts and facts[-1] == 'post027-' + kind + '-pass'
-    assert len(support.expected_facts('native')) == 38  # Includes the released 090 restore and previous-release backup.
+    assert len(support.expected_facts('native')) == 39
+    assert 'post027-native-current-backup-restore-roundtrip-095-to-101-power-history-and-data-pass' in support.expected_facts('native')
 
 
 @pytest.mark.parametrize('era', ['062', '065', '066', '086', '090'])
@@ -223,7 +224,7 @@ def test_runner_fails_closed_and_writes_receipt(fake_docker, failure):
     # Cleanup discovery runs before and after every proof, including interruptions.
     assert sum(args[0:3] == ('docker', 'container', 'ls') for args in calls) == 2
     if failure is None:
-        assert len(receipt['native_facts']) == 38
+        assert len(receipt['native_facts']) == 39
         assert receipt['released060_commit'] == 'b'*40
         assert any('POST027_RELEASED060_SOURCE=/source/released060/backend' in args for args in calls)
         assert receipt['released062_commit'] == 'b'*40
@@ -509,7 +510,7 @@ def test_substep_timings_leave_native_facts_and_step_count_unchanged(tmp_path, c
     assert code == 0
     assert support.validate_facts(stdout, 'native') == support.validate_facts(plain, 'native')
     assert details in log.read_text()
-    assert sum(line.startswith('[') for line in log.read_text().splitlines()) == 38
+    assert sum(line.startswith('[') for line in log.read_text().splitlines()) == len(support.expected_facts('native'))
 
 
 def test_failed_substep_reports_time_and_propagates_failure(capsys, monkeypatch):

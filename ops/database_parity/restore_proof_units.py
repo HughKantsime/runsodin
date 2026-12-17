@@ -12,7 +12,6 @@ CONCURRENCY = 3
 ERAS = ('era25', 'era26', 'era27')
 RELEASES = ('released060', 'released062', 'released065', 'released066', 'released086', 'released090',
             'released057', 'released056')
-POWER = ('power95', 'power96', 'power97', 'power98', 'power99')
 PREVIOUS = 'previous-release'
 
 

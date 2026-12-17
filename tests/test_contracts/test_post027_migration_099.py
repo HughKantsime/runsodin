@@ -65,20 +65,3 @@ def test_sqlite_archive_receipt_restore_and_missing_table(tmp_path):
     engine.dispose()
     with pytest.raises(backup.BackupValidationError, match='timelapse archive'):
         backup.validate_database(tmp_path / 'archive.db')
-
-
-@pytest.mark.parametrize('version', [95, 96, 97, 98, 99])
-def test_power_restore_sources_keep_their_original_schema(native_engine, version):
-    from core.schema.bootstrap import POST027_MIGRATIONS
-    from ops.database_parity.post027_restore_native import prepare_power_source, stage_power_history
-    ids = [key for key, _ in POST027_MIGRATIONS]
-    bootstrap_database(native_engine)
-    with native_engine.begin() as c:
-        prepare_power_source(c, int(ids[-1].split(':')[1][:3]), version, ids)
-        tables = set(inspect(c).get_table_names())
-        assert not {'library_folders', 'library_folder_files'} & tables
-        assert ('timelapse_archive_copies' in tables) == (version >= 99)
-        assert ('power_operation_observations' in tables) == (version >= 98)
-        assert ('store_order_lines' in tables) == ('store_sync_state' in tables) == (version >= 97)
-        stage_power_history(c)
-        assert c.scalar(text('SELECT count(*) FROM power_target_operations')) == 6

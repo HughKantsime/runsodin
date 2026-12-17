@@ -362,11 +362,8 @@ def test_postgres_archive_accepts_only_the_matching_guard():
         current_guard.pg_functions()[migration.FUNCTION] + '$$ LANGUAGE plpgsql;')
     previous = current.replace(current_guard.pg_functions()[migration.FUNCTION],
                                migration.schema.pg_functions()[migration.FUNCTION])
-    validate_schema_sql(previous, current, pre096=True)
     validate_schema_sql(current, current)
     with pytest.raises(BackupValidationError):
         validate_schema_sql(previous, current)
     with pytest.raises(BackupValidationError):
-        validate_schema_sql(current, current, pre096=True)
-    with pytest.raises(BackupValidationError):
-        validate_schema_sql(previous.replace('OLD.revision+1', 'OLD.revision+2'), current, pre096=True)
+        validate_schema_sql(current.replace('OLD.revision+1', 'OLD.revision+2'), current)

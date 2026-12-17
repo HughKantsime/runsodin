@@ -6,7 +6,7 @@ This document explains how to add a database schema migration numbered 030 or hi
 
 - **Startup always uses the live sources.** On every start, the container runs `python -m scripts.bootstrap_database`, which calls `core.schema.bootstrap_database`. That applies migrations 001 to 027, then each entry of `bootstrap.POST027_MIGRATIONS` in order, then records `orm-baseline:1` and validates the schema. SQLite and PostgreSQL share this one path.
 - **Old PostgreSQL backups never run live sources at their old schema.** This covers 025-, 026- and 027-era archives, which are archives whose ledger records none of the post-027 migrations. They are validated and imported by `core/schema/preserved029/`. That is a byte-frozen copy of the restore-stage sources at commit `ba0b902`, run in an isolated child process (`python -I runner.py`). The child imports the archive into a fresh `odin_validate_*` database owned by the parent process. Live sources then upgrade that database, and its dump takes the ordinary current restore path. The routing lives in `modules/system/pre026_restore_stage.py`.
-- **Archives from builds between releases are refused.** If an archive's ledger records only some of the post-027 migrations, it was made by an unreleased build. It is refused with a clear message.
+- **PostgreSQL restores support the current schema and released schemas only.** Historical archives must match a released ledger exactly. ODIN refuses intermediate builds. Migrations added during a release train need no separate restore path until the release schema is frozen.
 - **Frozen artifacts are never edited or re-pinned.** They are:
   - `pre026_restore_contract.py`
   - `pre026_restore_integrity.py`
@@ -74,7 +74,7 @@ This document explains how to add a database schema migration numbered 030 or hi
    - a staged historical restore applied by the coordinator under enterprise-compose secret ownership (uid 10001, mode 0400); a root-run coordinator keeps the restore staged and fails; a deterministic archive refusal is quarantined;
    - a maintenance URL that carries `?sslmode=`.
 
-   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 38 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
+   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 39 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
 8. **Run the full contract batch.**
    `ops/run_contract_batches.sh <out-dir>`
    It must exit with status 0.
@@ -389,8 +389,7 @@ python3.11 -m ops.database_parity.freeze_preserved_bundle --commit bf5c8dff42b0c
 
 Once the registry advances past 090, the exact 2.11.0 ledger selects
 preserved090. The 2.10.0 ledger still selects preserved086. Intermediate
-builds at 087–089 and 091–094 are refused. The separate restore paths for
-095–099 still apply, and 100 is refused when the registry ends at 101.
+builds at 087–089 and 091–100 are refused when the registry ends at 101.
 
 The native proof exports the release commit to `POST027_RELEASED090_SOURCE`
 and builds an independent archive. After validation, staging and restore,

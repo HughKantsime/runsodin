@@ -41,12 +41,6 @@ PRESERVED065=object()
 PRESERVED066=object()
 PRESERVED086=object()
 PRESERVED090=object()
-POWER_GUARD_PRE096=object()
-POWER_GUARD_PRE097=object()
-POWER_GUARD_PRE098=object()
-ARCHIVE_PRE099=object()
-LIBRARY_PRE100=object()
-POWER_ERAS = {POWER_GUARD_PRE096: 95, POWER_GUARD_PRE097: 96, POWER_GUARD_PRE098: 97, ARCHIVE_PRE099: 98, LIBRARY_PRE100: 99}
 UNRESTORABLE_POSTGRES_ERAS=(39,40,43,44,45,46)
 _CONTRACT_ERAS={PRESERVED039:39,PRESERVED040:40,PRESERVED043:43,
                 PRESERVED044:44,PRESERVED045:45,PRESERVED046:46}
@@ -189,13 +183,6 @@ def _contract_for_ledger(ids):
     post=set(post027_migration_ids())
     if post<=ids:return None # Current path validates tables, structure and schema exactly.
     from core.schema import preserved034, preserved035, preserved036, preserved037, preserved038, preserved039, preserved040, preserved043, preserved044, preserved045, preserved046, preserved053, preserved055, preserved056, preserved057, preserved060, preserved062, preserved065, preserved066, preserved086, preserved090
-    # Compare exact released prefixes, including the 098 guard without archive receipts.
-    if current_schema_version() >= 98:
-        base = preserved086.ledger_ids()
-        for contract, era in POWER_ERAS.items():
-            if era < current_schema_version() and ids == base | {
-                    key for key in post if int(key.split(':')[1][:3]) <= era}:
-                return contract
     for package, contract in (
         (preserved034, PRESERVED034), (preserved035, PRESERVED035), (preserved036, PRESERVED036),
         (preserved037, PRESERVED037), (preserved038, PRESERVED038), (preserved039, PRESERVED039),
@@ -252,7 +239,7 @@ def prepared_archive(archive,target_url,maintenance_url,password_file,maintenanc
     from core.schema import bootstrap_database
     from core.schema import preserved029, preserved034, preserved035, preserved036, preserved037, preserved038, preserved039, preserved040, preserved043, preserved044, preserved045, preserved046, preserved053, preserved055, preserved056, preserved057, preserved060, preserved062, preserved065, preserved066, preserved086, preserved090
     contract=identify_contract(archive,target_url,password_file,directory)
-    if contract is None or contract in POWER_ERAS:
+    if contract is None:
         yield archive
         return
     era=_CONTRACT_ERAS.get(contract)

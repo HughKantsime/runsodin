@@ -47,29 +47,15 @@ def _toc_inventory(toc: str) -> service.PostgreSQLTOCInventory:
     )
 
 
-def _archive_tables(contract, power_era):
-    tables = service.canonical_tables() if contract is None else service.canonical_tables(_contract=contract)
-    if power_era is not None and power_era < 100:
-        tables = tables - {'library_folders', 'library_folder_files'}
-    if power_era is not None and power_era < 99:
-        tables = tables - {'timelapse_archive_copies'}
-    if power_era in (95, 96, 97):
-        tables = tables - {'power_operation_observations'}
-    if power_era in (95, 96):
-        tables = tables - {'store_order_lines', 'store_sync_state'}
-    return tables
-
-
 def validate_archive_toc(
     toc: str,
     *,
     allowed_structure: frozenset[str] | None = None,
     allow_unresolved_structure: bool = False,
-    power_era: int | None = None,
     _contract=None,
 ) -> dict[str, object]:
     """Reject archive objects outside the canonical ODIN public-schema set."""
-    tables = _archive_tables(_contract, power_era)
+    tables = (service.canonical_tables() if _contract is None else service.canonical_tables(_contract=_contract))
     archive_tables: set[str] = set()
     for raw_line in toc.splitlines():
         line = raw_line.strip()
@@ -214,7 +200,6 @@ def _validated_restore_list(
     *,
     allowed_structure: frozenset[str] | None = None,
     trusted_prevalidated: bool = False,
-    power_era: int | None = None,
     phase: str = 'data',
     schema_descriptors: frozenset[str] | None = None,
     data_connection=None,
@@ -223,18 +208,10 @@ def _validated_restore_list(
     toc = service._run_pg_tool(
         ["pg_restore", "--list", str(archive)], database_url, password_file, directory
     )
-    # Apply and rollback must independently identify the exact predecessor ledger.
-    if (phase == 'data' and trusted_prevalidated and _contract is None
-            and any(name in service.canonical_tables() and
-                    'TABLE public ' + name not in service._toc_inventory(toc).structure
-                    for name in ('power_operation_observations', 'timelapse_archive_copies', 'library_folders'))):
-        from modules.system.pre026_restore_stage import identify_contract, POWER_ERAS
-        power_era = POWER_ERAS.get(identify_contract(archive, database_url, password_file, directory))
     service.validate_archive_toc(
         toc,
         allowed_structure=allowed_structure,
         allow_unresolved_structure=trusted_prevalidated,
-        power_era=power_era,
         _contract=_contract,
     )
     if phase=='data' and data_connection is None:
@@ -267,11 +244,8 @@ def _validated_restore_list(
                     continue
                 selected.append(line)
             if phase=='data':
-                tables = _archive_tables(_contract, power_era)
+                tables = service.canonical_tables() if _contract is None else service.canonical_tables(_contract=_contract)
                 keys = service._trusted_restore_foreign_keys(data_connection)
-                if power_era is not None and power_era < 100:
-                    # The target has these child constraints, but the source predates both tables.
-                    keys = [key for key in keys if key[0] not in ('library_folders', 'library_folder_files')]
                 selected = service._ordered_restore_data(selected, tables, keys)
                 # Check the complete archive before omitting boot-local data.
                 if observations is not None:
@@ -294,7 +268,6 @@ def inspect_postgres_archive(
     work_dir: service.Path | None = None,
     allowed_structure: frozenset[str] | None = None,
     trusted_prevalidated: bool = False,
-    power_era: int | None = None,
     _contract=None,
 ) -> dict[str, object]:
     if not archive.is_file():
@@ -310,7 +283,6 @@ def inspect_postgres_archive(
         toc,
         allowed_structure=allowed_structure,
         allow_unresolved_structure=trusted_prevalidated,
-        power_era=power_era,
         _contract=_contract,
     )
     return {"size_bytes": size, "sha256": service._sha256(archive), **metadata}
