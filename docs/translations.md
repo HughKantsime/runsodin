@@ -13,7 +13,7 @@ The menu, phone header, printer cards and layouts, printer details, Jobs list, U
 | queue | Warteschlange | cola | coda | 待機列 |
 | idle printer | Im Leerlauf | En espera | Inattiva | 待機中 |
 | maintenance hold | Wartungssperre | Bloqueada por mantenimiento | Bloccata per manutenzione | メンテナンスのため保留中 |
-| job on hold | Angehalten | Retenido | In sospeso | 保留 |
+| job on hold | Zurückgehalten | Retenido | In sospeso | 保留 |
 | paused print | Pausiert | En pausa | In pausa | 一時停止中 |
 | fleet | Druckerflotte | flota de impresoras | parco stampanti | プリンター一覧 |
 | dispatch | Senden | Enviar | Invia | 送信 |
