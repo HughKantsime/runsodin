@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getAmsCurrent, startAmsDrying, stopAmsDrying, type DryingStart } from '../../api/printers'
@@ -11,6 +12,7 @@ const field = 'block min-h-11 min-w-0 w-full rounded-md border border-[var(--bra
 function UnitControl({ printerId, unit, control, active }: {
   printerId: number; unit: number; control?: DryingControl; active: boolean
 }) {
+  const { t } = useTranslation()
   const client = useQueryClient()
   const [editing, setEditing] = useState<number | null>(null)
   const [waiting, setWaiting] = useState<number | null>(null)
@@ -29,7 +31,7 @@ function UnitControl({ printerId, unit, control, active }: {
     networkMode: 'always' as const,
     retry: false,
     onMutate: () => {
-      if (!onlineManager.isOnline() || !navigator.onLine) throw new Error('You are offline. No request was sent.')
+      if (!onlineManager.isOnline() || !navigator.onLine) throw new Error(t('drying.offline'))
     },
   }
   const refresh = () => {
@@ -56,21 +58,21 @@ function UnitControl({ printerId, unit, control, active }: {
   if (!control && latest.isIdle) return null
   const start = waiting == null && control && 'reason' in control ? control : null
   const complete = start?.hardware_id != null && start.temp_c && start.hours && start.max_hours && start.filament
-  const reason = start?.reason || (start && !complete ? 'Wait for the printer to report the filament.' : null)
+  const reason = start?.reason || (start && !complete ? t('drying.wait') : null)
   const open = editing != null && editing === start?.hardware_id && !reason
   const stopId = begin.isPending ? begin.variables.hardware_id : (control?.stop ? control.hardware_id : null) ?? waiting ?? undefined
   const pending = begin.isPending || stop.isPending
   const inputId = `drying-${printerId}-${unit}`
   return (
-    <section aria-label={`AMS ${unit} drying`} className="my-3 min-w-0 space-y-2 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-3 text-sm [overflow-wrap:anywhere]">
+    <section aria-label={t('drying.unit', { unit })} className="my-3 min-w-0 space-y-2 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-3 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-2">
         <strong>AMS {unit}</strong>
-        <span className="rounded-full border border-amber-600/50 bg-amber-600/10 px-2 py-0.5 text-xs">Experimental</span>
+        <span className="rounded-full border border-amber-600/50 bg-amber-600/10 px-2 py-0.5 text-xs">{t('support.experimental')}</span>
         {(control?.stop || waiting != null || pending) && <Button variant="secondary" className="min-h-11 min-w-11" disabled={stop.isPending}
-          onClick={() => stop.mutate(stopId)}>Stop drying</Button>}
+          onClick={() => stop.mutate(stopId)}>{t('drying.stop')}</Button>}
         {start && <button type="button" ref={button} hidden={!!open} disabled={!!reason || pending}
           aria-describedby={reason ? inputId : undefined} className="min-h-11 min-w-11 rounded-md border px-3 disabled:opacity-60"
-          onClick={() => { begin.reset(); stop.reset(); setEditing(start.hardware_id) }}>Dry filament</button>}
+          onClick={() => { begin.reset(); stop.reset(); setEditing(start.hardware_id) }}>{t('drying.start')}</button>}
       </div>
       {reason && <p id={inputId}>{reason}</p>}
       {open && start && <form className="space-y-2" key={`${start.filament}-${start.temp_c}-${start.hours}-${start.max_hours}`}
@@ -79,24 +81,24 @@ function UnitControl({ printerId, unit, control, active }: {
           const data = new FormData(event.currentTarget)
           if (!pending) begin.mutate({ temp_c: Number(data.get('temp_c')), hours: Number(data.get('hours')), hardware_id: editing })
         }}>
-        <p>{materialLabel(start.filament)} sets the limit of {start.temp_c} °C.</p>
+        <p>{t('drying.limit', { material: materialLabel(start.filament), temp: start.temp_c })}</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label>Temperature (°C)
+          <label>{t('drying.temp')}
             <input autoFocus required type="number" name="temp_c" min={45} max={start.temp_c} step={1}
               defaultValue={start.temp_c} disabled={pending} className={field} />
           </label>
-          <label>Hours (1 to {start.max_hours})
+          <label>{t('drying.hours', { max: start.max_hours })}
             <input required type="number" name="hours" min={1} max={start.max_hours} step={1}
               defaultValue={start.hours} disabled={pending} className={field} />
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" disabled={pending} className="min-h-11 min-w-11">Dry</Button>
+          <Button type="submit" variant="primary" disabled={pending} className="min-h-11 min-w-11">{t('drying.action')}</Button>
           <Button type="button" variant="secondary" disabled={pending} className="min-h-11 min-w-11"
-            onClick={() => { setEditing(null); requestAnimationFrame(() => button.current?.focus()) }}>Cancel</Button>
+            onClick={() => { setEditing(null); requestAnimationFrame(() => button.current?.focus()) }}>{t('common.cancel')}</Button>
         </div>
       </form>}
-      <p role="status">{latest.isPending ? 'Waiting for the printer…' : latest.data?.message}</p>
+      <p role="status">{latest.isPending ? t('detail.wait') : latest.data?.message}</p>
       {latest.error && <p role="alert">{latest.error.message}</p>}
     </section>
   )

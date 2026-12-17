@@ -1,3 +1,4 @@
+import type { Translate } from '../i18n/translate'
 import bambuModels from './bambuModels.json'
 import type { Printer, FilamentSlot, FilamentType } from '../types'
 
@@ -130,7 +131,7 @@ export function slotFullName(slot: string | FilamentSlot | null, emptyLabel = 'E
 }
 
 /** Shared Classic card/detail appearance: absence of a colour name is not an empty tray. */
-export function classicSlotAppearance(slot: Partial<FilamentSlot> & { type?: string }) {
+export function classicSlotAppearance(slot: Partial<FilamentSlot> & { type?: string }, t?: Translate) {
   const material = slot.material_type || slot.type || (slot.filament_type !== 'empty' && slot.filament_type)
   const hex = (slot.color_hex || (/^#?[0-9a-f]{6,8}$/i.test(slot.color || '') ? slot.color : '') || '').replace(/^#/, '')
   const named = slot.color && slot.color !== material && !/^preset:|^#?[0-9a-f]{6,8}$/i.test(slot.color) ? slot.color : null
@@ -138,7 +139,7 @@ export function classicSlotAppearance(slot: Partial<FilamentSlot> & { type?: str
   return {
     color: /^[0-9a-f]{6,8}$/i.test(hex) ? `#${hex}` : '#888',
     empty,
-    name: slot.catalogue_name || named || (material ? materialLabel(material) : null) || (empty ? 'Empty' : 'Material unknown'),
+    name: slot.catalogue_name || named || (material ? materialLabel(material) : null) || (empty ? t?.('slot.empty') ?? 'Empty' : t?.('slot.material') ?? 'Material unknown'),
   }
 }
 
@@ -263,7 +264,8 @@ export function isOnline(printer: ReportedState & { last_seen?: string | null })
   return Number.isFinite(lastSeen) && age >= 0 && age < ONLINE_THRESHOLD_MS
 }
 
-export function nozzleLabel(side: FilamentSlot['nozzle']): string {
+export function nozzleLabel(side: FilamentSlot['nozzle'], t?: Translate): string {
+  if (t) return side === 'right' ? t('floor.right_nozzle') : side === 'left' ? t('floor.left_nozzle') : ''
   return side === 'right' ? 'Right nozzle' : side === 'left' ? 'Left nozzle' : ''
 }
 
@@ -284,14 +286,14 @@ export function spoolSlotNumbers(printer: { slot_count?: number; api_type?: stri
 export interface AmsSlotGroup { key: string; label: string }
 
 /** Unit group of a Bambu AMS slot, or null for a slot number outside AMS numbering. */
-export function amsSlotGroup(slotNumber: number): AmsSlotGroup | null {
+export function amsSlotGroup(slotNumber: number, t?: Translate): AmsSlotGroup | null {
   if (!Number.isInteger(slotNumber) || slotNumber <= 0 || slotNumber > AMS_LAST_SLOT) return null
   if (slotNumber >= AMS_HT_FIRST_SLOT) {
     const index = slotNumber - AMS_HT_FIRST_SLOT + 1
     return { key: `ht-${index}`, label: `AMS HT ${index}` }
   }
   const unit = Math.floor((slotNumber - 1) / 4)
-  return { key: `ams-${unit}`, label: `AMS Unit ${unit}` }
+  return { key: `ams-${unit}`, label: t ? t('tags.unit', { unit }) : `AMS Unit ${unit}` }
 }
 
 // ---- Nozzle capability ----

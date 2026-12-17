@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import LibraryFolderPicker from '../../components/jobs/LibraryFolderPicker'
 import ControlledPart from '../../components/shared/ControlledPart'
 import { materialLabel } from '../../utils/shared'
@@ -18,10 +19,9 @@ import { getCurrentUser } from '../../permissions'
 
 const printFileExtensions = ['.3mf', '.gcode', '.bgcode']
 const supportedFiles = printFileExtensions.join(', ')
-// The drop zone names every accepted type, from the same list the picker and the refusal use.
-const dropHint = `Drop a ${printFileExtensions.slice(0, -1).join(', ')} or ${printFileExtensions[printFileExtensions.length - 1]} file here`
 
 function DropZone({ onFileSelect, isUploading, uploadProgress }) {
+  const { t } = useTranslation()
   const [isDragging, setIsDragging] = useState(false)
 
   const handleDrag = useCallback((e) => { e.preventDefault(); e.stopPropagation() }, [])
@@ -35,17 +35,17 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
       if (printFileExtensions.some(ext => file.name.toLowerCase().endsWith(ext))) {
         onFileSelect(file)
       } else {
-        toast.error(`Supported files: ${supportedFiles}`)
+        toast.error(t('upload.supported', { types: supportedFiles }))
       }
     }
-  }, [onFileSelect])
+  }, [onFileSelect, t])
 
   const handleFileInput = (e) => { const file = e.target.files?.[0]; if (file) onFileSelect(file) }
 
   return (
     <div
       className={clsx(
-        'border-2 border-dashed rounded-md p-8 md:p-12 text-center transition-all',
+        'border-2 border-dashed rounded-md p-5 md:p-12 text-center transition-all',
         isDragging ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)]/10' : 'border-[var(--brand-card-border)] hover:border-[var(--brand-text-muted)]',
         isUploading && 'opacity-50 pointer-events-none'
       )}
@@ -70,10 +70,10 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
           <div>
             {isUploading ? (
               <>
-                <p className="text-base md:text-lg font-medium">Uploading...</p>
+                <p className="text-base md:text-lg font-medium">{t('upload.uploading')}</p>
                 {uploadProgress != null && (
-                  <div className="mt-3 w-48 mx-auto">
-                    <div className="bg-[var(--brand-input-bg)] rounded-full h-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress" aria-valuenow={Math.round(uploadProgress)}>
+                  <div className="mt-3 w-48 max-w-full mx-auto">
+                    <div className="bg-[var(--brand-input-bg)] rounded-full h-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label={t('upload.progress')} aria-valuenow={Math.round(uploadProgress)}>
                       <div className="bg-[var(--brand-primary)] h-full rounded-full transition-all duration-300" style={{ width: `${uploadProgress}%` }} />
                     </div>
                     <p className="text-sm text-[var(--brand-text-secondary)] mt-1">{uploadProgress}%</p>
@@ -82,8 +82,8 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
               </>
             ) : (
               <>
-                <p className="text-base md:text-lg font-medium">{dropHint}</p>
-                <p className="text-[var(--brand-text-muted)] text-sm mt-1">or click to browse</p>
+                <p className="text-base md:text-lg font-medium">{t('upload.drop', { types: printFileExtensions.slice(0, -1).join(', '), last: printFileExtensions[printFileExtensions.length - 1] })}</p>
+                <p className="text-[var(--brand-text-muted)] text-sm mt-1">{t('upload.or_click')}</p>
               </>
             )}
           </div>
@@ -104,25 +104,27 @@ function FilamentBadge({ filament }) {
 }
 
 function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, onUpdateObjects, submitForApproval }) {
+  const { t } = useTranslation()
+  const [piecesBefore, piecesAfter] = t('upload.pieces').split('{pieces}')
   const [quickPrinted, setQuickPrinted] = useState(false)
   const quickPrintMut = useMutation({
     mutationFn: () => modelsApi.schedule(data.model_id, undefined, { quick_print: true }),
     onSuccess: (job) => {
       setQuickPrinted(true)
-      let message = 'Job submitted for approval'
-      if (job.status === 'scheduled') message = `Assigned to ${job.printer_name}`
-      if (job.status === 'pending') message = ['Waiting for a printer.', job.waiting_reason].filter(Boolean).join(' ')
+      let message = t('upload.approval')
+      if (job.status === 'scheduled') message = t('upload.assigned', { printer: job.printer_name })
+      if (job.status === 'pending') message = [t('upload.waiting'), job.waiting_reason].filter(Boolean).join(' ')
       if (job.also_scheduled) {
-        const others = job.also_scheduled === 1 ? '1 other waiting job was' : `${job.also_scheduled} other waiting jobs were`
-        message = `${message.replace(/\.$/, '')}. ${others} also assigned.`
+        const base = t.locale === 'en' ? message.replace(/\.$/, '') : message
+        message = t('upload.also', { message: base, count: job.also_scheduled })
       }
       toast.success(message)
     },
-    onError: (err) => toast.error('Quick print failed: ' + err.message),
+    onError: (err) => toast.error(t('upload.quick_failed', { error: err.message })),
   })
   // The upload says when the scheduler would refuse this file (no plate G-code).
   const quickPrintBlocked = data.quick_print_ready === false
-  const quickPrintReason = data.quick_print_blocked_reason || 'This file cannot be queued as uploaded.'
+  const quickPrintReason = data.quick_print_blocked_reason || t('upload.blocked')
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
@@ -130,20 +132,20 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
         {/* Thumbnail */}
         <div className="w-full md:w-64 h-48 md:h-64 bg-[var(--brand-content-bg)] shrink-0">
           {data.thumbnail_b64 ? (
-            <img src={`data:image/png;base64,${data.thumbnail_b64}`} alt={displayName(data)} className="w-full h-full object-contain" />
+            <img src={`data:image/png;base64,${data.thumbnail_b64}`} alt={displayName(data, t('common.unnamed_print'))} className="w-full h-full object-contain" />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-[var(--brand-text-muted)]">No preview</div>
+            <div className="w-full h-full flex items-center justify-center text-[var(--brand-text-muted)]">{t('upload.no_preview')}</div>
           )}
         </div>
 
         {/* Details */}
-        <div className="flex-1 p-4 md:p-6">
-          <div className="flex items-center gap-2 mb-3">
+        <div className="min-w-0 flex-1 p-4 [overflow-wrap:anywhere] md:p-6">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
             <div className="w-6 h-6 rounded-full bg-green-600 flex items-center justify-center shrink-0">
               <Check size={14} className="text-white" />
             </div>
             <span className="text-green-400 font-medium text-sm">
-                  {data?.is_new_model === false ? 'Added as variant to existing model' : 'Added to Model Library'}
+                  {data?.is_new_model === false ? t('upload.variant') : t('upload.added')}
                 </span>
                 {data?.printer_model && data.printer_model !== 'Unknown' && (
                   <span className="ml-2 px-2 py-0.5 bg-blue-500/20 text-blue-300 rounded-md text-xs">
@@ -152,35 +154,35 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
                 )}
           </div>
 
-          <h2 className="text-xl md:text-2xl font-display font-bold mb-4 [overflow-wrap:anywhere]">{displayName(data)}</h2>
+          <h2 className="text-xl md:text-2xl font-display font-bold mb-4 [overflow-wrap:anywhere]">{displayName(data, t('common.unnamed_print'))}</h2>
 
           <div className="grid grid-cols-2 gap-3 md:gap-4 mb-4">
             <div className="flex items-center gap-2 md:gap-3">
               <Clock size={18} className="text-[var(--brand-text-muted)] shrink-0" />
               <div>
-                <p className="text-xs text-[var(--brand-text-muted)]">Print Time</p>
-                <p className="font-medium text-sm">{data.print_time_formatted || 'Unknown'}</p>
+                <p className="text-xs text-[var(--brand-text-muted)]">{t('upload.time')}</p>
+                <p className="font-medium text-sm">{data.print_time_formatted || t('common.unknown')}</p>
               </div>
             </div>
             <div className="flex items-center gap-2 md:gap-3">
               <Scale size={18} className="text-[var(--brand-text-muted)] shrink-0" />
               <div>
-                <p className="text-xs text-[var(--brand-text-muted)]">Weight</p>
+                <p className="text-xs text-[var(--brand-text-muted)]">{t('upload.weight')}</p>
                 <p className="font-medium text-sm">{data.total_weight_grams}g</p>
               </div>
             </div>
             <div className="flex items-center gap-2 md:gap-3">
               <Layers size={18} className="text-[var(--brand-text-muted)] shrink-0" />
               <div>
-                <p className="text-xs text-[var(--brand-text-muted)]">Layers</p>
+                <p className="text-xs text-[var(--brand-text-muted)]">{t('upload.layers')}</p>
                 <p className="font-medium text-sm">{data.layer_count}</p>
               </div>
             </div>
             <div className="flex items-center gap-2 md:gap-3">
               <Printer size={18} className="text-[var(--brand-text-muted)] shrink-0" />
               <div>
-                <p className="text-xs text-[var(--brand-text-muted)]">Sliced For</p>
-                <p className="font-medium text-sm">{data.printer_model || 'Unknown'}</p>
+                <p className="text-xs text-[var(--brand-text-muted)]">{t('upload.sliced_for')}</p>
+                <p className="font-medium text-sm">{data.printer_model || t('common.unknown')}</p>
               </div>
             </div>
           </div>
@@ -190,7 +192,7 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
 
           {data.filaments?.length > 0 && (
             <div className="mb-4">
-              <p className="text-sm text-[var(--brand-text-muted)] mb-2">Filaments</p>
+              <p className="text-sm text-[var(--brand-text-muted)] mb-2">{t('floor.filaments')}</p>
               <div className="flex flex-wrap gap-2">
                 {data.filaments.map((f, i) => (<FilamentBadge key={i} filament={f} />))}
               </div>
@@ -199,13 +201,13 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
 
           {data.objects?.length > 0 && (
             <div className="mb-4">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-sm text-[var(--brand-text-muted)]">Objects on Plate</p>
+              <div className="flex flex-wrap gap-2 items-center justify-between mb-2">
+                <p className="text-sm text-[var(--brand-text-muted)]">{t('upload.objects')}</p>
                 <p className="text-xs text-[var(--brand-text-secondary)]">
-                  Sellable pieces: <span className="text-green-400 font-medium">{data.objects.filter(o => o.checked).length}</span>
+                  {piecesBefore}<span className="text-green-400 font-medium">{data.objects.filter(o => o.checked).length}</span>{piecesAfter}
                 </p>
                 {data.is_new_model === false && (
-                  <p className="text-xs text-[var(--brand-text-muted)]">Variant: the model keeps its saved pieces per plate ({data.quantity_per_bed ?? 1}).</p>
+                  <p className="text-xs text-[var(--brand-text-muted)]">{t('upload.keeps', { pieces: data.quantity_per_bed ?? 1 })}</p>
                 )}
               </div>
               <div className="bg-[var(--brand-input-bg)]/50 rounded-md p-2 max-h-32 overflow-y-auto space-y-1">
@@ -221,9 +223,9 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
                       }}
                       className="w-4 h-4 rounded-md border-[var(--brand-text-muted)] bg-[var(--brand-card-border)] text-green-500 focus:ring-green-500"
                     />
-                    <span className={`text-sm truncate ${obj.is_wipe_tower ? 'text-[var(--brand-text-muted)] italic' : ''}`}>
+                    <span className={`text-sm [overflow-wrap:anywhere] ${obj.is_wipe_tower ? 'text-[var(--brand-text-muted)] italic' : ''}`}>
                       {obj.name}
-                      {obj.is_wipe_tower && <span className="ml-2 text-xs text-amber-500">(wipe tower)</span>}
+                      {obj.is_wipe_tower && <span className="ml-2 text-xs text-amber-500">{t('upload.tower')}</span>}
                     </span>
                   </label>
                 ))}
@@ -233,7 +235,7 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
 
           {!data.is_sliced && (
             <div className="bg-amber-900/30 border border-amber-700 rounded-md p-3 mb-4">
-              <p className="text-amber-400 text-sm">This file is not sliced. Print time and filament usage are estimates.</p>
+              <p className="text-amber-400 text-sm">{t('upload.unsliced')}</p>
             </div>
           )}
           {data.model_id && quickPrintBlocked && (
@@ -242,27 +244,27 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
         </div>
       </div>
 
-      <div className="flex justify-end gap-3 p-3 md:p-4 bg-[var(--brand-content-bg)] border-t border-[var(--brand-card-border)]">
+      <div className="flex flex-wrap justify-end gap-3 p-3 md:p-4 bg-[var(--brand-content-bg)] border-t border-[var(--brand-card-border)]">
         <button onClick={onUploadAnother} className="flex items-center gap-2 px-4 py-2 rounded-md border border-[var(--brand-card-border)] hover:bg-[var(--brand-input-bg)] transition-colors text-sm">
-          <UploadIcon size={16} /> Upload Another
+          <UploadIcon size={16} /> {t('upload.another')}
         </button>
         {data.model_id && (
           <button
             onClick={() => data.target_printer_id ? onScheduleNow() : quickPrintMut.mutate()}
             disabled={quickPrintBlocked || quickPrintMut.isPending || quickPrinted}
             className="flex items-center gap-2 px-4 py-2 rounded-md bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium transition-colors text-sm"
-            title={quickPrintBlocked ? quickPrintReason : data.target_printer_id ? 'Confirm printer and filament mapping before scheduling' : 'Auto-assign to an available printer and queue immediately'}
+            title={quickPrintBlocked ? quickPrintReason : data.target_printer_id ? t('upload.confirm') : t('upload.auto')}
             aria-describedby={quickPrintBlocked ? 'quick-print-blocked-reason' : undefined}
           >
             <Zap size={16} />
-            {quickPrinted ? 'Queued!' : quickPrintMut.isPending ? 'Queuing...' : 'Quick Print'}
+            {quickPrinted ? t('upload.queued') : quickPrintMut.isPending ? t('upload.queuing') : t('upload.quick')}
           </button>
         )}
-        <button onClick={onScheduleNow} className="flex items-center gap-2 px-4 py-2 rounded-md bg-green-600 hover:bg-green-500 text-white font-medium transition-colors text-sm" title="Choose a printer and set priority before scheduling">
-          <Calendar size={16} /> {submitForApproval ? 'Submit for Approval' : 'Schedule Now'}
+        <button onClick={onScheduleNow} className="flex items-center gap-2 px-4 py-2 rounded-md bg-green-600 hover:bg-green-500 text-white font-medium transition-colors text-sm" title={t('upload.choose')}>
+          <Calendar size={16} /> {submitForApproval ? t('upload.submit_approval') : t('upload.schedule_now')}
         </button>
         <button onClick={onViewLibrary} className="flex items-center gap-2 px-4 md:px-6 py-2 rounded-md bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/80 text-[var(--brand-on-primary)] font-medium transition-colors text-sm">
-          View in Library <ArrowRight size={16} />
+          {t('upload.view')} <ArrowRight size={16} />
         </button>
       </div>
     </div>
@@ -270,11 +272,12 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
 }
 
 function RecentUploads() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const deleteMutation = useMutation({
     mutationFn: (id: number) => printFiles.delete(id),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["print-files"] }); toast.success('Upload deleted') },
-    onError: (err) => toast.error('Delete failed: ' + err.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["print-files"] }); toast.success(t('upload.deleted')) },
+    onError: (err) => toast.error(t('common.delete_failed', { error: err.message })),
   })
   const { data: files } = useQuery({ queryKey: ['print-files'], queryFn: () => printFiles.list() })
   const [deleteConfirm, setDeleteConfirm] = useState(null)
@@ -283,29 +286,29 @@ function RecentUploads() {
 
   return (
     <div className="mt-6 md:mt-8">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-base md:text-lg font-display font-semibold">Recent Uploads</h3>
-        <Link to="/models" className="text-sm text-[var(--brand-primary)] hover:text-[var(--brand-primary)]/80 transition-colors">View all models &rarr;</Link>
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-4">
+        <h3 className="text-base md:text-lg font-display font-semibold">{t('upload.recent')}</h3>
+        <Link to="/models" className="text-sm text-[var(--brand-primary)] hover:text-[var(--brand-primary)]/80 transition-colors">{t('upload.all')}</Link>
       </div>
       <div className="space-y-2">
         {files.slice(0, 5).map(f => (
           <div key={f.id} className="bg-[var(--brand-card-bg)] rounded-md p-3 md:p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 md:gap-4 min-w-0">
               {f.thumbnail_b64 && (
-                <img src={`data:image/png;base64,${f.thumbnail_b64}`} alt={displayName(f)} className="w-10 h-10 md:w-12 md:h-12 rounded-md object-contain bg-[var(--brand-content-bg)] shrink-0" />
+                <img src={`data:image/png;base64,${f.thumbnail_b64}`} alt={displayName(f, t('common.unnamed_print'))} className="w-10 h-10 md:w-12 md:h-12 rounded-md object-contain bg-[var(--brand-content-bg)] shrink-0" />
               )}
               <div className="min-w-0">
-                <p className="font-medium text-sm truncate">{displayName(f)}</p>
+                <p className="font-medium text-sm truncate">{displayName(f, t('common.unnamed_print'))}</p>
                 <p className="text-xs text-[var(--brand-text-muted)]">{f.print_time_formatted} • {f.total_weight_grams}g</p>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {f.job_id ? (
-                <span className="text-xs bg-green-900/50 text-green-400 px-2 py-1 rounded-md">Scheduled</span>
+                <span className="text-xs bg-green-900/50 text-green-400 px-2 py-1 rounded-md">{t('jobs.scheduled')}</span>
               ) : (
-                <span className="text-xs bg-[var(--brand-primary)]/10 text-[var(--brand-primary)] px-2 py-1 rounded-md hidden sm:inline">In Library</span>
+                <span className="text-xs bg-[var(--brand-primary)]/10 text-[var(--brand-primary)] px-2 py-1 rounded-md hidden sm:inline">{t('upload.in_library')}</span>
               )}
-              <button onClick={() => setDeleteConfirm(f.id)} className="p-1 text-[var(--brand-text-muted)] hover:text-red-400 transition-colors" title="Delete"><Trash2 size={16} /></button>
+              <button onClick={() => setDeleteConfirm(f.id)} className="p-1 text-[var(--brand-text-muted)] hover:text-red-400 transition-colors" title={t('common.delete')}><Trash2 size={16} /></button>
             </div>
           </div>
         ))}
@@ -314,9 +317,10 @@ function RecentUploads() {
         open={!!deleteConfirm}
         onConfirm={() => { deleteMutation.mutate(deleteConfirm); setDeleteConfirm(null) }}
         onCancel={() => setDeleteConfirm(null)}
-        title="Delete Upload"
-        message="Delete this uploaded file? The model will remain in the library."
-        confirmText="Delete"
+        title={t('upload.delete')}
+        message={t('upload.delete_confirm')}
+        confirmText={t('common.delete')}
+        cancelText={t('common.cancel')}
         confirmVariant="danger"
       />
     </div>
@@ -324,6 +328,7 @@ function RecentUploads() {
 }
 
 export default function Upload() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [uploadedFile, setUploadedFile] = useState(null)
@@ -342,15 +347,15 @@ export default function Upload() {
     pendingQuantity.current = null
     if (!pending) return
     modelsApi.update(pending.modelId, { quantity_per_bed: pending.count })
-      .catch(e => toast.error('Failed to save sellable pieces: ' + (e?.message || 'Unknown error')))
-  }, [])
+      .catch(e => toast.error(t('upload.save_failed', { error: e?.message || t('common.unknown_error') })))
+  }, [t])
   const saveQuantity = useCallback((modelId, objects) => {
     if (!modelId) return
     const count = (objects || []).filter(o => o.checked).length
     clearTimeout(quantityTimer.current)
     if (count < 1) {
       pendingQuantity.current = null
-      toast.error('Select at least one sellable object')
+      toast.error(t('upload.select'))
       return
     }
     pendingQuantity.current = { modelId, count }
@@ -376,7 +381,7 @@ export default function Upload() {
     setUploadProgress(null)
     queryClient.invalidateQueries({ queryKey: ['print-files'] })
     queryClient.invalidateQueries({ queryKey: ['models'] })
-    toast.success('File uploaded successfully')
+    toast.success(t('upload.success'))
   }
 
   const uploadMutation = useMutation({
@@ -395,13 +400,13 @@ export default function Upload() {
           } else {
             try {
               const err = JSON.parse(xhr.responseText)
-              reject(new Error(err.detail || err.message || 'Upload failed'))
+              reject(new Error(err.detail || err.message || t('upload.failed')))
             } catch {
-              reject(new Error('Upload failed: ' + xhr.status))
+              reject(new Error(t('upload.status', { status: xhr.status })))
             }
           }
         })
-        xhr.addEventListener('error', () => reject(new Error('Network error')))
+        xhr.addEventListener('error', () => reject(new Error(t('common.network'))))
         xhr.open('POST', '/api/print-files/upload')
         xhr.withCredentials = true  // send session cookie
         const formData = new FormData()
@@ -413,7 +418,7 @@ export default function Upload() {
     onSuccess: finishUpload,
     onError: (err) => {
       setUploadProgress(null)
-      toast.error(err.message || 'Upload failed')
+      toast.error(err.message || t('upload.failed'))
     },
   })
 
@@ -425,14 +430,14 @@ export default function Upload() {
         <div className="flex items-center gap-3">
           <UploadIcon className="text-[var(--brand-primary)]" size={24} />
           <div>
-            <h1 className="text-xl md:text-2xl font-display font-bold">Upload Print File</h1>
-            <p className="text-[var(--brand-text-muted)] text-sm mt-1">Add files to your model library ({supportedFiles})</p>
+            <h1 className="text-xl md:text-2xl font-display font-bold">{t('upload.heading')}</h1>
+            <p className="text-[var(--brand-text-muted)] text-sm mt-1">{t('upload.library', { types: supportedFiles })}</p>
           </div>
         </div>
       </div>
 
       {uploadedFile && <ControlledPart kind="files" id={uploadedFile.id} />}
-      {uploadedFile?.target_printer_id && <p className="mb-3 text-sm">Bound to printer {uploadPrinters.find(p => p.id === uploadedFile.target_printer_id)?.name || uploadedFile.target_printer_id}</p>}
+      {uploadedFile?.target_printer_id && <p className="mb-3 text-sm">{t('upload.bound', { name: uploadPrinters.find(p => p.id === uploadedFile.target_printer_id)?.name || uploadedFile.target_printer_id })}</p>}
       {uploadedFile ? (
         <UploadSuccess
           data={uploadedFile}
@@ -447,14 +452,14 @@ export default function Upload() {
         />
       ) : (
         <>
-          <Select label="Target printer (optional)" id="upload-target-printer" value={targetPrinter} onChange={e => setTargetPrinter(e.target.value)} disabled={uploadMutation.isPending} className="w-full mb-4 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] px-3 py-2">
-            <option value="">Any compatible printer</option>
+          <Select label={t('upload.target')} id="upload-target-printer" value={targetPrinter} onChange={e => setTargetPrinter(e.target.value)} disabled={uploadMutation.isPending} className="w-full mb-4 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] px-3 py-2">
+            <option value="">{t('upload.any')}</option>
             {uploadPrinters.filter(p => p.is_active).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
           <DropZone onFileSelect={handleFileSelect} isUploading={uploadMutation.isPending} uploadProgress={uploadProgress} />
           {uploadMutation.isError && (
             <div className="mt-4 bg-red-900/30 border border-red-700 rounded-md p-4">
-              <p className="text-red-400 text-sm">{uploadMutation.error?.message || 'Upload failed'}</p>
+              <p className="text-red-400 text-sm">{uploadMutation.error?.message || t('upload.failed')}</p>
             </div>
           )}
           <LibraryFolderPicker disabled={uploadMutation.isPending} targetPrinter={targetPrinter} onAdded={finishUpload} />

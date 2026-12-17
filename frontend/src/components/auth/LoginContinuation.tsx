@@ -1,23 +1,25 @@
+import { useTranslation } from '../../contexts/I18nContext'
+import { english } from '../../i18n/translate'
 import RecoveryCodes from './RecoveryCodes'
 import { useEffect, useRef, useState } from 'react'
 
 export type MfaCompletion = 'enrolled' | number
 export type LoginAuthority = { kind: 'challenge' | 'enrollment'; token: string }
-export function readLoginAuthority(data: unknown): LoginAuthority | null {
+export function readLoginAuthority(data: unknown, t = english): LoginAuthority | null {
   const value = data as Record<string, unknown> | null
-  if (!value || typeof value !== 'object') throw new Error('Invalid sign-in response')
+  if (!value || typeof value !== 'object') throw new Error(t('login.invalid'))
   for (const flag of ['mfa_required', 'mfa_setup_required']) {
-    if (value[flag] !== undefined && typeof value[flag] !== 'boolean') throw new Error('Invalid sign-in response')
+    if (value[flag] !== undefined && typeof value[flag] !== 'boolean') throw new Error(t('login.invalid'))
   }
   const challenge = value.mfa_required === true
   const enrollment = value.mfa_setup_required === true
-  if (challenge && enrollment) throw new Error('Invalid sign-in response')
+  if (challenge && enrollment) throw new Error(t('login.invalid'))
   if (!challenge && !enrollment) return null
-  if (typeof value.access_token !== 'string' || !value.access_token.trim()) throw new Error('Invalid sign-in response')
+  if (typeof value.access_token !== 'string' || !value.access_token.trim()) throw new Error(t('login.invalid'))
   return { kind: enrollment ? 'enrollment' : 'challenge', token: value.access_token }
 }
 
-export async function verifyLoginSession(token?: string) {
+export async function verifyLoginSession(token?: string, t = english) {
   let expected: { sub: string; role: string } | null = null
   if (token !== undefined) {
     try {
@@ -28,14 +30,14 @@ export async function verifyLoginSession(token?: string) {
           !payload.role.trim() || payload.mfa_pending || payload.mfa_setup_required || payload.ws ||
           typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) throw new Error()
       expected = payload
-    } catch { throw new Error('Invalid sign-in response') }
+    } catch { throw new Error(t('login.invalid')) }
   }
   const response = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store', redirect: 'error' })
-  if (!response.ok || response.redirected) throw new Error('Session unavailable')
+  if (!response.ok || response.redirected) throw new Error(t('login.unavailable'))
   const user = await response.json()
   if (typeof user?.username !== 'string' || !user.username.trim() ||
       typeof user?.role !== 'string' || !user.role.trim() ||
-      (expected && (user.username !== expected.sub || user.role !== expected.role))) throw new Error('Invalid session')
+      (expected && (user.username !== expected.sub || user.role !== expected.role))) throw new Error(t('login.session'))
 }
 
 async function mfaError(response: Response) {
@@ -48,6 +50,7 @@ type Setup = { qr_code: string; secret: string; expires_at: number }
 export default function LoginContinuation({ authority, onComplete, onRestart }: {
   authority: LoginAuthority; onComplete: (result?: MfaCompletion) => Promise<void> | void; onRestart: () => void
 }) {
+  const { t, formatLocale } = useTranslation()
   const [setup, setSetup] = useState<Setup | null>(null)
   const [code, setCode] = useState('')
   const [recovery, setRecovery] = useState(false)
@@ -69,23 +72,23 @@ export default function LoginContinuation({ authority, onComplete, onRestart }: 
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
       headers: { Authorization: `Bearer ${authority.token}` },
     }).then(async response => {
-      if (!response.ok || response.redirected) throw new Error(await mfaError(response) || 'Authenticator setup could not be confirmed. Restart sign-in.')
+      if (!response.ok || response.redirected) throw new Error(await mfaError(response) || t('mfa.setup_failed'))
       const data = await response.json()
       if (typeof data.qr_code !== 'string' || !data.qr_code.startsWith('data:image/png;base64,') ||
           typeof data.secret !== 'string' || !/^[A-Z2-7]{32}$/.test(data.secret) ||
           typeof data.expires_at !== 'number' || !Number.isFinite(data.expires_at) || data.expires_at * 1000 <= Date.now()) {
-        throw new Error('Authenticator setup could not be confirmed. Restart sign-in.')
+        throw new Error(t('mfa.setup_failed'))
       }
       return data as Setup
     })
     operation.current.then(data => { if (active) setSetup(data) }).catch((err) => {
-      if (active) { setRestart(true); setError(err.message || 'Authenticator setup could not be confirmed. Restart sign-in.') }
+      if (active) { setRestart(true); setError(err.message || t('mfa.setup_failed')) }
     })
     return () => { active = false }
   }, [authority])
   useEffect(() => {
     if (!setup) return
-    const expire = () => { setSetup(null); setCode(''); setRestart(true); setError('Setup expired. Restart sign-in.') }
+    const expire = () => { setSetup(null); setCode(''); setRestart(true); setError(t('mfa.expired')) }
     const timer = window.setTimeout(expire, Math.max(0, Math.min(setup.expires_at * 1000 - Date.now(), 2147483647)))
     return () => window.clearTimeout(timer)
   }, [setup])
@@ -107,7 +110,7 @@ export default function LoginContinuation({ authority, onComplete, onRestart }: 
       if (!response.ok || response.redirected) {
         const detail = await mfaError(response)
         if (detail || response.status === 400) {
-          setError(detail || 'That code was not accepted. Try again.')
+          setError(detail || t('mfa.code_failed'))
           setCode('')
           if (response.status === 401 && detail !== 'Invalid MFA code') {
             setSetup(null)
@@ -118,8 +121,8 @@ export default function LoginContinuation({ authority, onComplete, onRestart }: 
         throw new Error('Verification unconfirmed')
       }
       const data = await response.json()
-      if (typeof data?.access_token !== 'string' || data.token_type !== 'bearer' || readLoginAuthority(data)) throw new Error('Invalid sign-in response')
-      await verifyLoginSession(data.access_token)
+      if (typeof data?.access_token !== 'string' || data.token_type !== 'bearer' || readLoginAuthority(data, t)) throw new Error(t('login.invalid'))
+      await verifyLoginSession(data.access_token, t)
       if (!live.current) return
       setCode('')
       if (enrollment) {
@@ -132,7 +135,7 @@ export default function LoginContinuation({ authority, onComplete, onRestart }: 
         await onComplete(low ? remaining : undefined)
       }
     } catch {
-      if (live.current) { setSetup(null); setCode(''); setRestart(true); setError('Sign-in could not be confirmed. Restart sign-in.') }
+      if (live.current) { setSetup(null); setCode(''); setRestart(true); setError(t('mfa.failed')) }
     } finally {
       pending.current = false
       if (live.current) setBusy(false)
@@ -157,36 +160,36 @@ export default function LoginContinuation({ authority, onComplete, onRestart }: 
       await onComplete('enrolled')
     } catch {
       setRestart(true)
-      setError('Sign-in could not be confirmed. Restart sign-in.')
+      setError(t('mfa.failed'))
     } finally {
       setBusy(false)
     }
   }} />
-  return <section aria-label="Complete sign-in" className="space-y-4">
-    <h2>{authority.kind === 'enrollment' ? 'Set up two-factor authentication' : 'Two-factor authentication'}</h2>
+  return <section aria-label={t('mfa.complete')} className="space-y-4">
+    <h2>{authority.kind === 'enrollment' ? t('mfa.setup') : t('mfa.title')}</h2>
     {error && <p role="alert">{error}</p>}
     {!restart && <>
       {authority.kind === 'enrollment' && (setup ? <>
-        <p>Scan this code with your authenticator app, then enter its six-digit code.</p>
-        <img src={setup.qr_code} alt="Authenticator setup QR code" className="mx-auto w-48 h-48" />
-        <details><summary>Enter a setup key instead</summary><code>{setup.secret}</code></details>
-        <p>Setup expires at {new Date(setup.expires_at * 1000).toLocaleTimeString()}.</p>
-      </> : <p role="status">Preparing authenticator setup...</p>)}
+        <p>{t('mfa.scan')}</p>
+        <img src={setup.qr_code} alt={t('mfa.qr')} className="mx-auto w-48 h-48" />
+        <details><summary>{t('mfa.key')}</summary><code>{setup.secret}</code></details>
+        <p>{t('mfa.expiry', { time: new Date(setup.expires_at * 1000).toLocaleTimeString(formatLocale) })}</p>
+      </> : <p role="status">{t('mfa.preparing')}</p>)}
       <form onSubmit={submit} className="space-y-4">
-        <label htmlFor="continuation-code">{recovery ? 'Recovery code' : 'Authentication code'}</label>
+        <label htmlFor="continuation-code">{recovery ? t('mfa.recovery') : t('mfa.code')}</label>
         <input id="continuation-code" autoFocus inputMode={recovery ? 'text' : 'numeric'} autoComplete={recovery ? 'off' : 'one-time-code'} spellCheck={false}
           value={code} disabled={busy || (authority.kind === 'enrollment' && !setup)}
           onChange={event => setCode(recovery ? event.target.value : event.target.value.replace(/\D/g, '').slice(0, 6))} className="w-full rounded-md p-3 text-black" />
         <button type="submit" disabled={busy || !validCode || (authority.kind === 'enrollment' && !setup)}
           className="w-full rounded-md p-3" style={{ backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }}>
-          {busy ? 'Verifying...' : 'Verify and sign in'}
+          {busy ? t('mfa.busy') : t('mfa.verify')}
         </button>
       </form>
       {authority.kind === 'challenge' && <button type="button" className="block underline min-h-11" disabled={busy}
         onClick={() => { setRecovery(!recovery); setCode(''); setError('') }}>
-        {recovery ? 'Use an authenticator code' : 'Use a recovery code'}
+        {recovery ? t('mfa.use_auth') : t('mfa.use_recovery')}
       </button>}
     </>}
-    <button type="button" disabled={busy} onClick={cancel} className="underline">{restart ? 'Restart sign-in' : 'Cancel and return to sign in'}</button>
+    <button type="button" disabled={busy} onClick={cancel} className="underline">{restart ? t('mfa.restart') : t('mfa.cancel')}</button>
   </section>
 }

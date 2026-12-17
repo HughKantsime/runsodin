@@ -93,6 +93,8 @@ export default function StatusBadge({ status, label: explicitLabel, size = 'sm',
     const labels: Record<string, string> = {
       ready: t('badge.ready'), printing: t('printers.printing'), paused: t('printers.paused'),
       'needs you': t('floor.needs'), offline: t('printers.offline'), unknown: t('common.unknown'),
+      active: t('badge.active'), error: t('common.error'), approved: t('jobs.approved'),
+      running: t('printers.printing'), done: t('jobs.completed'), idle: t('printers.idle'),
       busy: t('badge.busy'), queued: t('badge.queued'), 'waiting on you': t('badge.waiting'),
       submitted: t('jobs.submitted'), rejected: t('jobs.rejected'), pending: t('jobs.pending'),
       scheduled: t('jobs.scheduled'), completed: t('jobs.completed'), failed: t('jobs.failed'), cancelled: t('jobs.cancelled'),

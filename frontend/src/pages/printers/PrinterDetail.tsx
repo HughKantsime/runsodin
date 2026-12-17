@@ -1,3 +1,5 @@
+import type { Translate } from '../../i18n/translate'
+import { useTranslation } from '../../contexts/I18nContext'
 import PrintTimeComparison from '../../components/printers/PrintTimeComparison'
 import LivePrintValues, { useTelemetryAge } from '../../components/printers/LivePrintValues'
 import { controlActivity } from '../../utils/printControl'
@@ -32,25 +34,25 @@ import { isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerD
 import { PageHeader, Card, StatCard, StatusBadge, Button } from '../../components/ui'
 
 
-function formatDuration(seconds) {
+function formatDuration(seconds: number, t: Translate) {
   if (!seconds || seconds <= 0) return '--'
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m`
+  if (h > 0) return t('detail.hours', { hours: h, minutes: m })
+  return t('detail.minutes', { minutes: m })
 }
 
-function formatEta(minutes) {
-  if (minutes == null || minutes < 0) return '--'
+function formatEta(minutes: number, age: string, t: Translate) {
+  if (minutes == null || minutes < 0) return '--' + age
   const rounded = Math.round(minutes)
-  const h = Math.floor(rounded / 60)
-  const m = rounded % 60
-  if (h > 0) return `${h}h ${m}m remaining`
-  return `${m}m remaining`
+  const time = rounded >= 60 ? t('detail.hours', { hours: Math.floor(rounded / 60), minutes: rounded % 60 })
+    : t('detail.minutes', { minutes: rounded })
+  return t('detail.remaining', { time, age })
 }
 
 
 export default function PrinterDetail() {
+  const { t, formatLocale } = useTranslation()
   const foundry = useFoundry()
   const { id } = useParams()
   const navigate = useNavigate()
@@ -97,11 +99,11 @@ export default function PrinterDetail() {
     return (
       <div className="p-4 md:p-6">
         <Button variant="ghost" size="sm" icon={ArrowLeft} onClick={() => navigate('/printers')}>
-          Back to Printers
+          {t('detail.back')}
         </Button>
         <Card className="mt-4 text-center py-12">
           <p className="text-sm" style={{ color: 'var(--brand-text-secondary)' }}>
-            {error ? `Failed to load printer: ${error.message}` : 'Printer not found.'}
+            {error ? t('detail.failed', { error: error.message }) : t('detail.missing')}
           </p>
         </Card>
       </div>
@@ -114,25 +116,25 @@ export default function PrinterDetail() {
   // Only a running job has a name; an idle printer shows no Current Job block.
   const reportedJob = printer.current_job || printer.job_name
   const currentJobName = printer.current_print_display_name || reportedJob
-    ? displayName({ display_name: printer.current_print_display_name, job_name: reportedJob }) : null
+    ? displayName({ display_name: printer.current_print_display_name, job_name: reportedJob }, t('common.unnamed_print')) : null
   const nozzleTemp = printer.nozzle_temp ?? printer.temperatures?.nozzle ?? null
   const bedTemp = printer.bed_temp ?? printer.temperatures?.bed ?? null
   const etaMinutes = printer.mc_remaining_time
   const jobList = Array.isArray(recentJobs) ? recentJobs : recentJobs?.items || []
 
   return (
-    <div className="p-4 md:p-6 max-w-6xl mx-auto">
+    <div className="p-4 md:p-6 max-w-6xl mx-auto [overflow-wrap:anywhere]">
       {/* Back button */}
       <div className="mb-4">
         <Button variant="ghost" size="sm" icon={ArrowLeft} onClick={() => navigate('/printers')}>
-          Back to Printers
+          {t('detail.back')}
         </Button>
       </div>
 
       {/* Header */}
-      <PageHeader icon={Printer} title={printer.name} subtitle={`${printer.type || 'Printer'} ${printer.ip ? '@ ' + printer.ip : ''}`}>
+      <PageHeader icon={Printer} title={printer.name} helpLabel={t('detail.help_title')} subtitle={`${printer.type || t('common.printer')} ${printer.ip ? '@ ' + printer.ip : ''}`}>
         <SupportLevelBadge printer={printer} />
-        {foundry ? <PrinterStatusBadge printer={printer} /> : <StatusBadge status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
+        {foundry ? <PrinterStatusBadge localized printer={printer} /> : <StatusBadge localized status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
       </PageHeader>
 
       {printer.real_print_times && <PrintTimeComparison {...printer.real_print_times} />}
@@ -148,7 +150,7 @@ export default function PrinterDetail() {
       <AmsDryingControls key={printer.id} printer={printer} />
       {!printer.unidentified_rack && online && controlActivity(printer) && printer.api_type === 'bambu'
         && canDo('printers.edit') && ['operator', 'admin'].includes(getCurrentUser()?.role || '') && (
-        <div className="mb-4"><Button variant="secondary" className="min-h-11" onClick={() => setSkipOpen(true)}>Skip objects</Button></div>
+        <div className="mb-4"><Button variant="secondary" className="min-h-11" onClick={() => setSkipOpen(true)}>{t('skip.title')}</Button></div>
       )}
       {skipOpen && <SkipObjectsDialog key={printer.id} printerId={printer.id} onClose={() => setSkipOpen(false)} />}
 
@@ -156,26 +158,26 @@ export default function PrinterDetail() {
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
         <StatCard
-          label="Status"
-          value={online ? 'Online' : 'Offline'}
+          label={t('common.status')}
+          value={online ? t('printers.online') : t('printers.offline')}
           icon={online ? Wifi : WifiOff}
           color={online ? 'green' : 'red'}
         />
         <StatCard
-          label="Nozzle Temp"
+          label={t('detail.nozzle')}
           value={nozzleTemp != null ? `${Math.round(nozzleTemp)}\u00B0C` : '--'}
           icon={Thermometer}
           color={nozzleTemp > 200 ? 'amber' : 'blue'}
         />
         <StatCard
-          label="Bed Temp"
+          label={t('detail.bed')}
           value={bedTemp != null ? `${Math.round(bedTemp)}\u00B0C` : '--'}
           icon={Thermometer}
           color={bedTemp > 50 ? 'amber' : 'blue'}
         />
         <StatCard
-          label="ETA"
-          value={activePrint && etaMinutes != null ? <span className={age ? 'text-[var(--brand-text-muted)]' : undefined}>{formatEta(etaMinutes)}{age}</span> : '--'}
+          label={t('detail.eta')}
+          value={activePrint && etaMinutes != null ? <span className={age ? 'text-[var(--brand-text-muted)]' : undefined}>{formatEta(etaMinutes, age, t)}</span> : '--'}
           icon={Clock}
           color="purple"
         />
@@ -187,7 +189,7 @@ export default function PrinterDetail() {
       {/* Current Job */}
       <Card className="mb-6">
         <h2 className="text-sm font-medium mb-3" style={{ color: 'var(--brand-text-muted)' }}>
-          Current Job
+          {t('detail.current')}
         </h2>
         {activePrint ? (
           <div>
@@ -196,7 +198,7 @@ export default function PrinterDetail() {
           </div>
         ) : (
           <p className="text-sm" style={{ color: 'var(--brand-text-muted)' }}>
-            No job currently running.
+            {t('detail.inactive')}
           </p>
         )}
         {!foundry && controlActivity(printer) && <PrintControls printer={printer} inline />}
@@ -210,32 +212,32 @@ export default function PrinterDetail() {
       {telemetry && Array.isArray(telemetry) && telemetry.length > 0 && (
         <Card className="mb-6">
           <h2 className="text-sm font-medium mb-3" style={{ color: 'var(--brand-text-muted)' }}>
-            Recent Telemetry (last hour)
+            {t('detail.telemetry')}
           </h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             {telemetry.slice(-1).map((point, i) => (
               <div key={i} className="space-y-1">
                 {point.nozzle_temp != null && (
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--brand-text-muted)' }}>Nozzle</span>
-                    <span className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{Math.round(point.nozzle_temp)}{'\u00B0'}C</span>
+                  <div className="flex flex-wrap gap-1 justify-between">
+                    <span style={{ color: 'var(--brand-text-muted)' }}>{t('printers.nozzle_temp')}</span>
+                    <span className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{Math.round(point.nozzle_temp)}°C</span>
                   </div>
                 )}
                 {point.bed_temp != null && (
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--brand-text-muted)' }}>Bed</span>
-                    <span className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{Math.round(point.bed_temp)}{'\u00B0'}C</span>
+                  <div className="flex flex-wrap gap-1 justify-between">
+                    <span style={{ color: 'var(--brand-text-muted)' }}>{t('printers.bed_temp')}</span>
+                    <span className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{Math.round(point.bed_temp)}°C</span>
                   </div>
                 )}
                 {point.fan_speed != null && (
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--brand-text-muted)' }}>Fan</span>
+                  <div className="flex flex-wrap gap-1 justify-between">
+                    <span style={{ color: 'var(--brand-text-muted)' }}>{t('detail.fan')}</span>
                     <PrinterNumber as="span" style={{ color: 'var(--brand-text-primary)' }}>{point.fan_speed}%</PrinterNumber>
                   </div>
                 )}
                 {point.speed != null && (
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--brand-text-muted)' }}>Speed</span>
+                  <div className="flex flex-wrap gap-1 justify-between">
+                    <span style={{ color: 'var(--brand-text-muted)' }}>{t('detail.speed')}</span>
                     <PrinterNumber as="span" style={{ color: 'var(--brand-text-primary)' }}>{point.speed}%</PrinterNumber>
                   </div>
                 )}
@@ -250,42 +252,42 @@ export default function PrinterDetail() {
       {/* Printer Info */}
       <Card className="mb-6">
         <h2 className="text-sm font-medium mb-3" style={{ color: 'var(--brand-text-muted)' }}>
-          Printer Details
+          {t('detail.info')}
         </h2>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
           {printer.name && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>Name</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('common.name')}</dt>
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.name}</dd>
             </>
           )}
           {printer.type && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>Type</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('common.type')}</dt>
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.type}</dd>
             </>
           )}
           {printer.ip && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>IP Address</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.ip')}</dt>
               <dd className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{printer.ip}</dd>
             </>
           )}
           {printer.model && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>Model</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('printers.model')}</dt>
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.model}</dd>
             </>
           )}
           {printer.serial && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>Serial</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.serial')}</dt>
               <dd className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{printer.serial}</dd>
             </>
           )}
           {printer.firmware_version && (
             <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>Firmware</dt>
+              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.firmware')}</dt>
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.firmware_version}</dd>
             </>
           )}
@@ -296,7 +298,7 @@ export default function PrinterDetail() {
       <Card>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-medium" style={{ color: 'var(--brand-text-muted)' }}>
-            Recent Jobs
+            {t('detail.recent')}
           </h2>
           <Activity size={16} style={{ color: 'var(--brand-text-muted)' }} />
         </div>
@@ -309,21 +311,21 @@ export default function PrinterDetail() {
               >
                 <div className="flex-1 min-w-0">
                   <p className="text-sm truncate" style={{ color: 'var(--brand-text-primary)' }}>
-                    {job.display_name || job.job_name || job.file_name || job.name || 'Untitled'}
+                    {job.display_name || job.job_name || job.file_name || job.name || t('common.untitled')}
                   </p>
                   <p className="text-xs" style={{ color: 'var(--brand-text-muted)' }}>
-                    {job.started_at ? parseServerDate(job.started_at).toLocaleDateString() : ''}
-                    {job.duration ? ` \u2022 ${formatDuration(job.duration)}` : ''}
+                    {job.started_at ? parseServerDate(job.started_at).toLocaleDateString(formatLocale) : ''}
+                    {job.duration ? ` \u2022 ${formatDuration(job.duration, t)}` : ''}
                   </p>
                 </div>
                 <PrintFailureControl outcomeAnswer={job.outcome_answer} outcomeAllowed={job.outcome_answer_allowed} canCorrect={job.failure_correction_allowed} printId={job.id} status={job.status} endedAt={job.ended_at} correction={job.failure_correction} />
-                <StatusBadge status={job.status || 'pending'} size="sm" kind="job" />
+                <StatusBadge localized status={job.status || 'pending'} size="sm" kind="job" />
               </div>
             ))}
           </div>
         ) : (
           <p className="text-sm py-4 text-center" style={{ color: 'var(--brand-text-muted)' }}>
-            No recent jobs for this printer.
+            {t('detail.empty')}
           </p>
         )}
       </Card>
@@ -332,17 +334,19 @@ export default function PrinterDetail() {
 }
 
 function DetailPresentation({ foundry, children }) {
+  const { t } = useTranslation()
   const { hash } = useLocation()
-  return foundry ? <details className="f-management" open={hash === '#dispatch-recovery' || undefined}><summary>Printer status and recovery</summary>{children}</details> : <>{children}</>
+  return foundry ? <details className="f-management" open={hash === '#dispatch-recovery' || undefined}><summary>{t('detail.recovery')}</summary>{children}</details> : <>{children}</>
 }
 
 
 function ExperimentalFeatures({ printer, foundry }) {
+  const { t } = useTranslation()
   const { hash } = useLocation()
   if (supportLevelOfPrinter(printer) !== 'supported' || !optInApplies(printer.api_type)) return null
   const id = `experimental-opt-in-${printer.id}`
   return <details id={id} className={foundry ? 'f-management' : 'mb-6 border border-[var(--brand-card-border)] rounded-md text-[var(--brand-text-primary)]'} open={hash === `#${id}` || undefined}>
-    <summary className={foundry ? undefined : 'p-4 cursor-pointer text-sm'}>Experimental features</summary>
+    <summary className={foundry ? undefined : 'p-4 cursor-pointer text-sm'}>{t('detail.experimental')}</summary>
     <ExperimentalOptIn printer={printer} capabilities />
   </details>
 }

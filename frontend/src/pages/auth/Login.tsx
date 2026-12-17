@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect } from 'react'
 import OdinMark from '../../components/layout/OdinMark'
 import LoginContinuation, { readLoginAuthority, verifyLoginSession, type LoginAuthority } from '../../components/auth/LoginContinuation'
@@ -9,6 +10,7 @@ import { refreshPermissions } from '../../permissions'
 import * as api from '../../api'
 
 export default function Login() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const branding = useBranding()
   const [username, setUsername] = useState('')
@@ -45,16 +47,16 @@ const handleSubmit = async (e) => {
 
       if (!response.ok) {
         const data = await response.json()
-        throw new Error(data.detail || 'Login failed')
+        throw new Error(data.detail || t('login.failed'))
       }
 
       const data = await response.json()
 
-      const continuation = readLoginAuthority(data)
+      const continuation = readLoginAuthority(data, t)
       setPassword('')
       if (continuation) { setAuthority(continuation); return }
-      if (typeof data.access_token !== 'string' || data.token_type !== 'bearer') throw new Error('Invalid sign-in response')
-      await verifyLoginSession(data.access_token)
+      if (typeof data.access_token !== 'string' || data.token_type !== 'bearer') throw new Error(t('login.invalid'))
+      await verifyLoginSession(data.access_token, t)
       await refreshPermissions()
       navigate('/')
     } catch (err: any) {
@@ -67,7 +69,7 @@ const handleSubmit = async (e) => {
   return (
     <main className="min-h-screen flex items-center justify-center p-4"
       style={{ backgroundColor: 'var(--brand-content-bg)' }}>
-      <div className="w-full max-w-md">
+      <div className="w-full max-w-md [overflow-wrap:anywhere]">
         <div className="rounded-md p-8"
           style={{
             backgroundColor: 'var(--brand-card-bg)',
@@ -86,7 +88,7 @@ const handleSubmit = async (e) => {
               </>
             )}
             <p className="mt-1" style={{ color: 'var(--brand-text-muted)' }}>
-              {authority ? 'Two-Factor Authentication' : branding.app_subtitle}
+              {authority ? t('login.mfa') : branding.app_subtitle}
             </p>
           </div>
 
@@ -110,7 +112,7 @@ const handleSubmit = async (e) => {
             <>
               <form onSubmit={handleSubmit} className="space-y-6">
                 <div>
-                  <label htmlFor="login-username" className="block text-sm mb-2" style={{ color: 'var(--brand-text-secondary)' }}>Username</label>
+                  <label htmlFor="login-username" className="block text-sm mb-2" style={{ color: 'var(--brand-text-secondary)' }}>{t('login.username')}</label>
                   <div className="relative">
                     <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--brand-text-muted)' }} />
                     <input
@@ -126,14 +128,14 @@ const handleSubmit = async (e) => {
                         border: '1px solid var(--brand-input-border)',
                         color: 'var(--brand-text-primary)',
                       }}
-                      placeholder="Enter username"
+                      placeholder={t('login.enter_user')}
                       required
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="login-password" className="block text-sm mb-2" style={{ color: 'var(--brand-text-secondary)' }}>Password</label>
+                  <label htmlFor="login-password" className="block text-sm mb-2" style={{ color: 'var(--brand-text-secondary)' }}>{t('login.password')}</label>
                   <div className="relative">
                     <Lock size={18} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--brand-text-muted)' }} />
                     <input
@@ -149,7 +151,7 @@ const handleSubmit = async (e) => {
                         border: '1px solid var(--brand-input-border)',
                         color: 'var(--brand-text-primary)',
                       }}
-                      placeholder="Enter password"
+                      placeholder={t('login.enter_password')}
                       required
                     />
                   </div>
@@ -161,7 +163,7 @@ const handleSubmit = async (e) => {
                   className="w-full font-medium py-3 rounded-md transition-colors disabled:opacity-50"
                   style={{ backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }}
                 >
-                  {isLoading ? 'Signing in...' : 'Sign In'}
+                  {isLoading ? t('login.busy') : t('login.sign_in')}
                 </button>
               </form>
               <SSOButton divider />
@@ -169,21 +171,21 @@ const handleSubmit = async (e) => {
                 {smtpEnabled ? (
                   showForgot ? (
                     forgotSent ? (
-                      <p className="text-green-400">If that email is registered, a reset link has been sent.</p>
+                      <p className="text-green-400">{t('login.sent')}</p>
                     ) : (
                       <div className="space-y-2">
-                        <p>Enter your email to receive a reset link</p>
+                        <p>{t('login.enter_email')}</p>
                         {forgotError && <p role="alert" className="text-red-400">{forgotError}</p>}
                         <input
-                          aria-label="Account email"
+                          aria-label={t('login.email')}
                           type="email"
                           value={forgotEmail}
                           onChange={(e) => setForgotEmail(e.target.value)}
-                          placeholder="you@example.com"
+                          placeholder={t('login.example')}
                           className="w-full px-3 py-2 rounded-md text-sm"
                           style={{ backgroundColor: 'var(--brand-input-bg)', border: '1px solid var(--brand-input-border)', color: 'var(--brand-text-primary)' }}
                         />
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <button
                             onClick={async () => {
                               if (!forgotEmail) return
@@ -194,7 +196,7 @@ const handleSubmit = async (e) => {
                               try { await api.auth.forgotPassword(forgotEmail); setForgotSent(true) }
                               catch (err) {
                                 const detail = err instanceof Error && err.message ? err.message : ''
-                                setForgotError(`No reset link was sent. ${detail || 'Password reset is unavailable right now.'} Contact your administrator if this continues.`)
+                                setForgotError(t('login.refused', { detail: detail || t('login.reset_unavailable') }))
                               }
                               setForgotLoading(false)
                             }}
@@ -202,21 +204,21 @@ const handleSubmit = async (e) => {
                             className="flex-1 py-2 rounded-md text-sm font-medium disabled:opacity-50"
                             style={{ backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }}
                           >
-                            {forgotLoading ? 'Sending...' : 'Send Reset Link'}
+                            {forgotLoading ? t('login.sending') : t('login.send')}
                           </button>
                           <button onClick={() => setShowForgot(false)} className="px-3 py-2 rounded-md text-sm" style={{ color: 'var(--brand-text-muted)' }}>
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         </div>
                       </div>
                     )
                   ) : (
                     <button onClick={() => setShowForgot(true)} className="hover:underline" style={{ color: 'var(--brand-text-muted)' }}>
-                      Forgot your password?
+                      {t('login.forgot')}
                     </button>
                   )
                 ) : (
-                  <p>Forgot your password? Contact your administrator.</p>
+                  <p>{t('login.contact')}</p>
                 )}
               </div>
             </>
@@ -225,7 +227,7 @@ const handleSubmit = async (e) => {
 
         <div className="text-center mt-6" style={{ color: 'var(--brand-text-muted)' }}>
           <p className="text-xs">v{__APP_VERSION__}</p>
-          <p className="text-[10px] mt-1">Powered by O.D.I.N.</p>
+          <p className="text-[10px] mt-1">{t('login.powered')}</p>
         </div>
       </div>
     </main>

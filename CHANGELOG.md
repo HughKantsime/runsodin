@@ -29,7 +29,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
-- The menu, Printers, Jobs list and Dashboard now show more text in German, Spanish, Italian and Japanese.
+- The menu, Printers, printer details, Jobs list, Upload, Dashboard, Alerts, sign-in and password reset now show more text in German, Spanish, Italian and Japanese.
 - PostgreSQL backups made with ODIN 2.11.0 can be restored after a later update changes the database schema.
 - Send Test Email now tells you whether the mail server accepted the message and explains what went wrong if it did not.
 

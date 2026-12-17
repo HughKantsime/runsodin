@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { vision } from '../../api'
@@ -9,6 +10,7 @@ import { printerReport } from '../../api/vision'
  * administrators only, so everyone else gets an empty list and no link.
  */
 export default function PrinterDetectionLink({ printer }: { printer: { id: number; api_type?: string | null } }) {
+  const { t } = useTranslation()
   const bambu = printer.api_type === 'bambu'
   const { data } = useQuery({
     queryKey: ['vision-detections', 'printer-source', printer.id],
@@ -20,10 +22,9 @@ export default function PrinterDetectionLink({ printer }: { printer: { id: numbe
   const latest = bambu ? data?.items?.[0] : undefined
   // Newest first: once it has been reviewed there is nothing left to point at.
   if (!latest || latest.source !== 'printer' || !['pending', 'informational'].includes(latest.status)) return null
-  const reporter = printerReport(latest)?.fromExtruder ? 'The printer' : "The printer's camera"
   return <p className="my-2 text-sm">
     <Link className="underline" to={`/detections?source=printer&printer=${printer.id}`}>
-      {reporter} reported a problem: view the detection
+      {printerReport(latest)?.fromExtruder ? t('detail.report') : t('detail.camera')}
     </Link>
   </p>
 }

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage } from '../../utils/alertMessage'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
@@ -34,6 +35,7 @@ interface DigestStatusEntry {
 }
 
 function DigestStatusStrip() {
+  const { t, formatLocale } = useTranslation()
   // v1.8.8: surface the last quiet-hours digest delivery outcome so
   // operators see at-a-glance whether last night's digest landed.
   const { data } = useQuery<{ user_digest: DigestStatusEntry | null; org_digest: DigestStatusEntry | null }>({
@@ -51,11 +53,10 @@ function DigestStatusStrip() {
     : isSent
     ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200'
     : 'border-amber-500/30 bg-amber-500/5 text-amber-200'
+  const time = formatDate(u.window_ended_at, formatLocale)
   const label = isFailed
-    ? `Last digest (${formatDate(u.window_ended_at)}) FAILED — ${u.status.replace('failed:', '')}`
-    : isSent
-    ? `Last digest (${formatDate(u.window_ended_at)}) delivered`
-    : `Last digest (${formatDate(u.window_ended_at)}) ${u.status}`
+    ? t('alerts.digest_failed', { time, error: u.status.replace('failed:', '') })
+    : isSent ? t('alerts.delivered', { time }) : t('alerts.digest', { time, status: u.status })
   return (
     <div className={`mb-4 flex items-start gap-2 px-3 py-2 rounded-md border text-sm ${tone}`}>
       <Mail size={14} className="mt-0.5 shrink-0" />
@@ -77,21 +78,44 @@ const SEVERITY_ICON_COLORS = {
 }
 
 const SEVERITY_STYLES = {
-  critical: { bg: 'border-l-red-500', label: 'Critical' },
-  warning: { bg: 'border-l-amber-500', label: 'Warning' },
-  info: { bg: 'border-l-green-500', label: 'Info' },
+  critical: { bg: 'border-l-red-500' },
+  warning: { bg: 'border-l-amber-500' },
+  info: { bg: 'border-l-green-500' },
 }
 
-const TABS = [
-  { key: 'all', label: 'All' },
-  { key: 'unread', label: 'Unread' },
-  { key: 'critical', label: 'Critical' },
-  { key: 'warning', label: 'Warning' },
-  { key: 'info', label: 'Info' },
-  { key: 'dismissed', label: 'Dismissed' },
-]
-
 export default function Alerts() {
+  const { t, formatLocale } = useTranslation()
+  const tabs = [
+    { key: 'all', label: t('alerts.all') },
+    { key: 'unread', label: t('alerts.unread') },
+    { key: 'critical', label: t('alerts.critical') },
+    { key: 'warning', label: t('alerts.warning') },
+    { key: 'info', label: t('alerts.info') },
+    { key: 'dismissed', label: t('alerts.dismissed') },
+  ]
+  const typeLabels: Record<AlertType, string> = {
+    print_started: t('alert_type.print_started'),
+    print_complete: t('alert_type.print_complete'),
+    print_failed: t('alert_type.print_failed'),
+    print_paused: t('alert_type.print_paused'),
+    print_cancelled: t('alert_type.print_cancelled'),
+    printer_error: t('alert_type.printer_error'),
+    printer_offline: t('alert_type.printer_offline'),
+    spool_low: t('alerts.spool_low'),
+    maintenance_overdue: t('alert_type.maintenance_overdue'),
+    job_submitted: t('alert_type.job_submitted'),
+    job_approved: t('alert_type.job_approved'),
+    job_rejected: t('alert_type.job_rejected'),
+    spaghetti_detected: t('alert_type.spaghetti_detected'),
+    first_layer_issue: t('alert_type.first_layer_issue'),
+    detachment_detected: t('alert_type.detachment_detected'),
+    first_layer_done: t('alert_type.first_layer_done'),
+    bed_cooled: t('alert_type.bed_cooled'),
+    queue_added: t('alert_type.queue_added'),
+    queue_skipped: t('alert_type.queue_skipped'),
+    queue_failed_start: t('alert_type.queue_failed_start'),
+    audit_integrity: t('alert_type.audit_integrity'),
+  }
   const foundry = useFoundry()
   const [searchParams, setSearchParams] = useSearchParams()
   const typeParam = searchParams.get('alert_type')
@@ -181,7 +205,7 @@ export default function Alerts() {
       await alertsApi.markRead(alertId)
       setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
     } catch (err: any) {
-      toast.error('Failed to mark alert as read')
+      toast.error(t('alerts.read_failed'))
     }
   }
 
@@ -197,7 +221,7 @@ export default function Alerts() {
       setOffset(prev => Math.max(0, prev - 1))
       window.dispatchEvent(new Event('odin:alerts-changed'))
     } catch {
-      toast.error('Failed to delete alert')
+      toast.error(t('alerts.delete_failed'))
     } finally {
       pendingDeletes.current.delete(alertId)
       setDeletingIds(new Set(pendingDeletes.current))
@@ -213,7 +237,7 @@ export default function Alerts() {
       setOffset(prev => Math.max(0, prev - 1))
       window.dispatchEvent(new Event('odin:alerts-changed'))
     } catch (err: any) {
-      toast.error('Failed to dismiss alert')
+      toast.error(t('alerts.dismiss_failed'))
     }
   }
 
@@ -227,15 +251,15 @@ export default function Alerts() {
     try {
       const receipt = await fetchAPI<ControlReceipt>(`/printers/${alert.printer_id}/resume`, { method: 'POST' })
       if (!receipt?.success) {
-        toast.error('Resume was not confirmed. Check the printer.')
+        toast.error(t('alerts.resume_check'))
         return
       }
       try { await alertsApi.markRead(alert.id) } catch { /* read failure is non-blocking */ }
       setAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, is_read: true } : a))
-      toast.success(receipt?.message || 'Resume requested.')
+      toast.success(receipt?.message || t('alerts.requested'))
       void controlPrinters.refetch()
     } catch (err: any) {
-      toast.error('Resume failed: ' + (err?.message || 'Unknown error'))
+      toast.error(t('alerts.failed', { error: err?.message || t('common.unknown_error') }))
     } finally {
       setActionLoading(null)
     }
@@ -248,21 +272,21 @@ export default function Alerts() {
       await alertsApi.markAllRead()
       setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
     } catch (err: any) {
-      toast.error('Failed to mark all alerts as read')
+      toast.error(t('alerts.all_failed'))
     }
   }
 
   const getActionLink = (alert) => {
-    if (alert.metadata_json?.kind === 'disk_space_low') return { label: 'View Timelapses', path: '/timelapses' }
+    if (alert.metadata_json?.kind === 'disk_space_low') return { label: t('alerts.timelapses'), path: '/timelapses' }
     if (ADMIN_DATABASE_ALERT_KINDS.has(alert.metadata_json?.kind)) {
-      return { label: 'Database Backups', path: '/settings?tab=system#backups' }
+      return { label: t('alerts.backups'), path: '/settings?tab=system#backups' }
     }
-    if (alert.metadata_json?.restart_question_id && alert.printer_id) return { label: 'Confirm print in Dispatch Recovery', path: `/printers/${alert.printer_id}#dispatch-recovery` }
-    if (alert.job_id) return { label: 'View Job', path: '/jobs' }
-    if (alert.metadata_json?.kind === 'demand_short') return { label: 'View Demand', path: '/spools?view=demand' }
-    if (alert.spool_id) return { label: 'View Spool', path: '/spools' }
-    if (alert.printer_id) return { label: 'View Printer', path: '/printers' }
-    if (alert.alert_type === 'maintenance_overdue') return { label: 'View Maintenance', path: '/maintenance' }
+    if (alert.metadata_json?.restart_question_id && alert.printer_id) return { label: t('alerts.confirm'), path: `/printers/${alert.printer_id}#dispatch-recovery` }
+    if (alert.job_id) return { label: t('alerts.job'), path: '/jobs' }
+    if (alert.metadata_json?.kind === 'demand_short') return { label: t('alerts.demand'), path: '/spools?view=demand' }
+    if (alert.spool_id) return { label: t('alerts.spool'), path: '/spools' }
+    if (alert.printer_id) return { label: t('alerts.printer'), path: '/printers' }
+    if (alert.alert_type === 'maintenance_overdue') return { label: t('alerts.maintenance'), path: '/maintenance' }
     return null
   }
 
@@ -304,7 +328,7 @@ export default function Alerts() {
   const runGroupAction = async (
     ids: number[],
     call: (id: number) => Promise<unknown>,
-    verb: string,
+    action: 'read' | 'dismiss',
     onDone: (done: number[]) => void,
   ) => {
     if (groupBusyRef.current) return
@@ -320,7 +344,8 @@ export default function Alerts() {
       }
       if (done.length > 0) onDone(done)
       if (done.length < ids.length) {
-        toast.error(`Failed to ${verb} ${ids.length - done.length} of ${ids.length} alerts`)
+        const counts = { count: ids.length, failed: ids.length - done.length }
+        toast.error(action === 'read' ? t('alerts.group_read_failed', counts) : t('alerts.group_dismiss_failed', counts))
       }
     } finally {
       groupBusyRef.current = false
@@ -335,7 +360,7 @@ export default function Alerts() {
   reloadRef.current = () => { void loadAlerts(true) }
 
   const handleGroupMarkRead = (ids: number[]) =>
-    runGroupAction(ids, id => alertsApi.markRead(id), 'mark read', () => {
+    runGroupAction(ids, id => alertsApi.markRead(id), 'read', () => {
       reloadRef.current()
       window.dispatchEvent(new Event('odin:alerts-changed'))
     })
@@ -348,14 +373,14 @@ export default function Alerts() {
 
   // Per-alert action buttons, shared by single rows and group members.
   const renderActions = (alert) => (
-    <div className="flex items-center gap-1 shrink-0">
+    <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
       {alert.alert_type === 'job_submitted' && !alert.is_read && alert.job_id && (
         <>
           <button
             onClick={() => handleApproveFromAlert(alert)}
             disabled={actionLoading === alert.id}
             className="p-1.5 rounded-md transition-colors hover:bg-green-900/50 text-green-400"
-            title="Approve Job"
+            title={t('alerts.approve')}
           >
             <CheckCircle size={14} />
           </button>
@@ -363,7 +388,7 @@ export default function Alerts() {
             onClick={() => setRejectingAlertJobId(rejectingAlertJobId === alert.id ? null : alert.id)}
             disabled={actionLoading === alert.id}
             className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-red-400"
-            title="Reject Job"
+            title={t('alerts.reject')}
           >
             <XCircle size={14} />
           </button>
@@ -380,14 +405,14 @@ export default function Alerts() {
       )}
       {/* v1.8.8: one-click "false alarm — resume" on
           vision auto-pause alerts. */}
-      {VISION_ALERT_TYPES.has(alert.alert_type) && pendingMessage(printerFor(alert)) && <span>{pendingMessage(printerFor(alert))}</span>}
+      {VISION_ALERT_TYPES.has(alert.alert_type) && pendingMessage(printerFor(alert), t) && <span>{pendingMessage(printerFor(alert), t)}</span>}
       {VISION_ALERT_TYPES.has(alert.alert_type) && !alert.is_read && alert.printer_id && (
-        printerFor(alert)?.unavailable_controls?.includes('resume') ? <span>{unavailableMessage('resume')}</span> :
+        printerFor(alert)?.unavailable_controls?.includes('resume') ? <span>{unavailableMessage('resume', t)}</span> :
         <button
           onClick={() => handleResumeFromAlert(alert)}
           disabled={actionLoading === alert.id || activeControl(printerFor(alert))?.action === 'resume'}
           className="p-1.5 rounded-md transition-colors hover:bg-green-900/40 text-green-400"
-          title={'False alarm — ' + controlLabel(printerFor(alert), 'resume') + ' print'}
+          title={t('alerts.resume', { action: controlLabel(printerFor(alert), 'resume', t) })}
         >
           <CheckCircle size={14} />
         </button>
@@ -396,7 +421,7 @@ export default function Alerts() {
         <button
           onClick={() => handleMarkRead(alert.id)}
           className="p-1.5 rounded-md transition-colors hover:bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]"
-          title="Mark read"
+          title={t('alerts.read')}
         >
           <Check size={14} />
         </button>
@@ -405,8 +430,8 @@ export default function Alerts() {
         <button
           onClick={() => handleDelete(alert.id)}
           disabled={deletingIds.has(alert.id)}
-          aria-label="Delete alert"
-          title="Delete alert"
+          aria-label={t('alerts.delete')}
+          title={t('alerts.delete')}
           className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-[var(--brand-text-muted)] hover:text-red-400 disabled:opacity-50"
         >
           <Trash2 size={14} />
@@ -416,7 +441,7 @@ export default function Alerts() {
         <button
           onClick={() => handleDismiss(alert.id)}
           className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-[var(--brand-text-muted)] hover:text-red-400"
-          title="Dismiss"
+          title={t('alerts.dismiss')}
         >
           <X size={14} />
         </button>
@@ -426,13 +451,13 @@ export default function Alerts() {
 
   const renderRejectForm = (alert) => rejectingAlertJobId === alert.id && (
     <div className="mt-3 pt-3 px-4 pb-4 border-t border-[var(--brand-card-border)]">
-      <label className="block text-xs text-[var(--brand-text-muted)] mb-1">Rejection reason (required):</label>
-      <div className="flex gap-2">
+      <label className="block text-xs text-[var(--brand-text-muted)] mb-1">{t('alerts.reason')}</label>
+      <div className="flex flex-wrap gap-2">
         <input
           type="text"
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}
-          placeholder="e.g., Too much filament — please re-slice with 10% infill"
+          placeholder={t('alerts.example')}
           className="flex-1 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm text-white"
           autoFocus
           onKeyDown={(e) => e.key === 'Enter' && rejectReason.trim() && handleRejectFromAlert(alert)}
@@ -443,14 +468,14 @@ export default function Alerts() {
           onClick={() => handleRejectFromAlert(alert)}
           disabled={!rejectReason.trim() || actionLoading === alert.id}
         >
-          Reject
+          {t('outcome.reject')}
         </Button>
         <Button
           variant="tertiary"
           size="sm"
           onClick={() => { setRejectingAlertJobId(null); setRejectReason('') }}
         >
-          Cancel
+          {t('common.cancel')}
         </Button>
       </div>
     </div>
@@ -459,30 +484,31 @@ export default function Alerts() {
   const unreadCount = alerts.filter(a => !a.is_read).length
 
   return (
-    <div className="p-4 md:p-6 max-w-4xl mx-auto">
+    <div className="p-4 md:p-6 max-w-4xl mx-auto [overflow-wrap:anywhere]">
       <PageHeader
         icon={Bell}
-        title="Alerts"
-        subtitle={unreadCount > 0 ? `${unreadCount} unread` : undefined}
+        helpLabel={t('alerts.config')}
+        title={t('alerts.title')}
+        subtitle={unreadCount > 0 ? t('alerts.unread_count', { count: unreadCount }) : undefined}
       >
         {unreadCount > 0 && (
           <Button size="sm" onClick={handleMarkAllRead}>
-            Mark all read
+            {t('alerts.read_all')}
           </Button>
         )}
       </PageHeader>
 
       <DigestStatusStrip />
 
-      <label className="mb-3 flex items-center gap-2">Alert type
+      <label className="mb-3 flex flex-wrap items-center gap-2">{t('alerts.type')}
         <select value={alertType || ''} onChange={event => updateSearchParams({ alert_type: event.target.value })}
-          className="min-h-11 rounded-md border bg-[var(--brand-surface)] px-2">
-          <option value="">All types</option>
-          {Object.entries(alertTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          className="min-h-11 max-w-full rounded-md border bg-[var(--brand-surface)] px-2">
+          <option value="">{t('alerts.types')}</option>
+          {Object.entries(typeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
       <ScrollTabs className="flex gap-1 mb-6 p-1 rounded-md max-sm:overflow-x-auto" style={{ backgroundColor: 'var(--brand-sidebar-bg)' }} fadeClassName="from-[var(--brand-sidebar-bg)]">
-        {TABS.map(tab => (
+        {tabs.map(tab => (
           <button
             key={tab.key}
             onClick={() => handleTabChange(tab.key)}
@@ -500,11 +526,11 @@ export default function Alerts() {
 
       <div className="space-y-3">
         {loading && alerts.length === 0 ? (
-          <PageState kind="loading" className="text-center py-12" style={{ color: 'var(--brand-text-muted)' }}>Loading alerts...</PageState>
+          <PageState kind="loading" className="text-center py-12" style={{ color: 'var(--brand-text-muted)' }}>{t('alerts.loading')}</PageState>
         ) : alerts.length === 0 ? (
           <EmptyState
             icon={Bell}
-            title="No alerts to show"
+            title={t('alerts.empty')}
           />
         ) : (
           // Grouping runs on the rows loaded so far only (this page paginates with
@@ -541,20 +567,20 @@ export default function Alerts() {
                 }}
               >
                 <div className="p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex gap-3 min-w-0 flex-1">
+                  <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
+                    <div className="flex gap-3 min-w-0 max-w-full flex-1">
                       {(() => { const SevIcon = alertTypeIcons[alert.alert_type] || SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
                         <AlertTitle title={alert.title} />
                         {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}
                         {alert.message && (
                           <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                            {alertMessage(alert)}
+                            {t.locale === 'en' ? alertMessage(alert) : alert.message}
                           </p>
                         )}
-                        <div className="flex items-center gap-3 mt-2">
+                        <div className="flex flex-wrap items-center gap-3 mt-2">
                           <span className="text-[10px]" style={{ color: 'var(--brand-text-muted)' }}>
-                            {formatDate(alert.created_at)}
+                            {formatDate(alert.created_at, formatLocale)}
                           </span>
                           {alert.printer_name && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-md" style={{
@@ -585,7 +611,7 @@ export default function Alerts() {
             onClick={() => loadAlerts(false)}
             loading={loading}
           >
-            Load more...
+            {t('alerts.more')}
           </Button>
         </div>
       )}

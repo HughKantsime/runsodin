@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { Check, Circle } from 'lucide-react'
@@ -5,6 +6,7 @@ import { auth } from '../../api'
 import toast from 'react-hot-toast'
 
 export default function ResetPassword() {
+  const { t } = useTranslation()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const token = searchParams.get('token') || ''
@@ -30,10 +32,10 @@ export default function ResetPassword() {
     try {
       await auth.resetPassword(token, password)
       setDone(true)
-      toast.success('Password updated — please log in')
+      toast.success(t('reset.updated'))
       setTimeout(() => navigate('/login'), 2000)
     } catch (err: any) {
-      toast.error(err.message || 'Reset failed — link may be expired')
+      toast.error(err.message || t('reset.failed'))
     } finally {
       setLoading(false)
     }
@@ -43,8 +45,8 @@ export default function ResetPassword() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--brand-content-bg)]">
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-8 max-w-sm w-full text-center">
-          <p className="text-[var(--brand-text-secondary)]">Invalid or missing reset token.</p>
-          <a href="/login" className="text-[var(--brand-primary)] hover:underline text-sm mt-2 block">Back to login</a>
+          <p className="text-[var(--brand-text-secondary)]">{t('reset.invalid')}</p>
+          <a href="/login" className="text-[var(--brand-primary)] hover:underline text-sm mt-2 block">{t('reset.back')}</a>
         </div>
       </div>
     )
@@ -53,17 +55,17 @@ export default function ResetPassword() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--brand-content-bg)]">
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-8 max-w-sm w-full">
-        <h1 className="text-xl font-semibold mb-6 text-center" style={{ color: 'var(--brand-text-primary)' }}>Reset Password</h1>
+        <h1 className="text-xl font-semibold mb-6 text-center" style={{ color: 'var(--brand-text-primary)' }}>{t('reset.title')}</h1>
 
         {done ? (
           <div className="text-center">
-            <p className="text-green-400 mb-2">Password updated successfully.</p>
-            <p className="text-[var(--brand-text-muted)] text-sm">Redirecting to login...</p>
+            <p className="text-green-400 mb-2">{t('reset.success')}</p>
+            <p className="text-[var(--brand-text-muted)] text-sm">{t('reset.redirect')}</p>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">New Password</label>
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('reset.password')}</label>
               <input
                 type="password"
                 value={password}
@@ -74,7 +76,7 @@ export default function ResetPassword() {
               />
             </div>
             <div>
-              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Confirm Password</label>
+              <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('reset.confirm')}</label>
               <input
                 type="password"
                 value={confirm}
@@ -86,11 +88,11 @@ export default function ResetPassword() {
 
             <div className="space-y-1 text-xs">
               {[
-                ['length', '8+ characters'],
-                ['upper', 'Uppercase letter'],
-                ['lower', 'Lowercase letter'],
-                ['number', 'Number'],
-                ['match', 'Passwords match'],
+                ['length', t('reset.length')],
+                ['upper', t('reset.upper')],
+                ['lower', t('reset.lower')],
+                ['number', t('reset.number')],
+                ['match', t('reset.match')],
               ].map(([key, label]) => (
                 <div key={key} className={`flex items-center gap-1.5 ${checks[key] ? 'text-green-400' : 'text-[var(--brand-text-muted)]'}`}>
                   {checks[key] ? <Check size={12} /> : <Circle size={12} />} {label}
@@ -104,7 +106,7 @@ export default function ResetPassword() {
               className="w-full py-2 rounded-md text-white text-sm font-medium disabled:opacity-50 transition-colors"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
-              {loading ? 'Resetting...' : 'Reset Password'}
+              {loading ? t('reset.busy') : t('reset.title')}
             </button>
           </form>
         )}

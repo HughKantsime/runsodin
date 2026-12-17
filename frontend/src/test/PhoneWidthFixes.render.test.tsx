@@ -1,3 +1,5 @@
+import Upload from '../pages/jobs/Upload'
+import PrinterDetail from '../pages/printers/PrinterDetail'
 import { I18nProvider } from '../contexts/I18nContext'
 import NeedsYouBanner from '../components/foundry/NeedsYouBanner'
 import { translator } from '../i18n/translate'
@@ -90,8 +92,8 @@ const correction = { by: 'Operator', at: '2026-11-14T12:00:00Z', reason_label: '
 const noop = () => {}
 let browser: Browser
 let css: string
-function mount(children: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })) {
-  return render(<QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>)
+function mount(children: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } }), path = '/') {
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>{children}</MemoryRouter></QueryClientProvider>)
 }
 
 const src = join(process.cwd(), 'src')
@@ -190,6 +192,54 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['de', 'it'] as const)('fits %s upload and printer detail at 360 and 1280 px', async locale => {
+    const t = translator(locale)
+    localStorage.setItem('odin-locale', locale)
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
+    vi.spyOn(libraryFolders, 'list').mockResolvedValue({ configured: false, folders: [] })
+    vi.spyOn(apiModule.printers, 'powerBlockers').mockResolvedValue([])
+    vi.spyOn(apiModule.printers, 'dispatchRecovery').mockResolvedValue({ state: 'no_retained_claim', release_available: false })
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const family of ['classic', 'foundry']) {
+        document.documentElement.dataset.themeFamily = family
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } })
+        client.setQueryData(['jobs', 'foundry', undefined, null, true], [])
+        client.setQueryData(['alerts', 'foundry'], [])
+        client.setQueryData(['print-jobs', 'foundry-running'], [])
+        client.setQueryData(['printer-maintenance', 3], { state: 'ok' })
+        client.setQueryData(['printer', '3'], { id: 3, name: 'Orion', api_type: 'octoprint', gcode_state: 'IDLE',
+          last_seen: new Date().toISOString(), filament_slots: [], tags: [], real_print_times: { factor: 1.25, samples: 12 } })
+        client.setQueryData(['printer-telemetry', '3'], [{ nozzle_temp: 205, bed_temp: 65, speed: 100 }])
+        client.setQueryData(['printer-jobs', '3'], [])
+        client.setQueryData(['print-files'], [{ id: 1, filename: 'Orion.3mf', total_weight_grams: 90, job_id: 1 }])
+        client.setQueryData(['library-folders', undefined, null], { folders: [{ id: 1, name: 'Files' }] })
+        const view = mount(<I18nProvider>
+          <Upload />
+          <Routes><Route path="/:id" element={<PrinterDetail />} /></Routes>
+        </I18nProvider>, client, '/3')
+        await screen.findByText(t('detail.back'))
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
+          for (const label of [t('upload.heading'), t('upload.target'), t('upload.or_click'), t('upload.recent'), t('folder.choose'),
+            t('detail.back'), t('support.experimental'), t('support.allow'), t('rack.no_report'), t('detail.info')]) {
+            const line = page.getByText(label, { exact: true }).first()
+            expect(await line.isVisible(), label).toBe(true)
+            expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), label).toBe(true)
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        }
+        view.unmount()
+        client.clear()
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  })
 
   it.each(['de', 'it'] as const)('fits %s printer alerts, cards and job controls at 360 and 1280 px', async locale => {
     const t = translator(locale)

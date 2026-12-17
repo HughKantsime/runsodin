@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import useWebRTC from '../../hooks/useWebRTC'
@@ -8,21 +9,23 @@ import type { Camera, Printer, PrintJob } from '../../types'
 import { activePrint, number, useFloorData } from './data'
 
 export function CameraFeed({ camera, printer, job }: { camera: Camera; printer?: Printer; job?: PrintJob }) {
+  const { t } = useTranslation()
   const { videoRef, status, fallback, retry } = useWebRTC(camera.id)
   const [stream, setStream] = useState<FallbackState>({ transport: 'mjpeg', live: false, failed: false })
   const live = fallback ? stream.live : status === 'live'
-  const transport = fallback ? (stream.transport === 'mjpeg' ? 'MJPEG' : 'Snapshots') : 'WebRTC'
+  const transport = fallback ? (stream.transport === 'mjpeg' ? 'MJPEG' : t('camera.snapshots')) : 'WebRTC'
   const failed = fallback ? stream.failed : ['error', 'disconnected'].includes(status)
-  return <div className="f-camera-feed" aria-label={`${camera.name || 'Printer'} camera`}>
+  return <div className="f-camera-feed" aria-label={t('camera.name', { name: camera.name || t('common.printer') })}>
     <video ref={videoRef} autoPlay playsInline muted />
     <CameraFallback cameraId={camera.id} active={!!fallback} onState={setStream} hideUnavailable />
-    <div className="f-camera-overlay f-mono"><span>{live ? 'LIVE' : failed ? 'Unavailable' : fallback && stream.transport === 'snapshot' ? 'Snapshot' : 'Connecting'} · {camera.name} · {transport}</span>
-      <span>{[job?.awaiting_confirmation ? 'Waiting for print confirmation in Dispatch Recovery.' : number(job?.progress_percent) ? `${job.progress_percent}%` : '', !job?.awaiting_confirmation && number(job?.current_layer) && number(job?.total_layers) ? `L ${job.current_layer}/${job.total_layers}` : '', number(printer?.nozzle_temp) ? `Nozzle ${Math.round(printer.nozzle_temp)}°` : ''].filter(Boolean).join(' · ')}</span>
+    <div className="f-camera-overlay f-mono"><span>{live ? t('camera.live') : failed ? t('camera.unavailable') : fallback && stream.transport === 'snapshot' ? t('camera.snapshot') : t('camera.connecting')} · {camera.name} · {transport}</span>
+      <span>{[job?.awaiting_confirmation ? t('floor.confirmation') : number(job?.progress_percent) ? `${job.progress_percent}%` : '', !job?.awaiting_confirmation && number(job?.current_layer) && number(job?.total_layers) ? t('camera.layer', { current: job.current_layer, total: job.total_layers }) : '', number(printer?.nozzle_temp) ? t('floor.nozzle', { temp: Math.round(printer.nozzle_temp) }) : ''].filter(Boolean).join(' · ')}</span>
     </div>
-    {failed && <div className="f-camera-empty"><p role="status">Camera unavailable. Check the camera connection.</p><button className="f-button" type="button" onClick={retry}>Retry camera</button></div>}
+    {failed && <div className="f-camera-empty"><p role="status">{t('camera.check')}</p><button className="f-button" type="button" onClick={retry}>{t('camera.retry')}</button></div>}
   </div>
 }
 export default function CameraView({ cameras, printers = [], prints = [], initialId }: { cameras: Camera[]; printers?: Printer[]; prints?: PrintJob[]; initialId?: number }) {
+  const { t } = useTranslation()
   const [selection, select] = useState<number | 'wall'>(initialId || cameras[0]?.id)
   const root = useRef<HTMLElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
@@ -57,12 +60,12 @@ export default function CameraView({ cameras, printers = [], prints = [], initia
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
       else if (root.current?.requestFullscreen) await root.current.requestFullscreen()
-      else setError('Full screen is unavailable in this browser.')
-    } catch { setError('Could not open full screen.') }
+      else setError(t('camera.unsupported'))
+    } catch { setError(t('camera.failed')) }
   }
-  if (!cameras.length) return <p>No cameras available.</p>
-  return <section ref={root} className="f-camera-view" aria-label="Cameras">
-    <div className="f-camera-toolbar"><div ref={tabs} className="f-camera-tabs" role="group" aria-label="Choose camera">{cameras.map(camera => <button type="button" key={camera.id} aria-pressed={selected === camera.id} onClick={() => select(camera.id)}>{camera.name}{isPausedState(printers.find(p => p.id === camera.id)) ? ' · paused' : ''}</button>)}<button type="button" aria-pressed={selected === 'wall'} onClick={() => select('wall')}>Wall</button></div><button type="button" onClick={fullscreen}>Full screen</button></div>
+  if (!cameras.length) return <p>{t('camera.none')}</p>
+  return <section ref={root} className="f-camera-view" aria-label={t('cameras.title')}>
+    <div className="f-camera-toolbar"><div ref={tabs} className="f-camera-tabs" role="group" aria-label={t('camera.choose')}>{cameras.map(camera => <button type="button" key={camera.id} aria-pressed={selected === camera.id} onClick={() => select(camera.id)}>{isPausedState(printers.find(p => p.id === camera.id)) ? t('camera.paused', { name: camera.name }) : camera.name}</button>)}<button type="button" aria-pressed={selected === 'wall'} onClick={() => select('wall')}>{t('camera.wall')}</button></div><button type="button" onClick={fullscreen}>{t('camera.full')}</button></div>
     {error && <p role="status">{error}</p>}
     <div className={selected === 'wall' ? 'f-camera-wall' : ''}>{cameras.filter(camera => selected === 'wall' || camera.id === selected).map(camera => {
       const printer = printers.find(p => p.id === camera.id)

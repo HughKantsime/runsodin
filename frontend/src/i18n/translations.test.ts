@@ -111,6 +111,46 @@ const screens = [
   'components/jobs/StopPrintLink.tsx',
   'components/jobs/PrintOutcomePrompt.tsx',
   'pages/dashboard/Dashboard.tsx',
+  'components/foundry/CameraView.tsx',
+  'components/printers/CameraFallback.tsx',
+  'components/auth/LoginContinuation.tsx',
+  'components/auth/RecoveryCodes.tsx',
+  'components/auth/SSOButton.tsx',
+  'components/inventory/PrinterGramReading.tsx',
+  'components/jobs/CompletionSummary.tsx',
+  'components/jobs/LibraryFolderPicker.tsx',
+  'components/jobs/PrintFailureControl.tsx',
+  'components/jobs/PrintFailureForm.tsx',
+  'components/models/FileFacts.tsx',
+  'components/printers/ActiveHms.tsx',
+  'components/printers/AmsDryingControls.tsx',
+  'components/printers/DispatchRecoveryPanel.tsx',
+  'components/printers/FilamentSlotEditor.tsx',
+  'components/printers/InstalledNozzles.tsx',
+  'components/printers/MaintenanceBanner.tsx',
+  'components/printers/PowerBlockerCard.tsx',
+  'components/printers/PrintTimeComparison.tsx',
+  'components/printers/PrinterDetectionLink.tsx',
+  'components/printers/PrinterPanels.tsx',
+  'components/printers/ReadTags.tsx',
+  'components/printers/RestartQuestion.tsx',
+  'components/printers/SkipObjectsDialog.tsx',
+  'components/printers/SupportLevel.tsx',
+  'components/printers/TrayIdentityConfirm.tsx',
+  'components/printers/TraySettings.tsx',
+  'components/shared/ControlledAudience.tsx',
+  'components/shared/ControlledPart.tsx',
+  'components/shared/ControlledRetention.tsx',
+  'components/ui/PageHeader.tsx',
+  'components/ui/SpoolRing.tsx',
+  'components/ui/StatusBadge.tsx',
+  'pages/auth/Login.tsx',
+  'pages/auth/ResetPassword.tsx',
+  'pages/jobs/Upload.tsx',
+  'pages/notifications/AlertGroupRow.tsx',
+  'pages/notifications/AlertTitle.tsx',
+  'pages/notifications/Alerts.tsx',
+  'pages/printers/PrinterDetail.tsx',
 ]
 
 function walk(node: ts.Node, visit: (child: ts.Node) => void) {
@@ -137,10 +177,10 @@ it('resolves all literal translation calls and uses every new key', () => {
   expect(added.filter(key => !used.has(key.replace(plural, '')))).toEqual([])
 })
 
-// Theme names, hardware abbreviations, priority prefix and the close glyph.
+// Theme and hardware names, units, version and count prefixes, priority and close glyph.
 const exceptions = new Set(['Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
-  'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker'])
-const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel'])
+  'Bambu', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x'])
+const attributes = new Set(['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'description', 'subtitle', 'message', 'confirmText', 'submitLabel', 'cancelText', 'closeLabel', 'clearLabel', 'helpLabel', 'text'])
 
 it('keeps visible English out of the daily screens', () => {
   const violations: string[] = []
@@ -161,7 +201,14 @@ it('keeps visible English out of the daily screens', () => {
         expression(node.whenFalse)
       } else if (ts.isBinaryExpression(node)) expression(node.right)
     }
-    walk(source, node => {
+    // Only the embedded camera controls appear on Printer Detail. The Cameras route is separate.
+    const roots = file === 'components/foundry/CameraView.tsx'
+      ? source.statements.filter(node => !ts.isFunctionDeclaration(node) || node.name?.text !== 'FoundryCameras')
+      : [source]
+    for (const root of roots) walk(root, node => {
+      if (ts.isCallExpression(node) && /^(toast(?:\.(?:error|success))?|setError|setNotice|setMessage|setForgotError|setCatalogueError)$/.test(node.expression.getText())) {
+        if (node.arguments[0]) expression(node.arguments[0])
+      }
       if (ts.isJsxText(node)) check(node, node.text)
       if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) expression(node.expression)
       if (!ts.isJsxAttribute(node) || !attributes.has(node.name.getText()) || !node.initializer) return

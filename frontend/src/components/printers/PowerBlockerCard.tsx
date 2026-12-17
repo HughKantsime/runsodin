@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { printers } from '../../api'
@@ -8,30 +9,29 @@ import { Button, Card, Modal } from '../ui'
 import DispatchRecoveryPanel from './DispatchRecoveryPanel'
 
 type VisibleBlock = Extract<PowerBlocker, { redacted: false }>
-const readings = {
-  on: 'The plug reports ON',
-  off: 'The plug reports OFF',
-  unreadable: 'ODIN could not read the plug.',
-  settings_changed: 'The plug settings changed after this command. ODIN is not reading the new plug.',
-  not_readable_mqtt: 'ODIN cannot read MQTT plugs.',
-}
-const localTime = (stamp: string) => new Date(stamp).toLocaleString()
 
 type Selection = { printerId: number; operation: string; revision: number }
 type Submission = { selection: Selection; phrase: string }
 
 function Reading({ printerId, operation }: Pick<Selection, 'printerId' | 'operation'>) {
+  const { t, formatLocale } = useTranslation()
   const state = useQuery({
     queryKey: ['blocked-plug', printerId, operation],
     queryFn: () => printers.blockedPlugState(printerId, operation),
     retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnMount: 'always',
   })
   const value = state.isError ? 'unreadable' : state.data?.state ?? 'unreadable'
-  const readAt = new Date(state.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  const readAt = new Date(state.dataUpdatedAt).toLocaleTimeString(formatLocale ?? [], { hour: '2-digit', minute: '2-digit', hour12: false })
+  const readings = {
+    on: t('plug.on', { time: readAt }),
+    off: t('plug.off', { time: readAt }),
+    unreadable: t('plug.unreadable'),
+    settings_changed: t('plug.changed'),
+    not_readable_mqtt: t('plug.mqtt'),
+  }
   return <div className="flex flex-wrap items-center gap-2">
-    <p role="status">{state.isFetching ? 'Reading the plug…' : value === 'on' || value === 'off'
-      ? `${readings[value]} (read at ${readAt}).` : readings[value]}</p>
-    <Button variant="ghost" disabled={state.isFetching} onClick={() => void state.refetch()}>Read again</Button>
+    <p role="status">{state.isFetching ? t('plug.reading') : readings[value]}</p>
+    <Button variant="ghost" disabled={state.isFetching} onClick={() => void state.refetch()}>{t('plug.again')}</Button>
   </div>
 }
 
@@ -39,22 +39,24 @@ function Block({ printerId, item, clear, waitRef }: {
   waitRef?: Ref<HTMLParagraphElement>
   printerId: number; item: VisibleBlock; clear: (item: VisibleBlock) => void
 }) {
+  const { t, formatLocale } = useTranslation()
   const phone = useMediaQuery('(max-width: 639px)')
   const seconds = item.seconds_remaining
-  const origin = item.automatic ? (item.command === 'OFF' ? 'automatic, after a print' : 'automatic') : 'manual'
+  const origin = item.automatic ? (item.command === 'OFF' ? t('plug.after') : t('plug.auto')) : t('plug.manual')
   return <Card className="mb-4 min-w-0 space-y-2 break-words text-sm">
-    <h2 className="font-medium">ODIN MAY have sent Power {item.command} to the plug at {localTime(item.command_started_at)} ({origin}).</h2>
-    <p>ODIN does not know whether the plug switched, or whether a copy of that command is still on its way.</p>
-    <p>{item.blocks_dispatch ? 'Print starts and plug control are paused for this printer.' : 'Manual control of this plug is paused.'}</p>
+    <h2 className="font-medium">{t('plug.possible', { command: item.command, time: new Date(item.command_started_at).toLocaleString(formatLocale), origin })}</h2>
+    <p>{t('plug.uncertain')}</p>
+    <p>{item.blocks_dispatch ? t('plug.paused') : t('plug.control')}</p>
     {item.can_attest && <Reading printerId={printerId} operation={item.operation} />}
     {seconds === null ? <p ref={waitRef} tabIndex={-1}>{item.wait_message}</p>
-      : seconds > 0 && <p ref={waitRef} tabIndex={-1}>Wait {Math.floor(seconds / 60)} min {seconds % 60} s. {item.wait_message}</p>}
-    {!item.can_attest ? <p>Ask an administrator.</p> : phone ? <p>Clear this from ODIN on a computer.</p>
-      : <Button disabled={seconds !== 0} onClick={() => clear(item)}>Clear this block</Button>}
+      : seconds > 0 && <p ref={waitRef} tabIndex={-1}>{t('plug.wait', { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })} {item.wait_message}</p>}
+    {!item.can_attest ? <p>{t('plug.ask')}</p> : phone ? <p>{t('plug.computer')}</p>
+      : <Button disabled={seconds !== 0} onClick={() => clear(item)}>{t('plug.clear')}</Button>}
   </Card>
 }
 
 export default function PowerBlockerCard({ printerId }: { printerId: number }) {
+  const { t, formatLocale } = useTranslation()
   const client = useQueryClient()
   const phone = useMediaQuery('(max-width: 639px)')
   const [selected, setSelected] = useState<Selection | null>(null)
@@ -86,8 +88,8 @@ export default function PowerBlockerCard({ printerId }: { printerId: number }) {
     retry: false,
     onSuccess: (result, { selection }) => {
       setNotice({ printerId: selection.printerId, message: result.status === 'already_cleared'
-        ? `${result.attested_by_name} already cleared this block at ${localTime(result.attested_at)}.`
-        : result.status === 'finished_by_odin' ? 'ODIN already finished this command.' : 'Block cleared. ODIN recorded your name.' })
+        ? t('plug.already', { name: result.attested_by_name, time: new Date(result.attested_at).toLocaleString(formatLocale) })
+        : result.status === 'finished_by_odin' ? t('plug.finished') : t('plug.cleared') })
     },
     onError: (error: ApiError, { selection }) => {
       const detail = error.detail as { code?: string; seconds_remaining?: number; message?: string } | undefined
@@ -104,7 +106,7 @@ export default function PowerBlockerCard({ printerId }: { printerId: number }) {
         setNotice(selection)
         return
       }
-      setNotice({ printerId: selection.printerId, message: error.message || 'ODIN could not confirm the change. Check the block again.' })
+      setNotice({ printerId: selection.printerId, message: error.message || t('plug.failed') })
     },
     onSettled: async (_, __, { selection }) => {
       setSelected(current => current === selection ? null : current)
@@ -122,31 +124,31 @@ export default function PowerBlockerCard({ printerId }: { printerId: number }) {
   }
   return <>
     {notice?.printerId === printerId && 'message' in notice && <p role="status" ref={resultRef} tabIndex={-1} className="mb-4 text-sm">{notice.message}</p>}
-    {query.isError && <p role="alert" className="mb-4 text-sm">ODIN could not check for smart plug blocks.</p>}
+    {query.isError && <p role="alert" className="mb-4 text-sm">{t('plug.check')}</p>}
     {items.map((item, index) => item.redacted === true
       ? <Card key={index} className="mb-4 text-sm">{item.reason === 'deleted_printer'
-        ? 'This plug is blocked by a command from a printer that no longer exists. Ask the platform administrator.'
-        : 'This plug is blocked by a command from another organisation. Ask the platform administrator.'}</Card>
+        ? t('plug.deleted')
+        : t('plug.org')}</Card>
       : <Block key={item.operation} printerId={printerId} item={item}
         waitRef={notice?.printerId === printerId && 'operation' in notice && notice.operation === item.operation
           && notice.revision === item.revision ? resultRef : undefined}
         clear={block => {
           setNotice(null); setPhrase(''); setSelected({ printerId, operation: block.operation, revision: block.revision })
         }} />)}
-    <Modal isOpen={!!active} onClose={close} title="Clear this block">
+    <Modal closeLabel={t('common.close')} isOpen={!!active} onClose={close} title={t('plug.clear')}>
       {active && <div className="space-y-4 text-sm">
         <Reading printerId={printerId} operation={active.operation} />
-        <p>A delayed copy of this command could still reach the plug and switch it, even after you clear this. To rule that out, restart ODIN first (restart the container or service), then check the plug.</p>
-        <p>By clearing this block, you confirm that you checked the plug and agree to the following statement.</p>
-        <p>I restarted every ODIN server after {localTime(active.command_started_at)}, or I accept that the plug may still switch once.</p>
-        <p>ODIN relies on your word and records your name. Once all blocks are cleared, ODIN can start prints and switch the plug again.</p>
-        <label className="block">Type CHECKED
+        <p>{t('plug.delayed')}</p>
+        <p>{t('plug.agree')}</p>
+        <p>{t('plug.restart', { time: new Date(active.command_started_at).toLocaleString(formatLocale) })}</p>
+        <p>{t('plug.record')}</p>
+        <label className="block">{t('plug.type')}
           <input className="mt-1 block w-full rounded border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2"
             autoComplete="off" disabled={pendingHere} value={phrase} onChange={event => setPhrase(event.target.value)} />
         </label>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" disabled={pendingHere} onClick={close}>Cancel</Button>
-          <Button disabled={phrase !== 'CHECKED' || decision.isPending} onClick={confirm}>Confirm and clear</Button>
+          <Button variant="ghost" disabled={pendingHere} onClick={close}>{t('common.cancel')}</Button>
+          <Button disabled={phrase !== 'CHECKED' || decision.isPending} onClick={confirm}>{t('plug.confirm')}</Button>
         </div>
       </div>}
     </Modal>

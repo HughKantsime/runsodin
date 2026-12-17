@@ -1,5 +1,6 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import PrinterGramReading from '../inventory/PrinterGramReading'
-import { classicSlotAppearance, materialLabel, nozzleLabel, SLOT_NOT_REPORTED } from '../../utils/shared'
+import { classicSlotAppearance, materialLabel, nozzleLabel } from '../../utils/shared'
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -74,6 +75,7 @@ interface FilamentSlotEditorProps {
 }
 
 export default function FilamentSlotEditor({ slot, allFilaments, spools, printerId, apiType, rack, onSave }: FilamentSlotEditorProps) {
+  const { t } = useTranslation()
   const foundry = useFoundry()
   const [isEditing, setIsEditing] = useState(false)
   const [search, setSearch] = useState('')
@@ -147,13 +149,13 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
     setIsEditing(false)
   }
 
-  const appearance = classicSlotAppearance(slot)
+  const appearance = classicSlotAppearance(slot, t)
   const material = appearance.name
-  const label = rack ? `${slot.slot_number <= 9 ? 'Position' : 'Slot'} ${slot.slot_number}` : undefined
+  const label = rack ? (slot.slot_number <= 9 ? t('slot.position', { number: slot.slot_number }) : t('slot.name', { number: slot.slot_number })) : undefined
   const type = materialLabel(slot.material_type || slot.filament_type)
   const showType = rack && type !== 'Empty' && !material.toLowerCase().includes(type.toLowerCase())
 
-  const preset = slot.preset ? `preset: ${slot.preset.replace(/^preset:\s*/i, '')}` : null
+  const preset = slot.preset ? t('card.preset', { name: slot.preset.replace(/^preset:\s*/i, '') }) : null
 
   return (
     <>
@@ -162,7 +164,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         onPointerDown={event => event.stopPropagation()}
         onClick={event => { event.stopPropagation(); setConfirmFeed(false); setFeedNote(slot.do_not_feed_note || ''); setIsEditing(true) }}>
         <SlotTile expandable={false} slot={slot} apiType={apiType} label={label} />
-        {slot.externally_fed && <SlotLabel text="External feed" />}
+        {slot.externally_fed && <SlotLabel text={t('slot.external')} />}
         {showType && !slot.catalogue_name && <SlotLabel text={type} />}
       </button> : (      <div
         data-testid="filament-slot"
@@ -180,16 +182,16 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         />
         {label && <SlotLabel text={label} />}
         <SlotLabel text={material} />
-        {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
-        {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle)} />}
-        {slot.externally_fed && <SlotLabel text="External feed" />}
+        {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
+        {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle, t)} />}
+        {slot.externally_fed && <SlotLabel text={t('slot.external')} />}
         {showType && <SlotLabel text={type} />}
-        {!!slot.catalogue_choices?.length && <SlotLabel text="Choose catalogue name" />}
-        {slot.do_not_feed && <span title={slot.do_not_feed_note || 'Do not feed'} className="text-xs font-semibold text-[var(--brand-text-primary)] border border-[var(--brand-border)] bg-[var(--brand-card-bg)] rounded px-1 break-words">Do not feed</span>}
+        {!!slot.catalogue_choices?.length && <SlotLabel text={t('slot.choose')} />}
+        {slot.do_not_feed && <span title={slot.do_not_feed_note || t('slot.blocked')} className="text-xs font-semibold text-[var(--brand-text-primary)] border border-[var(--brand-border)] bg-[var(--brand-card-bg)] rounded px-1 break-words">{t('slot.blocked')}</span>}
         {preset && <SlotLabel text={preset} singleLine />}
-        {slot.printer_reading && <SlotLabel text={slot.remaining_weight == null ? 'ODIN balance unknown' : `ODIN shows ${Math.round(slot.remaining_weight)} g`} />}
+        {slot.printer_reading && <SlotLabel text={slot.remaining_weight == null ? t('slot.balance_unknown') : t('slot.shows', { grams: Math.round(slot.remaining_weight) })} />}
         <PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} />
-        {!slot.printer_reading && slot.remaining == null && <SlotLabel text="Remaining unknown" />}
+        {!slot.printer_reading && slot.remaining == null && <SlotLabel text={t('slot.remaining_unknown')} />}
       </div>
 )}
       {slot.spool_change_pending && slot.observed_state && <TrayIdentityConfirm
@@ -197,34 +199,34 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         boundSpool={slot.assigned_spool_id} spools={spools || []} filaments={allFilaments || []}
         onConfirmed={() => onSave({})} />}
       {isEditing && createPortal(
-        <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()} onDragEnd={e => e.stopPropagation()} onDrop={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation() }} onDrag={e => e.stopPropagation()} className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={`Select filament for slot ${slot.slot_number}`}>
+        <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()} onDragEnd={e => e.stopPropagation()} onDrop={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation() }} onDrag={e => e.stopPropagation()} className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={t('slot.dialog', { number: slot.slot_number })}>
           <div
             className="absolute inset-0 bg-black/50"
             onClick={() => { setIsEditing(false); setSearch('') }}
           />
           <div className="relative bg-[var(--brand-card-bg)] rounded-t-xl sm:rounded-md p-4 w-full sm:w-80 shadow-xl border border-[var(--brand-border)] max-h-[80vh] flex flex-col max-sm:h-full max-sm:max-h-none max-sm:rounded-none">
-            <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">Slot {slot.slot_number} - Select Filament</div>
-            {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
+            <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">{t('slot.select', { number: slot.slot_number })}</div>
+            {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
             {admin && <div className="mb-3 space-y-2 text-sm text-[var(--brand-text-primary)]">
-              <label className="block">Feed restriction note
-                <input aria-label="Feed restriction note" maxLength={200} value={feedNote} onChange={e => setFeedNote(e.target.value)}
+              <label className="block">{t('slot.note')}
+                <input aria-label={t('slot.note')} maxLength={200} value={feedNote} onChange={e => setFeedNote(e.target.value)}
                   className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-border)] rounded-md p-2" />
               </label>
-              <Button variant="secondary" role="switch" aria-checked={!!slot.do_not_feed} aria-label="Do not feed" onClick={() => setConfirmFeed(true)}>{slot.do_not_feed ? 'Allow feeding' : 'Do not feed'}</Button>
-              {confirmFeed && <div role="group" aria-label="Confirm feed restriction" className="space-y-2">
-                <p>{slot.do_not_feed ? 'Confirm this slot is safe to feed before clearing its restriction.' : 'Prevent dispatch from using this slot?'}</p>
-                <Button onClick={changeFeed}>Confirm {slot.do_not_feed ? 'allow feeding' : 'do not feed'}</Button>
-                <Button variant="secondary" onClick={() => setConfirmFeed(false)}>Keep current restriction</Button>
+              <Button variant="secondary" role="switch" aria-checked={!!slot.do_not_feed} aria-label={t('slot.blocked')} onClick={() => setConfirmFeed(true)}>{slot.do_not_feed ? t('slot.allow') : t('slot.blocked')}</Button>
+              {confirmFeed && <div role="group" aria-label={t('slot.restriction')} className="space-y-2">
+                <p>{slot.do_not_feed ? t('slot.safe') : t('slot.prevent')}</p>
+                <Button onClick={changeFeed}>{slot.do_not_feed ? t('slot.confirm_allow') : t('slot.confirm_block')}</Button>
+                <Button variant="secondary" onClick={() => setConfirmFeed(false)}>{t('slot.keep')}</Button>
               </div>}
             </div>}
             {catalogueError && <p role="alert">{catalogueError}</p>}
             {!!slot.catalogue_choices?.length && <div className="mb-3 space-y-2">
-              <p>Several catalogue entries match this slot. Choose the name for its spool.</p>
-              {!slot.assigned_spool_id && <p>Assign a tracked spool first to remember its name.</p>}
+              <p>{t('slot.multiple')}</p>
+              {!slot.assigned_spool_id && <p>{t('slot.assign')}</p>}
               {slot.catalogue_choices.map((choice: { id: number; name: string }) => <Button key={choice.id} disabled={!slot.assigned_spool_id || slot.spool_change_pending || choosing} onClick={async () => {
                 setChoosing(true); setCatalogueError('')
                 try { await catalogueApi.chooseSlot(printerId, slot.slot_number, slot.assigned_spool_id!, choice.id); onSave({}); setIsEditing(false) }
-                catch (error: any) { setCatalogueError(error.message || 'Could not save the catalogue name.') }
+                catch (error: any) { setCatalogueError(error.message || t('slot.save_failed')) }
                 finally { setChoosing(false) }
               }}>{choice.name}</Button>)}
             </div>}
@@ -235,14 +237,14 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search filaments..."
+                placeholder={t('slot.search')}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-border)] rounded-md pl-8 pr-3 py-2 text-sm"
                 autoFocus
               />
             </div>
             <div className="flex-1 overflow-y-auto space-y-1 max-h-96 max-sm:max-h-none max-sm:min-h-0">
               {visibleSealed.length > 0 && <>
-                <h3 className="text-xs font-medium px-1 py-1">Sealed stock that matches</h3>
+                <h3 className="text-xs font-medium px-1 py-1">{t('slot.sealed')}</h3>
                 {visibleSealed.map(s => <button type="button" key={s.id} onClick={() => handleSelectSpool(s)}
                   className="w-full px-2 py-2 hover:bg-[var(--brand-input-bg)] rounded-md text-left text-sm">
                   {sealedSpoolLabel(s)}
@@ -250,14 +252,14 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               </>}
               {filteredSpools.length > 0 && (
                 <>
-                  <div className="text-xs text-green-400 font-medium px-1 py-1">Tracked Spools</div>
+                  <div className="text-xs text-green-400 font-medium px-1 py-1">{t('slot.tracked')}</div>
                   {filteredSpools.map(s => (
                     <button
                       key={s.id}
                       onClick={() => handleSelectSpool(s)}
                       className="w-full flex items-center gap-2 px-2 py-2 hover:bg-[var(--brand-input-bg)] rounded-md text-left text-sm"
                     >
-                      {foundry ? <SlotTile expandable={false} showState={false} label={`Spool ${s.id}`} slot={{ slot_number: slot.slot_number, color: `${s.filament_brand || ''} ${s.filament_name || ''}`, material_type: s.filament_material, color_hex: s.filament_color_hex, remaining_weight: s.remaining_weight_g }} /> : <>                      <SpoolRing
+                      {foundry ? <SlotTile expandable={false} showState={false} label={t('slot.spool', { id: s.id })} slot={{ slot_number: slot.slot_number, color: `${s.filament_brand || ''} ${s.filament_name || ''}`, material_type: s.filament_material, color_hex: s.filament_color_hex, remaining_weight: s.remaining_weight_g }} /> : <>                      <SpoolRing
                         color={s.filament_color_hex ? `#${s.filament_color_hex}` : '#666'}
                         level={s.remaining_weight_g != null ? Math.min(100, Math.round((s.remaining_weight_g / (s.initial_weight_g || 1000)) * 100)) : 100}
                         size={20}
@@ -271,14 +273,14 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               )}
               {spoolmanFilaments.length > 0 && (
                 <>
-                  <div className="text-xs text-[var(--brand-primary)] font-medium px-1 py-1">From Spoolman</div>
+                  <div className="text-xs text-[var(--brand-primary)] font-medium px-1 py-1">{t('slot.spoolman')}</div>
                   {spoolmanFilaments.slice(0, 15).map(f => (
                     <button
                       key={f.id}
                       onClick={() => handleSelect(f)}
                       className="w-full flex items-center gap-2 px-2 py-2 hover:bg-[var(--brand-input-bg)] rounded-md text-left text-sm"
                     >
-                      {foundry ? <SlotTile expandable={false} showState={false} label={f.brand || 'Filament'} slot={{ slot_number: slot.slot_number, color: f.display_name || f.name, material_type: f.material, color_hex: f.color_hex, remaining_weight: f.remaining_weight }} /> : <>                      <SpoolRing
+                      {foundry ? <SlotTile expandable={false} showState={false} label={f.brand || t('slot.filament')} slot={{ slot_number: slot.slot_number, color: f.display_name || f.name, material_type: f.material, color_hex: f.color_hex, remaining_weight: f.remaining_weight }} /> : <>                      <SpoolRing
                         color={f.color_hex ? `#${f.color_hex}` : '#666'}
                         size={20}
                       />
@@ -293,14 +295,14 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               )}
               {libraryFilaments.length > 0 && (
                 <>
-                  <div className="text-xs text-[var(--brand-text-secondary)] font-medium px-1 py-1 mt-2">From Library</div>
+                  <div className="text-xs text-[var(--brand-text-secondary)] font-medium px-1 py-1 mt-2">{t('slot.library')}</div>
                   {libraryFilaments.slice(0, 20).map(f => (
                     <button
                       key={f.id}
                       onClick={() => handleSelect(f)}
                       className="w-full flex items-center gap-2 px-2 py-2 hover:bg-[var(--brand-input-bg)] rounded-md text-left text-sm"
                     >
-                      {foundry ? <SlotTile expandable={false} showState={false} label={f.brand || 'Filament'} slot={{ slot_number: slot.slot_number, color: f.display_name || f.name, material_type: f.material, color_hex: f.color_hex, remaining_weight: f.remaining_weight }} /> : <>                      <SpoolRing
+                      {foundry ? <SlotTile expandable={false} showState={false} label={f.brand || t('slot.filament')} slot={{ slot_number: slot.slot_number, color: f.display_name || f.name, material_type: f.material, color_hex: f.color_hex, remaining_weight: f.remaining_weight }} /> : <>                      <SpoolRing
                         color={f.color_hex ? `#${f.color_hex}` : '#666'}
                         size={20}
                       />
@@ -311,13 +313,13 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
                 </>
               )}
               {filteredFilaments.length === 0 && visibleSealed.length === 0 && (
-                <PageState kind="empty" className="text-sm text-[var(--brand-text-muted)] px-1 py-4 text-center">No filaments found</PageState>
+                <PageState kind="empty" className="text-sm text-[var(--brand-text-muted)] px-1 py-4 text-center">{t('slot.no_filaments')}</PageState>
               )}
             </div>
             </>}
             <div data-modal-footer className="flex gap-2 mt-4 shrink-0 max-sm:pb-[env(safe-area-inset-bottom)]">
-              <button disabled={slot.spool_change_pending} onClick={handleClear} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">Clear</button>
-              <button onClick={() => { setIsEditing(false); setSearch('') }} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">Cancel</button>
+              <button disabled={slot.spool_change_pending} onClick={handleClear} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.clear')}</button>
+              <button onClick={() => { setIsEditing(false); setSearch('') }} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.cancel')}</button>
             </div>
           </div>
         </div>, document.body

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { materialLabel } from '../../utils/shared'
 import clsx from 'clsx'
 
@@ -13,6 +14,7 @@ interface SpoolRingProps {
 }
 
 export default function SpoolRing({ color = '#888', material = '', level = 100, empty = false, size = 20, className, bare = false }: SpoolRingProps) {
+  const { t } = useTranslation()
   const strokeWidth = 3
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
@@ -35,14 +37,14 @@ export default function SpoolRing({ color = '#888', material = '', level = 100, 
             opacity={0.4}
           />
         </svg>
-        {!bare && <span className="text-xs text-[var(--brand-text-muted)]">Empty</span>}
+        {!bare && <span className="text-xs text-[var(--brand-text-muted)]">{t('slot.empty')}</span>}
       </div>
     )
   }
 
   return (
     <div className={clsx('inline-flex items-center gap-1.5', className)}>
-      <svg width={size} height={size} className="shrink-0" aria-label={level == null ? 'Remaining unknown' : `${clampedLevel}% remaining`} style={{ transform: 'rotate(-90deg)' }}>
+      <svg width={size} height={size} className="shrink-0" aria-label={level == null ? t('slot.remaining_unknown') : t('card.remaining', { percent: clampedLevel })} style={{ transform: 'rotate(-90deg)' }}>
         {/* Background track */}
         <circle
           cx={size / 2}

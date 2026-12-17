@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect } from 'react';
 import { Shield } from 'lucide-react';
 
@@ -7,6 +8,7 @@ import { Shield } from 'lucide-react';
 interface SSOConfig { enabled: boolean; display_name?: string }
 
 export default function SSOButton({ divider = false }: { divider?: boolean } = {}): React.ReactElement | null {
+  const { t } = useTranslation()
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -35,7 +37,7 @@ export default function SSOButton({ divider = false }: { divider?: boolean } = {
       {/* The "or" only makes sense when there is a second way to sign in. */}
       {divider && <div className="flex items-center gap-3 my-6">
         <div className="flex-1 border-t" style={{ borderColor: 'var(--brand-input-border)' }} />
-        <span className="text-xs" style={{ color: 'var(--brand-text-muted)' }}>or</span>
+        <span className="text-xs" style={{ color: 'var(--brand-text-muted)' }}>{t('login.or')}</span>
         <div className="flex-1 border-t" style={{ borderColor: 'var(--brand-input-border)' }} />
       </div>}
       <button
@@ -46,7 +48,7 @@ export default function SSOButton({ divider = false }: { divider?: boolean } = {
         style={{ color: 'var(--brand-text-secondary)' }}
       >
         <Shield size={18} />
-        {config.display_name || 'Sign in with SSO'}
+        {config.display_name || t('login.provider')}
       </button>
     </div>
   );

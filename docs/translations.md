@@ -1,6 +1,6 @@
 # Web translations
 
-The menu, phone header, printer cards and layouts, Jobs list and Dashboard use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
+The menu, phone header, printer cards and layouts, printer details, Jobs list, Upload, Dashboard, Alerts, sign-in and password reset use the five catalogs in `frontend/src/i18n`. The non-English translations are machine-generated and await native-speaker review. Other screens still use English.
 
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
@@ -33,4 +33,4 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
-The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, °C and the close glyph. The exact list and scanned files are in `translations.test.ts`.
+The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, units (g, mm, °C and C), ID, the AMS range, version and count prefixes (v and x) and the close glyph. The exact list and scanned files are in `translations.test.ts`.

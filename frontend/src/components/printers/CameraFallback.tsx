@@ -1,3 +1,4 @@
+import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
 
 /** Same-origin cookies and camera RBAC protect both fallback transports. */
@@ -7,6 +8,7 @@ export default function CameraFallback({ cameraId, active, onState, hideUnavaila
 }
 
 function FallbackStream({ cameraId, onState, hideUnavailable }: { cameraId: number; hideUnavailable: boolean; onState?: (state: FallbackState) => void }) {
+  const { t } = useTranslation()
   const image = useRef<HTMLImageElement>(null)
   const [mode, setMode] = useState<'mjpeg' | 'snapshot'>('mjpeg')
   const [refreshing, setRefreshing] = useState(false)
@@ -31,14 +33,14 @@ function FallbackStream({ cameraId, onState, hideUnavailable }: { cameraId: numb
   }, [mode, live, hideUnavailable])
   const src = mode === 'mjpeg' ? `/api/cameras/${cameraId}/mjpeg` : `/api/cameras/${cameraId}/snapshot?t=${stamp}`
   return <div className="absolute inset-0 bg-black z-10">
-    {(!hideUnavailable || !failed || refreshing) && <img ref={image} key={mode} src={src} alt={mode === 'mjpeg' ? 'Live camera video' : 'Camera snapshot'}
+    {(!hideUnavailable || !failed || refreshing) && <img ref={image} key={mode} src={src} alt={mode === 'mjpeg' ? t('camera.video') : t('camera.image')}
       className="w-full h-full object-contain" style={hideUnavailable && !loaded ? { visibility: 'hidden' } : undefined}
       onLoad={() => { setRefreshing(false); setLoaded(true); if (mode === 'mjpeg') setLive(true); setFailed(false) }}
       onError={() => { setRefreshing(false); setLoaded(false); if (mode === 'mjpeg') setMode('snapshot'); else setFailed(true) }} />}
     {!hideUnavailable && <p role="status" className="absolute bottom-0 inset-x-0 bg-black/80 text-white text-xs p-2">
-      {mode === 'mjpeg' ? (live ? 'Live video (MJPEG) over this connection' : 'Connecting to live video (MJPEG)…')
-        : failed ? 'Camera snapshots unavailable. Check the camera connection.'
-          : 'Live video unavailable on this connection. Showing snapshots every 5 seconds.'}
+      {mode === 'mjpeg' ? (live ? t('camera.mjpeg') : t('camera.stream'))
+        : failed ? t('camera.no_images')
+          : t('camera.fallback')}
     </p>}
   </div>
 }

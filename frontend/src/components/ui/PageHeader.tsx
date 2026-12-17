@@ -9,13 +9,14 @@ interface PageHeaderProps {
   subtitle?: string
   children?: ReactNode
   helpUrl?: string
+  helpLabel?: string
 }
 
-export default function PageHeader({ icon: Icon, title, subtitle, children, helpUrl }: PageHeaderProps) {
+export default function PageHeader({ icon: Icon, title, subtitle, children, helpUrl, helpLabel }: PageHeaderProps) {
   const { pathname } = useLocation()
   const autoHelp = getHelpLink(pathname)
   const finalHelpUrl = helpUrl || autoHelp?.url
-  const helpLabel = autoHelp?.label || 'Documentation'
+  const finalHelpLabel = helpLabel || autoHelp?.label || 'Documentation'
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
@@ -30,7 +31,7 @@ export default function PageHeader({ icon: Icon, title, subtitle, children, help
             href={finalHelpUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title={helpLabel}
+            title={finalHelpLabel}
             className="text-[var(--brand-text-muted)] hover:text-[var(--brand-primary)] transition-colors shrink-0"
           >
             <HelpCircle size={16} />

@@ -1,3 +1,5 @@
+import { english } from '../i18n/translate'
+
 export type SupportLevel = 'supported' | 'experimental' | 'unsupported'
 
 // Mirror of backend/modules/printers/support_levels.py SUPPORT_TABLE. A backend contract
@@ -13,25 +15,24 @@ export const SUPPORT_LEVELS: Record<string, SupportLevel> = {
   elegoo_cc2: 'experimental',
 }
 
-const OCTOPRINT_WARNING = "Built from OctoPrint's public API and not yet verified on real hardware. Sending jobs and controls may not work as expected. Send printer diagnostics if something is wrong."
-const GENERIC_WARNING = 'Built from public documentation and not yet verified on real hardware. Sending jobs and controls may not work as expected. Send printer diagnostics if something is wrong.'
-
-export const CAPABILITY_COPY: Record<string, { note: string; state: (enabled: boolean) => string; label: string }> = {
-  cc2_controls: {
-    note: "Built from Elegoo's LAN protocol and community captures. Verification on a real printer is still needed.",
-    state: enabled => `Pause, resume and stop are ${enabled ? 'on' : 'off'} for this printer.`,
-    label: 'Allow pause, resume and stop (Experimental)',
-  },
-  cc2_sending: {
-    note: "Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.",
-    state: enabled => `Manual job sending is ${enabled ? 'on' : 'off'} for this printer. Only single-tool .gcode files are supported.`,
-    label: 'Allow job sending (Experimental)',
-  },
-  dispatch: {
-    note: "Job sending (Experimental): built from Elegoo's public SDCP documentation and not yet verified on a real printer.",
-    state: enabled => `Job sending is ${enabled ? 'on' : 'off'} for this printer. Monitoring, pause, resume, speed and stop are not affected.`,
-    label: 'Allow job sending (Experimental)',
-  },
+export function capabilityCopy(t = english): Record<string, { note: string; state: (enabled: boolean) => string; label: string }> {
+  return {
+    cc2_controls: {
+      note: t('support.lan'),
+      state: enabled => enabled ? t('support.controls_on') : t('support.controls_off'),
+      label: t('support.controls'),
+    },
+    cc2_sending: {
+      note: t('jobs.protocol'),
+      state: enabled => enabled ? t('support.manual_on') : t('support.manual_off'),
+      label: t('support.send'),
+    },
+    dispatch: {
+      note: t('support.sdcp'),
+      state: enabled => enabled ? t('support.dispatch_on') : t('support.dispatch_off'),
+      label: t('support.send'),
+    },
+  }
 }
 
 // Mirror of support_levels.GATED_CAPABILITIES; these types remain Supported overall.
@@ -42,8 +43,6 @@ export function optInApplies(apiType?: string | null): boolean {
   return !isMonitorOnlyType(key) && (supportLevelOfType(key) === 'experimental' || !!GATED_CAPABILITIES[key]?.length)
 }
 
-const ULTIMAKER_WARNING = "Built from Ultimaker's public local API and not yet verified on real hardware. Monitoring and the camera only for now: sending jobs and controls are not available for this printer type yet. Send printer diagnostics if something is wrong."
-
 // Mirror of backend support_levels.MONITOR_ONLY: Experimental types with no job sending or controls yet.
 export const MONITOR_ONLY_TYPES: ReadonlySet<string> = new Set(['ultimaker'])
 
@@ -51,11 +50,11 @@ export function isMonitorOnlyType(apiType?: string | null): boolean {
   return MONITOR_ONLY_TYPES.has((apiType ?? '').trim().toLowerCase())
 }
 
-export function experimentalWarning(apiType?: string | null): string {
+export function experimentalWarning(apiType?: string | null, t = english): string {
   const key = (apiType ?? '').trim().toLowerCase()
-  if (key === 'elegoo_cc2') return CAPABILITY_COPY.cc2_controls.note
-  if (key === 'ultimaker') return ULTIMAKER_WARNING
-  return key === 'octoprint' ? OCTOPRINT_WARNING : GENERIC_WARNING
+  if (key === 'elegoo_cc2') return t('support.lan')
+  if (key === 'ultimaker') return t('support.ultimaker')
+  return key === 'octoprint' ? t('support.octo') : t('support.generic')
 }
 
 /** Level for a type; null for a manual printer, 'unsupported' for an unknown type. */

@@ -34,7 +34,8 @@ function Prompt({ printId, allowed, answer, reason, note, inline, onWarnings }: 
   const client = useQueryClient()
   const editable = allowed && canCorrectPrint()
   const [saved, setSaved] = useState(answer)
-  const [savedReason, setSavedReason] = useState(reason)
+  const [savedChoice, setSavedChoice] = useState<string>()
+  const savedReason = savedChoice === undefined ? reason : reasonLabel(savedChoice, t)
   const [savedNote, setSavedNote] = useState(note)
   const [changing, setChanging] = useState(false)
   const [open, setOpen] = useState(false)
@@ -52,7 +53,7 @@ function Prompt({ printId, allowed, answer, reason, note, inline, onWarnings }: 
       const result = await printJobs.answerOutcome(printId,
         target === 'reject' ? { answer: target, reason: choice, note: comment } : { answer: target })
       setSaved(result.outcome_answer)
-      setSavedReason(reasonLabel(choice))
+      setSavedChoice(choice)
       setSavedNote(target === 'reject' ? comment : null)
       onWarnings(result.warnings ?? [])
       setChanging(false)
