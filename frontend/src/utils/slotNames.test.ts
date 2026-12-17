@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getShortName, materialLabel, slotColorName, slotFullName } from './shared'
+import { translator } from '../i18n/translate'
 
 const slot = (filament_type: string, color = '', extra = {}) => ({ filament_type, color, ...extra }) as never
 
@@ -26,6 +27,12 @@ describe('filament slot names', () => {
     expect(getShortName(slot('empty'))).toBe('Empty')
     expect(getShortName(slot('', 'Galaxy Black'))).toBe('Galaxy Black')
     expect(getShortName(slot('PLA', 'PLA'))).toBe('PLA')
+  })
+  it('keeps a named colour on an empty slot in German', () => {
+    const empty = translator('de')('slot.empty')
+    expect(slotFullName(slot('empty', 'Galaxy Black'), empty)).toBe('Galaxy Black')
+    expect(slotFullName(slot(' empty ', 'Galaxy Black'), empty)).toBe('Galaxy Black')
+    expect(slotFullName(slot('empty'), empty)).toBe('Leer')
   })
   it('the full name joins material and colour without repeating itself', () => {
     expect(slotFullName(slot('PLA', 'Polymaker Galaxy Black'))).toBe('PLA · Galaxy Black')

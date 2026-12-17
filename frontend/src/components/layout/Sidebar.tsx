@@ -297,7 +297,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           {(canAccessPage('jobs') || canAccessPage('upload') || canAccessPage('timeline') || canAccessPage('models')) && <NavGroup label={t('nav.print')} collapsed={c} open={sections.print} onToggle={() => toggle('print')} />}
           {(c || sections.print) && <>
             {educationMode && lic.isEducation && canAccessPage('education') && <NavItem collapsed={c} to="/education" icon={GraduationCap} onClick={handleNavClick}>{t('license.education')}</NavItem>}
-            {canAccessPage('jobs') && <div className="relative"><NavItem collapsed={c} to="/jobs" icon={ListTodo} onClick={handleNavClick}>{t('nav.jobs')}</NavItem><NavCount collapsed={c} count={waitingJobs} text={t('nav.waiting', { total: waitingJobs > 99 ? '99+' : waitingJobs })} label={t('nav.queue', { count: waitingJobs })} /></div>}
+            {canAccessPage('jobs') && <div className="relative"><NavItem collapsed={c} to="/jobs" icon={ListTodo} onClick={handleNavClick}>{t('nav.jobs')}</NavItem><NavCount collapsed={c} count={waitingJobs} text={t('nav.waiting', { count: waitingJobs, total: waitingJobs > 99 ? '99+' : waitingJobs })} label={t('nav.queue', { count: waitingJobs })} /></div>}
             {canAccessPage('timeline') && <NavItem collapsed={c} to="/timeline" icon={Calendar} onClick={handleNavClick}>{t('nav.timeline')}</NavItem>}
             {canAccessPage('upload') && <NavItem collapsed={c} to="/upload" icon={UploadIcon} onClick={handleNavClick}>{t('nav.upload')}</NavItem>}
             {canAccessPage('models') && <NavItem collapsed={c} to="/models" icon={Box} onClick={handleNavClick}>{t('nav.models')}</NavItem>}
@@ -311,7 +311,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
               <NavItem collapsed={c} to="/printers" icon={Printer} onClick={handleNavClick}>{t('nav.printers')}</NavItem>
               {printersData && !c && (
                 <NavLink to="/printers" onClick={handleNavClick}
-                  aria-label={t('nav.fleet', { online: onlinePrinters.length, total: printersData.length })}
+                  aria-label={t('nav.fleet', { count: printersData.length, online: onlinePrinters.length, total: printersData.length })}
                   title={fleetStatus(' · ')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex min-h-6 min-w-8 items-center justify-center rounded-full px-1.5 text-[10px] font-mono leading-4 hover:opacity-80"
                   style={{ backgroundColor: 'var(--brand-sidebar-active-bg)', color: offlineCount > 0 ? 'var(--brand-sidebar-text)' : 'var(--status-completed)' }}>

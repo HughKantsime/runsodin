@@ -1,6 +1,7 @@
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
+import { waitingLine } from '../components/jobs/waitingLine'
 import { displayName } from '../utils/displayName'
 import { getShortName, slotFullName } from '../utils/shared'
 import en from './en.json'
@@ -51,7 +52,27 @@ it('interpolates values once and keeps the old fallback form', () => {
     .toBe('"$& {printer}" will be uploaded to <b>X</b> and the print will start automatically.')
   expect(t('nav.queue', { count: 1 })).toBe('1 job waiting')
   expect(t('nav.queue', { count: 0 })).toBe('0 jobs waiting')
-  expect(translator('ja')('nav.queue', { count: 1 })).toBe('待機中のジョブ 1 件')
+  expect(translator('ja')('nav.queue', { count: 1 })).toBe('待機列のジョブ 1 件')
+})
+
+it('selects each fleet count independently and pluralizes schedule units', () => {
+  const de = translator('de')
+  const es = translator('es')
+  expect(de('floor.counts', { count: 1, printing: 1, ready: de('floor.ready', { count: 2 }) }))
+    .toBe('1 druckt · 2 im Leerlauf')
+  expect(es('floor.counts', { count: 2, printing: 2, ready: es('floor.ready', { count: 1 }) }))
+    .toBe('2 imprimiendo · 1 lista')
+  expect(es('lane.jobs', { count: 1 })).toBe('1 trabajo')
+  expect(es('lane.jobs', { count: 2 })).toBe('2 trabajos')
+  expect(translator('it')('lane.days', { count: 1 })).toBe('1 giorno')
+  expect(de('lane.hours', { count: 1 })).toBe('1 Stunde')
+})
+
+it('keeps the server’s case for waiting details outside English', () => {
+  const reason = { code: 'dispatch_refused', detail: 'eSun PLA required' }
+  expect(waitingLine(reason)).toBe('ESun PLA required')
+  expect(waitingLine(reason, translator('de'), 'de')).toBe(reason.detail)
+  expect(waitingLine(reason, translator('ja'))).toBe(reason.detail)
 })
 
 const screens = [

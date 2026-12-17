@@ -13,6 +13,7 @@ export function waitingLine(reason: { code: string; detail?: string | null; unti
   const detail = reason.detail?.trim()
   // The server words the missing material or tag and the refusal; the other codes are worded here.
   if (detail && (reason.code === 'no_printer_can_run_it' || reason.code === 'dispatch_refused' || reason.code === 'staggered_start' || !labels[reason.code])) {
+    if ((locale ?? t.locale) !== 'en') return detail
     return detail.charAt(0).toUpperCase() + detail.slice(1)
   }
   if (reason.until) {

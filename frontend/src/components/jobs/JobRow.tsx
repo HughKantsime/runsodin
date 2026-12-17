@@ -59,11 +59,12 @@ function DueDateBadge({ dueDate }: { dueDate: string | null }) {
   else if (daysUntil <= 1) color = 'text-orange-400'
   else if (daysUntil <= 3) color = 'text-yellow-400'
 
+  const days = Math.abs(daysUntil)
   const label = daysUntil < 0
-    ? t('jobs.overdue', { days: Math.abs(daysUntil) })
+    ? t('jobs.overdue', { count: days, days })
     : daysUntil === 0 ? t('jobs.today')
     : daysUntil === 1 ? t('jobs.tomorrow')
-    : t('jobs.days', { days: daysUntil })
+    : t('jobs.days', { count: days, days })
 
   return (
     <span className={`inline-flex items-center gap-1 text-xs ${color}`} title={t('jobs.due', { date: formatServerDay(dueDate, undefined, formatLocale) })}>

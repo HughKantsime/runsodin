@@ -26,7 +26,7 @@ export function useTelemetryAge(timestamp?: string | null) {
     const timer = setTimeout(tick, Math.max(1, next - elapsed))
     return () => clearTimeout(timer)
   }, [timestamp, minutes])
-  return minutes ? t('live.age', { minutes }) : ''
+  return minutes ? t('live.age', { count: minutes, minutes }) : ''
 }
 
 type LivePrinter = Pick<Printer, 'telemetry_at' | 'mc_percent' | 'mc_remaining_time' | 'speed_percent' | 'speed_level' | 'api_type'> &

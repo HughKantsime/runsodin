@@ -733,7 +733,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Installable web app (v1.2.0)
 
 ### 16.5 Internationalization
-- Multi-language: EN, DE, JA, ES, IT (749 keys covering the menu, phone header, printer cards and layouts, Jobs list, Dashboard and selected settings)
+- Multi-language: EN, DE, JA, ES, IT (807 keys covering the menu, phone header, printer cards and layouts, Jobs list, Dashboard and selected settings)
 
 ### 16.6 Dashboard Layout
 - Responsive printer card grid that adapts to the screen width

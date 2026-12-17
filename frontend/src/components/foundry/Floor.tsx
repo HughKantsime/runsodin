@@ -26,7 +26,7 @@ function Summary() {
   useNow()
   if (!fleet.data || fleet.isError) return null
   const { printing, ready, attention } = fleetCounts(fleet.data.filter(p => p.is_active))
-  return <div className="f-fleet-summary f-mono"><span>{t('floor.counts', { printing, ready })}</span>{attention > 0 && canAccessPage('dashboard') && <Link to="/#needs-you">{t('floor.attention', { count: attention })}</Link>}</div>
+  return <div className="f-fleet-summary f-mono"><span>{t('floor.counts', { count: printing, printing, ready: t('floor.ready', { count: ready }) })}</span>{attention > 0 && canAccessPage('dashboard') && <Link to="/#needs-you">{t('floor.attention', { count: attention })}</Link>}</div>
 }
 export default function Floor() {
   const { t } = useTranslation()

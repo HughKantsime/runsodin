@@ -1,3 +1,4 @@
+/// <reference lib="es2021.intl" />
 import { english } from '../../i18n/translate'
 import { Button, Modal } from '../ui'
 
@@ -10,9 +11,11 @@ export default function PowerCutDialog({ busy, cancel, confirm, t = english }: {
   const names = [...busy.busy_printers]
   const count = names.length + busy.hidden_count
   if (busy.hidden_count) names.push(t('power.other', { count: busy.hidden_count }))
-  const subject = names.length > 1
-    ? t('power.list', { first: names.slice(0, -1).join(', '), last: names[names.length - 1] })
-    : names[0]
+  const subject = t.locale !== 'en'
+    ? new Intl.ListFormat(t.locale).format(names)
+    : names.length > 1
+      ? t('power.list', { first: names.slice(0, -1).join(', '), last: names[names.length - 1] })
+      : names[0]
   return (
     <Modal closeLabel={t('common.close')} isOpen alert title={t('power.title')} size="sm" mobileSheet={false} onClose={cancel}>
       <p className="text-sm [overflow-wrap:anywhere]">

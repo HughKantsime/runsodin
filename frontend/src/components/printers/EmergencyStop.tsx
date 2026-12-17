@@ -34,14 +34,14 @@ export default function EmergencyStop() {
         ) : (
           <>
             <StopCircle size={20} />
-            <span className="font-medium">{activePrinting}<span className="emergency-controls-label"> {t('emergency.active')}</span></span>
+            <span className="font-medium">{activePrinting}<span className="emergency-controls-label"> {t('emergency.active', { count: activePrinting })}</span></span>
           </>
         )}
       </button>
 
       {/* Control Panel */}
       {showPanel && (
-        <div className="emergency-controls-panel fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+4rem)] md:bottom-20 right-6 z-40 w-80 max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-2xl overflow-hidden" role="region" aria-label={t('emergency.region')}>
+        <div className="emergency-controls-panel fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+4rem)] md:bottom-20 right-6 z-40 w-80 [overflow-wrap:anywhere] bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-2xl overflow-hidden" role="region" aria-label={t('emergency.region')}>
           <div className="p-3 bg-red-900/50 border-b border-red-800 flex items-center gap-2">
             <AlertTriangle className="text-red-400" size={18} aria-hidden="true" />
             <span className="font-medium text-red-200">{t('emergency.title')}</span>

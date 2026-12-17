@@ -148,9 +148,8 @@ export function PrintControls({ printer: facts, inline = false }: { printer: Pri
   const isLoading = (action: PrintControlAction) => loading[printer.id + action]
   const pending = activeControl(printer)
   const lastStop = lastStops.current.get(printer.id)?.sentAt ?? (pending?.action === 'stop' ? Date.parse(pending.sent_at) : undefined)
-  const repeatedStop = lastStop !== undefined
-    ? t('control.repeat', { seconds: Math.max(0, Math.floor((Date.now() - lastStop) / 1000)) })
-    : null
+  const seconds = lastStop !== undefined ? Math.max(0, Math.floor((Date.now() - lastStop) / 1000)) : null
+  const repeatedStop = seconds !== null ? t('control.repeat', { count: seconds, seconds }) : null
   const disabled = (action: PrintControlAction) => (action !== 'stop' && pending?.action === action) ||
     (printer.api_type === 'moonraker' ? isLoading(action) : busy.current.has(String(printer.id)))
   const unavailable = (action: PrintControlAction) => printer.unavailable_controls?.includes(action)

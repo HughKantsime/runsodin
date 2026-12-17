@@ -354,7 +354,7 @@ export default function Printers() {
           </select>
           {isFiltered && (
             <span className="text-xs" style={{ color: 'var(--brand-text-secondary)' }}>
-              {t('printers.showing', { shown: filteredPrinters.length, total: orderedPrinters.length })}
+              {t('printers.showing', { count: orderedPrinters.length, shown: filteredPrinters.length, total: orderedPrinters.length })}
             </span>
           )}
           {!foundry && <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--brand-text-secondary)' }}>

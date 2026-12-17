@@ -8,6 +8,7 @@ import PrinterCard from '../components/printers/PrinterCard'
 import JobRow from '../components/jobs/JobRow'
 import PlateCleared from '../components/printers/PlateCleared'
 import PowerCutDialog from '../components/printers/PowerCutDialog'
+import PrintProgress from '../components/printers/PrintProgress'
 import AmsDrying from '../components/printers/AmsDrying'
 import { translator } from './translate'
 import de from './de.json'
@@ -22,6 +23,27 @@ function Switch() {
 }
 
 afterEach(() => { cleanup(); localStorage.clear() })
+
+it('places the reading age before the remaining time in Japanese and leaves unknown times unaged', () => {
+  localStorage.setItem('odin-locale', 'ja')
+  const age = translator('ja')('live.age', { count: 3, minutes: 3 })
+  render(<I18nProvider>
+    <PrintProgress percent={42} remainingMinutes={61} age={age} />
+    <PrintProgress percent={null} remainingMinutes={null} age={age} />
+  </I18nProvider>)
+  expect(screen.getByText('（3分前）残り1時間1分')).toBeVisible()
+  expect(screen.getByText(ja['live.time_unknown'])).toBeVisible()
+})
+
+it.each([
+  ['ja', 'Orion、Luna、Nova'],
+  ['es', 'Orion, Luna y Nova'],
+  ['en', 'Orion, Luna and Nova'],
+] as const)('lists three printers in the %s power warning', (locale, names) => {
+  render(<PowerCutDialog t={translator(locale)} busy={{ busy_printers: ['Orion', 'Luna', 'Nova'], hidden_count: 0 }}
+    cancel={vi.fn()} confirm={vi.fn()} />)
+  expect(screen.getByRole('alertdialog')).toHaveTextContent(names)
+})
 
 it('switches a mounted printer card, job row and attention banner from English to German and Japanese', () => {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })

@@ -5,12 +5,22 @@ The menu, phone header, printer cards and layouts, Jobs list and Dashboard use t
 | English | Deutsch | Español | Italiano | 日本語 |
 | --- | --- | --- | --- | --- |
 | printer | Drucker | impresora | stampante | プリンター |
-| plate | Platte | placa | piatto | プレート |
+| plate or bed to clear | Druckplatte / Platte | placa | piatto | プレート |
 | spool | Spule | bobina | bobina | スプール |
 | slot | Steckplatz | ranura | slot | スロット |
 | job | Druckjob | trabajo | lavoro | ジョブ |
 | print | Druck | impresión | stampa | 印刷 |
 | queue | Warteschlange | cola | coda | 待機列 |
+| idle printer | Im Leerlauf | En espera | Inattiva | 待機中 |
+| maintenance hold | Wartungssperre | Bloqueada por mantenimiento | Bloccata per manutenzione | メンテナンスのため保留中 |
+| job on hold | Angehalten | Retenido | In sospeso | 保留 |
+| paused print | Pausiert | En pausa | In pausa | 一時停止中 |
+| fleet | Druckerflotte | flota de impresoras | parco stampanti | プリンター一覧 |
+| dispatch | Senden | Enviar | Invia | 送信 |
+| alerts | Meldungen | Alertas | Avvisi | アラート |
+| offline | Offline | Sin conexión | Offline | オフライン |
+
+Keep the panel name **Dispatch Recovery** in English. A maintenance hold blocks the printer. It does not say that someone is servicing it. Use the same surface name in all clearance instructions. Temperature labels can use the usual word for the heated bed. Reserve Japanese 待機中 for an idle printer. For AMS sync, use German *Abgleich / abgleichen* and make it clear that ODIN reads the filament state from the printer.
 
 Use neutral instructions in German, informal address in Spanish and Italian, and polite instructions in Japanese. Keep product names, plan names, hardware acronyms and material names unchanged. Use `materialLabel` for material codes. Keep the full force of every warning and describe what the action does.
 
@@ -20,7 +30,7 @@ Use neutral instructions in German, informal address in Spanish and Italian, and
 2. Get `t` from `useTranslation()`. Call it with a literal key and named values, for example `t('jobs.select', { name: displayName(job) })`. Translate the entire sentence. Keep server text and names intact. Translate status labels separately from stored values.
 3. For plurals pass a numeric `count` to the base key, as in `t('nav.queue', { count })`. Add `_one`, `_many` and `_other` to every catalog so their keys match. Spanish and Italian use the many category for some large counts. Japanese uses only other. Keep the same placeholders in all forms.
 4. For styled text, split the translated sentence on a single placeholder such as `{link}` and put the React element between the two parts. Render values as plain text. Never insert HTML.
-5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact.
+5. Use `formatLocale` for browser-localized dates and numbers. It preserves the browser default for English. Keep server time zones and parsing rules intact. A time can include a weekday or date. Use a label that works with either form. For lists of names outside English, use `Intl.ListFormat(t.locale)`.
 6. Update the key count in `FEATURES.md` and `RemainingInterfaceClaimAcceptance.test.tsx`. Run `npx vitest run src/i18n` from `frontend` and test the affected components. Check long labels in German and Italian at 360 and 1280 pixels.
 
 The visible-text check allows theme and hardware names, Education, AMS, HMS, the priority prefix P, °C and the close glyph. The exact list and scanned files are in `translations.test.ts`.

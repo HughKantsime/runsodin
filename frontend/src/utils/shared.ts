@@ -113,7 +113,7 @@ export function slotColorName(slot: string | FilamentSlot | null): string {
  *  With no material recorded, the colour name stands in. Never cut in code: the tile truncates. */
 export function getShortName(slot: string | FilamentSlot | null, emptyLabel = 'Empty'): string {
   if (typeof slot === 'string') return slotColorName(slot) || emptyLabel
-  const material = slot?.filament_type || (slot as { material_type?: string } | null)?.material_type || ''
+  const material = (slot?.filament_type || (slot as { material_type?: string } | null)?.material_type || '').trim()
   if (material && material.toLowerCase() !== 'empty') return materialLabel(material)
   return slotColorName(slot) || emptyLabel
 }
@@ -123,7 +123,7 @@ export function slotFullName(slot: string | FilamentSlot | null, emptyLabel = 'E
   if (slot && typeof slot !== 'string' && slot.catalogue_name) return slot.catalogue_name
   const short = getShortName(slot, emptyLabel)
   const name = slotColorName(slot)
-  if (!name || name.toLowerCase() === short.toLowerCase() || short === 'Empty') return short === 'Empty' && name ? name : short
+  if (!name || name.toLowerCase() === short.toLowerCase()) return short
   // "Support for PLA" beside "PLA Support" says the same thing twice
   const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w && w !== 'for').sort().join(' ')
   return words(name) === words(short) ? short : `${short} \u00B7 ${name}`

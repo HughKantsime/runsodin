@@ -636,8 +636,8 @@ function JobQueue() {
       </PricingConfigured.Provider>
       <div className="flex flex-wrap items-center gap-3 mt-3 mb-4 text-sm text-[var(--brand-text-secondary)]">
         {jobsTotal != null && <span>{jobTypeFilter === 'all'
-          ? t('jobs.showing', { shown: jobsData?.length ?? 0, total: jobsTotal })
-          : t('jobs.showing_tab', { shown: typeFilteredJobs.length, loaded: jobsData?.length ?? 0, total: jobsTotal })}</span>}
+          ? t('jobs.showing', { count: jobsData?.length ?? 0, shown: jobsData?.length ?? 0, total: jobsTotal })
+          : t('jobs.showing_tab', { count: jobsTotal, shown: typeFilteredJobs.length, loaded: jobsData?.length ?? 0, total: jobsTotal })}</span>}
         {jobsQuery.hasNextPage && (
           <Button variant="secondary" size="sm" onClick={() => { void jobsQuery.fetchNextPage() }} disabled={jobsQuery.isFetchingNextPage} loading={jobsQuery.isFetchingNextPage}>{t('jobs.more')}</Button>
         )}

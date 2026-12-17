@@ -10,13 +10,16 @@ export const isSupportedLocale = (value: unknown): value is Locale =>
   typeof value === 'string' && Object.prototype.hasOwnProperty.call(translations, value)
 
 type Values = Record<string, string | number>
-export type Translate = (key: string, valuesOrFallback?: Values | string) => string
+export interface Translate {
+  (key: string, valuesOrFallback?: Values | string): string
+  readonly locale: Locale
+}
 
 export function translator(locale: Locale): Translate {
   const rules = new Intl.PluralRules(locale)
   const catalog: Record<string, string> = translations[locale]
   const english: Record<string, string> = en
-  return (key, options) => {
+  const translate = (key: string, options?: Values | string) => {
     const values = typeof options === 'object' ? options : undefined
     const suffix = typeof values?.count === 'number' ? rules.select(values.count) : undefined
     const lookup = (messages: Record<string, string>) => {
@@ -27,6 +30,7 @@ export function translator(locale: Locale): Translate {
     return values ? message.replace(/\{(\w+)\}/g, (token, name) =>
       Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token) : message
   }
+  return Object.assign(translate, { locale })
 }
 
 export const english = translator('en')

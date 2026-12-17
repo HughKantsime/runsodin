@@ -37,9 +37,9 @@ const due = { task_name: 'Lubricate rails', status: 'overdue', progress_percent:
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); api.language.mockResolvedValue({}) })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks() })
 
-it('F16-16.5-01 exposes the advertised five locale codes and 749 English keys', () => {
+it('F16-16.5-01 exposes the advertised five locale codes and 807 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
-  expect(Object.keys(en)).toHaveLength(749)
+  expect(Object.keys(en)).toHaveLength(807)
   for (const catalog of Object.values(catalogs)) {
     expect(Object.values(catalog).every(value => typeof value === 'string' && value.length > 0)).toBe(true)
     expect(Object.keys(catalog).sort()).toEqual(Object.keys(en).sort())
@@ -85,6 +85,13 @@ it('F16-16.6-02 renders clamped progress, overdue badge, near-due task and maint
   expect(within(widget).getAllByText('OVERDUE')).toHaveLength(1); expect(within(widget).queryByText('Hidden low-progress task')).not.toBeInTheDocument()
   expect(within(widget).getAllByText('30d since service · 120h printed')).toHaveLength(2)
   fireEvent.click(within(widget).getByText('Lubricate rails')); expect(screen.getByTestId('route')).toHaveTextContent('/maintenance')
+})
+it('orders maintenance hours and days in Japanese and preserves server details', () => {
+  localStorage.setItem('odin-locale', 'ja')
+  showDashboard([due, { ...due, hours_since_service: 0 }, { ...due, due_detail: 'check the belt' }])
+  expect(screen.getByText('印刷時間 120時間 · 整備から30日')).toBeVisible()
+  expect(screen.getByText('整備から30日')).toBeVisible()
+  expect(screen.getByText('check the belt')).toBeVisible()
 })
 it('F16-16.6-02 limits visible maintenance cards to six with remaining count', () => {
   showDashboard(Array.from({ length: 8 }, (_, i) => ({ ...due, task_name: `Task ${i}` })))
