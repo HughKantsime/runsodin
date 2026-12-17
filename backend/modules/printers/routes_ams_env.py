@@ -1,5 +1,5 @@
 """AMS environment routes — AMS telemetry, current readings, RFID refresh, slot configuration."""
-from core.license_lock import printer_allowed_now, require_hardware
+from core.license_lock import require_hardware
 from core.base import FilamentType, slot_filament_value
 
 import logging
@@ -31,13 +31,15 @@ log = logging.getLogger("odin.api")
 router = APIRouter()
 
 
-def _ams_printer(printer_id: int, db: Session, current_user: dict, *, write: bool = False, strict_rack_check: bool = False):
+def _ams_printer(printer_id: int, db: Session, current_user: dict, *, write: bool = False, strict_rack_check: bool = False,
+                 stopping_drying: bool = False):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
     if write:
         require_org_write(current_user, printer.org_id, "printer", operate=True)
-        require_hardware(db, printer_id)
+        if not stopping_drying:  # A license limit must not leave a heater on.
+            require_hardware(db, printer_id)
         if not strict_rack_check:  # Tag reads and drying perform a stricter, audited rack check.
             from modules.printers.support_levels import require_control_capable_model
             require_control_capable_model(printer)
@@ -409,7 +411,7 @@ def _can_stop_drying(request, db, printer, actor):
         require_action("printers.edit", scope="write:printers")(request, actor, db)
     except HTTPException:
         return False
-    return printer_allowed_now(db, printer.id) and not _drying_rack(db, printer)
+    return not _drying_rack(db, printer)
 
 
 def _drying_busy(db, printer):
@@ -513,7 +515,7 @@ def _drying_options(db, printer, units):
         hardware = hint.get('id')
         if type(hardware) is not int:
             continue
-        profile = ams_drying.limits(hint['kind'], _loaded_materials(printer, hardware))
+        profile = ams_drying.stored_limits(hint['kind'], _loaded_materials(printer, hardware))
         reason = hint.get('reason')
         if not _matches_unit(printer.ams_reported_units, unit['unit'] + 1, hardware, hints):
             reason = ams_drying.MISMATCH
@@ -533,7 +535,7 @@ def _drying_options(db, printer, units):
 
 def _drying_checks(db, printer_id, actor, starting):
     from modules.printers.telemetry.bambu.ams_configuration import load_ams_configuration, AMSConfigurationUnavailable
-    printer = _ams_printer(printer_id, db, actor, write=True, strict_rack_check=True)
+    printer = _ams_printer(printer_id, db, actor, write=True, strict_rack_check=True, stopping_drying=not starting)
     if printer.api_type != 'bambu':
         raise HTTPException(400, 'AMS drying is only available on Bambu printers.')
     if _drying_rack(db, printer):
@@ -602,12 +604,12 @@ def _control_drying(request, db, actor, printer_id, unit, body, *, hardware_id=N
                     live = ams_drying.live_materials(target, packet['ams'])
                 except ValueError:
                     raise HTTPException(409, ams_drying.UNKNOWN) from None
-                stored = ams_drying.limits(kind, materials)
+                stored = ams_drying.stored_limits(kind, materials)
                 reported = ams_drying.limits(kind, live or [])
                 if not reported or not stored:
                     raise HTTPException(409, ams_drying.EMPTY)
                 profile = ams_drying.combined_limits(stored, reported)
-                if reason := profile.check(body.temp_c, body.hours):
+                if reason := ams_drying.limit_refusal(stored, profile, body.temp_c, body.hours):
                     raise HTTPException(422, reason)
                 return profile
 

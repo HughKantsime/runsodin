@@ -81,11 +81,25 @@ def limits(kind, materials):
                   min(60, min(_PROFILES[f][2] for f in families)))
 
 
+def stored_limits(kind, materials):
+    """Someone must have set at least one filament; only then do unnamed loads count as PLA."""
+    if all(not m or m.strip().lower() in ('', 'empty', 'unknown') for m in materials):
+        return None
+    return limits(kind, materials)
+
+
 def combined_limits(stored, live):
     limiting = min(stored, live, key=lambda profile: profile.temp_c)
     maximum = min(stored.max_hours, live.max_hours)
     return Limits(limiting.filament, limiting.temp_c, min(limiting.hours, maximum), maximum,
                   min(stored.cooling_temp, live.cooling_temp))
+
+
+def limit_refusal(stored, combined, temp_c, hours):
+    reason = combined.check(temp_c, hours)
+    if reason and not stored.check(temp_c, hours):
+        return 'The printer reports a different or unknown filament in this AMS. ' + reason
+    return reason
 
 
 def dryer_info(hardware, fields, fun2):
