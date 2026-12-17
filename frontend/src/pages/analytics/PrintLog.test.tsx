@@ -30,3 +30,11 @@ test('pending export disables duplicate requests and restores control on failure
 test('object URL is released when browser download setup throws',async()=>{
  vi.spyOn(archives,'logExport').mockResolvedValue('id\r\n9\r\n');vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{throw new Error('Synthetic browser unavailable')});vi.spyOn(toast,'error');mount();fireEvent.click(screen.getByRole('button',{name:'Export CSV'}));await waitFor(()=>expect(revoke).toHaveBeenCalledWith('blob:synthetic'))
 })
+
+test('the print log identifies the sliced total and incomplete AMS reading', () => {
+  state.data = { items: [{ id: 9, print_name: 'Part', status: 'completed', filament_used_grams: 405.2, incomplete_ams_grams: 10 }], total: 1 }
+  mount()
+  const row = screen.getByText('Part').closest('tr')!
+  expect(row).toHaveTextContent('405.2 g From the sliced file')
+  expect(row).toHaveTextContent('AMS reading (incomplete) 10.0 g')
+})

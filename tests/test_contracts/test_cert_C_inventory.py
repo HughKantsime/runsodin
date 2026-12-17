@@ -217,12 +217,12 @@ def test_spoolman_feature_record_describes_selective_import_and_print_usage():
 
 # ---------------------------------------------------------- F06-6.6-04 (Bambu remain %)
 
-def test_bambu_completion_measures_ams_remain_delta_times_initial_weight(review_db, monkeypatch):
+def test_bambu_completion_measures_ams_remain_delta_times_initial_weight(archive_case, monkeypatch):
     from core.db_utils import _ConnectionAdapter
     from modules.printers.monitors import mqtt_job_lifecycle
-    engine = review_db.get_bind()
+    _, engine = archive_case
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) VALUES(7801,9,'Cert AMS','running',CURRENT_TIMESTAMP)"))
+        conn.execute(text("UPDATE print_jobs SET status='running',ended_at=NULL WHERE id=7099"))
 
     @contextmanager
     def db():
@@ -233,10 +233,10 @@ def test_bambu_completion_measures_ams_remain_delta_times_initial_weight(review_
             raw.close()
     monkeypatch.setattr(mqtt_job_lifecycle, 'get_db', db)
     monkeypatch.setattr(mqtt_job_lifecycle, '_education_policy', lambda: None)
-    start = {700: {'remain_pct': 80, 'initial_weight_g': 1000, 'slot': 1}, 701: {'remain_pct': 50, 'initial_weight_g': 500, 'slot': 2}}
-    mqtt_job_lifecycle.record_job_ended(9, 'Cert', 7801, None, 'completed', {'_ams_remain': {1: 70, 2: 46}, 'subtask_name': 'Cert AMS'}, start, lambda **kw: None)
+    start = {7099: {'remain_pct': 80, 'initial_weight_g': 1000, 'slot': 1}, 7100: {'remain_pct': 50, 'initial_weight_g': 500, 'slot': 2}}
+    mqtt_job_lifecycle.record_job_ended(9, 'Cert', 7099, 7099, 'completed', {'_ams_remain': {1: 70, 2: 46}, 'subtask_name': 'Cert AMS'}, start, lambda **kw: None)
     with engine.connect() as conn:
-        assert conn.execute(text('SELECT filament_used_g FROM print_jobs WHERE id=7801')).scalar_one() == pytest.approx(120.0)
+        assert conn.execute(text('SELECT filament_used_g FROM print_jobs WHERE id=7099')).scalar_one() == pytest.approx(120.0)
 
 
 def test_v1_5_10_changelog_records_both_measurement_methods():

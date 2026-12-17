@@ -1,0 +1,226 @@
+"""Bambu end readings through the real terminal transaction, archive and ledger."""
+import asyncio
+import csv
+import io
+import json
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from tests.test_contracts.test_attempt_observed_trays import monitor_database
+from tests.test_contracts.test_spool_rfid_identity import identity_engine, inventory, postgres_server, rows, seed
+from tests.test_contracts.test_tray_identity import USER
+
+pytestmark = pytest.mark.parametrize('identity_engine', [
+    'sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql),
+], indirect=True)
+
+
+@pytest.fixture
+def attempt(inventory, monitor_database, monkeypatch):
+    from core.config import settings
+    from modules.notifications import alert_dispatch, event_dispatcher
+    from modules.printers.monitors import mqtt_job_lifecycle as lifecycle
+    from modules.archives import archive
+
+    monkeypatch.setattr(settings, 'spoolman_url', 'http://spoolman.invalid')
+    monkeypatch.setattr(lifecycle, '_education_policy', lambda: None)
+    monkeypatch.setattr(archive, '_deliver_outbox_in_background', lambda **kw: None)
+    for module, names in [(alert_dispatch, ('dispatch_alert', '_start_bed_cooled_monitor')),
+                          (event_dispatcher, ('record_error', 'increment_care_counters'))]:
+        for name in names:
+            monkeypatch.setattr(module, name, lambda *a, **kw: None)
+    for spool in (11, 12, 16, 17):
+        seed(inventory, spool, sealed=False)
+    with inventory.begin() as c:
+        c.execute(text('UPDATE spools SET spoolman_spool_id=id+100'))
+        c.execute(text('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(1,1,11),(1,2,12),(1,6,16)'))
+    return inventory
+
+
+def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, identities=None):
+    from core.db_utils import get_db
+    from modules.archives.services import capture_attempt_spools
+    from modules.printers.monitors.mqtt_job_lifecycle import capture_mqtt_start_weights
+    materials = [dict(slot=i + 1, used_grams=g, type='PLA') for i, g in enumerate(weights)]
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO print_files(id,filename,org_id,filament_weight_grams,filaments_json) "
+                       "VALUES(8,'part.3mf',1,:total,:materials)"), dict(total=sum(weights), materials=json.dumps(materials)))
+        c.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,charged_to_org_id,print_file_id,ams_mapping) "
+                       "VALUES(87,'Part','printing',1,1,8,:mapping)"), dict(mapping=json.dumps(mapping) if mapping else None))
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,job_name) "
+                       "VALUES(129,1,87,'running',CURRENT_TIMESTAMP,'Part')"))
+    with get_db() as conn:
+        assert capture_attempt_spools(conn, 129, 1, source='bambu')
+        saved = capture_mqtt_start_weights(conn, 129, 1, {
+            '_ams_remain': percentages or {1: 80, 2: 80, 6: 80}, '_ams_identity': identities or {}})
+        conn.commit()
+    return saved
+
+
+def finish(engine, saved, end, status='completed', identities=None):
+    from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
+    for _ in range(2):
+        record_job_ended(1, 'Fixture', 129, 87, status, {'_ams_remain': end, '_ams_identity': identities or {}},
+                         saved, lambda **kw: None)
+    return rows(engine, 'SELECT p.filament_used_g,a.filament_used_grams,a.accounting_state,a.accounting_reason,'
+                        'a.consumption_json FROM print_jobs p JOIN print_archives a ON a.print_job_id=p.id')[0]
+
+
+def test_unlinked_tray_never_supplies_a_partial_total(attempt):
+    with attempt.begin() as c:
+        c.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE slot_number=1'))
+    saved = start(attempt)
+    result = finish(attempt, saved, {6: 79, 1: 40})
+    assert result[:4] == (None, pytest.approx(405.2), 'unresolved', 'no_bound_spool')
+    assert [(e['slot_number'], e['grams_used']) for e in json.loads(result[4])] == [(6, 9.97), (1, 395.23)]
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+
+
+@pytest.mark.parametrize('change', ['missing_start', 'missing_end', 'rose', 'swap', 'rfid_swap'])
+def test_incomplete_or_changed_tray_invalidates_whole_measurement(attempt, change):
+    saved = start(attempt, percentages={6: 80} if change == 'missing_start' else None,
+                  identities={1: {'tag': 'A'}} if change == 'rfid_swap' else None)
+    if change == 'swap':
+        with attempt.begin() as c:
+            c.execute(text('UPDATE filament_slots SET assigned_spool_id=17 WHERE slot_number=1'))
+    end = {6: 79}
+    if change != 'missing_end':
+        end[1] = 81 if change == 'rose' else 40
+    result = finish(attempt, saved, end, identities={1: {'tag': 'B'}})
+    assert result[:2] == (None, pytest.approx(405.2))
+    assert not rows(attempt, 'SELECT id FROM spool_usage WHERE spool_id=17')
+
+
+@pytest.mark.parametrize('initial,end,measured', [(1000, 78, 420), (250, 70, 425), (2000, 78, 440)])
+def test_small_differences_charge_sliced_weights_once(attempt, initial, end, measured):
+    with attempt.begin() as c:
+        c.execute(text('UPDATE spools SET initial_weight_g=:initial WHERE id=16'), dict(initial=initial))
+    saved = start(attempt)
+    result = finish(attempt, saved, {1: 40, 2: 79, 6: end})
+    assert result[:4] == (measured, measured, 'accounted', None)
+    entries = json.loads(result[4])
+    expected = [(11, 395.23), (16, 9.97)]
+    assert [(e['spool_id'], e['grams_used']) for e in entries] == expected
+    assert {e['quantity_provenance'] for e in entries} == {'sliced_estimate'}
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == expected
+    assert rows(attempt, 'SELECT id,remaining_weight_g FROM spools ORDER BY id') == [
+        (11, pytest.approx(604.77)), (12, 1000), (16, pytest.approx(990.03)), (17, 1000)]
+    assert rows(attempt, 'SELECT spool_id,spoolman_spool_id,grams_used,state FROM filament_delivery_outbox ORDER BY spool_id') == [
+        (11, 111, 395.23, 'pending'), (16, 116, 9.97, 'pending')]
+
+
+@pytest.mark.parametrize('end', [{6: 72, 1: 78}, {6: 72, 1: 40}])
+def test_bad_distribution_even_when_total_matches_keeps_slots(attempt, end):
+    result = finish(attempt, start(attempt, weights=(40, 60)), end)
+    assert result[2:4] == ('unresolved', 'measured_material_distribution_unknown')
+    assert [(e['slot_number'], e['grams_used'], e['measured_grams']) for e in json.loads(result[4])] == [
+        (6, 40, 80), (1, 60, (80 - end[1]) * 10)]
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled'])
+@pytest.mark.parametrize('complete', [True, False])
+def test_unsuccessful_multi_slot_never_charges_slices(attempt, status, complete):
+    result = finish(attempt, start(attempt), {6: 79, 1: 70} if complete else {6: 79}, status)
+    expected = 110 if complete else None
+    assert result[:3] == (expected, expected, 'unresolved')
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+
+
+@pytest.mark.parametrize('plan', ['mapped', 'observed', 'unknown'])
+def test_single_tray_only_uses_its_own_reading(attempt, plan):
+    from modules.archives.attempt_accounting import record_attempt_tray
+    saved = start(attempt, weights=(9.97,), mapping=(5,) if plan == 'mapped' else None)
+    if plan == 'observed':
+        with attempt.begin() as c:
+            assert record_attempt_tray(c, 129, 1, 5)
+    result = finish(attempt, saved, {6: 78, 1: 79})
+    if plan == 'unknown':
+        assert result[:3] == (None, 9.97, 'unresolved')
+    else:
+        assert result[:3] == (20, 20, 'accounted')
+        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, 20)]
+
+
+def test_old_archive_display_and_settlement_do_not_rewrite_history(attempt, monkeypatch):
+    from modules.archives.routes import archives_crud as routes
+    from modules.archives import archive
+    from modules.archives.settlement_data import preview
+    monkeypatch.setattr(routes, 'require_feature', lambda *a: None)
+    start(attempt)
+    entries = [dict(slot_number=6, grams_used=9.97), dict(slot_number=1, grams_used=395.23)]
+    with attempt.begin() as c:
+        c.execute(text("UPDATE print_jobs SET status='completed',filament_used_g=10 WHERE id=129"))
+        c.execute(text("INSERT INTO print_archives(id,print_job_id,job_id,printer_id,org_id,print_name,status,"
+                       "ownership_state,accounting_state,filament_used_grams,consumption_json) "
+                       "VALUES(99,129,87,1,1,'Part','completed','known','unresolved',10,:entries)"),
+                  dict(entries=json.dumps(entries)))
+        c.execute(text("INSERT INTO print_archives(id,printer_id,org_id,print_name,status,ownership_state,filament_used_grams) "
+                       "VALUES(100,1,1,'Other','completed','known',405.2)"))
+    assert archive.create_print_archive(129, 1, True) == 99
+    with Session(attempt) as db:
+        original = db.execute(text('SELECT * FROM print_archives WHERE id=99')).mappings().one()
+        data = preview(db, original, USER)
+        assert data['settleable'] and data['grams']['measured'] == 10
+        assert [(v['slot_number'], v['grams']) for v in data['suggested']] == [(6, 9.97), (1, 395.23)]
+        detail = routes.get_archive(99, USER, db)
+        compare = routes.compare_archives(99, 100, USER, db)
+        assert 'filament_used_grams' not in compare['diff']
+        args = dict(user=USER, db=db, printer_id=None, status=None, search=None, start_date=None, end_date=None, tag=None)
+        listing = routes.list_archives(**args, page=1, per_page=10, accounting=None)
+        log = routes.archive_log(**args, page=1, per_page=10, user_id=None)
+        for row in [detail, compare['a'], *(next(r for r in page['items'] if r['id'] == 99) for page in (listing, log))]:
+            assert (row['filament_used_grams'], row['incomplete_ams_grams']) == (405.2, 10)
+
+        async def body():
+            return ''.join([part async for part in routes.export_archive_log(**args, user_id=None).body_iterator])
+        exported = next(r for r in csv.DictReader(io.StringIO(asyncio.run(body()))) if r['Print Name'] == 'Part')
+        assert exported['Filament (g)'] == '405.2' and len(exported) == 12
+    assert rows(attempt, 'SELECT filament_used_grams,accounting_state FROM print_archives WHERE id=99') == [(10, 'unresolved')]
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+
+
+@pytest.mark.parametrize('end,measured', [(78, 420), (60, 600)])
+def test_operator_completion_before_ams_end_keeps_one_charge(attempt, end, measured):
+    from modules.jobs.completion_materials import deduct_completion_materials
+    from modules.jobs.models import Job
+    saved = start(attempt)
+    with Session(attempt) as db:
+        job = db.get(Job, 87)
+        db.execute(text("UPDATE jobs SET status='completed' WHERE id=87"))
+        assert len(deduct_completion_materials(db, job)[1]) == 2
+        db.commit()
+    result = finish(attempt, saved, {6: end, 1: 40})
+    assert result[:4] == (measured, measured, 'accounted', 'attempt_already_accounted')
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == [(11, 395.23), (16, 9.97)]
+    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
+
+
+@pytest.mark.parametrize('end,expected', [(55, 'accounted'), (54, 'unresolved')])
+def test_shared_tray_is_measured_once_and_compared_to_combined_slices(attempt, end, expected):
+    from modules.archives.settlement_data import preview
+    saved = start(attempt, weights=(100, 100, 20), mapping=(5, 5, 0))
+    result = finish(attempt, saved, {6: end, 1: 78})
+    assert result[0] == (80 - end) * 10 + 20
+    assert result[2] == expected
+    if expected == 'accounted':
+        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage ORDER BY spool_id') == [(11, 20), (16, 200)]
+    else:
+        with Session(attempt) as db:
+            record = db.execute(text('SELECT * FROM print_archives WHERE print_job_id=129')).mappings().one()
+            assert sum(item['grams'] for item in preview(db, record, USER)['suggested']) == 220
+
+
+@pytest.mark.parametrize('status,stored,second', [
+    ('completed', 10.1, 6), ('completed', 10, None), ('cancelled', 12, 6), ('failed', 12, 6),
+])
+def test_display_keeps_tolerance_incomplete_slots_and_unsuccessful_prints(attempt, status, stored, second):
+    from modules.archives.materials import add_materials
+    row = dict(id=99, status=status, filament_used_grams=stored,
+               consumption=[dict(slot_number=1, grams_used=4), dict(slot_number=2, grams_used=second)])
+    with Session(attempt) as db:
+        add_materials(db, [row], USER)
+    assert row['filament_used_grams'] == stored and 'incomplete_ams_grams' not in row

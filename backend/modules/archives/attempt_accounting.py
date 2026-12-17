@@ -436,6 +436,27 @@ def _material_plan(connection, print_job_id, printer_id, printer_org_id, slots, 
     return plan
 
 
+def _ams_discrepancy(allocations, readings):
+    """Compare physical trays, combining file sources that share one tray."""
+    estimates = {}
+    for item in allocations:
+        slot = item['slot_number']
+        estimates[slot] = estimates.get(slot, 0) + item['estimated_grams']
+    entries = []
+    mismatch = False
+    for slot, grams in estimates.items():
+        reading = readings[str(slot)]
+        measured, initial = reading['grams'], reading['initial_weight_g']
+        if not _finite_quantity(measured) or not _finite_quantity(initial) or not initial:
+            raise ValueError('Invalid AMS reading')
+        # Two whole percentage steps can exceed 20 g on larger rolls.
+        if abs(grams - measured) > max(20, initial * 0.02, grams * 0.25):
+            mismatch = True
+        entries.append(dict(slot_number=slot, spool_id=None, grams_used=grams,
+                            quantity_provenance='sliced_estimate', measured_grams=measured))
+    return entries if mismatch else []
+
+
 def _kobra_s1_attempt_accounted(connection, printer_id, scheduled_job_id, print_job_id):
     from core import filament_ledger
     from modules.printers.services import is_kobra_s1
@@ -603,7 +624,16 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         total = sum(item['grams_used'] for item in consumption.values())
         if not math.isfinite(total):
             return unresolved('invalid_material_quantity')
-        if len(allocations) > 1 and measured_grams is not None and not math.isclose(total, measured_grams, rel_tol=1e-6, abs_tol=0.1):
+        if len(allocations) > 1 and measured_grams is not None and 'mqtt_slot_readings' in snapshot:
+            discrepancy = _ams_discrepancy(allocations, snapshot['mqtt_slot_readings'])
+            if discrepancy:
+                prior = prior_accounting_status(connection, scheduled_job_id, print_job_id)
+                if prior is not None:
+                    return prior
+                execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
+                        (json.dumps(discrepancy), archive_id))
+                return 'unresolved', 'measured_material_distribution_unknown', discrepancy
+        elif len(allocations) > 1 and measured_grams is not None and not math.isclose(total, measured_grams, rel_tol=1e-6, abs_tol=0.1):
             # An S1 measures one total, so its monitor charged each source's sliced weight already.
             if _kobra_s1_attempt_accounted(connection, printer_id, scheduled_job_id, print_job_id):
                 return 'accounted', 'attempt_already_accounted', []

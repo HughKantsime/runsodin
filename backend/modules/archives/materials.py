@@ -1,6 +1,7 @@
 """Resolve materials for already-visible archive rows without changing accounting."""
 import json
 import math
+from decimal import Decimal
 from sqlalchemy import bindparam, text
 
 from core.controlled_parts import file_visibility, job_visibility
@@ -18,6 +19,23 @@ def _entries(value):
         except ValueError:
             return []
     return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def _display_filament(row, entries):
+    """Project listed slot amounts consistently across archives, the log and CSV."""
+    stored = row.get('filament_used_grams')
+    if row.get('status') != 'completed' or stored is None or not entries:
+        return
+    total = Decimal(0)
+    for entry in entries:
+        grams = entry.get('grams_used')
+        if (entry.get('slot_number') is None or entry.get('settled_at')
+                or type(grams) not in (float, int) or not math.isfinite(grams) or grams < 0):
+            return  # Never replace one incomplete total with another.
+        total += Decimal(str(grams))
+    if abs(total - Decimal(str(stored))) > Decimal('0.1'):
+        row['incomplete_ams_grams'] = stored
+        row['filament_used_grams'] = float(total)
 
 
 def _group(pairs):
@@ -68,6 +86,7 @@ def _fields(db, rows, user):
                 "_arc_org": user.get("group_id"), "_arc_user": user.get("id"), "_arc_admin": int(user.get("role") == "admin")})}
     for row in rows:
         identifier = row["id"]
+        _display_filament(row, consumption[identifier])
         spool_pairs = []
         for entry in consumption[identifier]:
             spool_id = entry.get("spool_id")

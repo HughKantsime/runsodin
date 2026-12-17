@@ -103,3 +103,25 @@ test('archive detail keeps a change warning when the refreshed print returns to 
  view.rerender(<MemoryRouter><ArchivesPage /></MemoryRouter>)
  expect(within(screen.getByRole('dialog')).getByText(warning)).toBeVisible()
 })
+
+test('list, detail and comparison show the sliced total and identify the incomplete reading', () => {
+  const a = { ...archivedPrint(405.2), incomplete_ams_grams: 10, accounting_state: 'unresolved',
+    consumption: [{ slot_number: 6, grams_used: 9.97, measured_grams: 10 }, { slot_number: 1, grams_used: 395.23 }] }
+  const b = { ...archivedPrint(20), id: 10, print_name: 'Other' }
+  state.data = { items: [a, b], total: 2 }
+  state.compare = { a, b, diff: { filament_used_grams: { a: 405.2, b: 20 } } }
+  mount()
+  const check = (element: HTMLElement) => {
+    expect(element).toHaveTextContent('405.2 g From the sliced file')
+    expect(element).toHaveTextContent('AMS reading (incomplete) 10.0 g')
+  }
+  check(screen.getByText(a.print_name).closest('tr')!)
+  fireEvent.click(screen.getByText(a.print_name))
+  const detail = screen.getByRole('dialog')
+  check(detail)
+  expect(detail).toHaveTextContent('Slot 6: 10.0 g from the sliced file · AMS reading 10.0 g')
+  fireEvent.keyDown(detail, { key: 'Escape' })
+  screen.getAllByRole('checkbox').forEach(box => fireEvent.click(box))
+  fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+  check(screen.getByRole('dialog'))
+})

@@ -35,7 +35,10 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
     {needsAttention && <div ref={attentionStatus} tabIndex={-1} className="mb-4 rounded-md border border-amber-500/40 p-3 text-sm" role="status">
       <p>{shown.accounting_cause?.title || 'This print needs its filament settled'}</p>
       <p>{shown.accounting_cause?.next_step || 'Settle this print'}</p>
-      {shown.consumption?.filter(item => item.slot_number != null).map((item, i) => <p key={i}>Slot {item.slot_number}: {item.grams_used != null ? `${item.grams_used.toFixed(1)} g` : 'Quantity unknown'}</p>)}
+      {shown.consumption?.filter(item => item.slot_number != null).map((item, i) => <p key={i}>
+        Slot {item.slot_number}: {item.grams_used != null ? `${item.grams_used.toFixed(1)} g` : 'Quantity unknown'}
+        {item.measured_grams != null && ` from the sliced file · AMS reading ${item.measured_grams.toFixed(1)} g`}
+      </p>)}
       {reloadRequired && <><p>Reload this print before trying again.</p><Button onClick={async () => { try { setUpdated(await archives.get(archive.id)); setReloadRequired(false) } catch { /* Keep the reload requirement until a fresh read succeeds. */ } }}>Reload this print</Button></>}
       {needsSettlement && !reloadRequired && canDo('archives.settle_filament') && <Button className="mt-2" onClick={() => setEditing(true)}>Settle filament</Button>}
     </div>}

@@ -69,7 +69,7 @@ def capture_content_owner(connection, scheduled_job_id):
             'education_submission_id': marker}
 
 
-def manual_estimate_without_file_owner(connection, job_id, print_id):
+def manual_estimate_without_file_owner(connection, job_id, print_id, *, unmeasured=False):
     """Allow the hand-run estimate when the archive cannot own the measured quantity."""
     if linked_print_measurement(connection, print_id, job_id):
         return False
@@ -85,6 +85,10 @@ def manual_estimate_without_file_owner(connection, job_id, print_id):
             snapshot = None
     captured = snapshot.get('content_owner') if isinstance(snapshot, dict) else None
     if isinstance(captured, dict):
+        if unmeasured and captured == current and current['state'] == 'known':
+            # Keep the ordinary manual fallback. For AMS prints with saved
+            # readings the archive must use the frozen slots, even after a swap.
+            return 'mqtt_start_weights' not in snapshot
         return (captured.get('state') == 'unresolved' and captured.get('source') == 'missing_job_file'
                 and captured.get('print_file_id') is None
                 and captured.get('scheduled_job_id') in (None, job_id)

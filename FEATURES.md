@@ -395,7 +395,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Import spools and filaments from a linked Spoolman instance with a preview step, selective import, snapshot verification, and automatic reporting of print usage without overwriting existing ODIN records
 - Browse external spools on demand. Both manual and printer-observed job completion report print usage via `PUT /api/v1/spool/{id}/use`
 - **Auto-deduction** — filament consumption auto-deducted from the assigned spool on print completion; consumption_json stored in the archive; pushed back to Spoolman when the spool is linked (failures are logged; manual-completion failures are appended to job notes, while printer-observed delivery outcomes are retained in the filament-delivery outbox)
-- **Filament usage tracking** — Bambu: AMS remain % delta × initial_weight_g; Moonraker: print_stats.filament_used (mm→g). A measured total is deducted from the spool only for single-spool prints; multi-filament prints deduct each assigned spool's sliced per-slot estimate, and a single measured total is never split across spools.
+- **Filament usage tracking** — Bambu uses the change in percentage remaining and the starting weight of each roll, only when readings cover every slot the print used. Moonraker converts extruded length to grams. Single-spool prints use the measured amount when available. Completed multi-slot prints use the sliced amount for each spool. Large differences between a slot’s AMS reading and its sliced amount need review before deduction.
 
 ### 6.7 Filament Drying Log (v1.2.0)
 - Log drying sessions per spool: start time, duration, temperature

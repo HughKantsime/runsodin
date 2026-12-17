@@ -1,3 +1,4 @@
+import { ArchiveFilament } from '../../components/archives/ArchiveMaterial'
 import PrintFailureControl from '../../components/jobs/PrintFailureControl'
 import PageState from '../../components/ui/PageState'
 import ExpandableNote from '../../components/ui/ExpandableNote'
@@ -196,7 +197,7 @@ export default function PrintLog() {
                     ['Printer', item.printer_display],
                     ['User', item.user_name || '--'],
                     ['Duration', formatDuration(item.actual_duration_seconds)],
-                    ['Filament', item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'],
+                    ['Filament', <ArchiveFilament archive={item} />],
                     ...(item.recording_note ? [['Recording', item.recording_note]] : []),
                   ]}
                 />
@@ -207,13 +208,13 @@ export default function PrintLog() {
             <Table className="w-full text-sm">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] text-xs">
-                  <th className="py-2 px-3 text-left">Date</th>
-                  <th className="py-2 px-3 text-left">Name</th>
-                  <th className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">User</th>
-                  <th className="py-2 px-3 text-left">Status</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
+                  <th scope="col" className="py-2 px-3 text-left">Date</th>
+                  <th scope="col" className="py-2 px-3 text-left">Name</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">User</th>
+                  <th scope="col" className="py-2 px-3 text-left">Status</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
                 </tr>
               </thead>
               <tbody>
@@ -232,7 +233,7 @@ export default function PrintLog() {
                       <span className="flex items-center gap-1"><Clock size={12} /> {formatDuration(item.actual_duration_seconds)}</span>
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
-                      {item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'}
+                      <ArchiveFilament archive={item} />
                     </td>
                   </tr>
                 ))}

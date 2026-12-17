@@ -232,10 +232,10 @@ def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_
         if not audit or audit[0].get('linked_print_id') != print_id:
             return None
 
-    if archive_measurement and observed_grams is not None:
+    if archive_measurement:
         from modules.archives.services import manual_estimate_without_file_owner
-        if not manual_estimate_without_file_owner(executor, job_id, print_id):
-            return None  # Archive settlement owns the measurement.
+        if not manual_estimate_without_file_owner(executor, job_id, print_id, unmeasured=observed_grams is None):
+            return None  # An incomplete reading cannot bypass archive ownership.
     elif type(observed_grams) in (int, float) and math.isfinite(observed_grams) and observed_grams > 0:
         return None  # Moonraker owns positive measured extrusion.
 

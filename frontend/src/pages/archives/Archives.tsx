@@ -1,5 +1,5 @@
 import { useMoney } from '../../contexts/DisplayCurrency'
-import ArchiveMaterial from '../../components/archives/ArchiveMaterial'
+import ArchiveMaterial, { ArchiveFilament } from '../../components/archives/ArchiveMaterial'
 import FilamentAccounting from './FilamentSettlement'
 import CheckTarget from '../../components/ui/CheckTarget'
 import PageState from '../../components/ui/PageState'
@@ -100,7 +100,7 @@ function CompareModal({ a, b, onClose }) {
     field('printer_display', 'Printer', v => v ?? '--'),
     field('status', 'Status', v => v ?? '--'),
     field('actual_duration_seconds', 'Duration', formatDuration),
-    field('filament_used_grams', 'Filament (g)', v => v != null ? `${v.toFixed(1)}g` : '--'),
+    { key: 'filament_used_grams', label: 'Filament (g)', format: (archive: ArchiveDto) => <ArchiveFilament archive={archive} /> },
     field('cost_estimate', 'Cost', v => v != null ? money(v) : '--'),
     field('started_at', 'Started', formatDate),
     field('completed_at', 'Completed', formatDate),
@@ -115,9 +115,9 @@ function CompareModal({ a, b, onClose }) {
           <Table className="w-full text-sm">
             <thead>
               <tr className="text-[var(--brand-text-muted)] text-xs border-b border-[var(--brand-card-border)]">
-                <th className="py-2 px-3 text-left">Field</th>
-                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.a)}</th>
-                <th className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.b)}</th>
+                <th scope="col" className="py-2 px-3 text-left">Field</th>
+                <th scope="col" className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.a)}</th>
+                <th scope="col" className="py-2 px-3 text-left truncate max-w-[200px]">{displayName(data.b)}</th>
               </tr>
             </thead>
             <tbody>
@@ -240,7 +240,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
           </div>
           <div>
             <span className="text-[var(--brand-text-muted)] text-xs">Filament</span>
-            <p>{archive.filament_used_grams != null ? `${archive.filament_used_grams.toFixed(1)}g` : '--'}</p>
+            <p><ArchiveFilament archive={archive} /></p>
           </div>
         </div>
 
@@ -578,7 +578,7 @@ export default function ArchivesPage() {
                     ['Printer', item.printer_display],
                     ['Material', <ArchiveMaterial archive={item} />],
                     ['Duration', formatDuration(item.actual_duration_seconds)],
-                    ['Filament', item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'],
+                    ['Filament', <ArchiveFilament archive={item} />],
                     ['Date', formatDate(item.completed_at)],
                   ]}
                 >
@@ -594,17 +594,17 @@ export default function ArchivesPage() {
             <Table className="w-full text-sm">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-muted)] text-xs">
-                  <th className="py-2 px-2 w-8">
+                  <th scope="col" className="py-2 px-2 w-8">
                     <span className="sr-only">Compare</span>
                   </th>
-                  <th className="py-2 px-3 text-left w-10"></th>
-                  <th className="py-2 px-3 text-left">Name</th>
-                  <th className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
-                  <th className="py-2 px-3 text-left">Status</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
+                  <th scope="col" className="py-2 px-3 text-left w-10"></th>
+                  <th scope="col" className="py-2 px-3 text-left">Name</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden md:table-cell">Printer</th>
+                  <th scope="col" className="py-2 px-3 text-left">Status</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">Duration</th>
                   <th scope="col" className="py-2 px-3 text-left">Material</th>
-                  <th className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
-                  <th className="py-2 px-3 text-left">Date</th>
+                  <th scope="col" className="py-2 px-3 text-left hidden lg:table-cell">Filament</th>
+                  <th scope="col" className="py-2 px-3 text-left">Date</th>
                 </tr>
               </thead>
               <tbody>
@@ -649,7 +649,7 @@ export default function ArchivesPage() {
                     </td>
                     <td className="py-2 px-3"><ArchiveMaterial archive={item} /></td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
-                      {item.filament_used_grams != null ? `${item.filament_used_grams.toFixed(1)}g` : '--'}
+                      <ArchiveFilament archive={item} />
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs">{formatDate(item.completed_at)}</td>
                   </tr>
