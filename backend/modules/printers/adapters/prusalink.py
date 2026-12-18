@@ -196,7 +196,7 @@ class PrusaLinkPrinter:
             if resp.status_code == 200:
                 return resp.json()
             elif resp.status_code == 404 and path == "/api/v1/storage":
-                return {"storage_list": []}
+                return {"storage_list": [], "interface_missing": True}
             elif resp.status_code == 204:
                 return {}  # No content (e.g., no active job)
             elif resp.status_code == 401:
@@ -371,8 +371,9 @@ class PrusaLinkPrinter:
                     path = _storage_path(entry.get("path"))
                     if path:
                         return path
-            # Cache an empty/unusable list or 404, never a failed or unanswered probe.
-            if printer_id is not None:
+            # Remember only a missing interface (404). An empty or unusable list can
+            # change when somebody inserts a USB stick, and a failed probe proves nothing.
+            if printer_id is not None and result.get("interface_missing") is True:
                 _no_storage[printer_id] = (self._connection(), time.monotonic() + 3600)
         return None
 

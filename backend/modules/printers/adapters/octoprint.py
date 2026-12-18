@@ -342,9 +342,7 @@ class OctoPrintPrinter:
             log.error("OctoPrint upload not confirmed (%s): 201 without done=true", self.host)
             return None
         # Selecting the original name after a server rename could start an older file.
-        if "files" not in body:
-            return name
-        files = body["files"]
+        files = body.get("files")
         local = files.get("local") if isinstance(files, dict) else None
         saved = local.get("path", local.get("name")) if isinstance(local, dict) else None
         if not isinstance(saved, str) or remote_basename(saved) != saved:
