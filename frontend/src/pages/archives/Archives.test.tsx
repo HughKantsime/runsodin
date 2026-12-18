@@ -103,3 +103,45 @@ test('archive detail keeps a change warning when the refreshed print returns to 
  view.rerender(<MemoryRouter><ArchivesPage /></MemoryRouter>)
  expect(within(screen.getByRole('dialog')).getByText(warning)).toBeVisible()
 })
+
+test('list, detail and comparison show the sliced total and identify the AMS reading', () => {
+  const a = { ...archivedPrint(405.2), ams_grams: 10, accounting_state: 'unresolved',
+    consumption: [{ slot_number: 6, grams_used: 9.97, measured_grams: 10 }, { slot_number: 1, grams_used: 395.23 }] }
+  const b = { ...archivedPrint(20), id: 10, print_name: 'Other' }
+  state.data = { items: [a, b], total: 2 }
+  state.compare = { a, b, diff: { filament_used_grams: { a: 405.2, b: 20 } } }
+  mount()
+  const check = (element: HTMLElement) => {
+    expect(element).toHaveTextContent('405.2g From the sliced file')
+    expect(element).toHaveTextContent('AMS reading 10.0g')
+  }
+  expect(screen.getByText('Other').closest('tr')).toHaveTextContent('20.0g')
+  check(screen.getByText(a.print_name).closest('tr')!)
+  fireEvent.click(screen.getByText(a.print_name))
+  const detail = screen.getByRole('dialog')
+  check(detail)
+  expect(detail).toHaveTextContent('Slot 6: 10.0 g from the sliced file · AMS reading 10.0 g')
+  fireEvent.keyDown(detail, { key: 'Escape' })
+  screen.getAllByRole('checkbox').forEach(box => fireEvent.click(box))
+  fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+  check(screen.getByRole('dialog'))
+})
+
+
+test.each([true, false])('slot comparison labels only a proven gap as incomplete (%s)', incomplete => {
+  const print = { ...archivedPrint(100), accounting_state: 'unresolved', ams_incomplete: incomplete,
+    consumption: [{ slot_number: 6, grams_used: 40, measured_grams: 80 },
+      { slot_number: 1, grams_used: 60, measured_grams: incomplete ? null : 20 }] }
+  state.data = { items: [print], total: 1 }
+  mount()
+  fireEvent.click(screen.getByText(print.print_name))
+  const detail = screen.getByRole('dialog')
+  expect(detail).toHaveTextContent('Slot 6: 40.0 g from the sliced file · AMS reading 80.0 g')
+  if (incomplete) {
+    expect(detail).toHaveTextContent('AMS reading (incomplete)')
+    expect(detail).toHaveTextContent('Slot 1: 60.0 g from the sliced file · No AMS reading')
+  } else {
+    expect(detail).not.toHaveTextContent('incomplete')
+    expect(detail).toHaveTextContent('Slot 1: 60.0 g from the sliced file · AMS reading 20.0 g')
+  }
+})

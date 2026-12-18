@@ -1,3 +1,4 @@
+import AlertCondition from '../../components/notifications/AlertCondition'
 import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage, alertTitle } from '../../utils/alertMessage'
 import { useId, useState, type ReactNode } from 'react'
@@ -61,6 +62,7 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
                 </span>
               </div>
               {summary && <CompletionSummary summary={summary} />}
+              {!open && <AlertCondition active={newest.condition_active} />}
               {newest.message && (
                 <p className="text-xs mt-1 leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
                   {alertMessage(newest, t)}
@@ -127,6 +129,7 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
                   <span className="text-[10px]" style={{ color: 'var(--brand-text-muted)' }}>
                     {formatDate(a.created_at, formatLocale)}
                   </span>
+                  <AlertCondition active={a.condition_active} />
                   {a.message && (
                     <p className="text-xs leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
                       {alertMessage(a, t)}

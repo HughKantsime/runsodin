@@ -4,12 +4,6 @@ import { mergePrinter } from '../utils/printerLiveValues'
 import type { Printer } from '../types/printer'
 import { useQueryClient } from '@tanstack/react-query'
 
-function requestNotificationPermission() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission()
-  }
-}
-
 function sendNotification(title, body) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
   if (document.visibilityState === 'visible') return
@@ -227,10 +221,7 @@ export default function useWebSocket() {
                 queryClient.invalidateQueries({ queryKey: ['dispatch-recovery', d.printer_id] })
                 queryClient.invalidateQueries({ queryKey: ['print-jobs'] })
               }
-              // Refetch alert counts
-              queryClient.invalidateQueries({ queryKey: ['dash-alert-summary'] })
-              queryClient.invalidateQueries({ queryKey: ['alert-summary'] })
-              queryClient.invalidateQueries({ queryKey: ['alerts'] })
+              window.dispatchEvent(new Event('odin:alerts-changed'))
               sendNotification(d.title || 'O.D.I.N. Alert', d.message || '')
               break
 
@@ -270,10 +261,12 @@ export default function useWebSocket() {
   }, [queryClient, refreshPrinters])
 
   useEffect(() => {
-    requestNotificationPermission()
-  }, [])
-
-  useEffect(() => {
+    const refreshAlerts = () => {
+      for (const key of ['alerts', 'alert-summary', 'dash-alert-summary', 'alert-summary-tv']) {
+        queryClient.invalidateQueries({ queryKey: [key] })
+      }
+    }
+    window.addEventListener('odin:alerts-changed', refreshAlerts)
     stopped.current = false
     connect()
     const onVisible = () => { if (document.visibilityState === 'visible') refreshPrinters() }
@@ -281,6 +274,7 @@ export default function useWebSocket() {
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearTimeout(inventoryTimer.current)
+      window.removeEventListener('odin:alerts-changed', refreshAlerts)
       window.removeEventListener('online', refreshPrinters)
       document.removeEventListener('visibilitychange', onVisible)
       clearTimeout(silenceTimer.current)
@@ -293,5 +287,5 @@ export default function useWebSocket() {
         clearTimeout(reconnectTimer.current)
       }
     }
-  }, [connect, refreshPrinters])
+  }, [connect, refreshPrinters, queryClient])
 }

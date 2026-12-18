@@ -218,3 +218,10 @@ it('the extra row of a deep-linked job shows that it is selected', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select all jobs' }))
   await waitFor(() => expect(screen.queryByText('2 selected')).not.toBeInTheDocument())
 })
+
+it.each([['pending', false], ['pending', true], ['scheduled', true]] as const)(
+  'opens the waiting link for %s with held only %s', async (status, held) => {
+    api.list.mockResolvedValue([{ ...base, id: 21, item_name: 'Held part', status, hold: true }])
+    await show('/jobs?status=' + status + (held ? '&held=1' : ''), 'Held part')
+    expect(api.list).toHaveBeenCalledWith(...call([status], { held, order: 'queue' }))
+  })

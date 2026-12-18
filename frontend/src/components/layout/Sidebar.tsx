@@ -1,3 +1,4 @@
+import useUnreadAlerts from '../../hooks/useUnreadAlerts'
 import { useTranslation } from '../../contexts/I18nContext'
 import OdinMark from './OdinMark'
 import { useState } from "react"
@@ -44,7 +45,7 @@ import ProBadge from '../shared/ProBadge'
 import { canAccessPage, clearSensitiveBrowserState } from '../../permissions'
 import { isOnline } from '../../utils/shared'
 import { fleetCounts } from '../../utils/fleetCounts'
-import { stats, printers, getEducationMode, pricingConfig, alerts } from '../../api'
+import { stats, printers, getEducationMode, pricingConfig } from '../../api'
 import { Modal, Button } from '../ui'
 
 
@@ -169,12 +170,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
     refetchInterval: 15000,
   })
 
-  const { data: unreadData } = useQuery({
-    queryKey: ['sidebar-unread-alerts'],
-    queryFn: () => alerts.unreadCount(),
-    refetchInterval: 30000,
-  })
-  const unreadAlerts = Number(unreadData?.unread_count) || 0
+  const unreadAlerts = useUnreadAlerts()
   const waitingJobs = (Number(statsData?.jobs?.pending) || 0) + (Number(statsData?.jobs?.scheduled) || 0)
   const { data: principal } = useQuery<{ username?: string; role?: string } | null>({ queryKey: ['auth', 'me'], enabled: false })
 

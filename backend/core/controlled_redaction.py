@@ -84,21 +84,50 @@ REFERENCES = {'job_id': 'job', 'scheduled_job_id': 'job', 'print_job_id': 'print
               'model_id': 'model', 'file_id': 'file', 'print_file_id': 'file', 'product_id': 'product'}
 
 
-def _redact_outage(db, actor, alert):
-    from core.controlled_parts import allowed, any_controlled_data
+def _outage_ids(value, found):
+    """Collect the printers named by every group outage alert in a response."""
+    if isinstance(value, list):
+        for item in value:
+            _outage_ids(item, found)
+    elif isinstance(value, dict):
+        meta = value.get('metadata_json')
+        if isinstance(meta, str) and 'group_outage' in meta:
+            try:
+                meta = json.loads(meta)
+            except ValueError:
+                meta = None
+        if isinstance(meta, dict) and meta.get('kind') == 'group_outage' and isinstance(meta.get('printer_ids'), list):
+            found.update(pid for pid in meta['printer_ids'] if type(pid) is int)
+        for item in value.values():
+            if isinstance(item, (list, dict)):
+                _outage_ids(item, found)
+
+
+def _controlled(db, shared):
+    from core.controlled_parts import any_controlled_data
+    if 'controlled' not in shared:
+        shared['controlled'] = any_controlled_data(db)
+    return shared['controlled']
+
+
+def _redact_outage(db, actor, alert, shared):
+    from core.controlled_parts import allowed
     from core.rbac import check_org_access
-    from core.recipient_policy import outage_members
+    from core.recipient_policy import outage_member_rows, outage_members
 
     meta = alert.get('metadata_json')
     if isinstance(meta, str):  # SQLite raw export
         meta = json.loads(meta)
     if not isinstance(meta, dict) or meta.get('kind') != 'group_outage':
         return
-    rows = outage_members(db, meta.get('printer_ids'))
+    # One printer lookup and one controlled-data check serve every outage alert in the response.
+    if 'rows' not in shared:
+        shared['rows'] = outage_member_rows(db, shared.pop('ids'))
+    rows = outage_members(db, meta.get('printer_ids'), shared['rows'])
     # Older alerts did not record the original organization.
     org = meta.get('org_id', rows[0].org_id if rows else None)
     if (not check_org_access(actor, org) or any(row.org_id != org for row in rows)
-            or (any_controlled_data(db) and any(not allowed(db, 'printer_names', row.id, actor) for row in rows))):
+            or (_controlled(db, shared) and any(not allowed(db, 'printer_names', row.id, actor) for row in rows))):
         alert['title'] = alert['message'] = 'Several printers stopped reporting'
         # The UI recreates the localized copy from make, counts and examples.
         alert['metadata_json'] = {'kind': 'group_outage'}
@@ -117,6 +146,9 @@ def _redact_outage(db, actor, alert):
 def redact_export(db, actor, payload, *, resource_kind=None):
     denied = denied_ids(db, actor)
     from core.controlled_audit import audit_allowed
+    ids = set()
+    _outage_ids(payload, ids)
+    shared = {'ids': ids}
     def walk(value, context=None):
         if isinstance(value, list):
             return [walk(v, context) for v in value]
@@ -124,7 +156,7 @@ def redact_export(db, actor, payload, *, resource_kind=None):
             return value
         result = {k: walk(v, COLLECTIONS.get(k)) for k, v in value.items()}
         if context == 'alert' and (value.get('alert_type') or '').lower() == 'printer_offline':
-            _redact_outage(db, actor, result)
+            _redact_outage(db, actor, result, shared)
         kind = value.get('entity_type') or value.get('resource_type')
         identifier = value.get('entity_id', value.get('resource_id'))
         if kind and (not audit_allowed(db, actor, 'job', identifier, value.get('id')) if kind == 'job' else identifier in denied.get(kind, ())):

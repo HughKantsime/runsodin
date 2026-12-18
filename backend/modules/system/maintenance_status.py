@@ -230,6 +230,42 @@ def _entry(task, last_log, printer, total_hours, now):
     }
 
 
+def alert_task_stages(db, printers, now):
+    """Reuse the planner's rules, fetching templates and the latest service in one query."""
+    if not printers:
+        return {}
+    # Include a null task for the implicit General service interval, even if
+    # there are no templates. Ignore unrelated free-form service records.
+    task_ids = sa.select(MaintenanceTask.id).union_all(sa.select(sa.literal(None))).subquery()
+    log = MaintenanceLog
+    latest = sa.select(log.id, log.task_id, sa.func.row_number().over(
+        partition_by=(log.printer_id, log.task_id),
+        order_by=(log.performed_at.desc(), log.id.desc()),
+    ).label("position")).where(
+        log.printer_id.in_(printers),
+        or_(log.task_id.is_not(None), sa.func.lower(sa.func.trim(log.task_name)) == DEFAULT_TASK_NAME.lower()),
+    ).subquery()
+    rows = (db.query(MaintenanceTask, log).select_from(task_ids)
+            .outerjoin(MaintenanceTask, MaintenanceTask.id == task_ids.c.id)
+            .outerjoin(latest, sa.and_(latest.c.task_id.is_not_distinct_from(task_ids.c.id),
+                                       latest.c.position == 1))
+            .outerjoin(log, log.id == latest.c.id))
+    tasks, logs = {}, {}
+    for task, entry in rows:
+        if task:
+            tasks[task.id] = task
+        if entry:
+            logs[entry.printer_id, entry.task_id] = entry
+    stages = {}
+    for pid, printer in printers.items():
+        applicable = [task for task in tasks.values() if _applies(task, printer)]
+        for task in applicable or [_DEFAULT_TASK]:
+            if task is _DEFAULT_TASK or task.is_active:
+                stages[pid, task.id] = _entry(task, logs.get((pid, task.id)), printer,
+                                               float(printer.total_print_hours or 0), now)["status"]
+    return stages
+
+
 def compute_status(db, user=None, *, include_failure_rate=True, now=None, service_cycle=False):
     """Per-printer maintenance health for the printers `user` may see (all when None).
 

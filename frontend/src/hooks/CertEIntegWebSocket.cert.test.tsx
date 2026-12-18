@@ -82,3 +82,40 @@ it('refetches the open Timeline when another operator moves a scheduled job', as
     await waitFor(() => expect(client.getQueryData(key)).toEqual([{ start: '16:30' }]))
   } finally { unsubscribe() }
 })
+
+it('never asks on connection and delivers background notifications when already granted', async () => {
+  const request = vi.fn()
+  const shown = vi.fn()
+  class BrowserNotice {
+    static permission = 'default'
+    static requestPermission = request
+    constructor(title: string) { shown(title) }
+  }
+  vi.stubGlobal('Notification', BrowserNotice)
+  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  try {
+    const { sockets } = mount()
+    await waitFor(() => expect(sockets[0]?.onmessage).toBeTypeOf('function'))
+    const alert = () => sockets[0].onmessage({ data: JSON.stringify({ type: 'alert_new', data: { title: 'Sample' } }) })
+    act(alert)
+    expect(shown).not.toHaveBeenCalled()
+    BrowserNotice.permission = 'granted'
+    act(alert)
+    expect(shown).toHaveBeenCalledWith('Sample')
+    expect(request).not.toHaveBeenCalled()
+  } finally { hidden.mockRestore() }
+})
+
+it('refreshes both dashboard summaries, TV and printer notices on a local alert change', async () => {
+  const { client } = mount()
+  const keys = [['dash-alert-summary'], ['alert-summary'], ['alert-summary-tv'], ['alerts', 'foundry']]
+  const observers = keys.map(queryKey => {
+    const queryFn = vi.fn(async () => 0)
+    client.setQueryData(queryKey, 1)
+    return new QueryObserver(client, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {})
+  })
+  try {
+    act(() => window.dispatchEvent(new Event('odin:alerts-changed')))
+    await waitFor(() => expect(keys.map(key => client.getQueryData(key))).toEqual([0, 0, 0, 0]))
+  } finally { observers.forEach(stop => stop()) }
+})

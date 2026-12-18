@@ -55,6 +55,8 @@ def refresh_ams_remain(self):
     ams_units = ams_raw.get('ams', []) if isinstance(ams_raw, dict) else None
     if ams_units and isinstance(ams_units, list):
         ams_remain = {}
+        identities = {}
+        from core.tray_identity import rfid_fields
         from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, is_rfid_tag
         from modules.printers.monitors.ams_inventory import remaining_percent
         layout = getattr(self, '_rack_layout', None)
@@ -64,7 +66,9 @@ def refresh_ams_remain(self):
             known_remaining = remaining_percent(tray.get('remain'))
             if known_remaining is not None and (is_rfid_tag(tray.get('tag_uid')) or is_rfid_tag(tray.get('tray_uuid'))):
                 ams_remain[slot_idx] = known_remaining
+                identities[slot_idx] = rfid_fields(tray)
         self._state['_ams_remain'] = ams_remain
+        self._state['_ams_identity'] = identities
 
 
 def _stage_units(self, units, complete, received_at):

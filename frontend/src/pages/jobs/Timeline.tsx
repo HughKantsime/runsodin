@@ -1,3 +1,4 @@
+import WaitingJobs from '../../components/jobs/WaitingJobs'
 import { jobStatusLabel } from '../../components/jobs/jobUtils'
 import { useTranslation } from '../../contexts/I18nContext'
 import { durationLabel } from '../../utils/shared'
@@ -492,6 +493,9 @@ function ClassicTimeline() {
           </select>
         </div>
       </div>
+
+      {timelineData && !timelineData.slots?.some(slot => !slot.is_setup &&
+        +parseUTC(slot.start) < rangeEndMs && +parseUTC(slot.end) > rangeStartMs) && <WaitingJobs />}
 
       {/* Mobile chronological list (<md) */}
       <div ref={mobileListRef} className="flex-1 overflow-auto md:hidden">

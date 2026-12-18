@@ -1,3 +1,4 @@
+import SpoolColor, { colorCode } from './SpoolColor'
 import { useTranslation } from '../../contexts/I18nContext'
 import SpoolHistory from './SpoolHistory'
 import { SpoolDeliveries } from './SpoolmanDeliveries'
@@ -39,6 +40,8 @@ interface SpoolCardProps {
 export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers, customFieldDefs }: SpoolCardProps) {
   const { t } = useTranslation()
   const foundry = useFoundry()
+  const hex = colorCode(spool.color_hex) || colorCode(spool.filament_color_hex)
+  const color = <SpoolColor label={spool.color_name || (!hex ? t('spools.unknown_color') : null)} hex={hex} />
   const fullName = `${spool.filament_brand || ''} ${spool.filament_name || ''}`.trim()
   const { ref: titleRef, overflow: titleClamped } = useTextOverflow<HTMLSpanElement>(fullName)
   const [nameOpen, setNameOpen] = useState(false)
@@ -67,7 +70,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
       <div className="flex items-start justify-between mb-3">
         <div className={foundry ? 'f-spool-identity' : 'flex items-center gap-2 md:gap-3 min-w-0'}>
           <SpoolRing
-            color={spool.filament_color_hex ? `#${spool.filament_color_hex}` : '#888'}
+            color={hex || '#888'}
             material={foundry ? undefined : spool.filament_material}
             className={foundry ? 'f-spool-ring' : undefined}
             level={unknownRemaining ? null : percentRemaining}
@@ -76,12 +79,12 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
           />
           {foundry ? <div className="f-spool-copy">
             <h3 className="font-medium">{title}</h3>
-            <p className={`text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || t('spools.unknown_color')}</p>
+            <p className={`text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{color}</p>
             <p className="text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div> : <div className="min-w-0">
             <h3 className="font-medium text-[var(--brand-text-primary)] text-sm md:text-base">
               {title}
-              <span className={`block text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{spool.color_name || t('spools.unknown_color')}</span>
+              <span className={`block text-sm ${spool.color_name ? '' : 'whitespace-nowrap'}`}>{color}</span>
             </h3>
             <p className="text-xs md:text-sm text-[var(--brand-text-muted)]">{spool.filament_material && materialLabel(spool.filament_material)}</p>
           </div>}

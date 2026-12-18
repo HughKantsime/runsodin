@@ -88,7 +88,7 @@ from tests.test_contracts.test_monitor_restart_reconciliation import (  # noqa: 
     test_retained_end_of_a_dispatched_print_keeps_the_fence_until_a_live_report,
     test_retained_first_end_is_not_proof_until_a_live_report,
     test_unproven_end_keeps_the_dispatch_fence,
-    test_unreserved_end_measures_filament_against_its_first_start,
+    test_unreserved_end_without_a_known_tray_cannot_measure_filament,
     test_unreserved_print_ended_in_downtime_maps_like_a_watched_end,
     test_watched_end_still_measures_filament,
 )

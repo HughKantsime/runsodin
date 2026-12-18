@@ -51,13 +51,22 @@ def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None, oper
     return eligible, next(iter(tenants), None)
 
 
-def outage_members(db, ids):
+def outage_member_rows(db, ids):
+    """Load printers for many outage alerts in one query, keyed by id."""
+    ids = sorted({pid for pid in ids if type(pid) is int})
+    if not ids:
+        return {}
+    rows = db.execute(text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids")
+                      .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
+    return {row.id: row for row in rows}
+
+
+def outage_members(db, ids, by_id=None):
     """Return surviving members in the order used for the original alert."""
     if not ids or any(type(pid) is not int for pid in ids) or len(set(ids)) != len(ids):
         return []
-    rows = db.execute(text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids")
-                      .bindparams(bindparam("ids", expanding=True)), {"ids": list(ids)})
-    by_id = {row.id: row for row in rows}
+    if by_id is None:
+        by_id = outage_member_rows(db, ids)
     return [by_id[pid] for pid in ids if pid in by_id]
 
 

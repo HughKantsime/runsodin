@@ -1,7 +1,7 @@
 """Human alert copy shared by API, daemon and outbox delivery."""
 import re
 from pathlib import PurePosixPath
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 
 def human_name(*values):
@@ -18,6 +18,15 @@ def human_name(*values):
         if value:
             return value
     return 'print'
+
+
+def alert_job_names(db, job_ids):
+    if not job_ids:
+        return {}
+    statement = text('SELECT j.id,j.item_name,f.project_name,f.original_filename,f.filename '
+                     'FROM jobs j LEFT JOIN print_files f ON f.id=j.print_file_id WHERE j.id IN :ids'
+                     ).bindparams(bindparam("ids", expanding=True))
+    return {row[0]: human_name(*row[1:]) for row in db.execute(statement, {"ids": list(job_ids)})}
 
 
 def job_names(db, job_id):

@@ -12,7 +12,7 @@ export interface Archive {
   accounting_badge?: string | null;
   accounting_cause?: AccountingCause;
   accounting_settled?: { by: string | null; at: string } | null;
-  consumption?: { spool_id: number | null; grams_used: number | null; slot_number?: number; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
+  consumption?: { spool_id: number | null; grams_used: number | null; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
   print_job_id?: number;
   outcome_answer?: import('./job').OutcomeAnswer | null;
   outcome_answer_allowed?: boolean;
@@ -25,6 +25,8 @@ export interface Archive {
   user_name: string | null;
   actual_duration_seconds: number | null;
   filament_used_grams: number | null;
+  ams_grams?: number;
+  ams_incomplete?: boolean;
   cost_estimate: number | null;
   started_at: string | null;
   id: number;

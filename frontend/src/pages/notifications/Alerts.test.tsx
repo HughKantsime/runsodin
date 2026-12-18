@@ -7,7 +7,7 @@ import {alerts as api, fetchAPI, printers} from '../../api'
 import {getCurrentUser} from '../../permissions'
 import type {AlertType} from '../../types/notification'
 import toast from 'react-hot-toast'
-vi.mock('../../api',()=>({alerts:{list:vi.fn(),remove:vi.fn(),markRead:vi.fn(),markAllRead:vi.fn(),dismiss:vi.fn()},fetchAPI:vi.fn(async()=>({user_digest:null})),approveJob:vi.fn(),rejectJob:vi.fn(),printers:{list:vi.fn()}}))
+vi.mock('../../api',()=>({alerts:{unreadCount:vi.fn(async()=>({unread_count:1})),list:vi.fn(),remove:vi.fn(),markRead:vi.fn(),markAllRead:vi.fn(),dismiss:vi.fn()},fetchAPI:vi.fn(async()=>({user_digest:null})),approveJob:vi.fn(),rejectJob:vi.fn(),printers:{list:vi.fn()}}))
 vi.mock('../../permissions',()=>({getCurrentUser:vi.fn()}))
 const row={id:701,title:'Synthetic retained alert',message:'Synthetic details',severity:'info',alert_type:'print_complete',is_read:false,created_at:'2026-10-11T12:00:00'}
 function show(){render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter><Alerts/></MemoryRouter></QueryClientProvider>)}
@@ -157,4 +157,35 @@ test.each([
   } finally {
     localStorage.removeItem('odin-locale')
   }
+})
+
+test('400 unread across pages, dashboard filter and current conditions use server facts', async () => {
+  vi.mocked(api.unreadCount).mockResolvedValueOnce({ unread_count: 400 })
+  vi.mocked(api.list).mockResolvedValueOnce([
+    { ...row, condition_active: false }, { ...row, id: 702, title: 'Other', condition_active: true },
+  ] as any)
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=current&alert_type=spool_low']}><Alerts /></MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText('400 unread')).toBeVisible()
+  expect(await screen.findByText('No longer the case')).toBeVisible()
+  expect(screen.getByText('Still the case')).toBeVisible()
+  expect(api.list).toHaveBeenCalledWith({ dashboard: true, current_only: true, alert_type: 'spool_low', limit: 25, offset: 0 })
+  expect(api.markRead).not.toHaveBeenCalled()
+})
+
+test('empty alert history has no mark-all action or unread subtitle', async () => {
+  vi.mocked(api.unreadCount).mockResolvedValueOnce({ unread_count: 0 })
+  vi.mocked(api.list).mockResolvedValueOnce([])
+  show()
+  await screen.findByText(/no alerts/i)
+  expect(screen.queryByText(/\d+ unread/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: /mark all/i })).toBeNull()
+})
+
+test.each(['current', 'dashboard', 'unread'])('refreshes an open %s link when alerts change elsewhere', async filter => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=' + filter]}><Alerts /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText(row.title)
+  vi.mocked(api.list).mockResolvedValueOnce([])
+  act(() => window.dispatchEvent(new Event('odin:alerts-changed')))
+  await screen.findByText(/no alerts/i)
+  expect(api.list).toHaveBeenCalledTimes(2)
 })

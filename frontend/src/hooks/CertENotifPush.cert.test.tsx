@@ -65,3 +65,23 @@ test.each([
   expect(result.current.error).toBe(message)
   expect(posted).toEqual([])
 })
+
+test.each(['denied', 'granted'] as const)('settings respect an existing %s decision without asking again', async permission => {
+  Object.assign(Notification, { permission })
+  const request = vi.spyOn(Notification, 'requestPermission')
+  const { result } = renderHook(usePushNotifications)
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await act(async () => { expect(await result.current.subscribe()).toBe(permission === 'granted') })
+  expect(request).not.toHaveBeenCalled()
+  expect(posted).toHaveLength(permission === 'granted' ? 1 : 0)
+})
+
+test('a new browser can choose notifications without waiting for a service worker or prompting on load', async () => {
+  vi.spyOn(navigator.serviceWorker, 'getRegistration').mockResolvedValueOnce(undefined)
+  const request = vi.spyOn(Notification, 'requestPermission')
+  const { result } = renderHook(usePushNotifications)
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(request).not.toHaveBeenCalled()
+  await act(async () => { await result.current.subscribe() })
+  expect(request).toHaveBeenCalledOnce()
+})

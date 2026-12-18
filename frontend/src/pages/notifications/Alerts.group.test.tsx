@@ -7,7 +7,7 @@ import Alerts from './Alerts'
 import { alerts as api } from '../../api'
 import { getCurrentUser } from '../../permissions'
 
-vi.mock('../../api', () => ({ alerts: { list: vi.fn(), remove: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn(), dismiss: vi.fn() }, fetchAPI: vi.fn(async () => ({ user_digest: null })), approveJob: vi.fn(), rejectJob: vi.fn(), printers: {} }))
+vi.mock('../../api', () => ({ alerts: { unreadCount: async () => ({ unread_count: 3 }), list: vi.fn(), remove: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn(), dismiss: vi.fn() }, fetchAPI: vi.fn(async () => ({ user_digest: null })), approveJob: vi.fn(), rejectJob: vi.fn(), printers: {} }))
 vi.mock('../../permissions', () => ({ getCurrentUser: vi.fn() }))
 
 const TITLE = 'Hubble: Pikachu Magnet (H2D) 12-up 5-colour auto-flush paused'

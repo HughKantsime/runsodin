@@ -17,7 +17,7 @@ export function usePushNotifications() {
 
   // Check if push is supported
   useEffect(() => {
-    const supported = 'serviceWorker' in navigator && 'PushManager' in window;
+    const supported = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
     setIsSupported(supported);
     
     if (supported) {
@@ -33,8 +33,8 @@ export function usePushNotifications() {
   // notification permission is still granted.
   const checkSubscription = async () => {
     try {
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.getSubscription();
+      const registration = await navigator.serviceWorker.getRegistration();
+      const subscription = await registration?.pushManager.getSubscription();
       if (subscription) {
         const serverKey = await fetchServerKey();
         const currentKey = subscriptionKey(subscription);
@@ -69,7 +69,7 @@ export function usePushNotifications() {
 
     try {
       // Request permission
-      const perm = await Notification.requestPermission();
+      const perm = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
       setPermission(perm);
       
       if (perm !== 'granted') {

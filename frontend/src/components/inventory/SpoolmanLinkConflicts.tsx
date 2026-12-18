@@ -1,3 +1,4 @@
+import StockSection from './StockSection'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
 import { useQuery } from '@tanstack/react-query'
@@ -11,6 +12,7 @@ export default function SpoolmanLinkConflicts() {
   const { data } = useQuery({ queryKey: ['spools', 'spoolman-link-conflicts'], queryFn: () => spoolsApi.linkConflicts(), retry: false })
   if (!Array.isArray(data) || data.length === 0) return null
   return (
+    <StockSection section="spoolman" title={t('delivery.conflicts')} count={data.length}>
     <PageState kind="error" role="alert" className="mb-4 md:mb-6 p-3 md:p-4 bg-red-500/10 border border-red-500/30 rounded-md flex gap-3">
       <AlertTriangle className="text-red-400 shrink-0" size={20} aria-hidden="true" />
       <div className="text-sm text-red-200">
@@ -28,5 +30,6 @@ export default function SpoolmanLinkConflicts() {
         </ul>
       </div>
     </PageState>
+    </StockSection>
   )
 }

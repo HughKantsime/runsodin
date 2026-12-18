@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -11,7 +12,7 @@ import toast from 'react-hot-toast'
 import { printers } from '../../api'
 import { isOnline } from '../../utils/shared'
 import { PrinterInfoPanel, FilamentSlotsPanel, ActiveJobPanel } from '../../components/printers/PrinterPanels'
-import useWebRTC from '../../hooks/useWebRTC'
+import useCameraPicture, { cameraLabel } from '../../hooks/useCameraPicture'
 import TimelapseStatusLine from '../../components/printers/TimelapseStatusLine'
 
 const API_BASE = '/api'
@@ -40,7 +41,7 @@ function AiIndicator({ printerId }) {
 
 function WebRTCPlayer({ cameraId, className }) {
   const { t } = useTranslation()
-  const { videoRef, fallback, status, retry: handleRetry } = useWebRTC(cameraId)
+  const { stalled, videoRef, fallback, status, retry: handleRetry } = useCameraPicture(cameraId)
 
   const handleSnapshot = () => {
     const video = videoRef.current
@@ -60,6 +61,7 @@ function WebRTCPlayer({ cameraId, className }) {
     <div className={`relative bg-black group ${className || ''}`}>
       <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
       <CameraFallback cameraId={cameraId} active={!!fallback} />
+      {stalled && <span role="status" className="absolute top-3 left-3 bg-black/80 text-white text-xs p-1">{stalled}</span>}
       {status === 'connecting' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
@@ -76,14 +78,14 @@ function WebRTCPlayer({ cameraId, className }) {
           </button>
         </div>
       )}
-      {status === 'live' && (
+      {!stalled && status === 'live' && (
         <div className="absolute top-3 left-3 flex items-center gap-1.5">
           <div className="w-1.5 h-1.5 bg-[var(--status-completed)] rounded-full" />
           <span className="text-[10px] font-mono text-white/70">{t('camera.live')}</span>
         </div>
       )}
       {status === 'live' && (
-        <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className={clsx('absolute top-3 right-3', !stalled && 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity')}>
           <button
             onClick={handleSnapshot}
             className="p-1.5 backdrop-blur-sm bg-black/40 rounded-md hover:bg-black/80 transition-colors text-white/70 hover:text-white"
@@ -172,13 +174,13 @@ function ClassicCameraDetail() {
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <Link to="/cameras" className="flex items-center gap-1.5 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)] transition-colors">
             <ArrowLeft size={16} /> {t('nav.cameras')}
           </Link>
           <span className="text-[var(--brand-text-muted)]">/</span>
-          <h1 className="text-lg font-semibold text-[var(--brand-text-primary)] truncate">{printer.nickname || printer.name}</h1>
+          <h1 className="text-lg font-semibold text-[var(--brand-text-primary)] [overflow-wrap:anywhere]">{cameraLabel(printer)}</h1>
         </div>
         <div className="flex items-center gap-2">
           <AiIndicator printerId={printerId} />
@@ -200,6 +202,7 @@ function ClassicCameraDetail() {
       <div className="flex flex-col md:flex-row gap-4">
         {/* Camera stream */}
         <div className="flex-[7] min-w-0" ref={containerRef}>
+          {isFullscreen && <p className="bg-black text-white px-2">{cameraLabel(printer)}</p>}
           <WebRTCPlayer cameraId={printerId} className="aspect-video rounded-none overflow-hidden border-b border-[var(--brand-card-border)]" />
           <TimelapseStatusLine printerId={printerId} />
         </div>

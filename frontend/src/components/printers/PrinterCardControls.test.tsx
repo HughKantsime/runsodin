@@ -584,3 +584,18 @@ it.each(['Classic', 'Foundry'].flatMap(card => [false, true].map(freshPoll => ({
  }
  expect(faultRegion()).toBeNull()
 })
+
+it.each(['Classic', 'Foundry', 'Floor'])('%s shows a confirmed pause even without a running print record', async card => {
+  state.alertsPage = true
+  const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+  const pause = { id: 1, printer_id: target.id, alert_type: 'print_paused', condition_active: true,
+    created_at: '2026-12-01T12:00:00', message: 'Check the spool.' }
+  const alerts = [{ ...pause, id: 2, alert_type: 'printer_error', condition_active: false,
+    created_at: '2026-12-01T13:00:00', message: 'Cleared fault.' }, pause]
+  state.fetch.mockResolvedValue([target]); state.alerts.mockResolvedValue(alerts); state.prints.mockResolvedValue([])
+  render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
+    : card === 'Floor' ? <Fleet printers={[target as any]} prints={[]} alerts={alerts as any} />
+    : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
+  await waitFor(() => expect(faultRegion()).toHaveTextContent(pause.message))
+  expect(screen.queryByText('Cleared fault.')).toBeNull()
+})

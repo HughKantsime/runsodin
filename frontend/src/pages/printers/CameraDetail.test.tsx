@@ -1,11 +1,11 @@
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import CameraDetail from './CameraDetail'
 import toast from 'react-hot-toast'
-const state=vi.hoisted(()=>({printers:[] as any[],error:false,loading:false,vision:{enabled:false},status:'connecting',retry:vi.fn(),refetch:vi.fn()}))
+const state=vi.hoisted(()=>({videoRef:{current:null},printers:[] as any[],error:false,loading:false,vision:{enabled:false},status:'connecting',retry:vi.fn(),refetch:vi.fn()}))
 vi.mock('@tanstack/react-query',()=>({useQuery:({queryKey}:any)=>queryKey[0]==='printers'?{data:state.printers,isLoading:state.loading,isError:state.error,refetch:state.refetch}:{data:state.vision}}))
-vi.mock('../../hooks/useWebRTC',()=>({default:()=>({videoRef:{current:null},status:state.status,retry:state.retry})}))
+vi.mock('../../hooks/useWebRTC',()=>({default:()=>({videoRef:state.videoRef,status:state.status,retry:state.retry})}))
 function mount(){return render(<MemoryRouter initialEntries={['/cameras/9']}><Routes><Route path="/cameras/:id" element={<CameraDetail/>}/><Route path="/cameras" element={<h1>Camera index</h1>}/></Routes></MemoryRouter>)}
 beforeEach(()=>{state.printers=[{id:9,name:'Synthetic printer',last_seen:new Date().toISOString(),gcode_state:'RUNNING',nozzle_temp:210.4,nozzle_target_temp:220,bed_temp:59.6,bed_target_temp:60,fan_speed:0,mc_percent:45,mc_remaining_time:75,gcode_file:'Synthetic job',layer_num:12,total_layer_num:100,filament_slots:[{color:'red',material_type:'PLA',remaining_weight:0}]}];state.error=false;state.loading=false;state.vision={enabled:false};state.status='connecting';state.retry.mockReset();state.refetch.mockReset()})
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
@@ -63,4 +63,80 @@ test('rejected fullscreen exit reports failure',async()=>{
 })
 test('browser without fullscreen API reports unavailable',async()=>{
  const failure=vi.spyOn(toast,'error').mockReturnValue('synthetic-toast');mount();fireEvent.click(screen.getByTitle('Toggle fullscreen'));await waitFor(()=>expect(failure).toHaveBeenCalledWith('Fullscreen unavailable'))
+})
+
+test('the full camera identifies the printer and suppresses a repeated model', () => {
+  Object.assign(state.printers[0], { nickname: 'Bench', model: 'P1S' })
+  mount()
+  expect(screen.getByRole('heading', { name: 'Bench · P1S' })).toBeVisible()
+  cleanup()
+  Object.assign(state.printers[0], { nickname: null, name: 'P1S' })
+  mount()
+  expect(screen.getByRole('heading', { name: 'P1S' })).toBeVisible()
+})
+
+test('a WebRTC picture stops claiming live status until a frame arrives', () => {
+  vi.useFakeTimers()
+  const frame = vi.fn()
+  const cancel = vi.fn()
+  const proto = HTMLVideoElement.prototype
+  const original = Object.getOwnPropertyDescriptors(proto)
+  Object.defineProperties(proto, {
+    requestVideoFrameCallback: { value: frame, configurable: true },
+    cancelVideoFrameCallback: { value: cancel, configurable: true },
+  })
+  try {
+    state.status = 'live'
+    frame.mockReturnValue(42)
+    const view = mount()
+    const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    act(() => vi.advanceTimersByTime(13000))
+    expect(screen.getByText('No new picture since ' + time)).toBeVisible()
+    expect(screen.queryByText('LIVE')).toBeNull()
+    const video = document.querySelector('video')!
+    Object.defineProperties(video, { videoWidth: { value: 640 }, videoHeight: { value: 480 } })
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as any)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,')
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.spyOn(toast, 'success').mockReturnValue('saved')
+    fireEvent.click(screen.getByTitle('Take snapshot'))
+    expect(drawImage).toHaveBeenCalledWith(video, 0, 0)
+    expect(download).toHaveBeenCalledOnce()
+    act(() => { frame.mock.calls[0][0](); vi.advanceTimersByTime(1000) })
+    expect(screen.queryByText(/No new picture/)).toBeNull()
+    expect(screen.getByText('LIVE')).toBeVisible()
+    view.unmount()
+    expect(cancel).toHaveBeenCalledWith(42)
+  } finally {
+    for (const key of ['requestVideoFrameCallback', 'cancelVideoFrameCallback'] as const) {
+      if (original[key]) Object.defineProperty(proto, key, original[key])
+      else Reflect.deleteProperty(proto, key)
+    }
+    vi.useRealTimers()
+  }
+})
+
+test('WebRTC restarts the stall clock when the camera returns to view', () => {
+  vi.useFakeTimers()
+  let visibility: (visible: boolean) => void
+  const disconnect = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: Function) { visibility = isIntersecting => callback([{ isIntersecting }]) }
+    observe() {}
+    disconnect = disconnect
+  })
+  try {
+    state.status = 'live'
+    const view = mount()
+    act(() => vi.advanceTimersByTime(13000))
+    expect(screen.getByText(/No new picture/)).toBeVisible()
+    act(() => { visibility(false); vi.advanceTimersByTime(30000) })
+    act(() => { visibility(true); vi.advanceTimersByTime(11000) })
+    expect(screen.queryByText(/No new picture/)).toBeNull()
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByText(/No new picture/)).toBeVisible()
+    view.unmount()
+    expect(disconnect).toHaveBeenCalled()
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 })

@@ -27,7 +27,7 @@ import {
   Loader2,
   LayoutDashboard,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 import CameraModal from '../../components/printers/CameraModal'
@@ -273,47 +273,46 @@ function PrintHistoryItem({ job }) {
 
 function AlertsWidget() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const { data: summary } = useQuery({
     queryKey: ['alert-summary'],
-    queryFn: alertsApi.summary,
+    queryFn: alertsApi.currentSummary,
     refetchInterval: 60000,
   })
 
   if (!summary || summary.total === 0) return null
 
   const items = [
-    { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: t('dashboard.failed', { count: summary.print_failed }), filter: 'critical' },
-    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: t('dashboard.low', { count: summary.spool_low }), filter: 'warning' },
-    { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: t('dashboard.maintenance', { count: summary.maintenance_overdue }), filter: 'warning' },
+    { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: t('dashboard.failed', { count: summary.print_failed }) },
+    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: t('dashboard.low', { count: summary.spool_low }) },
+    { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: t('dashboard.maintenance', { count: summary.maintenance_overdue }) },
   ].filter(i => i.count > 0)
 
   return (
     <div className="mb-6 md:mb-8 rounded-md border border-amber-600/30 bg-amber-950/20 p-4">
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <AlertTriangle size={16} className="text-amber-400" />
-          <span className="text-sm font-semibold text-amber-300">{t('dashboard.alerts')}</span>
+          <span className="text-sm font-semibold text-amber-300">{t('alerts.current')}</span>
         </div>
-        <button
-          onClick={() => navigate('/alerts')}
+        <Link
+          to="/alerts"
           className="text-xs text-amber-400 hover:text-amber-300 transition-colors"
         >
-          {t('dashboard.view')}
-        </button>
+          {t('dashboard.alert_history')}
+        </Link>
       </div>
       <div className="space-y-1.5">
         {items.map(item => (
-          <button
+          <Link
             key={item.key}
-            onClick={() => navigate(`/alerts?filter=${item.filter}`)}
+            to={`/alerts?filter=current&alert_type=${item.key}`}
             className="flex items-center gap-2 w-full text-left hover:bg-amber-900/20 rounded-md px-2 py-1.5 transition-colors"
           >
             <span className="shrink-0">{item.icon}</span>
             <span className="text-sm text-amber-200">
               {item.label}
             </span>
-          </button>
+          </Link>
         ))}
       </div>
     </div>
@@ -532,7 +531,9 @@ function ClassicDashboard() {
           <StatCard label={t('jobs.scheduled')} value={statValues.scheduled} icon={Clock} color="blue" onClick={() => navigate('/timeline')} className={highlightClass('scheduled')} />
           <StatCard label={t('jobs.pending')} value={statValues.pending} icon={AlertCircle} color="amber" onClick={() => navigate('/jobs?status=pending')} className={highlightClass('pending')} />
           <StatCard label={t('dashboard.completed_today') + (farmDay ? ` (${farmDay})` : '')} value={statValues.completed_today} icon={CheckCircle} color="default" className={highlightClass('completed_today')} />
-          <StatCard label={t('dashboard.alerts')} value={statValues.active_alerts} icon={AlertTriangle} color="red" onClick={() => navigate('/alerts')} className={highlightClass('active_alerts')} />
+          <Link to="/alerts?filter=dashboard" className="min-w-0 [overflow-wrap:anywhere]">
+            <StatCard label={t('dashboard.alerts')} value={statValues.active_alerts} icon={AlertTriangle} color="red" className={clsx('h-full', highlightClass('active_alerts'))} />
+          </Link>
           <StatCard label={t('alerts.maintenance_due')} value={statValues.maintenance_due} icon={Activity} color="purple" onClick={() => navigate('/maintenance')} className={highlightClass('maintenance_due')} />
         </div>
       </SectionErrorBoundary>

@@ -68,3 +68,36 @@ it.each(['classic', 'foundry'])('%s labels stock and receiving materials while s
   fireEvent.click(screen.getByText('Receive rolls'))
   for (const material of materials) expect(await screen.findByRole('option', { name: `Test Black (${material.replace('_', '-')})` })).toBeInTheDocument()
 })
+
+it('remembers the open section and counts only shortages, with the swatch, name and code together', async () => {
+  localStorage.removeItem('odin-spools-reorder')
+  vi.mocked(spools.reorder).mockResolvedValue([{ ...row, color_name: 'Ink' }, { ...row, color: 'FFFFFF', reorder: false }])
+  const first = mount()
+  const summary = await screen.findByText('Stock to reorder (1)')
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(summary)
+  expect(screen.getByText('Ink').closest('td')).toHaveTextContent('#000000')
+  expect(screen.getByText('Ink').closest('td')?.querySelector('[aria-hidden]')).toHaveStyle({ backgroundColor: '#000000' })
+  await waitFor(() => expect(localStorage.getItem('odin-spools-reorder')).toBe('open'))
+  first.unmount()
+  mount()
+  expect((await screen.findByText('Stock to reorder (1)')).closest('details')).toHaveAttribute('open')
+  localStorage.removeItem('odin-spools-reorder')
+})
+
+it('matches stock colours without a material and across case while leaving ambiguous shades blank', async () => {
+  vi.mocked(spools.reorder).mockResolvedValue([
+    { ...row, material: 'Unknown', color: 'sky' }, { ...row, material: 'pla', color: ' Ink ' },
+    { ...row, color: 'Sand' },
+  ])
+  const inventory = [
+    { color_name: 'Sky', color_hex: '336699' },
+    { filament_material: ' PLA ', color_name: 'ink', color_hex: '#222222' },
+    { filament_material: 'PLA', color_name: 'sand', color_hex: '#CCCCCC' },
+    { filament_material: 'pla', color_name: 'SAND', color_hex: '#FFFFFF' },
+  ]
+  render(<QueryClientProvider client={new QueryClient()}><StockReliability inventory={inventory as any} /></QueryClientProvider>)
+  expect((await screen.findByText('sky')).closest('td')).toHaveTextContent('#336699')
+  expect(screen.getByText('Ink').closest('td')).toHaveTextContent('#222222')
+  expect(screen.getByText('Sand').closest('td')).not.toHaveTextContent('#')
+})

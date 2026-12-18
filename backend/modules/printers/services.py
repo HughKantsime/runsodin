@@ -22,6 +22,7 @@ from modules.printers.support_levels import (
     CC2_DISPATCH_REFUSAL, enrich_response_opt_ins,
     dispatch_refusal, matches_protocol_target, normalize as normalize_api_type, printer_type_for_write,
 )
+from modules.printers.dispatch_readiness import display_state
 from modules.printers.dispatch_loading import next_on_printers
 from modules.printers.idle_start import defer_bookings
 from modules.printers.dispatch_support import (
@@ -431,6 +432,15 @@ def experimental_refusal(db, printer_id, api_type):
     """Service-layer entry for other modules (the scheduler): see support_levels.experimental_refusal."""
     from modules.printers.support_levels import experimental_refusal as _refusal
     return _refusal(db, printer_id, api_type)
+
+
+def alert_printer_presence(db, ids, org, scoped):
+    from modules.printers.models import Printer
+    query = db.query(Printer.id, Printer.gcode_state, Printer.last_seen).filter(
+        Printer.is_active.is_(True), Printer.id.in_(ids))
+    if scoped:
+        query = query.filter(Printer.shared.is_(True) | Printer.org_id.is_(None) | (Printer.org_id == org))
+    return query.all()
 
 
 def printer_wait_states(db, printers, now, actor, *, printing_only=False):

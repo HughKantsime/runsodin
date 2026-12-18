@@ -1,3 +1,4 @@
+import StockSection from './StockSection'
 import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -24,7 +25,8 @@ export default function InventoryConflicts({ audience }: { audience: string }) {
   const ids = [...new Set([...(query.data?.duplicates || []), ...(query.data?.contradictions || [])].map(row => row.spool_id))]
   // Nothing to resolve (the usual case): the Spools page starts with spools, not an empty warning box.
   if (!query.isLoading && !query.error && !error && !ids.length) return null
-  return <Card>
+  return <StockSection section="slots" title={query.isError ? t('stock.unresolved') : t('stock.resolve')} count={query.data ? ids.length : undefined}>
+    <Card>
     <h2 className="text-lg font-semibold">{t('stock.resolve')}</h2>
     <p className="text-sm">{t('stock.choose')}</p>
     {(error || query.error) && <p role="alert">{error || requestMessage(query.error, t)}</p>}
@@ -50,5 +52,6 @@ export default function InventoryConflicts({ audience }: { audience: string }) {
         finally { setBusy(false) }
       }}>{t('stock.apply')}</Button>
     </div>)}
-  </Card>
+    </Card>
+  </StockSection>
 }

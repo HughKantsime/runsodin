@@ -33,6 +33,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Alerts now show the full unread count and whether a warning still applies when ODIN can tell. Choose browser notifications in Settings. You can also release held jobs, find waiting jobs on an empty timeline, search spools before opening stock details, find cameras by printer nickname or model and see when a camera picture stopped updating.
 - Your browser downloads only English and the language you use, so ODIN opens faster.
 - The menu, Printers (including setup, maintenance and cameras), Models, Profiles, Projects, the Print Archive, Timelapses, Jobs and the timeline, Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Settings, Permissions, audit logs, licensing, branding and user administration now show more text in German, Spanish, Italian and Japanese.
 - PostgreSQL backups made with ODIN 2.11.0 can be restored after a later update changes the database schema.
@@ -40,6 +41,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Completed multi-slot prints now show the total deducted from the spools. Small AMS rounding differences no longer block deductions. You can check larger differences against the sliced amount for each slot.
 - German, Spanish, Italian and Japanese now give clearer instructions for clearing the plate and sending jobs, and distinguish printers on hold from printers undergoing maintenance.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.
 - On busy farms, filament shortage alerts are less likely to arrive an hour late because ODIN was saving something else at that moment.

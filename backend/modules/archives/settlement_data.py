@@ -160,6 +160,10 @@ def preview(db, archive, user, entered_spool_ids=()):
             continue
         held = next((entry for entry in consumed if entry.get('slot_number') == item.get('slot_number')
                      and entry.get('grams_used') is not None), {})
+        if 'measured_grams' in held:
+            # AMS discrepancies list each physical slot once. The form groups
+            # file sources by spool, so supply each source's own share.
+            held = {}
         grams = measured if len(allocations) == 1 and measured is not None else held.get('grams_used', item.get('estimated_grams'))
         remaining = spool['remaining_weight_g']
         try:

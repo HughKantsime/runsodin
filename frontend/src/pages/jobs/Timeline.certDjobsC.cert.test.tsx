@@ -8,10 +8,10 @@ import { MemoryRouter } from 'react-router-dom'
 import Timeline from './Timeline'
 import wire from '../../test-fixtures/certD-jobsC-wire.json'
 
-const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn() }))
+const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn(), list: vi.fn() }))
 vi.mock('../../api', () => ({
   timeline: { get: api.timeline }, printers: { list: vi.fn(async () => wire.printers) },
-  jobActions: { move: vi.fn() }, jobs: { get: api.get }, printJobs: { get: vi.fn() },
+  jobActions: { move: vi.fn() }, jobs: { get: api.get, list: api.list }, printJobs: { get: vi.fn() },
 }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
@@ -73,4 +73,20 @@ it('F04-4.7-02 job detail drawer for a completed job shows its actual print dura
   expect(screen.getByText(/2h 30m/)).toBeInTheDocument()
   expect(screen.getByText('Actual duration').closest('div')).toHaveTextContent('Actual duration2h 30m')
   expect(screen.getByText('Estimated').closest('div')).toHaveTextContent('Estimated2h') // wire duration_hours 2.0 kept
+})
+
+it('uses each matching Jobs total even with printers but no scheduled work', async () => {
+  api.timeline.mockResolvedValue({ ...wire.timeline, slots: [] })
+  const waiting = [{ status: 'pending', hold: false }, { status: 'pending', hold: true }, { status: 'scheduled', hold: true }]
+  api.list.mockImplementation(async (statuses, _org, params, total) => {
+    const rows = waiting.filter(job => statuses.includes(job.status) && (!params.held || job.hold))
+    total(rows.length)
+    return rows.slice(0, params.limit)
+  })
+  mount()
+  expect(await screen.findByRole('link', { name: 'Pending (2)' })).toHaveAttribute('href', '/jobs?status=pending')
+  expect(screen.getByRole('link', { name: 'of which 1 held' })).toHaveAttribute('href', '/jobs?status=pending&held=1')
+  expect(screen.getByRole('link', { name: 'Scheduled on hold (1)' })).toHaveAttribute('href', '/jobs?status=scheduled&held=1')
+  expect(api.list).toHaveBeenCalledWith(['pending'], null, expect.objectContaining({ limit: 1, held: true }), expect.any(Function))
+  expect(api.list).toHaveBeenCalledWith(['pending'], null, expect.objectContaining({ limit: 1, held: false }), expect.any(Function))
 })

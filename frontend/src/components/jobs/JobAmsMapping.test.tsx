@@ -116,3 +116,20 @@ test('unheld jobs never show a planned label or release control', () => {
   expect(screen.queryByText(/^Planned:/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Release hold/ })).not.toBeInTheDocument()
 })
+
+test('releasing from the timeline refreshes the open job, history, list and schedule', async () => {
+  const client = new QueryClient()
+  const held = { ...wire.job, hold: true, ams_preview: { ...wire.preview, planned_loads: [] } }
+  api.get.mockResolvedValueOnce(held).mockResolvedValue({ ...held, hold: false })
+  const list = ['jobs', 'list', 'pending']
+  const schedule = ['timeline', 'today']
+  client.setQueryData(list, [held])
+  client.setQueryData(schedule, [])
+  render(<QueryClientProvider client={client}><TimelineJobDetail block={{ job_id: held.id }} /></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Release hold' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Release hold' })).toBeNull())
+  expect(api.update).toHaveBeenCalledWith(held.id, { hold: false })
+  expect(client.getQueryState(list)?.isInvalidated).toBe(true)
+  expect(client.getQueryState(schedule)?.isInvalidated).toBe(true)
+  expect(client.getQueryState(['job-timeline', held.id])?.dataUpdateCount).toBe(2)
+})

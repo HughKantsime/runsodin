@@ -195,3 +195,12 @@ def test_disabled_or_inactive_camera_never_proxies_webrtc(camera_client,review_d
     monkeypatch.setattr(camera_routes.httpx,'AsyncClient',lambda *a,**k:pytest.fail('disabled camera must never contact signaling peer'))
     response=client.post('/cameras/9/webrtc',headers=issue(['read:printers']),content='SYNTHETIC_SDP')
     assert response.status_code==404 and calls==[]
+
+
+def test_camera_list_includes_display_facts_for_visible_printers(camera_client, review_db):
+    client, issue, _ = camera_client
+    review_db.execute(text("UPDATE printers SET nickname='Bench' WHERE id=9"))
+    review_db.commit()
+    rows = client.get('/cameras', headers=issue(['read:printers'])).json()
+    camera = next(row for row in rows if row['id'] == 9)
+    assert (camera['name'], camera['nickname'], camera['model']) == ('P1S-09', 'Bench', 'Bambu Lab P1S')

@@ -155,7 +155,8 @@ it('F12-12.7-03 census: at least 50 icon-only buttons carry aria-label (exact co
   // 2.2.0 release merge: two more named icon-only buttons come in with the other 2.2.0 branches.
   // Attended hours adds three labeled removal buttons and the quick-visit close button.
   // The license picker adds two named controls for moving a choice up or down.
-  expect(summary.icon_only_with_aria_label).toBe(118)
+  // Nine job row actions now include visible text on desktop.
+  expect(summary.icon_only_with_aria_label).toBe(109)
 })
 
 it('F12-12.7-03 census: every icon-only button has an accessible name (aria-label, aria-labelledby or title)', () => {
@@ -227,14 +228,16 @@ it('F12-12.7-06 census: scope="col" exists on a majority of table headers', () =
   // Filament demand adds one mapped column header and one material row header.
   // Consumables, Print Log and Utilization now scope 7, 7 and 6 existing columns.
   // Education Reports scopes 5 resource columns and 12 user columns.
-  expect(summary.th_scope_col).toBe(73)
+  // The inventory reorder table now scopes its mapped column header.
+  // Archive list and comparison now scope 11 more column headers.
+  expect(summary.th_scope_col).toBe(85)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
   // Maintenance combines its intervals in one column.
   expect(summary.th_total).toBe(142)
   expect(summary.th_scope_col * 2).toBeGreaterThan(summary.th_total)
-  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/FilamentDemand.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
+  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/FilamentDemand.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/inventory/StockReliability.tsx', 'components/jobs/JobTableHeader.tsx',
     'components/orders/OrderOwed.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx',
     'pages/analytics/EducationReports.tsx', 'pages/analytics/PrintLog.tsx', 'pages/analytics/Utilization.tsx', 'pages/archives/Archives.tsx', 'pages/inventory/Consumables.tsx'])
 })

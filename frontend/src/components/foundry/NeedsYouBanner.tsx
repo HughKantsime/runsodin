@@ -50,7 +50,7 @@ export default function NeedsYouBanner({ printers, prints = [], alerts = [], cam
   return <section id="needs-you" className="f-needs" aria-label={t('floor.needs')}>
     {attention.map(printer => {
       const job = activePrint(printer, prints)
-      const alert = alerts.filter(a => a.printer_id === printer.id && ['print_paused', 'printer_error'].includes(a.alert_type)
+      const alert = alerts.filter(a => a.condition_active !== false && a.printer_id === printer.id && ['print_paused', 'printer_error'].includes(a.alert_type)
         && (!job?.started_at || utc(a.created_at) >= utc(job.started_at)))
         .sort((a, b) => utc(b.created_at) - utc(a.created_at))[0]
       const age = alert ? Math.floor((now - utc(alert.created_at)) / 60000) : null
@@ -68,7 +68,7 @@ export default function NeedsYouBanner({ printers, prints = [], alerts = [], cam
           {pendingMessage(printer, t) && <p>{pendingMessage(printer, t)}</p>}
           {detail && <p className="f-mono" title={detail}>{detail}</p>}
         </div>
-        <div className="f-actions">{mayResume(printer) && <Resume printer={printer} />}{cameraIds.includes(printer.id) && canAccessPage('cameras') && <Link className="f-button" to={`/cameras/${printer.id}`}>{t('floor.camera')}</Link>}</div>
+        <div className="f-actions">{canAccessPage('alerts') && <Link className="f-button" to="/alerts">{t('nav.alerts')}</Link>}{mayResume(printer) && <Resume printer={printer} />}{cameraIds.includes(printer.id) && canAccessPage('cameras') && <Link className="f-button" to={`/cameras/${printer.id}`}>{t('floor.camera')}</Link>}</div>
       </article>
     })}
   </section>

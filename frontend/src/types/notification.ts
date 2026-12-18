@@ -35,6 +35,7 @@ export interface Alert {
   severity: AlertSeverity;
   title: string;
   message: string | null;
+  condition_active?: boolean | null;
   is_read: boolean;
   is_dismissed: boolean;
   printer_id: number | null;
@@ -61,6 +62,8 @@ export interface UnreadCount {
 export interface AlertListParams {
   /** Latest undismissed pause/error per active printer; independent of history paging. */
   needs_you?: boolean;
+  dashboard?: boolean;
+  current_only?: boolean;
   severity?: AlertSeverity;
   alert_type?: AlertType;
   is_read?: boolean;

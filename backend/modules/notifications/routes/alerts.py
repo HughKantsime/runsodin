@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from license_manager import feature_gate
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import String, cast, func, text
 from pydantic import ValidationError
 from typing import List, Optional
@@ -17,8 +17,9 @@ from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, require_role, require_superadmin, require_interactive_session, require_action
 from core.responses import build_next_actions, next_action
 from core.base import AlertType, AlertSeverity
-from modules.system.services import is_admin_database_alert
 from core.models import SystemConfig
+from modules.notifications.alert_conditions import DASHBOARD_TYPES, conditions, dashboard_query
+from modules.notifications.alert_copy import alert_job_names
 from modules.notifications.models import Alert, AlertPreference, stored_classification_matches
 from modules.inventory.models import Spool
 from modules.notifications.schemas import (
@@ -115,6 +116,8 @@ async def list_alerts(
     limit: int = 25,
     offset: int = 0,
     needs_you: bool = False,
+    dashboard: bool = False,
+    current_only: bool = False,
     # Stacked auth (Phase 2 canonical read shape). Replaces the ad-hoc
     # `get_current_user + if not current_user` pattern — require_role
     # raises the auth error structurally.
@@ -127,9 +130,9 @@ async def list_alerts(
     """List alerts for the current user."""
 
     query = db.query(Alert).options(
-        selectinload(Alert.printer),
-        selectinload(Alert.job),
-        selectinload(Alert.spool).selectinload(Spool.filament),
+        joinedload(Alert.printer),
+        joinedload(Alert.job),
+        joinedload(Alert.spool).joinedload(Spool.filament),
     ).filter(Alert.user_id == current_user["id"])
 
     if severity:
@@ -149,6 +152,8 @@ async def list_alerts(
     elif not include_dismissed:
         query = query.filter(Alert.is_dismissed.is_not(True))
 
+    if dashboard or current_only:
+        query = dashboard_query(query)
     if needs_you:
         # One current cause per printer, regardless of how much history a noisy
         # printer has. No global limit that can hide another printer's pause.
@@ -156,7 +161,7 @@ async def list_alerts(
         ranked = db.query(
             Alert.id,
             func.row_number().over(
-                partition_by=Alert.printer_id,
+                partition_by=(Alert.printer_id, func.lower(cast(Alert.alert_type, String))),
                 order_by=(Alert.created_at.desc(), Alert.id.desc()),
             ).label("position"),
         ).join(Printer, Printer.id == Alert.printer_id).filter(
@@ -167,10 +172,27 @@ async def list_alerts(
         ).subquery()
         query = query.join(ranked, ranked.c.id == Alert.id).filter(ranked.c.position == 1)
         alerts = query.order_by(Alert.created_at.desc(), Alert.id.desc()).all()
+    elif current_only:
+        # Exclusions must precede pagination or the dashboard links skip rows.
+        alerts = query.order_by(Alert.created_at.desc(), Alert.id.desc()).all()
     else:
         alerts = query.order_by(Alert.created_at.desc(), Alert.id.desc()).offset(offset).limit(limit).all()
 
-    results = []
+    active = conditions(db, alerts, current_user)
+    if needs_you:
+        # Newest first. A cleared fault must not displace a continuing pause.
+        causes = {}
+        for alert in alerts:
+            if active.get(alert.id) is not False:
+                causes.setdefault(alert.printer_id, alert)
+        alerts = list(causes.values())
+    if current_only:
+        alerts = [a for a in alerts if active.get(a.id) is not False]
+        start = max(offset, 0)
+        alerts = alerts[start:start + limit if limit >= 0 else None]
+
+    names = alert_job_names(db, {a.job_id for a in alerts if a.job_id})
+    payloads = []
     for alert in alerts:
         try:
             data = AlertResponse.model_validate(alert)
@@ -179,17 +201,19 @@ async def list_alerts(
             continue
         if alert.printer:
             data.printer_name = alert.printer.nickname or alert.printer.name
-        if alert.job:
-            from modules.notifications.alert_copy import human_name, job_names
-            data.job_name = human_name(*job_names(db, alert.job_id))
+        data.condition_active = active.get(alert.id)
+        data.job_name = names.get(alert.job_id)
         if alert.spool and alert.spool.filament:
             data.spool_name = f"{alert.spool.filament.brand} {alert.spool.filament.name}"
-        from core.controlled_redaction import redact_export
-        redacted = redact_export(db, current_user, data.model_dump(), resource_kind='alert')
+        payloads.append(data.model_dump())
+
+    from core.controlled_redaction import redact_export
+    results = []
+    for redacted in redact_export(db, current_user, payloads, resource_kind='alert'):
         try:
             data = AlertResponse.model_validate(redacted)
         except ValidationError:
-            log.warning("Skipping unrepresentable alert id=%s", alert.id)
+            log.warning("Skipping unrepresentable alert id=%s", redacted["id"])
             continue
         results.append(data)
 
@@ -215,25 +239,23 @@ async def get_unread_count(
 @router.get("/alerts/summary", response_model=AlertSummary)
 async def get_alert_summary(
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_only: bool = False,
 ):
     """Get aggregated alert counts for dashboard widget."""
     if not current_user:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
-    uid = current_user["id"]
-    base = db.query(Alert).filter(
-        Alert.user_id == uid,
-        Alert.is_dismissed.is_not(True),
-        Alert.is_read == False
-    )
-
-    failed = base.filter(stored_classification_matches(Alert.alert_type, AlertType.PRINT_FAILED)).count()
-    spool = base.filter(stored_classification_matches(Alert.alert_type, AlertType.SPOOL_LOW)).count()
-    metadata_rows = base.filter(
-        stored_classification_matches(Alert.alert_type, AlertType.MAINTENANCE_OVERDUE)
-    ).with_entities(Alert.metadata_json)
-    maint = sum(1 for (metadata,) in metadata_rows if not is_admin_database_alert(metadata))
+    base = dashboard_query(db.query(Alert).filter(Alert.user_id == current_user["id"]))
+    if current_only:
+        rows = base.options(joinedload(Alert.printer), joinedload(Alert.spool)).all()
+        active = conditions(db, rows, current_user)
+        kinds = [row.alert_type.lower() for row in rows if active.get(row.id) is not False]
+        failed, spool, maint = (kinds.count(kind) for kind in DASHBOARD_TYPES)
+    else:
+        kind = func.lower(cast(Alert.alert_type, String))
+        totals = dict(base.with_entities(kind, func.count()).group_by(kind).all())
+        failed, spool, maint = (totals.get(key, 0) for key in DASHBOARD_TYPES)
 
     return AlertSummary(
         print_failed=failed,
