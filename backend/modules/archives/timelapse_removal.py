@@ -47,14 +47,29 @@ def _matches(row, storage):
     return row is not None and all(row[k] == v for k, v in storage.items())
 
 
-def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', exact_root=None):
-    """Re-evaluate under the current transaction and guard, including on resume."""
+def original_root(life, identity):
+    return all(life['root_' + k] == getattr(identity, k) for k in ('inode', 'uid', 'gid', 'mode'))
+
+
+def confirmed_lifetimes(db, nonces):
+    # A read-only probe. Do not acquire a graph fence just to discover there is no copy.
+    return db.execute(select(lifetimes).join(confirmations,
+        (confirmations.c.root_device == lifetimes.c.root_device) &
+        (confirmations.c.root_inode == lifetimes.c.root_inode)).where(
+        lifetimes.c.lifetime_nonce.in_(nonces), confirmations.c.superseded_at.is_(None))).mappings()
+
+
+def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', exact_root=None,
+                 frame_plan=None):
+    """Keep only this operation's evidence in snapshots, including syscall handoffs."""
     if not life:
+        return None
+    identity = exact_root or (scope.identity if scope is not None else None)
+    if identity is not None and original_root(life, identity):
         return None
     row = _active(db, life)
     if row is None:
-        if exact_root is not None and any(life['root_' + k] != getattr(exact_root, k)
-                                          for k in ('inode', 'uid', 'gid', 'mode')):
+        if exact_root is not None:
             _refuse(mismatch)
         return None
     if scope is None:
@@ -65,40 +80,83 @@ def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', 
         _refuse(mismatch)
     if row['actor_id'] <= 0 or not _matches(row, _storage(life, scope.guard, identity)):
         _refuse('removal_interrupted' if operation is not None else mismatch)
-    if operation is not None and operation not in json.loads(row['pending']):
-        # No retroactive adoption of a sealed plan, including after a second move.
-        _refuse('removal_interrupted')
-    return dict(row)
+    result = dict(row)
+    raw = result.pop('pending')
+    if operation is not None or frame_plan is not None:
+        pending = json.loads(raw)
+        result['plan'] = pending.get(operation or frame_plan)
+        if operation is not None and 'retry:' + operation in pending:
+            if result['plan'] is not None:
+                _refuse('phase_uncertain')
+            result['retry'] = pending['retry:' + operation]
+            return result
+        if operation is not None and result['plan'] is None:
+            # Never adopt a sealed plan from another mount or confirmation.
+            _refuse('removal_interrupted')
+    return result
 
 
-def bind_plan(db, row, nonce, manifest=None):
-    """Pin copied inodes and file clocks until completion. Never edit the sealed evidence."""
-    pending = json.loads(row['pending'])
-    if manifest is None:
-        del pending[nonce]
-    else:
-        if nonce in pending:
-            _refuse('phase_uncertain')
-        if sum(len(plan) for plan in pending.values()) + len(manifest.objects) > MAX_OBJECTS:
-            _refuse('manifest_limit')
-        pending[nonce] = {v.relative_path: [v.inode, v.mtime_ns, v.ctime_ns]
-                          for v in manifest.objects if v.kind != 'absent'}
-    changed = db.execute(confirmations.update().where(
-        confirmations.c.id == row['id'], confirmations.c.superseded_at.is_(None),
-        confirmations.c.pending == row['pending']).values(pending=json.dumps(pending)))
-    if changed.rowcount != 1:
+def bind_plan(db, row, nonce, plan=None, *, refused=None):
+    """Compare and swap just one plan, merging only concurrent changes to other plans."""
+    if row['superseded_at'] is not None:
         _refuse('ownership_changed')
+    match = [confirmations.c[key] == value for key, value in row.items() if key not in ('plan', 'retry')]
+    for _ in range(3):
+        raw = db.scalar(select(confirmations.c.pending).where(*match))
+        if raw is None:
+            _refuse('ownership_changed')
+        pending = json.loads(raw)
+        if pending.get(nonce) != row.get('plan') or pending.get('retry:' + nonce) != row.get('retry'):
+            _refuse('phase_uncertain')
+        pending.pop(nonce, None)
+        pending.pop('retry:' + nonce, None)
+        if refused is not None:
+            pending['retry:' + nonce] = refused
+        if plan is not None:
+            pending[nonce] = plan
+            if sum(len(p) for k, p in pending.items() if not k.startswith('retry:')) > MAX_OBJECTS:
+                _refuse('manifest_limit')
+        changed = db.execute(confirmations.update().where(*match, confirmations.c.pending == raw)
+                             .values(pending=json.dumps(pending)))
+        if changed.rowcount == 1:
+            return
+    _refuse('ownership_changed')
 
 
-def pins(row, nonce):
+def pins(row):
     if not row:
         return None
-    plan = json.loads(row['pending'])[nonce]
+    plan = row['plan']
     if not isinstance(plan, dict) or not plan or any(
             not isinstance(pin, list) or len(pin) != 3 or
             any(type(v) is not int or v < 0 for v in pin) or pin[0] == 0 for pin in plan.values()):
         _refuse('phase_uncertain')
     return plan
+
+
+def _identity_digest(plan):
+    # A refused deletion may retry only the same physical members on this confirmation.
+    identities = sorted((path, pin[0]) for path, pin in plan.items())
+    return hashlib.sha256(json.dumps(identities).encode()).hexdigest()
+
+
+def release_refused(db, sealed):
+    """Replace all pins with one retry proof, atomically with the journal refusal."""
+    from core.timelapse_retirement_schema import intent
+    row = sealed['intent']
+    confirmed = sealed['confirmation']
+    changed = db.execute(intent.update().where(
+        intent.c.operation_id == row['operation_id'], intent.c.state == row['state'],
+        intent.c.revision == row['revision']).values(reason_code='object_changed', revision=row['revision'] + 1))
+    if changed.rowcount != 1:
+        _refuse('phase_uncertain')
+    bind_plan(db, confirmed, row['operation_id'], refused=_identity_digest(pins(confirmed)))
+
+
+def restore_pins(db, confirmed, nonce, plan):
+    if _identity_digest(plan) != confirmed['retry']:
+        _refuse('removal_unverified')
+    bind_plan(db, confirmed, nonce, plan)
 
 
 def _candidates(db, ids):

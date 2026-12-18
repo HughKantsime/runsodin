@@ -6,7 +6,7 @@ from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from core.timelapse_removal_facts import removal_facts
-from .timelapse_removal import confirmation, saved_root, bind_plan, pins
+from .timelapse_removal import confirmation, saved_root, bind_plan, pins, release_refused, restore_pins
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_media_errors import RecordingConflict
 from core.timelapse_manifest import ManifestUnavailable
@@ -214,7 +214,6 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
      before=_facts(path,info)
      owned_object(before,identity)
     except ManifestUnavailable:
-     if confirmed:raise
      return exclude(path,info.st_size,'object_changed')
     saved=e.get('space') or e.get('fact')
     fields=STABLE if before.kind=='directory' else FILE
@@ -354,9 +353,10 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
    links,expected=_sealed_links(sealed,inv['archive'],deadline) if sealed else _links(inv)
    if confirmed and any(e.get('kind')=='file' and not e.get('absent') and not (e.get('fact') or {}).get('digest_sha256')
                         for e in expected.values()):_refuse('removal_unverified')
+   retry=sealed and confirmed and 'retry' in confirmed
    issues={}
    manifest=_capture(root,identity,inv,links,expected,deadline,issues,confirmed=confirmed,
-                     copy_pins=pins(confirmed,expected_nonce) if sealed else None)
+                     copy_pins=pins(confirmed) if sealed and not retry else None)
    if confirmed and not any(m['role']=='current_video' for m in links.values()):_refuse('object_changed')
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
    directory_rows,movement=capture_evidence(root,manifest,expected_nonce,deadline)
@@ -382,7 +382,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      principal=fresh_action_principal(db,_evidence)
     _actor(db,principal,lock=True);media,owner=_owned(db,tid,principal,lock=True)
     if media.ownership_operation_id!=expected_nonce or _inventory(db,media,owner,graph_scope=graph_scope)!=inv:_refuse('ownership_changed')
-    if confirmation(db,inv['life'],graph_scope)!=confirmed:_refuse('ownership_changed')
+    if not sealed and confirmation(db,inv['life'],graph_scope)!=confirmed:_refuse('ownership_changed')
     if sealed and _load(db,tid,principal,expected_nonce,identity,lock=True,graph_scope=graph_scope,budget=_budget)!=sealed:
      _refuse('phase_uncertain')
     if _evidence is not None:
@@ -401,6 +401,10 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
       db.commit()
      raise RecordingConflict(files)
     db.execute(leftovers.delete().where(pending))
+    if confirmed and (not sealed or retry):
+     plan={v.relative_path:[v.inode,v.mtime_ns,v.ctime_ns] for v in manifest.objects if v.kind!='absent'}
+     if retry:restore_pins(db,confirmed,expected_nonce,plan)
+     else:bind_plan(db,confirmed,expected_nonce,plan)
     if sealed and not files:
      db.commit()
      return PreparedRetirement(expected_nonce,'pending',False)
@@ -417,8 +421,6 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      media.status='deleting';media.retirement_operation_id=expected_nonce;db.flush()
      db.execute(intent.insert(),dict(operation_id=expected_nonce,timelapse_id=tid,printer_id=media.printer_id,owner_state=owner['owner_state'],owner_org_id=owner['owner_org_id'],filename=media.filename,root_device=stored_device,root_inode=inv['life']['root_inode'] if inv['life'] else identity.inode,state='pending',revision=1))
      db.execute(bindings.insert(),dict(operation_id=expected_nonce,version_nonce=expected_nonce,lifetime_nonce=inv['lifetime'],phase='building',object_count=len(manifest.objects),created_at=datetime.now(timezone.utc)))
-    if confirmed:
-     bind_plan(db,confirmed,expected_nonce,manifest)
     payload=[];membership=[]
     for index,value in enumerate(manifest.objects):
      absent=value.kind=='absent';path=value.relative_path
@@ -454,7 +456,14 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      log_audit(db,'retirement_prepare','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'lifetime_nonce':inv['lifetime']})
     check_deadline(deadline);db.commit()
     return PreparedRetirement(expected_nonce,'pending',True)
- except RetirementUnavailable:raise
+ except RetirementUnavailable as error:
+  if (error.reason=='removal_unverified' and sealed and sealed['confirmation']
+      and 'retry' not in sealed['confirmation'] and sealed['intent']['state']=='pending'
+      and not sealed['quarantine'] and not sealed['unlinks']):
+   with Session(engine) as db:
+    release_refused(db,sealed)
+    db.commit()
+  raise
  except Exception as error:_refuse(getattr(error,'reason','phase_uncertain'))
 
 

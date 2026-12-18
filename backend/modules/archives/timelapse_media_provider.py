@@ -30,7 +30,14 @@ class TimelapseMediaService:
 
     def retire_sealed_lifetime(self,engine,root,tid,evidence,*,expected_nonce,budget):
         from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
-        return retire_sealed_lifetime(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget)
+        from core.timelapse_staging_fs import StagingFilesystemUnavailable
+        from core.timelapse_media_errors import RetirementUnavailable
+        try:
+            return retire_sealed_lifetime(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget)
+        except StagingFilesystemUnavailable as error:
+            if error.reason != 'removal_unverified':
+                raise
+            raise RetirementUnavailable(error.reason) from None
 
     def execute_edit(self,engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lookup=False):
         from modules.archives.timelapse_edit import execute_edit

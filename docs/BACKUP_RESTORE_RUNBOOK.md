@@ -42,7 +42,7 @@ Before confirming a move, check which disk is mounted at the recordings path. A 
 
 In **Timelapses**, a platform administrator can select **Re-check videos after a restart**. Check the folder shown with the affected recording. Confirm only if it is the restored working folder. This permits deletion and retention cleanup for matching recordings from the same original folder. Check subsequent batches for other original folders. Repeat after another move.
 
-If ODIN had already scheduled cleanup of the individual frames, it can finish on a confirmed copy only when the video and every original frame still match. If any frames are missing or changed, ODIN leaves the remaining frames alone.
+If ODIN had already scheduled cleanup of the individual frames, it can finish on a confirmed copy only when the video and every original frame still match. Before removing the first frame, ODIN saves a list of the verified files. After an interruption it can finish on that same confirmed copy if every remaining file still matches. Without a saved list, missing frames stop cleanup.
 
 Playback and downloads need no confirmation. Editing still requires the original storage. If cleanup pauses, the dashboard shows the reason. Find the recording number in the audit log under `controlled_part.purge_refused`. Check file ownership, permissions and contents. Fix any differences before retrying deletion. A removal already underway when storage changed needs its original storage back. A new confirmation cannot resume it.
 

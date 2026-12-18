@@ -14,6 +14,7 @@ from core.timelapse_removal_facts import removal_facts
 from core.timelapse_retirement_schema import intent
 from .timelapse_frame_publication import _directory, _file, _same, published_outputs
 from .timelapse_refusals import EncodeUnavailable
+from .timelapse_removal import _active, bind_plan, confirmation, original_root, pins
 
 log = logging.getLogger('odin.timelapse')
 
@@ -68,11 +69,14 @@ def _retirement_exists(db, nonce):
 
 
 def _recovery_space(journal, db):
-    from .timelapse_removal import confirmation
     from .timelapse_snapshot_graph import fence_graph_scope
+    query = select(lifetimes).where(lifetimes.c.lifetime_nonce == journal.nonce)
+    candidate = db.execute(query).mappings().first()
+    if not candidate or original_root(candidate, journal.root_identity) or not _active(db, candidate):
+        return journal.bound_space(db)[1], None
     scope = fence_graph_scope(db, journal.guard, journal.root_identity, retirement_proofs=True)
-    life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == journal.nonce)).mappings().one()
-    confirmed = confirmation(db, life, scope)
+    life = db.execute(query).mappings().one()
+    confirmed = confirmation(db, life, scope, frame_plan='frames:' + journal.nonce)
     if not confirmed:
         return journal.bound_space(db)[1], None
     binding = db.execute(select(bindings).where(bindings.c.lifetime_nonce == journal.nonce)).mappings().one()
@@ -202,33 +206,70 @@ def _finish(journal, space, fd, remaining):
         db.commit()
 
 
-def _finish_copy(journal, row, saved, space, fd, confirmed):
-    """Only a complete copy can start cleanup. Pin the whole set before the first unlink."""
-    def project(fact, info):
-        pin = info.st_ino, info.st_mtime_ns, info.st_ctime_ns
-        return removal_facts(fact, confirmed['root_device'], journal.root_identity.device, pin)
+def _require_digests(db, journal, identifier):
+    # The publication validator also checks these, but reports only a generic refusal.
+    frames = select(publications.c.operation_id).where(
+        publications.c.source_lifetime == journal.nonce, publications.c.kind == 'frame',
+        publications.c.state == 'complete')
+    if db.execute(select(facts.c.operation_id).where(
+            (facts.c.operation_id == identifier) | facts.c.operation_id.in_(frames),
+            facts.c.role.in_(('source', 'output')),
+            facts.c.digest_sha256.is_(None) | (facts.c.digest_sha256 == ''))).first():
+        raise EncodeUnavailable('removal_unverified')
 
-    directory = project(space, os.fstat(fd))
-    _check_directory(journal, fd, directory)
-    name = row['destination_path']
-    if '/' in name:
-        raise EncodeUnavailable('output_conflict')
-    output = next(f for f in saved if f['role'] == 'output')
-    video = journal._verify(journal.root_fd, name, project(output, os.stat(
-        name, dir_fd=journal.root_fd, follow_symlinks=False)))
+
+def _finish_copy(journal, row, saved, space, fd, confirmed):
+    """Admit a complete set once. Only that confirmation can resume a partial set."""
+    key = 'frames:' + journal.nonce
+    fresh = confirmed['plan'] is None
+    plan = {} if fresh else pins(confirmed)
+    folder = space['relative_path']
+    video_name = row['destination_path']
     sources = {}
     for fact in saved:
+        if fact['role'] in ('source', 'output') and not fact.get('digest_sha256'):
+            raise EncodeUnavailable('removal_unverified')
         if fact['role'] == 'source':
             parent, name = fact['relative_path'].rsplit('/', 1)
-            if parent != space['relative_path'] or name in sources:
+            if parent != folder or name in sources:
                 raise EncodeUnavailable('frame_mismatch')
-            sources[name] = project(fact, os.stat(name, dir_fd=fd, follow_symlinks=False))
-    remaining = verify_remaining(journal, directory, saved, fd, sources=sources, fresh=True)
+            sources[name] = fact
+    paths = {folder, video_name, *(f['relative_path'] for f in sources.values())}
+    if not sources or '/' in video_name or (not fresh and set(plan) != paths):
+        raise EncodeUnavailable('frame_mismatch')
+    if fresh and fd is None:
+        raise EncodeUnavailable('frame_mismatch')
+
+    def project(fact, path, parent, name):
+        if fresh:
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if ((info.st_uid, info.st_gid, info.st_mode) != (fact['uid'], fact['gid'], fact['mode'])
+                    or (fact.get('kind') == 'file' and info.st_nlink != 1)):
+                raise EncodeUnavailable('removal_unverified')
+            plan[path] = [info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+        return removal_facts(fact, confirmed['root_device'], journal.root_identity.device, plan[path])
+
+    output = next(f for f in saved if f['role'] == 'output')
+    video = journal._verify(journal.root_fd, video_name, project(output, video_name, journal.root_fd, video_name))
+    directory = project(space, folder, journal.root_fd, folder)
+    projected = {name: project(f, f['relative_path'], fd, name) for name, f in sources.items()}
+    remaining = verify_remaining(journal, directory, saved, fd, sources=projected, fresh=fresh) if fd is not None else {}
     with journal.sessions() as db:
         _authorize(journal, db, row, saved, space, recovery=True, confirmed=confirmed)
         _recovery_sources(journal, db, space, saved)
+        if fd is None and not journal._absent(journal.root_fd, folder):
+            raise EncodeUnavailable('frame_mismatch')
+        if fresh:
+            _check_snapshot(journal, row, video, directory, fd, remaining)
+            bind_plan(db, confirmed, key, plan)
+            db.commit()
+            confirmed['plan'] = plan
+    if fd is not None:
         _check_snapshot(journal, row, video, directory, fd, remaining)
-        _remove_files(journal, directory, fd, remaining)
+    _remove_files(journal, directory, fd, remaining)
+    with journal.sessions() as db:
+        _authorize(journal, db, row, saved, space, recovery=True, confirmed=confirmed)
+        bind_plan(db, confirmed, key)
         _transition(journal, db, space, 'retired')
         db.commit()
 
@@ -237,11 +278,15 @@ def remove_frames(journal, identifier, fd=None):
     """Fresh completion supplies its open descriptor. Recovery never starts new work."""
     recovery = fd is None
     reason = 'publication_mismatch'
+    confirmed = None
     try:
         with journal.sessions() as db:
             space, confirmed = _recovery_space(journal, db) if recovery else (journal.bound_space(db)[1], None)
         if space['phase'] != 'retiring':
             return
+        if confirmed:
+            with journal.sessions() as db:
+                _require_digests(db, journal, identifier)
         row, saved = journal.load(identifier)
         if recovery:
             try:
@@ -249,7 +294,8 @@ def remove_frames(journal, identifier, fd=None):
                              dir_fd=journal.root_fd)
             except FileNotFoundError:
                 if confirmed:
-                    raise EncodeUnavailable('frame_mismatch')
+                    _finish_copy(journal, row, saved, space, None, confirmed)
+                    return
                 # No bytes remain to authorize. Never advance a namespace
                 # that belongs to an in-progress sealed DELETE.
                 with journal.sessions() as db:
@@ -279,6 +325,11 @@ def remove_frames(journal, identifier, fd=None):
             reason = error.reason
         try:
             with journal.sessions() as db:
+                if confirmed and confirmed['plan'] and fd is not None:
+                    # A refusal with the full set still present needs no partial-removal authority.
+                    names = {f['relative_path'].split('/')[-1] for f in saved if f['role'] == 'source'}
+                    if names <= set(_names(fd, MAX_OBJECTS)):
+                        bind_plan(db, confirmed, 'frames:' + journal.nonce)
                 _record_reason(db, journal, reason)
                 db.commit()
         except Exception:

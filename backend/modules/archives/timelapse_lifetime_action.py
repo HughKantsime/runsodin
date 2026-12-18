@@ -1,7 +1,7 @@
 """Internal sealed023 physical retirement. Routes remain separately contained."""
 from contextlib import contextmanager
 from dataclasses import replace
-from .timelapse_removal import confirmation, pins
+from .timelapse_removal import confirmation, pins, release_refused, restore_pins
 from .timelapse_recovery_evidence import validate_evidence
 from datetime import datetime,timezone
 import time,os,copy
@@ -69,7 +69,10 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     journal_root=replace(root,inode=life['root_inode']) if confirmed else root
     validate_evidence(db,nonce,result['objects'],journal_root,stored_device=i[0]['root_device'])
     if confirmed:
-        if set(pins(confirmed,nonce))!={r['relative_path'] for r in result['objects'] if r['state']!='originally_absent'}:
+        if 'retry' in confirmed:
+            if i[0]['reason_code']!='object_changed' or any(u['phase']!='unlink_pending' for u in result['unlinks']):
+                _refuse('phase_uncertain')
+        elif set(pins(confirmed))!={r['relative_path'] for r in result['objects'] if r['state']!='originally_absent'}:
             _refuse('phase_uncertain')
         from .timelapse_lifetime_prepare import _sealed_links
         _sealed_links(result)
@@ -98,6 +101,11 @@ def _foreign_collisions(db, identities, lifetime, operations, rows, scope):
             _refuse('shared_workspace')
         return candidates
     owners = {op['operation_id']: op['result_lifetime'] for op in operations}
+    if all((r['device'], r['inode']) in identities for r in candidates):
+        from .timelapse_removal import confirmed_lifetimes, original_root
+        relevant = {owners.get(r['operation_id']) for r in candidates} | {lifetime}
+        if all(original_root(r, scope.identity) for r in confirmed_lifetimes(db, relevant)):
+            return candidates
     required = {owners[row['operation_id']] for row in candidates} | {lifetime}
     roots = {r['lifetime_nonce']: r for r in _rows(db, lifetimes, lifetimes.c.lifetime_nonce.in_(required))}
     if len(roots) != len(required):
@@ -452,6 +460,75 @@ def _complete(db,principal,plan):
         log_audit(db,'controlled_part.timelapse_purged','timelapse',principal.identifier,{'operation_id':nonce})
 
 
+def _staged_stat(qfd, row):
+    from core.timelapse_rename import _component
+    _component(row['quarantine_name'])
+    return os.stat(row['quarantine_name'], dir_fd=qfd, follow_symlinks=False)
+
+
+def _retry_members(plan, identity, root_fd, qfd):
+    """Read only sealed paths. Normal staging still checks every digest and rename receipt."""
+    from core.timelapse_manifest import _parent, _owned
+    result = {}
+    parents = {}
+    for row in plan['objects']:
+        if row['state'] == 'originally_absent':
+            continue
+        path = row['relative_path']
+        try:
+            info = _staged_stat(qfd, row)
+        except FileNotFoundError:
+            if row['state'] != 'planned':
+                _refuse('removal_unverified')
+            try:
+                with _parent(root_fd, _parts(path), identity, parents) as (parent, name):
+                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                _refuse('removal_unverified')
+        value = _facts(path, info)
+        _owned(value, identity)
+        if value.kind != row['kind'] or value.mode != row['mode']:
+            _refuse('removal_unverified')
+        result[path] = [value.inode, value.mtime_ns, value.ctime_ns]
+    return result
+
+
+@contextmanager
+def _copy_refusal(engine, evidence, tid, nonce, identity, guard, qfd, initial):
+    from core.timelapse_manifest import ManifestUnavailable
+    from core.timelapse_staging_fs import StagingFilesystemUnavailable
+    try:
+        yield
+    except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
+        confirmed = initial['confirmation']
+        if not confirmed or getattr(error, 'reason', 'object_changed') != 'object_changed':
+            raise
+        if 'retry' not in confirmed:
+            with _transaction(engine, evidence, tid, nonce, identity, guard=guard) as (db, _, actual):
+                if actual['confirmation'] != confirmed:
+                    _refuse('ownership_changed')
+                # An unlink may have succeeded just before a crash. Keep the original
+                # pins unless every admitted name is demonstrably still present.
+                if not actual['unlinks'] or _all_staged_present(actual, qfd):
+                    release_refused(db, actual)
+        if isinstance(error, StagingFilesystemUnavailable):
+            error.reason = 'removal_unverified'
+            raise
+        _refuse('removal_unverified')
+
+
+def _all_staged_present(plan, qfd):
+    if any(u['phase'] != 'unlink_pending' for u in plan['unlinks']):
+        return False
+    try:
+        for row in plan['objects']:
+            if row['state'] != 'originally_absent':
+                _staged_stat(qfd, row)
+    except OSError:
+        return False
+    return True
+
+
 def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None):
     """Own fixture-capable service; explicit nonce and actual request evidence."""
     if not isinstance(engine,Engine) or type(tid) is not int or tid<=0 or type(expected_nonce) is not str:_refuse('unknown_authority')
@@ -476,11 +553,22 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                 guard.assert_root_identity(identity);_absence(root_fd,identity,actual)
                 budget.check();_complete(db,principal,actual)
             return RetiredMedia(expected_nonce)
-        copy_pins=pins(plan['confirmation'],expected_nonce)
         original=plan['quarantine'][0] if plan['quarantine'] else None
         device=plan['intent']['root_device']
         devices=dict(stored_device=device,live_device=identity.device)
-        with quarantine_directory(root,identity,directory_identity('.retirement',original,**devices) if original else None,create=original is None) as (qfd,qidentity):
+        expected=directory_identity('.retirement',original,**devices) if original else None
+        with quarantine_directory(root,identity,expected,create=original is None) as (qfd,qidentity), \
+             _copy_refusal(engine,evidence,tid,expected_nonce,identity,guard,qfd,plan):
+            if plan['confirmation'] and 'retry' in plan['confirmation']:
+                proposed=_retry_members(plan,identity,root_fd,qfd)
+                with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,handoff=handoff,budget=budget) as (db,_,actual):
+                    confirmed=actual['confirmation']
+                    restore_pins(db,confirmed,expected_nonce,proposed)
+                    del confirmed['retry']
+                    confirmed['plan']=proposed
+                plan['confirmation']=confirmed
+                plan=_take_handoff(handoff,guard,tid,expected_nonce,identity)
+            copy_pins=pins(plan['confirmation'])
             if original is None:
                 with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,handoff=handoff,budget=budget) as (db,_,actual):
                     guard.assert_root_identity(identity)

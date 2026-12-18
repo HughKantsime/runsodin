@@ -30,9 +30,14 @@ def purge_due(engine, root, *, limit=25):
                 continue
             if attention:
                 saved = db.execute(pending.where(leftovers.c.version_nonce == nonce)).mappings().all()
-                if any(row['reason'] in REMOVAL_NOTICES for row in saved) or not attention_changed(root, saved):
+                notices = [r for r in saved if r['reason'] in REMOVAL_NOTICES]
+                if notices and _waiting_for_folder(db, root, identifier, nonce, notices):
+                    continue
+                other = [r for r in saved if r['reason'] not in REMOVAL_NOTICES]
+                if other and not attention_changed(root, other):
                     continue
             due.append((identifier, nonce))
+        db.commit()
     complete = 0
     for identifier, nonce in due:
         if nonce is None:
@@ -54,6 +59,8 @@ def purge_due(engine, root, *, limit=25):
             from core.audit import log_audit
             with Session(engine) as db:
                 reason = _pause_unverified(db, root, identifier, nonce, error)
+                if reason is None:
+                    continue
                 log_audit(db, 'controlled_part.purge_refused', 'timelapse', identifier, {'reason': reason})
                 db.commit()
             log.warning('Controlled timelapse %s retirement unavailable', identifier)
@@ -62,26 +69,59 @@ def purge_due(engine, root, *, limit=25):
     return complete
 
 
-def _pause_unverified(db, root, identifier, nonce, error):
-    """A persistent attention row keeps a refused recording out of the next batch."""
-    from core.timelapse_manifest import _root, ManifestUnavailable
+def _life(db, nonce):
     from core.timelapse_publication_schema import versions, lifetimes
-    from .timelapse_removal import _active, _matches, _storage
+    return db.execute(select(lifetimes).join(versions, versions.c.lifetime_nonce == lifetimes.c.lifetime_nonce)
+                      .where(versions.c.version_nonce == nonce)).mappings().one_or_none()
+
+
+def _waiting_for_folder(db, root, identifier, nonce, notices):
+    """A previous mount can return while an administrator's notice is displayed."""
+    from core.timelapse_manifest import _root, ManifestUnavailable
+    from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
+    from .timelapse_removal import _active, _matches, _storage, original_root
+    waiting = any(row['reason'] == 'folder_changed' for row in notices)
+    life = _life(db, nonce)
+    if not life:
+        return waiting
+    try:
+        with _root(root) as (_, identity):
+            if not original_root(life, identity):
+                if not waiting:
+                    return False
+                with acquire_media_guard(root, identifier, create=False) as guard:
+                    if not _matches(_active(db, life), _storage(life, guard, identity)):
+                        return True
+    except (ManifestUnavailable, MediaGuardUnavailable, OSError):
+        return waiting
+    db.execute(leftovers.delete().where(leftovers.c.id.in_([r['id'] for r in notices]),
+                                        leftovers.c.state == 'attention'))
+    return False
+
+
+def _pause_unverified(db, root, identifier, nonce, error):
+    """Report a mismatch once. Only a moved folder needs administrator action."""
+    from core.timelapse_manifest import _root, ManifestUnavailable
+    from .timelapse_removal import _active, _matches, _storage, original_root
     from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
     reason = getattr(error, 'reason', 'retirement_unavailable')
     if reason not in ('object_changed', 'ownership_changed', 'removal_unverified', 'removal_interrupted'):
         return reason
     media = db.scalar(select(Timelapse).where(Timelapse.id == identifier,
                       Timelapse.ownership_operation_id == nonce).with_for_update())
-    if not media or db.scalar(select(leftovers.c.id).where(leftovers.c.state == 'attention',
-                                                          leftovers.c.version_nonce == nonce)):
+    pending = (leftovers.c.state == 'attention') & (leftovers.c.version_nonce == nonce)
+    saved = set(db.scalars(select(leftovers.c.reason).where(pending)))
+    if not media or saved.difference(REMOVAL_NOTICES):
         return reason
-    life = db.execute(select(lifetimes).join(versions, versions.c.lifetime_nonce == lifetimes.c.lifetime_nonce)
-                      .where(versions.c.version_nonce == nonce)).mappings().one_or_none()
+    life = _life(db, nonce)
     if not life:
         return reason
     try:
         with _root(root) as (_, identity), acquire_media_guard(root, identifier, create=False) as guard:
+            if original_root(life, identity):
+                if saved:
+                    db.execute(leftovers.delete().where(pending))
+                return reason
             active = _active(db, life)
             storage = _storage(life, guard, identity)
             moved = not _matches(active, storage) if active else life['root_inode'] != identity.inode
@@ -97,6 +137,10 @@ def _pause_unverified(db, root, identifier, nonce, error):
         notice = 'folder_changed' if media.status == 'ready' else 'removal_unverified'
     else:
         return reason
+    if saved == {notice}:
+        return None
+    if saved:
+        db.execute(leftovers.delete().where(pending))
     record(db, 'attention', [leftover(media.filename, None, notice)], identifier, nonce)
     return notice
 
