@@ -43,9 +43,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- If you keep recordings at the top level of a dedicated disk, you can now delete them and resume automatic cleanup after confirming the folder on a replacement disk.
-- Recording cleanup resumes after you correct file permissions or reconnect the original disk. On a confirmed copy, ODIN can finish removing verified frames after a restart.
-- Automatic recording cleanup retries after a temporary storage error. If the recordings folder moves again during deletion, ODIN explains why it stopped.
 - After restoring a backup to a new disk or copying the data folder, an administrator can confirm the moved recordings folder once; recordings whose content still matches can then be deleted and cleaned up by retention.
 - If a PrusaLink printer has no writable storage, ODIN leaves the job scheduled and checks again on the next idle start. It waits an hour to check again only if the printer reports that the storage interface is missing.
 - When OctoPrint renames an upload, ODIN uses the saved file path. If ODIN cannot identify the file, it confirms the upload and does not start the print.
