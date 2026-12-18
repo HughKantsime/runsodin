@@ -148,6 +148,9 @@ def test_delete_route_cascades_history_with_product_engine(native_engine, monkey
     from core import db_compat
     monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
     monkeypatch.setattr(db_compat, "IS_POSTGRES", native_engine.dialect.name == "postgresql")
+    # The test host has no restore marker directory; the gate has its own tests.
+    from core import database_config
+    monkeypatch.setattr(database_config, "assert_postgres_restore_ready", lambda *a, **k: None)
     engine = create_database_engine(native_engine.url)
     try:
         bootstrap_database(engine)
