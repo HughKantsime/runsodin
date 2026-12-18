@@ -14,7 +14,7 @@ from core.timelapse_removal_facts import removal_facts
 from core.timelapse_retirement_schema import intent
 from .timelapse_frame_publication import _directory, _file, _same, published_outputs
 from .timelapse_refusals import EncodeUnavailable
-from .timelapse_removal import _active, bind_plan, clear_copy_plans, confirmation, matches_copy, pins
+from .timelapse_removal import _active, bind_plan, confirmation, matches_copy, pins
 
 log = logging.getLogger('odin.timelapse')
 
@@ -203,8 +203,6 @@ def _finish(journal, space, fd, remaining):
     _remove_files(journal, space, fd, remaining)
     with journal.sessions() as db:
         _transition(journal, db, space, 'retired')
-        if fd is not None:
-            clear_copy_plans(db, journal.nonce)
         db.commit()
 
 

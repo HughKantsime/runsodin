@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 import hashlib
 from importlib import import_module
 import json
-import logging
 import uuid
 
 from sqlalchemy import func, select
@@ -103,34 +102,6 @@ def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', 
             # Never adopt a sealed plan from another mount or confirmation.
             _refuse('removal_interrupted')
     return result
-
-
-def clear_copy_plans(db, nonce, life=None):
-    """Original storage settled this operation. Isolate stale-copy cleanup from its result."""
-    try:
-        with db.begin_nested():
-            if life is None:
-                life = confirmed_lifetimes(db, [nonce]).first()
-            if not life:
-                return
-            keys = (nonce, 'frames:' + nonce, 'retry:' + nonce)
-            for _ in range(3):
-                row = _active(db, life)
-                if not row:
-                    return
-                pending = json.loads(row['pending'])
-                if not any(key in pending for key in keys):
-                    return
-                for key in keys:
-                    pending.pop(key, None)
-                changed = db.execute(confirmations.update().where(
-                    confirmations.c.id == row['id'], confirmations.c.superseded_at.is_(None),
-                    confirmations.c.pending == row['pending']).values(pending=json.dumps(pending)))
-                if changed.rowcount == 1:
-                    return
-            _refuse('ownership_changed')
-    except Exception as error:
-        logging.getLogger('odin.timelapse').warning('Could not clear old recording plans (%s)', type(error).__name__)
 
 
 def bind_plan(db, row, nonce, plan=None, *, refused=None):

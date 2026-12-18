@@ -1,7 +1,7 @@
 """Internal sealed023 physical retirement. Routes remain separately contained."""
 from contextlib import contextmanager
 from dataclasses import replace
-from .timelapse_removal import confirmation, pins, release_refused, restore_pins, clear_copy_plans
+from .timelapse_removal import confirmation, pins, release_refused, restore_pins
 from .timelapse_recovery_evidence import validate_evidence
 from datetime import datetime,timezone
 import time,os,copy
@@ -400,9 +400,6 @@ class LifetimeDrainFilesystem(DrainFilesystem):
 
 def _complete(db,principal,plan):
     nonce=plan['binding']['operation_id'];stamp=datetime.now(timezone.utc)
-    if plan['confirmation']:
-        from .timelapse_removal import bind_plan
-        bind_plan(db,plan['confirmation'],nonce)
     for row in plan['objects']:
         if row['state']=='originally_absent':continue
         if row['state']!='retired' or not any(u['object_index']==row['object_index'] and u['phase']=='retired' for u in plan['unlinks']):_refuse('phase_uncertain')
@@ -415,9 +412,6 @@ def _complete(db,principal,plan):
             db.execute(namespaces.update().where(namespaces.c.namespace_id==member['namespace_id'],namespaces.c.phase=='bound').values(phase='retiring'))
         if member['role']=='retained_video':
             db.execute(retained.update().where(retained.c.version_nonce==member['retained_version_nonce'],retained.c.state=='retained').values(state='retired',retire_operation_id=nonce))
-    from core.timelapse_removal_facts import REMOVAL_NOTICES
-    db.execute(leftovers.delete().where(leftovers.c.version_nonce==nonce,leftovers.c.state=='attention',
-                                        leftovers.c.reason.in_(REMOVAL_NOTICES)))
     # Released paths close the recording without claiming an unlink receipt.
     released_paths=select(leftovers.c.relative_path).where(leftovers.c.version_nonce==nonce,
         leftovers.c.state=='released',leftovers.c.actor_id.is_not(None))
@@ -458,8 +452,6 @@ def _complete(db,principal,plan):
             'leftovers':[{k:v for k,v in item.items() if k!='actor_id'} for item in released]})
     if type(principal) is RetentionPrincipal:
         log_audit(db,'controlled_part.timelapse_purged','timelapse',principal.identifier,{'operation_id':nonce})
-    if not plan['confirmation'] and any(row['state']=='retired' for row in plan['objects']):
-        clear_copy_plans(db,nonce,plan['lifetimes'][0])
 
 
 def _staged_stat(qfd, row):
@@ -642,7 +634,16 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
             fs.deadline=min(fs.deadline,deadline);fs.remaining=min(fs.remaining,remaining)
             fs.preflight()
             with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,budget=budget) as (db,principal,actual):
-                budget.check();fs.preflight();_complete(db,principal,actual)
+                budget.check();fs.preflight()
+                if actual['confirmation']:
+                    from .timelapse_removal import bind_plan
+                    bind_plan(db,actual['confirmation'],expected_nonce)
+                # A resumed removal can bypass preparation's notice cleanup.
+                if original is not None:
+                    from core.timelapse_removal_facts import REMOVAL_NOTICES
+                    db.execute(leftovers.delete().where(leftovers.c.version_nonce==expected_nonce,
+                        leftovers.c.state=='attention',leftovers.c.reason.in_(REMOVAL_NOTICES)))
+                _complete(db,principal,actual)
             return RetiredMedia(expected_nonce)
 
 

@@ -44,6 +44,8 @@ In **Timelapses**, a platform administrator can select **Re-check videos after a
 
 If ODIN had already scheduled cleanup of the individual frames, it can finish on a confirmed copy only when the video and every original frame still match. Before removing the first frame, ODIN saves a list of the verified files. After an interruption it can finish on that same confirmed copy if every remaining file still matches. Without a saved list, missing frames stop cleanup.
 
+If cleanup finishes on the original disk, any files still listed for the copy count toward its limit but have no other effect, and confirming a different folder clears the old lists.
+
 Playback and downloads need no confirmation. Editing still requires the original storage. If cleanup pauses, the dashboard shows the reason. Find the recording number in the audit log under `controlled_part.purge_refused`. Check file ownership, permissions and contents. Fix any differences before retrying deletion. A removal already underway when storage changed needs its original storage back. A new confirmation cannot resume it.
 
 ## Timelapse archive

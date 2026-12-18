@@ -742,35 +742,6 @@ class TestFrameCleanup:
             assert db.scalar(select(confirmations.c.pending)) != '{}'
         assert 'RuntimeError' in caplog.text and 'private storage detail' not in caplog.text
 
-    @pytest.mark.parametrize('prepared_source', ['interrupted'], indirect=True)
-    @pytest.mark.parametrize('refused', [False, True])
-    def test_only_completed_original_frame_cleanup_clears_copy_plan(self, activated, monkeypatch, refused):
-        from sqlalchemy.orm import sessionmaker
-        from modules.archives import timelapse_frame_cleanup as cleanup
-        from tests.test_contracts.test_timelapse_frame_cleanup import Crash
-        _, engine, root, *_ = activated
-        copy_tree(root)
-        confirm(activated)
-        sessions = sessionmaker(bind=engine)
-
-        def interrupt(*args):
-            raise Crash
-
-        with monkeypatch.context() as patch:
-            patch.setattr(cleanup, '_remove_files', interrupt)
-            with pytest.raises(Crash):
-                cleanup.recover_removals(sessions, root)
-        with sessions() as db:
-            pending = db.scalar(select(confirmations.c.pending))
-            assert pending != '{}'
-        remount_original(root)
-        if refused:
-            next(root.glob('frames_*/*.jpg')).write_bytes(b'changed')
-        cleanup.recover_removals(sessions, root)
-        with sessions() as db:
-            assert db.scalar(text('SELECT phase FROM timelapse_frame_namespaces')) == ('retiring' if refused else 'retired')
-            assert db.scalar(select(confirmations.c.pending)) == (pending if refused else '{}')
-
     @pytest.mark.parametrize('prepared_source', ['complete'], indirect=True)
     def test_delete_after_frame_cleanup(self, activated, prepared_source):
         copy_tree(activated[2])
@@ -1111,45 +1082,6 @@ def test_api_token_cannot_confirm_for_an_administrator(activated):
 def remount_original(root):
     root.rename(root.with_name('copy'))
     root.with_name(root.name + '-original').rename(root)
-
-
-@pytest.mark.parametrize('result', ['complete', 'refused', 'staging', 'cleanup_error'])
-def test_only_original_completion_clears_its_copy_keys(activated, result, monkeypatch):
-    from core.timelapse_staging_fs import StagingFilesystemUnavailable
-    from modules.archives import timelapse_lifetime_action as action
-    _, engine, root, tid, nonce, _ = activated
-    copy_tree(root)
-    confirm(activated)
-    prepare(activated)
-    other = {'other': {'a': [1, 2, 3]}}
-    with engine.begin() as db:
-        pending = json.loads(db.scalar(select(confirmations.c.pending)))
-        pending.update(other)
-        pending['frames:' + nonce] = pending[nonce]
-        if result == 'refused':
-            del pending[nonce]
-            pending['retry:' + nonce] = 'proof'
-        raw = 'invalid' if result == 'cleanup_error' else json.dumps(pending)
-        db.execute(confirmations.update().values(pending=raw))
-    remount_original(root)
-    if result == 'refused':
-        next(root.glob('encode_*.mp4')).chmod(0o666)
-        assert remove(activated).status_code == 409
-    elif result == 'staging':
-        def mismatch(*args, **kwargs):
-            raise StagingFilesystemUnavailable('object_changed')
-
-        monkeypatch.setattr(action, 'verify_action', mismatch)
-        with pytest.raises(StagingFilesystemUnavailable):
-            action.retire_sealed_lifetime(engine, root, tid, credential(engine), expected_nonce=nonce)
-    else:
-        assert remove(activated).status_code == 204
-    with engine.connect() as db:
-        saved = db.scalar(select(confirmations.c.pending))
-        if result == 'complete':
-            assert json.loads(saved) == other
-        else:
-            assert saved == raw
 
 
 def test_retry_survives_refusal_on_third_folder_with_original_inode(activated, monkeypatch):

@@ -35,7 +35,6 @@ def purge_due(engine, root, *, limit=25):
                 if _waiting_for_folder(db, root, identifier, nonce, notices, other):
                     continue
             due.append((identifier, nonce))
-        db.commit()
     complete = 0
     for identifier, nonce in due:
         if nonce is None:
@@ -80,14 +79,16 @@ def _waiting_for_folder(db, root, identifier, nonce, notices, other):
     from .timelapse_removal import _active, matches_copy, original_root
     waiting = any(row['reason'] == 'folder_changed' for row in notices)
     unchanged = bool(other) and not attention_changed(root, other)
-    if not notices and not unchanged:
+    if not waiting and not unchanged:
         return False
     life = _life(db, nonce)
     if not life:
         return waiting or unchanged
+    active = _active(db, life)
+    if not waiting and not active:
+        return unchanged
     try:
         with _root(root) as (_, identity):
-            active = _active(db, life)
             copied = False
             if active:
                 with acquire_media_guard(root, identifier, create=False) as guard:
@@ -99,6 +100,7 @@ def _waiting_for_folder(db, root, identifier, nonce, notices, other):
     if waiting:
         db.execute(leftovers.delete().where(leftovers.c.version_nonce == nonce, leftovers.c.state == 'attention',
                                             leftovers.c.reason == 'folder_changed'))
+        db.commit()
     # A matching confirmation makes even an unchanged inode conflict retryable.
     return unchanged and not copied
 
