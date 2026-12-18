@@ -208,13 +208,11 @@ def notif_env(review_db, signed_license, monkeypatch):
     from core import db_utils
     import core.license_manager as core_lm
     from modules.notifications import alert_dispatch, quiet_hours
-    from modules.notifications.routes import webhooks
     monkeypatch.setenv('ENCRYPTION_KEY', Fernet.generate_key().decode())
     monkeypatch.delenv('ODIN_ITAR_MODE', raising=False)
     monkeypatch.delenv('VAPID_PRIVATE_KEY', raising=False)
     lm, _info = signed_license(tier='pro', features=[])
     monkeypatch.setattr(core_lm, 'get_license', lm.get_license)
-    monkeypatch.setattr(webhooks, 'get_license', lm.get_license)
     engine = review_db.get_bind()
     monkeypatch.setattr(db_utils, 'engine', engine)
     monkeypatch.setattr(alert_dispatch, 'engine', engine)

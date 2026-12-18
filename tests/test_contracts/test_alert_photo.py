@@ -367,7 +367,7 @@ def test_detection_id_survives_both_immediate_dispatch_paths(delivery, detection
     assert sender.call_count == 1
 
 
-def test_digest_test_button_legacy_dispatch_and_org_sender_use_text(delivery, wire_app, monkeypatch):
+def test_digest_test_button_alert_without_printer_and_org_sender_use_text(delivery, wire_app, monkeypatch):
     from modules.notifications import alert_dispatcher, deferred_deliveries
     from modules.notifications.routes import webhooks
     from modules.reporting import report_runner
@@ -376,12 +376,11 @@ def test_digest_test_button_legacy_dispatch_and_org_sender_use_text(delivery, wi
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
     monkeypatch.setattr(webhooks, "safe_post", channels.safe_post)
     monkeypatch.setattr(webhooks, "resolve_and_check_webhook_url", lambda url: url)
-    monkeypatch.setattr(webhooks, "threading", channels.threading)
     monkeypatch.setattr(alert_dispatcher, "safe_post", channels.safe_post)
     monkeypatch.setattr(alert_dispatcher, "threading", channels.threading)
     client, _ = wire_app
     assert client.post(f"/webhooks/{hook_id}/test").json()["success"]
-    webhooks._dispatch_to_webhooks(delivery.db, "print_failed", "Title", "Details", "critical")
+    channels.send_webhook("print_failed", "Title", "Details", "critical")
     alert_dispatcher._send_org_webhook("https://org.test", "discord", "print_failed", "Title", "Details", "critical")
     alert = {"alert_type": "print_failed", "printer_id": 19, "title": "Title", "severity": "critical"}
     deferred_deliveries.record_suppressed(delivery.db, org_id=None, scope="system", recipients={}, **alert)

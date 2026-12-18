@@ -1,11 +1,10 @@
-"""O.D.I.N. — Webhook CRUD, Test-Fire, and Alert Dispatch."""
+"""O.D.I.N. — Webhook CRUD and Test-Fire."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 import json
 import logging
-import threading
 
 from pydantic import BaseModel, StrictBool
 from core.system_config_values import write_config_text
@@ -13,14 +12,14 @@ from core.traceability import lock_policy_scope
 from modules.notifications import alert_channel_network as network, alert_photos
 from modules.notifications.webhook_payloads import gotify_post, webhook_accepted
 
-from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
+from modules.notifications.event_selection import canonical_selection, serialize_event_selection
 
 import core.crypto as crypto
 from core.db import get_db
 from core.db_compat import execute_insert_returning_id, sql
 from core.dependencies import log_audit
 from core.rbac import require_superadmin, require_scope
-from core.license_manager import require_feature, get_license
+from core.license_manager import require_feature
 from core.redaction import redact_urls
 from core.webhook_destination import (
     CREDENTIAL_FORMATS as _CREDENTIAL_FORMATS,
@@ -404,122 +403,3 @@ async def test_webhook(
     except Exception as e:
         log.warning("Webhook test failed: %s", type(e).__name__ if wtype == "gotify" else redact_urls(e))
         return {"success": False, "message": "Webhook test failed. Check URL and network connectivity."}
-
-
-# ============== Webhook Alert Dispatch ==============
-
-# no production caller (B200)
-def _dispatch_to_webhooks(db, alert_type_value: str, title: str, message: str, severity: str):
-    """Send alert to all matching enabled webhooks."""
-    if not get_license().has_feature("webhooks"):
-        return
-    import httpx
-
-    rows = db.execute(text("SELECT * FROM webhooks WHERE is_enabled IS TRUE")).fetchall()
-
-    for row in rows:
-        wh = dict(row._mapping)
-
-        if not selects_event(wh.get("alert_types"), alert_type_value):
-            continue
-
-        wtype = wh["webhook_type"]
-        url = _decrypt_webhook_url(wh.get("url", ""))
-
-        severity_colors = {"critical": 0xef4444, "warning": 0xf59e0b, "info": 0x3b82f6}
-        severity_emoji = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
-        emoji = severity_emoji.get(severity, "\U0001f535")
-        color = severity_colors.get(severity, 0x3b82f6)
-
-        bind = db.get_bind()
-
-        def _send(wtype=wtype, url=url, bind=bind):
-            try:
-                allow_private = network.live_allow_private(wtype, bind)
-                if wtype == "discord":
-                    safe_post(url, json={
-                        "embeds": [{
-                            "title": f"{emoji} {title}",
-                            "description": message or "",
-                            "color": color,
-                            "footer": {"text": "O.D.I.N."}
-                        }]
-                    }, timeout=10)
-
-                elif wtype == "slack":
-                    safe_post(url, json={
-                        "blocks": [
-                            {"type": "header", "text": {"type": "plain_text", "text": f"{emoji} {title}"}},
-                            {"type": "section", "text": {"type": "mrkdwn", "text": message or ""}}
-                        ]
-                    }, timeout=10)
-
-                elif wtype == "gotify":
-                    gotify_post(url, title, message, severity, allow_hook_private=allow_private)
-
-                elif wtype == "ntfy":
-                    priority_map = {"critical": "urgent", "warning": "high", "info": "default"}
-                    safe_post(url, content=message or title, headers={
-                        "Title": title,
-                        "Priority": priority_map.get(severity, "default"),
-                        "Tags": "printer",
-                    }, timeout=10, allow_hook_private=allow_private)
-
-                elif wtype == "telegram":
-                    # Hardcoded Telegram bot API — trusted_post for HTTP_PROXY.
-                    if "|" in url:
-                        bot_token, chat_id = url.split("|", 1)
-                        api_url = f"https://api.telegram.org/bot{bot_token.strip()}/sendMessage"
-                    else:
-                        api_url = f"https://api.telegram.org/bot{url.strip()}/sendMessage"
-                        chat_id = ""
-
-                    if chat_id:
-                        trusted_post(api_url, json={
-                            "chat_id": chat_id.strip(),
-                            "text": f"{emoji} *{title}*\n{message or ''}",
-                            "parse_mode": "Markdown"
-                        }, timeout=10)
-
-                elif wtype == "pushover":
-                    # Hardcoded Pushover API — trusted_post for HTTP_PROXY.
-                    if "|" in url:
-                        user_key, api_token = url.split("|", 1)
-                        trusted_post("https://api.pushover.net/1/messages.json", data={
-                            "token": api_token.strip(),
-                            "user": user_key.strip(),
-                            "title": title,
-                            "message": message or title,
-                            "priority": 1 if severity == "critical" else 0,
-                        }, timeout=10)
-
-                elif wtype == "whatsapp":
-                    # Hardcoded Meta Graph API — trusted_post for HTTP_PROXY.
-                    parts = url.split("|")
-                    if len(parts) >= 3:
-                        phone_id, recipient, token = parts[0].strip(), parts[1].strip(), parts[2].strip()
-                        trusted_post(
-                            f"https://graph.facebook.com/v18.0/{phone_id}/messages",
-                            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                            json={
-                                "messaging_product": "whatsapp",
-                                "to": recipient,
-                                "type": "text",
-                                "text": {"body": f"{emoji} {title}\n{message or ''}"},
-                            },
-                            timeout=10,
-                        )
-
-                else:
-                    safe_post(url, json={
-                        "event": alert_type_value,
-                        "title": title,
-                        "message": message or "",
-                        "severity": severity
-                    }, timeout=10, allow_hook_private=allow_private)
-
-            except Exception as e:
-                log.error("Webhook dispatch failed (%s): %s", wtype, type(e).__name__ if wtype == "gotify" else redact_urls(e))
-
-        thread = threading.Thread(target=_send, daemon=True)
-        thread.start()
