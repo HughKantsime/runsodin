@@ -11,6 +11,9 @@ import { useOrg } from '../../contexts/OrgContext'
 export default function SystemNoticesBanner() {
   const { t } = useTranslation()
   const LINK_LABEL: Record<SystemNotice['kind'], string> = {
+    folder_changed: t('systemNoticesBanner.open'),
+    removal_interrupted: t('systemNoticesBanner.open'),
+    removal_unverified: t('systemNoticesBanner.open'),
     update_available: t('systemNoticesBanner.release_notes'),
     restore_quarantined: t('systemNoticesBanner.open_backups'),
     license_trial_ending: t('systemNoticesBanner.open_license'),
@@ -46,6 +49,9 @@ export default function SystemNoticesBanner() {
   return (
     <div className="mb-4 space-y-2">
       {notices.map((notice) => {
+        const reason = notice.kind === 'folder_changed' ? t('tl.folder_changed')
+          : notice.kind === 'removal_interrupted' ? t('tl.removal_interrupted')
+          : notice.kind === 'removal_unverified' ? t('tl.removal_unverified') : null
         const warning = notice.severity === 'warning'
         const linkClass = `text-xs font-medium underline ${warning ? 'text-amber-200' : 'text-red-200'}`
         const Icon = warning ? Clock : AlertTriangle
@@ -57,8 +63,8 @@ export default function SystemNoticesBanner() {
           >
             <Icon size={18} className={`${warning ? 'text-amber-400' : 'text-red-400'} shrink-0 mt-0.5`} />
             <div className="min-w-0 flex-1">
-              <p className={`text-sm font-medium ${warning ? 'text-amber-200' : 'text-red-200'}`}>{notice.title}</p>
-              <p className={`text-xs mt-0.5 ${warning ? 'text-amber-300' : 'text-red-300'}`}>{notice.message}</p>
+              <p className={`text-sm font-medium ${warning ? 'text-amber-200' : 'text-red-200'}`}>{reason ? t('tl.cleanup_paused', { count: notice.count ?? 1 }) : notice.title}</p>
+              <p className={`text-xs mt-0.5 ${warning ? 'text-amber-300' : 'text-red-300'}`}>{reason ?? notice.message}</p>
             </div>
             <div className="flex items-center gap-3 shrink-0">
               {notice.buy_url && (

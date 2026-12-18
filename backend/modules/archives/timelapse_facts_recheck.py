@@ -27,6 +27,7 @@ def require_admin(db, evidence):
     principal = fresh_action_principal(db, evidence)
     if evidence.purpose != 'read' or principal['role'] != 'admin' or principal.get('group_id') is not None:
         raise RecheckRefused('platform_admin_required')
+    return principal
 
 
 def _source_references(db, snapshot, *, lock=False):
@@ -220,4 +221,13 @@ def recheck_facts(engine, root, evidence, *, timelapse_ids=None, after_id=0):
                       'writer_active' if isinstance(exc, MediaGuardUnavailable) else
                       'admission_or_io_refused')
             results.append({'timelapse_id': tid, 'status': 'refused', 'reason': reason})
-    return {'results': results, 'next_after_id': ids[-1] if len(candidates) > 100 else None}
+    page = {'results': results, 'next_after_id': ids[-1] if len(candidates) > 100 else None}
+    from .timelapse_removal import folder_offers
+    try:
+        offers = folder_offers(engine, root, evidence, results)
+    except Exception:
+        # An unavailable folder must not conceal the restart check's refusals.
+        offers = []
+    if offers:
+        page['folders'] = offers
+    return page

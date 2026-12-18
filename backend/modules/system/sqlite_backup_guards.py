@@ -315,6 +315,21 @@ def validate_printer_firmware(connection, columns):
             raise BackupValidationError('Backup has incomplete printer firmware history')
 
 
+def validate_removal_confirmations(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateTable
+    migration = importlib.import_module('core.schema.migrations.104_timelapse_removal')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or migration.confirmations.name in columns:
+        expected = CreateTable(migration.confirmations).compile(dialect=dialect())
+        actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                                    (migration.confirmations.name,)).fetchone()
+        if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
+            raise BackupValidationError('Backup has incomplete recording folder confirmations')
+
+
 def validate_library_folders(connection, columns):
     from modules.system.backup_service import BackupValidationError
     from sqlalchemy.dialects.sqlite import dialect

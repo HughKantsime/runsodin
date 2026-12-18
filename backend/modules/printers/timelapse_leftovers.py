@@ -1,13 +1,15 @@
 """Recording attention details and administrative history, scoped like the recordings."""
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.rbac import require_role, get_org_scope, should_filter_org
+from core.rbac import require_interactive_session, require_superadmin, require_role, get_org_scope, should_filter_org
 from core.timelapse_access import immutable_timelapse_policy, _PROJECTION
 from core.timelapse_publication_recovery import leftovers
+from core.timelapse_removal_facts import REMOVAL_NOTICES
 
 router = APIRouter()
 FILES = (leftovers.c.relative_path, leftovers.c.byte_count, leftovers.c.reason)
@@ -19,7 +21,8 @@ def attention(db, items, user, *, detail=False):
     if not nonces:
         return result
     rows = db.execute(select(leftovers.c.version_nonce, *FILES).where(
-        leftovers.c.version_nonce.in_(nonces), leftovers.c.state == 'attention'
+        leftovers.c.version_nonce.in_(nonces), leftovers.c.state == 'attention',
+        leftovers.c.reason.not_in(REMOVAL_NOTICES)
     ).order_by(leftovers.c.relative_path)).mappings()
     for row in rows:
         entry = result.setdefault(row['version_nonce'], {
@@ -65,3 +68,31 @@ def list_leftovers(response: Response, offset: int = Query(0, ge=0), limit: int 
                      " ORDER BY l.created_at DESC,l.id LIMIT :limit OFFSET :offset")
     response.headers['Cache-Control'] = 'private, no-store'
     return {'leftovers': db.execute(statement, dict(params, limit=limit, offset=offset)).mappings().all()}
+
+
+class FolderConfirmation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    timelapse_id: int = Field(strict=True, gt=0, le=9223372036854775807)
+    version: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+@router.post('/timelapses/confirm-folder', tags=['Timelapses'],
+             dependencies=[Depends(require_interactive_session())])
+def confirm_folder(body: FolderConfirmation, request: Request, response: Response,
+                   db: Session = Depends(get_db), current_user: dict = Depends(require_superadmin())):
+    from core.interfaces.timelapse_media import require_timelapse_media_provider
+    from core.timelapse_media_errors import RetirementUnavailable
+    from core.timelapse_media_lock import MediaGuardUnavailable
+    from modules.archives.services import confirm_recording_folder
+    from .camera_routes import TIMELAPSE_ROOT
+    from .timelapse_request_authority import selected_evidence
+    evidence = selected_evidence(request, db, current_user, provider=require_timelapse_media_provider(), purpose='read')
+    engine = db.get_bind()
+    db.rollback()
+    db.close()
+    response.headers['Cache-Control'] = 'private, no-store'
+    try:
+        confirm_recording_folder(engine, TIMELAPSE_ROOT, evidence, body.timelapse_id, body.version)
+    except (RetirementUnavailable, MediaGuardUnavailable, OSError, ValueError):
+        raise HTTPException(409, 'Check the recordings folder again before confirming it.') from None
+    return {'confirmed': True}

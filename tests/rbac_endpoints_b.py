@@ -365,6 +365,8 @@ ENDPOINTS = [
     # 61. Timelapses
     # =========================================================================
     # Empty selection probes auth without repairing any media in live RBAC runs.
+    ("POST",   "/api/timelapses/confirm-folder", {**_admin_only(), "admin": 422},
+     {}, "Confirm a moved recording folder"),
     ("POST",   "/api/timelapses/recheck-facts", {**_admin_only(), "admin": 422},
      {}, "Restart video re-check (interactive platform superadmin, selection required)"),
     ("GET",    "/api/timelapses",                        _api_read(),   None, "List timelapses"),

@@ -191,6 +191,7 @@ CREDENTIAL_OPERATIONS = {
     ("GET", "/api/admin/logs"), ("GET", "/api/admin/logs/stream"),                     # install-wide logs and
     ("POST", "/api/admin/logs"), ("POST", "/api/admin/logs/stream-token"),
     ("GET", "/api/admin/support-bundle"),                                              # the support bundle
+    ("POST", "/api/timelapses/confirm-folder"),
     ("POST", "/api/timelapses/recheck-facts"),                                         # interactive superadmin only
 }
 

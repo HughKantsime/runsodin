@@ -34,6 +34,14 @@ a missing folder appears offline. Copies already saved in ODIN still work if you
 restore the upload storage as well. Without `ODIN_LIBRARY_ROOT`, browsing stays off
 and ODIN keeps the saved settings. See [Library folders](LIBRARY_FOLDERS.md).
 
+## Moving the data folder
+
+Before confirming a move, check which disk is mounted at the recordings path. A content check proves the bytes match. It cannot tell which copy you meant to use. Automatic cleanup could otherwise erase a backup or another installation’s recordings.
+
+In **Timelapses**, a platform administrator can select **Re-check videos after a restart**. Check the folder shown with the affected recording. Confirm only if it is the restored working folder. This permits deletion and retention cleanup for matching recordings from the same original folder. Check subsequent batches for other original folders. Repeat after another move.
+
+Playback and downloads need no confirmation. Editing still requires the original storage. If cleanup pauses, the dashboard shows the reason. Find the recording number in the audit log under `controlled_part.purge_refused`. Check file ownership, permissions and contents. Fix any differences before retrying deletion. A removal already underway when storage changed needs its original storage back. A new confirmation cannot resume it.
+
 ## Timelapse archive
 
 Copying and removing originals are separate settings. Both are off by default.

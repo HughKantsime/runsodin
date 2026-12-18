@@ -261,9 +261,10 @@ def system_notices(current_user: dict = Depends(require_superadmin(scope="admin"
     """Active system notices for superadmins (restore quarantine, license expiring, Pro trial ending)."""
     from modules.system.license_notices import license_notices
     from core.controlled_retention import pending_notice
+    from modules.archives.services import recording_removal_notices
     from modules.system.update_check import update_notices
     user_id = current_user.get("id")
-    return {"notices": active_system_notices() + license_notices(user_id) + pending_notice(db) + update_notices(db, user_id)}
+    return {"notices": active_system_notices() + license_notices(user_id) + pending_notice(db) + recording_removal_notices(db) + update_notices(db, user_id)}
 
 
 @router.post("/system/notices/{kind}/dismiss", tags=["System"])

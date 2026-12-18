@@ -58,3 +58,17 @@ test('the 30-day license expiry notice links to the license tab, offers renewal 
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   expect(api.dismiss).toHaveBeenCalledExactlyOnceWith('license_expiring')
 })
+
+test.each([
+  ['folder_changed', 'Check the moved recordings folder'],
+  ['removal_unverified', 'Check the recording files'],
+  ['removal_interrupted', 'Removal was interrupted'],
+])('shows one cleanup warning with a reason for %s', async (kind, message) => {
+  notices = [{ kind, count: 2, severity: 'warning', link: '/timelapses', dismissible: false }]
+  banner()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Recordings awaiting cleanup (2)')
+  expect(alert).toHaveTextContent(message)
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/timelapses')
+  expect(screen.queryByRole('button')).toBeNull()
+})

@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 from core.controlled_retention import expired, preview_acknowledged
 from core.timelapse_publication_recovery import leftovers
 from .models import Timelapse
-from .timelapse_recovery import attention_changed
+from .timelapse_recovery import attention_changed, leftover, record
+from core.timelapse_removal_facts import REMOVAL_NOTICES
 
 log = logging.getLogger('odin.controlled_retention')
 
@@ -27,9 +28,10 @@ def purge_due(engine, root, *, limit=25):
                 break
             if not expired(db, identifier) or not preview_acknowledged(db, identifier):
                 continue
-            if attention and not attention_changed(root, db.execute(
-                    pending.where(leftovers.c.version_nonce == nonce)).mappings()):
-                continue
+            if attention:
+                saved = db.execute(pending.where(leftovers.c.version_nonce == nonce)).mappings().all()
+                if any(row['reason'] in REMOVAL_NOTICES for row in saved) or not attention_changed(root, saved):
+                    continue
             due.append((identifier, nonce))
     complete = 0
     for identifier, nonce in due:
@@ -51,13 +53,57 @@ def purge_due(engine, root, *, limit=25):
             # The existing journal retains interrupted plans for the next pass.
             from core.audit import log_audit
             with Session(engine) as db:
-                log_audit(db, 'controlled_part.purge_refused', 'timelapse', identifier,
-                          {'reason': getattr(error, 'reason', 'retirement_unavailable')})
+                reason = _pause_unverified(db, root, identifier, nonce, error)
+                log_audit(db, 'controlled_part.purge_refused', 'timelapse', identifier, {'reason': reason})
                 db.commit()
             log.warning('Controlled timelapse %s retirement unavailable', identifier)
         finally:
             evidence.scope.clear()
     return complete
+
+
+def _pause_unverified(db, root, identifier, nonce, error):
+    """A persistent attention row keeps a refused recording out of the next batch."""
+    from core.timelapse_manifest import _root, ManifestUnavailable
+    from core.timelapse_publication_schema import versions, lifetimes
+    from .timelapse_removal import _active, _matches, _storage
+    from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
+    reason = getattr(error, 'reason', 'retirement_unavailable')
+    if reason not in ('object_changed', 'ownership_changed', 'phase_uncertain', 'writer_active'):
+        return reason
+    media = db.scalar(select(Timelapse).where(Timelapse.id == identifier,
+                      Timelapse.ownership_operation_id == nonce).with_for_update())
+    if not media or db.scalar(select(leftovers.c.id).where(leftovers.c.state == 'attention',
+                                                          leftovers.c.version_nonce == nonce)):
+        return reason
+    life = db.execute(select(lifetimes).join(versions, versions.c.lifetime_nonce == lifetimes.c.lifetime_nonce)
+                      .where(versions.c.version_nonce == nonce)).mappings().one_or_none()
+    if not life:
+        if not media.retirement_operation_id:
+            return reason
+        notice = 'removal_interrupted'
+    else:
+        try:
+            with _root(root) as (_, identity), acquire_media_guard(root, identifier, create=False) as guard:
+                active = _active(db, life)
+                moved = life['root_inode'] != identity.inode
+                permissions = all(life['root_' + k] == getattr(identity, k) for k in ('uid', 'gid', 'mode'))
+                valid = _matches(active, _storage(life, guard, identity))
+        except MediaGuardUnavailable:
+            return reason  # A busy guard is transient.
+        except (OSError, ManifestUnavailable):
+            notice = 'removal_unverified'
+        else:
+            if not moved and not active and permissions:
+                return reason
+            if media.retirement_operation_id:
+                notice = 'removal_interrupted'
+            elif valid or not permissions or media.status != 'ready':
+                notice = 'removal_unverified'
+            else:
+                notice = 'folder_changed'
+    record(db, 'attention', [leftover(media.filename, None, notice)], identifier, nonce)
+    return notice
 
 
 def retention_loop(engine, root, stop):

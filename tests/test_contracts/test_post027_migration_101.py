@@ -14,7 +14,7 @@ migration = import_module('core.schema.migrations.101_ams_drying')
 
 def test_ams_drying_upgrade_and_replay(native_engine):
     first = bootstrap_database(native_engine)
-    assert first['applied'][-4:] == [migration.MIGRATION_ID, 'python:102-timelapse-original', 'python:103-printer-firmware', 'orm-baseline:1']
+    assert first['applied'][-5:] == [migration.MIGRATION_ID, 'python:102-timelapse-original', 'python:103-printer-firmware', 'python:104-timelapse-removal', 'orm-baseline:1']
     assert set(migration.COLUMNS) <= RAW_REQUIRED_COLUMNS['ams_telemetry']
     with native_engine.begin() as c:
         for name in migration.COLUMNS:

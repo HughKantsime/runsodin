@@ -164,6 +164,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.101_ams_drying",
         "core.schema.migrations.102_timelapse_original",
         "core.schema.migrations.103_printer_firmware",
+        "core.schema.migrations.104_timelapse_removal",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

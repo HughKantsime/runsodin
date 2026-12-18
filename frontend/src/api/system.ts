@@ -72,7 +72,8 @@ export interface BackupEntry {
 }
 
 export interface SystemNotice {
-  kind: 'restore_quarantined' | 'license_trial_ending' | 'license_expiring' | 'update_available';
+  kind: 'restore_quarantined' | 'license_trial_ending' | 'license_expiring' | 'update_available' | 'folder_changed' | 'removal_unverified' | 'removal_interrupted';
+  count?: number;
   version?: string;
   severity: 'critical' | 'warning';
   title: string;

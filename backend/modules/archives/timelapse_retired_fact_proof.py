@@ -3,7 +3,8 @@
 This never grants filesystem access, adopts bytes, or opens a historical path.
 """
 from sqlalchemy import select,func,case,cast,LargeBinary,String,text
-from core.timelapse_manifest import root_relative_facts,MAX_OBJECTS
+from core.timelapse_manifest import MAX_OBJECTS
+from .timelapse_removal import confirmation
 from core.timelapse_publication_recovery import leftovers
 from core.timelapse_publication_schema import publications,facts,lifetimes,versions,namespaces,retained,bindings as frame_bindings
 from core.timelapse_retirement_schema import intent,objects
@@ -111,10 +112,7 @@ def _removed_frame_facts(db, lifetime, candidates, foreign, scope, budget):
         return set()
     from core.timelapse_frame_retirement import operation
     life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == lifetime)).mappings().one()
-    root = {k: life['root_' + k] for k in STABLE}
-    live = root_relative_facts(root, root['device'], scope.identity.device)
-    if any(live[k] != getattr(scope.identity, k) for k in STABLE):
-        _refuse('shared_workspace')
+    confirmation(db, life, scope)
     for identifier, row in matched.items():
         budget.check()
         if row != foreign[identifier]:
@@ -166,9 +164,7 @@ def retired_fact_exemptions(db,collisions,foreign_publications,*,scope,budget):
             allowance[0]-=view.used_rows;allowance[1]-=view.used_bytes
             old_life=view.rows.get(lifetimes.name,{}).get((lifetime,))
             if old_life is None:_refuse('shared_workspace')
-            root={k:old_life['root_'+k] for k in STABLE}
-            live=root_relative_facts(root,root['device'],scope.identity.device)
-            if any(live[k]!=getattr(scope.identity,k) for k in STABLE):_refuse('shared_workspace')
+            confirmation(db,old_life,scope)
             old_facts=list(view.rows.get(facts.name,{}).values());operations={row['operation_id']:row for row in owned}
             old_objects=_history_rows(db,objects,objects.c.operation_id==operation_id,allowance,budget)
             old_members=_history_rows(db,members,members.c.operation_id==operation_id,allowance,budget)

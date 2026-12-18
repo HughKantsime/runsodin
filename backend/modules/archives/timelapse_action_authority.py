@@ -30,7 +30,7 @@ RELATIONS=tuple(sorted(('api_tokens','education_cost_center_grants','education_c
  'timelapse_frame_bindings','timelapse_frame_namespaces','timelapse_media_lifetimes','timelapse_media_versions',
  'timelapse_ownership_anchors','timelapse_publication_facts','timelapse_publications',
  'timelapse_retained_versions','timelapses','token_blacklist','users')))
-RETIREMENT_PROOF_RELATIONS=tuple(sorted(('timelapse_leftovers','timelapse_retirements','timelapse_retirement_objects',
+RETIREMENT_PROOF_RELATIONS=tuple(sorted(('timelapse_removal_confirmations','timelapse_leftovers','timelapse_retirements','timelapse_retirement_objects',
  'timelapse_retirement_parents','timelapse_retirement_moves','timelapse_retirement_quarantine',
  'timelapse_retirement_unlinks','timelapse_retirement_lifetime_bindings',
  'timelapse_retirement_members','timelapse_retirement_container_receipts')))

@@ -75,3 +75,13 @@ def restore_timelapse(engine, root, tid, evidence, nonce):
 def timelapse_archive_badges(db, items):
     from .timelapse_archive import badges
     return badges(db, items)
+
+
+def confirm_recording_folder(engine, root, evidence, tid, version):
+    from .timelapse_removal import confirm_folder
+    return confirm_folder(engine, root, evidence, tid, version)
+
+
+def recording_removal_notices(db):
+    from .timelapse_removal import removal_notices
+    return removal_notices(db)

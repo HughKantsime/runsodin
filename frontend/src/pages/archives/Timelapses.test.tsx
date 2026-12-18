@@ -269,3 +269,27 @@ test.each(['removing', 'restoring'])('shows progress for %s', async original => 
   expect(screen.getByRole('button', { name: /Edit recording/ })).toBeDisabled()
   expect(screen.queryByRole('button', { name: /Bring back from archive/ })).toBeNull()
 })
+
+test.each([200, 409])('confirming a moved folder requires explicit permission and handles HTTP %i', async status => {
+  const folder = { timelapse_id: 17, folder: '/data/timelapses', version: 'a'.repeat(64) }
+  api.recheck.mockResolvedValueOnce({ results: [{ timelapse_id: 17, status: 'refused', reason: 'root_changed' }],
+    folders: [folder], next_after_id: null })
+  const fetch = vi.fn().mockResolvedValue(Response.json({ confirmed: status === 200 }, { status }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    mount({ ...user, group_id: null })
+    fireEvent.click(await screen.findByText('Re-check videos after a restart'))
+    const confirm = await screen.findByRole('button', { name: 'Confirm moved folder' })
+    expect(confirm).toBeDisabled()
+    const check = screen.getByRole('checkbox', { name: /I moved or restored \/data\/timelapses for recording 17.*automatic cleanup/ })
+    fireEvent.click(check)
+    expect(fetch).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await screen.findByText(status === 200 ? /Folder confirmed/ : /Could not confirm this folder/)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/timelapses/confirm-folder', expect.objectContaining({
+      method: 'POST', credentials: 'include', body: JSON.stringify({ timelapse_id: 17, version: folder.version }),
+    }))
+    if (status === 409) expect(confirm).toBeDisabled()
+    else expect(confirm).not.toBeInTheDocument()
+  } finally { vi.unstubAllGlobals() }
+})

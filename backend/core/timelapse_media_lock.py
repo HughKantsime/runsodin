@@ -85,6 +85,9 @@ class MediaGuard:
         self.assert_owned()
         if not isinstance(identity,ObjectIdentity) or identity.kind!='directory' or identity.relative_path!='' or (identity.device,identity.inode,identity.mode,identity.uid,identity.gid)!=self._root_identity:
             self._lost=True;_refuse()
+    def locks_inode(self):
+        self.assert_owned()
+        return self._folder_identity[1]
     def fileno(self):self.assert_owned();return self._descriptor
     def close(self):
         if self._uncertain is not None:_refuse()

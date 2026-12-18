@@ -217,8 +217,8 @@ def test_copied_recording_still_refused(activated, monkeypatch, case, mtime):
         assert db.execute(text(READ_AUDITS)).scalar_one() == audits
 
 
-def test_copied_recording_cannot_be_changed_or_removed(activated, edit):
-    """This slice is reads only: every mutation of a copied recording refuses as before."""
+def test_copied_recording_refused_without_acknowledgement(activated, edit):
+    """Reading a recording never confirms a moved folder for deletion."""
     from modules.archives.timelapse_frame_publication import FramePublicationUnavailable
 
     client, engine, root, tid, nonce, token = activated

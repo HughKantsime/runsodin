@@ -11,7 +11,7 @@
     "frontend/src/components/admin/OIDCSettings.tsx": "cdc6a17c03f49f9a333dcc2e46847d9dbc6b90d5af3ea9ef098c5489de6babc6",
     "frontend/src/components/admin/OrgManager.tsx": "3e647d768e9c0d8f0002688655f864fb962c7c2ebd279a301cd6d06e04e981c4",
     "frontend/src/components/admin/QuotaManager.tsx": "9cc2bddd2751a90fa912c8cd876e83a2033b80d40d8db22bbd043bea48ad8902",
-    "frontend/src/components/admin/SystemNoticesBanner.tsx": "41ecc547142abaf73bcb3b4af25eef96967dc762c2434347aa773a17d51b44d8",
+    "frontend/src/components/admin/SystemNoticesBanner.tsx": "d4ae0f2edb656a969c26aacf18c1adc82aed99f173189545d2da11d75522a004",
     "frontend/src/components/admin/SystemTab.tsx": "627bc6f1a674ce14420271449f2a25f19830c9a37e730602c82d5bb9aed95cfa",
     "frontend/src/components/admin/WebhookSettings.tsx": "4ee7f2095e656e117cc2f81dc8ceb2ac61edf3553b35dac6c268177e3f0328ca",
     "frontend/src/components/auth/APITokenManager.tsx": "00a103a4669784dfe61a1e34dab2a13b257218adef5e72cfccd6c39763321779",

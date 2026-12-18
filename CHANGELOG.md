@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- After restoring a backup to a new disk or copying the data folder, an administrator can confirm the moved recordings folder once; recordings whose content still matches can then be deleted and cleaned up by retention.
 - If a PrusaLink printer has no writable storage, ODIN leaves the job scheduled and checks again on the next idle start. It waits an hour to check again only if the printer reports that the storage interface is missing.
 - When OctoPrint renames an upload, ODIN uses the saved file path. If ODIN cannot identify the file, it confirms the upload and does not start the print.
 - If OctoPrint or PrusaLink gives an unclear answer to a separate print start request, ODIN waits for you to check the printer before trying again.

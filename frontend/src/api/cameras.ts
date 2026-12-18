@@ -8,7 +8,9 @@ export type TimelapseEditReceipt = {
   frame_count: number; duration_seconds: number; file_size_mb: number; completed_at: string;
   playback_available: boolean; playback_unavailable_reason: string | null;
 }
+export type RecordingFolder = { timelapse_id: number; folder: string; version: string }
 export type TimelapseRecheckPage = {
+  folders?: RecordingFolder[];
   results: ({ timelapse_id: number; status: 're-admitted'; changed: boolean } | { timelapse_id: number; status: 'refused'; reason: string })[];
   next_after_id: number | null;
 }
@@ -20,6 +22,13 @@ export type TimelapseCaptureStatus = {
 function mediaVersion(etag?: string) { return etag ? `?version=${encodeURIComponent(etag)}` : '' }
 // ============== Timelapses ==============
 export const timelapses = {
+  confirmFolder: async ({ timelapse_id, version }: RecordingFolder, signal: AbortSignal): Promise<void> => {
+    const response = await fetch('/api/timelapses/confirm-folder', {
+      method: 'POST', credentials: 'include', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ timelapse_id, version }),
+    })
+    if (!response.ok || (await response.json()).confirmed !== true) throw new Error()
+  },
   recheckFacts: async (selection: { all_ready: true } | { timelapse_ids: number[] }, afterId = 0, signal?: AbortSignal): Promise<TimelapseRecheckPage> => {
     const response = await fetch(`/api/timelapses/recheck-facts?after_id=${afterId}`, { method: 'POST', credentials: 'include', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selection) })
     if (!response.ok) throw await timelapseError(response)
