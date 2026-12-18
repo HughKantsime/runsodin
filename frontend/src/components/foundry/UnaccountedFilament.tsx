@@ -9,7 +9,7 @@ export default function UnaccountedFilament() {
   const permitted = canDo('archives.settle_filament')
   const result = useQuery({ queryKey: ['archive-accounting-summary'], queryFn: archives.accountingSummary, enabled: permitted, retry: false })
   if (!permitted || result.isError || !result.data?.unresolved) return null
-  return <p className="my-3 text-sm"><Link to="/archives?accounting=unresolved" className="underline">
+  return <p className="my-3 text-sm"><Link to="/archives/settle" className="underline">
     {t('floor.unsettled', { count: result.data.unresolved })}
   </Link>{result.data.by_cause[0] && <> · {result.data.by_cause[0].title}</>}</p>
 }

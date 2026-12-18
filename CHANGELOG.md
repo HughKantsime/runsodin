@@ -8,6 +8,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - Printer details show the firmware version, when it changed and any update the printer reports.
 - Get one offline alert when several printers with the same connection type stop answering together. It includes recent firmware changes when available.
+- Settle filament use one print at a time from the dashboard or Print Archive. See where each amount came from and how it would change the spool balance before you save.
 - Before you start or send a job, see how often recent prints of the same file finished, failed or stopped.
 - Free space in ODIN by keeping timelapses only in your archive folder after verification. Removing originals is off by default. Play recordings from the archive or bring them back in the background to edit. Back up the folder yourself. ODIN’s database backups do not include videos.
 - Start or stop filament drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. This is Experimental and we have not tried it on a real printer yet.
