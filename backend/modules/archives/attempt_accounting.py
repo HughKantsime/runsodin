@@ -461,14 +461,13 @@ def _single_quantity(measured, sliced, snapshot, spool_id, success):
     weights = snapshot.get('mqtt_start_weights')
     start = weights.get(str(spool_id)) if isinstance(weights, dict) else None
     initial = start.get('initial_weight_g') if isinstance(start, dict) else None
-    # A stationary tray has no reported total. Only a verified zero delta
-    # can corroborate a small slice, never a missing or invalid end reading.
-    reading = 0 if measured is None and snapshot.get('mqtt_zero_spool_id') == spool_id else measured
-    if (success and _finite_quantity(reading) and _finite_quantity(sliced) and sliced > 0
-            and _finite_quantity(initial) and initial > 0
-            and abs(Decimal(str(reading)) - Decimal(str(sliced))) <= Decimal(str(initial)) / 50):
+    if measured is None or (measured == 0 and success and start):
+        return sliced, 'sliced_estimate'
+    if (success and _finite_quantity(measured) and measured > 0
+            and _finite_quantity(sliced) and sliced > 0 and _finite_quantity(initial) and initial > 0
+            and abs(Decimal(str(measured)) - Decimal(str(sliced))) <= Decimal(str(initial)) / 50):
         return sliced, 'sliced_confirmed'
-    return (measured, 'measured') if measured is not None else (sliced, 'sliced_estimate')
+    return measured, 'measured'
 
 
 def _ams_discrepancy(allocations, readings):
@@ -686,11 +685,23 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     # cannot be attributed to this print -- reconcile instead of deducting twice.
     from core import filament_ledger
     ledger_run = _ledger_runner(connection)
+    single = next(iter(consumption.values())) if len(allocations) == 1 else None
+    confirmed = single is not None and single['quantity_provenance'] == 'sliced_confirmed'
     prior = filament_ledger.prior_attempt_usage(ledger_run, scheduled_job_id, print_job_id)
     prior_status = _prior_accounting_status(prior)
     if prior_status is not None:
         if multi_ams and prior_status[0] == 'accounted':
             execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))
+        elif prior == filament_ledger.MARKER and confirmed:
+            # A late AMS reading can confirm only the exact charge made by /complete.
+            usage = filament_ledger.existing_rows_for_print(ledger_run, scheduled_job_id, print_job_id)
+            if (len(usage) == 1 and usage[0]['source'] == 'operator_complete'
+                    and usage[0]['spool_id'] == single['spool_id'] and usage[0]['grams'] == total):
+                result = [dict(spool_id=single['spool_id'], grams_used=total, quantity_provenance='sliced_confirmed',
+                               measured_grams=measured_grams)]
+                execute(connection, 'UPDATE print_archives SET filament_used_grams=?,consumption_json=? WHERE id=?',
+                        (total, json.dumps(result, allow_nan=False), archive_id))
+                return 'accounted', 'attempt_already_accounted', result
         return prior_status
     if discrepancy:
         execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
@@ -741,9 +752,8 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         result.append({'spool_id': spool_id, 'grams_used': grams,
                        'quantity_provenance': consumption[spool_id]['quantity_provenance'],
                        'inventory_shortfall_g': entry['shortfall_g'], 'remaining_unknown': entry['remaining_g'] is None})
-    confirmed = len(result) == 1 and result[0]['quantity_provenance'] == 'sliced_confirmed'
     if confirmed:
-        result[0]['measured_grams'] = measured_grams if measured_grams is not None else 0
+        result[0]['measured_grams'] = measured_grams
     if multi_ams or confirmed:
         # The physical print keeps the raw reading. Archive reports use the
         # same quantities as the ledger, including after tray confirmation.

@@ -2327,7 +2327,7 @@
   "jobCost.more_than_the_estimate": "{value} in più rispetto alla stima",
   "jobCost.less_than_the_estimate": "{value} in meno rispetto alla stima",
   "jobCost.printer_reading": "lettura stampante",
-  "jobCost.sliced_confirmed": "Peso calcolato dallo slicer, confermato dalla lettura dell’AMS",
+  "jobCost.sliced_confirmed": "peso calcolato dallo slicer, confermato dalla lettura dell’AMS",
   "jobCost.from_the_sliced_file": "dal file elaborato dallo slicer",
   "jobCost.filament_used_recorded": "Filamento usato (registrato)",
   "jobCost.spool": " (bobina {spool_id})",

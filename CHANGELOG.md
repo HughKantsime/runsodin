@@ -40,7 +40,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Small single-material prints that finish successfully now use the sliced weight for filament use and material cost when the AMS reading differs by no more than 2% of the roll’s starting weight (20 g on a 1 kg roll).
+- For a successful single-material print, ODIN now records the sliced weight and its material cost if the AMS reading is above zero and differs from the sliced weight by at most 2% of the roll’s starting weight. Spool balances still follow the AMS.
 - Completed multi-slot prints now show the total deducted from the spools. Small AMS rounding differences no longer block deductions. You can check larger differences against the sliced amount for each slot.
 - German, Spanish, Italian and Japanese now give clearer instructions for clearing the plate and sending jobs, and distinguish printers on hold from printers undergoing maintenance.
 - The API asked Bambu printers to unload filament when you asked them to read AMS spool tags again. It now requests a tag read and reports which slots the printer accepted. We have not tried this on a real printer yet.

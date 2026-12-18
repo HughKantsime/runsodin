@@ -125,20 +125,15 @@ def _measure_ams(conn, print_id, printer_id, raw_snapshot, start_weights, state)
                 continue
             readings[slot] = {'grams': initial * (before - after) / 100, 'initial_weight_g': initial}
         total = sum(r['grams'] for r in readings.values())
-        if not math.isfinite(total) or not readings:
+        if not math.isfinite(total) or total <= 0:
             return None
-        # Archive creation can run in another process after this commit.
-        # Keep a verified stationary tray distinct from a missing reading
-        # without changing the printer total used by order valuation.
-        stationary = total == 0 and len(slots) == 1 and 'mqtt_start_weights' in snapshot
-        if stationary or (total > 0 and len(slots) > 1):
-            if stationary:
-                snapshot['mqtt_zero_spool_id'] = slots[0]['spool_id']
-            else:
-                snapshot['mqtt_slot_readings'] = readings
+        if len(slots) > 1:
+            # Archive creation can run in another process after this commit.
+            # Leave the frozen plan and first-start readings untouched.
+            snapshot['mqtt_slot_readings'] = readings
             conn.execute('UPDATE print_jobs SET spool_snapshot=? WHERE id=?',
                          (json.dumps(snapshot, separators=(',', ':'), allow_nan=False), print_id))
-        return round(total, 2) if total > 0 and len(readings) == len(used) else None
+        return round(total, 2) if len(readings) == len(used) else None
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
 

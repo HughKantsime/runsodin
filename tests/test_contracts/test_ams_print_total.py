@@ -177,6 +177,9 @@ def test_single_charge_keeps_the_ams_reading(attempt, initial, sliced, end, read
     assert result[:4] == (reading or None, charged, 'accounted', None)
     entry, = json.loads(result[4])
     basis = 'sliced_confirmed' if charged == sliced else 'measured'
+    if reading == 0:
+        basis = 'sliced_estimate'
+        assert 'measured_grams' not in entry
     assert (entry['spool_id'], entry['grams_used'], entry['quantity_provenance']) == (16, charged, basis)
     assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
     assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox') == [(16, charged)]
@@ -209,6 +212,7 @@ def test_missing_or_invalid_end_is_not_zero(attempt, end):
 def test_only_valid_frozen_amounts_can_confirm_a_slice(attempt):
     from modules.archives.attempt_accounting import _single_quantity
     snapshot = {'mqtt_start_weights': {'11': {'initial_weight_g': 1000}}}
+    assert _single_quantity(0, 3, snapshot, 11, True) == (3, 'sliced_estimate')
     assert _single_quantity(10, 3, snapshot, 16, True) == (10, 'measured')
     for invalid in (None, 0, -1, float('nan'), float('inf'), True):
         snapshot['mqtt_start_weights']['16'] = {'initial_weight_g': invalid}
@@ -234,19 +238,79 @@ def test_manual_end_leaves_the_frozen_file_charge_to_the_archive(attempt, readin
     assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
 
 
-@pytest.mark.parametrize('end,charged', [(79, 3), (77, 30)])
-def test_operator_completion_waits_for_single_ams_charge(attempt, end, charged):
-    from modules.jobs.completion_materials import deduct_completion_materials
-    from modules.jobs.models import Job
+@pytest.mark.parametrize('caller', ['mqtt', 'notifications'])
+def test_confirmed_manual_print_end_charges_once(attempt, monkeypatch, caller):
+    from core import event_bus, events
+    from core.audit import log_audit
+    from modules.archives import archive
+    from modules.jobs.manual_run import start_stamp
+    from modules.notifications import job_events
+    from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
+
     saved = start(attempt, weights=(3,), mapping=(5,))
     with Session(attempt) as db:
-        db.execute(text("UPDATE jobs SET status='completed' WHERE id=87"))
-        assert deduct_completion_materials(db, db.get(Job, 87))[1:3] == ([], 'physical_print_accounting')
+        db.execute(text('UPDATE jobs SET actual_start=(SELECT started_at FROM print_jobs WHERE id=129) WHERE id=87'))
+        started = db.scalar(text('SELECT actual_start FROM jobs WHERE id=87'))
+        log_audit(db, 'job.started', 'job', 87, dict(manual=True, printer_id=1, linked_print_id=129,
+                                                    actual_start=start_stamp(started)))
+        if caller == 'notifications':
+            # This caller reads the physical report already saved by the monitor.
+            db.execute(text('UPDATE print_jobs SET filament_used_g=10 WHERE id=129'))
         db.commit()
+    bus = event_bus.InMemoryEventBus()
+    bus.subscribe(events.JOB_COMPLETED, archive._on_job_completed_event)
+    monkeypatch.setattr(event_bus, '_bus', bus)
+    monkeypatch.setattr(job_events, '_education_policy', lambda: None)
+    monkeypatch.setattr(job_events, 'dispatch_alert', lambda **kw: None)
+    monkeypatch.setattr(job_events, '_start_bed_cooled_monitor', lambda *args: None)
+    for _ in range(2):
+        if caller == 'mqtt':
+            record_job_ended(1, 'Fixture', 129, 87, 'completed', {'_ams_remain': {6: 79}}, saved, lambda **kw: None)
+        else:
+            job_events.job_completed(1, 129)
+        assert rows(attempt, 'SELECT status FROM jobs WHERE id=87') == [('completed',)]
+        assert rows(attempt, 'SELECT filament_used_g FROM print_jobs') == [(10,)]
+        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, 3)]
+        assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox') == [(16, 3)]
+        (total, entries), = rows(attempt, 'SELECT filament_used_grams,consumption_json FROM print_archives')
+        entry, = json.loads(entries)
+        assert (total, entry['grams_used'], entry['measured_grams'], entry['quantity_provenance']) == (
+            3, 3, 10, 'sliced_confirmed')
+
+
+@pytest.mark.parametrize('end,operator_grams', [(None, 3), (79, 3), (77, 3), (79, 5)])
+def test_operator_completion_charges_once_even_without_an_ams_end(attempt, monkeypatch, end, operator_grams):
+    from core.registry import registry
+    from modules.jobs.routes import jobs_lifecycle
+    from modules.organizations.services import EducationPolicyService
+    monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+    monkeypatch.setattr(jobs_lifecycle, 'get_usage_reporting', lambda db: 'none')
+    saved = start(attempt, weights=(3,), mapping=(5,))
+    with Session(attempt) as db:
+        if operator_grams != 3:
+            # The current file can differ from the slice frozen at start.
+            db.execute(text('UPDATE print_files SET filaments_json=:materials WHERE id=8'),
+                       dict(materials=json.dumps([dict(slot=1, used_grams=operator_grams, type='PLA')])))
+        for _ in range(2):
+            jobs_lifecycle.complete_job(87, USER, db)
+    charge = rows(attempt, 'SELECT id,spool_id,weight_used_g FROM spool_usage')
+    assert [(spool, grams) for _, spool, grams in charge] == [(16, operator_grams)]
+    if end is None:
+        assert rows(attempt, 'SELECT status FROM print_jobs') == [('running',)]
+        assert not rows(attempt, 'SELECT id FROM print_archives')
+        return
     result = finish(attempt, saved, {6: end})
-    assert result[:4] == ((80 - end) * 10, charged, 'accounted', None)
-    assert json.loads(result[4])[0]['grams_used'] == charged
-    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
+    assert result[2:4] == ('accounted', 'attempt_already_accounted')
+    if end == 79 and operator_grams == 3:
+        assert result[:2] == (10, 3)
+        entry, = json.loads(result[4])
+        assert (entry['spool_id'], entry['grams_used'], entry['measured_grams'], entry['quantity_provenance']) == (
+            16, 3, 10, 'sliced_confirmed')
+    else:
+        assert result[:2] == ((80 - end) * 10,) * 2
+        assert not result[4]
+    assert rows(attempt, 'SELECT id,spool_id,weight_used_g FROM spool_usage') == charge
+    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
 
 
 @pytest.mark.parametrize('end,reading,target', [(80, 0, 11), (79, 10, 11), (79, 10, 17)])
@@ -286,9 +350,12 @@ def test_single_charge_survives_recovery_and_tray_confirmation(attempt, monkeypa
         total, entries = rows(attempt, 'SELECT filament_used_grams,consumption_json FROM print_archives')[0]
         entry, = json.loads(entries)
         assert total == entry['grams_used'] == charged
-        assert entry['quantity_provenance'] == ('measured' if replacement else 'sliced_confirmed')
-        if not replacement:
+        basis = 'measured' if replacement else 'sliced_confirmed' if reading else 'sliced_estimate'
+        assert entry['quantity_provenance'] == basis
+        if basis == 'sliced_confirmed':
             assert entry['measured_grams'] == reading
+        elif not reading:
+            assert 'measured_grams' not in entry
         assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(target, charged)]
         assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox') == [(target, charged)]
 

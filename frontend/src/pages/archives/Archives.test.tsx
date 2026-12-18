@@ -104,7 +104,7 @@ test('archive detail keeps a change warning when the refreshed print returns to 
  expect(within(screen.getByRole('dialog')).getByText(warning)).toBeVisible()
 })
 
-test.each([0, 10])('a confirmed single material shows the sliced weight beside the %i g AMS reading', reading => {
+test.each([10, 20])('a confirmed single material shows the sliced weight beside the %i g AMS reading', reading => {
   const print = { ...archivedPrint(3), ams_grams: reading, accounting_state: 'accounted',
     consumption: [{ spool_id: 16, grams_used: 3, measured_grams: reading, quantity_provenance: 'sliced_confirmed' }] }
   state.data = { items: [print], total: 1 }

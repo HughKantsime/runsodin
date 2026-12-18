@@ -143,7 +143,7 @@ it('names the AMS confirmation alongside the sliced weight and its cost', async 
   mount()
   fireEvent.click(await screen.findByRole('button', { name: 'Show breakdown' }))
   expect(screen.getByRole('region', { name: 'Print cost' })).toHaveTextContent(
-    '3 g, Sliced weight, confirmed by the AMS readingEUR 0.06')
+    '3 g, sliced weight, confirmed by the AMS readingEUR 0.06')
 })
 
 it('explains that unconfirmed sliced quantities do not enter the actual lower bound', async () => {

@@ -2327,7 +2327,7 @@
   "jobCost.more_than_the_estimate": "{value} more than the estimate",
   "jobCost.less_than_the_estimate": "{value} less than the estimate",
   "jobCost.printer_reading": "printer reading",
-  "jobCost.sliced_confirmed": "Sliced weight, confirmed by the AMS reading",
+  "jobCost.sliced_confirmed": "sliced weight, confirmed by the AMS reading",
   "jobCost.from_the_sliced_file": "from the sliced file",
   "jobCost.filament_used_recorded": "Filament used (recorded)",
   "jobCost.spool": " (spool {spool_id})",
