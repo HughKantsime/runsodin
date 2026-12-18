@@ -95,16 +95,18 @@ def publish_project(client, topic, publish, payload, *, timeout=5):
             if result not in ('SUCCESS', 'FAIL', 'FAILED', 'FAILURE', 'ERROR'):
                 return
             code = reply.get('err_code')
-            accepted = result == 'SUCCESS' and code in (None, 0, '0')
-            detail = f'H3C start reply: {result}'
+            ok = result == 'SUCCESS' and code in (None, 0, '0')
+            text = f'H3C start reply: {result}'
             if type(code) is int or (isinstance(code, str) and re.fullmatch(r'[0-9A-Fa-fxX-]{1,16}', code)):
-                detail += f' (code {code})'
+                text += f' (code {code})'
             reason = reply.get('reason')
             # Keep recognizable printer diagnostics without recording free-form
             # text, which can contain private paths or connection information.
             if isinstance(reason, str) and reason.upper() in {
                     'FILE_NOT_FOUND', 'FILE_NOT_EXIST', 'FILE_MISSING', 'INVALID_FILE', 'BUSY', 'PRINTER_BUSY'}:
-                detail += f' — {reason.upper()}'
+                text += f' — {reason.upper()}'
+            # Publish the verdict only once it is complete: a disconnect must never read a half-parsed reply.
+            accepted, detail = ok, text
             finished.set()
         except (TypeError, ValueError, KeyError, AttributeError):
             return
