@@ -75,9 +75,13 @@ def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', 
             _refuse(mismatch)
         return None
     if scope is None:
+        # Without the guard we cannot distinguish roots that also share the copy's inode.
+        if exact_root is not None and original_root(life, exact_root) and any(
+                row['live_' + k] != getattr(exact_root, k) for k in ('inode', 'uid', 'gid', 'mode')):
+            return None
         _refuse(mismatch)
     scope.check(db)
-    identity = scope.identity
+    identity = exact_root or scope.identity
     # Two disk roots can share an inode. The .locks inode distinguishes the confirmed copy.
     if not matches_copy(row, life, scope.guard, identity):
         if original_root(life, identity):

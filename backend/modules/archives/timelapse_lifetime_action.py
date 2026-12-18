@@ -403,8 +403,6 @@ def _complete(db,principal,plan):
     if plan['confirmation']:
         from .timelapse_removal import bind_plan
         bind_plan(db,plan['confirmation'],nonce)
-    else:
-        clear_copy_plans(db,nonce,plan['lifetimes'][0])
     for row in plan['objects']:
         if row['state']=='originally_absent':continue
         if row['state']!='retired' or not any(u['object_index']==row['object_index'] and u['phase']=='retired' for u in plan['unlinks']):_refuse('phase_uncertain')
@@ -460,6 +458,8 @@ def _complete(db,principal,plan):
             'leftovers':[{k:v for k,v in item.items() if k!='actor_id'} for item in released]})
     if type(principal) is RetentionPrincipal:
         log_audit(db,'controlled_part.timelapse_purged','timelapse',principal.identifier,{'operation_id':nonce})
+    if not plan['confirmation'] and any(row['state']=='retired' for row in plan['objects']):
+        clear_copy_plans(db,nonce,plan['lifetimes'][0])
 
 
 def _staged_stat(qfd, row):
@@ -503,18 +503,7 @@ def _copy_refusal(engine, evidence, tid, nonce, identity, guard, qfd, initial):
         yield
     except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
         confirmed = initial['confirmation']
-        if getattr(error, 'reason', None) != 'object_changed':
-            raise
-        if not confirmed:
-            # An original-disk refusal has no copy pins of its own to release.
-            try:
-                with _transaction(engine, evidence, tid, nonce, identity, guard=guard) as (db, _, actual):
-                    if not actual['confirmation']:
-                        clear_copy_plans(db, nonce, actual['lifetimes'][0])
-            except Exception as cleanup_error:
-                import logging
-                logging.getLogger('odin.timelapse').warning(
-                    'Could not clear old recording plans (%s)', type(cleanup_error).__name__)
+        if not confirmed or getattr(error, 'reason', None) != 'object_changed':
             raise
         if 'retry' not in confirmed:
             with _transaction(engine, evidence, tid, nonce, identity, guard=guard) as (db, _, actual):

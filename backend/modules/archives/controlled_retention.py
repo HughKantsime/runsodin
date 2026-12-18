@@ -88,20 +88,19 @@ def _waiting_for_folder(db, root, identifier, nonce, notices, other):
     try:
         with _root(root) as (_, identity):
             active = _active(db, life)
+            copied = False
             if active:
                 with acquire_media_guard(root, identifier, create=False) as guard:
-                    if matches_copy(active, life, guard, identity):
-                        # An inode conflict recorded before confirmation is now retryable.
-                        return False
-            if unchanged:
-                return True
-            if not original_root(life, identity):
-                return waiting
+                    copied = matches_copy(active, life, guard, identity)
+            if not copied and not original_root(life, identity):
+                return waiting or unchanged
     except (ManifestUnavailable, MediaGuardUnavailable, OSError):
         return waiting or unchanged
-    db.execute(leftovers.delete().where(leftovers.c.id.in_([r['id'] for r in notices]),
-                                        leftovers.c.state == 'attention'))
-    return False
+    if waiting:
+        db.execute(leftovers.delete().where(leftovers.c.version_nonce == nonce, leftovers.c.state == 'attention',
+                                            leftovers.c.reason == 'folder_changed'))
+    # A matching confirmation makes even an unchanged inode conflict retryable.
+    return unchanged and not copied
 
 
 def _pause_unverified(db, root, identifier, nonce, error):

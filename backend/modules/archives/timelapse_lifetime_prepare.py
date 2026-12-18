@@ -6,7 +6,7 @@ from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from core.timelapse_removal_facts import removal_facts
-from .timelapse_removal import confirmation, saved_root, bind_plan, pins, release_refused, restore_pins, clear_copy_plans
+from .timelapse_removal import confirmation, saved_root, bind_plan, pins, release_refused, restore_pins
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_media_errors import RecordingConflict
 from core.timelapse_manifest import ManifestUnavailable
@@ -213,8 +213,7 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
     try:
      before=_facts(path,info)
      owned_object(before,identity)
-    except ManifestUnavailable as error:
-     if getattr(error,'reason',None)!='object_changed':raise
+    except ManifestUnavailable:
      return exclude(path,info.st_size,'object_changed')
     saved=e.get('space') or e.get('fact')
     fields=STABLE if before.kind=='directory' else FILE
@@ -396,11 +395,10 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      # identity failure. Keep one attention row per affected object.
      attention=[f for f in files if f['reason']!='contains_unverified']
      saved,previous=_attention(db,pending)
-     if not confirmed and inv['life']:clear_copy_plans(db,expected_nonce,inv['life'])
      if previous!=attention or attention_changed(root,saved):
       db.execute(leftovers.delete().where(pending))
       record(db,'attention',attention,tid,expected_nonce)
-     db.commit()
+      db.commit()
      raise RecordingConflict(files)
     db.execute(leftovers.delete().where(pending))
     if confirmed and (not sealed or retry):

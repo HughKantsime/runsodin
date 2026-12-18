@@ -203,7 +203,8 @@ def _finish(journal, space, fd, remaining):
     _remove_files(journal, space, fd, remaining)
     with journal.sessions() as db:
         _transition(journal, db, space, 'retired')
-        clear_copy_plans(db, journal.nonce)
+        if fd is not None:
+            clear_copy_plans(db, journal.nonce)
         db.commit()
 
 
@@ -282,7 +283,6 @@ def remove_frames(journal, identifier, fd=None):
     recovery = fd is None
     reason = 'publication_mismatch'
     confirmed = None
-    space = None
     try:
         with journal.sessions() as db:
             space, confirmed = _recovery_space(journal, db) if recovery else (journal.bound_space(db)[1], None)
@@ -330,8 +330,6 @@ def remove_frames(journal, identifier, fd=None):
         try:
             with journal.sessions() as db:
                 _record_reason(db, journal, reason)
-                if space is not None and not confirmed:
-                    clear_copy_plans(db, journal.nonce)
                 if confirmed and confirmed['plan'] and fd is not None:
                     try:
                         with db.begin_nested():
