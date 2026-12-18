@@ -175,7 +175,8 @@ def _details(snapshot, consumed, slot, grams, measured, captured, spool_id):
     link = 'not_known' if spool_id is None else 'confirmed_later' if captured != spool_id else 'start_snapshot'
     details = dict(amount_source=source, spool_link=link)
     readings = decoded(snapshot.get('mqtt_slot_readings'), {})
-    reading = _quantity(decoded(readings.get(str(slot)), {}).get('grams'))
+    entry = decoded(readings.get(str(slot)), {}) if isinstance(readings, dict) else {}
+    reading = _quantity(entry.get('grams')) if isinstance(entry, dict) else None
     if reading is None:
         reading = next((_quantity(r['measured_grams']) for r in consumed if isinstance(r, dict)
                         and r.get('slot_number') == slot and r.get('measured_grams') is not None), None)
@@ -198,7 +199,9 @@ def _slots(archive, physical):
     for key, sources in groups.items():
         slot = key if type(key) is int else None
         item = sources[0]
-        held = next((r for r in consumed if r.get('slot_number') == slot), {})
+        # Several unnumbered legacy slots cannot be told apart in the consumption rows.
+        numbered = type(key) is int or len(groups) == 1
+        held = next((r for r in consumed if r.get('slot_number') == slot), {}) if numbered else {}
         identity = held.get('identity_state') or item.get('identity_state')
         spool = item.get('spool_id')
         captured = item.get('captured_spool_id', spool)
@@ -214,7 +217,7 @@ def _slots(archive, physical):
         spool = spool if type(spool) is int else None
         yield dict(slot_number=slot, spool_id=spool, captured=captured,
                    identity=identity if isinstance(identity, str) else None, grams=grams,
-                   **_details(snapshot, consumed, slot, grams, measured is not None, captured, spool))
+                   **_details(snapshot, consumed if numbered else [], slot, grams, measured is not None, captured, spool))
 
 
 def settlement_lines(db, archives, prints, user, usage_ids=()):

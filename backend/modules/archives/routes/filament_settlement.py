@@ -54,7 +54,7 @@ def _unresolved(db, window, bindings, chunk=None):
 def _cursor(after):
     try:
         stamp, identifier = after.split(',')
-        if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?', stamp):
+        if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?(?:[+-][0-9]{2}:[0-9]{2})?', stamp):
             raise ValueError
         datetime.fromisoformat(stamp)
         if not re.fullmatch(r'[1-9][0-9]{0,18}', identifier) or int(identifier) > 2**63 - 1:

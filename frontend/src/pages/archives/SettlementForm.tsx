@@ -46,7 +46,8 @@ export default function SettlementForm(props: Props) {
   const options = useQuery({ queryKey: ['settlement-spools'], queryFn: () => spools.list(), retry: false })
   // A previously visited print may have had its balance updated since selection.
   const loadingPreview = result.isLoading || (queue && !initialized && result.isFetching)
-  const data = loadingPreview ? undefined : result.data
+  // On the queue page never start from a cached preview when the fresh read failed.
+  const data = loadingPreview || (queue && !initialized && result.isError) ? undefined : result.data
   useEffect(() => {
     if (!data || initialized) return
     const grouped = new Map<number, { spool: string; grams: number | null }>()

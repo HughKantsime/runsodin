@@ -113,6 +113,28 @@ test('reselecting a cached print uses its latest balance check', async () => {
   expect(posts()).toHaveLength(0)
 })
 
+test('a failed refresh of a cached print shows the error, then the fresh default after retry', async () => {
+  const client = mount()
+  await ready()
+  client.setQueryDefaults(['filament-settlement'], { staleTime: 30000 })
+  fireEvent.click(screen.getByRole('button', { name: /Bracket 2/ }))
+  await waitFor(() => expect(button('Settle')).toBeEnabled())
+  firstPreview.balance_set_after_print = [{ spool_id: 17, how: 'edited', at: null }]
+  const usual = fetcher.getMockImplementation()!
+  let failed = false
+  fetcher.mockImplementation(async (url: string, options: RequestInit) => {
+    if (!failed && /^\/api\/archives\/1\/filament-settlement\?/.test(url)) {
+      failed = true
+      return response({ detail: 'down' }, 500)
+    }
+    return usual(url, options)
+  })
+  fireEvent.click(screen.getByRole('button', { name: /Bracket 1/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.getByLabelText('Deduction')).toHaveValue('balance_already_updated'))
+  expect(posts()).toHaveLength(0)
+})
+
 test('skip only loads the newly selected form and is forgotten after remount', async () => {
   mount(); await ready()
   fetcher.mockClear()

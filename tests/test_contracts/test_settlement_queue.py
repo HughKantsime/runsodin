@@ -311,3 +311,22 @@ def test_original_preview_snapshot_and_balance_cases(case, monkeypatch):
         return dict(row, remaining_weight_g=str(float(row['remaining_weight_g'])))
     monkeypatch.setattr(settlement_data, 'readable_spool', numeric_string)
     assert original_fields(case) == dict(expected, suggested=[dict(r, remaining_g=str(float(r['remaining_g']))) for r in legacy])
+
+
+def test_malformed_readings_and_unnumbered_legacy_slots(case):
+    client, engine, archive, _ = case
+    # A malformed AMS reading is ignored by the queue and by the existing dialog preview.
+    for readings in ([1, 2], {'1': 42}, {'1': [27]}, 'x'):
+        snapshot(case, [dict(slot_number=1, spool_id=SPOOL, estimated_grams=20)], mqtt_slot_readings=readings)
+        line = get(case)['rows'][0]['lines'][0]
+        preview = client.get(f'/archives/{archive}/filament-settlement')
+        assert preview.status_code == 200, preview.text
+        assert 'ams_reading_g' not in line and 'ams_reading_g' not in preview.json()['suggested'][0]
+    # Unnumbered legacy slots keep their own sliced amounts; consumption rows cannot be matched to them.
+    snapshot(case, [dict(spool_id=SPOOL, estimated_grams=11), dict(spool_id=SPOOL, estimated_grams=22)])
+    with engine.begin() as db:
+        db.execute(text("UPDATE print_archives SET consumption_json=:rows"),
+                   dict(rows=json.dumps([dict(grams_used=14, measured_grams=5), dict(grams_used=27)])))
+    lines = get(case)['rows'][0]['lines']
+    assert [line['grams'] for line in lines] == [11, 22]
+    assert all('ams_reading_g' not in line for line in lines)
