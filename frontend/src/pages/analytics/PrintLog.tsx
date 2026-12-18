@@ -1,6 +1,7 @@
 import { jobStatusLabel } from '../../components/jobs/jobUtils'
 import { metricFormat } from './metricFormat'
 import { useTranslation } from '../../contexts/I18nContext'
+import { ArchiveFilament } from '../../components/archives/ArchiveMaterial'
 import PrintFailureControl from '../../components/jobs/PrintFailureControl'
 import PageState from '../../components/ui/PageState'
 import ExpandableNote from '../../components/ui/ExpandableNote'
@@ -25,7 +26,7 @@ const STATUS_BADGES = {
 export default function PrintLog() {
   const { t, formatLocale } = useTranslation()
   const { number, countOf } = metricFormat(t)
-  const filament = (grams: number | string | null) => grams == null ? '--' : number(grams, 1, value => `${value}g`)
+  const grams = (value: number) => number(value, 1, text => `${text}g`)
   const formatDuration = (seconds: number | null) => seconds ? durationLabel(Math.floor(seconds / 60), t) : '--'
   const [searchParams, setSearchParams] = useSearchParams()
   const [exporting, setExporting] = useState(false)
@@ -203,7 +204,7 @@ export default function PrintLog() {
                     [t('common.printer'), item.printer_display],
                     [t('quota.user'), item.user_name || '--'],
                     [t('jobs.duration'), formatDuration(item.actual_duration_seconds)],
-                    [t('slot.filament'), filament(item.filament_used_grams)],
+                    [t('slot.filament'), <ArchiveFilament archive={item} format={grams} />],
                     ...(item.recording_note ? [[t('printHistory.recording'), item.recording_note]] : []),
                   ]}
                 />
@@ -239,7 +240,7 @@ export default function PrintLog() {
                       <span className="flex items-center gap-1"><Clock size={12} /> {formatDuration(item.actual_duration_seconds)}</span>
                     </td>
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
-                      {filament(item.filament_used_grams)}
+                      <ArchiveFilament archive={item} format={grams} />
                     </td>
                   </tr>
                 ))}

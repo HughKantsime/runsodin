@@ -643,11 +643,11 @@ def test_malformed_ams_report_keeps_the_last_good_measurement(running_bambu, rep
     assert rows[0]['filament_used_g'] == (50 if case.weights else None)
 
 
-def test_unreserved_end_measures_filament_against_its_first_start(manual_bambu):
+def test_unreserved_end_without_a_known_tray_cannot_measure_filament(manual_bambu):
     case = manual_bambu
     packet(case.monitor(), gcode_state='FINISH', subtask_name=case.name, print_error=0, ams=ams_report(70))
     with case.engine.connect() as conn:
-        assert conn.execute(text('SELECT filament_used_g FROM print_jobs WHERE id=:id'), {'id': case.identifier}).scalar_one() == 100
+        assert conn.execute(text('SELECT filament_used_g FROM print_jobs WHERE id=:id'), {'id': case.identifier}).scalar_one() is None
 
 
 def test_first_packet_of_a_print_under_way_is_not_its_start_evidence(manual_bambu):

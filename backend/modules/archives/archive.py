@@ -102,9 +102,6 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                 if pf is not None and pf[5] is not None and pf[5] != org:
                     pf = None
                 file_id, thumbnail, path, estimate, plates = pf[:5] if pf else (None, None, None, None, 1)
-                grams = measured if measured is not None else estimate
-                if grams is not None and (type(grams) not in (int, float) or not math.isfinite(grams) or grams < 0):
-                    grams = None
                 # The start plan remains immutable on disk. A changed current
                 # graph cannot authorize deductions from its historical tenant.
                 captured = None
@@ -117,8 +114,18 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                         captured = dict(captured)
                         captured['material_plan'] = dict(plan, state='unresolved', reason='archive_graph_changed', allocations=[])
                         accounting_snapshot = captured
-                except (ValueError, TypeError):
+                    elif isinstance(plan, dict) and 'mqtt_start_weights' in captured:
+                        if plan.get('estimated_total') is not None:
+                            estimate = plan['estimated_total']
+                        elif plan.get('state') == 'complete' and plan.get('allocations'):
+                            estimate = sum(item['estimated_grams'] for item in plan['allocations'])
+                except (ValueError, TypeError, KeyError):
                     pass  # account_archive records an explicit invalid-snapshot reason.
+                if status != 'completed' and isinstance(captured, dict) and 'mqtt_start_weights' in captured:
+                    estimate = None  # A full slice cannot replace an incomplete AMS reading.
+                grams = measured if measured is not None else estimate
+                if grams is not None and (type(grams) not in (int, float) or not math.isfinite(grams) or grams < 0):
+                    grams = None
                 from core.restart_questions import load
                 from core.dispatch_observation_executor import TransactionView
                 # Ordinary print ends do not perform a restart-provenance lookup.

@@ -19,6 +19,7 @@ for reasons, title, next_step in [
     ('no_bound_spool', 'No spool was bound to the slot this print used', 'Bind spools on the Printers page; settle this print'),
     ('spool_change_pending', 'The spool in the slot changed and was not confirmed', 'Confirm the spool on the Printers page; ODIN then deducts by itself'),
     ('unknown_spool_balance', 'The spool has no known balance', 'Weigh the spool, or settle to record the use'),
+    ('measured_material_distribution_unknown', 'The printer reading and sliced amounts disagree', 'Check each slot before settling this print'),
     ('non_successful_attempt_quantity_unconfirmed non_successful_material_distribution_unknown unknown_material_quantity',
      'The print did not finish and the printer reported no amount', 'Settle with the grams used'),
     ('first_seen_mid_print ended_while_unconfirmed', 'ODIN did not see the whole print', 'Settle with the grams used'),

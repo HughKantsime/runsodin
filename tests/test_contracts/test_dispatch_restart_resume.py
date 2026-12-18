@@ -1,5 +1,8 @@
 """Receipt-bound Bambu restart and terminal drift through real monitor paths."""
 from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,21 +16,32 @@ from tests.test_contracts.test_dispatch_real_monitor_correlation import configur
 def running_bambu(review_db, tmp_path, monkeypatch, request):
     from core import event_bus, events
     from core.db_utils import _ConnectionAdapter
-    from modules.printers import dispatch
+    from modules.printers import dispatch, dispatch_ams_gate
+    from tests.test_contracts.test_ams_evidence_transactions import RUNTIME
     from modules.printers.monitors import mqtt_job_lifecycle as lifecycle, mqtt_printer
     from modules.notifications import alert_dispatch, event_dispatcher
     from modules.archives import archive
 
-    engine, _ = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='bambu')
+    engine, path = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='bambu')
+    # A recovered end needs an explicit slot mapping. Tray evidence alone is
+    # incomplete when the printer finished while the monitor was offline.
+    payload = (Path(__file__).parents[1] / 'fixtures/telemetry/x1c-pla-source-sanitized.3mf').read_bytes()
+    path.write_bytes(payload)
     with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET payload_sha256=:sha,ams_mapping='[0]' WHERE id IN (53,54)"),
+                     dict(sha=hashlib.sha256(payload).hexdigest()))
+        conn.execute(text("UPDATE print_files SET filaments_json=:materials WHERE id=52"),
+                     dict(materials=json.dumps([dict(slot=1, type='PLA')])))
         # The affected single-tenant install has NULL printer ownership.
         conn.execute(text('UPDATE printers SET org_id=:owner WHERE id=59'), {'owner': request.param})
         conn.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(700,'Synthetic','PLA')"))
         conn.execute(text('INSERT INTO spools(id,filament_id,initial_weight_g,remaining_weight_g,org_id) VALUES(700,700,1000,800,1)'))
         conn.execute(text('UPDATE filament_slots SET assigned_spool_id=700 WHERE printer_id=59'))
     names = []
+    monkeypatch.setattr(dispatch_ams_gate, 'read_runtime_identity', lambda: RUNTIME)
     monkeypatch.setattr(dispatch, '_dispatch_bambu', lambda *a, **kw: (names.append(a[2]) or True, 'Synthetic accepted'))
-    assert dispatch.dispatch_job(59, 53)[0]
+    sent, reason = dispatch.dispatch_job(59, 53)
+    assert sent, reason
 
     @contextmanager
     def db():

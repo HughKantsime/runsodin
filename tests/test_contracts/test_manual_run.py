@@ -882,6 +882,8 @@ def test_dbapi_completion_closes_borrowed_wrappers(monitor_boundary, review_db):
     ('bambu', 10, False, 'operator', 12), ('bambu', 10, True, 'operator', 12),
     ('bambu', 10, False, 'operator', None), ('bambu', 10, 'foreign', 'telemetry', 12),
     ('bambu', 10, True, 'telemetry', None), ('bambu', 10, True, 'operator_unloaded', 12),
+    ('bambu', 10, False, 'telemetry', None), ('bambu', 10, 'changed', 'telemetry', None),
+    ('bambu', 10, 'foreign', 'telemetry', None), ('bambu', 10, 'replaced', 'telemetry', None),
     ('elegoo_cc2', 10, True, 'operator', 12), ('elegoo_cc2', 10, True, 'telemetry', 12),
 ])
 def test_first_completion_accounts_once(manual, monitor_boundary, monkeypatch, protocol, estimate, file_owner,
@@ -909,7 +911,17 @@ def test_first_completion_accounts_once(manual, monitor_boundary, monkeypatch, p
     db.commit()
     assert start(client).status_code == 200
     assert capture_attempt_spools(db.connection(), 191, 9, source=protocol)
+    if file_owner == 'changed':
+        db.execute(text('UPDATE print_files SET org_id=2 WHERE id=111'))
+    if file_owner == 'replaced':
+        db.execute(text("INSERT INTO print_files(id,filename,model_id,org_id) VALUES(112,'other.gcode',111,1)"))
+        db.execute(text('UPDATE jobs SET print_file_id=112 WHERE id=111'))
     db.commit()
+    if protocol == 'bambu' and measured is None and file_owner is not True:
+        from core.db_utils import get_db
+        with get_db() as conn:
+            mqtt_job_lifecycle.capture_mqtt_start_weights(conn, 191, 9, {'_ams_remain': {1: 100}})
+            conn.commit()
     operator_first = first != 'telemetry'
     if operator_first:
         if first == 'operator_unloaded':
@@ -938,12 +950,19 @@ def test_first_completion_accounts_once(manual, monitor_boundary, monkeypatch, p
         state = {'_ams_remain': {1: 88}} if measured else {}
         weights = {111: {'slot': 1, 'initial_weight_g': 100, 'remain_pct': 100}}
         mqtt_job_lifecycle.record_job_ended(9, 'Fixture', 191, 111, 'completed', state, weights, lambda **kw: None)
-    if protocol == 'bambu' and (file_owner is False or measured is None):
+    if protocol == 'bambu' and (file_owner is False or (file_owner is True and measured is None)):
         assert _spool(db) == (100 - estimate, 1)
+    if protocol == 'bambu' and file_owner is False and measured is None:
+        # A hand run without a file keeps the manual model estimate.
+        assert 'operator_complete' in db.execute(text('SELECT notes FROM spool_usage WHERE job_id=111')).scalar_one()
+    if protocol == 'bambu' and file_owner in ('changed', 'foreign', 'replaced'):
+        assert _spool(db) == (100, 0)
+        assert db.execute(text('SELECT accounting_state,accounting_reason FROM print_archives WHERE print_job_id=191')).one() == (
+            'unresolved', 'archive_ownership_unresolved')
     from modules.archives.archive import create_print_archive
     assert create_print_archive(191, 9, True)
     assert client.post('/jobs/111/complete').status_code == 200
-    if file_owner == 'foreign' or first == 'operator_unloaded':
+    if file_owner in ('changed', 'foreign', 'replaced') or first == 'operator_unloaded':
         assert _spool(db) == (100, 0)
     else:
         charged = estimate if operator_first or measured is None or (protocol == 'bambu' and not file_owner) else measured

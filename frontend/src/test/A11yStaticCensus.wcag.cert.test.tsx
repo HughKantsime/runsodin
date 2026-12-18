@@ -229,7 +229,8 @@ it('F12-12.7-06 census: scope="col" exists on a majority of table headers', () =
   // Consumables, Print Log and Utilization now scope 7, 7 and 6 existing columns.
   // Education Reports scopes 5 resource columns and 12 user columns.
   // The inventory reorder table now scopes its mapped column header.
-  expect(summary.th_scope_col).toBe(74)
+  // Archive list and comparison now scope 11 more column headers.
+  expect(summary.th_scope_col).toBe(85)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
