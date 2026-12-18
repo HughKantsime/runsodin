@@ -22,7 +22,7 @@ from core.db_live import live_get_db as get_db
 from core.db_compat import as_utc_datetime, sql
 from core.tenancy_mode import NO_ORGANIZATIONS_SQL
 
-from modules.archives.services import capture_attempt_spools
+from modules.archives.services import ams_measurement_slots, capture_attempt_spools
 
 log = logging.getLogger('mqtt_monitor')
 
@@ -66,10 +66,76 @@ def capture_mqtt_start_weights(conn,print_job_id,printer_id,state):
         if (type(initial) in (int,float) and math.isfinite(initial) and initial>0
                 and type(remain) in (int,float) and math.isfinite(remain) and 0<=remain<=100):
             weights[identifier]={'remain_pct':remain,'initial_weight_g':initial,'slot':slot}
+            identity = state.get('_ams_identity', {}).get(slot)
+            if identity:
+                weights[identifier]['identity'] = identity
     snapshot['mqtt_start_weights']=weights
     changed=conn.execute("UPDATE print_jobs SET spool_snapshot=? WHERE id=? AND printer_id=? AND status='running' AND spool_snapshot=?",(json.dumps(snapshot,sort_keys=True,separators=(',',':')),print_job_id,printer_id,row[0]))
     if changed.rowcount!=1:raise RuntimeError('First-start spool snapshot changed')
     return weights
+
+
+def _measure_ams(conn, print_id, printer_id, raw_snapshot, start_weights, state):
+    """Under the terminal lock, accept only a complete set of matching trays."""
+    import json
+    import math
+    from core.tray_identity import decode, same_rfid_roll
+
+    try:
+        snapshot = json.loads(raw_snapshot)
+        if snapshot.get('version') != 1 or snapshot.get('printer_id') != printer_id:
+            return None
+        slots = ams_measurement_slots(conn, snapshot, print_id)
+        if not slots:
+            return None
+        # A resumed monitor can have only the saved first-start readings.
+        if 'mqtt_start_weights' in snapshot:
+            start_weights = {int(k): v for k, v in snapshot['mqtt_start_weights'].items()}
+        if not start_weights:
+            return None
+        current = conn.execute(
+            'SELECT fs.slot_number,s.id,s.org_id,fs.tray_observation FROM filament_slots fs '
+            'LEFT JOIN spools s ON s.id=fs.assigned_spool_id WHERE fs.printer_id=?',
+            (printer_id,)).fetchall()
+        readings = {}
+        used = {item['slot_number']: item for item in slots}
+        for slot, item in used.items():
+            spool = item['spool_id']
+            if type(slot) is not int or type(spool) is not int or item.get('identity_state'):
+                continue
+            start = start_weights.get(spool)
+            if not start or start.get('slot') != slot:
+                continue
+            matches = [row for row in current if row[0] == slot]
+            if len(matches) != 1 or matches[0][1] != spool or matches[0][2] != item.get('spool_org_id'):
+                continue
+            observed = decode(matches[0][3])
+            if observed.get('pending'):
+                continue
+            # The last MQTT packet can precede inventory synchronization.
+            if start.get('identity'):
+                if not same_rfid_roll(start['identity'], state.get('_ams_identity', {}).get(slot, {})):
+                    continue
+            elif item.get('observation_state') and observed.get('id') != item['observation_state']:
+                continue
+            before, after = start.get('remain_pct'), state.get('_ams_remain', {}).get(slot)
+            initial = start.get('initial_weight_g')
+            if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (initial, before, after))
+                    or initial <= 0 or not 0 <= after <= before <= 100):
+                continue
+            readings[slot] = {'grams': initial * (before - after) / 100, 'initial_weight_g': initial}
+        total = sum(r['grams'] for r in readings.values())
+        if not math.isfinite(total) or total <= 0:
+            return None
+        if len(slots) > 1:
+            # Archive creation can run in another process after this commit.
+            # Leave the frozen plan and first-start readings untouched.
+            snapshot['mqtt_slot_readings'] = readings
+            conn.execute('UPDATE print_jobs SET spool_snapshot=? WHERE id=?',
+                         (json.dumps(snapshot, separators=(',', ':'), allow_nan=False), print_id))
+        return round(total, 2) if len(readings) == len(used) else None
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return None
 
 
 def _unschedule(cur, job_id, printer_id) -> bool:
@@ -461,7 +527,7 @@ def record_job_ended(
             linked_job_id, production_orders = prepare_print_job_write(conn, current_job_id)
             # The first read was only a hint. Another callback may have
             # finalized the print while this observation waited for its lock.
-            locked_status = cur.execute('SELECT status FROM print_jobs WHERE id=?',
+            locked_status = cur.execute('SELECT status,spool_snapshot FROM print_jobs WHERE id=?',
                                         (current_job_id,)).fetchone()
             if locked_status is None or locked_status[0] in ('completed','failed','cancelled'):
                 return linked_job_id
@@ -470,22 +536,8 @@ def record_job_ended(
                 from core.interfaces.attempt_accounting import attempt_accounting
                 attempt_accounting().mark_attempt_tray_evidence_incomplete(conn, current_job_id, printer_id)
 
-            # Calculate filament used by comparing AMS remain percentages
-            filament_used_g = None
-            if start_spool_weights:
-                try:
-                    total_used = 0.0
-                    for spool_id, snap in start_spool_weights.items():
-                        slot_num = snap['slot']
-                        end_pct = state.get('_ams_remain', {}).get(slot_num)
-                        if end_pct is not None:
-                            delta_pct = snap['remain_pct'] - end_pct
-                            if delta_pct > 0:
-                                total_used += snap['initial_weight_g'] * delta_pct / 100.0
-                    if total_used > 0:
-                        filament_used_g = round(total_used, 2)
-                except Exception as e:
-                    log.debug(f"[{printer_name}] Filament delta calc: {e}")
+            filament_used_g = _measure_ams(conn, current_job_id, printer_id, locked_status[1],
+                                           start_spool_weights, state)
 
             # Update print_jobs record
             cur.execute("""

@@ -105,6 +105,26 @@ def _tray_evidence(connection, print_job_id, scheduled_job_id):
     return sorted(trays), incomplete
 
 
+def ams_measurement_slots(connection, snapshot, print_job_id):
+    """Return first-start bindings for measurement only, never a deduction plan."""
+    plan = snapshot.get('material_plan') or {}
+    if plan.get('state') == 'complete':
+        return plan.get('allocations') or []
+    trays, incomplete = _tray_evidence(connection, print_job_id, plan.get('scheduled_job_id'))
+    if incomplete or not trays:
+        return []
+    slots = []
+    for tray in trays:
+        if valid_ams_tray(tray) is None:
+            return []
+        matches = [s for s in snapshot.get('slots', []) if s.get('slot_number') == tray + 1]
+        if (len(matches) != 1 or not matches[0].get('spool_existed')
+                or matches[0].get('spool_org_id') != snapshot.get('printer_org_id')):
+            return []
+        slots.append(matches[0])
+    return slots
+
+
 def resolve_attempt_material_plan(connection, snapshot, print_job_id):
     """Resolve only a frozen single-material Bambu plan awaiting tray evidence.
 
@@ -436,6 +456,29 @@ def _material_plan(connection, print_job_id, printer_id, printer_org_id, slots, 
     return plan
 
 
+def _ams_discrepancy(allocations, readings):
+    """Compare physical trays, combining file sources that share one tray."""
+    estimates = {}
+    for item in allocations:
+        slot = item['slot_number']
+        estimates[slot] = estimates.get(slot, 0) + item['estimated_grams']
+    entries = []
+    mismatch = False
+    for slot, grams in estimates.items():
+        measured = None
+        if str(slot) in readings:
+            reading = readings[str(slot)]
+            measured, initial = reading['grams'], reading['initial_weight_g']
+            if not _finite_quantity(measured) or not _finite_quantity(initial) or not initial:
+                raise ValueError('Invalid AMS reading')
+            # Two whole percentage steps can exceed 20 g on larger rolls.
+            if abs(grams - measured) > max(20, initial * 0.02, grams * 0.25):
+                mismatch = True
+        entries.append(dict(slot_number=slot, spool_id=None, grams_used=grams,
+                            quantity_provenance='sliced_estimate', measured_grams=measured))
+    return entries if mismatch else []
+
+
 def _kobra_s1_attempt_accounted(connection, printer_id, scheduled_job_id, print_job_id):
     from core import filament_ledger
     from modules.printers.services import is_kobra_s1
@@ -600,10 +643,22 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
                 prior['grams_used'] += grams
                 if not math.isfinite(prior['grams_used']):
                     return unresolved('invalid_material_quantity')
-        total = sum(item['grams_used'] for item in consumption.values())
+        multi_ams = len(allocations) > 1 and ('mqtt_start_weights' in snapshot or 'mqtt_slot_readings' in snapshot)
+        if multi_ams:
+            # Sum the original decimal amounts so CSV keeps 9.97 + 395.23 as 405.2.
+            total = float(sum(Decimal(str(item['estimated_grams'])) for item in allocations))
+        else:
+            total = sum(item['grams_used'] for item in consumption.values())
         if not math.isfinite(total):
             return unresolved('invalid_material_quantity')
-        if len(allocations) > 1 and measured_grams is not None and not math.isclose(total, measured_grams, rel_tol=1e-6, abs_tol=0.1):
+        discrepancy = []
+        if multi_ams and 'mqtt_slot_readings' in snapshot:
+            readings = snapshot['mqtt_slot_readings']
+            if not isinstance(readings, dict) or (measured_grams is not None and
+                    any(str(item['slot_number']) not in readings for item in allocations)):
+                return unresolved('invalid_start_snapshot')
+            discrepancy = _ams_discrepancy(allocations, readings)
+        elif len(allocations) > 1 and measured_grams is not None and not math.isclose(total, measured_grams, rel_tol=1e-6, abs_tol=0.1):
             # An S1 measures one total, so its monitor charged each source's sliced weight already.
             if _kobra_s1_attempt_accounted(connection, printer_id, scheduled_job_id, print_job_id):
                 return 'accounted', 'attempt_already_accounted', []
@@ -619,7 +674,13 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     prior = filament_ledger.prior_attempt_usage(ledger_run, scheduled_job_id, print_job_id)
     prior_status = _prior_accounting_status(prior)
     if prior_status is not None:
+        if multi_ams and prior_status[0] == 'accounted':
+            execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))
         return prior_status
+    if discrepancy:
+        execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
+                (json.dumps(discrepancy), archive_id))
+        return 'unresolved', 'measured_material_distribution_unknown', discrepancy
     rows = {}
     confirmed_ids = {item["spool_id"] for item in allocations if "captured_spool_id" in item}
     for spool_id in sorted(consumption):
@@ -665,6 +726,10 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         result.append({'spool_id': spool_id, 'grams_used': grams,
                        'quantity_provenance': consumption[spool_id]['quantity_provenance'],
                        'inventory_shortfall_g': entry['shortfall_g'], 'remaining_unknown': entry['remaining_g'] is None})
+    if multi_ams:
+        # The physical print keeps the raw reading. Archive reports use the
+        # same quantities as the ledger, including after tray confirmation.
+        execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))
     result.sort(key=lambda item: item['spool_id'])
     execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
             (json.dumps(result, allow_nan=False), archive_id))
