@@ -12,7 +12,7 @@ from modules.printers import dispatch, idle_start, support_levels
 from modules.printers.adapters import octoprint, prusalink
 from modules.printers.models import Printer
 from tests.support.device_http import route_device_requests
-from tests.support.octoprint_http import Octo, Reply
+from tests.support.octoprint_http import Octo, Reply, upload_body
 from tests.test_contracts.dispatch_test_support import configure_dispatch
 from tests.test_contracts.test_spool_slot_prevention import graph, review_db  # noqa: F401
 
@@ -196,11 +196,11 @@ def test_split_upload_then_single_use_gate_then_start(device, kind, caplog):
         body = request.kwargs['data']
         if kind == 'octoprint':
             assert body.filename == name and body.fields == (('select', 'false'), ('print', 'false'))
-        else:
-            assert request.headers == {'X-Api-Key': 'k', 'Content-Length': '4', 'Print-After-Upload': '?0',
-                                       'Overwrite': '?1', 'Content-Type': 'application/octet-stream'}
-            assert body.read() == b'G28\n' and body.seekable()
-        return Reply(201, {'done': True})
+            return Reply(201, upload_body(name))
+        assert request.headers == {'X-Api-Key': 'k', 'Content-Length': '4', 'Print-After-Upload': '?0',
+                                   'Overwrite': '?1', 'Content-Type': 'application/octet-stream'}
+        assert body.read() == b'G28\n' and body.seekable()
+        return Reply(201)
 
     def start(request):
         events.append('start')
@@ -269,6 +269,27 @@ def test_inner_pre_upload_refusal_sends_nothing(device, kind, monkeypatch):
     assert not device.requests
 
 
+def test_idle_gate_leaves_command_only_inner_gate_for_start(monkeypatch):
+    from core import auto_start_gap
+    from modules.printers import dispatch_acquisition
+
+    monkeypatch.setattr(dispatch_acquisition, 'bounded_status_is_idle', lambda *a: True)
+    monkeypatch.setattr(idle_start, 'refusal', lambda *a, **kw: None)
+    monkeypatch.setattr(auto_start_gap, 'record_start', lambda *a, **kw: None)
+    calls = []
+
+    def inner():
+        calls.append('command')
+        return True
+
+    gate = idle_start.start_gate(SimpleNamespace(connect=nullcontext), 59, inner,
+                                 {'api_type': 'octoprint'}, idle_start.IdleAttempt())
+    assert gate.before_upload() is True
+    assert calls == []
+    assert gate() is True
+    assert calls == ['command']
+
+
 @pytest.mark.parametrize('locked', [True, False])
 def test_license_check_before_upload_preserves_single_use_admission(device, monkeypatch, locked):
     from core import license_lock
@@ -281,7 +302,7 @@ def test_license_check_before_upload_preserves_single_use_admission(device, monk
     monkeypatch.setattr(license_lock, 'printer_refusal', snapshot)
     monkeypatch.setattr(license_lock, 'admit_start', lambda *a, **k: events.append('admit'))
     gate = create_license_gate(None, job={'id': 1, 'printer_id': 59}, claim_token='example')
-    device.routes['POST', '/api/files/local'] = lambda r: events.append('upload') or Reply(201, {'done': True})
+    device.routes['POST', '/api/files/local'] = lambda r: events.append('upload') or Reply(201, upload_body('job.gcode'))
     device.routes['POST', '/api/files/local/job.gcode'] = lambda r: events.append('start') or Reply(204)
     ok, _ = dispatch._dispatch_octoprint(1, device.path, 'job.gcode', device.creds, before_start=gate)
     assert ok is not locked
@@ -298,7 +319,7 @@ def test_license_check_before_upload_preserves_single_use_admission(device, monk
 ])
 def test_selects_saved_filename(device, original, local, saved):
     path = '/api/files/local/' + quote(saved, safe='')
-    device.routes['POST', '/api/files/local'] = Reply(201, {'done': True, 'files': {'local': local}})
+    device.routes['POST', '/api/files/local'] = Reply(201, {'done': True, 'files': {'local': {'origin': 'local', **local}}})
     device.routes['POST', path] = Reply(204)
     assert dispatch._dispatch_octoprint(1, device.path, original, device.creds) == (True, 'Print started')
     assert [r.path for r in device.requests] == ['/api/files/local', path]
@@ -354,6 +375,7 @@ def test_ordinary_prusalink_send_is_one_combined_request(device, source):
     {'ip': '192.0.2.61'}, {'port': 80}, {'api_key': 'changed'}, {'printer_id': 60},
 ])
 def test_prusalink_storage_refusal_is_per_connection(device, monkeypatch, change):
+    assert {**device.creds, **change} != device.creds
     monkeypatch.setattr(prusalink, '_no_storage', {})
     checks = []
 

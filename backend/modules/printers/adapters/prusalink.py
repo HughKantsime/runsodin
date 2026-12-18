@@ -167,6 +167,9 @@ class PrusaLinkPrinter:
 
     def _get(self, path: str) -> Optional[Dict]:
         """Make authenticated GET request to PrusaLink."""
+        return self._get_json(path)
+
+    def _get_json(self, path: str, *, not_found=None):
         url = f"{self.base_url}{path}"
         headers = {}
 
@@ -195,8 +198,8 @@ class PrusaLinkPrinter:
 
             if resp.status_code == 200:
                 return resp.json()
-            elif resp.status_code == 404 and path == "/api/v1/storage":
-                return {"storage_list": [], "interface_missing": True}
+            elif resp.status_code == 404 and not_found is not None:
+                return not_found
             elif resp.status_code == 204:
                 return {}  # No content (e.g., no active job)
             elif resp.status_code == 401:
@@ -362,7 +365,13 @@ class PrusaLinkPrinter:
         return False
 
     def writable_storage(self, *, printer_id=None) -> Optional[str]:
-        result = self._get("/api/v1/storage")
+        # Only HTTP 404 proves the interface is missing. A USB drive can appear later.
+        missing = object()
+        result = self._get_json("/api/v1/storage", not_found=missing)
+        if result is missing:
+            if printer_id is not None:
+                _no_storage[printer_id] = (self._connection(), time.monotonic() + 3600)
+            return None
         entries = result.get("storage_list") if isinstance(result, dict) else result
         if isinstance(entries, list):
             for entry in entries:
@@ -371,10 +380,6 @@ class PrusaLinkPrinter:
                     path = _storage_path(entry.get("path"))
                     if path:
                         return path
-            # Remember only a missing interface (404). An empty or unusable list can
-            # change when somebody inserts a USB stick, and a failed probe proves nothing.
-            if printer_id is not None and result.get("interface_missing") is True:
-                _no_storage[printer_id] = (self._connection(), time.monotonic() + 3600)
         return None
 
     def _file_target(self, storage, filename):

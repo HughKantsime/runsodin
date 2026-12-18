@@ -52,6 +52,10 @@ class Octo:
         return call
 
 
+def upload_body(name):
+    return {"done": True, "files": {"local": {"name": name, "path": name, "origin": "local"}}}
+
+
 def flags(**on):
     base = dict(operational=False, paused=False, printing=False, cancelling=False,
                 pausing=False, error=False, ready=False, closedOrError=False)

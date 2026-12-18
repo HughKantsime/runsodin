@@ -11,7 +11,7 @@ from modules.printers.adapters import octoprint as adapter_module
 from modules.printers.adapters.octoprint import OctoPrintPrinter, OctoPrintState
 from modules.printers.parsing import octoprint as parsing
 from tests.support.device_http import route_device_requests
-from tests.support.octoprint_http import Octo, Reply, flags, job_body, printer_body
+from tests.support.octoprint_http import Octo, Reply, flags, job_body, printer_body, upload_body
 
 HOST = '192.0.2.60'
 KEY = 'synthetic-application-key'
@@ -209,7 +209,7 @@ def test_origin_parsing(host, port, expected):
 
 # ---- upload ----
 
-CREATED = {'files': {'local': {'name': 'gear.gcode', 'origin': 'local'}}, 'done': True}
+CREATED = upload_body('gear.gcode')
 
 
 @pytest.fixture
@@ -289,8 +289,15 @@ def test_ambiguous_start_reply(octo, status):
     assert len(octo.requests) == 1
 
 
-def test_upload_name_is_a_basename_and_control_characters_are_refused(octo, gcode):
+def test_upload_without_saved_file_metadata_cannot_start(octo, gcode):
     octo.routes[('POST', '/api/files/local')] = Reply(201, {'done': True})
+    with pytest.raises(adapter_module.OctoPrintFileUnidentified, match='file was uploaded'):
+        client().upload_for_start(str(gcode), 'gear.gcode')
+    assert [r.path for r in octo.requests] == ['/api/files/local']
+
+
+def test_upload_name_is_a_basename_and_control_characters_are_refused(octo, gcode):
+    octo.routes[('POST', '/api/files/local')] = Reply(201, upload_body('x.gcode'))
     assert client().upload_file(str(gcode), '../../etc/x.gcode') is True
     assert octo.requests[0].kwargs['data'].filename == 'x.gcode'
     octo.routes[('POST', '/api/files/local/x.gcode')] = Reply(204)

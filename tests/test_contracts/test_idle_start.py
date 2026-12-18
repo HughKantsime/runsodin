@@ -16,7 +16,7 @@ from modules.jobs import auto_plan, scheduler, services
 from modules.printers import dispatch, dispatch_acquisition, idle_start, quiet_dispatch, routes_controls
 from modules.printers.adapters.moonraker import MoonrakerPrinter
 from modules.printers.monitors import live_state
-from tests.support.octoprint_http import Reply
+from tests.support.octoprint_http import Reply, upload_body
 from tests.test_contracts.dispatch_test_support import configure_dispatch, join_background_threads
 from tests.test_contracts.test_education_dispatch_policy import actual_education_dispatch
 from tests.test_contracts.test_education_followup_queues import queued, order
@@ -443,7 +443,7 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
                 live_state.stage_idle(owner, SimpleNamespace(raw_data=report(True)), protocol)
             if protocol == "octoprint":
                 name = kwargs["data"].filename
-                return Reply(201, {"done": True, "files": {"local": {"name": name, "path": name}}})
+                return Reply(201, upload_body(name))
             return Reply(201)
         assert method == "POST"
         events.append("start")
@@ -486,7 +486,9 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
 
 
 @sqlite
-@pytest.mark.parametrize("storage", [Reply(404), Reply(200, {"storage_list": []}),
+@pytest.mark.parametrize("storage", [Reply(404), Reply(503), requests.Timeout(),
+                                     Reply(200, {"storage_list": []}), Reply(200, []),
+                                     Reply(200, {"storage_list": [], "interface_missing": True}),
                                      Reply(200, [{"path": "/usb", "available": True, "read_only": True}]),
                                      Reply(200, [{"path": "/../usb", "available": True}]),
                                      Reply(200, [{"path": "/usb", "available": "true"}])])
@@ -502,14 +504,22 @@ def test_prusalink_without_storage_never_uploads(
     db = review_db
     engine = configure_bookings(db, tmp_path, monkeypatch, "prusalink")
     previous_print(db, 59, "IDLE")
-    ObservationPublisher().publish(engine.begin, 59, "IDLE",
-                                   idle_target=connection_fingerprint("prusalink", "127.0.0.1", 80, None))
+    publisher = ObservationPublisher()
+    target = connection_fingerprint("prusalink", "127.0.0.1", 80, None)
+    renewal.tick = lambda: publisher.publish(engine.begin, 59, "IDLE", idle_target=target)
+    renewal.tick()
     clear(db)
     requests_sent = []
 
     def device(method, url, **kwargs):
         requests_sent.append((method, url))
-        return storage
+        if len(requests_sent) == 1:
+            if isinstance(storage, requests.Timeout):
+                raise storage
+            return storage
+        if method == "GET":
+            return Reply(200, {"storage_list": [{"path": "/usb", "available": True}]})
+        return Reply(201 if method == "PUT" else 204)
 
     monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
     monkeypatch.setattr("core.webhook_utils.device_request", device)
@@ -522,21 +532,35 @@ def test_prusalink_without_storage_never_uploads(
     assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
     assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
     db.rollback()
-    renewal.elapsed = 3599
     reads = []
     monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", lambda *a: reads.append(1) or True)
-    idle_start.defer_bookings(engine, [59])
-    assert marker(db) is None
-    # Even a marker saved before we learned about the missing interface must stop locally.
-    with engine.begin() as conn:
-        gap.mark_deferred(conn, 59, after_plate_clear=True, idle_start=True)
-    quiet_dispatch.retry_quiet_dispatches()
-    assert marker(db) is None and not reads and len(requests_sent) == 1
-    renewal.elapsed = 3600
+    if getattr(storage, "status_code", None) == 404:
+        renewal.elapsed = 3599
+        # Admission must recognize the connection that dispatch cached.
+        assert idle_start._reason(db, 59, None, False, False) == "starts_with_the_upload"
+        db.rollback()
+        idle_start.defer_bookings(engine, [59])
+        assert marker(db) is None
+        # Even a marker saved before we learned about the missing interface must stop locally.
+        with engine.begin() as conn:
+            gap.mark_deferred(conn, 59, after_plate_clear=True, idle_start=True)
+        quiet_dispatch.retry_quiet_dispatches()
+        assert marker(db) is None and not reads and len(requests_sent) == 1
+        renewal.elapsed = 3600
+
+    # Only a fresh booking can trigger the next attempt. Storage is now available.
     idle_start.defer_bookings(engine, [59])
     assert marker(db)["idle_start"] and not reads and len(requests_sent) == 1
-    quiet_dispatch.retry_quiet_dispatches()
-    assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")] * 2
+    try:
+        quiet_dispatch.retry_quiet_dispatches()
+        assert marker(db) is None
+        assert [method for method, _ in requests_sent] == ["GET", "GET", "PUT", "POST"]
+        assert requests_sent[1] == requests_sent[0]
+        assert requests_sent[2][1] == requests_sent[3][1]
+        assert "/api/v1/files/usb/" in requests_sent[2][1]
+        assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "printing"
+    finally:
+        join_background_threads()
 
 
 @sqlite

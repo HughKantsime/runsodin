@@ -17,6 +17,7 @@ import requests
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from tests.support.octoprint_http import upload_body
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_print_file_upload_ownership_behavior import upload_client
 from tests.test_contracts.test_h3c_send import target
@@ -178,14 +179,14 @@ def test_upload_content_length_precheck_refuses_before_reading_body(monkeypatch,
 
 
 class _CaptureServer:
-    def __init__(self, *, require_digest=False, status=201, response_body=b'{"done": true}'):
+    def __init__(self, filename, *, require_digest=False, status=201):
         self.received_body = bytearray()
         self.received_headers = {}
         self.received_path = None
         self.request_count = 0
         self.require_digest = require_digest
         self.status = status
-        self.response_body = response_body
+        self.response_body = json.dumps(upload_body(filename)).encode()
         self._server = None
         self._thread = None
 
@@ -271,7 +272,7 @@ def test_adapters_send_byte_identical_multipart_body(tmp_path, monkeypatch, adap
     sample.write_bytes(sample_bytes)
 
     require_digest = adapter_kind == "prusalink_digest"
-    with _CaptureServer(require_digest=require_digest) as server:
+    with _CaptureServer(sample.name, require_digest=require_digest) as server:
         if adapter_kind == "moonraker":
             ok = MoonrakerPrinter("127.0.0.1", port=server.port, api_key="k").upload_file(str(sample), "tiny.gcode")
             expected_fields = {"root": "gcodes"}
@@ -321,7 +322,7 @@ def test_adapters_stream_64mib_with_bounded_peak_memory(tmp_path, monkeypatch, a
             fh.write(part)
             written += len(part)
 
-    with _CaptureServer() as server:
+    with _CaptureServer(big.name) as server:
         tracemalloc.start()
         try:
             if adapter_kind == "moonraker":
