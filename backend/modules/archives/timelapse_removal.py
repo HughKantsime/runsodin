@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 from importlib import import_module
 import json
+import logging
 import uuid
 
 from sqlalchemy import func, select
@@ -51,6 +52,10 @@ def original_root(life, identity):
     return all(life['root_' + k] == getattr(identity, k) for k in ('inode', 'uid', 'gid', 'mode'))
 
 
+def matches_copy(row, life, guard, identity):
+    return row is not None and _matches(row, _storage(life, guard, identity))
+
+
 def confirmed_lifetimes(db, nonces):
     # A read-only probe. Do not acquire a graph fence just to discover there is no copy.
     return db.execute(select(lifetimes).join(confirmations,
@@ -64,22 +69,22 @@ def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', 
     """Keep only this operation's evidence in snapshots, including syscall handoffs."""
     if not life:
         return None
-    identity = exact_root or (scope.identity if scope is not None else None)
-    if identity is not None and original_root(life, identity):
-        return None
     row = _active(db, life)
     if row is None:
-        if exact_root is not None:
+        if exact_root is not None and not original_root(life, exact_root):
             _refuse(mismatch)
         return None
     if scope is None:
         _refuse(mismatch)
     scope.check(db)
     identity = scope.identity
-    if any(life['root_' + k] != getattr(identity, k) for k in ('uid', 'gid', 'mode')):
-        _refuse(mismatch)
-    if row['actor_id'] <= 0 or not _matches(row, _storage(life, scope.guard, identity)):
+    # Two disk roots can share an inode. The .locks inode distinguishes the confirmed copy.
+    if not matches_copy(row, life, scope.guard, identity):
+        if original_root(life, identity):
+            return None
         _refuse('removal_interrupted' if operation is not None else mismatch)
+    if row['actor_id'] <= 0 or any(life['root_' + k] != getattr(identity, k) for k in ('uid', 'gid', 'mode')):
+        _refuse(mismatch)
     result = dict(row)
     raw = result.pop('pending')
     if operation is not None or frame_plan is not None:
@@ -94,6 +99,34 @@ def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', 
             # Never adopt a sealed plan from another mount or confirmation.
             _refuse('removal_interrupted')
     return result
+
+
+def clear_copy_plans(db, nonce, life=None):
+    """Original storage settled this operation. Isolate stale-copy cleanup from its result."""
+    try:
+        with db.begin_nested():
+            if life is None:
+                life = confirmed_lifetimes(db, [nonce]).first()
+            if not life:
+                return
+            keys = (nonce, 'frames:' + nonce, 'retry:' + nonce)
+            for _ in range(3):
+                row = _active(db, life)
+                if not row:
+                    return
+                pending = json.loads(row['pending'])
+                if not any(key in pending for key in keys):
+                    return
+                for key in keys:
+                    pending.pop(key, None)
+                changed = db.execute(confirmations.update().where(
+                    confirmations.c.id == row['id'], confirmations.c.superseded_at.is_(None),
+                    confirmations.c.pending == row['pending']).values(pending=json.dumps(pending)))
+                if changed.rowcount == 1:
+                    return
+            _refuse('ownership_changed')
+    except Exception as error:
+        logging.getLogger('odin.timelapse').warning('Could not clear old recording plans (%s)', type(error).__name__)
 
 
 def bind_plan(db, row, nonce, plan=None, *, refused=None):

@@ -14,7 +14,7 @@ from core.timelapse_removal_facts import removal_facts
 from core.timelapse_retirement_schema import intent
 from .timelapse_frame_publication import _directory, _file, _same, published_outputs
 from .timelapse_refusals import EncodeUnavailable
-from .timelapse_removal import _active, bind_plan, confirmation, original_root, pins
+from .timelapse_removal import _active, bind_plan, clear_copy_plans, confirmation, matches_copy, pins
 
 log = logging.getLogger('odin.timelapse')
 
@@ -72,7 +72,7 @@ def _recovery_space(journal, db):
     from .timelapse_snapshot_graph import fence_graph_scope
     query = select(lifetimes).where(lifetimes.c.lifetime_nonce == journal.nonce)
     candidate = db.execute(query).mappings().first()
-    if not candidate or original_root(candidate, journal.root_identity) or not _active(db, candidate):
+    if not candidate or not matches_copy(_active(db, candidate), candidate, journal.guard, journal.root_identity):
         return journal.bound_space(db)[1], None
     scope = fence_graph_scope(db, journal.guard, journal.root_identity, retirement_proofs=True)
     life = db.execute(query).mappings().one()
@@ -203,6 +203,7 @@ def _finish(journal, space, fd, remaining):
     _remove_files(journal, space, fd, remaining)
     with journal.sessions() as db:
         _transition(journal, db, space, 'retired')
+        clear_copy_plans(db, journal.nonce)
         db.commit()
 
 
@@ -252,6 +253,8 @@ def _finish_copy(journal, row, saved, space, fd, confirmed):
     output = next(f for f in saved if f['role'] == 'output')
     video = journal._verify(journal.root_fd, video_name, project(output, video_name, journal.root_fd, video_name))
     directory = project(space, folder, journal.root_fd, folder)
+    if fd is not None:
+        _check_directory(journal, fd, directory)
     projected = {name: project(f, f['relative_path'], fd, name) for name, f in sources.items()}
     remaining = verify_remaining(journal, directory, saved, fd, sources=projected, fresh=fresh) if fd is not None else {}
     with journal.sessions() as db:
@@ -279,6 +282,7 @@ def remove_frames(journal, identifier, fd=None):
     recovery = fd is None
     reason = 'publication_mismatch'
     confirmed = None
+    space = None
     try:
         with journal.sessions() as db:
             space, confirmed = _recovery_space(journal, db) if recovery else (journal.bound_space(db)[1], None)
@@ -325,12 +329,19 @@ def remove_frames(journal, identifier, fd=None):
             reason = error.reason
         try:
             with journal.sessions() as db:
-                if confirmed and confirmed['plan'] and fd is not None:
-                    # A refusal with the full set still present needs no partial-removal authority.
-                    names = {f['relative_path'].split('/')[-1] for f in saved if f['role'] == 'source'}
-                    if names <= set(_names(fd, MAX_OBJECTS)):
-                        bind_plan(db, confirmed, 'frames:' + journal.nonce)
                 _record_reason(db, journal, reason)
+                if space is not None and not confirmed:
+                    clear_copy_plans(db, journal.nonce)
+                if confirmed and confirmed['plan'] and fd is not None:
+                    try:
+                        with db.begin_nested():
+                            # Only a complete set can be verified again without a plan.
+                            names = {f['relative_path'].split('/')[-1] for f in saved if f['role'] == 'source'}
+                            if names <= set(_names(fd, MAX_OBJECTS)):
+                                bind_plan(db, confirmed, 'frames:' + journal.nonce)
+                    except Exception as release_error:
+                        log.warning('Could not release frame pins for timelapse %s (%s)',
+                                    journal.tid, type(release_error).__name__)
                 db.commit()
         except Exception:
             log.warning('Could not save the frame removal result for timelapse %s', journal.tid)

@@ -58,6 +58,91 @@ def prepare(case):
                                         budget=VerificationBudget())
 
 
+def restore_disk(root, monkeypatch):
+    """Keep the mount root inode, replace every child (including .locks) and change device."""
+    before = root.stat()
+    old = root.with_name('old-disk')
+    old.mkdir(mode=before.st_mode)
+    for child in root.iterdir():
+        child.rename(old / child.name)
+    shutil.copytree(old, root, dirs_exist_ok=True)
+    renumber(monkeypatch, root)
+    assert root.stat().st_ino == before.st_ino and root.stat().st_dev != before.st_dev
+    assert (root / '.locks').stat().st_ino != (old / '.locks').stat().st_ino
+
+
+@pytest.mark.parametrize('retention', [False, True])
+def test_same_root_inode_requires_matching_confirmation(activated, monkeypatch, retention):
+    _, engine, root, tid, *_ = activated
+    restore_disk(root, monkeypatch)
+    if retention:
+        mark(engine, tid)
+        with engine.begin() as db:
+            db.execute(text('INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(1,3)'))
+    before = {p: p.read_bytes() for p in [*root.glob('*.mp4'), *root.glob('frames_*/*.jpg')]}
+
+    def refused():
+        if retention:
+            assert purge_due(engine, root) == 0
+        else:
+            assert remove(activated).status_code == 409
+        assert {p: p.read_bytes() for p in before} == before
+        with engine.connect() as db:
+            assert not db.scalar(text('SELECT 1 FROM timelapse_retirements'))
+
+    refused()
+    confirm(activated)
+    with engine.begin() as db:
+        row = db.execute(select(confirmations)).one()
+        assert row.root_inode == row.live_inode
+        db.execute(confirmations.update().values(superseded_at=row.confirmed_at))
+    refused()
+    with engine.begin() as db:
+        db.execute(confirmations.update().values(superseded_at=None, live_inode=row.live_inode + 1))
+    refused()
+    with engine.begin() as db:
+        db.execute(confirmations.update().values(live_inode=row.live_inode))
+        db.execute(confirmations.update().values(locks_inode=row.locks_inode + 1))
+    refused()
+    with engine.begin() as db:
+        db.execute(confirmations.update().values(locks_inode=row.locks_inode))
+    if retention:
+        assert purge_due(engine, root) == 1
+    else:
+        assert remove(activated).status_code == 204
+    assert not any(p.exists() for p in before)
+
+
+@pytest.mark.parametrize('phase', ['prepare', 'stage'])
+def test_unnamed_manifest_error_keeps_pins(activated, monkeypatch, phase):
+    from core.timelapse_manifest import ManifestUnavailable
+    from modules.archives import timelapse_lifetime_prepare, timelapse_lifetime_action
+    from modules.archives.timelapse_removal import removal_notices
+    _, engine, root, tid, nonce, _ = activated
+    copy_tree(root)
+    confirm(activated)
+    prepare(activated)
+    mark(engine, tid)
+    with engine.connect() as db:
+        pending = json.loads(db.scalar(select(confirmations.c.pending)))
+        assert nonce in pending
+
+    def unavailable(*args, **kwargs):
+        raise ManifestUnavailable
+
+    with monkeypatch.context() as patch:
+        if phase == 'prepare':
+            patch.setattr(timelapse_lifetime_prepare, 'owned_object', unavailable)
+        else:
+            patch.setattr(timelapse_lifetime_action, 'verify_action', unavailable)
+        assert purge_due(engine, root) == 0
+    with Session(engine) as db:
+        assert not removal_notices(db)
+        assert json.loads(db.scalar(select(confirmations.c.pending))) == pending
+        assert db.scalar(text('SELECT reason_code FROM timelapse_retirements')) is None
+    assert purge_due(engine, root) == 1
+
+
 def test_delete_and_original_journal(activated, monkeypatch):
     client, engine, root, tid, nonce, _ = activated
     old = next(root.glob('encode_*.mp4')).stat()
@@ -471,6 +556,120 @@ class TestFrameCleanup:
         frames.interrupt(value, review_db, monkeypatch, 'intent')
         return frames.ready(value, review_db)
 
+    @pytest.mark.parametrize('prepared_source', ['interrupted'], indirect=True)
+    def test_same_root_inode_frame_recovery(self, activated, monkeypatch):
+        from sqlalchemy.orm import sessionmaker
+        from modules.archives.timelapse_frame_cleanup import recover_removals
+        _, engine, root, *_ = activated
+        restore_disk(root, monkeypatch)
+        sessions = sessionmaker(bind=engine)
+        frames = sorted(root.glob('frames_*/*.jpg'))
+        recover_removals(sessions, root)
+        assert len(frames) == 3 and all(p.exists() for p in frames)
+        confirm(activated)
+        with engine.begin() as db:
+            row = db.execute(select(confirmations)).one()
+            db.execute(confirmations.update().values(locks_inode=row.locks_inode + 1))
+        recover_removals(sessions, root)
+        assert all(p.exists() for p in frames)
+        with engine.begin() as db:
+            assert db.scalar(select(confirmations.c.pending)) == '{}'
+            db.execute(confirmations.update().values(locks_inode=row.locks_inode))
+        recover_removals(sessions, root)
+        assert not frames[0].parent.exists()
+        with sessions() as db:
+            assert db.scalar(text('SELECT phase FROM timelapse_frame_namespaces')) == 'retired'
+
+    @pytest.mark.parametrize('prepared_source', ['interrupted'], indirect=True)
+    @pytest.mark.parametrize('when', ['opened', 'persisted'])
+    def test_frame_folder_swapped_after_open(self, activated, monkeypatch, when):
+        from sqlalchemy.orm import sessionmaker
+        from modules.archives import timelapse_frame_cleanup as cleanup
+        _, engine, root, *_ = activated
+        copy_tree(root)
+        confirm(activated)
+        folder = next(root.glob('frames_*'))
+        held = root.with_name('held')
+        finish, bind = cleanup._finish_copy, cleanup.bind_plan
+        plans = []
+
+        def swap():
+            folder.rename(held)
+            shutil.copytree(held, folder)
+
+        def after_open(*args):
+            if when == 'opened':
+                swap()
+            return finish(*args)
+
+        def persist(db, row, nonce, plan=None):
+            bind(db, row, nonce, plan)
+            if plan:
+                plans.append(plan)
+                if when == 'persisted':
+                    swap()
+
+        monkeypatch.setattr(cleanup, '_finish_copy', after_open)
+        monkeypatch.setattr(cleanup, 'bind_plan', persist)
+        cleanup.recover_removals(sessionmaker(bind=engine), root)
+        assert len(plans) == int(when == 'persisted')
+        assert len(list(folder.glob('*.jpg'))) == len(list(held.glob('*.jpg'))) == 3
+        with engine.connect() as db:
+            assert db.scalar(text('SELECT phase FROM timelapse_frame_namespaces')) == 'retiring'
+
+    @pytest.mark.parametrize('prepared_source', ['interrupted'], indirect=True)
+    def test_pin_release_failure_preserves_frame_refusal(self, activated, monkeypatch, caplog):
+        from sqlalchemy.orm import sessionmaker
+        from modules.archives import timelapse_frame_cleanup as cleanup
+        _, engine, root, *_ = activated
+        copy_tree(root)
+        confirm(activated)
+        bind = cleanup.bind_plan
+
+        def refuse(*args):
+            raise cleanup.EncodeUnavailable('frame_mismatch')
+
+        def broken(db, row, nonce, plan=None):
+            bind(db, row, nonce, plan)
+            if not plan:
+                raise RuntimeError('private storage detail')
+
+        monkeypatch.setattr(cleanup, '_remove_files', refuse)
+        monkeypatch.setattr(cleanup, 'bind_plan', broken)
+        cleanup.recover_removals(sessionmaker(bind=engine), root)
+        with engine.connect() as db:
+            assert db.scalar(text('SELECT retiring_reason FROM timelapse_frame_namespaces')) == 'frame_mismatch'
+            assert db.scalar(select(confirmations.c.pending)) != '{}'
+        assert 'RuntimeError' in caplog.text and 'private storage detail' not in caplog.text
+
+    @pytest.mark.parametrize('prepared_source', ['interrupted'], indirect=True)
+    @pytest.mark.parametrize('refused', [False, True])
+    def test_original_frame_result_clears_copy_plan(self, activated, monkeypatch, refused):
+        from sqlalchemy.orm import sessionmaker
+        from modules.archives import timelapse_frame_cleanup as cleanup
+        from tests.test_contracts.test_timelapse_frame_cleanup import Crash
+        _, engine, root, *_ = activated
+        copy_tree(root)
+        confirm(activated)
+        sessions = sessionmaker(bind=engine)
+
+        def interrupt(*args):
+            raise Crash
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cleanup, '_remove_files', interrupt)
+            with pytest.raises(Crash):
+                cleanup.recover_removals(sessions, root)
+        with sessions() as db:
+            assert db.scalar(select(confirmations.c.pending)) != '{}'
+        remount_original(root)
+        if refused:
+            next(root.glob('frames_*/*.jpg')).write_bytes(b'changed')
+        cleanup.recover_removals(sessions, root)
+        with sessions() as db:
+            assert db.scalar(text('SELECT phase FROM timelapse_frame_namespaces')) == ('retiring' if refused else 'retired')
+            assert db.scalar(select(confirmations.c.pending)) == '{}'
+
     @pytest.mark.parametrize('prepared_source', ['complete'], indirect=True)
     def test_delete_after_frame_cleanup(self, activated, prepared_source):
         copy_tree(activated[2])
@@ -798,6 +997,45 @@ def remount_original(root):
     root.with_name(root.name + '-original').rename(root)
 
 
+@pytest.mark.parametrize('result', ['complete', 'refused', 'staging', 'cleanup_error'])
+def test_original_result_clears_only_its_copy_keys(activated, result, monkeypatch):
+    from core.timelapse_staging_fs import StagingFilesystemUnavailable
+    from modules.archives import timelapse_lifetime_action as action
+    _, engine, root, tid, nonce, _ = activated
+    copy_tree(root)
+    confirm(activated)
+    prepare(activated)
+    other = {'other': {'a': [1, 2, 3]}}
+    with engine.begin() as db:
+        pending = json.loads(db.scalar(select(confirmations.c.pending)))
+        pending.update(other)
+        pending['frames:' + nonce] = pending[nonce]
+        if result == 'refused':
+            del pending[nonce]
+            pending['retry:' + nonce] = 'proof'
+        raw = 'invalid' if result == 'cleanup_error' else json.dumps(pending)
+        db.execute(confirmations.update().values(pending=raw))
+    remount_original(root)
+    if result == 'refused':
+        next(root.glob('encode_*.mp4')).chmod(0o666)
+        assert remove(activated).status_code == 409
+    elif result == 'staging':
+        def mismatch(*args, **kwargs):
+            raise StagingFilesystemUnavailable('object_changed')
+
+        monkeypatch.setattr(action, 'verify_action', mismatch)
+        with pytest.raises(StagingFilesystemUnavailable):
+            action.retire_sealed_lifetime(engine, root, tid, credential(engine), expected_nonce=nonce)
+    else:
+        assert remove(activated).status_code == 204
+    with engine.connect() as db:
+        saved = db.scalar(select(confirmations.c.pending))
+        if result == 'cleanup_error':
+            assert saved == 'invalid'
+        else:
+            assert json.loads(saved) == other
+
+
 @pytest.mark.parametrize('retention', [True, False])
 def test_remount_original_after_confirming_copy(activated, edit, retention, monkeypatch):
     from modules.archives import timelapse_lifetime_action as action
@@ -835,16 +1073,22 @@ def test_remount_original_after_confirming_copy(activated, edit, retention, monk
 
 
 @pytest.mark.parametrize('fault', ['mode', 'owner', 'type', 'link'])
-def test_retention_retries_corrected_member(activated, monkeypatch, fault):
+@pytest.mark.parametrize('path', ['retention', 'delete', 'staging'])
+def test_retries_corrected_member(activated, monkeypatch, fault, path):
+    from modules.archives import timelapse_media_provider
     from modules.archives.timelapse_removal import removal_notices
-    _, engine, root, tid, *_ = activated
+    _, engine, root, tid, nonce, _ = activated
     copy_tree(root)
     confirm(activated)
-    mark(engine, tid)
+    if path == 'retention':
+        mark(engine, tid)
+    else:
+        prepare(activated)
     video = next(root.glob('encode_*.mp4'))
     mode = video.stat().st_mode
     held = root.with_name('held')
-    with monkeypatch.context() as patch:
+
+    def damage():
         if fault == 'mode':
             video.chmod(0o666)
         elif fault == 'owner':
@@ -854,10 +1098,31 @@ def test_retention_retries_corrected_member(activated, monkeypatch, fault):
             video.symlink_to(held)
         else:
             os.link(video, held)
-        assert purge_due(engine, root) == purge_due(engine, root) == 0
-        with Session(engine) as db:
-            assert removal_notices(db)[0]['kind'] == 'removal_unverified'
-            assert db.scalar(text("SELECT count(*) FROM audit_logs WHERE action='controlled_part.purge_refused'")) == 1
+
+    with monkeypatch.context() as patch:
+        if path == 'staging':
+            provider = timelapse_media_provider.TimelapseMediaService
+            retire = provider.retire_sealed_lifetime
+
+            def change_after_preparation(*args, **kwargs):
+                damage()
+                return retire(*args, **kwargs)
+
+            patch.setattr(provider, 'retire_sealed_lifetime', change_after_preparation)
+        else:
+            damage()
+        if path == 'retention':
+            assert purge_due(engine, root) == purge_due(engine, root) == 0
+            with Session(engine) as db:
+                assert removal_notices(db)[0]['kind'] == 'removal_unverified'
+                assert db.scalar(text("SELECT count(*) FROM audit_logs WHERE action='controlled_part.purge_refused'")) == 1
+        else:
+            response = remove(activated)
+            assert response.status_code == 503 and 'Check their contents and permissions' in response.json()['detail']
+            with engine.connect() as db:
+                assert set(json.loads(db.scalar(select(confirmations.c.pending)))) == {'retry:' + nonce}
+                assert db.scalar(text('SELECT reason_code FROM timelapse_retirements')) == 'object_changed'
+            assert video.exists()
     if fault == 'mode':
         video.chmod(mode)
     elif fault == 'type':
@@ -865,7 +1130,10 @@ def test_retention_retries_corrected_member(activated, monkeypatch, fault):
         held.rename(video)
     elif fault == 'link':
         held.unlink()
-    assert purge_due(engine, root) == 1
+    if path == 'retention':
+        assert purge_due(engine, root) == 1
+    else:
+        assert remove(activated).status_code == 204
     with Session(engine) as db:
         assert not removal_notices(db)
 

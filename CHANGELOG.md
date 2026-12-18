@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- If you keep recordings at the top level of a dedicated disk, you can now delete them and resume automatic cleanup after confirming the folder on a replacement disk.
 - Recording cleanup resumes after you correct file permissions or reconnect the original disk. On a confirmed copy, ODIN can finish removing verified frames after a restart.
 - Automatic recording cleanup retries after a temporary storage error. If the recordings folder moves again during deletion, ODIN explains why it stopped.
 - After restoring a backup to a new disk or copying the data folder, an administrator can confirm the moved recordings folder once; recordings whose content still matches can then be deleted and cleaned up by retention.

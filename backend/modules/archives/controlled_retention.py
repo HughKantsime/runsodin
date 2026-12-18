@@ -31,10 +31,8 @@ def purge_due(engine, root, *, limit=25):
             if attention:
                 saved = db.execute(pending.where(leftovers.c.version_nonce == nonce)).mappings().all()
                 notices = [r for r in saved if r['reason'] in REMOVAL_NOTICES]
-                if notices and _waiting_for_folder(db, root, identifier, nonce, notices):
-                    continue
                 other = [r for r in saved if r['reason'] not in REMOVAL_NOTICES]
-                if other and not attention_changed(root, other):
+                if _waiting_for_folder(db, root, identifier, nonce, notices, other):
                     continue
             due.append((identifier, nonce))
         db.commit()
@@ -75,25 +73,32 @@ def _life(db, nonce):
                       .where(versions.c.version_nonce == nonce)).mappings().one_or_none()
 
 
-def _waiting_for_folder(db, root, identifier, nonce, notices):
+def _waiting_for_folder(db, root, identifier, nonce, notices, other):
     """A previous mount can return while an administrator's notice is displayed."""
     from core.timelapse_manifest import _root, ManifestUnavailable
     from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
-    from .timelapse_removal import _active, _matches, _storage, original_root
+    from .timelapse_removal import _active, matches_copy, original_root
     waiting = any(row['reason'] == 'folder_changed' for row in notices)
+    unchanged = bool(other) and not attention_changed(root, other)
+    if not notices and not unchanged:
+        return False
     life = _life(db, nonce)
     if not life:
-        return waiting
+        return waiting or unchanged
     try:
         with _root(root) as (_, identity):
-            if not original_root(life, identity):
-                if not waiting:
-                    return False
+            active = _active(db, life)
+            if active:
                 with acquire_media_guard(root, identifier, create=False) as guard:
-                    if not _matches(_active(db, life), _storage(life, guard, identity)):
-                        return True
+                    if matches_copy(active, life, guard, identity):
+                        # An inode conflict recorded before confirmation is now retryable.
+                        return False
+            if unchanged:
+                return True
+            if not original_root(life, identity):
+                return waiting
     except (ManifestUnavailable, MediaGuardUnavailable, OSError):
-        return waiting
+        return waiting or unchanged
     db.execute(leftovers.delete().where(leftovers.c.id.in_([r['id'] for r in notices]),
                                         leftovers.c.state == 'attention'))
     return False
@@ -102,7 +107,7 @@ def _waiting_for_folder(db, root, identifier, nonce, notices):
 def _pause_unverified(db, root, identifier, nonce, error):
     """Report a mismatch once. Only a moved folder needs administrator action."""
     from core.timelapse_manifest import _root, ManifestUnavailable
-    from .timelapse_removal import _active, _matches, _storage, original_root
+    from .timelapse_removal import _active, matches_copy, original_root
     from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
     reason = getattr(error, 'reason', 'retirement_unavailable')
     if reason not in ('object_changed', 'ownership_changed', 'removal_unverified', 'removal_interrupted'):
@@ -118,13 +123,13 @@ def _pause_unverified(db, root, identifier, nonce, error):
         return reason
     try:
         with _root(root) as (_, identity), acquire_media_guard(root, identifier, create=False) as guard:
-            if original_root(life, identity):
+            active = _active(db, life)
+            copied = matches_copy(active, life, guard, identity)
+            if not copied and original_root(life, identity):
                 if saved:
                     db.execute(leftovers.delete().where(pending))
                 return reason
-            active = _active(db, life)
-            storage = _storage(life, guard, identity)
-            moved = not _matches(active, storage) if active else life['root_inode'] != identity.inode
+            moved = not copied if active else life['root_inode'] != identity.inode
             permissions = all(life['root_' + k] == getattr(identity, k) for k in ('uid', 'gid', 'mode'))
     except (MediaGuardUnavailable, OSError, ManifestUnavailable):
         return reason

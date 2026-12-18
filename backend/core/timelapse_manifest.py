@@ -16,6 +16,10 @@ MAX_SIGNED = (1 << 63) - 1
 class ManifestUnavailable(RuntimeError):
     """Fixed refusal without leaking file names or filesystem details."""
 
+class MemberMismatch(ManifestUnavailable):
+    """A stat result proved a type, ownership, permission or link mismatch."""
+    reason = 'object_changed'
+
 @dataclass(frozen=True)
 class ObjectIdentity:
     relative_path: str
@@ -44,7 +48,7 @@ def _refuse():
 def _facts(path, value):
     kind = 'file' if stat.S_ISREG(value.st_mode) else 'directory' if stat.S_ISDIR(value.st_mode) else None
     if kind is None:
-        _refuse()
+        raise MemberMismatch('Media identity could not be confirmed')
     fields = (value.st_dev,value.st_ino,value.st_uid,value.st_gid,value.st_mode,
               value.st_nlink,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
     if any(type(number) is not int or not 0 <= number <= MAX_SIGNED for number in fields) or value.st_ino == 0 or value.st_nlink == 0:
@@ -85,7 +89,7 @@ def _parts(value):
 
 def _owned(value, root):
     if value.device != root.device or (value.uid,value.gid) != (root.uid,root.gid) or value.mode & (stat.S_IWGRP | stat.S_IWOTH) or (value.kind == 'file' and value.link_count != 1):
-        _refuse()
+        raise MemberMismatch('Media identity could not be confirmed')
 
 
 @contextmanager

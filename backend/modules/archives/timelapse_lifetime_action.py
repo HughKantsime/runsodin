@@ -1,7 +1,7 @@
 """Internal sealed023 physical retirement. Routes remain separately contained."""
 from contextlib import contextmanager
 from dataclasses import replace
-from .timelapse_removal import confirmation, pins, release_refused, restore_pins
+from .timelapse_removal import confirmation, pins, release_refused, restore_pins, clear_copy_plans
 from .timelapse_recovery_evidence import validate_evidence
 from datetime import datetime,timezone
 import time,os,copy
@@ -102,9 +102,9 @@ def _foreign_collisions(db, identities, lifetime, operations, rows, scope):
         return candidates
     owners = {op['operation_id']: op['result_lifetime'] for op in operations}
     if all((r['device'], r['inode']) in identities for r in candidates):
-        from .timelapse_removal import confirmed_lifetimes, original_root
+        from .timelapse_removal import confirmed_lifetimes
         relevant = {owners.get(r['operation_id']) for r in candidates} | {lifetime}
-        if all(original_root(r, scope.identity) for r in confirmed_lifetimes(db, relevant)):
+        if not confirmed_lifetimes(db, relevant).first():
             return candidates
     required = {owners[row['operation_id']] for row in candidates} | {lifetime}
     roots = {r['lifetime_nonce']: r for r in _rows(db, lifetimes, lifetimes.c.lifetime_nonce.in_(required))}
@@ -403,6 +403,8 @@ def _complete(db,principal,plan):
     if plan['confirmation']:
         from .timelapse_removal import bind_plan
         bind_plan(db,plan['confirmation'],nonce)
+    else:
+        clear_copy_plans(db,nonce,plan['lifetimes'][0])
     for row in plan['objects']:
         if row['state']=='originally_absent':continue
         if row['state']!='retired' or not any(u['object_index']==row['object_index'] and u['phase']=='retired' for u in plan['unlinks']):_refuse('phase_uncertain')
@@ -501,7 +503,18 @@ def _copy_refusal(engine, evidence, tid, nonce, identity, guard, qfd, initial):
         yield
     except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
         confirmed = initial['confirmation']
-        if not confirmed or getattr(error, 'reason', 'object_changed') != 'object_changed':
+        if getattr(error, 'reason', None) != 'object_changed':
+            raise
+        if not confirmed:
+            # An original-disk refusal has no copy pins of its own to release.
+            try:
+                with _transaction(engine, evidence, tid, nonce, identity, guard=guard) as (db, _, actual):
+                    if not actual['confirmation']:
+                        clear_copy_plans(db, nonce, actual['lifetimes'][0])
+            except Exception as cleanup_error:
+                import logging
+                logging.getLogger('odin.timelapse').warning(
+                    'Could not clear old recording plans (%s)', type(cleanup_error).__name__)
             raise
         if 'retry' not in confirmed:
             with _transaction(engine, evidence, tid, nonce, identity, guard=guard) as (db, _, actual):
