@@ -60,7 +60,18 @@ log = logging.getLogger(__name__)
 
 
 class PrusaLinkOutcomeUnknown(RuntimeError):
-    """A start request may have reached the printer without an answer."""
+    """A start request may have reached the printer without a definite answer."""
+
+
+def start_confirmed(reply, unknown):
+    """Only an explicit rejection makes it safe to release the dispatch claim."""
+    status = getattr(reply, "status_code", None)
+    if type(status) is int:
+        if status == 204:
+            return True
+        if status in (409, 404, 401, 403):
+            return False
+    raise unknown("The printer did not confirm whether the print started.")
 
 
 def remote_basename(filename):
@@ -337,7 +348,7 @@ class PrusaLinkPrinter:
         if isinstance(entries, list):
             for entry in entries:
                 if (isinstance(entry, dict) and entry.get("available") is True
-                        and entry.get("read_only", False) is False):
+                        and entry.get("read_only") is not True):
                     path = _storage_path(entry.get("path"))
                     if path:
                         return path
@@ -361,7 +372,7 @@ class PrusaLinkPrinter:
             kwargs["auth"] = HTTPDigestAuth(self.username, self.password)
         return url, kwargs
 
-    def upload_file(self, local_path, remote_filename, *, storage):
+    def upload_file(self, local_path, remote_filename, *, storage, printer_id=None):
         target = self._file_target(storage, remote_filename)
         if not target:
             return False
@@ -373,6 +384,8 @@ class PrusaLinkPrinter:
                     "Content-Length": str(os.fstat(handle.fileno()).st_size),
                     "Print-After-Upload": "?0", "Overwrite": "?1",
                 })
+                log.info("PrusaLink printer %s: uploading %s with overwrite enabled",
+                         printer_id, remote_basename(remote_filename))
                 return _http.put(url, data=handle, timeout=120, **kwargs).status_code == 201
         except Exception as exc:
             log.warning("PrusaLink upload failed (%s)", type(exc).__name__)
@@ -384,9 +397,10 @@ class PrusaLinkPrinter:
             return False
         url, kwargs = target
         try:
-            return _http.post(url, timeout=self.timeout, **kwargs).status_code == 204
+            reply = _http.post(url, timeout=self.timeout, **kwargs)
         except Exception as exc:
             raise PrusaLinkOutcomeUnknown("No answer to the start request") from exc
+        return start_confirmed(reply, PrusaLinkOutcomeUnknown)
 
     def upload_and_print(self, local_path: str, remote_filename: str = None) -> bool:
         """Upload a .gcode/.bgcode file to PrusaLink and start printing immediately.

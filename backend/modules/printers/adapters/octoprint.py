@@ -31,18 +31,19 @@ from urllib.parse import quote, urlsplit
 import requests
 
 # One pinning policy for every HTTP device adapter: reuse it, never fork it.
-from modules.printers.adapters.prusalink import _PinnedRequests, remote_basename
+from modules.printers.adapters.prusalink import _PinnedRequests, remote_basename, start_confirmed
 from modules.printers.parsing.octoprint import parse_job, parse_printer
 
 _http = _PinnedRequests()
 log = logging.getLogger(__name__)
 
 _MAX_BODY = 1_048_576
+_MAX_NAME = 255
 _KEY = re.compile(r"[\x21-\x7e]+")
 
 
 class OctoPrintOutcomeUnknown(RuntimeError):
-    """The request may have reached OctoPrint but no answer came back (timeout, connection lost).
+    """The request may have reached OctoPrint but there was no definite answer.
 
     Distinct from a refusal: the server may have acted on it."""
 
@@ -81,10 +82,12 @@ class OctoPrintStatus:
     raw_data: Dict[str, Any] = field(default_factory=dict)  # the GET /api/printer body
 
 
-def _origin(host: object, port: object) -> Optional[str]:
-    """http://host:port from a configured host (optionally host:port or [v6]:port), else None."""
+def octoprint_address(host: object, port: object = 80) -> Optional[tuple[str, int]]:
+    """One HTTP address for the monitor, dispatch and their idle watch."""
     raw = str(host or "").strip()
-    if not raw or any(ord(c) <= 32 or ord(c) == 127 for c in raw):
+    if raw.lower().startswith("http://"):
+        raw = raw[7:]
+    if not raw or any(c in "/?#@\\" or ord(c) <= 32 or ord(c) == 127 for c in raw):
         return None
     if raw.count(":") > 1 and not raw.startswith("["):
         raw = f"[{raw}]"
@@ -99,6 +102,14 @@ def _origin(host: object, port: object) -> Optional[str]:
     use_port = parsed_port if parsed_port is not None else port
     if type(use_port) is not int or not 1 <= use_port <= 65535:
         return None
+    return hostname, use_port
+
+
+def _origin(host: object, port: object) -> Optional[str]:
+    address = octoprint_address(host, port)
+    if not address:
+        return None
+    hostname, use_port = address
     if ":" in hostname:
         hostname = f"[{hostname}]"
     return f"http://{hostname}:{use_port}"
@@ -242,12 +253,59 @@ class OctoPrintPrinter:
     # ------------------------------------------------------------------
     # job sending
     # ------------------------------------------------------------------
+    def upload_and_print(self, local_path: str, remote_filename: str = None) -> bool:
+        """POST /api/files/local (multipart file, select=true, print=true): upload and start.
+
+        Success only on HTTP 201 whose JSON says done=true. Anything else that was answered
+        (400, 409, 415, a malformed body) or never sent (no key, bad origin, ITAR block) returns
+        False. A request that was sent but got no answer (timeout, connection lost) raises
+        OctoPrintOutcomeUnknown: OctoPrint may have started the print."""
+        raw_name = remote_filename if remote_filename is not None else local_path
+        name = os.path.basename(str(raw_name).replace("\\", "/"))
+        if not name or len(name) > _MAX_NAME or any(ord(c) < 32 or ord(c) == 127 for c in name):
+            log.error("OctoPrint upload refused: unusable file name")
+            return False
+        try:
+            from modules.printers.adapters.multipart_stream import MultipartFileStream
+            with open(local_path, "rb") as handle:
+                stream = MultipartFileStream(
+                    fields=(("select", "true"), ("print", "true")),
+                    file_field="file",
+                    filename=name,
+                    fileobj=handle,
+                    file_content_type="application/octet-stream",
+                )
+                reply = self._call(
+                    "post", "/api/files/local", raise_unknown=True,
+                    data=stream,
+                    headers={"Content-Type": stream.content_type},
+                    timeout=120,
+                )
+        except OSError:
+            log.error("OctoPrint upload refused: local file unreadable")
+            return False
+        if reply is None:
+            log.error("OctoPrint upload not sent (%s): no key, unusable address or blocked destination", self.host)
+            return False
+        if reply.status_code != 201:
+            log.error("OctoPrint upload returned %s (%s)", reply.status_code, self.host)
+            return False
+        body = _json_object(reply)
+        if body is None or body.get("done") is not True:
+            log.error("OctoPrint upload not confirmed (%s): 201 without done=true", self.host)
+            return False
+        log.info("Uploaded and started %s on OctoPrint at %s", name, self.host)
+        return True
+
     def upload_file(self, local_path: str, remote_filename: str = None) -> bool:
+        return self.upload_for_start(local_path, remote_filename) is not None
+
+    def upload_for_start(self, local_path: str, remote_filename: str = None) -> Optional[str]:
         """Upload only. Even a lost reply cannot have started a print."""
         name = remote_basename(remote_filename if remote_filename is not None else os.fspath(local_path))
         if not name:
             log.error("OctoPrint upload refused: unusable file name")
-            return False
+            return None
         try:
             from modules.printers.adapters.multipart_stream import MultipartFileStream
             with open(local_path, "rb") as handle:
@@ -266,24 +324,28 @@ class OctoPrintPrinter:
                 )
         except OSError:
             log.error("OctoPrint upload refused: local file unreadable")
-            return False
+            return None
         if reply is None:
             log.error("OctoPrint upload not confirmed (%s)", self.host)
-            return False
+            return None
         if reply.status_code != 201:
             log.error("OctoPrint upload returned %s (%s)", reply.status_code, self.host)
-            return False
+            return None
         body = _json_object(reply)
         if body is None or body.get("done") is not True:
             log.error("OctoPrint upload not confirmed (%s): 201 without done=true", self.host)
-            return False
+            return None
         # Selecting the original name after a server rename could start an older file.
         files = body.get("files", {})
         local = files.get("local", {}) if isinstance(files, dict) else None
-        if not isinstance(local, dict) or any(local.get(key, name) != name for key in ("name", "path")):
-            log.error("OctoPrint saved a different file name")
-            return False
-        return True
+        if not isinstance(local, dict):
+            return None
+        saved = local.get("path", local.get("name", name))
+        if (not isinstance(saved, str) or remote_basename(saved) != saved
+                or local.get("name", saved) != saved):
+            log.error("OctoPrint returned an unusable file name")
+            return None
+        return saved
 
     def start_print(self, filename: str) -> bool:
         name = remote_basename(filename)
@@ -291,7 +353,8 @@ class OctoPrintPrinter:
             return False
         reply = self._call("post", "/api/files/local/" + quote(name, safe=""),
                            json={"command": "select", "print": True}, raise_unknown=True)
-        return reply is not None and reply.status_code == 204
+        # With raise_unknown, None means the request was blocked before sending.
+        return reply is not None and start_confirmed(reply, OctoPrintOutcomeUnknown)
 
     # ------------------------------------------------------------------
     # controls: POST /api/job, success only on 204

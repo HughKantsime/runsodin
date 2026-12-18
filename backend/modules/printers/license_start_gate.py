@@ -32,6 +32,21 @@ def create_license_gate(engine, *, job, claim_token, previous=None):
             return record_refusal(checked, 'exception:' + type(exc).__name__, 'Post-upload preparation raised an exception')
         return True
 
+    def before_upload():
+        # A snapshot can refuse early without consuming the one command admission.
+        refused = license_lock.printer_refusal(engine, job['printer_id'])
+        if refused is not None:
+            return license_refusal(refused)
+        callback = getattr(previous, 'before_upload', None)
+        if callback is not None and callback() is not True:
+            return _prior_refused(callback)
+        return True
+
+    def license_refusal(refused):
+        detail = refused.detail if isinstance(getattr(refused, 'detail', None), dict) else {}
+        return record_refusal(checked, detail.get('code', 'license_policy_unavailable'),
+                              license_lock.refusal_message(refused, outcome=False))
+
     def checked():
         nonlocal used
         with lock:
@@ -41,9 +56,7 @@ def create_license_gate(engine, *, job, claim_token, previous=None):
         refused = license_lock.admit_start(engine, printer_id=job['printer_id'], job_id=job['id'],
                                            claim_token=claim_token)
         if refused is not None:
-            detail = refused.detail if isinstance(getattr(refused, 'detail', None), dict) else {}
-            return record_refusal(checked, detail.get('code', 'license_policy_unavailable'),
-                                  license_lock.refusal_message(refused, outcome=False))
+            return license_refusal(refused)
         try:
             if previous is None or previous() is True:
                 return True
@@ -54,5 +67,6 @@ def create_license_gate(engine, *, job, claim_token, previous=None):
         return result
 
     checked.refusal = None
+    checked.before_upload = before_upload
     checked.prepare = prepare
     return checked

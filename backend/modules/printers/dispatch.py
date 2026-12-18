@@ -401,14 +401,41 @@ def _dispatch_moonraker(job_id: int, stored_path: str, remote_filename: str, cre
     return True, "Print started"
 
 
-def _upload_then_start(job_id, printer, make, stored_path, remote_filename, before_start, printer_id, **target):
+def _pre_upload_gate(before_start):
+    # Idle and license gates reserve their single-use actions for the command.
+    check = getattr(before_start, "before_upload", None)
+    if check is None:
+        return _prepare_post_upload_gate(before_start) and _post_upload_gate(before_start)
+    try:
+        return check() is True
+    except Exception as exc:
+        from modules.printers.dispatch_ams_gate import record_refusal
+        return record_refusal(before_start, "exception:" + type(exc).__name__, "The printer check failed.")
+
+
+def _upload_then_start(job_id, printer, make, stored_path, remote_filename, before_start, printer_id):
     from modules.printers.idle_start import IdleAttempt
     attempt = _automatic.get()
     if isinstance(attempt, IdleAttempt) and (
             not callable(before_start) or not callable(getattr(before_start, "prepare", None))):
         return False, NoStartMessage(attempt.refuse(printer_id, "missing_idle_check"))
+    if not _pre_upload_gate(before_start):
+        refusal = getattr(before_start, "refusal", None)
+        if isinstance(attempt, IdleAttempt) and not attempt.reason:
+            attempt.refuse(printer_id, getattr(refusal, "code", "start_check_failed"))
+        return False, NoStartMessage(getattr(refusal, "detail", "The printer is not ready. No file was sent."))
+    target = {}
+    if make == "PrusaLink":
+        storage = printer.writable_storage()
+        if not storage:
+            return False, NoStartMessage(attempt.refuse(printer_id, "starts_with_the_upload"))
+        target["storage"] = storage
     _ws(job_id, "uploading", f"Uploading {remote_filename} to {make}...")
-    if not printer.upload_file(stored_path, remote_filename, **target):
+    if make == "OctoPrint":
+        remote_filename = printer.upload_for_start(stored_path, remote_filename)
+    elif not printer.upload_file(stored_path, remote_filename, printer_id=printer_id, **target):
+        remote_filename = None
+    if not remote_filename:
         return False, NoStartMessage("The file upload was not confirmed. No print command was sent.")
     if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
         log.info("Job %s did not start. The uploaded file remains on the %s printer.", job_id, make)
@@ -426,11 +453,8 @@ def _dispatch_prusalink(job_id: int, stored_path: str, remote_filename: str, cre
     printer = dispatch_printer(creds)
     attempt = _automatic.get()
     if isinstance(attempt, IdleAttempt):
-        storage = printer.writable_storage()
-        if not storage:
-            return False, NoStartMessage(attempt.refuse(creds.get("printer_id"), "starts_with_the_upload"))
         return _upload_then_start(job_id, printer, "PrusaLink", stored_path, remote_filename,
-                                  before_start, creds.get("printer_id"), storage=storage)
+                                  before_start, creds.get("printer_id"))
 
     # Ordinary sends retain the hardware-tested combined request.
     if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):

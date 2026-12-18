@@ -382,7 +382,8 @@ def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 @pytest.mark.parametrize("protocol", ["prusalink", "octoprint"])
-@pytest.mark.parametrize("case", ["ready", "outside_print", "lost_watch", "busy", "lost_start", "lost_upload"])
+@pytest.mark.parametrize("case", ["ready", "busy_before", "outside_print", "lost_watch", "busy",
+                                  "lost_start", "lost_upload", 502, 504, 500, 200, 202, 302, 400, "malformed"])
 def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protocol, case, renewal, caplog):
     from modules.printers import dispatch_readiness, support_levels
     from modules.printers.models import Printer
@@ -411,6 +412,14 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
     publish()
     clear(db)
     events = []
+    printer_ids = []
+    send = getattr(dispatch, "_dispatch_" + protocol)
+
+    def capture(job_id, path, name, creds, **kwargs):
+        printer_ids.append(creds.get("printer_id"))
+        return send(job_id, path, name, creds, **kwargs)
+
+    monkeypatch.setattr(dispatch, "_dispatch_" + protocol, capture)
 
     def renew():
         events.append("renew")
@@ -418,7 +427,9 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
 
     def read(*args):
         events.append("read")
-        return dispatch_readiness.raw_status_is_idle(protocol, report(case == "outside_print" and "upload" in events))
+        busy = ((case == "busy_before" and events.count("read") == 2)
+                or (case == "outside_print" and "upload" in events))
+        return dispatch_readiness.raw_status_is_idle(protocol, report(busy))
 
     def device(method, url, **kwargs):
         if method == "GET" and url.endswith("/api/v1/storage"):
@@ -429,11 +440,18 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
                 raise requests.Timeout()
             if case == "lost_watch":
                 live_state.stage_idle(owner, SimpleNamespace(raw_data=report(True)), protocol)
-            return Reply(201, {"done": True})
+            if protocol == "octoprint":
+                name = kwargs["data"].filename
+                return Reply(201, {"done": True, "files": {"local": {"name": name, "path": name}}})
+            return Reply(201)
         assert method == "POST"
         events.append("start")
         if case == "lost_start":
             raise requests.Timeout()
+        if isinstance(case, int):
+            return Reply(case)
+        if case == "malformed":
+            return Reply("204")
         return Reply(409 if case == "busy" else 204)
 
     monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
@@ -445,17 +463,21 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
     try:
         quiet_dispatch.retry_quiet_dispatches()
         assert marker(db) is None
-        count = {"lost_upload": 2, "lost_watch": 3, "outside_print": 4}.get(case, 5)
-        assert events == ["read", "upload", "renew", "read", "start"][:count]
+        assert printer_ids == [59]
+        count = {"busy_before": 2, "lost_upload": 3, "lost_watch": 4, "outside_print": 5}.get(case, 6)
+        assert events == ["read", "read", "upload", "renew", "read", "start"][:count]
         assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == ("printing" if case == "ready" else "scheduled")
         claim = db.scalar(text("SELECT state FROM printer_dispatch_claims WHERE job_id=53"))
-        assert claim == {"ready": "accepted", "lost_start": "uncertain"}.get(case)
-        if case == "lost_start":
+        uncertain = isinstance(case, int) or case in ("lost_start", "malformed")
+        assert claim == ("uncertain" if uncertain else "accepted" if case == "ready" else None)
+        if uncertain:
             db.rollback()
             idle_start.defer_bookings(engine, [59])
             assert marker(db)["idle_start"]
             quiet_dispatch.retry_quiet_dispatches()
             assert events.count("upload") == events.count("start") == 1
+            assert printer_ids == [59]
+            assert db.scalar(text("SELECT state FROM printer_dispatch_claims WHERE job_id=53")) == "uncertain"
         if case in ("outside_print", "lost_watch"):
             assert caplog.text.count("uploaded file remains") == 1
     finally:
@@ -467,9 +489,8 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
                                      Reply(200, [{"path": "/usb", "available": True, "read_only": True}]),
                                      Reply(200, [{"path": "/../usb", "available": True}]),
                                      Reply(200, [{"path": "/usb", "available": "true"}])])
-@pytest.mark.parametrize("when", ["booking", "replay"])
 def test_prusalink_without_storage_never_uploads(
-        review_db, tmp_path, monkeypatch, pro_license, storage, when, caplog, renewal):
+        review_db, tmp_path, monkeypatch, pro_license, storage, caplog, renewal):
     from core.license_monitor import connection_fingerprint
     from core.monitor_observations import ObservationPublisher
 
@@ -484,17 +505,16 @@ def test_prusalink_without_storage_never_uploads(
 
     def device(method, url, **kwargs):
         requests_sent.append((method, url))
-        if when == "replay" and len(requests_sent) == 1:
-            return Reply(200, [{"path": "/local", "available": True}])
         return storage
 
     monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
     monkeypatch.setattr("core.webhook_utils.device_request", device)
     assert scheduler.run_scheduler(db).scheduled_count == 1
-    assert bool(marker(db)) == (when == "replay")
+    assert marker(db)["idle_start"] and not requests_sent
     quiet_dispatch.retry_quiet_dispatches()
     assert marker(db) is None and "starts_with_the_upload" in caplog.text
-    assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")] * (2 if when == "replay" else 1)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")]
     assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
     assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
 

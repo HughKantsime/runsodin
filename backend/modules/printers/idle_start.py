@@ -76,7 +76,7 @@ def now_utc():
     return datetime.now(timezone.utc)
 
 
-def _reason(db, printer_id, attempt, admitting):
+def _reason(db, printer_id, attempt, admitting, before_upload):
     from modules.printers.models import Printer
     from modules.printers.plate_clear import current_plate_confirmations, select_plate_clear
 
@@ -123,16 +123,16 @@ def _reason(db, printer_id, attempt, admitting):
     if attempt is not None:
         if admitting:
             attempt.admitted = stamp
-        elif not stamp.renews(attempt.admitted):
+        elif not stamp.renews(attempt.admitted) and not (before_upload and stamp == attempt.admitted):
             return "monitoring_not_renewed"
         if shutdown.get().is_set():
             return "shutting_down"
 
 
-def refusal(conn, printer_id, *, attempt=None, admitting=False):
+def refusal(conn, printer_id, *, attempt=None, admitting=False, before_upload=False):
     try:
         with Session(bind=conn) as db:
-            reason = _reason(db, printer_id, attempt, admitting)
+            reason = _reason(db, printer_id, attempt, admitting, before_upload)
             if attempt is not None and not reason:
                 from core.scheduler_settings import is_in_quiet_hours
                 if is_in_quiet_hours(conn):
@@ -152,20 +152,6 @@ def defer_bookings(engine, printer_ids):
             with engine.begin() as conn:
                 if not idle_start_enabled(conn):
                     return
-                if refusal(conn, pid):
-                    continue
-                kind = conn.scalar(text("SELECT api_type FROM printers WHERE id=:id"), {"id": pid})
-                if kind.strip().lower() != "prusalink":
-                    mark_deferred(conn, pid, after_plate_clear=True, idle_start=True)
-                    continue
-                info = _get_printer_info(pid, connection=conn)
-            # Probe outside the transaction. Dispatch discovers storage again just
-            # before PUT, so a stale marker can never authorize a combined send.
-            from modules.printers.adapters.prusalink import dispatch_printer
-            if not info or not dispatch_printer(info).writable_storage():
-                IdleAttempt().refuse(pid, "starts_with_the_upload")
-                continue
-            with engine.begin() as conn:
                 if not refusal(conn, pid):
                     mark_deferred(conn, pid, after_plate_clear=True, idle_start=True)
         except Exception as exc:
@@ -189,7 +175,7 @@ def start_gate(engine, printer_id, previous, creds, attempt):
             return reject("monitoring_not_renewed")
         return prior(getattr(previous, "prepare", None))
 
-    def checked():
+    def checked(*, before_upload=False):
         try:
             # Bambu's capability gate already acquires a fresh MQTT report
             # after upload and checks its age again at the command.
@@ -197,11 +183,13 @@ def start_gate(engine, printer_id, previous, creds, attempt):
             if creds["api_type"] != "bambu" and bounded_status_is_idle(creds, deadline) is not True:
                 return reject("live_read_failed")
             with engine.connect() as conn:
-                message = refusal(conn, printer_id, attempt=attempt)
+                message = refusal(conn, printer_id, attempt=attempt, before_upload=before_upload)
             if message:
                 return record_refusal(checked, "idle_start", message)
             if time.monotonic() >= deadline:
                 return reject("live_read_expired")
+            if before_upload:
+                return True
             # The staggered start was reserved before the upload and the wait. Count from here.
             from core.auto_start_gap import record_start
             record_start(engine, automatic=False)
@@ -217,6 +205,8 @@ def start_gate(engine, printer_id, previous, creds, attempt):
         attempt.reason = attempt.reason or getattr(checked.refusal, "code", None) or "start_check_failed"
         return False
 
+    # Only the command check waits for renewal and stamps the staggered start.
+    checked.before_upload = lambda: checked(before_upload=True)
     checked.prepare = prepare
     checked.refusal = None
     return checked

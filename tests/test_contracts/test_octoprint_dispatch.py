@@ -1,6 +1,8 @@
 """OctoPrint dispatch: refused without the Experimental opt-in, allowed with it, explicit routing
 (never the PrusaLink fallthrough), and both HTTP adapters that can check again between upload and start."""
 from contextlib import nullcontext
+from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -64,6 +66,26 @@ def test_application_key_loads_from_the_stored_credential(review_db, tmp_path, m
     assert 'username' not in info and 'password' not in info
 
 
+@pytest.mark.parametrize('address,host,port', [
+    ('octopi.local', 'octopi.local', 80), ('octopi.local:5000', 'octopi.local', 5000),
+    ('http://octopi.local', 'octopi.local', 80), ('http://octopi.local:5000', 'octopi.local', 5000),
+    ('[::1]:5000', '::1', 5000),
+])
+def test_monitor_matches_dispatch_address(review_db, tmp_path, monkeypatch, address, host, port):
+    from core.license_monitor import connection_fingerprint
+    from modules.printers.monitors.live_state import stage_idle
+    configure_dispatch(review_db, tmp_path, monkeypatch, protocol='octoprint')
+    review_db.execute(text('UPDATE printers SET api_host=:host WHERE id=59'), {'host': address})
+    review_db.commit()
+    info = dispatch._get_printer_info(59)
+    assert (info['ip'], info['port']) == (host, port)
+    owner = SimpleNamespace(host=address, client=octoprint.OctoPrintPrinter(address))
+    status = SimpleNamespace(raw_data={'state': {'flags': {'operational': True, 'ready': True}}})
+    stage_idle(owner, status, 'octoprint')
+    assert owner._idle_target == connection_fingerprint(info['api_type'], info['ip'], info['port'], None)
+    assert owner.client.base_url == octoprint.OctoPrintPrinter(info['ip'], info['port']).base_url
+
+
 @pytest.mark.parametrize('api_type', ['octoprint', 'prusalink', 'moonraker', 'bambu'])
 def test_routing_is_explicit_per_type(monkeypatch, api_type):
     from modules.printers import dispatch
@@ -105,6 +127,7 @@ def device(monkeypatch, tmp_path):
 @pytest.mark.parametrize('kind', ['octoprint', 'prusalink'])
 def test_split_upload_then_gate_then_start(device, kind, caplog):
     caplog.set_level('INFO', logger='odin.dispatch')
+    caplog.set_level('INFO', logger=prusalink.__name__)
     name = 'part #1+é.gcode'
     encoded = 'part%20%231%2B%C3%A9.gcode'
     events = []
@@ -140,7 +163,7 @@ def test_split_upload_then_gate_then_start(device, kind, caplog):
 
     def gate():
         events.append('gate')
-        return allowed
+        return allowed or 'upload' not in events
 
     gate.prepare = lambda: events.append('prepare') or True
     for allowed in (True, False):
@@ -152,11 +175,76 @@ def test_split_upload_then_gate_then_start(device, kind, caplog):
         finally:
             dispatch._automatic.reset(token)
         assert ok is allowed
-        assert events == ['upload', 'prepare', 'gate'] + (['start'] if allowed else [])
+        assert events == ['prepare', 'gate', 'upload', 'prepare', 'gate'] + (['start'] if allowed else [])
         assert [r.method for r in device.requests] == (
             ['POST'] if kind == 'octoprint' else ['GET', 'PUT']) + (['POST'] if allowed else [])
     assert 'no print command was sent' in message
     assert caplog.text.count('uploaded file remains') == 1
+    if kind == 'prusalink':
+        assert caplog.text.count(f'printer 59: uploading {name} with overwrite enabled') == 2
+
+
+@pytest.mark.parametrize('kind', ['octoprint', 'prusalink'])
+@pytest.mark.parametrize('refused', ['prepare', 'gate'])
+def test_pre_upload_refusal_sends_nothing(device, kind, refused):
+    def gate():
+        return refused != 'gate'
+    gate.prepare = lambda: refused != 'prepare'
+    token = dispatch._automatic.set(idle_start.IdleAttempt() if kind == 'prusalink' else None)
+    try:
+        ok, message = getattr(dispatch, '_dispatch_' + kind)(1, device.path, 'job.gcode', device.creds,
+                                                            before_start=gate)
+    finally:
+        dispatch._automatic.reset(token)
+    assert not ok and isinstance(message, dispatch.NoStartMessage)
+    assert not device.requests
+
+
+@pytest.mark.parametrize('locked', [True, False])
+def test_license_check_before_upload_preserves_single_use_admission(device, monkeypatch, locked):
+    from core import license_lock
+    from modules.printers.license_start_gate import create_license_gate
+    events = []
+    monkeypatch.setattr(license_lock, 'enabled', lambda: True)
+    def snapshot(engine, pid):
+        events.append('check')
+        return SimpleNamespace(detail={'message': 'Printer locked.'}) if locked else None
+    monkeypatch.setattr(license_lock, 'printer_refusal', snapshot)
+    monkeypatch.setattr(license_lock, 'admit_start', lambda *a, **k: events.append('admit'))
+    gate = create_license_gate(None, job={'id': 1, 'printer_id': 59}, claim_token='example')
+    device.routes['POST', '/api/files/local'] = lambda r: events.append('upload') or Reply(201, {'done': True})
+    device.routes['POST', '/api/files/local/job.gcode'] = lambda r: events.append('start') or Reply(204)
+    ok, _ = dispatch._dispatch_octoprint(1, device.path, 'job.gcode', device.creds, before_start=gate)
+    assert ok is not locked
+    assert events == (['check'] if locked else ['check', 'upload', 'admit', 'start'])
+    assert len(device.requests) == (0 if locked else 2)
+
+
+@pytest.mark.parametrize('original,local,saved', [
+    ('.hidden.gcode', {'name': 'hidden.gcode'}, 'hidden.gcode'),
+    ('two parts.gcode', {'path': 'two_parts.gcode'}, 'two_parts.gcode'),
+    ('part.gcode', {'name': 'part.gcode', 'path': 'part.gcode'}, 'part.gcode'),
+    ('part.gcode', {'name': 'new #1.gcode', 'path': 'new #1.gcode'}, 'new #1.gcode'),
+])
+def test_selects_saved_filename(device, original, local, saved):
+    path = '/api/files/local/' + quote(saved, safe='')
+    device.routes['POST', '/api/files/local'] = Reply(201, {'done': True, 'files': {'local': local}})
+    device.routes['POST', path] = Reply(204)
+    assert dispatch._dispatch_octoprint(1, device.path, original, device.creds) == (True, 'Print started')
+    assert [r.path for r in device.requests] == ['/api/files/local', path]
+    assert device.requests[0].kwargs['data'].filename == original
+
+
+@pytest.mark.parametrize('local', [
+    {'name': 'file.gcode', 'path': 'sub/file.gcode'}, {'name': r'sub\file.gcode'},
+    {'name': 'file.gcode', 'path': 'other.gcode'}, {'path': None}, {'name': ''}, {'name': '..'},
+    {'name': 'bad\n.gcode'}, {'path': 'bad\x85.gcode'}, {'path': 'x' * 256},
+])
+def test_invalid_saved_filename_never_selects_original(device, local):
+    device.routes['POST', '/api/files/local'] = Reply(201, {'done': True, 'files': {'local': local}})
+    ok, message = dispatch._dispatch_octoprint(1, device.path, 'part.gcode', device.creds)
+    assert not ok and isinstance(message, dispatch.NoStartMessage)
+    assert len(device.requests) == 1
 
 
 @pytest.mark.parametrize('send', [dispatch._dispatch_octoprint, dispatch._dispatch_prusalink])
@@ -199,7 +287,8 @@ def test_prusalink_digest_and_exact_success_codes(device):
     device.routes['PUT', path] = Reply(200)
     assert printer.upload_file(device.path, 'dir/example.gcode', storage=storage) is False
     device.routes['POST', path] = Reply(201)
-    assert printer.start_print(r'dir\example.gcode', storage=storage) is False
+    with pytest.raises(prusalink.PrusaLinkOutcomeUnknown):
+        printer.start_print(r'dir\example.gcode', storage=storage)
     assert [r.path for r in device.requests] == ['/api/v1/storage', path, path]
     for request in device.requests:
         assert isinstance(request.kwargs['auth'], requests.auth.HTTPDigestAuth)
@@ -207,6 +296,23 @@ def test_prusalink_digest_and_exact_success_codes(device):
     device.routes['POST', path] = requests.Timeout()
     with pytest.raises(prusalink.PrusaLinkOutcomeUnknown):
         printer.start_print('example.gcode', storage=storage)
+
+
+@pytest.mark.parametrize('status', [401, 403, 404, 409])
+def test_prusalink_explicit_refusal(device, status):
+    device.routes['POST', '/api/v1/files/local/example.gcode'] = Reply(status)
+    printer = prusalink.PrusaLinkPrinter(HOST, api_key='k')
+    assert printer.start_print('example.gcode', storage='/local') is False
+    assert len(device.requests) == 1
+
+
+@pytest.mark.parametrize('flags', [{}, {'read_only': None}, {'read_only': False}])
+def test_prusalink_accepts_available_storage_unless_read_only(device, flags):
+    device.routes['GET', '/api/v1/storage'] = Reply(200, [
+        {'path': '/locked', 'available': True, 'read_only': True},
+        {'path': '/usb', 'available': True, **flags},
+    ])
+    assert prusalink.PrusaLinkPrinter(HOST, api_key='k').writable_storage() == '/usb'
 
 
 @pytest.mark.parametrize('name', ['bad\n.gcode', 'bad\x7f.gcode', 'x' * 256, 'dir/', '..', ''])

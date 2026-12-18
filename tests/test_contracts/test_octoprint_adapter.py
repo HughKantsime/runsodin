@@ -241,8 +241,18 @@ def test_upload_success_on_201_done_true_with_the_documented_request(octo, gcode
     assert sent[0][3] == expected
 
 
+def test_legacy_upload_and_print_still_selects_and_starts(octo, gcode):
+    octo.routes['POST', '/api/files/local'] = Reply(201, CREATED)
+    assert client().upload_and_print(str(gcode), 'gear.gcode') is True
+    request, = octo.requests
+    assert request.kwargs['data'].fields == (('select', 'true'), ('print', 'true'))
+    octo.routes['POST', '/api/files/local'] = requests.Timeout()
+    with pytest.raises(adapter_module.OctoPrintOutcomeUnknown):
+        client().upload_and_print(str(gcode), 'gear.gcode')
+
+
 @pytest.mark.parametrize('reply', [
-    Reply(201, {'done': True, 'files': {'local': {'name': 'another.gcode'}}}),
+    Reply(201, {'done': True, 'files': {'local': {'name': 'dir/another.gcode'}}}),
     Reply(200, CREATED), Reply(202, CREATED), Reply(204, raw=b''),
     Reply(201, {'files': {}, 'done': False}), Reply(201, {'files': {}}), Reply(201, {'done': 'true'}),
     Reply(201, {'done': 1}), Reply(201, raw=b'{'), Reply(201, raw=b'[]'),
@@ -264,10 +274,18 @@ def test_only_a_lost_start_reply_is_uncertain(octo, gcode, failure):
     assert [r.path for r in octo.requests] == ['/api/files/local', '/api/files/local/gear.gcode']
 
 
-@pytest.mark.parametrize('status', [200, 201, 202, 409, 500])
-def test_start_rejects_every_reply_other_than_no_content(octo, status):
+@pytest.mark.parametrize('status', [401, 403, 404, 409])
+def test_start_refused(octo, status):
     octo.routes['POST', '/api/files/local/gear.gcode'] = Reply(status)
     assert client().start_print('gear.gcode') is False
+    assert len(octo.requests) == 1
+
+
+@pytest.mark.parametrize('status', [200, 201, 202, 302, 400, 500, 502, 504, None, 204.0, '409'])
+def test_ambiguous_start_reply(octo, status):
+    octo.routes['POST', '/api/files/local/gear.gcode'] = Reply(status)
+    with pytest.raises(adapter_module.OctoPrintOutcomeUnknown):
+        client().start_print('gear.gcode')
     assert len(octo.requests) == 1
 
 

@@ -63,7 +63,13 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
 
     # Parse host:port
     host, port = api_host, (3030 if api_type == "elegoo" else 80)
-    if ":" in api_host:
+    if api_type == "octoprint":
+        from modules.printers.adapters.octoprint import octoprint_address
+        address = octoprint_address(api_host)
+        if not address:
+            return None
+        host, port = address
+    elif ":" in api_host:
         h, p = api_host.rsplit(":", 1)
         try:
             host, port = h, int(p)
