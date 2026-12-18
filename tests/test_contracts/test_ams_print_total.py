@@ -61,9 +61,9 @@ def start(engine, *, weights=(9.97, 395.23), mapping=(5, 0), percentages=None, i
     return saved
 
 
-def finish(engine, saved, end, status='completed', identities=None, job_id=87):
+def finish(engine, saved, end, status='completed', identities=None, job_id=87, *, repeats=2):
     from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
-    for _ in range(2):
+    for _ in range(repeats):
         record_job_ended(1, 'Fixture', 129, job_id, status, {'_ams_remain': end, '_ams_identity': identities or {}},
                          saved, lambda **kw: None)
     return rows(engine, 'SELECT p.filament_used_g,a.filament_used_grams,a.accounting_state,a.accounting_reason,'
@@ -278,39 +278,69 @@ def test_confirmed_manual_print_end_charges_once(attempt, monkeypatch, caller):
             3, 3, 10, 'sliced_confirmed')
 
 
-@pytest.mark.parametrize('end,operator_grams', [(None, 3), (79, 3), (77, 3), (79, 5)])
-def test_operator_completion_charges_once_even_without_an_ams_end(attempt, monkeypatch, end, operator_grams):
+def ledger_state(engine):
+    return (rows(engine, 'SELECT * FROM spool_usage ORDER BY id'),
+            rows(engine, 'SELECT * FROM print_filament_evidence ORDER BY id'),
+            rows(engine, 'SELECT id,remaining_weight_g FROM spools ORDER BY id'))
+
+
+@pytest.mark.parametrize('source,charges,status', [
+    ('operator_complete', {17: 3}, 'completed'),
+    ('operator_complete', {16: 3, 17: 1}, 'completed'),
+    ('archive', {16: 3}, 'completed'),
+    ('operator_complete', {16: 3}, 'failed'),
+])
+def test_late_ams_end_cannot_confirm_an_ineligible_charge(attempt, source, charges, status):
+    from core.filament_ledger import record_print_usage
+    from core.print_attempts import sqlalchemy_runner
+    saved = start(attempt, weights=(3,), mapping=(5,))
+    with attempt.begin() as c:
+        assert record_print_usage(sqlalchemy_runner(c), 129, source=source, grams_by_spool=charges).deducted
+    before = ledger_state(attempt)
+    assert [(row.spool_id, row.weight_used_g) for row in before[0]] == sorted(charges.items())
+    result = finish(attempt, saved, {6: 79}, status)
+    assert result[:4] == (10, 10, 'accounted', 'attempt_already_accounted')
+    assert not result[4]
+    assert ledger_state(attempt) == before
+
+
+@pytest.mark.parametrize('end,sliced,operator_grams,confirmed', [
+    (None, 3, 3, False), (79, 3, 3, True), (77, 3, 3, False), (79, 3, 5, False),
+    (79, 2.35, 2.35, True), (79, 0.3, 0.1 + 0.2, True),
+])
+def test_operator_completion_charges_once_even_without_an_ams_end(attempt, monkeypatch, end, sliced, operator_grams, confirmed):
     from core.registry import registry
     from modules.jobs.routes import jobs_lifecycle
     from modules.organizations.services import EducationPolicyService
     monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
     monkeypatch.setattr(jobs_lifecycle, 'get_usage_reporting', lambda db: 'none')
-    saved = start(attempt, weights=(3,), mapping=(5,))
+    saved = start(attempt, weights=(sliced,), mapping=(5,))
     with Session(attempt) as db:
-        if operator_grams != 3:
+        if operator_grams != sliced:
             # The current file can differ from the slice frozen at start.
             db.execute(text('UPDATE print_files SET filaments_json=:materials WHERE id=8'),
                        dict(materials=json.dumps([dict(slot=1, used_grams=operator_grams, type='PLA')])))
         for _ in range(2):
             jobs_lifecycle.complete_job(87, USER, db)
-    charge = rows(attempt, 'SELECT id,spool_id,weight_used_g FROM spool_usage')
-    assert [(spool, grams) for _, spool, grams in charge] == [(16, operator_grams)]
+    before = ledger_state(attempt)
+    assert [(row.spool_id, row.weight_used_g) for row in before[0]] == [(16, operator_grams)]
     if end is None:
         assert rows(attempt, 'SELECT status FROM print_jobs') == [('running',)]
         assert not rows(attempt, 'SELECT id FROM print_archives')
         return
-    result = finish(attempt, saved, {6: end})
-    assert result[2:4] == ('accounted', 'attempt_already_accounted')
-    if end == 79 and operator_grams == 3:
-        assert result[:2] == (10, 3)
-        entry, = json.loads(result[4])
-        assert (entry['spool_id'], entry['grams_used'], entry['measured_grams'], entry['quantity_provenance']) == (
-            16, 3, 10, 'sliced_confirmed')
-    else:
-        assert result[:2] == ((80 - end) * 10,) * 2
-        assert not result[4]
-    assert rows(attempt, 'SELECT id,spool_id,weight_used_g FROM spool_usage') == charge
-    assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
+    for _ in range(2):
+        result = finish(attempt, saved, {6: end}, repeats=1)
+        assert result[2:4] == ('accounted', 'attempt_already_accounted')
+        if confirmed:
+            assert result[:2] == (10, sliced)
+            entry, = json.loads(result[4])
+            assert (entry['spool_id'], entry['grams_used'], entry['measured_grams'], entry['quantity_provenance']) == (
+                16, sliced, 10, 'sliced_confirmed')
+        else:
+            assert result[:2] == ((80 - end) * 10,) * 2
+            assert not result[4]
+        assert ledger_state(attempt) == before
+        assert not rows(attempt, 'SELECT id FROM filament_delivery_outbox')
 
 
 @pytest.mark.parametrize('end,reading,target', [(80, 0, 11), (79, 10, 11), (79, 10, 17)])

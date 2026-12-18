@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from core.db_utils import _postgres_placeholders
 from core.spoolman_settings import usage_reporting_server
 
@@ -685,7 +685,7 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     # cannot be attributed to this print -- reconcile instead of deducting twice.
     from core import filament_ledger
     ledger_run = _ledger_runner(connection)
-    single = next(iter(consumption.values())) if len(allocations) == 1 else None
+    single = next(iter(consumption.values()), None) if len(allocations) == 1 else None
     confirmed = single is not None and single['quantity_provenance'] == 'sliced_confirmed'
     prior = filament_ledger.prior_attempt_usage(ledger_run, scheduled_job_id, print_job_id)
     prior_status = _prior_accounting_status(prior)
@@ -693,10 +693,10 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         if multi_ams and prior_status[0] == 'accounted':
             execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))
         elif prior == filament_ledger.MARKER and confirmed:
-            # A late AMS reading can confirm only the exact charge made by /complete.
             usage = filament_ledger.existing_rows_for_print(ledger_run, scheduled_job_id, print_job_id)
             if (len(usage) == 1 and usage[0]['source'] == 'operator_complete'
-                    and usage[0]['spool_id'] == single['spool_id'] and usage[0]['grams'] == total):
+                    and usage[0]['spool_id'] == single['spool_id']
+                    and _same_ledger_grams(usage[0]['grams'], total)):
                 result = [dict(spool_id=single['spool_id'], grams_used=total, quantity_provenance='sliced_confirmed',
                                measured_grams=measured_grams)]
                 execute(connection, 'UPDATE print_archives SET filament_used_grams=?,consumption_json=? WHERE id=?',
@@ -752,7 +752,7 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         result.append({'spool_id': spool_id, 'grams_used': grams,
                        'quantity_provenance': consumption[spool_id]['quantity_provenance'],
                        'inventory_shortfall_g': entry['shortfall_g'], 'remaining_unknown': entry['remaining_g'] is None})
-    if confirmed:
+    if confirmed and result:
         result[0]['measured_grams'] = measured_grams
     if multi_ams or confirmed:
         # The physical print keeps the raw reading. Archive reports use the
@@ -762,6 +762,14 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
             (json.dumps(result, allow_nan=False), archive_id))
     return ('reconciliation_required', 'inventory_shortfall', result) if has_shortfall else ('accounted', None, result)
+
+
+def _same_ledger_grams(charged, total):
+    """Ledger doubles reliably preserve 15 significant decimal digits."""
+    if type(charged) not in (int, float, Decimal):
+        return False
+    context = Context(prec=15)
+    return context.create_decimal(str(charged)) == context.create_decimal(str(total))
 
 
 def queue_spoolman_deduction(run, print_job_id, deduction):
