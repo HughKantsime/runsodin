@@ -30,7 +30,7 @@ from modules.printers.telemetry.bambu.adapter import (
     BambuAdapterConfig,
     BambuTelemetryAdapter,
 )
-from modules.printers.telemetry.bambu.project_reply import ProjectNotSent, ProjectRejected
+from modules.printers.telemetry.bambu.project_reply import ProjectNotSent, ProjectOutcomeUnknown, ProjectRejected
 from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
 from modules.printers.telemetry.bambu.raw import BambuPrintSection
 from modules.printers.telemetry.bambu.status_view import BambuV2StatusView
@@ -190,7 +190,7 @@ def run_command(
                 if method_name != "start_print" or not callable(before_command) or before_command() is not True:
                     return False
             return bool(method(*args, **kwargs))
-        except ProjectRejected:
+        except (ProjectRejected, ProjectOutcomeUnknown):
             raise
         except Exception:
             logger.warning("Printer command outcome could not be confirmed")

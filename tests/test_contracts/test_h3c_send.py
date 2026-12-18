@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.ams_source_inspection import inspect_ams_sources
 from modules.printers import dispatch, dispatch_acquisition, dispatch_ams_gate
+from modules.printers.dispatch import _notify_start_outcome
 from modules.printers.nozzle_capability import installed_nozzles
 from modules.printers.telemetry.bambu.ams_acquisition_collector import RawAMSAcquisitionCollector
 from modules.printers.telemetry.bambu.ams_acquisition_session import _valid_snapshot
@@ -231,12 +232,22 @@ def test_offline_plate_checks_without_opt_in(target, review_db, problem, reason)
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'empty_tray', 'external_after_upload', 'live_external_only', 'external_matching', 'external_matching_integer_id', 'cached_external_only', 'changed_tool'])
+@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'reply_disconnect', 'empty_tray', 'external_after_upload', 'live_external_only', 'external_matching', 'external_matching_integer_id', 'cached_external_only', 'changed_tool'])
 def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, outcome):
     from modules.printers.telemetry.bambu import ftp_upload, project_reply
     from tests.test_contracts.test_multi_source_ams_dispatch import transport
     path, report = target
     events = []
+    if outcome in ('no_reply', 'reply_disconnect'):
+        from unittest.mock import Mock
+        from modules.notifications import alert_dispatcher
+        review_db.execute(text('UPDATE jobs SET submitted_by=3 WHERE id=53'))
+        review_db.commit()
+        # Restore the real notification path disabled by configure_dispatch, up to delivery.
+        monkeypatch.setattr(dispatch, '_notify_start_outcome', _notify_start_outcome)
+        staged = Mock()
+        monkeypatch.setattr(alert_dispatcher, 'stage_alert', staged)
+        monkeypatch.setattr(alert_dispatcher, 'deliver_staged_alert', Mock())
     if outcome == 'auto':
         review_db.execute(text('UPDATE jobs SET ams_mapping=NULL WHERE id=53'))
         review_db.commit()
@@ -299,6 +310,9 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
     def local_reply(client, topic, publish, payload):
         def send(message):
             assert publish(message)
+            if outcome == 'reply_disconnect':
+                wire.on_disconnect(wire, None, 1)
+                return True
             if outcome == 'no_reply':
                 return True
             reply = {**message['print'], 'result': 'FAIL' if outcome in ('start_rejected', 'write_failed') else 'SUCCESS',
@@ -366,9 +380,9 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
         assert saved['attempt_id'] == handle['attempt_id']
         assert saved['phase'] == ('start_accepted' if ok else 'needs_reconciliation')
         message = saved['message']
-    elif outcome in ('colour_changed', 'no_reply'):
+    elif outcome in ('colour_changed', 'no_reply', 'reply_disconnect'):
         from modules.jobs.routes.jobs_lifecycle import dispatch_job_to_printer
-        if outcome == 'no_reply':
+        if outcome in ('no_reply', 'reply_disconnect'):
             # An unconfirmed start answers with the plain error; colour notes ride only on an accepted start.
             from fastapi import HTTPException
             with pytest.raises(HTTPException) as refused:
@@ -447,9 +461,21 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
     elif outcome in ('empty_tray', 'cached_external_only'):
         assert not ok and message == 'Position 9 is empty.'
         assert 'code=tray_material_unreported' in caplog.text and events == ['upload']
-    elif outcome == 'no_reply':
-        assert 'colour differs' not in message
-        assert not ok and 'reconciliation' in message and len(sent) == 1
+    elif outcome in ('no_reply', 'reply_disconnect'):
+        assert not ok and len(sent) == 1
+        if outcome == 'reply_disconnect':
+            expected_alert = ('Print start outcome is unknown: the printer connection dropped while waiting for its reply. '
+                              'Explicit reconciliation is required before retrying.')
+            assert message == expected_alert
+        else:
+            assert message == ('Printer command outcome is unknown; explicit reconciliation is required before retrying'
+                               '; Dispatch claim requires explicit reconciliation before retrying')
+            expected_alert = 'Print start outcome is unknown. Explicit reconciliation is required before retrying.'
+        staged.assert_called_once()
+        assert staged.call_args.kwargs['metadata'] == {'reason': 'adapter_unknown'}
+        assert staged.call_args.args[4] == expected_alert
+        assert review_db.execute(text('SELECT status,fail_notes FROM jobs WHERE id=53')).one() == ('scheduled', None)
+        assert review_db.execute(text('SELECT state FROM printer_dispatch_claims WHERE job_id=53')).scalar_one() == 'uncertain'
         assert not dispatch.dispatch_job(59, 53)[0]
         assert events == ['upload', 'start']
     elif outcome.endswith('rejected'):
@@ -1096,9 +1122,75 @@ def test_public_fixture_names():
     assert ECHO['md5'] == '0' * 32
 
 
+@pytest.fixture
+def reply_wire():
+    wire = SimpleNamespace(on_message=None, on_subscribe=None)
+    install_reply_callbacks(wire)
+    def subscribe(topic):
+        wire.on_subscribe(wire, None, 1, [0])
+        return 0, 1
+    wire.subscribe = subscribe
+    return wire
+
+
+def test_disconnect_wakes_pending_reply(reply_wire, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from modules.printers.telemetry.bambu import project_reply
+
+    waiting = Event()
+    class ReplyEvent(Event):
+        def wait(self, timeout=None):
+            waiting.set()
+            return super().wait(timeout)
+
+    monkeypatch.setattr(project_reply, 'Event', ReplyEvent)
+    payload = {'print': {'url': 'plate.3mf', 'sequence_id': '1'}}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        started = time.monotonic()
+        result = pool.submit(project_reply.publish_project, reply_wire, 'report', lambda _: True, payload, timeout=10)
+        assert waiting.wait(2)
+        reply_wire.on_disconnect(reply_wire, None, 1)
+        with pytest.raises(project_reply.ProjectOutcomeUnknown) as exc:
+            result.result(timeout=2)
+        assert str(exc.value) == 'MQTT disconnected while waiting for the H3C start reply.'
+        assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize('result', ['SUCCESS', 'FAIL'])
+def test_reply_before_disconnect_wins(reply_wire, result):
+    from modules.printers.telemetry.bambu.project_reply import ProjectRejected, publish_project
+    payload = {'print': {'command': 'project_file', 'url': 'plate.3mf', 'sequence_id': '1'}}
+    def send(message):
+        reply = {'print': {**message['print'], 'result': result}}
+        reply_wire.on_message(None, None, SimpleNamespace(topic='report', retain=False, payload=json.dumps(reply).encode()))
+        reply_wire.on_disconnect(reply_wire, None, 1)
+        return True
+
+    if result == 'SUCCESS':
+        assert publish_project(reply_wire, 'report', send, payload, timeout=0) is True
+    else:
+        with pytest.raises(ProjectRejected, match='H3C start reply: FAIL'):
+            publish_project(reply_wire, 'report', send, payload, timeout=0)
+
+
+def test_connected_reply_timeout_returns_false(reply_wire):
+    from modules.printers.telemetry.bambu.project_reply import publish_project
+    payload = {'print': {'url': 'plate.3mf', 'sequence_id': '1'}}
+    assert publish_project(reply_wire, 'report', lambda _: True, payload, timeout=0.01) is False
+
+
+def test_publish_failure_still_returns_false_on_disconnect(reply_wire):
+    from modules.printers.telemetry.bambu.project_reply import publish_project
+    def send(message):
+        reply_wire.on_disconnect(reply_wire, None, 1)
+        return False
+    assert publish_project(reply_wire, 'report', send, {'print': {'url': 'plate.3mf'}}, timeout=0) is False
+
+
 def test_reconnect_during_reply_wait_keeps_current_handlers():
     from unittest.mock import Mock
-    from modules.printers.telemetry.bambu.project_reply import publish_project
+    from modules.printers.telemetry.bambu.project_reply import ProjectOutcomeUnknown, publish_project
     normal, reconnected = Mock(), Mock()
     wire = SimpleNamespace(on_message=normal, on_subscribe=None)
     install_reply_callbacks(wire)
@@ -1111,7 +1203,11 @@ def test_reconnect_during_reply_wait_keeps_current_handlers():
         wire.on_message = reconnected
         wire.on_subscribe = reconnected
         return True
-    assert not publish_project(wire, 'report', send, {'print': {'url': 'plate.3mf', 'sequence_id': '1'}}, timeout=0)
+    started = time.monotonic()
+    with pytest.raises(ProjectOutcomeUnknown) as exc:
+        publish_project(wire, 'report', send, {'print': {'url': 'plate.3mf', 'sequence_id': '1'}}, timeout=10)
+    assert str(exc.value) == 'MQTT disconnected while waiting for the H3C start reply.'
+    assert time.monotonic() - started < 3
     assert wire.on_message is wire.on_subscribe is reconnected
     wire.on_message(wire, None, SimpleNamespace(payload=b'{"print":{"gcode_state":"IDLE"}}'))
     reconnected.assert_called_once()
@@ -1161,7 +1257,7 @@ def test_reconnected_client_cannot_acknowledge_previous_start(monkeypatch, proto
     from modules.printers.adapters import bambu
     from modules.printers.telemetry.bambu.adapter import BambuAdapterConfig
     from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
-    from modules.printers.telemetry.bambu.project_reply import publish_project
+    from modules.printers.telemetry.bambu.project_reply import ProjectOutcomeUnknown, publish_project
     monkeypatch.setattr('core.webhook_utils.device_connect_ip', lambda host, port: host)
     wire = Mock(on_message=None, on_subscribe=None)
     topic = 'device/test/report'
@@ -1189,7 +1285,8 @@ def test_reconnected_client_cannot_acknowledge_previous_start(monkeypatch, proto
         report({'print': {**payload['print'], 'result': 'SUCCESS'}})
         return True
     payload = {'print': {'command': 'project_file', 'url': 'plate.3mf', 'sequence_id': '1'}}
-    assert not publish_project(wire, topic, publish, payload, timeout=0)
+    with pytest.raises(ProjectOutcomeUnknown):
+        publish_project(wire, topic, publish, payload, timeout=0)
     assert (wire.on_message, wire.on_subscribe) == handlers
     report({'print': {'gcode_state': 'RUNNING'}})
     if protocol == 'legacy':

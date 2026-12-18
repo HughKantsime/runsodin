@@ -15,6 +15,10 @@ class ProjectNotSent(ProjectRejected):
     """The local transport could not submit the command."""
 
 
+class ProjectOutcomeUnknown(RuntimeError):
+    """The connection dropped after submission without a confirmed reply."""
+
+
 class ProjectReplies:
     """Permanent callbacks for a dispatch client, installed before its network loop starts."""
 
@@ -43,6 +47,7 @@ class ProjectReplies:
             with lock:
                 if self._active is not None:
                     self._active[1].put((None, None))
+                    self._active[2].set()
                 self._active = None
             if normal_disconnect is not None:
                 normal_disconnect(*args)
@@ -52,11 +57,11 @@ class ProjectReplies:
         client.on_disconnect = on_disconnect
 
     @contextmanager
-    def listening(self, observe, grants):
+    def listening(self, observe, grants, finished):
         with self._lock:
             if self._active is not None:
                 raise ProjectNotSent('An H3C start reply is already pending.')
-            self._active = (observe, grants)
+            self._active = (observe, grants, finished)
         try:
             yield
         finally:
@@ -72,14 +77,14 @@ class ProjectReplies:
 def publish_project(client, topic, publish, payload, *, timeout=5):
     command = payload['print']
     filename = command['url'].rsplit('/', 1)[-1]
-    received = Event()
+    finished = Event()
     submitted = Event()
-    accepted = False
+    accepted = None
     detail = ''
 
     def observe(_client, _userdata, message):
         nonlocal accepted, detail
-        if not submitted.is_set() or message.retain or message.topic != topic or len(message.payload) > 65536 or received.is_set():
+        if not submitted.is_set() or message.retain or message.topic != topic or len(message.payload) > 65536 or finished.is_set():
             return
         try:
             reply = json.loads(message.payload)['print']
@@ -100,12 +105,12 @@ def publish_project(client, topic, publish, payload, *, timeout=5):
             if isinstance(reason, str) and reason.upper() in {
                     'FILE_NOT_FOUND', 'FILE_NOT_EXIST', 'FILE_MISSING', 'INVALID_FILE', 'BUSY', 'PRINTER_BUSY'}:
                 detail += f' — {reason.upper()}'
-            received.set()
+            finished.set()
         except (TypeError, ValueError, KeyError, AttributeError):
             return
 
     grants = SimpleQueue()
-    with client.project_replies.listening(observe, grants):
+    with client.project_replies.listening(observe, grants, finished):
         try:
             rc, mid = client.subscribe(topic)
         except Exception as exc:
@@ -132,8 +137,11 @@ def publish_project(client, topic, publish, payload, *, timeout=5):
         submitted.set()
         if not publish(payload):
             return False
-        if not received.wait(timeout):
+        if client.project_replies.active(observe) and not finished.wait(timeout):
             return False  # Unknown outcome; dispatch keeps its reconciliation fence.
+        # A disconnect wakes the wait without replacing an earlier reply.
+        if accepted is None:
+            raise ProjectOutcomeUnknown("MQTT disconnected while waiting for the H3C start reply.")
         if not accepted:
             raise ProjectRejected(detail)
         return True

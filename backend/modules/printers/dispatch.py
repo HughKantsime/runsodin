@@ -25,12 +25,17 @@ import logging
 import time
 
 from core.print_payload_snapshot import PrintFileProblem, print_file_problem
-from modules.printers.telemetry.bambu.project_reply import ProjectRejected
+from modules.printers.telemetry.bambu.project_reply import ProjectOutcomeUnknown, ProjectRejected
 
 log = logging.getLogger("odin.dispatch")
 
 
 _automatic = ContextVar("automatic_dispatch", default=None)
+
+H3C_REPLY_DISCONNECTED = (
+    "Print start outcome is unknown: the printer connection dropped while waiting for its reply. "
+    "Explicit reconciliation is required before retrying."
+)
 
 
 class StaggeredStart(str):
@@ -65,7 +70,7 @@ def _submit_print_command(operation, *args, _expected_h3c=None, **kwargs):
 def _confirmed_print_command(operation, *args, _explicit_refusal=False, **kwargs):
     try:
         accepted = operation(*args, **kwargs)
-    except ProjectRejected:
+    except (ProjectRejected, ProjectOutcomeUnknown):
         raise
     except Exception as exc:
         raise DispatchOutcomeUncertain("Printer command outcome is unknown") from exc
@@ -592,7 +597,8 @@ def _notify_start_outcome(job: dict, reason: str, *, gate_refusal=None, message=
             return  # The whole store may be offline. Keep the timeline reason only.
     messages = {
         "adapter_rejected": "The printer did not confirm the requested print start. Check diagnostics before retrying.",
-        "adapter_unknown": "Print start outcome is unknown. Explicit reconciliation is required before retrying.",
+        "adapter_unknown": (H3C_REPLY_DISCONNECTED if message == H3C_REPLY_DISCONNECTED else
+                            "Print start outcome is unknown. Explicit reconciliation is required before retrying."),
         "confirmation_failed": "The printer accepted the print, but its recorded state requires reconciliation before retrying.",
     }
     try:
@@ -803,13 +809,15 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
         success, message = False, TransferOrStartFailure(str(exc))
     except MaintenanceHold as exc:
         success, message = False, str(exc)
-    except Exception:
+    except Exception as exc:
         # An unexpected exception may occur after submission. Fail closed rather
         # than removing the only durable fence against a second physical print.
         log.warning("[dispatch] Adapter outcome requires reconciliation for job %s", job_id)
         uncertain = True
         success, message = False, "Printer command outcome is unknown; explicit reconciliation is required before retrying"
-        if api_type == 'elegoo_cc2':
+        if isinstance(exc, ProjectOutcomeUnknown):
+            message = H3C_REPLY_DISCONNECTED
+        elif api_type == 'elegoo_cc2':
             from modules.printers.adapters.elegoo_cc2 import START_UNKNOWN
             message = START_UNKNOWN
         elif getattr(before_start, "refusal", None) is not None:
@@ -855,6 +863,8 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
             log.warning("Post-upload gate refused job_id=%s printer_id=%s code=%s detail=%s",
                         job_id, printer_id, refusal.code, refusal.detail)
             _notify_start_outcome(job, "adapter_unknown" if uncertain else "adapter_rejected", gate_refusal=refusal, message=message)
+        elif uncertain and message == H3C_REPLY_DISCONNECTED:
+            _notify_start_outcome(job, "adapter_unknown", message=message)
         else:
             _notify_start_outcome(job, "adapter_unknown" if uncertain else "adapter_rejected")
         return False, message

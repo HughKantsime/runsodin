@@ -380,7 +380,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                 result=(False,'Printer command outcome needs database reconciliation before retrying')
                             elif not accepted and not clean_refusal:
                                 from modules.printers.adapters.elegoo_cc2 import START_UNKNOWN
-                                if result[1] != START_UNKNOWN:
+                                if result[1] not in (START_UNKNOWN, dispatch.H3C_REPLY_DISCONNECTED):
                                     result=(False,result[1]+'; Dispatch claim requires explicit reconciliation before retrying')
     except CapabilityRefused as exc:
         result = (False, str(exc))
