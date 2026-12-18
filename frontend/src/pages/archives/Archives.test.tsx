@@ -104,6 +104,19 @@ test('archive detail keeps a change warning when the refreshed print returns to 
  expect(within(screen.getByRole('dialog')).getByText(warning)).toBeVisible()
 })
 
+test.each([0, 10])('a confirmed single material shows the sliced weight beside the %i g AMS reading', reading => {
+  const print = { ...archivedPrint(3), ams_grams: reading, accounting_state: 'accounted',
+    consumption: [{ spool_id: 16, grams_used: 3, measured_grams: reading, quantity_provenance: 'sliced_confirmed' }] }
+  state.data = { items: [print], total: 1 }
+  mount()
+  const row = screen.getByText(print.print_name).closest('tr')!
+  fireEvent.click(screen.getByText(print.print_name))
+  for (const view of [row, screen.getByRole('dialog')]) {
+    expect(view).toHaveTextContent('3.0g From the sliced file')
+    expect(view).toHaveTextContent(`AMS reading ${reading}.0g`)
+  }
+})
+
 test('list, detail and comparison show the sliced total and identify the AMS reading', () => {
   const a = { ...archivedPrint(405.2), ams_grams: 10, accounting_state: 'unresolved',
     consumption: [{ slot_number: 6, grams_used: 9.97, measured_grams: 10 }, { slot_number: 1, grams_used: 395.23 }] }

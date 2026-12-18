@@ -52,6 +52,17 @@ def test_one_attempt_with_full_facts_gives_the_exact_total():
     assert result["failed_attempts"] == {"amount": 0.0, "complete": True, "count": 0}
 
 
+def test_ams_confirmed_slice_is_known_and_keeps_mixed_basis_across_attempts():
+    completed = attempt(2, "completed", 1, dict(SPOOL_A, grams=3, provenance="sliced_confirmed"))
+    result = cost([completed])
+    assert result["state"] == "complete" and result["unknown"] == []
+    assert result["material"]["spools"] == [
+        {"spool_id": 71, "grams": 3, "amount": 0.06, "provenance": "sliced_confirmed"}]
+    mixed = cost([attempt(1, "failed", 1, dict(SPOOL_A, grams=10)), completed])
+    assert mixed["material"]["spools"] == [
+        {"spool_id": 71, "grams": 13, "amount": 0.26, "provenance": "mixed"}]
+
+
 def test_two_spools_are_each_priced_at_their_own_frozen_price():
     result = cost([attempt(1, "completed", 2.0, dict(SPOOL_A, grams=50.0), dict(SPOOL_B, grams=30.0))])
     # 50 x 0.02 = 1.00 and 30 x 0.04 = 1.20

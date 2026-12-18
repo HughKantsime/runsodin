@@ -236,16 +236,32 @@ def linked_print_measurement(connection, print_id, job_id):
 
 def job_waits_for_print_measurement(connection, job_id):
     from core.filament_ledger import _current_prints
-    from .attempt_accounting import _ledger_runner
-    candidate = execute(connection,
-        "SELECT 1 FROM print_jobs p JOIN print_attempt_evidence e ON e.print_job_id=p.id "
-        "AND e.print_birth_nonce=COALESCE(p.economic_birth_nonce,'') WHERE p.scheduled_job_id=? AND e.kind='link' LIMIT 1",
-        (job_id,)).fetchone()
-    if candidate is None:
-        return False
+    from .attempt_accounting import _json_value, _ledger_runner
     # Operator completion attributes to the highest physical ID in its current attempt.
     prints = _current_prints(_ledger_runner(connection), job_id)
-    return bool(prints) and linked_print_measurement(connection, max(prints), job_id)
+    if not prints:
+        return False
+    print_id = max(prints)
+    if linked_print_measurement(connection, print_id, job_id):
+        return True
+    # /complete can precede the final AMS packet. Leave the single-material
+    # claim for the archive, which has the frozen slice and the final delta.
+    row = execute(connection, 'SELECT spool_snapshot FROM print_jobs WHERE id=?', (print_id,)).fetchone()
+    try:
+        snapshot = _json_value(row[0]) if row else None
+    except ValueError:
+        return False
+    weights = snapshot.get('mqtt_start_weights') if isinstance(snapshot, dict) else None
+    if not isinstance(weights, dict) or not weights:
+        return False
+    plan = snapshot.get('material_plan')
+    if not isinstance(plan, dict) or plan.get('scheduled_job_id') != job_id or plan.get('print_file_id') is None:
+        return False
+    if plan.get('state') == 'complete':
+        allocations = plan.get('allocations')
+        return (isinstance(allocations, list) and len(allocations) == 1 and isinstance(allocations[0], dict)
+                and str(allocations[0].get('spool_id')) in weights)
+    return isinstance(plan.get('observed_tray_fallback'), dict)
 
 
 def printer_only_attempt_reason(connection, context):

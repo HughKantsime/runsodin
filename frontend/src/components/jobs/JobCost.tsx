@@ -33,7 +33,11 @@ function Line({ label, value }: { label: string; value: string }) {
 function Breakdown({ cost }: { cost: Cost }) {
   const { t } = useTranslation()
   const money = useMoney()
-  const SOURCE_TEXT: Record<string, string> = { measured: t('jobCost.printer_reading'), sliced_estimate: t('jobCost.from_the_sliced_file') }
+  const SOURCE_TEXT: Record<string, string> = {
+    measured: t('jobCost.printer_reading'),
+    sliced_confirmed: t('jobCost.sliced_confirmed'),
+    sliced_estimate: t('jobCost.from_the_sliced_file'),
+  }
   const failed = (cost.attempts ?? []).filter(attempt => attempt.outcome === 'failed' || attempt.outcome === 'cancelled')
   const settings = cost.from_settings
   return <div className="mt-2 space-y-2 text-xs">

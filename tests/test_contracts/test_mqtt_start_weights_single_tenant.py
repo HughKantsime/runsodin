@@ -151,7 +151,7 @@ def test_mid_print_ams_then_repeated_completion_deducts_once(mqtt_case, percent,
 
 
 @pytest.mark.parametrize('status,end_pct,grams,provenance', [
-    ('completed', 70, 100, 'measured'),
+    ('completed', 70, 120, 'sliced_confirmed'),
     ('failed', 70, 100, 'measured'),
     ('cancelled', 70, 100, 'measured'),
     ('failed', 80, None, None),

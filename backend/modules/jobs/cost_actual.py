@@ -11,8 +11,8 @@ Computed on read; nothing is stored. Three kinds of numbers, never mixed without
 
 The failure allowance of the estimate is not added: real failures are already in the total
 through their attempts. A fact that was not recorded stays unknown and makes the total partial
-("at least"); it is never filled in from current prices. Quantities from the sliced file
-remain labelled estimates and do not enter the known lower bound.
+("at least"); it is never filled in from current prices. Sliced quantities enter the
+known lower bound only when confirmed by the AMS reading.
 
 This is not an order ledger and not a profit figure (measured-order-costs.md owns those).
 """

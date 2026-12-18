@@ -158,8 +158,139 @@ def test_single_tray_only_uses_its_own_reading(attempt, plan):
     if plan == 'unknown':
         assert result[:3] == (None, 9.97, 'unresolved')
     else:
-        assert result[:3] == (20, 20, 'accounted')
-        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, 20)]
+        assert result[:3] == (20, 9.97, 'accounted')
+        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, 9.97)]
+        assert json.loads(result[4])[0]['quantity_provenance'] == 'sliced_confirmed'
+
+
+@pytest.mark.parametrize('initial,sliced,end,reading,charged', [
+    (1000, 3, 80, 0, 3), (1000, 3, 79, 10, 3), (1000, 3, 78, 20, 3), (1000, 3, 77, 30, 30),
+    (2000, 9.97, 79, 20, 9.97), (2000, 120, 75, 100, 120), (2000, 60, 79, 20, 60),
+    (1000, 10, 79, 10, 10), (1000, 30.01, 79, 10, 10), (1000, 0, 79, 10, 10),
+])
+def test_single_charge_keeps_the_ams_reading(attempt, initial, sliced, end, reading, charged):
+    from modules.archives.routes import archives_crud as routes
+    from modules.jobs.cost_actual import load_attempts
+    with attempt.begin() as c:
+        c.execute(text('UPDATE spools SET initial_weight_g=:weight,price=20 WHERE id=16'), dict(weight=initial))
+    result = finish(attempt, start(attempt, weights=(sliced,), mapping=(5,)), {6: end})
+    assert result[:4] == (reading or None, charged, 'accounted', None)
+    entry, = json.loads(result[4])
+    basis = 'sliced_confirmed' if charged == sliced else 'measured'
+    assert (entry['spool_id'], entry['grams_used'], entry['quantity_provenance']) == (16, charged, basis)
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
+    assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox') == [(16, charged)]
+    with Session(attempt) as db:
+        detail = routes.get_archive(db.scalar(text('SELECT id FROM print_archives')), USER, db)
+        assert detail['filament_used_grams'] == charged
+        if basis == 'sliced_confirmed':
+            assert detail['ams_grams'] == entry['measured_grams'] == reading
+        else:
+            assert 'ams_grams' not in detail
+        usage, = load_attempts(db, [87])[87][0]['usage']
+        assert (usage['grams'], usage['provenance'], usage['price']) == (charged, basis, 20)
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled'])
+def test_unsuccessful_single_keeps_the_reading(attempt, status):
+    result = finish(attempt, start(attempt, weights=(20,), mapping=(5,)), {6: 79}, status)
+    assert result[:3] == (10, 10, 'accounted')
+    assert json.loads(result[4])[0]['quantity_provenance'] == 'measured'
+    assert rows(attempt, 'SELECT weight_used_g FROM spool_usage') == [(10,)]
+
+
+@pytest.mark.parametrize('end', [{}, {6: 81}])
+def test_missing_or_invalid_end_is_not_zero(attempt, end):
+    result = finish(attempt, start(attempt, weights=(3,), mapping=(5,)), end)
+    assert result[:3] == (None, 3, 'accounted')
+    assert json.loads(result[4])[0]['quantity_provenance'] == 'sliced_estimate'
+
+
+def test_only_valid_frozen_amounts_can_confirm_a_slice(attempt):
+    from modules.archives.attempt_accounting import _single_quantity
+    snapshot = {'mqtt_start_weights': {'11': {'initial_weight_g': 1000}}}
+    assert _single_quantity(10, 3, snapshot, 16, True) == (10, 'measured')
+    for invalid in (None, 0, -1, float('nan'), float('inf'), True):
+        snapshot['mqtt_start_weights']['16'] = {'initial_weight_g': invalid}
+        assert _single_quantity(10, 3, snapshot, 16, True) == (10, 'measured')
+        assert _single_quantity(10, invalid, snapshot, 11, True) == (10, 'measured')
+
+
+@pytest.mark.parametrize('reading,charged', [(10, 3), (30, 30)])
+def test_manual_end_leaves_the_frozen_file_charge_to_the_archive(attempt, reading, charged):
+    from modules.archives import archive
+    from modules.jobs.completion_materials import deduct_manual_print_end
+    start(attempt, weights=(3,), mapping=(5,))
+    with attempt.begin() as c:
+        c.execute(text("UPDATE print_jobs SET status='completed',filament_used_g=:reading WHERE id=129"),
+                  dict(reading=reading))
+        c.execute(text("UPDATE jobs SET status='completed' WHERE id=87"))
+        assert deduct_manual_print_end(c, 87, 1, 129, 87, observed_grams=reading, archive_measurement=True) is None
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    assert archive.recover_missing_archives()['recovered'] == 1
+    assert archive.recover_missing_archives()['attempted'] == 0
+    total, entries = rows(attempt, 'SELECT filament_used_grams,consumption_json FROM print_archives')[0]
+    assert total == json.loads(entries)[0]['grams_used'] == charged
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
+
+
+@pytest.mark.parametrize('end,charged', [(79, 3), (77, 30)])
+def test_operator_completion_waits_for_single_ams_charge(attempt, end, charged):
+    from modules.jobs.completion_materials import deduct_completion_materials
+    from modules.jobs.models import Job
+    saved = start(attempt, weights=(3,), mapping=(5,))
+    with Session(attempt) as db:
+        db.execute(text("UPDATE jobs SET status='completed' WHERE id=87"))
+        assert deduct_completion_materials(db, db.get(Job, 87))[1:3] == ([], 'physical_print_accounting')
+        db.commit()
+    result = finish(attempt, saved, {6: end})
+    assert result[:4] == ((80 - end) * 10, charged, 'accounted', None)
+    assert json.loads(result[4])[0]['grams_used'] == charged
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(16, charged)]
+
+
+@pytest.mark.parametrize('end,reading,target', [(80, 0, 11), (79, 10, 11), (79, 10, 17)])
+def test_single_charge_survives_recovery_and_tray_confirmation(attempt, monkeypatch, end, reading, target):
+    from core.tray_identity import advance
+    from modules.archives import archive
+    from modules.printers import committed_terminal_events
+    from modules.printers.monitors.mqtt_job_lifecycle import record_job_ended
+    from tests.test_contracts.test_tray_identity import confirm
+
+    saved = start(attempt, weights=(3,), mapping=(0,))
+
+    def interrupted(**kwargs):
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, 'create_print_archive', interrupted)
+        patch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args: None)
+        with pytest.raises(SystemExit):
+            record_job_ended(1, 'Fixture', 129, 87, 'completed', {'_ams_remain': {1: end}}, saved, lambda **kw: None)
+    # The tray can change between the terminal commit and the archive transaction.
+    state, _ = advance({}, dict(tray_type='PLA', tray_color='FFFFFF'))
+    state, _ = advance(state, dict(tray_type='PLA', tray_color='898989'))
+    with attempt.begin() as c:
+        c.execute(text('UPDATE filament_slots SET tray_observation=:state WHERE slot_number=1'), dict(state=json.dumps(state)))
+    assert archive.recover_missing_archives()['recovered'] == 1
+    assert rows(attempt, 'SELECT accounting_reason FROM print_archives') == [('spool_change_pending',)]
+    assert not rows(attempt, 'SELECT id FROM spool_usage')
+    # Spool 17 was not present at first start and has no confirming weight.
+    replacement = target if target != 11 else None
+    charged = reading if replacement else 3
+    for replay in (False, True):
+        response = confirm(attempt, 'new' if replacement else 'same', replacement, observed=state['id'])
+        assert response['replayed'] is replay
+        assert archive.recover_missing_archives()['attempted'] == 0
+        assert archive.create_print_archive(129, 1, True)
+        total, entries = rows(attempt, 'SELECT filament_used_grams,consumption_json FROM print_archives')[0]
+        entry, = json.loads(entries)
+        assert total == entry['grams_used'] == charged
+        assert entry['quantity_provenance'] == ('measured' if replacement else 'sliced_confirmed')
+        if not replacement:
+            assert entry['measured_grams'] == reading
+        assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(target, charged)]
+        assert rows(attempt, 'SELECT spool_id,grams_used FROM filament_delivery_outbox') == [(target, charged)]
 
 
 def test_old_archive_display_and_settlement_do_not_rewrite_history(attempt, monkeypatch):

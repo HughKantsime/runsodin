@@ -456,6 +456,21 @@ def _material_plan(connection, print_job_id, printer_id, printer_org_id, slots, 
     return plan
 
 
+def _single_quantity(measured, sliced, snapshot, spool_id, success):
+    """A whole-percent AMS delta can confirm the finer sliced weight."""
+    weights = snapshot.get('mqtt_start_weights')
+    start = weights.get(str(spool_id)) if isinstance(weights, dict) else None
+    initial = start.get('initial_weight_g') if isinstance(start, dict) else None
+    # A stationary tray has no reported total. Only a verified zero delta
+    # can corroborate a small slice, never a missing or invalid end reading.
+    reading = 0 if measured is None and snapshot.get('mqtt_zero_spool_id') == spool_id else measured
+    if (success and _finite_quantity(reading) and _finite_quantity(sliced) and sliced > 0
+            and _finite_quantity(initial) and initial > 0
+            and abs(Decimal(str(reading)) - Decimal(str(sliced))) <= Decimal(str(initial)) / 50):
+        return sliced, 'sliced_confirmed'
+    return (measured, 'measured') if measured is not None else (sliced, 'sliced_estimate')
+
+
 def _ams_discrepancy(allocations, readings):
     """Compare physical trays, combining file sources that share one tray."""
     estimates = {}
@@ -626,8 +641,8 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
                 return unresolved('contradictory_start_identity')
             grams = item.get('estimated_grams')
             provenance = 'sliced_estimate'
-            if len(allocations) == 1 and measured_grams is not None:
-                grams, provenance = measured_grams, 'measured'
+            if len(allocations) == 1:
+                grams, provenance = _single_quantity(measured_grams, grams, snapshot, item['spool_id'], success)
             if grams is None or (history_link and measured_grams is None) or (single_slot_history and grams == 0):
                 return unresolved('unknown_material_quantity')
             if not _finite_quantity(grams):
@@ -726,7 +741,10 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         result.append({'spool_id': spool_id, 'grams_used': grams,
                        'quantity_provenance': consumption[spool_id]['quantity_provenance'],
                        'inventory_shortfall_g': entry['shortfall_g'], 'remaining_unknown': entry['remaining_g'] is None})
-    if multi_ams:
+    confirmed = len(result) == 1 and result[0]['quantity_provenance'] == 'sliced_confirmed'
+    if confirmed:
+        result[0]['measured_grams'] = measured_grams if measured_grams is not None else 0
+    if multi_ams or confirmed:
         # The physical print keeps the raw reading. Archive reports use the
         # same quantities as the ledger, including after tray confirmation.
         execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))

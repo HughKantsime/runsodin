@@ -2327,6 +2327,7 @@
   "jobCost.more_than_the_estimate": "見積額より {value} 高い",
   "jobCost.less_than_the_estimate": "見積額より {value} 安い",
   "jobCost.printer_reading": "プリンターの測定値",
+  "jobCost.sliced_confirmed": "AMSの測定値で確認したスライサーの計算重量",
   "jobCost.from_the_sliced_file": "スライス済みファイルから",
   "jobCost.filament_used_recorded": "フィラメント使用量（記録値）",
   "jobCost.spool": "（スプール {spool_id}）",

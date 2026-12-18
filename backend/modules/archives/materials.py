@@ -27,6 +27,9 @@ def _display_filament(row, entries, evidence):
     stored = row.get('filament_used_grams')
     if row.get('status') != 'completed' or stored is None:
         return
+    if len(entries) == 1 and entries[0].get('quantity_provenance') == 'sliced_confirmed':
+        row['ams_grams'] = entries[0].get('measured_grams')
+        return
     # New accounted prints store the sliced sum on the archive. Only the
     # physical print retains the whole AMS reading, including on a replay.
     readings = decoded(evidence.spool_snapshot, {}).get('mqtt_slot_readings') if evidence else None

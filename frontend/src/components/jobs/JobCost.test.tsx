@@ -134,7 +134,19 @@ it('in a row, stays hidden until the page says pricing is configured', () => {
 })
 
 
-it('explains that sliced quantities do not enter the actual lower bound', async () => {
+it('names the AMS confirmation alongside the sliced weight and its cost', async () => {
+  vi.mocked(jobCost.get).mockResolvedValue({
+    ...complete, material: { amount: 0.06, complete: true, spools: [
+      { spool_id: 71, grams: 3, amount: 0.06, provenance: 'sliced_confirmed' },
+    ] },
+  })
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Show breakdown' }))
+  expect(screen.getByRole('region', { name: 'Print cost' })).toHaveTextContent(
+    '3 g, Sliced weight, confirmed by the AMS readingEUR 0.06')
+})
+
+it('explains that unconfirmed sliced quantities do not enter the actual lower bound', async () => {
   vi.mocked(jobCost.get).mockResolvedValue({
     ...partial,
     unknown: [{ part: 'material', reason: 'usage_unmeasured', attempt_id: 9005, spool_id: 71 }],

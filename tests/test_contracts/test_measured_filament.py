@@ -214,6 +214,29 @@ def archive_terminal(private_attempt,review_db,monkeypatch):
     return archive,engine,identifier,printer,job
 
 
+@pytest.mark.parametrize('ams', [True, False], ids=['ams', 'moonraker'])
+def test_order_keeps_reported_grams_when_job_uses_confirmed_slice(archive_terminal, ams):
+    archive, engine, identifier, printer, _ = archive_terminal
+    with engine.begin() as c:
+        snapshot = json.loads(c.execute(text('SELECT spool_snapshot FROM print_jobs WHERE id=:id'),
+                                       dict(id=identifier)).scalar_one())
+        allocation, = snapshot['material_plan']['allocations']
+        allocation['estimated_grams'] = 3
+        if ams:
+            snapshot['mqtt_start_weights'] = {str(allocation['spool_id']): {'initial_weight_g': 750.25}}
+        c.execute(text('UPDATE print_jobs SET spool_snapshot=:snapshot WHERE id=:id'),
+                  dict(snapshot=json.dumps(snapshot), id=identifier))
+    assert archive.create_print_archive(identifier, printer, True)
+    with engine.connect() as c:
+        grams, entries = c.execute(text('SELECT filament_used_grams,consumption_json FROM print_archives')).one()
+        assert grams == (3 if ams else 12.5)
+        assert json.loads(entries)[0]['quantity_provenance'] == ('sliced_confirmed' if ams else 'measured')
+        basis, raw = c.execute(text('SELECT measurement_basis,measured_grams FROM terminal_filament_measurements')).one()
+        assert basis == 'printer_reported' and Decimal(raw) == Decimal('12.5')
+        value = c.execute(text('SELECT amount_decimal FROM filament_cost_events')).scalar_one()
+        assert value == calculate(Decimal('12.5'), '12.99', '750.25')
+
+
 def test_archive_writes_cost_even_after_earlier_monitor_deduction(archive_terminal):
     from core.filament_ledger import close_print
     from core.print_attempts import sqlalchemy_runner

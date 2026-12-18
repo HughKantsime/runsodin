@@ -16,7 +16,7 @@ export interface CostSpoolLine {
   name?: string | null
   grams: number
   amount: number | null
-  provenance: 'measured' | 'sliced_estimate' | 'mixed' | null
+  provenance: 'measured' | 'sliced_confirmed' | 'sliced_estimate' | 'mixed' | null
 }
 
 export interface CostAttempt {

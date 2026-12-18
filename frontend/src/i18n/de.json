@@ -2327,6 +2327,7 @@
   "jobCost.more_than_the_estimate": "{value} über der Schätzung",
   "jobCost.less_than_the_estimate": "{value} unter der Schätzung",
   "jobCost.printer_reading": "Druckermesswert",
+  "jobCost.sliced_confirmed": "Gewicht aus dem Slicer, vom AMS-Messwert bestätigt",
   "jobCost.from_the_sliced_file": "aus der geslicten Datei",
   "jobCost.filament_used_recorded": "Filamentverbrauch (erfasst)",
   "jobCost.spool": " (Spule {spool_id})",
