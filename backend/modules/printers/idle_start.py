@@ -20,8 +20,6 @@ from modules.printers.support_levels import dispatch_refusal
 
 log = logging.getLogger("odin.dispatch")
 MAX_CLEAR_AGE = timedelta(hours=12)
-# One request uploads and starts, so nothing can be checked again after a long upload.
-STARTS_WITH_UPLOAD = frozenset(("prusalink", "octoprint"))
 # Only the API records confirmations and replays bookings. A new API worker
 # cannot vouch for an earlier worker's confirmation. A rollback cannot match
 # the exact timestamp required from the committed plate history below.
@@ -96,8 +94,6 @@ def _reason(db, printer_id, attempt, admitting):
     if (not printer.api_type or automatic_dispatch_unsupported_reason(printer)
             or dispatch_refusal(db, printer_id, printer.api_type)):
         return "unsupported_printer"
-    if printer.api_type.strip().lower() in STARTS_WITH_UPLOAD:
-        return "starts_with_the_upload"
     now = now_utc()
     if printer.gcode_state not in IDLE_STATES or not is_online(printer.gcode_state, printer.last_seen, now):
         return "no_fresh_idle_reading"
@@ -156,6 +152,20 @@ def defer_bookings(engine, printer_ids):
             with engine.begin() as conn:
                 if not idle_start_enabled(conn):
                     return
+                if refusal(conn, pid):
+                    continue
+                kind = conn.scalar(text("SELECT api_type FROM printers WHERE id=:id"), {"id": pid})
+                if kind.strip().lower() != "prusalink":
+                    mark_deferred(conn, pid, after_plate_clear=True, idle_start=True)
+                    continue
+                info = _get_printer_info(pid, connection=conn)
+            # Probe outside the transaction. Dispatch discovers storage again just
+            # before PUT, so a stale marker can never authorize a combined send.
+            from modules.printers.adapters.prusalink import dispatch_printer
+            if not info or not dispatch_printer(info).writable_storage():
+                IdleAttempt().refuse(pid, "starts_with_the_upload")
+                continue
+            with engine.begin() as conn:
                 if not refusal(conn, pid):
                     mark_deferred(conn, pid, after_plate_clear=True, idle_start=True)
         except Exception as exc:

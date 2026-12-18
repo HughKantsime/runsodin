@@ -276,8 +276,8 @@ def test_adapters_send_byte_identical_multipart_body(tmp_path, monkeypatch, adap
             ok = MoonrakerPrinter("127.0.0.1", port=server.port, api_key="k").upload_file(str(sample), "tiny.gcode")
             expected_fields = {"root": "gcodes"}
         elif adapter_kind == "octoprint":
-            ok = OctoPrintPrinter("127.0.0.1", port=server.port, api_key="k").upload_and_print(str(sample), "tiny.gcode")
-            expected_fields = {"select": "true", "print": "true"}
+            ok = OctoPrintPrinter("127.0.0.1", port=server.port, api_key="k").upload_file(str(sample), "tiny.gcode")
+            expected_fields = {"select": "false", "print": "false"}
         elif adapter_kind == "prusalink_key":
             ok = PrusaLinkPrinter("127.0.0.1", port=server.port, api_key="k").upload_and_print(str(sample), "tiny.gcode")
             expected_fields = {"select": "true", "print": "true"}
@@ -327,7 +327,7 @@ def test_adapters_stream_64mib_with_bounded_peak_memory(tmp_path, monkeypatch, a
             if adapter_kind == "moonraker":
                 ok = MoonrakerPrinter("127.0.0.1", port=server.port, api_key="k").upload_file(str(big), "big64.gcode")
             elif adapter_kind == "octoprint":
-                ok = OctoPrintPrinter("127.0.0.1", port=server.port, api_key="k").upload_and_print(str(big), "big64.gcode")
+                ok = OctoPrintPrinter("127.0.0.1", port=server.port, api_key="k").upload_file(str(big), "big64.gcode")
             else:
                 ok = PrusaLinkPrinter("127.0.0.1", port=server.port, api_key="k").upload_and_print(str(big), "big64.gcode")
             _, peak = tracemalloc.get_traced_memory()

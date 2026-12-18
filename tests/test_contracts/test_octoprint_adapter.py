@@ -180,7 +180,7 @@ def test_no_key_or_bad_origin_makes_no_request(octo, tmp_path):
     for printer in (OctoPrintPrinter(HOST), OctoPrintPrinter(HOST, api_key='bad key'),
                     OctoPrintPrinter('', api_key=KEY), OctoPrintPrinter('user:pw@' + HOST, api_key=KEY)):
         assert printer.get_status().state is OctoPrintState.DISCONNECTED
-        assert printer.upload_and_print(str(gcode)) is False and printer.pause_print() is False
+        assert printer.upload_file(str(gcode)) is False and printer.pause_print() is False
     assert octo.requests == []
 
 
@@ -227,21 +227,22 @@ def test_upload_success_on_201_done_true_with_the_documented_request(octo, gcode
         sent.append((stream.filename, stream.fields, stream.file_content_type, stream.read()))
         return Reply(201, CREATED)
     octo.routes[('POST', '/api/files/local')] = upload
-    assert client().upload_and_print(str(gcode), 'gear.gcode') is True
+    assert client().upload_file(str(gcode), 'gear.gcode') is True
     request = octo.requests[0]
     assert set(request.headers) == {'X-Api-Key', 'Content-Type'}
     assert request.headers['X-Api-Key'] == KEY
     assert request.headers['Content-Type'].startswith('multipart/form-data; boundary=')
     assert request.url == f'http://{HOST}:80/api/files/local'
-    assert sent[0][:3] == ('gear.gcode', (('select', 'true'), ('print', 'true')), 'application/octet-stream')
+    assert sent[0][:3] == ('gear.gcode', (('select', 'false'), ('print', 'false')), 'application/octet-stream')
     from urllib3.filepost import encode_multipart_formdata
     expected, _ = encode_multipart_formdata(
-        [('select', 'true'), ('print', 'true'), ('file', ('gear.gcode', b'G28\nG1 X10\n', 'application/octet-stream'))],
+        [('select', 'false'), ('print', 'false'), ('file', ('gear.gcode', b'G28\nG1 X10\n', 'application/octet-stream'))],
         boundary=request.headers['Content-Type'].split('boundary=')[1])
     assert sent[0][3] == expected
 
 
 @pytest.mark.parametrize('reply', [
+    Reply(201, {'done': True, 'files': {'local': {'name': 'another.gcode'}}}),
     Reply(200, CREATED), Reply(202, CREATED), Reply(204, raw=b''),
     Reply(201, {'files': {}, 'done': False}), Reply(201, {'files': {}}), Reply(201, {'done': 'true'}),
     Reply(201, {'done': 1}), Reply(201, raw=b'{'), Reply(201, raw=b'[]'),
@@ -250,25 +251,36 @@ def test_upload_success_on_201_done_true_with_the_documented_request(octo, gcode
 ])
 def test_upload_refused_unless_201_done_true(octo, gcode, reply):
     octo.routes[('POST', '/api/files/local')] = reply
-    assert client().upload_and_print(str(gcode), 'gear.gcode') is False
+    assert client().upload_file(str(gcode), 'gear.gcode') is False
 
 
 @pytest.mark.parametrize('failure', [requests.exceptions.Timeout('slow'), requests.exceptions.ConnectionError('reset')])
-def test_upload_with_no_answer_is_unknown_not_refused(octo, gcode, failure):
+def test_only_a_lost_start_reply_is_uncertain(octo, gcode, failure):
     octo.routes[('POST', '/api/files/local')] = failure
+    assert client().upload_file(str(gcode), 'gear.gcode') is False
+    octo.routes[('POST', '/api/files/local/gear.gcode')] = failure
     with pytest.raises(adapter_module.OctoPrintOutcomeUnknown):
-        client().upload_and_print(str(gcode), 'gear.gcode')
-    assert [r.path for r in octo.requests] == ['/api/files/local']
+        client().start_print('gear.gcode')
+    assert [r.path for r in octo.requests] == ['/api/files/local', '/api/files/local/gear.gcode']
+
+
+@pytest.mark.parametrize('status', [200, 201, 202, 409, 500])
+def test_start_rejects_every_reply_other_than_no_content(octo, status):
+    octo.routes['POST', '/api/files/local/gear.gcode'] = Reply(status)
+    assert client().start_print('gear.gcode') is False
+    assert len(octo.requests) == 1
 
 
 def test_upload_name_is_a_basename_and_control_characters_are_refused(octo, gcode):
-    octo.routes[('POST', '/api/files/local')] = lambda request: Reply(201, CREATED)
-    assert client().upload_and_print(str(gcode), '../../etc/x.gcode') is True
+    octo.routes[('POST', '/api/files/local')] = Reply(201, {'done': True})
+    assert client().upload_file(str(gcode), '../../etc/x.gcode') is True
     assert octo.requests[0].kwargs['data'].filename == 'x.gcode'
+    octo.routes[('POST', '/api/files/local/x.gcode')] = Reply(204)
+    assert client().start_print(r'..\etc\x.gcode') is True
     octo.requests.clear()
-    assert client().upload_and_print(str(gcode), 'a\nb.gcode') is False
-    assert client().upload_and_print(str(gcode), '') is False  # falls back to nothing usable only if empty path
-    assert client().upload_and_print(str(gcode) + '.missing', 'a.gcode') is False
+    assert client().upload_file(str(gcode), 'a\nb.gcode') is False
+    assert client().upload_file(str(gcode), '') is False  # falls back to nothing usable only if empty path
+    assert client().upload_file(str(gcode) + '.missing', 'a.gcode') is False
     assert octo.requests == []  # every one of the three was refused before any request was made
 
 

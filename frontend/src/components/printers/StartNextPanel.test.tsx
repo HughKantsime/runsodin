@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import StartNextPanel, { IdleS1StartNext } from './StartNextPanel'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import wire from '../../test-fixtures/s1-start-next-suggestion-wire.json'
 
 const api = vi.hoisted(() => ({ suggestion: vi.fn(), start: vi.fn(), canDo: vi.fn(), role: { current: 'admin' } }))
@@ -35,6 +37,20 @@ test('an idle S1 starts its next job only after the bed-clear confirmation', asy
   await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1))
   expect(api.start).toHaveBeenCalledWith(4, expect.objectContaining({ suggested_job_id: 12, suggestion_fingerprint: 'f'.repeat(64), bed_clear_confirmed: true, attestation: 'owner_in_app' }))
   expect(await screen.findByText('Next job dispatched.')).toBeInTheDocument()
+})
+
+test('shows a refused start in the selected language', async () => {
+  await loadLocale('es')
+  localStorage.setItem('odin-locale', 'es')
+  try {
+    api.start.mockResolvedValue({ success: false, state: 'refused', message: 'The printer refused to start the print. Check the printer.' })
+    render(<QueryClientProvider client={client()}><I18nProvider localOnly><StartNextPanel printerId={7} /></I18nProvider></QueryClientProvider>)
+    fireEvent.click(await screen.findByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('La impresora rechazó el inicio de la impresión.')
+  } finally {
+    localStorage.removeItem('odin-locale')
+  }
 })
 
 test('shows the colour warning returned by an accepted start', async () => {

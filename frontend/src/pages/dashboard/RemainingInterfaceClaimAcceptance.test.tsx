@@ -38,12 +38,13 @@ const due = { task_name: 'Lubricate rails', status: 'overdue', progress_percent:
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); api.language.mockResolvedValue({}) })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks() })
 
-it('F16-16.5-01 exposes the advertised five locale codes and 7800 English keys', () => {
+it('F16-16.5-01 exposes the advertised five locale codes and 7802 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
-  expect(Object.keys(en)).toHaveLength(7800)
+  expect(Object.keys(en)).toHaveLength(7802)
   for (const catalog of Object.values(catalogs)) {
     expect(Object.values(catalog).every(value => typeof value === 'string' && value.length > 0)).toBe(true)
     expect(Object.keys(catalog).sort()).toEqual(Object.keys(en).sort())
+    expect(catalog['general.idle_conditions']).toMatch(/OctoPrint.*PrusaLink/)
   }
 })
 it.each(['en','de','ja','es','it'] as const)('F16-16.5-01 actual provider translates a populated key for %s', locale => {

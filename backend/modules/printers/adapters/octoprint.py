@@ -6,7 +6,7 @@ itself is AGPL: none of its code is used or copied here.
 
 Auth: X-Api-Key (an application key the user creates in OctoPrint)
 Endpoints: GET /api/version, GET /api/printer, GET /api/job, GET /api/settings,
-           POST /api/files/local (multipart), POST /api/job
+           POST /api/files/local (multipart), POST /api/files/local/{name}, POST /api/job
 
 Architecture note:
   This is the adapter (API client). The monitor (polling daemon) is monitors/octoprint_monitor.py
@@ -17,7 +17,7 @@ Fail closed:
   * Any other unexpected status, malformed JSON or unrecognized flags is UNKNOWN
     (never IDLE, never PRINTING).
   * No answer at all (timeout, refused, blocked destination) is DISCONNECTED.
-  * Upload succeeds only on 201 with done=true; pause, resume and cancel only on 204.
+  * Upload succeeds only on 201 with done=true; start, pause, resume and cancel only on 204.
 """
 
 import logging
@@ -26,19 +26,18 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
 # One pinning policy for every HTTP device adapter: reuse it, never fork it.
-from modules.printers.adapters.prusalink import _PinnedRequests
+from modules.printers.adapters.prusalink import _PinnedRequests, remote_basename
 from modules.printers.parsing.octoprint import parse_job, parse_printer
 
 _http = _PinnedRequests()
 log = logging.getLogger(__name__)
 
 _MAX_BODY = 1_048_576
-_MAX_NAME = 255
 _KEY = re.compile(r"[\x21-\x7e]+")
 
 
@@ -146,7 +145,9 @@ class OctoPrintPrinter:
         kwargs.setdefault("timeout", self.timeout)
         headers = {"X-Api-Key": self.api_key, **(kwargs.pop("headers", None) or {})}
         try:
-            return getattr(_http, verb)(url, headers=headers, **kwargs)
+            reply = getattr(_http, verb)(url, headers=headers, **kwargs)
+            if reply is not None:
+                return reply
         except requests.exceptions.Timeout:
             log.debug("OctoPrint timeout: %s", self.host)
         except requests.exceptions.RequestException:
@@ -241,30 +242,24 @@ class OctoPrintPrinter:
     # ------------------------------------------------------------------
     # job sending
     # ------------------------------------------------------------------
-    def upload_and_print(self, local_path: str, remote_filename: str = None) -> bool:
-        """POST /api/files/local (multipart file, select=true, print=true): upload and start.
-
-        Success only on HTTP 201 whose JSON says done=true. Anything else that was answered
-        (400, 409, 415, a malformed body) or never sent (no key, bad origin, ITAR block) returns
-        False. A request that was sent but got no answer (timeout, connection lost) raises
-        OctoPrintOutcomeUnknown: OctoPrint may have started the print."""
-        raw_name = remote_filename if remote_filename is not None else local_path
-        name = os.path.basename(str(raw_name).replace("\\", "/"))
-        if not name or len(name) > _MAX_NAME or any(ord(c) < 32 or ord(c) == 127 for c in name):
+    def upload_file(self, local_path: str, remote_filename: str = None) -> bool:
+        """Upload only. Even a lost reply cannot have started a print."""
+        name = remote_basename(remote_filename if remote_filename is not None else os.fspath(local_path))
+        if not name:
             log.error("OctoPrint upload refused: unusable file name")
             return False
         try:
             from modules.printers.adapters.multipart_stream import MultipartFileStream
             with open(local_path, "rb") as handle:
                 stream = MultipartFileStream(
-                    fields=(("select", "true"), ("print", "true")),
+                    fields=(("select", "false"), ("print", "false")),
                     file_field="file",
                     filename=name,
                     fileobj=handle,
                     file_content_type="application/octet-stream",
                 )
                 reply = self._call(
-                    "post", "/api/files/local", raise_unknown=True,
+                    "post", "/api/files/local",
                     data=stream,
                     headers={"Content-Type": stream.content_type},
                     timeout=120,
@@ -273,7 +268,7 @@ class OctoPrintPrinter:
             log.error("OctoPrint upload refused: local file unreadable")
             return False
         if reply is None:
-            log.error("OctoPrint upload not sent (%s): no key, unusable address or blocked destination", self.host)
+            log.error("OctoPrint upload not confirmed (%s)", self.host)
             return False
         if reply.status_code != 201:
             log.error("OctoPrint upload returned %s (%s)", reply.status_code, self.host)
@@ -282,8 +277,21 @@ class OctoPrintPrinter:
         if body is None or body.get("done") is not True:
             log.error("OctoPrint upload not confirmed (%s): 201 without done=true", self.host)
             return False
-        log.info("Uploaded and started %s on OctoPrint at %s", name, self.host)
+        # Selecting the original name after a server rename could start an older file.
+        files = body.get("files", {})
+        local = files.get("local", {}) if isinstance(files, dict) else None
+        if not isinstance(local, dict) or any(local.get(key, name) != name for key in ("name", "path")):
+            log.error("OctoPrint saved a different file name")
+            return False
         return True
+
+    def start_print(self, filename: str) -> bool:
+        name = remote_basename(filename)
+        if not name:
+            return False
+        reply = self._call("post", "/api/files/local/" + quote(name, safe=""),
+                           json={"command": "select", "print": True}, raise_unknown=True)
+        return reply is not None and reply.status_code == 204
 
     # ------------------------------------------------------------------
     # controls: POST /api/job, success only on 204

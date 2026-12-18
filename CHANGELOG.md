@@ -17,7 +17,7 @@ All notable changes to O.D.I.N. are documented here.
 - You can now send email with Microsoft 365 sign-in without saving a mailbox password. We have not tried this with a real Microsoft 365 account yet.
 - On idle Bambu printers, choose **Read tag again** for one AMS slot on the printer details page or **Read all tags again** on the Printers page. We have not tried this on a real printer yet.
 - Use single sign-on groups to assign new users an organization and a viewer or operator role. You can also limit sign-in to listed groups and update roles at each sign-in.
-- With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. PrusaLink and OctoPrint printers are not included. Turn it on in Settings → General.
+- With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. Turn it on in Settings → General.
 - On Pro, Education and Enterprise, turn on **Plan new jobs automatically** in Settings → General to check for waiting jobs every minute. Automatic sending stays a separate choice.
 - On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
 - Choose print files from a mounted folder on the Upload page. ODIN saves a copy so you can still print when the folder is offline.
@@ -34,6 +34,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- ODIN now checks OctoPrint printers again after uploading a file and can start planned jobs when they’re already idle. PrusaLink printers can also start planned jobs while idle when they offer the newer file interface.
 - Alerts now show the full unread count and whether a warning still applies when ODIN can tell. Choose browser notifications in Settings. You can also release held jobs, find waiting jobs on an empty timeline, search spools before opening stock details, find cameras by printer nickname or model and see when a camera picture stopped updating.
 - Your browser downloads only English and the language you use, so ODIN opens faster.
 - The menu, Printers (including setup, maintenance and cameras), Models, Profiles, Projects, the Print Archive, Timelapses, Jobs and the timeline, Orders, Products, Calculator, Upload, Dashboard, Alerts, Spools, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Settings, Permissions, audit logs, licensing, branding and user administration now show more text in German, Spanish, Italian and Japanese.

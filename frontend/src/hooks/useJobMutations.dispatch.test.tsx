@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, renderHook, act, waitFor, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useJobMutations } from './useJobMutations'
+import { plainRefusal, useJobMutations } from './useJobMutations'
+import { loadLocale, translator } from '../i18n/translate'
 import { jobs } from '../api'
 import toast from 'react-hot-toast'
 import JobRow from '../components/jobs/JobRow'
@@ -9,6 +10,17 @@ vi.mock('../api', () => ({jobs:{dispatch:vi.fn()},approveJob:vi.fn(),rejectJob:v
 vi.mock('../permissions', () => ({canDo:()=>true,getCurrentUser:()=>({role:'admin'})}))
 vi.mock('react-hot-toast', () => ({default:Object.assign(vi.fn(),{success:vi.fn(),error:vi.fn()})}))
 afterEach(() => {cleanup();vi.clearAllMocks()})
+it.each(['de', 'es', 'it', 'ja'] as const)('translates split print failures in %s and preserves warnings', async locale => {
+  await loadLocale(locale)
+  const t = translator(locale)
+  const upload = 'The file upload was not confirmed. No print command was sent.'
+  const start = 'The printer refused to start the print. Check the printer.'
+  expect(plainRefusal(upload, undefined, t)).toBe(t('jobAction.upload_unconfirmed'))
+  expect(plainRefusal(start, undefined, t)).toBe(t('jobAction.start_refused'))
+  const warning = start + ' Additional checks required.'
+  expect(plainRefusal(warning, undefined, t)).toBe(warning)
+})
+
 it('keeps an unconfirmed job fenced and shows uncertainty without success', async () => {
   vi.mocked(jobs.dispatch).mockResolvedValue({confirmation:'unconfirmed'})
   const client = new QueryClient({defaultOptions:{mutations:{retry:3}}})

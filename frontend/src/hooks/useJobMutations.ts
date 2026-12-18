@@ -3,7 +3,7 @@ import { useTranslation } from '../contexts/I18nContext'
 import { english } from '../i18n/translate'
 import { useState } from 'react'
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { withColorWarnings } from '../api/jobDispatch'
+import { dispatchFailure, withColorWarnings } from '../api/jobDispatch'
 import { jobs, approveJob, rejectJob, resubmitJob, bulkOps } from '../api'
 import { isH3C } from '../utils/shared'
 import toast from 'react-hot-toast'
@@ -82,7 +82,7 @@ export function plainRefusal(message: string | null | undefined, options?: { rac
   const RACK_MAPPING_NEXT_STEP = t('jobAction.position')
   if (!message) return ''
   const match = /^([a-z][a-z0-9_]{2,60}): ([\s\S]+)$/.exec(message.trim())
-  if (!match) return message.trim()
+  if (!match) return dispatchFailure(message.trim(), t)
   let next = REFUSAL_NEXT_STEP[match[1]]
   if (match[1] === 'ams_mapping_required') {
     const detail = match[2]

@@ -155,6 +155,7 @@ it('saves idle starts separately from automatic planning', async () => {
   await waitFor(() => expect(field).toBeEnabled())
   expect(field).not.toBeChecked()
   expect(field).toHaveAccessibleDescription(/wait for a clear plate.*last 12 hours.*nothing has printed since/)
+  expect(field).toHaveAccessibleDescription(/OctoPrint when job sending is enabled and PrusaLink when the printer offers the newer file interface/)
   fireEvent.click(field)
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ idle_start: true })))

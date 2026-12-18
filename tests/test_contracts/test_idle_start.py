@@ -7,6 +7,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+import requests
 from fastapi import BackgroundTasks
 from sqlalchemy import select, text
 
@@ -15,6 +16,7 @@ from modules.jobs import auto_plan, scheduler, services
 from modules.printers import dispatch, dispatch_acquisition, idle_start, quiet_dispatch, routes_controls
 from modules.printers.adapters.moonraker import MoonrakerPrinter
 from modules.printers.monitors import live_state
+from tests.support.octoprint_http import Reply
 from tests.test_contracts.dispatch_test_support import configure_dispatch, join_background_threads
 from tests.test_contracts.test_education_dispatch_policy import actual_education_dispatch
 from tests.test_contracts.test_education_followup_queues import queued, order
@@ -378,28 +380,123 @@ def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
         assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
 
 
-@sqlite
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 @pytest.mark.parametrize("protocol", ["prusalink", "octoprint"])
-def test_a_printer_that_starts_with_the_upload_never_gets_an_idle_start(
-        review_db, tmp_path, monkeypatch, pro_license, protocol, caplog):
-    """The plate and the printer cannot be checked again between the upload and the start."""
-    from core.license_monitor import connection_fingerprint
-    from core.monitor_observations import ObservationPublisher
-    from modules.printers import support_levels
+@pytest.mark.parametrize("case", ["ready", "outside_print", "lost_watch", "busy", "lost_start", "lost_upload"])
+def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protocol, case, renewal, caplog):
+    from modules.printers import dispatch_readiness, support_levels
     from modules.printers.models import Printer
+
     caplog.set_level("INFO", logger="odin.dispatch")
     db = review_db
     engine = configure_bookings(db, tmp_path, monkeypatch, protocol)
+    db.execute(text("UPDATE printers SET api_key='key' WHERE id=59"))
     if protocol == "octoprint":
-        db.execute(text("UPDATE printers SET api_key='key' WHERE id=59"))
+        db.execute(text("UPDATE printers SET api_host='127.0.0.1:5000' WHERE id=59"))
         support_levels.set_experimental_enabled(db, db.get(Printer, 59), True, 3)
     previous_print(db, 59, "IDLE")
-    ObservationPublisher().publish(engine.begin, 59, "IDLE",
-                                   idle_target=connection_fingerprint(protocol, "127.0.0.1", 80, None))
+    owner = SimpleNamespace(host="127.0.0.1:5000" if protocol == "octoprint" else "127.0.0.1",
+                            client=SimpleNamespace(port=80))
+
+    def report(busy=False):
+        if protocol == "octoprint":
+            return {"state": {"flags": {"operational": True, "ready": not busy, "printing": busy}}}
+        return {"printer": {"state": "PRINTING" if busy else "IDLE"}}
+
+    def publish():
+        status = SimpleNamespace(raw_data=report(), internal_state="IDLE")
+        live_state.stage_idle(owner, status, protocol)
+        live_state.observe_status(engine, 59, status, protocol, owner=owner)
+
+    publish()
     clear(db)
+    events = []
+
+    def renew():
+        events.append("renew")
+        publish()
+
+    def read(*args):
+        events.append("read")
+        return dispatch_readiness.raw_status_is_idle(protocol, report(case == "outside_print" and "upload" in events))
+
+    def device(method, url, **kwargs):
+        if method == "GET" and url.endswith("/api/v1/storage"):
+            return Reply(200, {"storage_list": [{"path": "/usb", "available": True}]})
+        if method == "PUT" or url.endswith("/api/files/local"):
+            events.append("upload")
+            if case == "lost_upload":
+                raise requests.Timeout()
+            if case == "lost_watch":
+                live_state.stage_idle(owner, SimpleNamespace(raw_data=report(True)), protocol)
+            return Reply(201, {"done": True})
+        assert method == "POST"
+        events.append("start")
+        if case == "lost_start":
+            raise requests.Timeout()
+        return Reply(409 if case == "busy" else 204)
+
+    monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
+    monkeypatch.setattr("core.webhook_utils.device_request", device)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", read)
+    renewal.tick = renew
     assert scheduler.run_scheduler(db).scheduled_count == 1
-    assert marker(db) is None
-    assert "starts_with_the_upload" in caplog.text
+    assert marker(db)["idle_start"]
+    try:
+        quiet_dispatch.retry_quiet_dispatches()
+        assert marker(db) is None
+        count = {"lost_upload": 2, "lost_watch": 3, "outside_print": 4}.get(case, 5)
+        assert events == ["read", "upload", "renew", "read", "start"][:count]
+        assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == ("printing" if case == "ready" else "scheduled")
+        claim = db.scalar(text("SELECT state FROM printer_dispatch_claims WHERE job_id=53"))
+        assert claim == {"ready": "accepted", "lost_start": "uncertain"}.get(case)
+        if case == "lost_start":
+            db.rollback()
+            idle_start.defer_bookings(engine, [59])
+            assert marker(db)["idle_start"]
+            quiet_dispatch.retry_quiet_dispatches()
+            assert events.count("upload") == events.count("start") == 1
+        if case in ("outside_print", "lost_watch"):
+            assert caplog.text.count("uploaded file remains") == 1
+    finally:
+        join_background_threads()
+
+
+@sqlite
+@pytest.mark.parametrize("storage", [Reply(404), Reply(200, {"storage_list": []}),
+                                     Reply(200, [{"path": "/usb", "available": True, "read_only": True}]),
+                                     Reply(200, [{"path": "/../usb", "available": True}]),
+                                     Reply(200, [{"path": "/usb", "available": "true"}])])
+@pytest.mark.parametrize("when", ["booking", "replay"])
+def test_prusalink_without_storage_never_uploads(
+        review_db, tmp_path, monkeypatch, pro_license, storage, when, caplog, renewal):
+    from core.license_monitor import connection_fingerprint
+    from core.monitor_observations import ObservationPublisher
+
+    caplog.set_level("INFO", logger="odin.dispatch")
+    db = review_db
+    engine = configure_bookings(db, tmp_path, monkeypatch, "prusalink")
+    previous_print(db, 59, "IDLE")
+    ObservationPublisher().publish(engine.begin, 59, "IDLE",
+                                   idle_target=connection_fingerprint("prusalink", "127.0.0.1", 80, None))
+    clear(db)
+    requests_sent = []
+
+    def device(method, url, **kwargs):
+        requests_sent.append((method, url))
+        if when == "replay" and len(requests_sent) == 1:
+            return Reply(200, [{"path": "/local", "available": True}])
+        return storage
+
+    monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
+    monkeypatch.setattr("core.webhook_utils.device_request", device)
+    assert scheduler.run_scheduler(db).scheduled_count == 1
+    assert bool(marker(db)) == (when == "replay")
+    quiet_dispatch.retry_quiet_dispatches()
+    assert marker(db) is None and "starts_with_the_upload" in caplog.text
+    assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")] * (2 if when == "replay" else 1)
+    assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
+    assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
 
 
 @sqlite

@@ -60,8 +60,17 @@ def stage_idle(owner, status, protocol):
     if not idle:
         interrupt(owner)
         return
-    owner._idle_target = connection_fingerprint(
-        protocol, getattr(owner, 'host', None), getattr(client, 'port', None), getattr(client, 'mainboard_id', None))
+    host, port = getattr(owner, 'host', None), getattr(client, 'port', None)
+    # OctoPrint accepts a port in the configured address. Dispatch reads it
+    # separately, while the monitor passes the whole address to the adapter.
+    if protocol == 'octoprint' and isinstance(host, str) and (host.count(':') == 1 or ']:' in host):
+        host, configured_port = host.rsplit(':', 1)
+        try:
+            port = int(configured_port)
+        except ValueError:
+            interrupt(owner)
+            return
+    owner._idle_target = connection_fingerprint(protocol, host, port, getattr(client, 'mainboard_id', None))
 
 
 def reset_mqtt(monitor, runtime, *, clear_attention=True):

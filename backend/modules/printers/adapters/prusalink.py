@@ -16,6 +16,10 @@ Architecture note:
 """
 
 import logging
+import os
+import re
+from urllib.parse import quote
+
 import requests
 from requests.auth import HTTPDigestAuth
 
@@ -53,6 +57,31 @@ from enum import Enum
 from modules.printers.parsing.prusalink import map_state, parse_legacy_status, parse_v1_status
 
 log = logging.getLogger(__name__)
+
+
+class PrusaLinkOutcomeUnknown(RuntimeError):
+    """A start request may have reached the printer without an answer."""
+
+
+def remote_basename(filename):
+    """Use the same single path component for upload and start on both HTTP adapters."""
+    if not isinstance(filename, str) or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in filename):
+        return None
+    name = os.path.basename(filename.replace("\\", "/"))
+    return name if name not in ("", ".", "..") and len(name) <= 255 else None
+
+
+def dispatch_printer(creds):
+    return PrusaLinkPrinter(
+        host=creds["ip"], port=creds["port"], username=creds.get("username", "maker"),
+        password=creds.get("password", ""), api_key=creds.get("api_key", ""),
+    )
+
+
+def _storage_path(path):
+    # Never interpolate a device-supplied URL, traversal or nested path.
+    if isinstance(path, str) and re.fullmatch(r"/[A-Za-z0-9_-]+/?", path):
+        return path.rstrip("/")
 
 
 class PrusaLinkState(Enum):
@@ -301,6 +330,63 @@ class PrusaLinkPrinter:
             log.debug("Camera snapshot probe failed")
 
         return None
+
+    def writable_storage(self) -> Optional[str]:
+        result = self._get("/api/v1/storage")
+        entries = result.get("storage_list") if isinstance(result, dict) else result
+        if isinstance(entries, list):
+            for entry in entries:
+                if (isinstance(entry, dict) and entry.get("available") is True
+                        and entry.get("read_only", False) is False):
+                    path = _storage_path(entry.get("path"))
+                    if path:
+                        return path
+        return None
+
+    def _file_target(self, storage, filename):
+        from core.itar import ItarOutboundBlocked, enforce_request_destination
+        name = remote_basename(filename)
+        storage = _storage_path(storage)
+        if not name or not storage:
+            return None
+        url = f"{self.base_url}/api/v1/files{storage}/{quote(name, safe='')}"
+        try:
+            enforce_request_destination(url)
+        except ItarOutboundBlocked:
+            return None
+        kwargs = {}
+        if self.api_key:
+            kwargs["headers"] = {"X-Api-Key": self.api_key}
+        else:
+            kwargs["auth"] = HTTPDigestAuth(self.username, self.password)
+        return url, kwargs
+
+    def upload_file(self, local_path, remote_filename, *, storage):
+        target = self._file_target(storage, remote_filename)
+        if not target:
+            return False
+        url, kwargs = target
+        try:
+            with open(local_path, "rb") as handle:
+                kwargs.setdefault("headers", {}).update({
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(os.fstat(handle.fileno()).st_size),
+                    "Print-After-Upload": "?0", "Overwrite": "?1",
+                })
+                return _http.put(url, data=handle, timeout=120, **kwargs).status_code == 201
+        except Exception as exc:
+            log.warning("PrusaLink upload failed (%s)", type(exc).__name__)
+            return False
+
+    def start_print(self, filename, *, storage):
+        target = self._file_target(storage, filename)
+        if not target:
+            return False
+        url, kwargs = target
+        try:
+            return _http.post(url, timeout=self.timeout, **kwargs).status_code == 204
+        except Exception as exc:
+            raise PrusaLinkOutcomeUnknown("No answer to the start request") from exc
 
     def upload_and_print(self, local_path: str, remote_filename: str = None) -> bool:
         """Upload a .gcode/.bgcode file to PrusaLink and start printing immediately.

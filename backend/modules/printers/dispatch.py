@@ -3,7 +3,8 @@
 Supports:
   - Bambu Lab (FTPS implicit TLS + MQTT project_file command)
   - Moonraker/Klipper (HTTP multipart upload + REST print start)
-  - PrusaLink (HTTP multipart upload + print start)
+  - PrusaLink (combined upload and start, separate v1 requests for idle starts)
+  - OctoPrint (HTTP multipart upload + REST print start)
 
 File format constraint:
   Bambu printers accept .3mf (they slice internally).
@@ -62,13 +63,16 @@ def _submit_print_command(operation, *args, _expected_h3c=None, **kwargs):
     return _confirmed_print_command(operation, *args, **kwargs)
 
 
-def _confirmed_print_command(operation, *args, **kwargs):
+def _confirmed_print_command(operation, *args, _explicit_refusal=False, **kwargs):
     try:
         accepted = operation(*args, **kwargs)
     except ProjectRejected:
         raise
     except Exception as exc:
         raise DispatchOutcomeUncertain("Printer command outcome is unknown") from exc
+    # Only split HTTP starts distinguish a negative reply from a lost reply.
+    if _explicit_refusal and accepted is False:
+        return False
     if not accepted:
         raise DispatchOutcomeUncertain("Printer command outcome is unknown")
     return True
@@ -101,9 +105,9 @@ def _ws(job_id: int, status: str, message: str):
 
 
 class NoStartMessage(str):
-    """A dispatch failure message that proves no real print start was sent.
+    """A dispatch failure message that proves no print was started.
 
-    Used for upload failures and S1 refusals before the real start boundary.
+    Used for upload failures, failed preconditions and explicit start refusals.
     Orchestration can release the claim instead of fencing the printer as
     uncertain. Any string operation on it yields a plain ``str``.
     """
@@ -397,19 +401,38 @@ def _dispatch_moonraker(job_id: int, stored_path: str, remote_filename: str, cre
     return True, "Print started"
 
 
+def _upload_then_start(job_id, printer, make, stored_path, remote_filename, before_start, printer_id, **target):
+    from modules.printers.idle_start import IdleAttempt
+    attempt = _automatic.get()
+    if isinstance(attempt, IdleAttempt) and (
+            not callable(before_start) or not callable(getattr(before_start, "prepare", None))):
+        return False, NoStartMessage(attempt.refuse(printer_id, "missing_idle_check"))
+    _ws(job_id, "uploading", f"Uploading {remote_filename} to {make}...")
+    if not printer.upload_file(stored_path, remote_filename, **target):
+        return False, NoStartMessage("The file upload was not confirmed. No print command was sent.")
+    if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
+        log.info("Job %s did not start. The uploaded file remains on the %s printer.", job_id, make)
+        return False, _gate_refusal_message(before_start)
+    _ws(job_id, "starting", "File uploaded, sending print command...")
+    if not _submit_print_command(printer.start_print, remote_filename, _explicit_refusal=True, **target):
+        return False, NoStartMessage("The printer refused to start the print. Check the printer.")
+    return True, "Print started"
+
+
 def _dispatch_prusalink(job_id: int, stored_path: str, remote_filename: str, creds: dict, *, before_start=None) -> tuple[bool, str]:
-    """Dispatch to a PrusaLink printer: multipart upload + auto-start."""
-    from modules.printers.adapters.prusalink import PrusaLinkPrinter
+    from modules.printers.adapters.prusalink import dispatch_printer
+    from modules.printers.idle_start import IdleAttempt
 
-    printer = PrusaLinkPrinter(
-        host=creds["ip"],
-        port=creds["port"],
-        username=creds.get("username", "maker"),
-        password=creds.get("password", ""),
-        api_key=creds.get("api_key", ""),
-    )
+    printer = dispatch_printer(creds)
+    attempt = _automatic.get()
+    if isinstance(attempt, IdleAttempt):
+        storage = printer.writable_storage()
+        if not storage:
+            return False, NoStartMessage(attempt.refuse(creds.get("printer_id"), "starts_with_the_upload"))
+        return _upload_then_start(job_id, printer, "PrusaLink", stored_path, remote_filename,
+                                  before_start, creds.get("printer_id"), storage=storage)
 
-    # PrusaLink uploads and starts in one request, so the gate runs before it.
+    # Ordinary sends retain the hardware-tested combined request.
     if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
         return False, _gate_refusal_message(before_start)
     _ws(job_id, "uploading", f"Uploading {remote_filename} to PrusaLink...")
@@ -499,7 +522,7 @@ def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_
 
 
 def _dispatch_octoprint(job_id: int, stored_path: str, remote_filename: str, creds: dict, *, before_start=None) -> tuple[bool, str]:
-    """Dispatch to an OctoPrint server: one multipart upload that selects and starts the file."""
+    """Upload without selecting the file, then check again before starting."""
     from modules.printers.adapters.octoprint import OctoPrintPrinter
 
     if not str(remote_filename).lower().endswith(".gcode"):
@@ -510,14 +533,8 @@ def _dispatch_octoprint(job_id: int, stored_path: str, remote_filename: str, cre
         api_key=creds.get("api_key", ""),
     )
 
-    # OctoPrint uploads and starts in one request, so the gate runs before it.
-    if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
-        return False, _gate_refusal_message(before_start)
-    _ws(job_id, "uploading", f"Uploading {remote_filename} to OctoPrint...")
-    log.info(f"[dispatch] OctoPrint upload+start: {remote_filename} → {creds['ip']}")
-    if not _submit_print_command(printer.upload_and_print, stored_path, remote_filename):
-        return False, "OctoPrint upload or print start was not confirmed — check host and application key"
-    return True, "Print started"
+    return _upload_then_start(job_id, printer, "OctoPrint", stored_path, remote_filename,
+                              before_start, creds.get("printer_id"))
 
 
 # ──────────────────────────────────────────────

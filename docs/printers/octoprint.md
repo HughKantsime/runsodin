@@ -20,7 +20,8 @@ The OctoPrint monitor reads its printer list when it starts. Restart the O.D.I.N
 |---|---|---|
 | Identify the server | `GET /api/version` | HTTP 200 with JSON |
 | Read state and temperatures | `GET /api/printer`, `GET /api/job` | HTTP 200 with JSON |
-| Send a job and start it | `POST /api/files/local` (`file`, `select=true`, `print=true`) | HTTP 201 and `done: true` |
+| Upload a file | `POST /api/files/local` (`file`, `select=false`, `print=false`) | HTTP 201 and `done: true` |
+| Start the print after the checks pass | `POST /api/files/local/{name}` (`command: select`, `print: true`) | HTTP 204 |
 | Pause, resume, stop | `POST /api/job` | HTTP 204 |
 | Find the camera | `GET /api/settings` (`webcam.streamUrl`) | an absolute `http(s)` URL |
 

@@ -4,7 +4,7 @@ import { RackSlotPreview } from '../shared/AmsMappingEditor'
 import { materialLabel } from '../../utils/shared'
 import { useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { withColorWarnings } from '../../api/jobDispatch'
+import { dispatchFailure, withColorWarnings } from '../../api/jobDispatch'
 import { jobCompletion } from '../../api/jobCompletion'
 import { canDo, getCurrentUser } from '../../permissions'
 import { isKobraS1 } from '../../utils/printerMapping'
@@ -34,7 +34,7 @@ export default function StartNextPanel({ printerId, active = true, children, vis
         setNotice(withColorWarnings(status, result.color_warnings))
         setConfirmed(null)
       } else {
-        setError(result.message || status || t('start.error'))
+        setError(result.message ? dispatchFailure(result.message, t) : status || t('start.error'))
         if (result.state === 'refused') request.current = null
       }
       await refetch()
