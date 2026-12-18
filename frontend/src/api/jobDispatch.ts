@@ -4,6 +4,7 @@ import { english, type Translate } from '../i18n/translate'
 /** Translate only exact refusals so that added reconciliation warnings always survive. */
 export function dispatchFailure(message: string, t: Translate): string {
   if (message === english('jobAction.upload_unconfirmed')) return t('jobAction.upload_unconfirmed')
+  if (message === english('jobAction.upload_unidentified')) return t('jobAction.upload_unidentified')
   if (message === english('jobAction.start_refused')) return t('jobAction.start_refused')
   return message
 }

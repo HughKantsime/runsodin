@@ -2575,6 +2575,7 @@
   "jobAction.job_duplicated": "Job dupliziert",
   "jobAction.repeat_job_failed": "Job nicht wiederholt: {message}",
   "jobAction.upload_unconfirmed": "Die Dateiübertragung wurde nicht bestätigt. Es wurde kein Druckbefehl gesendet.",
+  "jobAction.upload_unidentified": "Die Datei wurde hochgeladen. ODIN kann die gespeicherte Datei nicht eindeutig zuordnen und startet den Druck deshalb nicht.",
   "jobAction.start_refused": "Der Drucker hat den Druckstart abgelehnt. Prüfen Sie den Drucker.",
   "jobAction.dispatch_refused_review_the_printer": "Senden abgelehnt. Drucker vor erneutem Versuch prüfen.",
   "jobAction.start_accepted_waiting_for_printer": "Start angenommen. Warten auf Druckfortschritt.",

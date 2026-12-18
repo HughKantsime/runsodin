@@ -114,6 +114,10 @@ def _reason(db, printer_id, attempt, admitting, before_upload):
     info = _get_printer_info(printer_id, connection=db.connection())
     if not info or not info["is_active"] or not info["ip"]:
         return "unknown_printer"
+    if info["api_type"] == "prusalink":
+        from modules.printers.adapters.prusalink import dispatch_printer
+        if dispatch_printer(info).split_unavailable(printer_id):
+            return "starts_with_the_upload"
     identity = info.get("api_key") if info["api_type"] == "elegoo" else info.get("serial")
     target = connection_fingerprint(info["api_type"], info["ip"], info["port"], identity)
     stamp = watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(),
@@ -189,7 +193,7 @@ def start_gate(engine, printer_id, previous, creds, attempt):
             if time.monotonic() >= deadline:
                 return reject("live_read_expired")
             if before_upload:
-                return True
+                return prior(getattr(previous, "before_upload", None))
             # The staggered start was reserved before the upload and the wait. Count from here.
             from core.auto_start_gap import record_start
             record_start(engine, automatic=False)

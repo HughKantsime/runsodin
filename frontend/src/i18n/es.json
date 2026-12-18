@@ -2575,6 +2575,7 @@
   "jobAction.job_duplicated": "Trabajo duplicado",
   "jobAction.repeat_job_failed": "No se pudo repetir el trabajo: {message}",
   "jobAction.upload_unconfirmed": "No se confirmó la carga del archivo. No se envió la orden de impresión.",
+  "jobAction.upload_unidentified": "El archivo se ha subido, pero ODIN no puede identificar el archivo guardado y no iniciará la impresión.",
   "jobAction.start_refused": "La impresora rechazó el inicio de la impresión. Revisa la impresora.",
   "jobAction.dispatch_refused_review_the_printer": "Envío rechazado. Revisa la impresora antes de volver a intentarlo.",
   "jobAction.start_accepted_waiting_for_printer": "Inicio aceptado. Esperando avances de la impresora.",

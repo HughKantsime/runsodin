@@ -2,7 +2,7 @@
 (never the PrusaLink fallthrough), and both HTTP adapters that can check again between upload and start."""
 from contextlib import nullcontext
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import pytest
 import requests
@@ -66,24 +66,82 @@ def test_application_key_loads_from_the_stored_credential(review_db, tmp_path, m
     assert 'username' not in info and 'password' not in info
 
 
-@pytest.mark.parametrize('address,host,port', [
-    ('octopi.local', 'octopi.local', 80), ('octopi.local:5000', 'octopi.local', 5000),
-    ('http://octopi.local', 'octopi.local', 80), ('http://octopi.local:5000', 'octopi.local', 5000),
-    ('[::1]:5000', '::1', 5000),
+# Independent reference for monitor and dispatch resolution at c23278c6.
+def _old_origin(host, port):
+    """http://host:port from a configured host (optionally host:port or [v6]:port), else None."""
+    raw = str(host or "").strip()
+    if not raw or any(ord(c) <= 32 or ord(c) == 127 for c in raw):
+        return None
+    if raw.count(":") > 1 and not raw.startswith("["):
+        raw = f"[{raw}]"
+    try:
+        parts = urlsplit("//" + raw)
+        hostname, parsed_port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if not hostname or parts.username is not None or parts.password is not None \
+            or parts.path or parts.query or parts.fragment:
+        return None
+    use_port = parsed_port if parsed_port is not None else port
+    if type(use_port) is not int or not 1 <= use_port <= 65535:
+        return None
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    return f"http://{hostname}:{use_port}"
+
+
+def _old_dispatch_origin(address):
+    host, port = address, 80
+    if ":" in address:
+        h, p = address.rsplit(":", 1)
+        try:
+            host, port = h, int(p)
+        except ValueError:
+            pass
+    return _old_origin(host, port)
+
+
+@pytest.mark.parametrize('address', [
+    'octopi.local', 'octopi.local:5000', 'octopi.local: 5000', 'octopi.local/',
+    'http://octopi.local', 'http://octopi.local:5000', '[::1]:5000', '::1', '10.0.0.5',
+    'OctoPi.LOCAL:5000', '[fd00::5]', 'octopi.local:65536',
 ])
-def test_monitor_matches_dispatch_address(review_db, tmp_path, monkeypatch, address, host, port):
+def test_monitor_matches_dispatch_address(review_db, tmp_path, monkeypatch, address):
     from core.license_monitor import connection_fingerprint
     from modules.printers.monitors.live_state import stage_idle
     configure_dispatch(review_db, tmp_path, monkeypatch, protocol='octoprint')
     review_db.execute(text('UPDATE printers SET api_host=:host WHERE id=59'), {'host': address})
     review_db.commit()
     info = dispatch._get_printer_info(59)
-    assert (info['ip'], info['port']) == (host, port)
+    sent_to = octoprint.OctoPrintPrinter(info['ip'], info['port']).base_url if info else None
     owner = SimpleNamespace(host=address, client=octoprint.OctoPrintPrinter(address))
+    assert owner.client.base_url == _old_origin(address, 80)
+    assert sent_to == _old_dispatch_origin(address)
     status = SimpleNamespace(raw_data={'state': {'flags': {'operational': True, 'ready': True}}})
     stage_idle(owner, status, 'octoprint')
-    assert owner._idle_target == connection_fingerprint(info['api_type'], info['ip'], info['port'], None)
-    assert owner.client.base_url == octoprint.OctoPrintPrinter(info['ip'], info['port']).base_url
+    if owner.client.base_url is None:
+        assert owner._idle_target is None
+    elif sent_to:
+        assert owner.client.base_url == sent_to
+        assert owner._idle_target == connection_fingerprint(info['api_type'], info['ip'], info['port'], None)
+
+
+def test_bare_ipv6_cannot_authorize_a_different_dispatch_target(review_db, tmp_path, monkeypatch):
+    from core.license_monitor import connection_fingerprint
+    from modules.printers.monitors.live_state import stage_idle
+    configure_dispatch(review_db, tmp_path, monkeypatch, protocol='octoprint')
+    # The old dispatch splitter could mistake the last group for a port.
+    address = '2001:db8::1:5000'
+    review_db.execute(text('UPDATE printers SET api_host=:host WHERE id=59'), {'host': address})
+    review_db.commit()
+    info = dispatch._get_printer_info(59)
+    owner = SimpleNamespace(host=address, client=octoprint.OctoPrintPrinter(address))
+    assert owner.client.base_url == _old_origin(address, 80) == 'http://[2001:db8::1:5000]:80'
+    assert _old_dispatch_origin(address) == 'http://[2001:db8::1]:5000'
+    assert (info['ip'], info['port']) == ('2001:db8::1', 5000)
+    stage_idle(owner, SimpleNamespace(raw_data={'state': {'flags': {'operational': True, 'ready': True}}}),
+               'octoprint')
+    assert owner._idle_target != connection_fingerprint('octoprint', info['ip'], info['port'], None)
 
 
 @pytest.mark.parametrize('api_type', ['octoprint', 'prusalink', 'moonraker', 'bambu'])
@@ -125,7 +183,7 @@ def device(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('kind', ['octoprint', 'prusalink'])
-def test_split_upload_then_gate_then_start(device, kind, caplog):
+def test_split_upload_then_single_use_gate_then_start(device, kind, caplog):
     caplog.set_level('INFO', logger='odin.dispatch')
     caplog.set_level('INFO', logger=prusalink.__name__)
     name = 'part #1+é.gcode'
@@ -163,7 +221,7 @@ def test_split_upload_then_gate_then_start(device, kind, caplog):
 
     def gate():
         events.append('gate')
-        return allowed or 'upload' not in events
+        return allowed and events == ['upload', 'prepare', 'gate']
 
     gate.prepare = lambda: events.append('prepare') or True
     for allowed in (True, False):
@@ -175,7 +233,7 @@ def test_split_upload_then_gate_then_start(device, kind, caplog):
         finally:
             dispatch._automatic.reset(token)
         assert ok is allowed
-        assert events == ['prepare', 'gate', 'upload', 'prepare', 'gate'] + (['start'] if allowed else [])
+        assert events == ['upload', 'prepare', 'gate'] + (['start'] if allowed else [])
         assert [r.method for r in device.requests] == (
             ['POST'] if kind == 'octoprint' else ['GET', 'PUT']) + (['POST'] if allowed else [])
     assert 'no print command was sent' in message
@@ -185,18 +243,29 @@ def test_split_upload_then_gate_then_start(device, kind, caplog):
 
 
 @pytest.mark.parametrize('kind', ['octoprint', 'prusalink'])
-@pytest.mark.parametrize('refused', ['prepare', 'gate'])
-def test_pre_upload_refusal_sends_nothing(device, kind, refused):
-    def gate():
-        return refused != 'gate'
-    gate.prepare = lambda: refused != 'prepare'
-    token = dispatch._automatic.set(idle_start.IdleAttempt() if kind == 'prusalink' else None)
+def test_inner_pre_upload_refusal_sends_nothing(device, kind, monkeypatch):
+    from modules.printers import dispatch_acquisition
+    from modules.printers.dispatch_ams_gate import record_refusal
+    monkeypatch.setattr(dispatch_acquisition, 'bounded_status_is_idle', lambda *a: True)
+    monkeypatch.setattr(idle_start, 'refusal', lambda *a, **kw: None)
+    engine = SimpleNamespace(connect=nullcontext)
+    attempt = idle_start.IdleAttempt()
+
+    def inner():
+        pytest.fail('Must not consume the command gate')
+
+    inner.prepare = lambda: pytest.fail('Must not prepare the command')
+    inner.before_upload = lambda: record_refusal(inner, 'busy', 'The printer is busy.')
+    creds = {**device.creds, 'api_type': kind}
+    gate = idle_start.start_gate(engine, 59, inner, creds, attempt)
+    token = dispatch._automatic.set(attempt)
     try:
-        ok, message = getattr(dispatch, '_dispatch_' + kind)(1, device.path, 'job.gcode', device.creds,
+        ok, message = getattr(dispatch, '_dispatch_' + kind)(1, device.path, 'job.gcode', creds,
                                                             before_start=gate)
     finally:
         dispatch._automatic.reset(token)
     assert not ok and isinstance(message, dispatch.NoStartMessage)
+    assert message == 'The printer is busy.' and attempt.reason == 'busy'
     assert not device.requests
 
 
@@ -223,6 +292,7 @@ def test_license_check_before_upload_preserves_single_use_admission(device, monk
 @pytest.mark.parametrize('original,local,saved', [
     ('.hidden.gcode', {'name': 'hidden.gcode'}, 'hidden.gcode'),
     ('two parts.gcode', {'path': 'two_parts.gcode'}, 'two_parts.gcode'),
+    ('two parts.gcode', {'name': 'two parts.gcode', 'path': 'two_parts.gcode'}, 'two_parts.gcode'),
     ('part.gcode', {'name': 'part.gcode', 'path': 'part.gcode'}, 'part.gcode'),
     ('part.gcode', {'name': 'new #1.gcode', 'path': 'new #1.gcode'}, 'new #1.gcode'),
 ])
@@ -237,13 +307,15 @@ def test_selects_saved_filename(device, original, local, saved):
 
 @pytest.mark.parametrize('local', [
     {'name': 'file.gcode', 'path': 'sub/file.gcode'}, {'name': r'sub\file.gcode'},
-    {'name': 'file.gcode', 'path': 'other.gcode'}, {'path': None}, {'name': ''}, {'name': '..'},
+    None, {}, {'name': 'file.gcode', 'path': None}, {'name': ''}, {'name': '..'},
     {'name': 'bad\n.gcode'}, {'path': 'bad\x85.gcode'}, {'path': 'x' * 256},
 ])
-def test_invalid_saved_filename_never_selects_original(device, local):
+def test_invalid_saved_filename_never_selects_original(device, local, caplog):
     device.routes['POST', '/api/files/local'] = Reply(201, {'done': True, 'files': {'local': local}})
     ok, message = dispatch._dispatch_octoprint(1, device.path, 'part.gcode', device.creds)
     assert not ok and isinstance(message, dispatch.NoStartMessage)
+    assert message == 'The file was uploaded, but ODIN cannot identify the saved file and will not start the print.'
+    assert any(r.levelname == 'WARNING' and message in r.getMessage() for r in caplog.records)
     assert len(device.requests) == 1
 
 
@@ -276,6 +348,42 @@ def test_ordinary_prusalink_send_is_one_combined_request(device, source):
     assert request.headers == {'X-Api-Key': 'k', 'Content-Type': stream.content_type}
     assert stream.filename == 'part.gcode' and stream.file_field == 'file'
     assert stream.fields == (('select', 'true'), ('print', 'true'))
+
+
+@pytest.mark.parametrize('change', [
+    {'ip': '192.0.2.61'}, {'port': 80}, {'api_key': 'changed'}, {'printer_id': 60},
+])
+def test_prusalink_storage_refusal_is_per_connection(device, monkeypatch, change):
+    monkeypatch.setattr(prusalink, '_no_storage', {})
+    checks = []
+
+    def gate():
+        pytest.fail('No storage for a start')
+
+    gate.prepare = gate
+    gate.before_upload = lambda: checks.append('check') or True
+
+    def attempt(creds):
+        idle = idle_start.IdleAttempt()
+        token = dispatch._automatic.set(idle)
+        try:
+            ok, message = dispatch._dispatch_prusalink(1, device.path, 'job.gcode', creds, before_start=gate)
+        finally:
+            dispatch._automatic.reset(token)
+        assert not ok and isinstance(message, dispatch.NoStartMessage)
+        assert idle.reason == 'starts_with_the_upload'
+
+    device.routes['GET', '/api/v1/storage'] = Reply(503)
+    attempt(device.creds)
+    device.routes['GET', '/api/v1/storage'] = Reply(404)
+    attempt(device.creds)
+    attempt(device.creds)
+    assert len(device.requests) == len(checks) == 2
+    attempt({**device.creds, **change})
+    assert len(device.requests) == len(checks) == 3
+    attempt(device.creds)
+    assert len(device.requests) == len(checks) == (3 if 'printer_id' in change else 4)
+    assert all(r.method == 'GET' and r.path == '/api/v1/storage' for r in device.requests)
 
 
 def test_prusalink_digest_and_exact_success_codes(device):

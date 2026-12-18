@@ -2575,6 +2575,7 @@
   "jobAction.job_duplicated": "Job duplicated",
   "jobAction.repeat_job_failed": "Repeat job failed: {message}",
   "jobAction.upload_unconfirmed": "The file upload was not confirmed. No print command was sent.",
+  "jobAction.upload_unidentified": "The file was uploaded, but ODIN cannot identify the saved file and will not start the print.",
   "jobAction.start_refused": "The printer refused to start the print. Check the printer.",
   "jobAction.dispatch_refused_review_the_printer": "Dispatch refused. Review the printer before trying again.",
   "jobAction.start_accepted_waiting_for_printer": "Start accepted. Waiting for printer progress.",

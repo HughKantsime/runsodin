@@ -18,6 +18,7 @@ Architecture note:
 import logging
 import os
 import re
+import time
 from urllib.parse import quote
 
 import requests
@@ -51,12 +52,13 @@ class _PinnedRequests:
 
 _http = _PinnedRequests()
 from dataclasses import dataclass, field
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from enum import Enum
 
 from modules.printers.parsing.prusalink import map_state, parse_legacy_status, parse_v1_status
 
 log = logging.getLogger(__name__)
+_no_storage = {}
 
 
 class PrusaLinkOutcomeUnknown(RuntimeError):
@@ -193,6 +195,8 @@ class PrusaLinkPrinter:
 
             if resp.status_code == 200:
                 return resp.json()
+            elif resp.status_code == 404 and path == "/api/v1/storage":
+                return {"storage_list": []}
             elif resp.status_code == 204:
                 return {}  # No content (e.g., no active job)
             elif resp.status_code == 401:
@@ -342,7 +346,22 @@ class PrusaLinkPrinter:
 
         return None
 
-    def writable_storage(self) -> Optional[str]:
+    def _connection(self):
+        from core.license_monitor import connection_fingerprint
+        return connection_fingerprint(self.host, self.port, self.api_key, self.username, self.password)
+
+    def split_unavailable(self, printer_id):
+        """A negative storage result applies only to this printer and connection."""
+        cached = _no_storage.get(printer_id)
+        if cached is None:
+            return False
+        fingerprint, until = cached
+        if fingerprint == self._connection() and time.monotonic() < until:
+            return True
+        _no_storage.pop(printer_id, None)
+        return False
+
+    def writable_storage(self, *, printer_id=None) -> Optional[str]:
         result = self._get("/api/v1/storage")
         entries = result.get("storage_list") if isinstance(result, dict) else result
         if isinstance(entries, list):
@@ -352,6 +371,9 @@ class PrusaLinkPrinter:
                     path = _storage_path(entry.get("path"))
                     if path:
                         return path
+            # Cache an empty/unusable list or 404, never a failed or unanswered probe.
+            if printer_id is not None:
+                _no_storage[printer_id] = (self._connection(), time.monotonic() + 3600)
         return None
 
     def _file_target(self, storage, filename):

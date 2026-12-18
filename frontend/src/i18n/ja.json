@@ -2575,6 +2575,7 @@
   "jobAction.job_duplicated": "ジョブを複製しました",
   "jobAction.repeat_job_failed": "ジョブの再実行失敗：{message}",
   "jobAction.upload_unconfirmed": "ファイルのアップロードを確認できませんでした。印刷の開始指示は送信していません。",
+  "jobAction.upload_unidentified": "ファイルはアップロードされましたが、ODIN は保存されたファイルを特定できないため、印刷を開始しません。",
   "jobAction.start_refused": "プリンターが印刷の開始を拒否しました。プリンターを確認してください。",
   "jobAction.dispatch_refused_review_the_printer": "送信が拒否されました。再試行の前にプリンターを確認してください。",
   "jobAction.start_accepted_waiting_for_printer": "開始を受け付けました。プリンターの進捗を待っています。",

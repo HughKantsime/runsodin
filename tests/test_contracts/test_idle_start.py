@@ -416,6 +416,7 @@ def test_split_idle_replay(review_db, tmp_path, monkeypatch, pro_license, protoc
     send = getattr(dispatch, "_dispatch_" + protocol)
 
     def capture(job_id, path, name, creds, **kwargs):
+        assert callable(kwargs["before_start"].before_upload)
         printer_ids.append(creds.get("printer_id"))
         return send(job_id, path, name, creds, **kwargs)
 
@@ -493,7 +494,10 @@ def test_prusalink_without_storage_never_uploads(
         review_db, tmp_path, monkeypatch, pro_license, storage, caplog, renewal):
     from core.license_monitor import connection_fingerprint
     from core.monitor_observations import ObservationPublisher
+    from modules.printers.adapters import prusalink
 
+    monkeypatch.setattr(prusalink, "_no_storage", {})
+    monkeypatch.setattr(prusalink, "time", SimpleNamespace(monotonic=lambda: renewal.elapsed))
     caplog.set_level("INFO", logger="odin.dispatch")
     db = review_db
     engine = configure_bookings(db, tmp_path, monkeypatch, "prusalink")
@@ -517,6 +521,22 @@ def test_prusalink_without_storage_never_uploads(
     assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")]
     assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
     assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
+    db.rollback()
+    renewal.elapsed = 3599
+    reads = []
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", lambda *a: reads.append(1) or True)
+    idle_start.defer_bookings(engine, [59])
+    assert marker(db) is None
+    # Even a marker saved before we learned about the missing interface must stop locally.
+    with engine.begin() as conn:
+        gap.mark_deferred(conn, 59, after_plate_clear=True, idle_start=True)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert marker(db) is None and not reads and len(requests_sent) == 1
+    renewal.elapsed = 3600
+    idle_start.defer_bookings(engine, [59])
+    assert marker(db)["idle_start"] and not reads and len(requests_sent) == 1
+    quiet_dispatch.retry_quiet_dispatches()
+    assert requests_sent == [("GET", "http://127.0.0.1:80/api/v1/storage")] * 2
 
 
 @sqlite

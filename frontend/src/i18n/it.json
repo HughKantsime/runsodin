@@ -2575,6 +2575,7 @@
   "jobAction.job_duplicated": "Lavoro duplicato",
   "jobAction.repeat_job_failed": "Impossibile ripetere il lavoro: {message}",
   "jobAction.upload_unconfirmed": "Il caricamento del file non è stato confermato. Non è stato inviato alcun comando di stampa.",
+  "jobAction.upload_unidentified": "Il file è stato caricato, ma ODIN non riesce a identificare il file salvato e non avvierà la stampa.",
   "jobAction.start_refused": "La stampante ha rifiutato di avviare la stampa. Controlla la stampante.",
   "jobAction.dispatch_refused_review_the_printer": "Invio rifiutato. Controlla la stampante prima di riprovare.",
   "jobAction.start_accepted_waiting_for_printer": "Avvio accettato. In attesa di avanzamento dalla stampante.",

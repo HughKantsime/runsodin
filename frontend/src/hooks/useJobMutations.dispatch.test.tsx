@@ -14,6 +14,8 @@ it.each(['de', 'es', 'it', 'ja'] as const)('translates split print failures in %
   await loadLocale(locale)
   const t = translator(locale)
   const upload = 'The file upload was not confirmed. No print command was sent.'
+  const saved = 'The file was uploaded, but ODIN cannot identify the saved file and will not start the print.'
+  expect(plainRefusal(saved, undefined, t)).toBe(t('jobAction.upload_unidentified'))
   const start = 'The printer refused to start the print. Check the printer.'
   expect(plainRefusal(upload, undefined, t)).toBe(t('jobAction.upload_unconfirmed'))
   expect(plainRefusal(start, undefined, t)).toBe(t('jobAction.start_refused'))

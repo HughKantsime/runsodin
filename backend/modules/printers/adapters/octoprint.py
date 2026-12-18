@@ -48,6 +48,10 @@ class OctoPrintOutcomeUnknown(RuntimeError):
     Distinct from a refusal: the server may have acted on it."""
 
 
+class OctoPrintFileUnidentified(RuntimeError):
+    """The file was stored, but we cannot safely select it."""
+
+
 class OctoPrintState(Enum):
     IDLE = "IDLE"
     PRINTING = "PRINTING"
@@ -82,12 +86,10 @@ class OctoPrintStatus:
     raw_data: Dict[str, Any] = field(default_factory=dict)  # the GET /api/printer body
 
 
-def octoprint_address(host: object, port: object = 80) -> Optional[tuple[str, int]]:
-    """One HTTP address for the monitor, dispatch and their idle watch."""
+def _origin(host: object, port: object) -> Optional[str]:
+    """http://host:port from a configured host (optionally host:port or [v6]:port), else None."""
     raw = str(host or "").strip()
-    if raw.lower().startswith("http://"):
-        raw = raw[7:]
-    if not raw or any(c in "/?#@\\" or ord(c) <= 32 or ord(c) == 127 for c in raw):
+    if not raw or any(ord(c) <= 32 or ord(c) == 127 for c in raw):
         return None
     if raw.count(":") > 1 and not raw.startswith("["):
         raw = f"[{raw}]"
@@ -102,17 +104,18 @@ def octoprint_address(host: object, port: object = 80) -> Optional[tuple[str, in
     use_port = parsed_port if parsed_port is not None else port
     if type(use_port) is not int or not 1 <= use_port <= 65535:
         return None
-    return hostname, use_port
-
-
-def _origin(host: object, port: object) -> Optional[str]:
-    address = octoprint_address(host, port)
-    if not address:
-        return None
-    hostname, use_port = address
     if ":" in hostname:
         hostname = f"[{hostname}]"
     return f"http://{hostname}:{use_port}"
+
+
+def octoprint_address(host: object, port: object = 80) -> Optional[tuple[str, int]]:
+    """Fingerprint the actual adapter address, after any dispatch host/port split."""
+    origin = _origin(host, port)
+    if origin is None:
+        return None
+    parts = urlsplit(origin)
+    return parts.hostname, parts.port
 
 
 def _json_object(reply) -> Optional[dict]:
@@ -298,7 +301,10 @@ class OctoPrintPrinter:
         return True
 
     def upload_file(self, local_path: str, remote_filename: str = None) -> bool:
-        return self.upload_for_start(local_path, remote_filename) is not None
+        try:
+            return self.upload_for_start(local_path, remote_filename) is not None
+        except OctoPrintFileUnidentified:
+            return False
 
     def upload_for_start(self, local_path: str, remote_filename: str = None) -> Optional[str]:
         """Upload only. Even a lost reply cannot have started a print."""
@@ -336,15 +342,15 @@ class OctoPrintPrinter:
             log.error("OctoPrint upload not confirmed (%s): 201 without done=true", self.host)
             return None
         # Selecting the original name after a server rename could start an older file.
-        files = body.get("files", {})
-        local = files.get("local", {}) if isinstance(files, dict) else None
-        if not isinstance(local, dict):
-            return None
-        saved = local.get("path", local.get("name", name))
-        if (not isinstance(saved, str) or remote_basename(saved) != saved
-                or local.get("name", saved) != saved):
-            log.error("OctoPrint returned an unusable file name")
-            return None
+        if "files" not in body:
+            return name
+        files = body["files"]
+        local = files.get("local") if isinstance(files, dict) else None
+        saved = local.get("path", local.get("name")) if isinstance(local, dict) else None
+        if not isinstance(saved, str) or remote_basename(saved) != saved:
+            message = "The file was uploaded, but ODIN cannot identify the saved file and will not start the print."
+            log.warning("OctoPrint at %s: %s", self.host, message)
+            raise OctoPrintFileUnidentified(message)
         return saved
 
     def start_print(self, filename: str) -> bool:

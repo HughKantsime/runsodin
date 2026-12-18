@@ -20,7 +20,6 @@ WebSocket events pushed for UI progress feedback:
 
 import os
 import hmac
-import json
 from contextvars import ContextVar
 import logging
 import time
@@ -405,7 +404,7 @@ def _pre_upload_gate(before_start):
     # Idle and license gates reserve their single-use actions for the command.
     check = getattr(before_start, "before_upload", None)
     if check is None:
-        return _prepare_post_upload_gate(before_start) and _post_upload_gate(before_start)
+        return True
     try:
         return check() is True
     except Exception as exc:
@@ -426,13 +425,17 @@ def _upload_then_start(job_id, printer, make, stored_path, remote_filename, befo
         return False, NoStartMessage(getattr(refusal, "detail", "The printer is not ready. No file was sent."))
     target = {}
     if make == "PrusaLink":
-        storage = printer.writable_storage()
+        storage = printer.writable_storage(printer_id=printer_id)
         if not storage:
             return False, NoStartMessage(attempt.refuse(printer_id, "starts_with_the_upload"))
         target["storage"] = storage
     _ws(job_id, "uploading", f"Uploading {remote_filename} to {make}...")
     if make == "OctoPrint":
-        remote_filename = printer.upload_for_start(stored_path, remote_filename)
+        from modules.printers.adapters.octoprint import OctoPrintFileUnidentified
+        try:
+            remote_filename = printer.upload_for_start(stored_path, remote_filename)
+        except OctoPrintFileUnidentified as exc:
+            return False, NoStartMessage(str(exc))
     elif not printer.upload_file(stored_path, remote_filename, printer_id=printer_id, **target):
         remote_filename = None
     if not remote_filename:
@@ -453,8 +456,11 @@ def _dispatch_prusalink(job_id: int, stored_path: str, remote_filename: str, cre
     printer = dispatch_printer(creds)
     attempt = _automatic.get()
     if isinstance(attempt, IdleAttempt):
+        printer_id = creds.get("printer_id")
+        if printer.split_unavailable(printer_id):
+            return False, NoStartMessage(attempt.refuse(printer_id, "starts_with_the_upload"))
         return _upload_then_start(job_id, printer, "PrusaLink", stored_path, remote_filename,
-                                  before_start, creds.get("printer_id"))
+                                  before_start, printer_id)
 
     # Ordinary sends retain the hardware-tested combined request.
     if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):

@@ -63,18 +63,20 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
 
     # Parse host:port
     host, port = api_host, (3030 if api_type == "elegoo" else 80)
-    if api_type == "octoprint":
-        from modules.printers.adapters.octoprint import octoprint_address
-        address = octoprint_address(api_host)
-        if not address:
-            return None
-        host, port = address
-    elif ":" in api_host:
+    if ":" in api_host:
         h, p = api_host.rsplit(":", 1)
         try:
             host, port = h, int(p)
         except ValueError:
             pass
+    if api_type == "octoprint":
+        from modules.printers.adapters.octoprint import octoprint_address
+        # Keep the legacy split (including whitespace before a numeric port).
+        # Never turn a truncated IPv6 host into a different DNS destination.
+        address = octoprint_address(host, port)
+        if not address or (host != api_host and host.count(":") == 1):
+            return None
+        host, port = address
 
     info = {
         "api_type": api_type,

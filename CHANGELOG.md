@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- When OctoPrint renames an upload, ODIN uses the saved file path. If ODIN cannot identify the file, it confirms the upload and does not start the print.
 - If OctoPrint or PrusaLink gives an unclear answer to a separate print start request, ODIN waits for you to check the printer before trying again.
 - For a successful single-material print, ODIN now records the sliced weight and its material cost if the AMS reading is above zero and differs from the sliced weight by at most 2% of the roll’s starting weight. Spool balances still follow the AMS.
 - Completed multi-slot prints now show the total deducted from the spools. Small AMS rounding differences no longer block deductions. You can check larger differences against the sliced amount for each slot.
