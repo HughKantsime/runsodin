@@ -12,6 +12,7 @@ from core.recipient_policy import education_notification_scope
 from core.system_config_values import config_bool
 import license_manager
 from modules.notifications.alert_copy import human_name
+from modules.notifications.alert_policy import group_fields
 from modules.notifications.models import deliveries, hooks
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ def enqueue(db, hook_id, payload):
                       ).returning(deliveries.c.id)).scalar_one()
 
 
-def stage_occurrence(db, event, severity, org_id, printer_id, job_id):
+def stage_occurrence(db, event, severity, org_id, printer_id, job_id, *, printer_ids=()):
     if event not in EVENTS:
         return False
     try:
@@ -87,7 +88,9 @@ def stage_occurrence(db, event, severity, org_id, printer_id, job_id):
             if not recipients or not license_manager.get_license().has_feature("webhooks"):
                 return False
             payload = occurrence(event, org_id, severity)
-            protected = education_notification_scope(conn, org_id=org_id, printer_id=printer_id, job_id=job_id)
+            payload.update(group_fields(printer_ids))
+            protected = any(education_notification_scope(conn, org_id=org_id, printer_id=pid, job_id=job_id)
+                            for pid in printer_ids or (printer_id,))
             copy = external_payload(conn, {"printer_id": printer_id, "job_id": job_id, "title": payload["title"],
                                           "message": payload["message"]})
             if copy["title"] != payload["title"]:

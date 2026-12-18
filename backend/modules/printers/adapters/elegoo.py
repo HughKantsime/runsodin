@@ -225,6 +225,8 @@ class ElegooPrinter:
         self._transport_lock = threading.RLock()
         self._connection_ready = threading.Event()
         self._on_status_callback: Optional[Callable] = None
+        self.on_firmware: Optional[Callable] = None
+        self.on_connect: Optional[Callable] = None
         self.on_disconnect: Optional[Callable] = None
         # request_id -> [Event, {"ack": int}, cmd]: the command waiting for its sdcp/response
         self._replies: Dict[str, list] = {}
@@ -386,6 +388,9 @@ class ElegooPrinter:
         with self._transport_lock:
             current = ws is not None and ws is self._ws
             if current:
+                self._latest_status.firmware_version = ""
+                if self.on_connect:
+                    self.on_connect()
                 self._connected = True
                 self._connection_ready.set()
         if not current and ws is not None:
@@ -419,6 +424,14 @@ class ElegooPrinter:
             topic = data.get("Topic", "")
             if "sdcp/status/" in topic:
                 self._parse_status(data)
+            elif topic.startswith("sdcp/attributes/") and self.on_firmware:
+                # Unsolicited identity frames are not status heartbeats.
+                body = data.get("Data", data)
+                attrs = body.get("Attributes", body) if isinstance(body, dict) else None
+                board = self.mainboard_id or self._latest_status.mainboard_id
+                if (board and topic == f"sdcp/attributes/{board}" and isinstance(attrs, dict)
+                        and all(section.get("MainboardID", board) == board for section in (data, body, attrs))):
+                    self.on_firmware(attrs.get("FirmwareVersion"))
             elif "sdcp/notice/" in topic:
                 log.debug("SDCP notice received")
             elif "sdcp/response/" in topic:

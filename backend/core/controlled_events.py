@@ -7,6 +7,8 @@ def references(db, data):
     refs = [(kind, data[key]) for key, kind in (
         ('job_id', 'job'), ('scheduled_job_id', 'job'), ('print_job_id', 'print_job'),
         ('printer_id', 'printer'), ('file_id', 'file'), ('model_id', 'model')) if data.get(key) is not None]
+    if data.get('alert_type') == 'printer_offline':
+        refs.extend(('printer_names', pid) for pid in data.get('printer_ids') or ())
     resolved_job = False
     for kind, identifier in refs:
         if kind in ('job', 'print_job'):

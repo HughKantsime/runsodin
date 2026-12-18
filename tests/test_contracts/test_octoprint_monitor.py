@@ -324,3 +324,10 @@ def test_error_with_no_print_running_fails_nothing_and_dispatches_nothing(world,
     world.db.expire_all()
     history = world.db.execute(text('SELECT code FROM hms_error_history WHERE printer_id=501')).all()
     assert [h[0] for h in history] == ['OCTOPRINT_ERROR']
+
+
+def test_printer_reported_firmware_only(world):
+    world.http.routes[('GET', '/api/printer')] = Reply(200, dict(printer_body(PRINTING), firmware_version='2.1.2'))
+    world.run(1)
+    assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) == '2.1.2'
+    assert not any(request.path == '/api/version' for request in world.http.requests)

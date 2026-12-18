@@ -503,6 +503,9 @@ class PrinterPrintTimes(BaseModel):
 
 
 class PrinterDetailResponse(PrinterResponse):
+    firmware_version: Optional[str] = None
+    firmware_update: Optional[str] = None
+    firmware_since: Optional[datetime] = None
     real_print_times: Optional[PrinterPrintTimes] = None
 
     @classmethod

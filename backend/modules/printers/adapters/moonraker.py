@@ -262,10 +262,7 @@ class MoonrakerPrinter:
                 log.warning(f"{self.host}: Klippy not connected")
                 return False
             
-            # Cache device type
-            printer_info = self._get("/printer/info")
-            if printer_info and "result" in printer_info:
-                self._device_type = printer_info["result"].get("device_type", "")
+            self.refresh_printer_info()
 
             # Discover available objects (sensors, fans, etc.)
             self._discover_objects()
@@ -284,6 +281,15 @@ class MoonrakerPrinter:
             log.error(f"Failed to connect to {self.host}: {e}")
             return False
     
+    def refresh_printer_info(self):
+        """Klipper's version is distinct from Moonraker's /server/info."""
+        self.firmware_version = None
+        reply = self._get("/printer/info")
+        info = reply.get("result") if isinstance(reply, dict) else None
+        if isinstance(info, dict):
+            self._device_type = info.get("device_type", self._device_type)
+            self.firmware_version = info.get("software_version")
+
     def disconnect(self):
         """No persistent connection to close, just mark disconnected."""
         self._connected = False

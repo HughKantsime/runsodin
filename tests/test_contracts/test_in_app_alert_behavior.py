@@ -360,4 +360,7 @@ def test_group_outages_share_lookup_and_respect_printer_access(alert_client, rev
     assert read()[0]['Both'] is True
     first.shared = True
     user['group_id'] = 2
-    assert read()[0]['Both'] is None
+    # Outside the organization the alert is shown without its printers or title, and with no state.
+    hidden = read()[0]
+    assert 'Both' not in hidden
+    assert hidden['Several printers stopped reporting'] is None

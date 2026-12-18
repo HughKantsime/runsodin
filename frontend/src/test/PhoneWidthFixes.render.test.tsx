@@ -839,7 +839,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     }
   })
 
-  it.each(['de', 'it'] as const)('fits %s upload and printer detail at 360 and 1280 px', async locale => {
+  it.each(['de', 'it'] as const)('fits %s upload and printer detail at 320, 360 and 1280 px', async locale => {
     const t = translator(locale)
     localStorage.setItem('odin-locale', locale)
     vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue({ language: locale })
@@ -857,7 +857,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         client.setQueryData(['print-jobs', 'foundry-running'], [])
         client.setQueryData(['printer-maintenance', 3], { state: 'ok' })
         client.setQueryData(['printer', '3'], { id: 3, name: 'Orion', api_type: 'octoprint', gcode_state: 'IDLE',
-          last_seen: new Date().toISOString(), filament_slots: [], tags: [], real_print_times: { factor: 1.25, samples: 12 } })
+          last_seen: new Date().toISOString(), filament_slots: [], tags: [], firmware_version: '1'.repeat(64), firmware_update: '2'.repeat(64), firmware_since: '2026-12-03T12:00:00Z', real_print_times: { factor: 1.25, samples: 12 } })
         client.setQueryData(['printer-telemetry', '3'], [{ nozzle_temp: 205, bed_temp: 65, speed: 100 }])
         client.setQueryData(['printer-jobs', '3'], [])
         client.setQueryData(['print-files'], [{ id: 1, filename: 'Orion.3mf', total_weight_grams: 90, job_id: 1 }])
@@ -867,11 +867,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           <Routes><Route path="/:id" element={<PrinterDetail />} /></Routes>
         </I18nProvider>, client, '/3')
         expect(await screen.findByText(t('detail.back'))).toBeVisible()
-        for (const width of [360, 1280]) {
+        for (const width of [320, 360, 1280]) {
           await page.setViewportSize({ width, height: 800 })
           await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
           for (const label of [t('upload.heading'), t('upload.target'), t('upload.or_click'), t('upload.recent'), t('folder.choose'),
-            t('detail.back'), t('support.experimental'), t('support.allow'), t('rack.no_report'), t('detail.info')]) {
+            t('detail.back'), t('support.experimental'), t('support.allow'), t('rack.no_report'), t('detail.info'), t('detail.firmware_update', { version: '2'.repeat(64) })]) {
             const line = page.getByText(label, { exact: true }).first()
             expect(await line.isVisible(), label).toBe(true)
             expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), label).toBe(true)

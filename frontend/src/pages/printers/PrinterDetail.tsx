@@ -286,7 +286,13 @@ export default function PrinterDetail() {
           {printer.firmware_version && (
             <>
               <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.firmware')}</dt>
-              <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.firmware_version}</dd>
+              <dd className="min-w-0 [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-primary)' }}>
+                {printer.firmware_since ? t('detail.firmware_since', {
+                  version: printer.firmware_version,
+                  date: parseServerDate(printer.firmware_since).toLocaleDateString(formatLocale, { month: 'short', day: 'numeric', year: 'numeric' }),
+                }) : printer.firmware_version}
+                {printer.firmware_update && <div>{t('detail.firmware_update', { version: printer.firmware_update })}</div>}
+              </dd>
             </>
           )}
         </dl>

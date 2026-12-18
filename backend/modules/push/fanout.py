@@ -73,12 +73,16 @@ def _education_suppressed(db, plan, *, staging=False):
     # Database integrity alerts can report the page used to configure Education itself.
     if getattr(plan, "admin_database_alert", False):
         return False
+    def protected():
+        return any(education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=pid)
+                   for pid in getattr(plan, "printer_ids", ()) or (plan.printer_id,))
+
     try:
         if staging:
             engine = (db.get_bind() if isinstance(db, Session) else db).engine
             if engine.dialect.name == "postgresql":
                 with db.begin_nested():
-                    return education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=plan.printer_id)
+                    return protected()
             if (engine.dialect.name == "sqlite" and engine.url.database not in (None, "", ":memory:", "file::memory:")
                     and engine.url.query.get("mode") != "memory"):
                 # A corrupt setting poisons a SQLite writer even through a
@@ -87,7 +91,7 @@ def _education_suppressed(db, plan, *, staging=False):
                 args, options = engine.dialect.create_connect_args(engine.url)
                 with closing(engine.dialect.connect(*args, **options)) as reader:
                     read_raw_switch(reader)
-        return education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=plan.printer_id)
+        return protected()
     except Exception:
         return True
 

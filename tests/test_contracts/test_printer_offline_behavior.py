@@ -496,3 +496,17 @@ def test_elegoo_stop_during_inflight_status_has_no_lock_inversion(offline_store,
         message.result(timeout=3);stop.result(timeout=3)
     assert state(offline_store)==before
     assert closed and monitor.client._ws is None
+
+
+def test_v2_ota_firmware(v2_offline_monitor, offline_store, monkeypatch):
+    from core import db
+    from modules.printers.telemetry.events import BambuInfoEvent, BambuReportEvent
+    from modules.printers.telemetry.bambu.raw import BambuInfoSection, BambuPrintSection
+    from tests.test_contracts.test_cert_A_harness import load_frames
+    monkeypatch.setattr(db, 'engine', offline_store.get_bind())
+    _, emitters, _ = v2_offline_monitor
+    at, payload = next((at, data) for at, data in load_frames('bambu-a1-happy-path') if 'info' in data)
+    emitters[0](BambuInfoEvent('199', at, BambuInfoSection.model_validate(payload['info']), False))
+    assert offline_store.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=199')) is None
+    emitters[0](BambuReportEvent('monitor-199',2000,BambuPrintSection.model_validate({'gcode_state':'IDLE'})))
+    assert offline_store.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=199')) == '01.07.00.00'

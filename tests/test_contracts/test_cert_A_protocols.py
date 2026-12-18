@@ -93,6 +93,7 @@ class MoonrakerHTTP:
 
     def __init__(self):
         self.status = moonraker_status()
+        self.version = "v0.12.0-300"
         self.requests = []
         self.down = False
 
@@ -106,7 +107,7 @@ class MoonrakerHTTP:
             body = {"result": {"klippy_connected": True, "klippy_state": "ready", "moonraker_version": "v0.9.3"}}
         elif path == "/printer/info":
             body = {"result": {"state": "ready", "state_message": "Printer is ready", "hostname": "voron",
-                               "software_version": "v0.12.0-300"}}
+                               "software_version": self.version}}
         elif path == "/printer/objects/list":
             body = {"result": {"objects": MOONRAKER_OBJECTS}}
         elif path == "/printer/objects/query?configfile":
@@ -525,3 +526,70 @@ def test_elegoo_closed_socket_with_failed_reconnect_is_marked_offline(proto, ele
     elegoo.monitor.run()
     assert attempts[0] == 4  # > 120s without status
     assert row(proto.db, 403, "gcode_state")["gcode_state"] == "OFFLINE"
+
+
+def test_moonraker_records_klipper_from_existing_connect_reply(proto, moonraker):
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=401")) is None
+    moonraker.http.status = moonraker_status(state="standby")
+    moonraker.poll()
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=401")) == "v0.12.0-300"
+    assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 1
+
+
+def test_prusalink_records_optional_status_firmware(proto, prusalink):
+    prusalink.http.status["printer"]["firmware"] = "6.1.2"
+    prusalink.run(1)
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=402")) == "6.1.2"
+    assert all(not request[1].endswith("/api/version") for request in prusalink.http.requests)
+
+
+def test_elegoo_records_optional_status_firmware(proto, elegoo):
+    frame = sdcp_frame(print_status=8)
+    frame["Status"]["FirmwareVersion"] = "1.2.3"
+    elegoo.push(frame)
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.3"
+
+
+def test_elegoo_attributes_do_not_advance_heartbeat(proto, elegoo):
+    elegoo.monitor.client.mainboard_id = "synthetic-mainboard"
+    elegoo.push({"Topic": "sdcp/attributes/other", "Attributes": {"FirmwareVersion": "wrong"}})
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+    elegoo.push({"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "1.2.4"}})
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+    assert row(proto.db, 403, "last_seen")["last_seen"] is None
+    elegoo.push(sdcp_frame(print_status=0, current=0))
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) == "1.2.4"
+
+
+def test_elegoo_attributes_cannot_supply_their_own_board_id(proto, elegoo):
+    elegoo.push({"Topic": "sdcp/attributes/unknown", "MainboardID": "unknown",
+                 "Attributes": {"MainboardID": "unknown", "FirmwareVersion": "unverified"}})
+    elegoo.push(sdcp_frame(print_status=0, current=0))
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+
+
+def test_elegoo_reconnect_discards_pending_attributes(proto, elegoo):
+    client = elegoo.monitor.client
+    client.mainboard_id = "synthetic-mainboard"
+    frame = {"Topic": "sdcp/attributes/synthetic-mainboard", "Attributes": {"FirmwareVersion": "old"}}
+    elegoo.push(frame)
+    client.disconnect()
+    assert client.connect()
+    elegoo.push(frame)
+    SdcpSocket.instances[-1].push(sdcp_frame(print_status=0, current=0))
+    assert row(proto.db, 403, "last_seen")["last_seen"]
+    assert proto.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=403")) is None
+
+
+def test_klipper_ready_again_refreshes_version_once_without_reconnecting(proto, moonraker):
+    moonraker.poll()
+    hooks = moonraker.http.status["result"]["status"]["webhooks"]
+    hooks["state"] = "shutdown"
+    moonraker.poll()
+    moonraker.http.version = "v0.13.0"
+    hooks["state"] = "ready"
+    moonraker.poll(3, step=11)
+    assert sum(url.endswith("/server/info") for _, url in moonraker.http.requests) == 1
+    assert sum(url.endswith("/printer/info") for _, url in moonraker.http.requests) == 2
+    assert proto.db.scalars(text("SELECT version FROM printer_firmware WHERE printer_id=401 "
+                                 "ORDER BY first_seen_at")).all() == ["v0.12.0-300", "v0.13.0"]

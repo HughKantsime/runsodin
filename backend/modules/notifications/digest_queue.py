@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, text, update
 
 from core.db_compat import as_utc_datetime
+from core.recipient_policy import available_outage_ids
+from modules.notifications.alert_policy import group_fields, unpack_message
 from core.quiet_hours_deferral_schema import deferred_deliveries as deliveries
 from modules.notifications import deferred_deliveries, quiet_hours as quiet
 
@@ -83,6 +85,9 @@ def _eligibility(db, scope, rows, now):
     enabled, configs = _policies(db, scope, rows)
     windows = {owner: _observed_window(db, owner, cfg, now) for owner, cfg in configs.items()}
     for row in rows:
+        ids, message = unpack_message(row["alert_type"], row["message"])
+        if ids:
+            row = {**row, "message": message, **group_fields(ids)}
         created = as_utc_datetime(row["created_at"])
         owner = row["org_id"]
         current, observed = windows[owner]
@@ -93,6 +98,12 @@ def _eligibility(db, scope, rows, now):
         elif current:
             yield row, "quiet"
         else:
+            if row.get("printer_ids"):
+                remaining = available_outage_ids(db, row["printer_ids"], owner, now=now)
+                if not remaining:
+                    yield row, "outage_resolved_or_unavailable"
+                    continue
+                row = {**row, "printer_id": remaining[0], **group_fields(remaining)}
             ended = row.get("window_ended_at", now)
             bounds = _containing_window(configs[owner], created)
             if observed and created < observed[1]:

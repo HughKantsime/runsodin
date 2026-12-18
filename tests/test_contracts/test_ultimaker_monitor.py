@@ -339,3 +339,37 @@ def test_daemon_selects_only_active_ultimaker_printers(world):
     inventory = world.module._inventory()
     assert list(inventory) == [501] and inventory[501][1] == ('Cert Um', '192.0.2.60')
     assert isinstance(world.module._session(501, 'Cert Um', '192.0.2.60'), world.module.UltimakerMonitorThread)
+
+
+def test_system_firmware(world):
+    world.run(1)
+    assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) == '8.3.0.20240617'
+    assert sum(request.path == S for request in world.http.requests) == 1
+
+
+def test_identity_reply_after_retirement_is_ignored(world, monkeypatch):
+    read = world.monitor.client.get_system
+
+    def retire_during_read():
+        reply = read()
+        world.monitor.stop()
+        return reply
+
+    monkeypatch.setattr(world.monitor.client, "get_system", retire_during_read)
+    world.monitor._log_identity()
+    assert world.monitor._retired
+    assert world.db.scalar(text("SELECT version FROM printer_firmware WHERE printer_id=501")) is None
+
+
+def test_recovery_does_not_save_identity_from_before_disconnect(world):
+    world.http.routes[('GET', P)] = requests.exceptions.ConnectionError('refused')
+
+    def recover(poll):
+        if poll == 3:
+            world.http.routes[('GET', S)] = Reply(500, {})
+            world.http.routes[('GET', P)] = Reply(200, printer_body('idle'))
+            world.http.routes[('GET', J)] = NO_JOB
+
+    world.run(4, before_poll=recover)
+    assert row(world.db, 'last_seen')['last_seen']
+    assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) is None

@@ -1,7 +1,7 @@
 import useUnreadAlerts from '../../hooks/useUnreadAlerts'
 import AlertCondition from '../../components/notifications/AlertCondition'
 import { useTranslation } from '../../contexts/I18nContext'
-import { alertMessage } from '../../utils/alertMessage'
+import { alertMessage, alertTitle } from '../../utils/alertMessage'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
@@ -582,12 +582,12 @@ export default function Alerts() {
                     <div className="flex gap-3 min-w-0 max-w-full flex-1">
                       {(() => { const SevIcon = alertTypeIcons[alert.alert_type] || SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
-                        <AlertTitle title={alert.title} />
+                        <AlertTitle title={alertTitle(alert, t)} />
                         <AlertCondition active={alert.condition_active} />
                         {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}
                         {alert.message && (
-                          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                            {t.locale === 'en' ? alertMessage(alert) : alert.message}
+                          <p className="text-xs mt-1 leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
+                            {alertMessage(alert, t)}
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-3 mt-2">

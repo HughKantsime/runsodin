@@ -26,10 +26,22 @@ Platform administrators can enable **Attach a camera photo to alerts (Experiment
 
 ## Printer offline alerts
 
-When an active printer falls silent, its heartbeat expires 90 seconds after last contact. ODIN then waits the configured delay before sending one **Printer offline** alert. With the default 5-minute delay, expect the alert about 6½ minutes after last contact. If a monitor explicitly reports the printer offline sooner, the delay can start sooner. The alert names the printer and shows its last contact time. If a print was running at last contact, the alert is critical. The print may still be running while ODIN cannot see it. An idle printer raises a warning.
+When an active printer falls silent, its heartbeat expires 90 seconds after last contact. ODIN then waits the configured delay before sending one **Printer offline** alert. With the default 5-minute delay, expect the alert about 6½ minutes after last contact. If a monitor explicitly reports the printer offline sooner, the delay can start sooner. An individual alert names the printer and shows its last contact time. If a print was running at last contact, the alert is critical. The print may still be running while ODIN cannot see it. An idle printer raises a warning.
 
 In **Settings → Notifications**, choose how to receive printer offline alerts. Platform administrators can set the farm-wide **Offline alert delay** to any whole number from 2 to 60 minutes. During quiet hours, critical offline alerts follow the **Critical alerts ignore quiet hours** setting.
 
 A printer on maintenance hold, a deactivated printer, or one that has never reported is skipped. After a server restart, ODIN waits the full delay before sending an alert. Reading or dismissing the alert does not start another one. A new outage can raise an alert after the printer reports again.
+
+### When several printers stop answering together
+
+ODIN sends one alert if at least three printers with the same connection type in one organization stop answering within 30 minutes and reach the alert delay together. They must account for at least half of the active printers of that type seen in the last 24 hours. Printers on maintenance hold do not count. Shared printers and printers with restricted access get individual alerts.
+
+An idle printer can wait up to two extra minutes if another printer in the group has stopped answering and its delay has not ended. A printer that was printing gets its own critical alert as soon as the configured delay ends, even during a group outage. It still counts toward the group and makes the group alert critical. Idle printers joining the same outage within the original 30 minutes do not trigger another alert, even if the first printers have recovered.
+
+During quiet hours, a group alert stays in the digest while any printer listed in it is still offline. Automation hooks and generic JSON webhooks include `printer_ids` (the affected printer IDs) and `printer_count` (how many stopped answering). In a webhook digest, these fields appear on the individual alert. The automation hook’s `printer` still identifies the first printer. Individual alerts keep their existing fields.
+
+The alert says whether other printer types are responding and how many affected printers changed firmware in the last seven days, with up to three examples. Check the network first, then check whether the maker released an update. Some updates turn off local access. A recent change alone cannot tell you why a printer went offline.
+
+**Printer details** shows the firmware version when the printer reports it. After a change, the date shows when ODIN first saw that version. An available update appears only when the printer reports one. ODIN keeps the latest 20 versions and removes the history when you delete the printer.
 
 On the **Alerts** page, choose **Printer offline** in the **Alert type** filter to see these alerts.

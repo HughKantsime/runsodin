@@ -25,6 +25,7 @@ if __name__ == "__main__":
     setup_logging()
 
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
@@ -97,6 +98,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._consecutive_failures = 0
         self._status_lock = threading.RLock()
         self._retired = False
+        self._klippy_unavailable = False
         self._prev_state: Optional[str] = None
         self._current_job_db_id: Optional[int] = None
         self._last_progress_write = 0.0
@@ -163,11 +165,23 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 observed_at = datetime.now(timezone.utc)
                 status = self.printer.get_status()
                 if status.state == MoonrakerState.DISCONNECTED:
+                    self._klippy_unavailable = True
                     self._observe_control(status, observed_at=observed_at)
                     # The adapter swallows transport errors and returns a default
                     # DISCONNECTED status; treat it as a lost connection so the
                     # printer goes OFFLINE without refreshing its heartbeat.
                     raise ConnectionError("Moonraker status poll failed")
+                # webhooks.state describes Klipper, independently of print_stats.
+                # A short Klipper restart can finish before Moonraker reconnects.
+                state = getattr(status, "klippy_state", "")
+                if state and state != "ready":
+                    self._klippy_unavailable = True
+                elif state == "ready" and self._klippy_unavailable:
+                    self._klippy_unavailable = False
+                    self.printer.refresh_printer_info()
+                    with self._status_lock:
+                        if not self._retired:
+                            firmware.identity(self, self.printer.firmware_version)
                 self._process_status(status)
                 # A print start discovered by this poll counts against a pending Resume.
                 self._observe_control(status, observed_at=observed_at)
@@ -233,6 +247,10 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         resume a plausible row, or close stale rows without terminal effects.
         """
         with self._status_lock:
+            if not self._retired:
+                self._klippy_unavailable = False
+                firmware.reset(self)
+                firmware.identity(self, getattr(self.printer, 'firmware_version', None))
             self._current_job_db_id = None
             self._last_filename = ""
             self._prev_state = None
@@ -411,6 +429,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                      "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val,
                      "noz_dia": noz_dia, "pid": self.printer_id})
                 record_online_heartbeat(conn, self.printer_id, bed=bed_reading(bed_t))
+                observed = firmware.heartbeat(conn, self)
 
                 # ---- Timeseries telemetry (60s inserts during prints) ----
                 if gstate in ('RUNNING', 'PRINTING', 'PAUSE', 'PAUSED') and now - self._last_telemetry_insert >= TELEMETRY_INSERT_INTERVAL:
@@ -435,6 +454,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     except Exception as e:
                         log.debug(f"[{self.name}] Env telemetry insert: {e}")
 
+              self._last_firmware = observed
               live_state_allowed = True
               self._last_heartbeat = now
               self._marked_offline = False

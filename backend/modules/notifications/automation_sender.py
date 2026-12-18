@@ -5,6 +5,7 @@ If a worker dies after posting, its lease can be retried up to the attempt limit
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import time
 from time import monotonic
@@ -44,6 +45,14 @@ def send_one(engine, delivery_id):
             .returning(deliveries.c.hook_id, deliveries.c.attempts, deliveries.c.payload, deliveries.c.event)).first()
         if row is None:
             return
+        if row.event == "printer_offline":
+            from core.recipient_policy import outage_available
+            payload = json.loads(row.payload)
+            ids = payload.get("printer_ids")
+            if ids and not outage_available(db, ids, payload["org_id"], now=now):
+                db.execute(update(deliveries).where(deliveries.c.id == delivery_id).values(
+                    status="failed", last_error="The printers are back online or their access changed."))
+                return
         hook = db.execute(select(hooks.c.target_url, hooks.c.secret).where(hooks.c.id == row.hook_id)).one()
         allow_private = private_enabled(db)
 

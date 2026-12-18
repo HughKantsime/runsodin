@@ -541,7 +541,7 @@ async def export_user_data(user_id: int, current_user: dict = Depends(require_ro
         return [dict(r._mapping) for r in db.execute(text(statement), {"uid": user_id}).fetchall()]
 
     alerts_data = _rows("SELECT id, alert_type, severity, title, message, is_read, is_dismissed, printer_id, job_id, "
-                        "spool_id, created_at FROM alerts WHERE user_id = :uid ORDER BY created_at DESC")
+                        "spool_id, created_at, metadata_json FROM alerts WHERE user_id = :uid ORDER BY created_at DESC")
     push_subscriptions_data = _rows("SELECT id, endpoint, created_at FROM push_subscriptions WHERE user_id = :uid")
     push_devices_data = _rows("SELECT id, device_id, platform, token, live_activity_token, preferences_json, "
                               "created_at, last_seen_at FROM push_devices WHERE user_id = :uid")
@@ -611,6 +611,8 @@ async def export_user_data(user_id: int, current_user: dict = Depends(require_ro
 
     from core.controlled_redaction import redact_export
     export = redact_export(db, current_user, export)
+    for alert in export["alerts"]:
+        alert.pop("metadata_json", None)  # Used for redaction only.
     export["controlled_audience_memberships"] = _rows("SELECT audience_id FROM controlled_audience_members WHERE user_id=:uid")
     log_audit(db, "gdpr_export", "user", user_id, f"Data exported for user {user.username}")
     db.commit()

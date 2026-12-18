@@ -26,6 +26,22 @@ def validate_temperature_alert_update(*args, **kwargs):
     return validate_update(*args, **kwargs)
 
 
+def detach_group_outages(db, printer_id):
+    """Keep group alerts and queued copies through the first printer's cascading delete."""
+    from modules.notifications.alert_policy import _GROUP_PREFIX
+    from modules.notifications.models import Alert, external_handoffs
+
+    alerts = Alert.__table__
+    db.execute(alerts.update().where(
+        alerts.c.printer_id == printer_id, alerts.c.alert_type == 'printer_offline',
+        alerts.c.metadata_json['kind'].as_string() == 'group_outage',
+    ).values(printer_id=None))
+    db.execute(external_handoffs.update().where(
+        external_handoffs.c.printer_id == printer_id, external_handoffs.c.alert_type == 'printer_offline',
+        external_handoffs.c.message.startswith(_GROUP_PREFIX, autoescape=True),
+    ).values(printer_id=None))
+
+
 def stage_restart_alerts(db, printer_id, printer_name, question):
     from modules.notifications.restart_alerts import stage
     return stage(db, printer_id, printer_name, question)

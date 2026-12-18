@@ -172,6 +172,9 @@ POST027_RAW_TABLES = {
     },
     "python:101-ams-drying": {},
     "python:102-timelapse-original": {},
+    "python:103-printer-firmware": {
+        "printer_firmware": frozenset("printer_id first_seen_at version last_seen_at new_version".split()),
+    },
     "python:100-library-folders": {
         "library_folders": frozenset("id name relpath org_id excludes created_at updated_at".split()),
         "library_folder_files": frozenset("id folder_id relpath print_file_id size mtime_ns added_at".split()),

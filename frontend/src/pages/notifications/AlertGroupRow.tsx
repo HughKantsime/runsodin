@@ -1,6 +1,6 @@
 import AlertCondition from '../../components/notifications/AlertCondition'
 import { useTranslation } from '../../contexts/I18nContext'
-import { alertMessage } from '../../utils/alertMessage'
+import { alertMessage, alertTitle } from '../../utils/alertMessage'
 import { useId, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
@@ -49,9 +49,9 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
                 <div
                   className={`text-sm font-semibold break-words min-w-0 ${open ? '' : 'line-clamp-2'}`}
                   style={{ color: 'var(--brand-text-primary)' }}
-                  title={newest.title}
+                  title={alertTitle(newest, t)}
                 >
-                  {newest.title}
+                  {alertTitle(newest, t)}
                 </div>
                 <span
                   className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-md"
@@ -64,8 +64,8 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
               {summary && <CompletionSummary summary={summary} />}
               {!open && <AlertCondition active={newest.condition_active} />}
               {newest.message && (
-                <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                  {t.locale === 'en' ? alertMessage(newest) : newest.message}
+                <p className="text-xs mt-1 leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
+                  {alertMessage(newest, t)}
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-3 mt-2">
@@ -131,8 +131,8 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
                   </span>
                   <AlertCondition active={a.condition_active} />
                   {a.message && (
-                    <p className="text-xs leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                      {t.locale === 'en' ? alertMessage(a) : a.message}
+                    <p className="text-xs leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
+                      {alertMessage(a, t)}
                     </p>
                   )}
                 </div>

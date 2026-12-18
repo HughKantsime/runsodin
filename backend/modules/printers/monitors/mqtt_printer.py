@@ -138,6 +138,7 @@ class PrinterMonitor:
                 access_code=self.access_code,
                 on_status_update=lambda status: self._on_status(status, generation),
                 on_connection_change=lambda: self._reset_live_connection(generation),
+                on_firmware=lambda info, retained: self._on_firmware(info, generation, retained),
                 on_product_name=lambda product, retained: self._on_product_name(product, generation, retained),
                 client_id=f"odin_{self.printer_id}_{int(time.time())}"
             )
@@ -157,6 +158,19 @@ class PrinterMonitor:
         except Exception as e:
             log.error(f"[{self.name}] Connection error: {e}")
             return False
+
+    def _on_firmware(self, info, generation, retained):
+        from modules.printers.firmware import identity
+        modules = info.get('module') if isinstance(info, dict) else None
+        if retained or not isinstance(modules, list) or info.get("command") != "get_version":
+            return
+        with self._lock:
+            if generation != self._connection_generation or self._connection_retired:
+                return
+            for module in modules:
+                if isinstance(module, dict) and module.get('name') == 'ota':
+                    identity(self, module.get('sw_ver'), module.get('new_ver'))
+                    break
 
     def _on_product_name(self, product, generation, retained=False):
         from modules.printers.monitors.nozzle_observations import p3c_identity
@@ -258,7 +272,9 @@ class PrinterMonitor:
                 section_dict = item.section.model_dump(exclude_unset=True)
                 on_status(_LegacyStatusShim(section_dict, item.mqtt_retained, item.ts), generation)
             elif isinstance(item, BambuInfoEvent):
-                self._on_product_name(ota_product_name(item.section.model_dump()), generation, item.mqtt_retained)
+                info = item.section.model_dump()
+                self._on_firmware(info, generation, item.mqtt_retained)
+                self._on_product_name(ota_product_name(info), generation, item.mqtt_retained)
             elif isinstance(item, ConnectionEvent) and item.kind == "connected":
                 if not self._reset_live_connection(generation):
                     return

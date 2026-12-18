@@ -1,5 +1,5 @@
 """Resolve alert resource scope before any recipient, event or channel delivery."""
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from core.rbac import check_org_access
 
 
@@ -51,12 +51,70 @@ def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None, oper
     return eligible, next(iter(tenants), None)
 
 
-def resolve_plan_scope(db, plan):
+def valid_outage_ids(ids):
+    """A stored member list is usable only as unique, positive database ids."""
+    return (isinstance(ids, (list, tuple)) and bool(ids) and len(set(ids)) == len(ids)
+            and all(type(pid) is int and 0 < pid < 2**63 for pid in ids))
+
+
+def outage_member_rows(db, ids):
+    """Load printers for many outage alerts in bounded queries, keyed by id."""
+    ids = sorted({pid for pid in ids if type(pid) is int and 0 < pid < 2**63})
+    query = text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids").bindparams(
+        bindparam("ids", expanding=True))
+    found = {}
+    # Stay under SQLite's limit on bound values however many alerts share the lookup.
+    for start in range(0, len(ids), 500):
+        found.update((row.id, row) for row in db.execute(query, {"ids": ids[start:start + 500]}))
+    return found
+
+
+def outage_members(db, ids, by_id=None):
+    """Return surviving members in the order used for the original alert."""
+    if not valid_outage_ids(ids):
+        return []
+    if by_id is None:
+        by_id = outage_member_rows(db, ids)
+    return [by_id[pid] for pid in ids if pid in by_id]
+
+
+def available_outage_ids(db, ids, org_id, *, now=None):
+    """Queued copy requires an outstanding outage in the original unrestricted scope."""
+    from core.controlled_parts import any_controlled_data, policies
+    from core.printer_presence import is_online
+
+    rows = outage_members(db, ids)
+    if not rows or any(row.org_id != org_id for row in rows):
+        return ()
+    if any_controlled_data(db) and any(policies(db, "printer_names", row.id) for row in rows):
+        return ()
+    if now is not None and all(is_online(row.gcode_state, row.last_seen, now) for row in rows):
+        return ()
+    return tuple(row.id for row in rows)
+
+
+def outage_available(db, ids, org_id, *, now=None):
+    return bool(available_outage_ids(db, ids, org_id, now=now))
+
+
+def _outage_scope(db, ids, org_id, *, now=None):
+    remaining = available_outage_ids(db, ids, org_id, now=now)
+    if not remaining:
+        raise ValueError("Group alert resources changed")
+    return resolve_alert_scope(db, printer_id=remaining[0])
+
+
+def resolve_plan_scope(db, plan, *, now=None):
+    ids = getattr(plan, "printer_ids", ())
+    if ids:
+        return _outage_scope(db, ids, plan.org_id, now=now)
     return resolve_alert_scope(db, printer_id=plan.printer_id, job_id=plan.job_id, spool_id=plan.spool_id,
                                operator_group=plan.org_id if getattr(plan, 'operator_scoped', False) else RESOURCE_SCOPE)
 
 
 def resolve_deferred_scope(db, row):
+    if row.get("printer_ids"):
+        return _outage_scope(db, row["printer_ids"], row["org_id"])
     group = RESOURCE_SCOPE
     # The deferral keeps the original ids even after deletion. Physical spool
     # alerts name a spool; dispatch filament checks name their job.

@@ -66,6 +66,8 @@ def stage_idle(owner, status, protocol):
 
 def reset_mqtt(monitor, runtime, *, clear_attention=True):
     """Caller holds the monitor lock; merged telemetry is never a new seed."""
+    from modules.printers import firmware
+    firmware.reset(monitor)
     interrupt(monitor)
     monitor._ams_inputs = {}
     monitor._ams_zones = {}

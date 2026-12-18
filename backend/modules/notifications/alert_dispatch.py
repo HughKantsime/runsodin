@@ -91,6 +91,7 @@ def dispatch_alert(
             from modules.notifications.recipient_policy import resolve_alert_scope
             eligible_users, resource_org_id = resolve_alert_scope(
                 conn, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+            printer_ids = alert_policy.stage_outage_ids(conn, alert_type, metadata, printer_id, resource_org_id)
             from core.alert_preferences import seed_attention_preferences
             from modules.notifications.alert_copy import humanize
             seed_attention_preferences(conn)
@@ -172,7 +173,7 @@ def dispatch_alert(
                                           metadata=metadata)
             if webhook and not shared_duplicate:
                 from modules.notifications.automation_hooks import stage_occurrence
-                stage_occurrence(conn, alert_type, severity, resource_org_id, printer_id, job_id)
+                stage_occurrence(conn, alert_type, severity, resource_org_id, printer_id, job_id, printer_ids=printer_ids)
             webhook_claims = None
             if not suppress and webhook and daily_claim:
                 webhook_claims = claim_webhooks(
@@ -203,7 +204,7 @@ def dispatch_alert(
                     _defer_quiet_delivery, in_app=in_app_users, email=_email_users, push=_push_users,
                     webhook=webhook, daily_claim=daily_claim, severity=severity, metadata=metadata,
                     alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
-                    job_id=job_id, spool_id=spool_id, title=title, message=message,
+                    job_id=job_id, spool_id=spool_id, title=title, message=alert_policy.queued_message(message, printer_ids),
                 )
                 if pending_claim is not None:
                     # A failed deferral must roll back the first-layer claim as before.
@@ -221,7 +222,7 @@ def dispatch_alert(
                                    title, message, printer_id, job_id, spool_id, resource_org_id,
                                    False, tuple(_push_users), tuple(_email_users), tuple(in_app_users),
                                    claims=tuple(claims.values()), suppress_webhook=not webhook,
-                                   webhook_claims=webhook_claims, detection_id=(metadata or {}).get("detection_id"))
+                                   webhook_claims=webhook_claims, printer_ids=printer_ids, detection_id=(metadata or {}).get("detection_id"))
                 handoffs = stage(conn, plan, "daemon")
 
         pending_claims = claims
@@ -244,7 +245,7 @@ def dispatch_alert(
                     "job_id": job_id,
                     "spool_id": spool_id,
                     "count": len(in_app_users),
-                    "_ws_user_ids": in_app_users,
+                    "_ws_user_ids": in_app_users, **alert_policy.group_fields(printer_ids),
                     **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
                 },
             ))
@@ -269,7 +270,7 @@ def dispatch_alert(
                         send_webhook(alert_type, title, message, severity,
                                      printer_id=printer_id, job_id=job_id,
                                      pending_claims=pending_hooks, claim_engine=dispatch_engine,
-                                     **options,
+                                     **options, **({"printer_ids": printer_ids} if printer_ids else {}),
                                      **({"detection_id": metadata["detection_id"]} if metadata and "detection_id" in metadata else {}))
                 elif webhook:
                     from core.registry import registry
@@ -283,7 +284,8 @@ def dispatch_alert(
                             from core.controlled_events import external_copy
                             external_title, external_message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
                             handoff_webhook(pending_hooks, org_webhook_key(org_settings["webhook_url"]), dispatch_engine,
-                                _send_org_webhook, org_settings["webhook_url"],
+                                partial(_send_org_webhook, printer_ids=printer_ids) if printer_ids else _send_org_webhook,
+                                org_settings["webhook_url"],
                                 org_settings.get("webhook_type", "generic"),
                                 alert_type, external_title, external_message, severity)
             except Exception as e:

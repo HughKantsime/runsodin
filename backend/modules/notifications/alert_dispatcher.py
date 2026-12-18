@@ -451,6 +451,7 @@ def stage_alert(
         logger.warning("Alert resource scope could not be resolved; staging refused")
         raise
 
+    printer_ids = alert_policy.stage_outage_ids(db, alert_type, metadata, printer_id, _printer_org_id)
     from modules.notifications.alert_copy import humanize
     title, message, metadata = humanize(db, alert_type, title, message, printer_id, job_id, metadata)
 
@@ -559,15 +560,16 @@ def stage_alert(
                 db, org_id=_printer_org_id, scope=governing_scope(_printer_org_id, db), recipients=deferred,
                 webhook=defer_webhook,
                 alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
-                title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+                title=title, message=alert_policy.queued_message(message, printer_ids),
+                printer_id=printer_id, job_id=job_id, spool_id=spool_id)
     from modules.notifications.automation_hooks import stage_occurrence
     queued = not shared_duplicate and stage_occurrence(
-        db, alert_type, severity, _printer_org_id, printer_id, job_id)
+        db, alert_type, severity, _printer_org_id, printer_id, job_id, printer_ids=printer_ids)
     plan = StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
                        _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims, operator_group is not RESOURCE_SCOPE,
-                       detection_id=(metadata or {}).get("detection_id"))
+                       detection_id=(metadata or {}).get("detection_id"), printer_ids=printer_ids)
 
     from modules.notifications.external_handoffs import stage
     handoffs = stage(db, plan, handoff_source)
@@ -597,6 +599,7 @@ class StagedAlert:
     operator_scoped: bool = False
     detection_id: Optional[int] = None
     handoffs: Optional["Pending"] = None
+    printer_ids: tuple[int, ...] = ()
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -640,7 +643,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                     "alert_type": plan.alert_type.value, "severity": plan.severity.value,
                     "title": plan.title, "message": plan.message,
                     "printer_id": plan.printer_id, "job_id": plan.job_id, "spool_id": plan.spool_id,
-                    "count": len(recipients), "_ws_user_ids": recipients,
+                    "count": len(recipients), "_ws_user_ids": recipients, **alert_policy.group_fields(plan.printer_ids),
                 }))
             except Exception:
                 logger.warning("Committed alert event publication failed")
@@ -696,7 +699,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                     send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
                                  printer_id=plan.printer_id, job_id=plan.job_id,
                                  pending_claims=pending_hooks, claim_engine=engine,
-                                 **options,
+                                 **options, **({"printer_ids": plan.printer_ids} if plan.printer_ids else {}),
                                  **({"detection_id": plan.detection_id} if plan.detection_id is not None else {}))
             else:
                 from core.registry import registry
@@ -708,7 +711,8 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                     if handoffs:
                         attempted = handoffs.channel_keys("org_webhook")
                     handoff_webhook(pending_hooks, org_webhook_key(settings["webhook_url"]), engine,
-                        _send_org_webhook, settings["webhook_url"], settings.get("webhook_type", "generic"),
+                        partial(_send_org_webhook, printer_ids=plan.printer_ids) if plan.printer_ids else _send_org_webhook,
+                        settings["webhook_url"], settings.get("webhook_type", "generic"),
                         plan.alert_type.value, external_title, external_message, plan.severity.value)
     except Exception:
         logger.warning("External alert delivery failed after confirmed commit")
@@ -740,7 +744,7 @@ def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,
 
 
 def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
-                      title: str, message: str, severity: str, *, on_failure=None):
+                      title: str, message: str, severity: str, *, printer_ids=(), on_failure=None):
     """Send alert to an org's configured webhook URL in a background thread.
 
     R8 (2026-04-12): routes through safe_post() so DNS resolution and
@@ -791,7 +795,7 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
             else:
                 response = safe_post(url, json={
                     "event": alert_type_value, "title": title,
-                    "message": message or "", "severity": severity
+                    "message": message or "", "severity": severity, **alert_policy.group_fields(printer_ids)
                 }, timeout=10)
         except WebhookSSRFError as e:
             from core.redaction import redact_urls

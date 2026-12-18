@@ -42,6 +42,7 @@ def parse_status(
         "progress_percent": round(virtual_sd.get("progress", 0.0) * 100, 1) if virtual_sd else 0.0,
         "fan_speed": round(fan.get("speed", 0.0) * 100) if fan else 0,
         "speed_factor": motion.get("speed_factor", 1.0), "extrude_factor": motion.get("extrude_factor", 1.0),
+        "klippy_state": webhooks.get("state", ""),
         "error_message": webhooks.get("state_message", ""), "environment_sensors": {},
         "chamber_temp": None, "filament_detected": None,
     }
