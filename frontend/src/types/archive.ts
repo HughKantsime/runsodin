@@ -206,25 +206,26 @@ export interface TimelapseSpeedRequest {
 }
 
 export interface AccountingCause { code: string; title: string; next_step: string }
-type AmountSource = 'measured' | 'ams_reading' | 'sliced_estimate' | 'unknown'
-type SpoolLink = 'start_snapshot' | 'confirmed_later' | 'not_known'
+type AmountSource = 'measured' | 'sliced_estimate' | 'unknown'
+type SpoolLink = 'start_snapshot' | 'confirmed_later' | 'change_pending' | 'not_known'
 
 export interface SettlementLine {
   slot_number: number | null; spool_id: number | null; spool_label: string | null
   grams: number | null; amount_source: AmountSource; spool_link: SpoolLink
-  balance_before: number | null; balance_after: number | null
+  ams_reading_g?: number
 }
-export interface SettlementQueueRow extends Pick<SettlementPreview, 'archive_id' | 'job_id' | 'cause' | 'manual_usage' | 'prior_usage' | 'balance_set_after_print' | 'not_settleable'> {
+export interface SettlementQueueRow extends Pick<SettlementPreview, 'archive_id' | 'job_id' | 'cause'> {
   print_name: string | null; printer_id: number | null; printer_name: string | null; completed_at: string
   later_balance: boolean; hidden_usage: boolean; lines: SettlementLine[]
+  balances: { spool_id: number; balance_before: number; deduction_g: number; balance_after: number }[]
 }
-export interface SettlementQueue { rows: SettlementQueueRow[]; total: number; next_after: number | null }
+export interface SettlementQueue { rows: SettlementQueueRow[]; total?: number; next_after: string | null }
 
 export interface SettlementPreview {
   archive_id: number; job_id: number | null; accounting_state: string; accounting_reason: string | null;
   cause: AccountingCause; settleable: boolean; not_settleable: string | null;
   grams: { measured: number | null; sliced_estimate: number | null };
-  suggested: { slot_number: number | null; spool_id: number; spool_label: string; grams: number | null; remaining_g: number | null; amount_source?: AmountSource; spool_link?: SpoolLink; sliced_grams?: number | null }[];
+  suggested: { slot_number: number | null; spool_id: number; spool_label: string; grams: number | null; remaining_g: number | null; amount_source?: AmountSource; spool_link?: SpoolLink; ams_reading_g?: number }[];
   manual_usage: { usage_id: number; spool_id: number; grams: number; used_at: string; notes: string }[];
   prior_usage: string | null;
   balance_set_after_print: { spool_id: number; at: string | null; how: string }[];

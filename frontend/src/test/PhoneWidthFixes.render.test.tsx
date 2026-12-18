@@ -92,7 +92,7 @@ import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
 import SettleQueue from '../pages/archives/SettleQueue'
-import { queuePrint } from './settlementQueueFixture'
+import { printPreview, queuePrint } from './settlementQueueFixture'
 import GeneralTab from '../components/admin/GeneralTab'
 import Permissions from '../pages/admin/Permissions'
 import Settings from '../pages/admin/Settings'
@@ -316,6 +316,8 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       row.print_name = 'LongPrintName'.repeat(12)
       row.lines[0].spool_label = 'LongSpoolName'.repeat(12)
       client.setQueryData(['settlement-queue'], { pages: [{ rows: [row, queuePrint(2)], total: 2, next_after: null }], pageParams: [undefined] })
+      client.setQueryData(['filament-settlement', 1, []], printPreview(1))
+      client.setQueryData(['filament-settlement', 1, [17]], printPreview(1))
       client.setQueryData(['settlement-spools'], [{ id: 17, filament_name: 'LongFilamentName'.repeat(12) }])
       const view = mount(<SettleQueue />, client, '/archives/settle')
       await screen.findByLabelText('Spool 1')

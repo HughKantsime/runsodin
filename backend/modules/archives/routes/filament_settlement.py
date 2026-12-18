@@ -1,6 +1,6 @@
 """Visible archive accounting reads and an atomic operator settlement."""
 from collections import Counter
-from typing import Literal
+import re
 from datetime import datetime, timedelta, timezone
 from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, Query, HTTPException
@@ -10,13 +10,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError
 from core.db import get_db
+from core.tenancy_mode import install_has_organizations
 from core.filament_ledger import InvalidSettlementEvidence
 from core.rbac import require_action, require_role, require_scope
 from core.order_production import ProductionLinkageChanged
 from modules.archives.access import archive_visibility
 from modules.archives.filament_settlement import Settlement, archive_row, settle
 from modules.archives.archive_queries import ARCHIVE_PRINTER_NAME
-from modules.archives.settlement_data import preview, archive_batch, queue_rows
+from modules.archives.settlement_data import preview, archive_batch, queue_rows, not_settleable
 
 class SettlementRoute(APIRoute):
     def get_route_handler(self):
@@ -34,41 +35,96 @@ class SettlementRoute(APIRoute):
 router = APIRouter(route_class=SettlementRoute)
 
 
-def _unresolved(db, user, days):
+def _window(user, days):
     audience, bindings = archive_visibility(user)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return (" WHERE a.accounting_state='unresolved' AND a.completed_at>=:since AND a.completed_at<=:now "
+            "AND (" + audience + ')'), dict(bindings, since=now - timedelta(days=days), now=now)
+
+
+def _unresolved(db, window, bindings, chunk=None):
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted archive visibility and printer label fragments; all values bound
-    rows = db.execute(text("SELECT a.id,a.print_job_id,a.job_id,a.print_name,a.printer_id,a.completed_at,"
+    return db.execute(text("SELECT a.id,a.print_job_id,a.job_id,a.print_name,a.printer_id,a.completed_at,"
         "a.ownership_source,a.ownership_state,a.education_submission_id,a.accounting_state,a.accounting_reason,"
         f"a.consumption_json,{ARCHIVE_PRINTER_NAME} AS printer_name FROM print_archives a "
-        "LEFT JOIN printers p ON p.id=a.printer_id WHERE a.accounting_state='unresolved' "
-        "AND a.completed_at>=:since AND a.completed_at<=:now AND (" + audience + ') ORDER BY a.completed_at,a.id'),
-        dict(bindings, since=now - timedelta(days=days), now=now)).mappings().all()
-    statuses, prints, evidence = archive_batch(db, rows)
-    return [r for r in rows if statuses[r['id']]['settleable']], statuses, prints, evidence
+        "LEFT JOIN printers p ON p.id=a.printer_id" + window + " ORDER BY a.completed_at,a.id"
+        + (" LIMIT :chunk" if chunk else "")), dict(bindings, chunk=chunk)).mappings().all()
+
+
+def _cursor(after):
+    try:
+        stamp, identifier = after.split(',')
+        if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?', stamp):
+            raise ValueError
+        datetime.fromisoformat(stamp)
+        if not re.fullmatch(r'[1-9][0-9]{0,18}', identifier) or int(identifier) > 2**63 - 1:
+            raise ValueError
+        return stamp, int(identifier)
+    except ValueError:
+        raise HTTPException(422, 'Invalid page. Reload the list of prints.') from None
+
+
+def _remaining_count(db, window, bindings):
+    # Eligibility depends on the frozen snapshot. Stream only those fields for
+    # the first-page count, without loading archive details or ledger history.
+    has_org = install_has_organizations(db)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed visibility and keyset predicates with bound values
+    query = text("SELECT a.ownership_source,a.ownership_state,a.education_submission_id,a.accounting_reason,"
+                 "j.spool_snapshot FROM print_archives a JOIN print_jobs j ON j.id=a.print_job_id" + window)
+    candidates = db.execute(query.execution_options(yield_per=100), bindings).mappings()
+    return sum(not_settleable(db, row, row, has_org) is None for row in candidates)
 
 
 @router.get('/archives/settlement-queue', tags=['Archives'], dependencies=[Depends(require_scope('read:spools'))])
 def settlement_queue(days: int = Query(30, ge=1, le=365), limit: int = Query(25, ge=1, le=50),
-    after_id: int | Literal[''] | None = Query(None),
+    after: str | None = Query(None),
     user=Depends(require_role('viewer', scope='read:jobs')), db: Session=Depends(get_db)):
-    rows, statuses, prints, evidence = _unresolved(db, user, days)
-    total = len(rows)
-    if after_id not in (None, ''):
-        # The cursor print may have been settled since the last page.
-        cursor = archive_row(db, after_id, user)
-        if cursor['completed_at'] is None:
-            raise HTTPException(422, 'This print has no finish time.')
-        rows = [r for r in rows if (r['completed_at'], r['id']) > (cursor['completed_at'], after_id)]
-    page = rows[:limit]
-    return dict(total=total, next_after=page[-1]['id'] if len(rows) > limit else None,
-                rows=queue_rows(db, page, user, statuses, prints, evidence))
+    window, bindings = _window(user, days)
+    seek = " AND (a.completed_at,a.id) > (:ended,:identifier)"
+    cursor = _cursor(after) if after is not None else None
+    if cursor and db.get_bind().dialect.name == 'postgresql':
+        cursor = datetime.fromisoformat(cursor[0]), cursor[1]
+    chunk = 4 * limit
+    page, statuses, prints, evidence = [], {}, {}, {}
+    while len(page) <= limit:
+        if cursor:
+            bindings.update(ended=cursor[0], identifier=cursor[1])
+        rows = _unresolved(db, window + (seek if cursor else ''), bindings, chunk)
+        if not rows:
+            break
+        batch, physical, records = archive_batch(db, rows)
+        for row in rows:
+            identifier, pid = row['id'], row['print_job_id']
+            if batch[identifier]['settleable']:
+                page.append(row)
+                statuses[identifier] = batch[identifier]
+                prints[pid] = physical[pid]
+                evidence[pid] = records.get(pid, ('none', []))
+        if len(rows) < chunk:
+            break
+        cursor = rows[-1]['completed_at'], rows[-1]['id']
+    result = dict(next_after=None, rows=queue_rows(db, page[:limit], user, statuses, prints, evidence))
+    if len(page) > limit:
+        last = page[limit - 1]
+        stamp = last['completed_at']
+        # SQLite compares the original timestamp text, including fractional precision.
+        if isinstance(stamp, datetime):
+            stamp = stamp.isoformat()
+        result['next_after'] = f"{stamp},{last['id']}"
+    if after is None:
+        result['total'] = len(page)
+        if len(rows) == chunk:
+            bindings.update(ended=cursor[0], identifier=cursor[1])
+            result['total'] += _remaining_count(db, window + seek, bindings)
+    return result
 
 
 @router.get('/archives/accounting-summary', tags=['Archives'])
 def accounting_summary(days: int = Query(30, ge=1, le=365),
     user=Depends(require_role('viewer', scope='read:jobs')), db: Session=Depends(get_db)):
-    rows, statuses, _, _ = _unresolved(db, user, days)
+    candidates = _unresolved(db, *_window(user, days))
+    statuses, _, _ = archive_batch(db, candidates)
+    rows = [r for r in candidates if statuses[r['id']]['settleable']]
     causes = Counter((statuses[r['id']]['accounting_cause']['code'], statuses[r['id']]['accounting_cause']['title']) for r in rows)
     return dict(unresolved=len(rows), by_cause=[dict(code=code, title=title, count=count)
                 for (code, title), count in sorted(causes.items(), key=lambda pair: (-pair[1], str(pair[0])))],

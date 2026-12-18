@@ -14,59 +14,94 @@ function Slot({ line }: { line: SettlementLine }) {
   const { t, formatLocale } = useTranslation()
   const grams = (value: number) => `${value.toLocaleString(formatLocale, { maximumFractionDigits: 2 })} g`
   const amounts = {
-    measured: t('settle_queue.measured'), ams_reading: t('settle_queue.ams_reading'),
+    measured: t('settle_queue.measured'),
     sliced_estimate: t('settle_queue.sliced_estimate'), unknown: t('settle_queue.unknown'),
   }
-  const { balance_before: before, balance_after: after } = line
+  const links = {
+    start_snapshot: t('settle_queue.start_snapshot'), confirmed_later: t('settle_queue.confirmed_later'),
+    change_pending: t('settle_queue.change_pending'), not_known: t('settle_queue.not_known'),
+  }
   return <li className="grid gap-2 border-b border-[var(--brand-card-border)] p-3 last:border-0 sm:grid-cols-2">
     <div>
       <p className="font-medium">{line.slot_number != null && <>{t('settle_queue.slot', { number: line.slot_number })} · </>}{line.spool_label || t('settle_queue.not_known')}</p>
-      {line.spool_link !== 'not_known' && <p className="text-[var(--brand-text-secondary)]">{line.spool_link === 'start_snapshot' ? t('settle_queue.start_snapshot') : t('settle_queue.confirmed_later')}</p>}
+      {line.spool_link !== 'not_known' && <p className="text-[var(--brand-text-secondary)]">{links[line.spool_link]}</p>}
     </div>
     <div>
       <p className="font-medium tabular-nums">{line.grams != null && <>{grams(line.grams)} · </>}{amounts[line.amount_source]}</p>
-      <p className="tabular-nums text-[var(--brand-text-secondary)]">
-        {before == null || after == null ? t('settle_queue.balance_unknown') : <>
-          {t('settle_queue.balance', { before: grams(before), after: grams(after) })}
-          {after < 0 && <strong className="block text-amber-600">{t('settle_queue.shortfall', { amount: grams(-after) })}</strong>}
-        </>}
-      </p>
+      {line.ams_reading_g != null && <p className="tabular-nums text-[var(--brand-text-secondary)]">
+        {t('spools.ams', { amount: ` ${grams(line.ams_reading_g)}` })}
+      </p>}
     </div>
   </li>
+}
+
+function Balances({ row }: { row: SettlementQueueRow }) {
+  const { t, formatLocale } = useTranslation()
+  const grams = (value: number) => `${value.toLocaleString(formatLocale, { maximumFractionDigits: 2 })} g`
+  const spools = new Map(row.lines.filter(line => line.spool_id != null).map(line => [line.spool_id, line.spool_label]))
+  if (!spools.size) return null
+  return <ul className="space-y-2 tabular-nums">
+    {[...spools].map(([id, label]) => {
+      const balance = row.balances.find(item => item.spool_id === id)
+      return <li key={id}>
+        <strong>{label}</strong> · {balance ? t('settle_queue.balance', {
+          before: grams(balance.balance_before), amount: grams(balance.deduction_g), after: grams(balance.balance_after),
+        }) : t('settle_queue.balance_unknown')}
+        {balance && balance.balance_after < 0 && <strong className="block text-amber-500">
+          {t('settle_queue.shortfall', { amount: grams(-balance.balance_after) })}
+        </strong>}
+      </li>
+    })}
+  </ul>
 }
 
 export default function SettleQueue() {
   const { t, formatLocale } = useTranslation()
   const writable = canDo('archives.settle_filament')
   const [selected, setSelected] = useState<number>()
+  const [handled, setHandled] = useState<SettlementQueueRow>()
   const [skipped, setSkipped] = useState<number[]>([])
   const [expanded, setExpanded] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [savingPrint, setSavingPrint] = useState<SettlementQueueRow>()
+  const busy = !!savingPrint
   const heading = useRef<HTMLHeadingElement>(null)
   const focusNext = useRef(false)
   const query = useInfiniteQuery({
     queryKey: ['settlement-queue'],
-    initialPageParam: undefined as number | undefined,
+    initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => archives.settlementQueue(pageParam),
     getNextPageParam: page => page.next_after ?? undefined,
     retry: false, refetchOnWindowFocus: false,
   })
   const rows = query.data?.pages.flatMap(page => page.rows).filter(row => !skipped.includes(row.archive_id)) ?? []
   const count = Math.max(0, (query.data?.pages[0].total ?? 0) - skipped.length)
-  const current = rows.find(row => row.archive_id === selected) ?? rows[0]
+  const successor = handled && rows.find(row => row.completed_at > handled.completed_at ||
+    (row.completed_at === handled.completed_at && row.archive_id > handled.archive_id))
+  const loadingNext = handled && !successor && query.hasNextPage
+  // Keep the submitting form mounted until invalidation finishes.
+  const current = savingPrint ?? (handled ? successor : rows.find(row => row.archive_id === selected)) ?? rows[0]
   const name = (row: SettlementQueueRow) => row.print_name || t('settle_queue.print', { id: row.archive_id })
   const context = (row: SettlementQueueRow) => [row.printer_name, formatDate(row.completed_at, formatLocale)].filter(Boolean).join(' · ')
   function choose(id?: number) {
     focusNext.current = true
+    setHandled(undefined)
     setSelected(id)
     setExpanded(false)
   }
-  function advance(skip: boolean) {
-    if (skip) setSkipped(ids => [...ids, current.archive_id])
+  function skip() {
+    setSkipped(ids => [...ids, current.archive_id])
     choose(rows[rows.indexOf(current) + 1]?.archive_id)
   }
   useEffect(() => {
+    if (loadingNext) {
+      if (!query.isFetching && !query.isError) query.fetchNextPage()
+      return
+    }
     if (focusNext.current && !busy && !query.isFetching && heading.current) {
+      if (handled) {
+        setSelected(current?.archive_id)
+        setHandled(undefined)
+      }
       heading.current.focus()
       focusNext.current = false
     }
@@ -80,7 +115,7 @@ export default function SettleQueue() {
     {!writable && <p className="mb-4">{t('settle_queue.read_only')}</p>}
     {query.isLoading ? <p role="status">{t('common.loading')}</p> : query.isError ? <p role="alert">
       {t('settle_queue.failed')} <Button onClick={() => query.refetch()}>{t('common.retry')}</Button>
-    </p> : !current ? <>
+    </p> : loadingNext ? <p role="status">{t('common.loading')}</p> : !current ? <>
       <h2 ref={heading} tabIndex={-1} className="mb-3 text-lg font-semibold">{skipped.length ? t('settle_queue.skipped') : t('settle_queue.empty')}</h2>
       {more}
     </> : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -97,7 +132,7 @@ export default function SettleQueue() {
                 <strong className="block">{name(row)}</strong>
                 <span className="block text-[var(--brand-text-secondary)]">{context(row)}</span>
                 <span className="mt-1 block">{row.cause.title}</span>
-                {row.later_balance && <strong className="block text-amber-600">{t('settle_queue.later')}</strong>}
+                {row.later_balance && <strong className="block text-amber-500">{t('settle_queue.later')}</strong>}
               </button>
             </li>)}
           </ul>
@@ -110,15 +145,18 @@ export default function SettleQueue() {
           <p className="text-[var(--brand-text-secondary)]">{context(current)}</p>
         </div>
         <div><p className="font-medium">{current.cause.title}</p><p>{current.cause.next_step}</p></div>
-        {current.later_balance && <p className="font-semibold text-amber-600">{t('settle_queue.later')}</p>}
+        {current.later_balance && <p className="font-semibold text-amber-500">{t('settle_queue.later')}</p>}
         {current.hidden_usage ? <p role="alert">{t('settle_queue.hidden')}</p> :
-          <ul className="rounded-lg border border-[var(--brand-card-border)]">
-            {current.lines.map((line, i) => <Slot key={i} line={line} />)}
-          </ul>}
+          <>
+            <ul className="rounded-lg border border-[var(--brand-card-border)]">
+              {current.lines.map((line, i) => <Slot key={i} line={line} />)}
+            </ul>
+            <Balances row={current} />
+          </>}
         {writable && !current.hidden_usage ?
-          <SettlementForm key={current.archive_id} id={current.archive_id} queue={current} onBusy={setBusy}
-            onCancel={() => advance(true)} onSettled={() => advance(false)} /> :
-          <Button variant="secondary" className="min-h-11" onClick={() => advance(true)}>{t('settle_queue.skip')}</Button>}
+          <SettlementForm key={current.archive_id} id={current.archive_id} queue onBusy={saving => setSavingPrint(saving ? current : undefined)}
+            onCancel={skip} onSettled={() => { focusNext.current = true; setHandled(current) }} /> :
+          <Button variant="secondary" className="min-h-11" onClick={skip}>{t('settle_queue.skip')}</Button>}
       </article>
     </div>}
   </div>

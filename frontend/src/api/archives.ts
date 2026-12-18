@@ -21,9 +21,9 @@ import type { PaginatedResponse } from '../types/common'
 
 export const archives = {
   accountingSummary: (): Promise<AccountingSummary> => fetchAPI('/archives/accounting-summary?days=30'),
-  settlementQueue: (after?: number): Promise<SettlementQueue> => {
+  settlementQueue: (after?: string): Promise<SettlementQueue> => {
     const params = new URLSearchParams({ days: '30', limit: '25' })
-    if (after != null) params.set('after_id', String(after))
+    if (after != null) params.set('after', after)
     return fetchAPI(`/archives/settlement-queue?${params}`)
   },
   settlementPreview: (id: number, spoolIds: number[] = []): Promise<SettlementPreview> => {

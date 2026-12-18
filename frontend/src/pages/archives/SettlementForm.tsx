@@ -4,7 +4,7 @@ import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { archives, spools } from '../../api'
-import type { Archive, NoDeduction, SettlementPreview, SettlementQueueRow } from '../../types'
+import type { Archive, NoDeduction, SettlementPreview } from '../../types'
 import { Button } from '../../components/ui'
 import CheckTarget from '../../components/ui/CheckTarget'
 import { formatDate } from '../../utils/shared'
@@ -21,7 +21,7 @@ const inputClass = 'min-h-11 min-w-0 w-full max-w-full rounded-md border border-
 
 type Props = { id: number; onBusy: (busy: boolean) => void; onCancel: () => void } & (
   | { queue?: undefined; onRefresh: (archive: Archive | null) => void; onSaved: (archive: Archive) => void }
-  | { queue: SettlementQueueRow; onSettled: () => void }
+  | { queue: true; onSettled: () => void }
 )
 
 export default function SettlementForm(props: Props) {
@@ -39,31 +39,27 @@ export default function SettlementForm(props: Props) {
   const [saved, setSaved] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const selectedIds = entries.map(e => Number(e.spool)).filter(Boolean)
-  // The queue already includes the review for its suggested spools. Check
-  // additional choices against the same live preview used by the dialog.
-  const needPreview = !queue || selectedIds.some(i => !queue.lines.some(line => line.spool_id === i))
-  const result = useQuery({ enabled: needPreview, queryKey: ['filament-settlement', id, selectedIds], queryFn: () => archives.settlementPreview(id, selectedIds), retry: false, placeholderData: previous => previous })
-  const options = useQuery({ queryKey: ['settlement-spools'], queryFn: () => spools.list(), retry: false, staleTime: queue ? Infinity : undefined })
-  const data = queue && (!needPreview || !result.data) ? { ...queue, settleable: !queue.not_settleable } : result.data
+  const result = useQuery({
+    queryKey: ['filament-settlement', id, selectedIds], queryFn: () => archives.settlementPreview(id, selectedIds),
+    retry: false, placeholderData: previous => previous, refetchOnMount: queue ? 'always' : true,
+  })
+  const options = useQuery({ queryKey: ['settlement-spools'], queryFn: () => spools.list(), retry: false })
+  // A previously visited print may have had its balance updated since selection.
+  const loadingPreview = result.isLoading || (queue && !initialized && result.isFetching)
+  const data = loadingPreview ? undefined : result.data
   useEffect(() => {
     if (!data || initialized) return
     const grouped = new Map<number, { spool: string; grams: number | null }>()
-    const unbound = []
-    for (const item of 'lines' in data ? data.lines : data.suggested) {
-      // Keep the archive dialog's sliced defaults when AMS and file amounts differ.
-      const grams = 'sliced_grams' in item ? item.sliced_grams : item.grams
-      if (item.spool_id == null) {
-        unbound.push({ spool: '', grams: grams == null ? '' : grams.toFixed(1) })
-        continue
-      }
+    for (const item of data.suggested) {
+      const grams = item.grams
       const previous = grouped.get(item.spool_id)
       grouped.set(item.spool_id, { spool: String(item.spool_id), grams: grams == null ? (previous?.grams ?? null) : (previous?.grams ?? 0) + grams })
     }
-    const grams = 'grams' in data ? data.grams.measured ?? data.grams.sliced_estimate : null
+    const grams = data.grams.measured ?? data.grams.sliced_estimate
     const initial = [...grouped.values()].map(row => ({ spool: row.spool, grams: row.grams == null ? '' : row.grams.toFixed(1) }))
-    initial.push(...unbound)
     setEntries(initial.length ? initial : [{ spool: '', grams: grams == null ? '' : grams.toFixed(1) }])
-    const updated = queue ? queue.later_balance : grouped.size > 0 && [...grouped.keys()].every(id => data.balance_set_after_print.some(row => row.spool_id === id && !row.how.startsWith('unknown_')))
+    const updated = queue ? data.balance_set_after_print.length > 0 : grouped.size > 0 &&
+      [...grouped.keys()].every(id => data.balance_set_after_print.some(row => row.spool_id === id && !row.how.startsWith('unknown_')))
     setReason(data.prior_usage ? 'accept_existing' : updated ? 'balance_already_updated' : '')
     setInitialized(true)
   }, [data, initialized, queue])
@@ -120,9 +116,8 @@ export default function SettlementForm(props: Props) {
   }}>{t('archive.refresh_archive')}</Button></section>
   return <section aria-label={t('archive.settle_filament')} className="mb-4 space-y-3 rounded-md border border-amber-500/40 p-3 text-sm">
 
-    {result.isLoading && !queue ? <p role="status">{t('archive.loading_filament_details')}</p> : result.isError && !queue ? <p role="alert">{t('archive.could_not_load_filament_details')} <button onClick={() => result.refetch()}>{t('common.retry')}</button></p> : data && <>
+    {loadingPreview ? <p role="status">{t('archive.loading_filament_details')}</p> : result.isError ? <p role="alert">{t('archive.could_not_load_filament_details')} <button onClick={() => result.refetch()}>{t('common.retry')}</button></p> : data && <>
       {!queue && <><p>{data.cause.title}</p><p>{data.cause.next_step}</p></>}
-      {queue && needPreview && result.isError && <p role="alert">{t('archive.could_not_load_filament_details')} <button onClick={() => result.refetch()}>{t('common.retry')}</button></p>}
       {!data.settleable ? <p role="alert">{data.not_settleable}</p> : <>
         {data.job_id == null && <p>{t('archive.manual_use_cannot_be_matched_to')}</p>}
         {data.prior_usage ? <p>{t('archive.keep_the_existing_deduction')}</p> : <>
@@ -136,6 +131,12 @@ export default function SettlementForm(props: Props) {
                 <option value="">{t('spoolTag.choose')}</option>{(options.data || []).map(spool => <option key={spool.id} value={spool.id}>#{spool.id} {spool.filament_brand} {spool.filament_name}{spool.color_name ? ` · ${spool.color_name}` : ''}</option>)}
               </select></label>
               <label className="min-w-0">{t('archive.grams_number', { number: index + 1 })}<input className={inputClass} type="text" inputMode="decimal" value={entry.grams} onChange={e => setEntries(entries.map((row, i) => i === index ? { ...row, grams: e.target.value } : row))} /></label>
+              {!queue && data.suggested.filter(item => String(item.spool_id) === entry.spool && item.ams_reading_g != null)
+                .filter((item, i, all) => all.findIndex(other => other.slot_number === item.slot_number) === i)
+                .map(item => <p key={item.slot_number} className="col-span-2 text-[var(--brand-text-secondary)]">
+                  {item.slot_number != null && <>{t('settle_queue.slot', { number: item.slot_number })} · </>}
+                  {t('spools.ams', { amount: ` ${item.ams_reading_g!.toLocaleString(formatLocale)} g` })}
+                </p>)}
               {entries.length > 1 && <Button variant="secondary" onClick={() => setEntries(entries.filter((_, i) => i !== index))}>{t('archive.remove_spool_number', { number: index + 1 })}</Button>}
             </div>)}
             {entries.length < 16 && <Button variant="secondary" onClick={() => setEntries([...entries, { spool: '', grams: '' }])}>{t('archive.add_spool')}</Button>}
@@ -161,7 +162,7 @@ export default function SettlementForm(props: Props) {
     {uncertain && 'onSaved' in props && <Button onClick={async () => { try { props.onSaved(await archives.get(id)) } catch { setError(t('archive.the_updated_archive_could_not_be')) } }}>{t('archive.reload_this_print')}</Button>}
     {uncertain && queue && <Button onClick={() => window.location.reload()}>{t('archive.reload_this_print')}</Button>}
     <div className="flex flex-wrap gap-2"><Button className="min-h-11" variant="secondary" disabled={saving} onClick={onCancel}>{queue ? t('settle_queue.skip') : t('common.back')}</Button>
-      {data?.settleable && <Button className="min-h-11" disabled={!initialized || saving || saved || uncertain || (needPreview && (result.isFetching || result.isError)) || !!validation}
+      {data?.settleable && <Button className="min-h-11" disabled={!initialized || saving || saved || uncertain || result.isFetching || result.isError || !!validation}
         onKeyDown={e => { if (e.repeat) e.preventDefault() }} onClick={save}>{saving ? t('common.saving') : data.prior_usage ? t('archive.keep_the_existing_deduction') : queue ? reason ? t('settle_queue.no_deduction') : t('settle_queue.settle') : t('archive.confirm_settlement')}</Button>}
     </div>
   </section>

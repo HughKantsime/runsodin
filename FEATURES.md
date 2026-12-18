@@ -152,7 +152,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Multi-filament consumption deduction: per-material evidence drives assigned-spool deductions; ambiguous total-only measurements remain unresolved
 
 ### 2b.2 Archive Browser
-- **Settle filament** walks through the last 30 days of unresolved prints, oldest first. Check each slot’s amount, source and spool balance, then settle one print, record no deduction or skip it.
+- **Settle filament** walks through the last 30 days of unresolved prints, oldest first. Check each slot’s amount and source and the total deduction per spool, then settle one print, record no deduction or skip it.
 - Archive list, detail, comparison and print-log responses include `materials` (material and known grams), `material` for a single material, and `material_source` (spool, file, job or null). The CSV includes materials and their source. Spool and file evidence is read when the archive is opened, so library edits can affect older entries.
 - Clients can group loaded archive rows by material and show an unknown group for an empty list.
 - Dedicated `/archives` page with table view (thumbnail, name, printer, status badge, duration, filament, date)

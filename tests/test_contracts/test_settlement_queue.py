@@ -5,6 +5,9 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import create_engine, event, text
 from core.schema import bootstrap_database
+from tests.test_contracts.test_archive_filament_settlement import (
+    settlement_case, archive_case, review_db, preview,  # noqa: F401
+)
 from tests.test_contracts.test_settlement_review_postgresql import (
     pg_engine, pg_settlement, settlement_client,  # noqa: F401
 )
@@ -82,23 +85,29 @@ def test_order_paging_window_counts_and_read_only(case):
         calls.append(sql)
     event.listen(engine, 'before_cursor_execute', capture)
     try:
-        page = get(case, after_id='', limit=1)
-        one = len(calls)
-        calls.clear()
+        page = get(case, limit=1)
         all_rows = get(case)['rows']
-        assert len(calls) == one and all(q.lstrip().upper().startswith('SELECT') for q in calls)
+        assert all(q.lstrip().upper().startswith('SELECT') for q in calls)
     finally:
         event.remove(engine, 'before_cursor_execute', capture)
-    assert page['next_after'] == first and page['rows'] == all_rows[:1]
+    stamp, identifier = page['next_after'].split(',')
+    assert datetime.fromisoformat(stamp) == datetime.fromisoformat(all_rows[0]['completed_at'])
+    assert int(identifier) == first and page['rows'] == all_rows[:1]
     assert page['total'] == client.get('/archives/accounting-summary').json()['unresolved'] == 3
     assert [r['archive_id'] for r in all_rows] == [first, second, archive]
-    assert all((r['lines'][0]['balance_before'], r['lines'][0]['balance_after']) == (1000, 960) for r in all_rows)
+    assert all((r['balances'][0]['balance_before'], r['balances'][0]['balance_after']) == (1000, 960) for r in all_rows)
     assert all_rows[0]['printer_name'] == 'Settlement test'
     assert get(case, days=32)['total'] == 4
     assert counts() == before
     with engine.begin() as db:
         db.execute(text("UPDATE print_archives SET accounting_state='accounted' WHERE id=:id"), {'id': first})
-    next_page = get(case, after_id=first, limit=2)
+    next_page = get(case, after=page['next_after'], limit=2)
+    assert 'total' not in next_page
+    with engine.begin() as db:
+        db.execute(text('DELETE FROM print_archives WHERE id=:id'), {'id': first})
+    assert get(case, after=page['next_after'], limit=2) == next_page
+    for value in ['', '123', 'bad,1', stamp + ',0', stamp + ',abc', stamp + ',1,2', stamp + ',9' + '0'*20]:
+        assert client.get(QUEUE, params=dict(after=value)).status_code == 422
     assert next_page['next_after'] is None and next_page['rows'] == all_rows[1:]
     for params in [dict(days=0), dict(days=366), dict(limit=0), dict(limit=51)]:
         assert client.get(QUEUE, params=params).status_code == 422
@@ -106,18 +115,18 @@ def test_order_paging_window_counts_and_read_only(case):
 
 def test_sources_links_confirmations_and_unknown_slots(case):
     client, engine, archive, _ = case
-    def compare(expected):
+    def compare(expected, suggested=None):
         row = get(case)['rows'][0]
         preview = client.get(f'/archives/{archive}/filament-settlement').json()
         def values(lines):
             return [(r['grams'], r['amount_source'], r['spool_link']) for r in lines]
         assert values(row['lines']) == expected
-        assert values(preview['suggested']) == [item for item in expected if item[-1] != 'not_known']
+        assert values(preview['suggested']) == (suggested if suggested is not None else expected)
         return row
 
     snapshot(case, [dict(slot_number=1, spool_id=SPOOL)], measured=1040)
     row = compare([(1040, 'measured', 'start_snapshot')])
-    assert row['lines'][0]['balance_after'] == -40 and not row['later_balance']
+    assert row['balances'][0]['balance_after'] == -40 and not row['later_balance']
     with engine.begin() as db:
         db.execute(text('UPDATE spools SET created_at=CURRENT_TIMESTAMP'))
         db.execute(text("INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id) "
@@ -126,14 +135,21 @@ def test_sources_links_confirmations_and_unknown_slots(case):
                     dict(slot_number=2, spool_id=SPOOL, estimated_grams=20),
                     dict(slot_number=3, spool_id=SPOOL), dict(slot_number=4, spool_id=None)],
              mqtt_slot_readings={'2': dict(grams=27, initial_weight_g=1000)})
-    row = compare([(40, 'sliced_estimate', 'confirmed_later'), (27, 'ams_reading', 'start_snapshot'),
-                   (None, 'unknown', 'start_snapshot'), (None, 'unknown', 'not_known')])
-    assert row['later_balance'] and row['balance_set_after_print'][0]['how'] == 'added'
-    for line in row['lines'][2:]:
-        assert line['balance_before'] is line['balance_after'] is None
+    expected = [(40, 'sliced_estimate', 'confirmed_later'), (20, 'sliced_estimate', 'start_snapshot'),
+                (None, 'unknown', 'start_snapshot'), (None, 'unknown', 'not_known')]
+    row = compare(expected, expected[1:3])
+    assert row['later_balance'] and row['lines'][1]['ams_reading_g'] == 27
+    assert row['balances'] == []
+    assert not {'manual_usage', 'prior_usage', 'balance_set_after_print', 'not_settleable'} & row.keys()
     snapshot(case, [dict(slot_number=1, spool_id=None, estimated_grams=50)])
-    line = compare([(50, 'sliced_estimate', 'not_known')])['lines'][0]
-    assert line['spool_id'] is line['spool_label'] is line['balance_before'] is line['balance_after'] is None
+    line = compare([(50, 'sliced_estimate', 'not_known')], [])['lines'][0]
+    assert line['spool_id'] is line['spool_label'] is None
+    snapshot(case, [dict(slot_number=1, spool_id=SPOOL, captured_spool_id=None, estimated_grams=15)])
+    compare([(15, 'sliced_estimate', 'confirmed_later')])
+    # A change was pending at the start and nobody confirmed it: same spool as the form, with a warning.
+    snapshot(case, [dict(slot_number=1, spool_id=SPOOL, identity_state='b'*32, estimated_grams=15)])
+    line = compare([(15, 'sliced_estimate', 'change_pending')], [(15, 'sliced_estimate', 'start_snapshot')])['lines'][0]
+    assert line['spool_id'] == SPOOL
 
 
 def test_visibility_and_scope(case):
@@ -149,7 +165,7 @@ def test_visibility_and_scope(case):
         db.execute(text("UPDATE spools SET org_id=2"))
         db.execute(text('UPDATE print_archives SET org_id=2 WHERE id=:id'), {'id': add(db, 2, 'Foreign')})
     row, = get(case)['rows']
-    assert row['hidden_usage'] and row['lines'] == row['manual_usage'] == row['balance_set_after_print'] == []
+    assert row['hidden_usage'] and row['lines'] == row['balances'] == []
     assert 'Private blue' not in json.dumps(row) and 'spool_id' not in json.dumps(row)
     snapshot(case, [], content_owner=dict(education_submission_id=13))
     assert get(case)['total'] == 0
@@ -165,13 +181,133 @@ def test_manual_review_is_visible_only_with_spool_access(case):
         db.execute(text("INSERT INTO print_filament_evidence(print_job_id,kind,source,usage_id,spool_id,grams,used_at) "
                         "SELECT 991240,'manual','manual',id,spool_id,weight_used_g,used_at FROM spool_usage"))
     row, = get(case)['rows']
-    review, = row['manual_usage']
+    assert 'manual_usage' not in row and not row['hidden_usage']
+    review, = preview(case).json()['manual_usage']
     assert review['notes'] == 'Manual note' and review['grams'] == 12
-    preview = client.get(f'/archives/{archive}/filament-settlement').json()
-    assert preview['manual_usage'][0]['usage_id'] == review['usage_id']
     with engine.begin() as db:
         db.execute(text('UPDATE spools SET org_id=2 WHERE id=991241'))
     user.update(role='viewer', group_id=1, is_superadmin=False)
     row, = get(case)['rows']
-    assert row['hidden_usage'] and not row['lines'] and not row['manual_usage']
+    assert row['hidden_usage'] and not row['lines'] and 'manual_usage' not in row
     assert '991241' not in json.dumps(row) and 'Manual note' not in json.dumps(row)
+
+
+def test_page_cost_is_bounded_and_skips_ineligible_chunks(case):
+    _, engine, _, _ = case
+    with engine.begin() as db:
+        for n in range(8):
+            db.execute(text("UPDATE print_archives SET ownership_source='project_import' WHERE id=:id"),
+                       {'id': add(db, 4, f'Import {n}')})
+        for n in range(12):
+            add(db, 3, f'Print {n}')
+
+    def cost(**params):
+        calls = []
+        def capture(conn, cursor, sql, parameters, *args):
+            calls.append(sql)
+        event.listen(engine, 'before_cursor_execute', capture)
+        try:
+            page = get(case, limit=2, **params)
+        finally:
+            event.remove(engine, 'before_cursor_execute', capture)
+        batches = [sql for sql in calls if 'ORDER BY a.completed_at,a.id' in sql]
+        assert batches and all('LIMIT' in sql for sql in batches)
+        return page, len(calls), len(batches)
+
+    first, queries, chunks = cost()
+    assert chunks == 2 and first['total'] == 13
+    next_page, next_queries, chunks = cost(after=first['next_after'])
+    assert chunks == 1 and 'total' not in next_page
+    with engine.begin() as db:
+        for n in range(50):
+            add(db, 2, f'More {n}')
+    larger, more_queries, _ = cost()
+    assert larger['total'] == case[0].get('/archives/accounting-summary').json()['unresolved'] == 63
+    assert queries == more_queries and larger['rows'] == first['rows']
+    assert cost(after=first['next_after']) == (next_page, next_queries, 1)
+
+
+def test_missing_evidence_and_removed_spool_are_not_private(case, monkeypatch):
+    from core import filament_ledger
+    monkeypatch.setattr(filament_ledger, 'print_evidence', lambda run, ids: {})
+    snapshot(case, [dict(slot_number=1, spool_id=999999, estimated_grams=20)])
+    row, = get(case)['rows']
+    assert not row['hidden_usage'] and not row['balances']
+    line, = row['lines']
+    assert line['spool_link'] == 'not_known' and line['spool_id'] is line['spool_label'] is None
+    # Even a usage reference to a deleted spool is distinct from a private spool.
+    orphan = dict(kind='manual', live=True, spool_id=999999)
+    monkeypatch.setattr(filament_ledger, 'print_evidence', lambda run, ids: {pid: ('ask', [orphan]) for pid in ids})
+    assert get(case)['rows'] == [row]
+
+
+def test_sliced_shares_and_one_balance_for_two_slots(case):
+    snapshot(case, [dict(slot_number=1, spool_id=SPOOL, estimated_grams=10),
+                    dict(slot_number=1, spool_id=SPOOL, estimated_grams=20),
+                    dict(slot_number=2, spool_id=SPOOL, estimated_grams=40)],
+             measured=99, mqtt_slot_readings={'1': dict(grams=75)})
+    with case[1].begin() as db:
+        db.execute(text('UPDATE spools SET remaining_weight_g=100'))
+        db.execute(text('UPDATE print_archives SET consumption_json=:held'), dict(held=json.dumps([
+            dict(slot_number=1, grams_used=30, measured_grams=75),
+            dict(slot_number=2, grams_used=40, measured_grams=5)])))
+    row, = get(case)['rows']
+    assert [(r['grams'], r['ams_reading_g']) for r in row['lines']] == [(30, 75), (40, 5)]
+    assert all('balance_after' not in r and r['amount_source'] == 'sliced_estimate' for r in row['lines'])
+    assert row['balances'] == [dict(spool_id=SPOOL, balance_before=100, deduction_g=70, balance_after=30)]
+    suggestions = preview(case).json()['suggested']
+    assert [(r['grams'], r['ams_reading_g']) for r in suggestions] == [(10, 75), (20, 75), (40, 5)]
+    assert all(r['amount_source'] == 'sliced_estimate' and 'sliced_grams' not in r for r in suggestions)
+
+
+def original_fields(case):
+    result = preview(case).json()
+    for suggestion in result['suggested']:
+        suggestion.pop('amount_source')
+        suggestion.pop('spool_link')
+        suggestion.pop('ams_reading_g', None)
+    return result
+
+
+def test_original_archive_preview(settlement_case):
+    reason = 'non_successful_attempt_quantity_unconfirmed'
+    assert original_fields(settlement_case) == dict(
+        archive_id=settlement_case[2], job_id=7099, accounting_state='unresolved', accounting_reason=reason,
+        cause=dict(code=reason, title='The print did not finish and the printer reported no amount',
+                   next_step='Settle with the grams used'), settleable=True, not_settleable=None,
+        grams=dict(measured=None, sliced_estimate=80), prior_usage=None, manual_usage=[], balance_set_after_print=[],
+        suggested=[dict(slot_number=i, spool_id=spool, spool_label=f'Spool {spool}', grams=40, remaining_g=1000)
+                   for i, spool in enumerate([7099, 7100], 1)])
+
+
+def test_original_preview_snapshot_and_balance_cases(case, monkeypatch):
+    from modules.archives import settlement_data
+    expected = dict(archive_id=case[2], job_id=None, accounting_state='unresolved', accounting_reason='no_bound_spool',
+                    cause=dict(code='no_bound_spool', title='No spool was bound to the slot this print used',
+                               next_step='Bind spools on the Printers page; settle this print'),
+                    settleable=True, not_settleable=None, grams=dict(measured=None, sliced_estimate=None),
+                    prior_usage=None, manual_usage=[], balance_set_after_print=[], suggested=[])
+    assert original_fields(case) == expected
+    snapshot(case, [dict(slot_number=1, spool_id=SPOOL, identity_state='b'*32, estimated_grams=14)])
+    first = dict(slot_number=1, spool_id=SPOOL, spool_label=f'Spool {SPOOL} · Private blue', grams=14, remaining_g=1000)
+    assert original_fields(case) == dict(expected, suggested=[first])
+    with case[1].begin() as db:
+        db.execute(text('UPDATE print_jobs SET spool_snapshot=:data'), dict(data=json.dumps(
+            dict(material_plan=dict(allocations=[None], estimated_total=75)))))
+    refusal = "This print's start records cannot be read. An administrator must review them before its filament can be settled."
+    assert original_fields(case) == dict(expected, settleable=False, not_settleable=refusal,
+                                         cause=dict(code='not_settleable', title=refusal, next_step=''))
+    with case[1].begin() as db:
+        db.execute(text("INSERT INTO spools(id,filament_id,remaining_weight_g,created_at) "
+                        "VALUES(991241,991240,500,'2020-01-01')"))
+        db.execute(text("UPDATE print_jobs SET spool_snapshot=:data"), dict(data=json.dumps(dict(slots=[
+            dict(spool_id=SPOOL, estimated_grams=14), dict(spool_id=991241, estimated_grams=27)]))))
+    legacy = [dict(first, slot_number=None), dict(slot_number=None, spool_id=991241, spool_label='Spool 991241',
+                                                 grams=27, remaining_g=500)]
+    assert original_fields(case) == dict(expected, suggested=legacy)
+    readable = settlement_data.readable_spool
+    def numeric_string(*args):
+        row = readable(*args)
+        return dict(row, remaining_weight_g=str(float(row['remaining_weight_g'])))
+    monkeypatch.setattr(settlement_data, 'readable_spool', numeric_string)
+    assert original_fields(case) == dict(expected, suggested=[dict(r, remaining_g=str(float(r['remaining_g']))) for r in legacy])
