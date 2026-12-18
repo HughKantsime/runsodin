@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from core import webhook_utils
 from modules.notifications import alert_dispatcher, channels, deferred_deliveries
-from modules.notifications.routes import automation, webhooks
+from modules.notifications.routes import automation
 from modules.reporting import report_runner
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
 from tests.test_contracts.test_cert_E_notif_wire import wire_app, notif_env, review_db, signed_license
@@ -95,7 +95,6 @@ def test_all_installation_senders_and_revocation(wire_app, notif_env, posts, mon
     test_url = f"/webhooks/{row['id']}/test"
     inline = SimpleNamespace(Thread=lambda target, daemon: Mock(start=target))
     monkeypatch.setattr(channels, "threading", inline)
-    monkeypatch.setattr(webhooks, "threading", inline)
     alert = {"alert_type": "print_failed", "title": "Print failed", "severity": "critical"}
     for allowed in [True, False]:
         if not allowed:
@@ -105,18 +104,18 @@ def test_all_installation_senders_and_revocation(wire_app, notif_env, posts, mon
         if not allowed:
             assert result["message"] == REFUSED
         channels.send_webhook("print_failed", "Print failed", "Stopped", "error")
-        webhooks._dispatch_to_webhooks(notif_env, "print_failed", "Print failed", "Stopped", "error")
+        assert len(posts) == (2 if allowed else 3)
         deferred_deliveries.record_suppressed(notif_env, org_id=None, scope="system", recipients={}, **alert)
         notif_env.commit()
         report_runner.process_quiet_hours_digest(notif_env)
         assert notif_env.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE state='failed'")) == int(not allowed)
-        assert len(posts) == 4
+        assert len(posts) == 3
     assert all(ips == [PRIVATE] for _, ips in posts)
     if kind == "gotify":
         assert all(str(req.url) == url + "/message" and req.headers["X-Gotify-Key"] == "app-key" for req, _ in posts)
-        assert [json.loads(req.content)["priority"] for req, _ in posts] == [2, 5, 5, 8]
+        assert [json.loads(req.content)["priority"] for req, _ in posts] == [2, 5, 8]
     if host != PRIVATE:
-        assert resolver.calls == [host] * 8
+        assert resolver.calls == [host] * 6
     assert client.get("/webhooks").json() == [row]
 
 

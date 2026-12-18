@@ -8,7 +8,6 @@ from tests.test_contracts.test_notification_channel_behavior import channels_db,
 @pytest.fixture
 def recorded_transport(channels_db,monkeypatch):
     from core import license_manager
-    from modules.notifications.routes import webhooks  # Import before substituting license lookup.
     monkeypatch.setattr(license_manager,'get_license',lambda:SimpleNamespace(has_feature=lambda feature:True))
     class ImmediateThread:
         def __init__(self,target,daemon):self.target=target
@@ -99,7 +98,6 @@ def test_explicit_all_event_selection_remains_supported(channels_db,review_db,re
     channels_db.send_webhook('print_complete','Synthetic title','Synthetic details')
     assert len(recorded_transport)==1
 
-@pytest.mark.parametrize('path',['channel','route'])
 @pytest.mark.parametrize('stored,expected',[
     (None,True),('',True),('[]',False),('["all"]',True),
     ('["print_failed"]',True),('["print_fail"]',False),
@@ -107,22 +105,16 @@ def test_explicit_all_event_selection_remains_supported(channels_db,review_db,re
     ('123',False),('null',False),('['*1200+'0'+']'*1200,False),('["all",123]',False),
     ('["all",""]',False),('["all","  "]',False),('["all",null]',False),
 ])
-def test_both_dispatch_paths_filter_before_decryption_and_keep_valid_siblings(
-    channels_db,review_db,recorded_transport,monkeypatch,path,stored,expected
+def test_dispatch_filters_before_decryption_and_keeps_valid_siblings(
+    channels_db,review_db,recorded_transport,monkeypatch,stored,expected
 ):
-    from modules.notifications.routes import webhooks
-    monkeypatch.setattr(webhooks,'get_license',lambda:SimpleNamespace(has_feature=lambda feature:True))
-    monkeypatch.setattr(webhooks,'safe_post',channels_db.safe_post)
-    monkeypatch.setattr(webhooks,'trusted_post',channels_db.trusted_post)
     add_hook(review_db,'discord')
     review_db.execute(text('UPDATE webhooks SET alert_types=:value'),{'value':stored})
     review_db.commit()
     add_hook(review_db,'slack')
     decryptions=[]
-    target=channels_db if path=='channel' else webhooks
-    monkeypatch.setattr(target,'_decrypt_webhook_url',lambda value:decryptions.append(value) or value)
-    if path=='channel':target.send_webhook('print_failed','Synthetic','Synthetic')
-    else:target._dispatch_to_webhooks(review_db,'print_failed','Synthetic','Synthetic','info')
+    monkeypatch.setattr(channels_db,'_decrypt_webhook_url',lambda value:decryptions.append(value) or value)
+    channels_db.send_webhook('print_failed','Synthetic','Synthetic')
     assert len(recorded_transport)==1+int(expected)
     assert len(decryptions)==1+int(expected)
     assert any(call[1]=='https://slack.example.invalid/hook' for call in recorded_transport)

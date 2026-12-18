@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_license_user_limits import signed_license
+from tests.test_contracts.test_notification_channel_behavior import channels_db
 
 @pytest.mark.parametrize('tier,allowed',[('community',False),('pro',True),('education',True),('enterprise',True)])
 def test_webhook_create_requires_signed_entitlement(review_db,signed_license,monkeypatch,tier,allowed):
@@ -84,19 +85,16 @@ def test_downgrade_allows_system_admin_to_inspect_and_remove_stored_hook(review_
     assert review_db.execute(text('SELECT COUNT(*) FROM webhooks WHERE id=501')).scalar_one()==0
     assert calls==[]
 
-@pytest.mark.parametrize('path',['channel','route'])
 @pytest.mark.parametrize('license_case',['community','expired'])
-def test_stored_hooks_do_not_dispatch_without_current_entitlement(review_db,signed_license,webhook_client,monkeypatch,path,license_case):
+def test_stored_hooks_do_not_dispatch_without_current_entitlement(review_db,signed_license,webhook_client,monkeypatch,license_case):
+    from core import license_manager
     from modules.notifications import channels
-    from modules.notifications.routes import webhooks
-    signed_license(tier='community' if license_case=='community' else 'pro',features=[],expires_at='2000-01-01' if license_case=='expired' else '2099-01-01')
+    lm,_=signed_license(tier='community' if license_case=='community' else 'pro',features=[],expires_at='2000-01-01' if license_case=='expired' else '2099-01-01')
+    monkeypatch.setattr(license_manager,'get_license',lm.get_license)
     def prohibited(*args,**kwargs):pytest.fail('Unlicensed provider/database work started')
-    if path=='channel':
-        monkeypatch.setattr(channels,'get_db',prohibited)
-        channels.send_webhook('print_complete','Synthetic','Synthetic')
-    else:
-        monkeypatch.setattr(webhooks.threading,'Thread',prohibited)
-        webhooks._dispatch_to_webhooks(review_db,'print_complete','Synthetic','Synthetic','info')
+    monkeypatch.setattr(channels,'get_db',prohibited)
+    monkeypatch.setattr(channels.threading,'Thread',prohibited)
+    assert channels.send_webhook('print_complete','Synthetic','Synthetic') is False
     assert review_db.execute(text('SELECT is_enabled FROM webhooks WHERE id=501')).scalar_one()==1
 
 
@@ -143,20 +141,23 @@ def test_valid_event_selections_persist_canonically(review_db,signed_license,web
     assert calls==[]
 
 
-def test_rejected_selection_update_preserves_original_dispatch(review_db,signed_license,webhook_client,monkeypatch):
+def test_rejected_selection_update_preserves_original_dispatch(review_db,signed_license,webhook_client,monkeypatch,channels_db):
+    from core import license_manager
     from modules.notifications.routes import webhooks
-    signed_license(tier='pro',features=[])
+    lm,_=signed_license(tier='pro',features=[])
+    monkeypatch.setattr(license_manager,'get_license',lm.get_license)
     client,identity,calls=webhook_client
     review_db.execute(text('UPDATE webhooks SET alert_types=:events WHERE id=501'),{'events':'["print_complete"]'});review_db.commit()
     class ImmediateThread:
         def __init__(self,target,daemon):self.target=target
         def start(self):self.target()
-    monkeypatch.setattr(webhooks.threading,'Thread',ImmediateThread)
     response=client.patch('/webhooks/501',json={'alert_types':['all',123],'name':'Changed'})
     assert response.status_code==400
-    webhooks._dispatch_to_webhooks(review_db,'print_failed','Synthetic','Synthetic','info')
+    monkeypatch.setattr(channels_db.threading,'Thread',ImmediateThread)
+    monkeypatch.setattr(channels_db,'safe_post',webhooks.safe_post)
+    channels_db.send_webhook('print_failed','Synthetic','Synthetic','info')
     assert calls==[]
-    webhooks._dispatch_to_webhooks(review_db,'print_complete','Synthetic','Synthetic','info')
+    channels_db.send_webhook('print_complete','Synthetic','Synthetic','info')
     assert len(calls)==1
     assert calls[0][1]['json']['event']=='print_complete'
 

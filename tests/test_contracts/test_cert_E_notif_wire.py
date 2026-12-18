@@ -205,9 +205,9 @@ def test_generated_webhook_choices_match_server_and_detect_new_kinds(monkeypatch
     web = json.loads((FIXTURES.parent / 'components/admin/webhookCatalog.json').read_text())
     assert web == webhook_catalog.catalog()
     assert {'first_layer_done', 'print_started'} <= set(web['alertTypes'])
-    # Older real-time senders and the Test button have their own provider branches.
+    # The live sender and the Test button have their own provider branches.
     # A new branch there must also appear in Settings, even if it bypasses the enum.
-    for sender in (channels.send_webhook, webhooks.test_webhook, webhooks._dispatch_to_webhooks):
+    for sender in (channels.send_webhook, webhooks.test_webhook):
         kinds = {'generic'}  # Unspecified destinations receive the generic JSON payload.
         for comparison in ast.walk(ast.parse(inspect.getsource(sender))):
             if (isinstance(comparison, ast.Compare) and isinstance(comparison.left, ast.Name)
