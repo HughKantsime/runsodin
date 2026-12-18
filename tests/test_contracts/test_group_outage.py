@@ -461,6 +461,60 @@ def test_group_stays_readable_and_export_uses_same_redaction(outage, monkeypatch
 
 
 @both
+def test_shared_redaction_lookup_is_fail_safe_and_bounded(outage):
+    """Many outage alerts in one response: same redaction as one by one, with a fixed number of reads."""
+    import json
+    from sqlalchemy import event
+    from core.controlled_redaction import redact_export
+
+    assert check(outage, 600) == 1
+    execute(outage, "INSERT INTO controlled_audiences(id,name) VALUES(1,'Members')")
+    execute(outage, "INSERT INTO jobs(id,item_name,status,printer_id) VALUES(1,'Part','printing',2)")
+    execute(outage, "INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                    "VALUES(1,'CUI',1,'Secure',1,'fixture',CURRENT_TIMESTAMP)")
+    actor = dict(id=1, role="operator", group_id=None)
+
+    def alert(meta):
+        return dict(id=1, alert_type="printer_offline", title="Named", message="Printer 2 and others",
+                    printer_id=2, printer_name="Printer 2", metadata_json=meta)
+
+    plain = dict(kind="group_outage", printer_ids=[1, 2, 3], examples=[dict(name="Printer 2")])
+    # Valid JSON that a plain text search for the kind would miss.
+    escaped = json.dumps(plain).replace("group_outage", "group\\u005foutage")
+    assert "group_outage" not in escaped and json.loads(escaped) == plain
+    oversized = dict(plain, printer_ids=[2, 2**63])
+
+    def run(payload):
+        reads = []
+
+        def track(conn, cursor, statement, *args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                reads.append(statement)
+
+        with outage.factory() as db:
+            event.listen(db.get_bind(), "before_cursor_execute", track)
+            try:
+                return redact_export(db, actor, payload, resource_kind="alert"), len(reads)
+            finally:
+                event.remove(db.get_bind(), "before_cursor_execute", track)
+
+    for meta in (plain, escaped):
+        (hidden,), _ = run([alert(meta)])
+        assert hidden["title"] == hidden["message"] == "Several printers stopped reporting"
+        assert hidden["metadata_json"] == {"kind": "group_outage"} and hidden["printer_name"] is None
+    # An unusable member list is never sent to the database and names no printer it cannot check.
+    (odd,), _ = run([alert(oversized)])
+    assert odd["metadata_json"]["printer_ids"] == []
+    few, few_reads = run([alert(plain), alert(escaped)])
+    many, many_reads = run([alert(plain if n % 2 else escaped) for n in range(14)])
+    assert many_reads == few_reads
+    assert all(row["title"] == "Several printers stopped reporting" for row in few + many)
+    execute(outage, "INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(1,1)")
+    (shown,), _ = run([alert(escaped)])
+    assert shown["title"] == "Named" and shown["metadata_json"]["printer_ids"] == [1, 2, 3]
+
+
+@both
 def test_deferred_group_survives_first_deletion_until_last_recovery(outage, monkeypatch):
     from core.recipient_policy import resolve_deferred_scope
     from modules.notifications import digest_queue

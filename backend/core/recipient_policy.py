@@ -51,19 +51,27 @@ def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None, oper
     return eligible, next(iter(tenants), None)
 
 
+def valid_outage_ids(ids):
+    """A stored member list is usable only as unique, positive database ids."""
+    return (isinstance(ids, (list, tuple)) and bool(ids) and len(set(ids)) == len(ids)
+            and all(type(pid) is int and 0 < pid < 2**63 for pid in ids))
+
+
 def outage_member_rows(db, ids):
-    """Load printers for many outage alerts in one query, keyed by id."""
-    ids = sorted({pid for pid in ids if type(pid) is int})
-    if not ids:
-        return {}
-    rows = db.execute(text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids")
-                      .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
-    return {row.id: row for row in rows}
+    """Load printers for many outage alerts in bounded queries, keyed by id."""
+    ids = sorted({pid for pid in ids if type(pid) is int and 0 < pid < 2**63})
+    query = text("SELECT id,org_id,gcode_state,last_seen FROM printers WHERE id IN :ids").bindparams(
+        bindparam("ids", expanding=True))
+    found = {}
+    # Stay under SQLite's limit on bound values however many alerts share the lookup.
+    for start in range(0, len(ids), 500):
+        found.update((row.id, row) for row in db.execute(query, {"ids": ids[start:start + 500]}))
+    return found
 
 
 def outage_members(db, ids, by_id=None):
     """Return surviving members in the order used for the original alert."""
-    if not ids or any(type(pid) is not int for pid in ids) or len(set(ids)) != len(ids):
+    if not valid_outage_ids(ids):
         return []
     if by_id is None:
         by_id = outage_member_rows(db, ids)
