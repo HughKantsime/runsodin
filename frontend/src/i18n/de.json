@@ -7734,7 +7734,7 @@
   "tl.folder_error": "Ordner konnte nicht bestätigt werden. Prüfen Sie die Videos erneut und versuchen Sie es noch einmal.",
   "tl.cleanup_paused": "Aufnahmen mit angehaltener Bereinigung ({count})",
   "tl.folder_changed": "Prüfen Sie den verschobenen Aufnahmeordner unter Zeitraffer.",
-  "tl.removal_interrupted": "Das Löschen wurde unterbrochen. Prüfen Sie vor dem nächsten Versuch den ursprünglichen Speicher.",
+  "tl.removal_interrupted": "Der Aufnahmeordner hat sich während des Löschens geändert. Die Bereinigung kann auf der neuen Kopie nicht fortgesetzt werden.",
   "tl.removal_unverified": "Prüfen Sie vor dem nächsten Versuch die Aufnahmedateien und ihre Berechtigungen.",
   "tl.recheck_title": "Videoprüfung nach Neustart",
   "tl.recheck_help": "Prüfen Sie nach einem Neustart bis zu 100 fertige Videos auf einmal. Wenn Sie den Datenordner verschoben haben, können Sie ihn hier zum Löschen und zur automatischen Bereinigung bestätigen.",

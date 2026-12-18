@@ -112,7 +112,7 @@ def _removed_frame_facts(db, lifetime, candidates, foreign, scope, budget):
         return set()
     from core.timelapse_frame_retirement import operation
     life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == lifetime)).mappings().one()
-    confirmation(db, life, scope)
+    confirmation(db, life, scope, mismatch='shared_workspace', exact_root=scope.identity)
     for identifier, row in matched.items():
         budget.check()
         if row != foreign[identifier]:
@@ -164,7 +164,7 @@ def retired_fact_exemptions(db,collisions,foreign_publications,*,scope,budget):
             allowance[0]-=view.used_rows;allowance[1]-=view.used_bytes
             old_life=view.rows.get(lifetimes.name,{}).get((lifetime,))
             if old_life is None:_refuse('shared_workspace')
-            confirmation(db,old_life,scope)
+            confirmation(db,old_life,scope,mismatch='shared_workspace',exact_root=scope.identity)
             old_facts=list(view.rows.get(facts.name,{}).values());operations={row['operation_id']:row for row in owned}
             old_objects=_history_rows(db,objects,objects.c.operation_id==operation_id,allowance,budget)
             old_members=_history_rows(db,members,members.c.operation_id==operation_id,allowance,budget)

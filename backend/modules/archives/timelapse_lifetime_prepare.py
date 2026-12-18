@@ -64,6 +64,8 @@ def _inventory(db,media,owner,*,graph_scope=None):
      publications.c.source_lifetime==lifetime,publications.c.kind=='frame',publications.c.state=='abandoned',
      publications.c.phase.in_(('publish_pending','published')),leftovers.c.state=='abandoned')))
  selected_facts=_bounded(db,publication_facts,publication_facts.c.operation_id.in_(opids))
+ if any(f['kind']=='file' and not f.get('digest_sha256') for f in selected_facts) and confirmation(db,life,graph_scope):
+  _refuse('removal_unverified')
  from modules.archives.timelapse_speed_dependencies import physical_partition
  owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope)
  other_live=[dict(r) for r in db.execute(text('SELECT id,filename,ownership_operation_id FROM timelapses WHERE id<>:id LIMIT :limit'),{'id':media.id,'limit':MAX_OBJECTS+1}).mappings()]
@@ -181,7 +183,8 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
    finally:
     for child in reversed(opened):os.close(child)
   def exclude(path,size,reason):
-   if issues is None or confirmed:_refuse('object_changed')
+   if confirmed:_refuse('removal_unverified')
+   if issues is None:_refuse('object_changed')
    issues[path]=leftover(path,size,reason)
    links.pop(path,None)
    results.pop(path,None)
@@ -211,6 +214,7 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
      before=_facts(path,info)
      owned_object(before,identity)
     except ManifestUnavailable:
+     if confirmed:raise
      return exclude(path,info.st_size,'object_changed')
     saved=e.get('space') or e.get('fact')
     fields=STABLE if before.kind=='directory' else FILE
@@ -285,6 +289,7 @@ def _sealed_links(plan,receipt=None,deadline=None):
   if not absent and row['kind']=='file':
    digest=movement[index]['digest_sha256']
    key=member['publication_id'],member['fact_role'],member['fact_path']
+   if plan.get('confirmation') and not facts.get(key,{}).get('digest_sha256'):_refuse('removal_unverified')
    if _archive_digest(receipt if member['role']=='current_video' else None,facts[key],deadline)!=digest:_refuse('phase_uncertain')
    fact=dict(row,digest_sha256=digest)
   expected[path]=dict(kind=row['kind'],absent=absent,fact=fact,op=dict(published_ctime_ns=row['ctime_ns']))
@@ -347,6 +352,8 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
    deadline=_budget.deadline if _budget else begin_capture_deadline()
    links,expected=_sealed_links(sealed,inv['archive'],deadline) if sealed else _links(inv)
+   if confirmed and any(e.get('kind')=='file' and not e.get('absent') and not (e.get('fact') or {}).get('digest_sha256')
+                        for e in expected.values()):_refuse('removal_unverified')
    issues={}
    manifest=_capture(root,identity,inv,links,expected,deadline,issues,confirmed=confirmed,
                      copy_pins=pins(confirmed,expected_nonce) if sealed else None)
@@ -358,7 +365,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     f=expected[path].get('fact')
     receipt=inv['archive'] if not sealed and links[path]['role']=='current_video' else None
     if f and row['kind']=='file' and row['digest_sha256']!=_archive_digest(receipt,f,deadline):
-     if confirmed:_refuse('object_changed')
+     if confirmed:_refuse('removal_unverified')
      issues[path]=leftover(path,f['byte_count'],'object_changed')
    if any(path in links for path in issues):
     manifest,directory_rows,movement=_exclude_digests(manifest,links,issues,directory_rows,movement)

@@ -27,6 +27,7 @@ export const timelapses = {
       method: 'POST', credentials: 'include', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ timelapse_id, version }),
     })
+    if (response.status === 409) throw await timelapseError(response)
     if (!response.ok || (await response.json()).confirmed !== true) throw new Error()
   },
   recheckFacts: async (selection: { all_ready: true } | { timelapse_ids: number[] }, afterId = 0, signal?: AbortSignal): Promise<TimelapseRecheckPage> => {

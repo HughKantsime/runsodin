@@ -7734,7 +7734,7 @@
   "tl.folder_error": "Could not confirm this folder. Re-check the videos and try again.",
   "tl.cleanup_paused": "Recordings awaiting cleanup ({count})",
   "tl.folder_changed": "Check the moved recordings folder in Timelapses.",
-  "tl.removal_interrupted": "Removal was interrupted. Check the original storage before retrying.",
+  "tl.removal_interrupted": "The recordings folder changed during deletion. Cleanup cannot resume on the new copy.",
   "tl.removal_unverified": "Check the recording files and their permissions before retrying.",
   "tl.recheck_title": "Restart video re-check",
   "tl.recheck_help": "After a restart, check up to 100 ready recordings per click. If you moved the data folder, you can confirm it here for deletion and automatic cleanup.",

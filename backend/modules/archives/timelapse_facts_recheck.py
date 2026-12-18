@@ -1,13 +1,15 @@
 """Explicit admin repair of restart-only published ctime drift; never a boot hook."""
 from contextlib import ExitStack
 import hashlib
+import logging
 import os
 
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from core.audit import log_audit
-from core.timelapse_manifest import root_relative_facts, _root, _parent, _parts, _facts
+from core.timelapse_manifest import ManifestUnavailable, root_relative_facts, _root, _parent, _parts, _facts
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_publication_recovery import leftovers
 from core.timelapse_publication_schema import publications, facts
@@ -23,10 +25,16 @@ class RecheckRefused(ValueError):
     """Fixed reason codes, safe for the operator report."""
 
 
+class AdminRequired(HTTPException):
+    """The request lost platform access after the route check."""
+
+
 def require_admin(db, evidence):
     principal = fresh_action_principal(db, evidence)
-    if evidence.purpose != 'read' or principal['role'] != 'admin' or principal.get('group_id') is not None:
-        raise RecheckRefused('platform_admin_required')
+    if evidence.purpose != 'read' or principal['role'] != 'admin':
+        raise AdminRequired(403, 'Insufficient permissions')
+    if principal.get('group_id') is not None:
+        raise AdminRequired(403, 'Superadmin access required')
     return principal
 
 
@@ -214,6 +222,8 @@ def recheck_facts(engine, root, evidence, *, timelapse_ids=None, after_id=0):
             result = recheck_timelapse(engine, root, tid, evidence, budget=budget)
             results.append({'timelapse_id': tid, 'status': 're-admitted',
                             'changed': result['status'] == 'reverified'})
+        except AdminRequired:
+            raise
         except Exception as exc:
             # Never return SQL, credentials or filesystem paths from unexpected errors.
             reason = (str(exc) if isinstance(exc, RecheckRefused) else
@@ -225,8 +235,13 @@ def recheck_facts(engine, root, evidence, *, timelapse_ids=None, after_id=0):
     from .timelapse_removal import folder_offers
     try:
         offers = folder_offers(engine, root, evidence, results)
-    except Exception:
+    except (RecheckRefused, RetirementUnavailable, MediaGuardUnavailable, ManifestUnavailable, OSError):
         # An unavailable folder must not conceal the restart check's refusals.
+        offers = []
+    except AdminRequired:
+        raise
+    except Exception as error:
+        logging.getLogger('odin.timelapse').warning('Could not check recording folders (%s)', type(error).__name__)
         offers = []
     if offers:
         page['folders'] = offers

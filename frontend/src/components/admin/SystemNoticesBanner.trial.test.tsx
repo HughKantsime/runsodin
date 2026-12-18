@@ -62,7 +62,7 @@ test('the 30-day license expiry notice links to the license tab, offers renewal 
 test.each([
   ['folder_changed', 'Check the moved recordings folder'],
   ['removal_unverified', 'Check the recording files'],
-  ['removal_interrupted', 'Removal was interrupted'],
+  ['removal_interrupted', 'The recordings folder changed during deletion'],
 ])('shows one cleanup warning with a reason for %s', async (kind, message) => {
   notices = [{ kind, count: 2, severity: 'warning', link: '/timelapses', dismissible: false }]
   banner()

@@ -274,7 +274,8 @@ test.each([200, 409])('confirming a moved folder requires explicit permission an
   const folder = { timelapse_id: 17, folder: '/data/timelapses', version: 'a'.repeat(64) }
   api.recheck.mockResolvedValueOnce({ results: [{ timelapse_id: 17, status: 'refused', reason: 'root_changed' }],
     folders: [folder], next_after_id: null })
-  const fetch = vi.fn().mockResolvedValue(Response.json({ confirmed: status === 200 }, { status }))
+  const fetch = vi.fn().mockResolvedValue(Response.json(status === 200 ? { confirmed: true }
+    : { detail: 'Someone already confirmed this folder. Reload the page.' }, { status }))
   vi.stubGlobal('fetch', fetch)
   try {
     mount({ ...user, group_id: null })
@@ -285,7 +286,7 @@ test.each([200, 409])('confirming a moved folder requires explicit permission an
     fireEvent.click(check)
     expect(fetch).not.toHaveBeenCalled()
     fireEvent.click(confirm)
-    await screen.findByText(status === 200 ? /Folder confirmed/ : /Could not confirm this folder/)
+    await screen.findByText(status === 200 ? /Folder confirmed/ : /Someone already confirmed this folder. Reload/)
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/timelapses/confirm-folder', expect.objectContaining({
       method: 'POST', credentials: 'include', body: JSON.stringify({ timelapse_id: 17, version: folder.version }),
     }))

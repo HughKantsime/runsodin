@@ -6,6 +6,7 @@ import json
 import uuid
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from core.audit import log_audit
@@ -33,34 +34,40 @@ def _storage(life, guard, identity):
 
 
 def _active(db, life):
-    return db.execute(select(confirmations).where(
+    rows = db.execute(select(confirmations).where(
         confirmations.c.root_device == life['root_device'],
         confirmations.c.root_inode == life['root_inode'],
-        confirmations.c.superseded_at.is_(None)).limit(2)).mappings().one_or_none()
+        confirmations.c.superseded_at.is_(None)).limit(2)).mappings().all()
+    if len(rows) > 1:
+        _refuse('already_confirmed')
+    return rows[0] if rows else None
 
 
 def _matches(row, storage):
     return row is not None and all(row[k] == v for k, v in storage.items())
 
 
-def confirmation(db, life, scope, *, operation=None):
+def confirmation(db, life, scope, *, operation=None, mismatch='object_changed', exact_root=None):
     """Re-evaluate under the current transaction and guard, including on resume."""
     if not life:
         return None
+    row = _active(db, life)
+    if row is None:
+        if exact_root is not None and any(life['root_' + k] != getattr(exact_root, k)
+                                          for k in ('inode', 'uid', 'gid', 'mode')):
+            _refuse(mismatch)
+        return None
+    if scope is None:
+        _refuse(mismatch)
     scope.check(db)
     identity = scope.identity
     if any(life['root_' + k] != getattr(identity, k) for k in ('uid', 'gid', 'mode')):
-        _refuse('object_changed')
-    row = _active(db, life)
-    if row is None:
-        if life['root_inode'] != identity.inode:
-            _refuse('object_changed')
-        return None
+        _refuse(mismatch)
     if row['actor_id'] <= 0 or not _matches(row, _storage(life, scope.guard, identity)):
-        _refuse('object_changed')
+        _refuse('removal_interrupted' if operation is not None else mismatch)
     if operation is not None and operation not in json.loads(row['pending']):
         # No retroactive adoption of a sealed plan, including after a second move.
-        _refuse('ownership_changed')
+        _refuse('removal_interrupted')
     return dict(row)
 
 
@@ -133,6 +140,17 @@ def folder_offers(engine, root, evidence, results):
 
 
 def confirm_folder(engine, root, evidence, tid, version):
+    try:
+        _confirm_folder(engine, root, evidence, tid, version)
+    except OperationalError as error:
+        # The lock upgrade can lose the race before the unique insert runs.
+        if (getattr(error.orig, 'sqlstate', getattr(error.orig, 'pgcode', None)) in ('55P03', '40P01')
+                or getattr(error.orig, 'sqlite_errorname', '') in ('SQLITE_BUSY', 'SQLITE_LOCKED')):
+            _refuse('confirmation_busy')
+        raise
+
+
+def _confirm_folder(engine, root, evidence, tid, version):
     from .timelapse_action_authority import fence_authorization
     from .timelapse_facts_recheck import require_admin
     with acquire_media_guard(root, tid) as guard, _root(root) as (_, identity), Session(engine) as db:
@@ -142,16 +160,25 @@ def confirm_folder(engine, root, evidence, tid, version):
             _refuse('unknown_authority')
         life = _candidates(db, [tid]).one_or_none()
         offer = life and _offer(db, root, guard, identity, life)
+        previous = life and _active(db, life)
+        if previous and _matches(previous, _storage(life, guard, identity)):
+            _refuse('already_confirmed')
         if not offer or version != offer['version']:
             _refuse('ownership_changed')
         storage = _storage(life, guard, identity)
         stamp = datetime.now(timezone.utc)
-        previous = _active(db, life)
         if previous:
-            db.execute(confirmations.update().where(confirmations.c.id == previous['id']).values(superseded_at=stamp))
+            changed = db.execute(confirmations.update().where(
+                confirmations.c.id == previous['id'], confirmations.c.superseded_at.is_(None)
+            ).values(superseded_at=stamp, pending='{}'))
+            if changed.rowcount != 1:
+                _refuse('already_confirmed')
         identifier = uuid.uuid4().hex
-        db.execute(confirmations.insert().values(id=identifier, **storage, actor_id=actor['id'],
-                                                 confirmed_at=stamp, pending='{}'))
+        try:
+            db.execute(confirmations.insert().values(id=identifier, **storage, actor_id=actor['id'],
+                                                     confirmed_at=stamp, pending='{}'))
+        except IntegrityError:
+            _refuse('already_confirmed')
         matched = select(versions.c.version_nonce).join(lifetimes, lifetimes.c.lifetime_nonce == versions.c.lifetime_nonce).where(
             lifetimes.c.root_device == life['root_device'], lifetimes.c.root_inode == life['root_inode'])
         db.execute(leftovers.delete().where(leftovers.c.state == 'attention', leftovers.c.reason == 'folder_changed',
@@ -169,7 +196,7 @@ def removal_notices(db):
         leftovers.c.state == 'attention', leftovers.c.reason.in_(REMOVAL_NOTICES)).group_by(leftovers.c.reason))
     messages = {
         'folder_changed': 'Check the moved recordings folder in Timelapses.',
-        'removal_interrupted': 'Removal was interrupted. Check the original storage before retrying.',
+        'removal_interrupted': 'The recordings folder changed during deletion. Cleanup cannot resume on the new copy.',
         'removal_unverified': 'Check the recording files and their permissions before retrying.',
     }
     return [dict(kind=reason, severity='warning', dismissible=False, count=count, link='/timelapses',

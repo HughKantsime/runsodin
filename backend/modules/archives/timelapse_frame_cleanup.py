@@ -4,12 +4,13 @@ import os
 
 from sqlalchemy import select, text
 
-from core.timelapse_frame_retirement import namespaces, operation
+from core.timelapse_frame_retirement import bind, namespaces, operation
 from core.timelapse_manifest import MAX_OBJECTS, _names, _root
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_ownership_schema import anchors
-from core.timelapse_publication_schema import bindings, facts, publications, versions
+from core.timelapse_publication_schema import bindings, facts, lifetimes, publications, versions
 from core.timelapse_publication_validation import FILE, STABLE
+from core.timelapse_removal_facts import removal_facts
 from core.timelapse_retirement_schema import intent
 from .timelapse_frame_publication import _directory, _file, _same, published_outputs
 from .timelapse_refusals import EncodeUnavailable
@@ -66,16 +67,30 @@ def _retirement_exists(db, nonce):
                       .where(versions.c.lifetime_nonce == nonce)).first() is not None
 
 
-def _authorize(journal, db, row, saved, space, *, recovery=False):
+def _recovery_space(journal, db):
+    from .timelapse_removal import confirmation
+    from .timelapse_snapshot_graph import fence_graph_scope
+    scope = fence_graph_scope(db, journal.guard, journal.root_identity, retirement_proofs=True)
+    life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == journal.nonce)).mappings().one()
+    confirmed = confirmation(db, life, scope)
+    if not confirmed:
+        return journal.bound_space(db)[1], None
+    binding = db.execute(select(bindings).where(bindings.c.lifetime_nonce == journal.nonce)).mappings().one()
+    return bind(db, binding), confirmed
+
+
+def _authorize(journal, db, row, saved, space, *, recovery=False, confirmed=None):
     if row['phase'] != 'complete' or row['state'] != 'complete' or row['kind'] != 'encode':
         raise EncodeUnavailable('publication_mismatch')
+    if confirmed is not None and _recovery_space(journal, db) != (space, confirmed):
+        raise EncodeUnavailable('frame_mismatch')
     if not recovery:
         journal._authority(db, op=row, completed=True)
     if db.get_bind().dialect.name == 'postgresql':
         db.execute(text(
             'LOCK TABLE timelapse_publications, timelapse_publication_facts, timelapse_frame_bindings, '
             'timelapse_frame_namespaces, timelapse_retirements IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
-    if journal.bound_space(db)[1] != space:
+    if confirmed is None and journal.bound_space(db)[1] != space:
         raise EncodeUnavailable('frame_mismatch')
     if _retirement_exists(db, journal.nonce):
         raise EncodeUnavailable('retirement_pending')
@@ -166,7 +181,7 @@ def _recovery_sources(journal, db, space, saved):
     return sources
 
 
-def _finish(journal, space, fd, remaining):
+def _remove_files(journal, space, fd, remaining):
     if fd is not None:
         for name, expected in remaining.items():
             _check_directory(journal, fd, space)
@@ -178,7 +193,42 @@ def _finish(journal, space, fd, remaining):
     os.fsync(journal.root_fd)
     if not journal._absent(journal.root_fd, space['relative_path']):
         raise EncodeUnavailable('frame_mismatch')
+
+
+def _finish(journal, space, fd, remaining):
+    _remove_files(journal, space, fd, remaining)
     with journal.sessions() as db:
+        _transition(journal, db, space, 'retired')
+        db.commit()
+
+
+def _finish_copy(journal, row, saved, space, fd, confirmed):
+    """Only a complete copy can start cleanup. Pin the whole set before the first unlink."""
+    def project(fact, info):
+        pin = info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+        return removal_facts(fact, confirmed['root_device'], journal.root_identity.device, pin)
+
+    directory = project(space, os.fstat(fd))
+    _check_directory(journal, fd, directory)
+    name = row['destination_path']
+    if '/' in name:
+        raise EncodeUnavailable('output_conflict')
+    output = next(f for f in saved if f['role'] == 'output')
+    video = journal._verify(journal.root_fd, name, project(output, os.stat(
+        name, dir_fd=journal.root_fd, follow_symlinks=False)))
+    sources = {}
+    for fact in saved:
+        if fact['role'] == 'source':
+            parent, name = fact['relative_path'].rsplit('/', 1)
+            if parent != space['relative_path'] or name in sources:
+                raise EncodeUnavailable('frame_mismatch')
+            sources[name] = project(fact, os.stat(name, dir_fd=fd, follow_symlinks=False))
+    remaining = verify_remaining(journal, directory, saved, fd, sources=sources, fresh=True)
+    with journal.sessions() as db:
+        _authorize(journal, db, row, saved, space, recovery=True, confirmed=confirmed)
+        _recovery_sources(journal, db, space, saved)
+        _check_snapshot(journal, row, video, directory, fd, remaining)
+        _remove_files(journal, directory, fd, remaining)
         _transition(journal, db, space, 'retired')
         db.commit()
 
@@ -189,7 +239,7 @@ def remove_frames(journal, identifier, fd=None):
     reason = 'publication_mismatch'
     try:
         with journal.sessions() as db:
-            _, space, _ = journal.bound_space(db)
+            space, confirmed = _recovery_space(journal, db) if recovery else (journal.bound_space(db)[1], None)
         if space['phase'] != 'retiring':
             return
         row, saved = journal.load(identifier)
@@ -198,12 +248,17 @@ def remove_frames(journal, identifier, fd=None):
                 fd = os.open(space['relative_path'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                              dir_fd=journal.root_fd)
             except FileNotFoundError:
+                if confirmed:
+                    raise EncodeUnavailable('frame_mismatch')
                 # No bytes remain to authorize. Never advance a namespace
                 # that belongs to an in-progress sealed DELETE.
                 with journal.sessions() as db:
                     if _retirement_exists(db, journal.nonce):
                         return
                 _finish(journal, space, None, {})
+                return
+            if confirmed:
+                _finish_copy(journal, row, saved, space, fd, confirmed)
                 return
         reason = 'output_conflict'
         device = next(f['device'] for f in saved if f['role'] == 'root')

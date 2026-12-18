@@ -7734,7 +7734,7 @@
   "tl.folder_error": "Impossibile confermare la cartella. Controlla di nuovo i video e riprova.",
   "tl.cleanup_paused": "Registrazioni in attesa di pulizia ({count})",
   "tl.folder_changed": "Controlla la cartella spostata delle registrazioni in Timelapse.",
-  "tl.removal_interrupted": "L’eliminazione è stata interrotta. Controlla la memoria originale prima di riprovare.",
+  "tl.removal_interrupted": "La cartella delle registrazioni è cambiata durante l’eliminazione. La pulizia non può riprendere sulla nuova copia.",
   "tl.removal_unverified": "Controlla i file delle registrazioni e le relative autorizzazioni prima di riprovare.",
   "tl.recheck_title": "Verifica video dopo il riavvio",
   "tl.recheck_help": "Dopo un riavvio controlla fino a 100 video pronti alla volta. Se hai spostato la cartella dei dati, puoi confermarla qui per consentire l’eliminazione e la pulizia automatica.",

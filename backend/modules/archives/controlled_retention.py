@@ -69,7 +69,7 @@ def _pause_unverified(db, root, identifier, nonce, error):
     from .timelapse_removal import _active, _matches, _storage
     from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
     reason = getattr(error, 'reason', 'retirement_unavailable')
-    if reason not in ('object_changed', 'ownership_changed', 'phase_uncertain', 'writer_active'):
+    if reason not in ('object_changed', 'ownership_changed', 'removal_unverified', 'removal_interrupted'):
         return reason
     media = db.scalar(select(Timelapse).where(Timelapse.id == identifier,
                       Timelapse.ownership_operation_id == nonce).with_for_update())
@@ -79,29 +79,24 @@ def _pause_unverified(db, root, identifier, nonce, error):
     life = db.execute(select(lifetimes).join(versions, versions.c.lifetime_nonce == lifetimes.c.lifetime_nonce)
                       .where(versions.c.version_nonce == nonce)).mappings().one_or_none()
     if not life:
-        if not media.retirement_operation_id:
-            return reason
+        return reason
+    try:
+        with _root(root) as (_, identity), acquire_media_guard(root, identifier, create=False) as guard:
+            active = _active(db, life)
+            storage = _storage(life, guard, identity)
+            moved = not _matches(active, storage) if active else life['root_inode'] != identity.inode
+            permissions = all(life['root_' + k] == getattr(identity, k) for k in ('uid', 'gid', 'mode'))
+    except (MediaGuardUnavailable, OSError, ManifestUnavailable):
+        return reason
+    # A generic refusal on a valid copy is not evidence of changed content.
+    if media.retirement_operation_id and (moved or reason == 'removal_interrupted'):
         notice = 'removal_interrupted'
+    elif not permissions or reason == 'removal_unverified':
+        notice = 'removal_unverified'
+    elif moved:
+        notice = 'folder_changed' if media.status == 'ready' else 'removal_unverified'
     else:
-        try:
-            with _root(root) as (_, identity), acquire_media_guard(root, identifier, create=False) as guard:
-                active = _active(db, life)
-                moved = life['root_inode'] != identity.inode
-                permissions = all(life['root_' + k] == getattr(identity, k) for k in ('uid', 'gid', 'mode'))
-                valid = _matches(active, _storage(life, guard, identity))
-        except MediaGuardUnavailable:
-            return reason  # A busy guard is transient.
-        except (OSError, ManifestUnavailable):
-            notice = 'removal_unverified'
-        else:
-            if not moved and not active and permissions:
-                return reason
-            if media.retirement_operation_id:
-                notice = 'removal_interrupted'
-            elif valid or not permissions or media.status != 'ready':
-                notice = 'removal_unverified'
-            else:
-                notice = 'folder_changed'
+        return reason
     record(db, 'attention', [leftover(media.filename, None, notice)], identifier, nonce)
     return notice
 

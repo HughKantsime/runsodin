@@ -1,5 +1,5 @@
 """Per-storage confirmation and live identities of unfinished removals."""
-from sqlalchemy import BigInteger, Column, DateTime, Integer, MetaData, String, Table, Text, inspect
+from sqlalchemy import BigInteger, Column, DateTime, Index, Integer, MetaData, String, Table, Text, inspect
 
 from core.schema.migrator import MigrationError
 
@@ -12,6 +12,9 @@ confirmations = Table('timelapse_removal_confirmations', MetaData(),
     Column('confirmed_at', DateTime(timezone=True), nullable=False),
     Column('superseded_at', DateTime(timezone=True)),
     Column('pending', Text, nullable=False))
+active_root = Index('uq_timelapse_removal_active_root', confirmations.c.root_device, confirmations.c.root_inode,
+                    unique=True, sqlite_where=confirmations.c.superseded_at.is_(None),
+                    postgresql_where=confirmations.c.superseded_at.is_(None))
 
 
 def apply(connection):
@@ -28,5 +31,10 @@ def validate(connection):
             != [(c.name, c.type.compile(dialect=dialect), c.nullable, None) for c in confirmations.c]
             or schema.get_pk_constraint(name)['constrained_columns'] != ['id']
             or schema.get_unique_constraints(name) or schema.get_check_constraints(name)
-            or schema.get_indexes(name) or schema.get_foreign_keys(name)):
+            or schema.get_foreign_keys(name)):
         raise MigrationError('Recording folder confirmation schema differs')
+    indexes = [(i['name'], i['column_names'], bool(i['unique']),
+                str(i.get('dialect_options', {}).get(dialect.name + '_where', '')).strip('()').lower())
+               for i in schema.get_indexes(name)]
+    if indexes != [(active_root.name, ['root_device', 'root_inode'], True, 'superseded_at is null')]:
+        raise MigrationError('Recording folder confirmation index differs')

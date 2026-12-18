@@ -60,8 +60,11 @@ export default function TimelapseFactsRecheck({ current, onComplete }: Props) {
       setPage(previous => previous && { ...previous, folders: previous.folders?.filter(f => f.version !== folder.version) })
       setConfirmed(true)
       onComplete()
-    } catch {
-      if (!abort.signal.aborted && current()) setError(t('tl.folder_error'))
+    } catch (error) {
+      if (!abort.signal.aborted && current()) {
+        setError(error instanceof Error && 'status' in error && error.status === 409
+          ? requestMessage(error, t) || t('tl.folder_error') : t('tl.folder_error'))
+      }
     } finally {
       if (!abort.signal.aborted && current()) {
         controller.current = null

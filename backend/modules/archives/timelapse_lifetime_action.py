@@ -63,7 +63,7 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     if len(result['objects'])!=b[0]['object_count']:_refuse('phase_uncertain')
     if len(result['lifetimes'])!=1:_refuse('phase_uncertain')
     life=result['lifetimes'][0]
-    confirmed=confirmation(db,life,graph_scope,operation=nonce)
+    confirmed=confirmation(db,life,graph_scope,operation=nonce,mismatch='ownership_changed',exact_root=root)
     result['confirmation']=confirmed
     # Validate the journal against its original root, never the copy's inode.
     journal_root=replace(root,inode=life['root_inode']) if confirmed else root
@@ -93,25 +93,52 @@ def _foreign_collisions(db, identities, lifetime, operations, rows, scope):
     candidates = [row for row in rows if row['inode'] in inodes]
     if not candidates:
         return []
+    if scope is None:
+        if any((r['device'], r['inode']) not in identities for r in candidates):
+            _refuse('shared_workspace')
+        return candidates
     owners = {op['operation_id']: op['result_lifetime'] for op in operations}
     required = {owners[row['operation_id']] for row in candidates} | {lifetime}
     roots = {r['lifetime_nonce']: r for r in _rows(db, lifetimes, lifetimes.c.lifetime_nonce.in_(required))}
-    if len(roots) != len(required) or scope is None:
+    if len(roots) != len(required):
         _refuse('shared_workspace')
     scope.check(db)
     current = roots[lifetime]
+    live = scope.identity
+    # Many lifetimes can share a root. Check each distinct set of stored facts once.
+    confirmed = {}
+    def copied(life):
+        key = tuple(life['root_' + k] for k in ('device', 'inode', 'uid', 'gid', 'mode'))
+        if key not in confirmed:
+            confirmed[key] = confirmation(db, life, scope, mismatch='shared_workspace') is not None
+        return confirmed[key]
+
+    selected = None
     collisions = []
     for row in candidates:
         other = roots[owners[row['operation_id']]]
-        if other['root_inode'] != current['root_inode']:
-            continue
-        if other['root_device'] != current['root_device']:
-            # B212: retain the conservative fence when only the device differs.
-            if current['root_inode'] != scope.identity.inode:
+        if copied(current) or copied(other):
+            if other['root_inode'] != current['root_inode']:
+                continue
+            if (row['device'] != other['root_device'] or
+                    (other['root_device'] != current['root_device'] and current['root_inode'] != live.inode)):
                 _refuse('shared_workspace')
-        if row['device'] != other['root_device']:
+            collisions.append(row)
+            continue
+        # Without confirmation, keep exact aliases and require a proven common
+        # live root before interpreting any device number as a renumbering.
+        if (row['device'], row['inode']) in identities:
+            collisions.append(row)
+            continue
+        if any(life['root_' + k] != getattr(live, k) for life in (current, other)
+               for k in ('inode', 'uid', 'gid', 'mode')):
             _refuse('shared_workspace')
-        collisions.append(row)
+        if selected is None:
+            selected = {(root_relative_facts({'device': dev}, current['root_device'], live.device)['device'], inode)
+                        for dev, inode in identities}
+        projected = root_relative_facts(row, other['root_device'], live.device)
+        if (projected['device'], row['inode']) in selected:
+            collisions.append(row)
     return collisions
 
 

@@ -146,6 +146,22 @@ REFUSED = {
     'retirement_set': 'writer_active',
 }
 
+# DELETE reasons at 009b27f9, independent of the reader's admission result.
+UNCONFIRMED_DELETE = {
+    'byte_changed': 'object_changed',
+    'other_file_same_size': 'object_changed',
+    'symlink_at_path': 'object_changed',
+    'hard_linked': 'object_changed',
+    'group_writable': 'object_changed',
+    'file_other_owner': 'object_changed',
+    'root_other_owner': 'phase_uncertain',
+    'root_group_writable': 'phase_uncertain',
+    'root_mode_changed': 'object_changed',
+    'parent_symlink': 'phase_uncertain',
+    'not_ready': 'writer_active',
+    'retirement_set': 'ownership_changed',
+}
+
 
 @pytest.mark.parametrize('mtime', [False, True], ids=['mtime-kept', 'mtime-changed'])
 @pytest.mark.parametrize('case', sorted(REFUSED))
@@ -215,6 +231,11 @@ def test_copied_recording_still_refused(activated, monkeypatch, case, mtime):
             assert response.json()['detail'] == 'Timelapse admission refused: ' + REFUSED[case]
     with engine.connect() as db:
         assert db.execute(text(READ_AUDITS)).scalar_one() == audits
+    response = client.delete(f'/timelapses/{tid}', headers={
+        'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'})
+    assert response.status_code == 503
+    assert response.json()['detail'] == 'Timelapse retirement refused: ' + UNCONFIRMED_DELETE[case]
+    assert video.exists()
 
 
 def test_copied_recording_refused_without_acknowledgement(activated, edit):

@@ -43,6 +43,14 @@ def attention(db, items, user, *, detail=False):
     return result
 
 
+def deletion_refusal(reason):
+    if reason == 'removal_interrupted':
+        return 'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.'
+    if reason == 'removal_unverified':
+        return 'ODIN could not verify the recording files. Check their contents and permissions before retrying.'
+    return 'Timelapse retirement refused: ' + reason
+
+
 def deletion_response(engine, nonce, release):
     if release:
         with Session(engine) as db:
@@ -93,6 +101,12 @@ def confirm_folder(body: FolderConfirmation, request: Request, response: Respons
     response.headers['Cache-Control'] = 'private, no-store'
     try:
         confirm_recording_folder(engine, TIMELAPSE_ROOT, evidence, body.timelapse_id, body.version)
-    except (RetirementUnavailable, MediaGuardUnavailable, OSError, ValueError):
+    except RetirementUnavailable as error:
+        if error.reason == 'already_confirmed':
+            raise HTTPException(409, 'Someone already confirmed this folder. Reload the page.') from None
+        if error.reason == 'confirmation_busy':
+            raise HTTPException(409, 'Another change is in progress. Reload the page and try again.') from None
+        raise HTTPException(409, 'Check the recordings folder again before confirming it.') from None
+    except (MediaGuardUnavailable, OSError, ValueError):
         raise HTTPException(409, 'Check the recordings folder again before confirming it.') from None
     return {'confirmed': True}

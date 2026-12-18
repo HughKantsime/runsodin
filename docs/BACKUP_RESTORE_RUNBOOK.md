@@ -38,7 +38,11 @@ and ODIN keeps the saved settings. See [Library folders](LIBRARY_FOLDERS.md).
 
 Before confirming a move, check which disk is mounted at the recordings path. A content check proves the bytes match. It cannot tell which copy you meant to use. Automatic cleanup could otherwise erase a backup or another installation’s recordings.
 
+**Never mount a backup or filesystem snapshot at ODIN’s data path.** A snapshot of the recordings folder can look exactly like the same folder to ODIN. The confirmation does not protect that copy from deletion or automatic cleanup.
+
 In **Timelapses**, a platform administrator can select **Re-check videos after a restart**. Check the folder shown with the affected recording. Confirm only if it is the restored working folder. This permits deletion and retention cleanup for matching recordings from the same original folder. Check subsequent batches for other original folders. Repeat after another move.
+
+If ODIN had already scheduled cleanup of the individual frames, it can finish on a confirmed copy only when the video and every original frame still match. If any frames are missing or changed, ODIN leaves the remaining frames alone.
 
 Playback and downloads need no confirmation. Editing still requires the original storage. If cleanup pauses, the dashboard shows the reason. Find the recording number in the audit log under `controlled_part.purge_refused`. Check file ownership, permissions and contents. Fix any differences before retrying deletion. A removal already underway when storage changed needs its original storage back. A new confirmation cannot resume it.
 
