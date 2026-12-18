@@ -2,7 +2,7 @@ import { RequestFallback } from '../i18n/requestError'
 import { fetchAPI, downloadBlob, downloadBlobWithHeaders } from './client'
 import type {
   Archive,
-  SettlementPreview, FilamentSettlement, AccountingSummary,
+  SettlementQueue, SettlementPreview, FilamentSettlement, AccountingSummary,
   ArchiveUpdate,
   ArchiveListParams,
   ArchiveLogParams,
@@ -21,6 +21,11 @@ import type { PaginatedResponse } from '../types/common'
 
 export const archives = {
   accountingSummary: (): Promise<AccountingSummary> => fetchAPI('/archives/accounting-summary?days=30'),
+  settlementQueue: (after?: number): Promise<SettlementQueue> => {
+    const params = new URLSearchParams({ days: '30', limit: '25' })
+    if (after != null) params.set('after_id', String(after))
+    return fetchAPI(`/archives/settlement-queue?${params}`)
+  },
   settlementPreview: (id: number, spoolIds: number[] = []): Promise<SettlementPreview> => {
     const q = new URLSearchParams(); spoolIds.forEach(id => q.append('spool_id', String(id)))
     return fetchAPI(`/archives/${id}/filament-settlement?${q}`)

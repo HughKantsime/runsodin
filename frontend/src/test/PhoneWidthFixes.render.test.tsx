@@ -91,6 +91,8 @@ import Jobs from '../pages/jobs/Jobs'
 import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
+import SettleQueue from '../pages/archives/SettleQueue'
+import { queuePrint } from './settlementQueueFixture'
 import GeneralTab from '../components/admin/GeneralTab'
 import Permissions from '../pages/admin/Permissions'
 import Settings from '../pages/admin/Settings'
@@ -304,6 +306,45 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each([390, 1280])('settlement queue and actions fit at %i px', async width => {
+    const page = await browser.newPage({ viewport: { width, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      const row = queuePrint(1)
+      row.print_name = 'LongPrintName'.repeat(12)
+      row.lines[0].spool_label = 'LongSpoolName'.repeat(12)
+      client.setQueryData(['settlement-queue'], { pages: [{ rows: [row, queuePrint(2)], total: 2, next_after: null }], pageParams: [undefined] })
+      client.setQueryData(['settlement-spools'], [{ id: 17, filament_name: 'LongFilamentName'.repeat(12) }])
+      const view = mount(<SettleQueue />, client, '/archives/settle')
+      await screen.findByLabelText('Spool 1')
+      const layout = async () => {
+        await page.setContent(`<!doctype html><html><meta name="viewport" content="width=device-width"><style>${css}</style><body><main>${view.container.innerHTML}</main></body></html>`)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+      await layout()
+      const queue = page.locator('#print-queue')
+      expect(await queue.isVisible()).toBe(width >= 1024)
+      if (width < 1024) {
+        fireEvent.click(screen.getByRole('button', { name: /Prints to review/ }))
+        await layout()
+        expect(await queue.isVisible()).toBe(true)
+      }
+      const list = (await queue.boundingBox())!
+      const print = (await page.locator('article').boundingBox())!
+      if (width >= 1024) expect(list.x + list.width).toBeLessThanOrEqual(print.x)
+      else expect(list.y + list.height).toBeLessThanOrEqual(print.y)
+      for (const name of ['Settle', 'Skip']) {
+        const button = page.getByRole('button', { name, exact: true })
+        await button.click({ trial: true, timeout: 2500 })
+        const box = (await button.boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+      }
+    } finally { await page.close() }
+  })
 
   it.each(reviewCases)('review screens fit $width px in $locale', async ({ locale, width }) => {
     const page = await browser.newPage({ viewport: { width, height: 844 } })

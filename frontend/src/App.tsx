@@ -16,7 +16,7 @@ import '@fontsource/ibm-plex-sans/700.css'
 // Branding-selectable fonts (Inter, JetBrains Mono, Space Grotesk) are
 // lazy-loaded by BrandingContext when selected — see loadBrandingFonts()
 
-import { useState, useEffect } from "react"
+import { lazy, Suspense, useState, useEffect } from "react"
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useCloseOnNavigate } from './hooks/useCloseOnNavigate'
 import Toast from './components/ui/Toast'
@@ -61,6 +61,7 @@ import Timelapses from './pages/archives/Timelapses'
 import Overlay from './pages/dashboard/Overlay'
 import ResetPassword from './pages/auth/ResetPassword'
 import ArchivesPage from './pages/archives/Archives'
+const SettleQueue = lazy(() => import('./pages/archives/SettleQueue'))
 import PrintLog from './pages/analytics/PrintLog'
 import ProjectsPage from './pages/models/Projects'
 import Profiles from './pages/models/Profiles'
@@ -197,6 +198,7 @@ export default function App() {
             <Route path="/education-reports" element={<FoundryPage name="/education-reports"><RoleGate page="education_reports"><ProGate feature="usage_reports" tier="Pro"><EducationReports /></ProGate></RoleGate></FoundryPage>} />
             <Route path="/education" element={<FoundryPage name="/education"><RoleGate page="education"><ProGate feature="education_workflows" tier="Education"><EducationWorkbench /></ProGate></RoleGate></FoundryPage>} />
             <Route path="/timelapses" element={<FoundryPage name="/timelapses"><Timelapses /></FoundryPage>} />
+            <Route path="/archives/settle" element={<FoundryPage name="/archives/settle"><Suspense fallback={<p role="status">{t('common.loading')}</p>}><SettleQueue /></Suspense></FoundryPage>} />
             <Route path="/archives" element={<FoundryPage name="/archives"><ArchivesPage /></FoundryPage>} />
             <Route path="/projects" element={<FoundryPage name="/projects"><ProjectsPage /></FoundryPage>} />
             <Route path="/print-log" element={<FoundryPage name="/print-log"><PrintLog /></FoundryPage>} />

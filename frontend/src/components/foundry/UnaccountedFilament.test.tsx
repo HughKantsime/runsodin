@@ -13,9 +13,9 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function mount() { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><UnaccountedFilament /></MemoryRouter></QueryClientProvider>) }
-test('real query links the count and top cause to filtered archives', async () => {
+test('real query links the count and top cause to the settlement queue', async () => {
   mount(); const link = await screen.findByRole('link')
-  expect(link).toHaveAttribute('href', '/archives?accounting=unresolved')
+  expect(link).toHaveAttribute('href', '/archives/settle')
   expect(link).toHaveTextContent('2 finished prints need their filament settled')
   expect(screen.getByText(/The spool has no known balance/)).toBeInTheDocument()
   expect(fetcher).toHaveBeenCalledWith('/api/archives/accounting-summary?days=30', expect.anything())

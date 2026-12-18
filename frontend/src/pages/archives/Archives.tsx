@@ -14,7 +14,7 @@ import AmsMappingEditor, { useAmsMapping } from '../../components/shared/AmsMapp
 import type { ReactNode } from 'react'
 import type { Archive as ArchiveDto } from '../../types'
 import { useState, useCallback, useEffect, useRef, lazy, Suspense } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { archives, printers as printersApi } from '../../api'
 import OutcomeCorrection from '../../components/jobs/OutcomeCorrection'
@@ -501,6 +501,10 @@ export default function ArchivesPage() {
       {/* Header */}
       <PageHeader icon={Archive} title={t('archive.print_archive')} subtitle={t('archive.count_archived_prints', { count: total })} />
       <p className="text-sm text-[var(--brand-text-muted)] mb-4" data-testid="page-purpose">{t('archive.one_record_for_each_finished_print')}</p>
+
+      {filterAccounting === 'unresolved' && <p className="mb-4 rounded-md border border-amber-500/40 p-3 text-sm">
+        <Link className="font-medium underline" to="/archives/settle">{t('archive.settle_filament')}</Link> · {t('settle_queue.guide')}
+      </p>}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-4">

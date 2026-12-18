@@ -1,7 +1,8 @@
 """Read evidence for one visible archive; never infer a spool from today's slot."""
 import json
 import math
-from sqlalchemy import text
+from collections import defaultdict
+from sqlalchemy import bindparam, text
 from core import filament_ledger as ledger
 from core.rbac import check_org_access, require_org_write
 from core.tenancy_mode import install_has_organizations
@@ -74,7 +75,10 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
 
 def archive_statuses(db, archives):
     """Use one batch of ledger evidence for list, comparison and summary causes."""
-    from sqlalchemy import bindparam
+    return archive_batch(db, archives)[0]
+
+
+def archive_batch(db, archives):
     archives = list(archives)
     ids = {a['print_job_id'] for a in archives if a.get('print_job_id')}
     prints = {p['id']: p for p in db.execute(text('SELECT * FROM print_jobs WHERE id IN :ids')
@@ -84,7 +88,7 @@ def archive_statuses(db, archives):
     return {a['id']: accounting_status(db, a, prints.get(a['print_job_id']),
             evidence.get(a['print_job_id'], ('none', []))[0] == 'final' or
             any(r['kind'] == 'unattributed' for r in evidence.get(a['print_job_id'], ('none', []))[1]), has_org)
-            for a in archives}
+            for a in archives}, prints, evidence
 
 
 def readable_spool(db, spool_id, user, org_id=None, *, for_write=False):
@@ -99,12 +103,30 @@ def readable_spool(db, spool_id, user, org_id=None, *, for_write=False):
 
 
 def later_balances(db, archive, spool_ids, user):
-    ended = moment(archive['completed_at'])
     physical = physical_print(db, archive)
+    spools = {i: readable_spool(db, i, user) for i in sorted(set(spool_ids))}
+    return _later(archive, physical, spools, *balance_history(db, list(spools)))
+
+
+def balance_history(db, ids):
+    markers, adjustments = {}, defaultdict(list)
+    if ids:
+        keys = [f'filament_balance_{how}:{i}' for i in ids for how in ('weighed', 'edited')]
+        markers = dict(db.execute(text('SELECT key,value FROM system_config WHERE key IN :keys')
+                       .bindparams(bindparam('keys', expanding=True)), {'keys': keys}).all())
+        for spool, used_at, notes in db.execute(text(
+                "SELECT spool_id,used_at,notes FROM spool_usage WHERE spool_id IN :ids AND job_id IS NULL "
+                "AND notes IN ('manual: weigh adjustment','Manual weigh adjustment','manual: balance edit')")
+                .bindparams(bindparam('ids', expanding=True)), {'ids': ids}):
+            adjustments[spool].append((used_at, notes))
+    return markers, adjustments
+
+
+def _later(archive, physical, spools, markers, adjustments):
+    ended = moment(archive['completed_at'])
     started = moment(physical['started_at']) if physical else None
     result = []
-    for spool_id in sorted(set(spool_ids)):
-        spool = readable_spool(db, spool_id, user)
+    for spool_id, spool in spools.items():
         if spool is None:
             continue
         if ended is None or started is None:
@@ -116,10 +138,11 @@ def later_balances(db, archive, spool_ids, user):
             evidence.append((created, 'added'))
         invalid_time = False
         for how in ('weighed', 'edited'):
-            marker = db.execute(text('SELECT value FROM system_config WHERE key=:key'),
-                                {'key': f'filament_balance_{how}:{spool_id}'}).first()
-            at = moment(config_text(marker[0])) if marker else None
-            if marker and at is None:
+            key = f'filament_balance_{how}:{spool_id}'
+            if key not in markers:
+                continue
+            at = moment(config_text(markers[key]))
+            if at is None:
                 result.append(dict(spool_id=spool_id, at=None, how='unknown_balance_time'))
                 invalid_time = True
                 break
@@ -130,14 +153,152 @@ def later_balances(db, archive, spool_ids, user):
         measured = moment(spool['remaining_measured_at'])
         if measured and measured >= started:
             evidence.append((measured, 'measured'))
-        for row in db.execute(text("SELECT used_at,notes FROM spool_usage WHERE spool_id=:id AND job_id IS NULL"), {'id': spool_id}):
+        for row in adjustments[spool_id]:
             at = moment(row[0])
-            if row[1] in ('manual: weigh adjustment', 'Manual weigh adjustment', 'manual: balance edit') and at and at >= started:
+            if at and at >= started:
                 evidence.append((at, 'edited' if row[1] == 'manual: balance edit' else 'weighed'))
         if evidence:
             at, how = max(evidence)
             result.append(dict(spool_id=spool_id, at=at.isoformat(), how=how))
     return result
+
+
+def _quantity(value):
+    if type(value) in (float, int) and 0 <= value < math.inf:
+        return value
+    return None
+
+
+def _slots(archive, physical):
+    snapshot = decoded(physical['spool_snapshot'], {}) if physical else {}
+    if malformed_snapshot(snapshot):
+        snapshot = {}
+    plan = snapshot.get('material_plan') or {}
+    allocations = plan.get('allocations') or snapshot.get('slots') or [{}]
+    consumed = [r for r in decoded(archive.get('consumption_json'), []) if isinstance(r, dict)]
+    readings = decoded(snapshot.get('mqtt_slot_readings'), {})
+    measured = _quantity(physical['filament_used_g']) if physical else None
+    # Multiple file sources can feed a single physical tray.
+    groups = defaultdict(list)
+    for item in allocations:
+        slot = item.get('slot_number')
+        groups[slot if type(slot) is int else None].append(item)
+    for slot, sources in groups.items():
+        item = sources[0]
+        held = next((r for r in consumed if r.get('slot_number') == slot), {})
+        identity = held.get('identity_state') or item.get('identity_state')
+        spool = item.get('spool_id')
+        captured = item.get('captured_spool_id', spool)
+        if any(r.get('spool_id') != spool or r.get('spool_existed') is False for r in sources):
+            spool = None
+        estimates = [_quantity(r.get('estimated_grams')) for r in sources]
+        estimate = sum(estimates) if None not in estimates else None
+        if len(sources) == 1 and 'measured_grams' not in held:
+            estimate = _quantity(held.get('grams_used')) if held.get('grams_used') is not None else estimate
+        if len(allocations) == 1 and estimate is None:
+            estimate = _quantity(plan.get('estimated_total'))
+        reading = _quantity(decoded(readings.get(str(slot)), {}).get('grams'))
+        if reading is None:
+            reading = _quantity(held.get('measured_grams'))
+        # Keep the combined sliced suggestion for a shared tray. Its one
+        # reading cannot be attributed to the individual file sources.
+        if len(allocations) == 1 and measured is not None:
+            grams, source = measured, 'measured'
+        elif reading is not None and len(sources) == 1:
+            grams, source = reading, 'ams_reading'
+        elif estimate is not None:
+            grams, source = estimate, 'sliced_estimate'
+        else:
+            grams, source = None, 'unknown'
+        yield dict(slot_number=slot, spool_id=spool if type(spool) is int else None,
+                   captured=captured, identity=identity if isinstance(identity, str) else None,
+                   grams=grams, amount_source=source, estimate=estimate)
+
+
+def settlement_lines(db, archives, prints, user, usage_ids=()):
+    """Resolve only frozen bindings or their recorded confirmations, in batches."""
+    slots = {a['id']: list(_slots(a, prints.get(a['print_job_id']))) for a in archives}
+    states = {r['identity'] for group in slots.values() for r in group if r['identity']}
+    confirmed = {}
+    if states:
+        rows = db.execute(text('SELECT c.state_id,f.printer_id,f.slot_number,c.spool_id FROM tray_confirmations c '
+                               'JOIN filament_slots f ON f.id=c.slot_id WHERE c.state_id IN :states')
+                          .bindparams(bindparam('states', expanding=True)), {'states': list(states)})
+        confirmed = {(state, printer, slot): spool for state, printer, slot, spool in rows}
+    ids = set(usage_ids)
+    for a in archives:
+        for r in slots[a['id']]:
+            if r['identity'] and r['captured'] == r['spool_id']:
+                r['spool_id'] = confirmed.get((r['identity'], a['printer_id'], r['slot_number']))
+            if r['spool_id'] is not None:
+                ids.add(r['spool_id'])
+    spools = {r['id']: r for r in db.execute(text(
+        'SELECT id,org_id,color_name,remaining_weight_g,created_at,remaining_measured_at FROM spools WHERE id IN :ids')
+        .bindparams(bindparam('ids', expanding=True)), {'ids': list(ids)}).mappings()} if ids else {}
+    hidden = {i for i, spool in spools.items() if not check_org_access(user, spool['org_id'])}
+    for i in hidden:
+        del spools[i]
+    results = {}
+    for identifier, group in slots.items():
+        lines, refusal = [], None
+        for r in group:
+            spool = spools.get(r['spool_id'])
+            link, label, remaining = 'not_known', None, None
+            if spool:
+                link = 'confirmed_later' if r['captured'] != spool['id'] else 'start_snapshot'
+                label = f"Spool {spool['id']}" + (f" · {spool['color_name']}" if spool['color_name'] else '')
+                remaining = spool['remaining_weight_g']
+                if remaining is not None and (type(remaining) not in (int, float) or not math.isfinite(remaining)):
+                    refusal = f"Spool {spool['id']} has an invalid balance. Correct or weigh the spool, then try again."
+                    remaining = None
+            line = dict(slot_number=r['slot_number'], spool_id=spool['id'] if spool else None,
+                        spool_label=label, grams=r['grams'], amount_source=r['amount_source'],
+                        spool_link=link, remaining_g=remaining)
+            if r['amount_source'] == 'ams_reading':
+                line['sliced_grams'] = r['estimate']
+            lines.append(line)
+        results[identifier] = lines, refusal, any(r['spool_id'] in hidden for r in group)
+    return results, spools
+
+
+def queue_rows(db, archives, user, statuses, prints, evidence):
+    if not archives:
+        return []
+    ids = [a['print_job_id'] for a in archives]
+    # Also cover legacy usage written directly against the print, as in prior_attempt_usage.
+    direct = defaultdict(set)
+    for pid, spool in db.execute(text('SELECT print_job_id,spool_id FROM spool_usage WHERE print_job_id IN :ids')
+                                 .bindparams(bindparam('ids', expanding=True)), {'ids': ids}):
+        direct[pid].add(spool)
+    usage = {pid: direct[pid] | {r['spool_id'] for r in evidence[pid][1] if r['live']} for pid in ids}
+    results, spools = settlement_lines(db, archives, prints, user, set().union(*usage.values()))
+    history = balance_history(db, list(spools))
+    rows = []
+    for a in archives:
+        pid = a['print_job_id']
+        lines, refusal, hidden = results[a['id']]
+        hidden = hidden or bool(usage[pid] - spools.keys())
+        state, records = evidence[pid]
+        prior = (ledger.MARKER if state == 'final' else ledger.JOB_USAGE if any(r['kind'] == 'unattributed'
+                 for r in records) else ledger.PRINT_USAGE if direct[pid] else None)
+        counted = {r['usage_id'] for r in records if r['kind'] == 'usage'}
+        manual = {r['usage_id']: {k: r[k] for k in ('usage_id', 'spool_id', 'grams', 'used_at', 'notes')}
+                  for r in records if r['kind'] == 'manual' and r['live'] and r['usage_id'] not in counted}
+        if hidden:
+            lines, refusal = [], HIDDEN_USAGE
+        selected = {r['spool_id']: spools[r['spool_id']] for r in lines if r['spool_id'] is not None}
+        later = _later(a, prints[pid], selected, *history)
+        for line in lines:
+            remaining = line.pop('remaining_g')
+            before = remaining if line['grams'] is not None else None
+            line.pop('sliced_grams', None)
+            line.update(balance_before=before, balance_after=before - line['grams'] if before is not None else None)
+        rows.append(dict(archive_id=a['id'], job_id=a['job_id'], print_name=a['print_name'],
+                         printer_id=a['printer_id'], printer_name=a['printer_name'], completed_at=a['completed_at'],
+                         cause=statuses[a['id']]['accounting_cause'], later_balance=bool(later),
+                         hidden_usage=hidden, lines=lines, not_settleable=refusal,
+                         balance_set_after_print=later, prior_usage=prior, manual_usage=[] if hidden else list(manual.values())))
+    return rows
 
 
 def preview(db, archive, user, entered_spool_ids=()):
@@ -146,36 +307,11 @@ def preview(db, archive, user, entered_spool_ids=()):
     job_id = physical['scheduled_job_id'] if physical else None
     run = sqlalchemy_runner(db)
     prior = ledger.prior_attempt_usage(run, job_id, archive['print_job_id']) if physical else None
-    snapshot = decoded(physical['spool_snapshot'], {}) if physical else {}
-    if malformed_snapshot(snapshot):
-        snapshot = {}
-    plan = snapshot.get('material_plan') or {}
-    allocations = plan.get('allocations') or snapshot.get('slots') or []
-    consumed = decoded(archive.get('consumption_json'), [])
-    measured = physical['filament_used_g'] if physical else None
-    suggested = []
-    for item in allocations:
-        spool = readable_spool(db, item.get('spool_id'), user)
-        if spool is None:
-            continue
-        held = next((entry for entry in consumed if entry.get('slot_number') == item.get('slot_number')
-                     and entry.get('grams_used') is not None), {})
-        if 'measured_grams' in held:
-            # AMS discrepancies list each physical slot once. The form groups
-            # file sources by spool, so supply each source's own share.
-            held = {}
-        grams = measured if len(allocations) == 1 and measured is not None else held.get('grams_used', item.get('estimated_grams'))
-        remaining = spool['remaining_weight_g']
-        try:
-            invalid = remaining is not None and not math.isfinite(float(remaining))
-        except (TypeError, ValueError):
-            invalid = True
-        if invalid:
-            refusal = f"Spool {spool['id']} has an invalid balance. Correct or weigh the spool, then try again."
-            remaining = None
-        suggested.append(dict(slot_number=item.get('slot_number'), spool_id=spool['id'],
-                              spool_label=f"Spool {spool['id']}" + (f" · {spool['color_name']}" if spool['color_name'] else ''), grams=grams,
-                              remaining_g=remaining))
+    plan = decoded(decoded(physical['spool_snapshot'], {}).get('material_plan'), {}) if physical else {}
+    measured = _quantity(physical['filament_used_g']) if physical else None
+    lines, invalid, _ = settlement_lines(db, [archive], {archive['print_job_id']: physical}, user)[0][archive['id']]
+    suggested = [r for r in lines if r['spool_id'] is not None]
+    refusal = invalid or refusal
     try:
         manual = ledger.manual_rows_for_print(run, job_id, archive['print_job_id']) if physical else []
         existing = ledger.existing_rows_for_print(run, job_id, archive['print_job_id']) if physical else []
@@ -216,7 +352,6 @@ def annotate_settled(db, payload, user):
 
 def settlement_actors(db, user, usage_ids):
     """Names already visible in archive detail for these specific deductions."""
-    from sqlalchemy import bindparam
     from core.rbac import is_scoped_token, token_scope_granted
     from .access import archive_visibility
 

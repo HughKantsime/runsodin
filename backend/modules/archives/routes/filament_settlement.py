@@ -1,5 +1,6 @@
 """Visible archive accounting reads and an atomic operator settlement."""
 from collections import Counter
+from typing import Literal
 from datetime import datetime, timedelta, timezone
 from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, Query, HTTPException
@@ -14,7 +15,8 @@ from core.rbac import require_action, require_role, require_scope
 from core.order_production import ProductionLinkageChanged
 from modules.archives.access import archive_visibility
 from modules.archives.filament_settlement import Settlement, archive_row, settle
-from modules.archives.settlement_data import preview, archive_statuses
+from modules.archives.archive_queries import ARCHIVE_PRINTER_NAME
+from modules.archives.settlement_data import preview, archive_batch, queue_rows
 
 class SettlementRoute(APIRoute):
     def get_route_handler(self):
@@ -32,17 +34,41 @@ class SettlementRoute(APIRoute):
 router = APIRouter(route_class=SettlementRoute)
 
 
+def _unresolved(db, user, days):
+    audience, bindings = archive_visibility(user)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted archive visibility and printer label fragments; all values bound
+    rows = db.execute(text("SELECT a.id,a.print_job_id,a.job_id,a.print_name,a.printer_id,a.completed_at,"
+        "a.ownership_source,a.ownership_state,a.education_submission_id,a.accounting_state,a.accounting_reason,"
+        f"a.consumption_json,{ARCHIVE_PRINTER_NAME} AS printer_name FROM print_archives a "
+        "LEFT JOIN printers p ON p.id=a.printer_id WHERE a.accounting_state='unresolved' "
+        "AND a.completed_at>=:since AND a.completed_at<=:now AND (" + audience + ') ORDER BY a.completed_at,a.id'),
+        dict(bindings, since=now - timedelta(days=days), now=now)).mappings().all()
+    statuses, prints, evidence = archive_batch(db, rows)
+    return [r for r in rows if statuses[r['id']]['settleable']], statuses, prints, evidence
+
+
+@router.get('/archives/settlement-queue', tags=['Archives'], dependencies=[Depends(require_scope('read:spools'))])
+def settlement_queue(days: int = Query(30, ge=1, le=365), limit: int = Query(25, ge=1, le=50),
+    after_id: int | Literal[''] | None = Query(None),
+    user=Depends(require_role('viewer', scope='read:jobs')), db: Session=Depends(get_db)):
+    rows, statuses, prints, evidence = _unresolved(db, user, days)
+    total = len(rows)
+    if after_id not in (None, ''):
+        # The cursor print may have been settled since the last page.
+        cursor = archive_row(db, after_id, user)
+        if cursor['completed_at'] is None:
+            raise HTTPException(422, 'This print has no finish time.')
+        rows = [r for r in rows if (r['completed_at'], r['id']) > (cursor['completed_at'], after_id)]
+    page = rows[:limit]
+    return dict(total=total, next_after=page[-1]['id'] if len(rows) > limit else None,
+                rows=queue_rows(db, page, user, statuses, prints, evidence))
+
+
 @router.get('/archives/accounting-summary', tags=['Archives'])
 def accounting_summary(days: int = Query(30, ge=1, le=365),
     user=Depends(require_role('viewer', scope='read:jobs')), db: Session=Depends(get_db)):
-    audience, bindings = archive_visibility(user)
-    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted archive visibility fragments; all values bound
-    rows = db.execute(text("SELECT a.* FROM print_archives a "
-        "WHERE a.accounting_state='unresolved' AND a.completed_at>=:since AND a.completed_at<=:now AND (" + audience + ')'),
-        dict(bindings, since=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days),
-             now=datetime.now(timezone.utc).replace(tzinfo=None))).mappings().all()
-    statuses = archive_statuses(db, rows)
-    rows = [r for r in rows if statuses[r['id']]['settleable']]
+    rows, statuses, _, _ = _unresolved(db, user, days)
     causes = Counter((statuses[r['id']]['accounting_cause']['code'], statuses[r['id']]['accounting_cause']['title']) for r in rows)
     return dict(unresolved=len(rows), by_cause=[dict(code=code, title=title, count=count)
                 for (code, title), count in sorted(causes.items(), key=lambda pair: (-pair[1], str(pair[0])))],

@@ -125,6 +125,11 @@
     "finalPath": "/timelapses"
   },
   {
+    "route": "/archives/settle",
+    "url": "/archives/settle",
+    "finalPath": "/archives/settle"
+  },
+  {
     "route": "/archives",
     "url": "/archives",
     "finalPath": "/archives"
