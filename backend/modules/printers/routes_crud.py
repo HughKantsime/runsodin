@@ -113,6 +113,7 @@ def create_printer(
     from modules.printers.services import create_printer_record
     db_printer = create_printer_record(db,
         name=printer.name,
+        nickname=printer.nickname if (printer.nickname or '').strip() else None,
         model=printer.model, machine_type=printer.machine_type if printer.api_type == 'bambu' else None,
         slot_count=printer.slot_count,
         is_active=printer.is_active,
@@ -121,10 +122,10 @@ def create_printer(
         api_type=printer.api_type,
         api_host=printer.api_host,
         api_key=encrypted_api_key,
+        tags=printer.tags, timelapse_enabled=printer.timelapse_enabled,
         shared=getattr(printer, 'shared', False),
         org_id=current_user.get("group_id") if current_user else None,
-        bed_x_mm=printer.bed_x_mm,
-        bed_y_mm=printer.bed_y_mm,
+        bed_x_mm=printer.bed_x_mm, bed_y_mm=printer.bed_y_mm,
         # Without a URL the model default applies (Bambu printers have a built-in camera).
         **({"camera_url": camera_url, "camera_enabled": True} if camera_url else {}),
     )

@@ -1,14 +1,17 @@
-"""Printer PATCH and read contracts on the bootstrapped SQLite schema."""
+"""Printer create, PATCH and read contracts on the bootstrapped SQLite schema."""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core import crypto
 from core.db import get_db
 from core.dependencies import get_current_user
 from modules.printers.models import Printer
 from modules.printers.routes_crud import router
+from modules.printers.schemas import PrinterCreate
+from tests.test_contracts.test_cert_A_harness import fernet_env
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_license_user_limits import signed_license
 
@@ -86,6 +89,39 @@ def test_existing_nulls_read_as_defaults_and_allow_other_edits(printer_client, r
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text("SELECT tags,timelapse_enabled,shared FROM printers WHERE id=42")).one() == (
             stored_tags, None, None)
+
+
+@pytest.mark.parametrize("nickname,expected", [("Bay 5", "Bay 5"), ("", None), (" \t ", None), (None, None)])
+def test_create_returns_and_stores_display_name(printer_client, review_db, signed_license, nickname, expected):
+    signed_license(max_printers=10)
+    response = printer_client.post("/api/printers", json={"name": "Bay-5", "nickname": nickname})
+    assert response.status_code == 201
+    body = response.json()
+    with Session(review_db.get_bind()) as fresh:
+        stored = fresh.get(Printer, body["id"])
+        assert (body["nickname"], stored.nickname) == (expected, expected)
+
+
+def test_create_keeps_add_printer_form_fields(printer_client, review_db, signed_license, fernet_env):
+    signed_license(max_printers=10)
+    fields = {
+        "name": "Workshop-2", "nickname": "Workshop 2", "model": "MK4", "slot_count": 1,
+        "tags": ["Workshop", "PLA"], "timelapse_enabled": True, "shared": True,
+        "bed_x_mm": 250, "bed_y_mm": 210, "wait_for_plate_clear": True, "bed_clear_minutes": 12,
+        "api_type": "prusalink", "api_host": "192.0.2.40", "camera_url": "rtsp://192.0.2.41/live",
+    }
+    payload = {**fields, "api_key": "test-only"}
+    assert PrinterCreate.model_validate(payload).model_fields_set == set(payload)
+    response = printer_client.post("/api/printers", json=payload)
+    assert response.status_code == 201
+    body = response.json()
+    assert "api_key" not in body and body["has_api_key"] is True
+    with Session(review_db.get_bind()) as fresh:
+        stored = fresh.get(Printer, body["id"])
+        assert stored.org_id == 2
+        assert crypto.is_encrypted(stored.api_key) and crypto.decrypt(stored.api_key) == payload["api_key"]
+        assert {key: getattr(stored, key) for key in fields} == fields
+    assert {key: body[key] for key in fields} == fields
 
 
 @pytest.mark.parametrize("value,expected", [(" Moonraker ", "moonraker"), ("  ", None)])
