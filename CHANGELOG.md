@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A display name entered while adding a printer is now saved. Before, it was only kept when you edited the printer afterwards. Tags and the timelapse recording setting are now saved when you add a printer too.
 - If an H3C disconnects before confirming a print start, ODIN tells you right away that the connection dropped and the print may have started.
 - After restoring a backup to a new disk or copying the data folder, an administrator can confirm the moved recordings folder once; recordings whose content still matches can then be deleted and cleaned up by retention.
 - If a PrusaLink printer has no writable storage, ODIN leaves the job scheduled and checks again on the next idle start. It waits an hour to check again only if the printer reports that the storage interface is missing.
