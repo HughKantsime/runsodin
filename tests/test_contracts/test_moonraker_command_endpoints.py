@@ -66,6 +66,7 @@ def apply_profile(profile_client):
     ("192.168.1.50:7125", None),
     ("[fd00::50]:7125", None),
     ("keyed.test", "stored"),
+    ("keyed.test:7125", "stored"),
 ])
 def test_command_endpoint(review_db, profile_client, posts, caller, host, key):
     printer = configure(review_db, host, key)
