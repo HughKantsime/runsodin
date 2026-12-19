@@ -727,9 +727,9 @@ def _send_printer_command(printer, action: str) -> bool:
     if normalize(api_type) == "ultimaker":
         return False  # Part 1 is monitoring only: no write of any kind (pause and stop included) is sent; never the Bambu fallback.
     if api_type == "moonraker":
-        from modules.printers.adapters.moonraker import MoonrakerPrinter
-        adapter = MoonrakerPrinter(printer.api_host)
-        return _call_adapter_method(adapter, action)
+        from modules.printers.moonraker_webcam import moonraker_for_printer
+        adapter = moonraker_for_printer(printer)
+        return adapter is not None and _call_adapter_method(adapter, action)
     elif api_type == "prusalink":
         return _prusalink_command(printer, action)
     elif api_type == "octoprint":

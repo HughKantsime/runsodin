@@ -10,7 +10,8 @@ from core.audit import log_audit
 from core.db_compat import as_utc_datetime
 from core.errors import ErrorCode, OdinError
 from core.system_config_values import config_text, write_config_text
-from modules.printers.adapters.moonraker import control_confirmed
+from modules.printers.adapters.moonraker import ControlReply, control_confirmed
+from modules.printers.moonraker_webcam import moonraker_for_printer
 from modules.printers.support_levels import command_refusal, control_proof
 
 log = logging.getLogger(__name__)
@@ -255,8 +256,6 @@ def _rollback_bookkeeping(db, printer_id):
 
 
 def send_control(db, printer, action, actor, *, live_check=None, detection_id=None, expected_print_job_id=None, via=None):
-    from modules.printers.adapters.moonraker import MoonrakerPrinter
-    from core.crypto import decrypt
     from core.license_lock import require_hardware
     require_hardware(db, printer.id, 'C')
     automatic = live_check is not None
@@ -268,8 +267,7 @@ def send_control(db, printer, action, actor, *, live_check=None, detection_id=No
             "message": f"{action.title()} from ODIN does not work on this printer model. Use the printer's touchscreen."})
     if action == "resume" and (refusal := command_refusal(printer, "resume_print")):
         raise HTTPException(409, detail=refusal)
-    key = decrypt(printer.api_key) if printer.api_key else ""
-    adapter = MoonrakerPrinter(printer.api_host, api_key=key, model=printer.model, machine_type=printer.machine_type)
+    adapter = moonraker_for_printer(printer)
     if automatic and not live_check():
         return {"outcome": "skipped"}
     printer_id = printer.id
@@ -289,11 +287,11 @@ def send_control(db, printer, action, actor, *, live_check=None, detection_id=No
             raise HTTPException(409, "Detection no longer matches the active print")
     require_hardware(db, printer_id, 'C')
     sent = datetime.now(timezone.utc)
-    if automatic:
-        success = adapter.pause_print()
+    if adapter is None:
+        success, reply, confirmed = False, ControlReply("unreachable"), False
     else:
-        success = adapter.run_control(action)
-    reply, confirmed = adapter.last_control
+        success = adapter.pause_print() if automatic else adapter.run_control(action)
+        reply, confirmed = adapter.last_control
     failed = not success and reply.outcome != "no_reply"
     outcome = "confirmed" if confirmed else "pending"
     record = dict(action=action, sent_at=sent.isoformat(),

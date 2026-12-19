@@ -1,4 +1,4 @@
-"""Moonraker webcam selection and URL resolution. No network or database access."""
+"""Moonraker endpoints, webcam selection and URL resolution."""
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -37,6 +37,19 @@ def moonraker_endpoint(configured_host):
         except ValueError:
             port = 80
     return host, 80 if port is None else port
+
+
+def moonraker_for_printer(printer):
+    """Build a command adapter, or refuse an invalid stored address without sending."""
+    from core.crypto import decrypt
+    from modules.printers.adapters.moonraker import MoonrakerPrinter
+
+    try:
+        host, port = moonraker_endpoint(printer.api_host)
+    except DeviceDestinationBlocked:
+        return None
+    key = decrypt(printer.api_key) if printer.api_key else ""
+    return MoonrakerPrinter(host, port=port, api_key=key, model=printer.model, machine_type=printer.machine_type)
 
 
 def choose_webcam(entries):

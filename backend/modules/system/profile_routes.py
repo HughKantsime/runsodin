@@ -68,7 +68,7 @@ def _accessible_profile_printer(db: Session, printer_id, current_user: dict):
     if isinstance(printer_id, bool) or not isinstance(printer_id, int) or printer_id <= 0:
         raise HTTPException(status_code=400, detail="printer_id must be a positive integer")
     printer = db.execute(text(
-        "SELECT id, name, org_id, api_type, api_host, model, machine_type FROM printers WHERE id = :id"
+        "SELECT id, name, org_id, api_type, api_host, api_key, model, machine_type FROM printers WHERE id = :id"
     ), {"id": printer_id}).fetchone()
     if printer is None or not check_org_access(current_user, printer.org_id):
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -590,13 +590,14 @@ def _profile_snapshot_current(db,profile_id,printer_id,row,current_user,key,expe
 
 
 def _apply_profile_commands(db,profile_id,target_printer_id,row,printer,gcodes,target_handle,current_user,key,expected_identity):
-    from modules.printers.adapters.moonraker import MoonrakerPrinter
-    from modules.printers.services import is_kobra_s1
+    from modules.printers.services import is_kobra_s1, moonraker_for_printer
     if is_kobra_s1(printer):
         raise HTTPException(400,'Profiles cannot be applied to a Kobra S1; its prints start only through Start next')
     if not target_handle.held():
         raise HTTPException(409,'Profile target ownership requires reconciliation before retrying')
-    adapter = MoonrakerPrinter(printer.api_host)
+    adapter = moonraker_for_printer(printer)
+    if adapter is None:
+        raise HTTPException(409, 'Profile target configuration could not be verified')
 
     from core.license_lock import require_send
     # Send each GCode

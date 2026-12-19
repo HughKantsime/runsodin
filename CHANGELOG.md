@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Pause, Resume and Stop now work on Klipper printers whose address includes a port (for example 192.168.1.50:7125). Sending profiles works with these addresses too. Printer commands and profiles now use the saved API key when required.
 - If an H3C disconnects before confirming a print start, ODIN tells you right away that the connection dropped and the print may have started.
 - After restoring a backup to a new disk or copying the data folder, an administrator can confirm the moved recordings folder once; recordings whose content still matches can then be deleted and cleaned up by retention.
 - If a PrusaLink printer has no writable storage, ODIN leaves the job scheduled and checks again on the next idle start. It waits an hour to check again only if the printer reports that the storage interface is missing.

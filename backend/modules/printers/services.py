@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used by core AMS mapping.
 from modules.printers.firmware import recent_firmware_changes
+from modules.printers.moonraker_webcam import moonraker_for_printer
 from modules.printers.bambu_slots import stored_unreported_slots, unreported_slots
 from modules.printers.printer_models import (
     BAMBU_AMS_MEASURING_IDS, bambu_slot_counts, identified_h3c, is_h3c_printer, is_rack_printer,
