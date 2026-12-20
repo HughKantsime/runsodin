@@ -48,8 +48,8 @@ RUN go2rtc_arch="$(dpkg --print-architecture)" \
 
 # ── SQLite with the WAL-reset fix ──
 # Debian's libsqlite3 doesn't carry the fix for the WAL-reset corruption bug
-# (https://sqlite.org/wal.html, section 11): 3.46.1-7 in this base image and 3.46.1-7+deb13u2,
-# trixie's latest, have no patch touching src/wal.c. 3.51.3 is the oldest published release
+# (https://sqlite.org/wal.html, section 11): 3.46.1-7+deb13u2, the one in this base image and
+# trixie's latest, has no patch touching src/wal.c (nor had 3.46.1-7 in the previous base). 3.51.3 is the oldest published release
 # with the fix, and the smallest step for a database that has just been damaged: 3.53 changed
 # the query planner and how REAL values convert to text. The flags are Debian's (debian/rules),
 # without FTS5: nothing in ODIN uses it, and 3.51.3 predates the fixes for CVE-2026-11822 and
