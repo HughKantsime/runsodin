@@ -25,7 +25,7 @@ GHA_TAG_RE = re.compile(r"^odin-(?:candidate:candidate|dbparity:parity)-gha-[0-9
 Command = Callable[..., subprocess.CompletedProcess[str]]
 HISTORICAL_PROBE_IMAGE_ID = "sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534"
 # Historical field name retained in evidence; this is a registry digest, not .Id.
-PROBE_IMAGE_ID = "sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf"
+PROBE_IMAGE_ID = "sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"
 PROBE_IMAGE_REF = f"python:3.11-slim@{PROBE_IMAGE_ID}"
 HOST_MIN_FREE_BYTES = 5 * 1024**3
 DOCKER_MIN_FREE_KIB = 3 * 1024**2

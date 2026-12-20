@@ -64,7 +64,7 @@ semver pinning in `ops/RUNBOOK.md` §4.4 is break-glass only.
 4. Publication and production share one non-cancelling mutation lock.
 5. All 6 supervisord services should show RUNNING (monitors sleep+retry when no printers configured).
 
-Capacity preflights use `python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf`
+Capacity preflights use `python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf`
 as an immutable registry reference. Before each observation, the helper inspects
 that reference's repository digests. If absent, it pulls the exact reference once
 and verifies the repository digest, failing closed on a mismatch. Registry digests

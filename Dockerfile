@@ -6,7 +6,7 @@
 #           MQTT monitor, Moonraker monitor, go2rtc
 # ============================================================
 
-FROM python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf AS backend-base
+FROM python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS backend-base
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -54,7 +54,7 @@ RUN go2rtc_arch="$(dpkg --print-architecture)" \
 # the query planner and how REAL values convert to text. The flags are Debian's (debian/rules),
 # without FTS5: nothing in ODIN uses it, and 3.51.3 predates the fixes for CVE-2026-11822 and
 # CVE-2026-11824. docker/sqlite_image_check.py holds the result to the pinned option list.
-FROM python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf AS sqlite-build
+FROM python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS sqlite-build
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 

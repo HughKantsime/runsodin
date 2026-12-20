@@ -73,6 +73,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Security
 
 - New email settings check the mail server's certificate by default when using TLS. Existing settings stay unchanged, with a notice in Settings → Notifications if the check is off.
+- The Docker image is now built on the current official Python 3.11 base image, which brings in the operating-system security fixes published since the old one.
 
 ## [2.11.0] - 2026-12-15
 

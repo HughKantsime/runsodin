@@ -216,7 +216,7 @@ def test_mac_publication_requires_rosetta_amd64_emulation_not_qemu():
     emulation = by_name['Require host amd64 emulation']['run']
     assert 'set -euo pipefail' in emulation
     assert 'docker run --rm --platform linux/amd64' in emulation
-    assert 'python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf' in emulation
+    assert 'python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf' in emulation
     assert 'platform.machine()' in emulation
     assert 'test "$machine" = x86_64' in emulation
     names = [step['name'] for step in steps]

@@ -61,5 +61,5 @@ cd /
 echo "versions:"; gitleaks version; hadolint --version; semgrep --version
 # Pull the host (amd64) variant first: the gate's capacity probe runs this digest with
 # --pull=never and no --platform, and an arm64-only local copy adds a platform warning.
-docker pull -q --platform linux/amd64 python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf >/dev/null
-docker run --rm --platform linux/arm64 python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf python3 -c 'import platform; print("arm64 emulation:", platform.machine())'
+docker pull -q --platform linux/amd64 python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf >/dev/null
+docker run --rm --platform linux/arm64 python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf python3 -c 'import platform; print("arm64 emulation:", platform.machine())'

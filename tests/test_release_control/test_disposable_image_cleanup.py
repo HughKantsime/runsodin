@@ -716,7 +716,7 @@ def test_capacity_probe_ensures_exact_pullable_pin(mode: str) -> None:
     inspect_ref = ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", lifecycle.PROBE_IMAGE_REF]
     pull = ["docker", "pull", lifecycle.PROBE_IMAGE_REF]
     assert lifecycle.PROBE_IMAGE_REF == (
-        "python:3.11-slim@sha256:0b23cfb7425d065008b778022a17b1551c82f8b4866ee5a7a200084b7e2eafbf"
+        "python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"
     )
 
     def docker(args, **kwargs):
