@@ -82,7 +82,11 @@ it('scrolls to the active result and uses a single highlight for mouse and keybo
   const options = screen.getAllByRole('option')
   const printer = options[5]
   printer.scrollIntoView = vi.fn()
-  fireEvent.keyDown(input, { key: 'ArrowUp' })
+  expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true)
+  expect(input).not.toHaveAttribute('aria-activedescendant')
+  expect(screen.queryByRole('option', { selected: true })).toBeNull()
+  expect(printer.scrollIntoView).not.toHaveBeenCalled()
+  for (let i = 0; i < options.length; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
   expect(printer.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
   fireEvent.mouseMove(options[2])
   expect(screen.getByRole('option', { selected: true })).toBe(options[2])
@@ -90,6 +94,54 @@ it('scrolls to the active result and uses a single highlight for mouse and keybo
   expect(screen.getByRole('option', { selected: true })).toBe(options[1])
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(screen.getByTestId('route').textContent).toBe('/products?highlight=1')
+})
+
+it('leaves Enter to the input method when keyCode is 229', async () => {
+  const input = await showResults()
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true)
+  expect(screen.getByTestId('route')).toHaveTextContent(/^\/$/)
+  expect(input).toHaveValue('gear')
+  expect(input).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[0].id)
+})
+
+it.each([{ isComposing: true }, { keyCode: 229 }])('preserves the search while composing (%j)', async composition => {
+  const input = await showResults(true)
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  const selected = screen.getByRole('option', { selected: true })
+  for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Escape']) {
+    expect(fireEvent.keyDown(input, { key, ...composition })).toBe(true)
+    expect(input).toHaveAttribute('aria-activedescendant', selected.id)
+    expect(input).toHaveFocus()
+  }
+  fireEvent.keyDown(document, { key: 'Escape', ...composition })
+  expect(input).toHaveValue('gear')
+  expect(input).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('option', { selected: true })).toBe(selected)
+})
+
+it('names each result group with its visible heading', async () => {
+  await showResults()
+  const list = within(screen.getByRole('listbox'))
+  for (const name of ['Orders', 'Products', 'Models', 'Jobs', 'Printers']) {
+    const group = list.getByRole('group', { name })
+    const heading = within(group).getByText(name)
+    expect(heading.id).toBeTruthy()
+    expect(heading).toHaveAttribute('aria-hidden', 'true')
+    expect(group).toHaveAttribute('aria-labelledby', heading.id)
+    expect(group).not.toHaveAttribute('aria-label')
+  }
+})
+
+it('marks loading and empty search messages as status updates', async () => {
+  let finish!: (value: typeof results) => void
+  vi.mocked(search.query).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  render(<MemoryRouter><GlobalSearch /></MemoryRouter>)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gear' } })
+  expect(await screen.findByText('Searching...')).toHaveAttribute('role', 'status')
+  await act(async () => finish({ orders: [], products: [], models: [], jobs: [], spools: [], printers: [] }))
+  expect(screen.getByRole('status')).toHaveTextContent('No results for "gear"')
 })
 
 it('drops the active result on edit and leaves Enter alone for fresh results', async () => {

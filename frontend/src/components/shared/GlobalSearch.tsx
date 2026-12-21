@@ -16,6 +16,10 @@ const resultGroups = [
   { key: 'printers', Icon: Printer, color: 'text-orange-400' },
 ] as const
 
+function isComposing(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229
+}
+
 interface HighlightProps {
   text: string
   query: string
@@ -80,6 +84,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
   // Search shortcuts; slash must not interrupt typing in another editor.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isComposing(e)) return
       const target = e.target instanceof HTMLElement ? e.target : null
       const editing = target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
       const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !editing
@@ -128,7 +133,12 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
   }
 
   const handleInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (!expanded || e.nativeEvent.isComposing) return
+    if (isComposing(e.nativeEvent)) {
+      // Keep Escape with the input method so the phone header doesn't collapse.
+      if (e.key === 'Escape') e.stopPropagation()
+      return
+    }
+    if (!expanded) return
     if (e.key === 'Escape') {
       // Dismiss the list before the phone header handles Escape to collapse the field.
       e.stopPropagation()
@@ -140,9 +150,9 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setActiveIndex(Math.min(activeIndex + 1, options.length - 1))
-    } else if (e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowUp' && activeIndex >= 0) {
       e.preventDefault()
-      setActiveIndex(activeIndex < 0 ? options.length - 1 : Math.max(0, activeIndex - 1))
+      setActiveIndex(Math.max(0, activeIndex - 1))
     } else if (e.key === 'Enter' && activeOption) {
       e.preventDefault()
       handleSelect(activeOption)
@@ -186,14 +196,14 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
       {/* Results Dropdown */}
       {expanded && (
         <div id={resultsId} role="listbox" aria-label={t('frame.results')} className="absolute top-full left-0 right-0 md:w-80 mt-2 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-xl z-50 max-h-96 overflow-auto">
-          {loading ? (
-            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.searching')}</div>
-          ) : options.length === 0 ? (
-            <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.no_results', { query })}</div>
+          {loading || options.length === 0 ? (
+            <div role="status" className="p-4 text-center text-[var(--brand-text-muted)] text-sm">
+              {loading ? t('frame.searching') : t('frame.no_results', { query })}
+            </div>
           ) : (
             groups.map(({ key, Icon, color, options: rows }) => rows.length > 0 && (
-              <div key={key} role="group" aria-label={t(`nav.${key}`)}>
-                <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t(`nav.${key}`)}</div>
+              <div key={key} role="group" aria-labelledby={`${resultsId}-${key}-heading`}>
+                <div id={`${resultsId}-${key}-heading`} aria-hidden="true" className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t(`nav.${key}`)}</div>
                 {rows.map(option => {
                   const { item } = option
                   const selected = option === activeOption
