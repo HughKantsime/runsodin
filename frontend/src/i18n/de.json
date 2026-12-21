@@ -4830,6 +4830,7 @@
   "notify.smtp_certificate_name": "Das Zertifikat des Mailservers gilt für einen anderen Namen. Verwenden Sie den Namen im Zertifikat als Hostnamen.",
   "notify.smtp_certificate_issuer": "ODIN erkennt den Aussteller des Mailserverzertifikats nicht. Fügen Sie das Zertifikat Ihrer Zertifizierungsstelle hinzu oder fragen Sie den Betreiber des Mailservers.",
   "notify.smtp_certificate_failed": "Das Zertifikat des Mailservers konnte nicht geprüft werden.",
+  "notify.smtp_certificate_pem": "Das Zertifikat muss im PEM-Format vorliegen.",
   "notify.smtp_password": "SMTP-Passwort",
   "notify.saved": "--------  (gespeichert)",
   "notify.app_password_or_smtp_password": "App-Passwort oder SMTP-Passwort",

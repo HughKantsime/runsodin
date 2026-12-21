@@ -282,6 +282,80 @@ test('legacy port 465 selects implicit TLS and a test failure explains TLS in th
   }
 })
 
+test('an invalid mail certificate is explained in the chosen language on save', async () => {
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  try {
+    wire({ 'GET /alert-preferences': [], 'GET /smtp-config': adminFixture.smtp_config })
+    render(<I18nProvider localOnly><NotificationsTab /></I18nProvider>)
+    await screen.findByLabelText('Verschlüsselung')
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      detail: 'The certificate must be in PEM format.',
+    }), { status: 400, headers: { 'Content-Type': 'application/json' } }))
+    fireEvent.click(screen.getByRole('button', { name: /SMTP speichern/i }))
+    expect(await screen.findByText(/Zertifikat.*PEM-Format/)).toBeVisible()
+  } finally {
+    localStorage.removeItem('odin-locale')
+  }
+})
+
+test('changing encryption alone leaves an unset certificate choice alone', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, verify_certificate: null },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  const check = screen.getByLabelText(certificateLabel)
+  fireEvent.change(mode, { target: { value: 'implicit' } })
+  expect(check).toBeChecked()
+  expect(screen.getByLabelText(pemLabel)).toBeVisible()
+  fireEvent.change(mode, { target: { value: 'starttls' } })
+  expect(check).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave()).not.toHaveProperty('verify_certificate')
+})
+
+test.each([true, false])('switching from a saved implicit relay respects whether verification was inferred (%s)', async inferred => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config,
+    encryption: 'implicit', verify_certificate: true, verify_certificate_inferred: inferred } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  const check = screen.getByLabelText(certificateLabel)
+  expect(check).toBeChecked()
+  fireEvent.change(mode, { target: { value: 'starttls' } })
+  expect((check as HTMLInputElement).checked).toBe(!inferred)
+})
+
+test('the usual ports select encryption until the administrator picks a mode', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, verify_certificate: null },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  const port = screen.getByLabelText('Port')
+  const changePort = (value: string) => fireEvent.change(port, { target: { value } })
+  expect(mode).toHaveAccessibleDescription(/STARTTLS.*587.*465/)
+  changePort('')
+  expect(port).toHaveValue(null)
+  for (const starttls of ['587', '25']) {
+    changePort('465')
+    expect(mode).toHaveValue('implicit')
+    expect(screen.getByLabelText(certificateLabel)).toBeChecked()
+    changePort(starttls)
+    expect(mode).toHaveValue('starttls')
+    expect(screen.getByLabelText(certificateLabel)).not.toBeChecked()
+  }
+  fireEvent.change(mode, { target: { value: 'implicit' } })
+  changePort('587')
+  expect(mode).toHaveValue('implicit')
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave()).toMatchObject({ port: 587, encryption: 'implicit' })
+  expect(lastSmtpSave()).not.toHaveProperty('verify_certificate')
+  fireEvent.change(mode, { target: { value: 'starttls' } })
+  changePort('465')
+  expect(mode).toHaveValue('starttls')
+})
+
 test('choosing implicit TLS checks certificates unless the administrator opted out', async () => {
   wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, verify_certificate: null },
     'PUT /smtp-config': { status: 'ok' } })
@@ -295,6 +369,8 @@ test('choosing implicit TLS checks certificates unless the administrator opted o
   fireEvent.change(mode, { target: { value: 'starttls' } })
   fireEvent.change(mode, { target: { value: 'implicit' } })
   expect(check).not.toBeChecked()
+  expect(check).toHaveAccessibleDescription(warning)
+  expect(screen.getByText(warning)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
   await screen.findByText('SMTP saved!')
   expect(lastSmtpSave()).toMatchObject({ encryption: 'implicit', verify_certificate: false })

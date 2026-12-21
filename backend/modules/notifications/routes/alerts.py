@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from typing import List, Optional
 import logging
 
-from core.mail_transport import MailError, deliver_test, prepare_config, smtp_encryption, verify_mail_certificate
+from core.mail_transport import MailError, deliver_test, prepare_config, smtp_encryption, smtp_uses_tls, verify_mail_certificate
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
@@ -519,7 +519,7 @@ async def get_smtp_config(
         return SmtpConfigResponse(base_url=base_url)
     smtp = config.value
     microsoft = smtp.get("auth") == "microsoft365"
-    return SmtpConfigResponse(
+    response = SmtpConfigResponse(
         enabled=smtp.get("enabled", False),
         host=smtp.get("host", ""),
         port=smtp.get("port", 587),
@@ -530,12 +530,17 @@ async def get_smtp_config(
         client_secret_set=bool(smtp.get("client_secret")),
         password_set=bool(smtp.get("password")),
         from_address=smtp.get("from_address", ""),
-        use_tls=smtp.get("use_tls", True),
+        use_tls=smtp_uses_tls(smtp),
         encryption=smtp_encryption(smtp),
         verify_certificate=verify_mail_certificate(smtp),
         ca_certificate="" if microsoft else smtp.get("ca_certificate", ""),
         base_url=base_url,
     )
+    # Keep the effective value for older clients, but let the form recompute
+    # the implicit default when the administrator switches back to STARTTLS.
+    if response.encryption == "implicit" and response.verify_certificate and "verify_certificate" not in smtp:
+        return {**response.model_dump(), "verify_certificate_inferred": True}
+    return response
 
 
 # Email notifications are a Pro feature (license_manager.TIERS "email_notifications"):
@@ -562,10 +567,9 @@ async def update_smtp_config(
                     settings[field] = previous[field]
                 else:
                     settings.pop(field)
-        if verify_mail_certificate(previous) or verify_mail_certificate(settings):
-            settings.setdefault("verify_certificate", True)
     elif "encryption" not in data.model_fields_set:
         settings.pop("encryption")  # Infer from the port for clients without a selector.
+    settings["use_tls"] = smtp_uses_tls(settings)
     try:
         smtp_data = prepare_config(settings, previous)
     except MailError as exc:
@@ -596,7 +600,7 @@ async def update_smtp_config(
 
     log_audit(db, "smtp_config_updated", "system", details={
         "auth": smtp_data["auth"], "enabled": smtp_data["enabled"], "host": smtp_data["host"],
-        "verify_certificate": data.auth == "microsoft365" or smtp_data.get("verify_certificate"),
+        "verify_certificate": verify_mail_certificate(smtp_data),
         "ca_certificate_set": bool(smtp_data.get("ca_certificate")),
         "base_url_changed": base_url is not None,
     })

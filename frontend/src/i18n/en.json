@@ -4830,6 +4830,7 @@
   "notify.smtp_certificate_name": "The mail server's certificate is for a different name. Use the name on the certificate as the host.",
   "notify.smtp_certificate_issuer": "ODIN does not recognise who issued the mail server's certificate. Add your certificate authority's certificate, or ask whoever runs the mail server.",
   "notify.smtp_certificate_failed": "The mail server's certificate could not be checked.",
+  "notify.smtp_certificate_pem": "The certificate must be in PEM format.",
   "notify.smtp_password": "SMTP password",
   "notify.saved": "--------  (saved)",
   "notify.app_password_or_smtp_password": "App password or SMTP password",

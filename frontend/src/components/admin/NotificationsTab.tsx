@@ -16,13 +16,14 @@ import OfflineAlertDelay from './OfflineAlertDelay'
 import PauseRemindersCard from './PauseRemindersCard'
 import { microsoftMailCommands } from './microsoftMailCommands'
 
-// The test endpoint returns fixed, customer-safe messages in English.
-function mailTestError(message: string, t: Translate) {
+// The mail endpoints return fixed, customer-safe messages in English.
+function mailError(message: string, t: Translate) {
   if (message === english('notify.smtp_tls_failed')) return t('notify.smtp_tls_failed')
   if (message === english('notify.smtp_certificate_expired')) return t('notify.smtp_certificate_expired')
   if (message === english('notify.smtp_certificate_name')) return t('notify.smtp_certificate_name')
   if (message === english('notify.smtp_certificate_issuer')) return t('notify.smtp_certificate_issuer')
   if (message === english('notify.smtp_certificate_failed')) return t('notify.smtp_certificate_failed')
+  if (message === english('notify.smtp_certificate_pem')) return t('notify.smtp_certificate_pem')
   return message
 }
 
@@ -184,6 +185,8 @@ export default function NotificationsTab() {
     tenant_id: '', client_id: '', client_secret: '', from_address: '', base_url: '',
   })
   const [savedCertificate, setSavedCertificate] = useState({ verify: true as boolean | undefined, pem: '' })
+  const [encryptionChosen, setEncryptionChosen] = useState(false)
+  const verifyCertificate = smtp.verify_certificate ?? (smtp.encryption === 'implicit')
   const [passwordSet, setPasswordSet] = useState(false)
   const [savedApp, setSavedApp] = useState<{ tenant: string; client: string } | null>(null)
   const [smtpDirty, setSmtpDirty] = useState(false)
@@ -201,7 +204,8 @@ export default function NotificationsTab() {
     const loadSmtp = async () => {
       try {
         const data = await smtpConfig.get()
-        setSavedCertificate({ verify: data.verify_certificate ?? undefined, pem: data.ca_certificate || '' })
+        const verify = data.verify_certificate_inferred ? undefined : data.verify_certificate ?? undefined
+        setSavedCertificate({ verify, pem: data.ca_certificate || '' })
         setPasswordSet(!!data.password_set)
         if (data.client_secret_set) setSavedApp({ tenant: data.tenant_id, client: data.client_id })
         setSmtp({
@@ -211,7 +215,7 @@ export default function NotificationsTab() {
           client_secret: '',
           use_tls: data.use_tls ?? true,
           encryption: data.encryption ?? (data.port === 465 ? 'implicit' : 'starttls'),
-          verify_certificate: data.verify_certificate ?? undefined,
+          verify_certificate: verify,
           ca_certificate: data.ca_certificate || '',
           enabled: data.enabled || false,
           host: data.host || '',
@@ -240,6 +244,14 @@ export default function NotificationsTab() {
     setSmtpError(null)
   }
 
+  const editSmtpPort = (port: number) => {
+    if (!encryptionChosen && [465, 587, 25].includes(port)) {
+      editSmtp({ port, encryption: port === 465 ? 'implicit' : 'starttls' })
+    } else {
+      editSmtp({ port })
+    }
+  }
+
   const saveSmtp = async () => {
     try {
       setSmtpSaving(true)
@@ -263,12 +275,13 @@ export default function NotificationsTab() {
           from_address: from_address.trim() === username.trim() ? '' : from_address.trim() }
           : { from_address: from_address.trim() || username.trim() }) }))
       setSavedCertificate(microsoft ? { verify: true, pem: '' } : { verify: verify_certificate, pem: ca_certificate })
+      if (microsoft) setEncryptionChosen(false)
       setShowSmtpPassword(false)
       setSmtpDirty(false)
       setSmtpSaved(true)
       setTimeout(() => setSmtpSaved(false), 3000)
     } catch (err) {
-      setSmtpError(err instanceof Error ? t('notify.smtp_save_detail', { message: err.message }) : t('notify.failed_to_save_smtp_configuration'))
+      setSmtpError(err instanceof Error ? t('notify.smtp_save_detail', { message: mailError(err.message, t) }) : t('notify.failed_to_save_smtp_configuration'))
     } finally {
       setSmtpSaving(false)
     }
@@ -281,7 +294,7 @@ export default function NotificationsTab() {
       const result = await smtpConfig.testEmail()
       setSmtpTestResult({ success: true, message: result.message || t('notify.test_email_sent') })
     } catch (err) {
-      const message = err instanceof Error ? mailTestError(err.message, t) : t('notify.failed_to_send_test_email')
+      const message = err instanceof Error ? mailError(err.message, t) : t('notify.failed_to_send_test_email')
       setSmtpTestResult({ success: false, message })
     } finally {
       setSmtpTesting(false)
@@ -581,17 +594,19 @@ export default function NotificationsTab() {
                     <Input
                       label={t('notify.port')}
                       type="number"
-                      value={smtp.port}
-                      onChange={(e) => editSmtp({ port: parseInt(e.target.value) || 587 })}
+                      value={smtp.port || ''}
+                      onChange={e => editSmtpPort(parseInt(e.target.value) || 0)}
+                      onBlur={() => { if (!smtp.port) editSmtpPort(587) }}
                     />
                   </div>
                   {smtp.use_tls && (
                     <div className="space-y-1">
                       <Select label={t('notify.encryption')} value={smtp.encryption}
                         aria-describedby={`${descriptionId}-encryption`}
-                        onChange={e => editSmtp(e.target.value === 'implicit'
-                          ? { encryption: 'implicit', verify_certificate: smtp.verify_certificate ?? true }
-                          : { encryption: 'starttls' })}>
+                        onChange={e => {
+                          setEncryptionChosen(true)
+                          editSmtp({ encryption: e.target.value === 'implicit' ? 'implicit' : 'starttls' })
+                        }}>
                         <option value="starttls">{t('notify.starttls')}</option>
                         <option value="implicit">{t('notify.implicit_tls')}</option>
                       </Select>
@@ -632,12 +647,12 @@ export default function NotificationsTab() {
                   {smtp.use_tls && (
                     <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
                       <label className="flex min-h-11 items-center gap-2">
-                        <input type="checkbox" className="shrink-0" checked={!!smtp.verify_certificate}
-                          aria-describedby={smtp.verify_certificate ? undefined : `${descriptionId}-certificate`}
+                        <input type="checkbox" className="shrink-0" checked={verifyCertificate}
+                          aria-describedby={verifyCertificate ? undefined : `${descriptionId}-certificate`}
                           onChange={e => editSmtp({ verify_certificate: e.target.checked })} />
                         <span>{t('notify.check_the_mail_server_s_certificate_recommended')}</span>
                       </label>
-                      {smtp.verify_certificate ? (
+                      {verifyCertificate ? (
                         <>
                           <Textarea label={t('notify.certificate_authority_certificate_pem')} rows={4} spellCheck={false}
                             aria-describedby={`${descriptionId}-pem`} className="font-mono"

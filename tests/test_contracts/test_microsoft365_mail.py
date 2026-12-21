@@ -349,7 +349,7 @@ def test_all_five_senders(admin_api, notif_env, peers, settings):
             for i, (host, port, options) in enumerate(peers.connections):
                 assert (host, port) == ("relay.example", 2465)
                 assert options["implicit"] and options["context"].check_hostname
-                assert options.get("timeout") == (None if i == 2 else 10)
+                assert options["timeout"] == (30 if i == 2 else 10)
             return
         if settings.get("verify_certificate"):
             assert len(peers.events) == 20
@@ -359,7 +359,7 @@ def test_all_five_senders(admin_api, notif_env, peers, settings):
                 assert options["context"].check_hostname and options["context"].verify_mode == ssl.CERT_REQUIRED
         else:
             assert peers.events == [("tls", {}), login] * 5
-        assert peers.connections == [("relay.example", 587, {} if i == 2 else {"timeout": 10}) for i in range(5)]
+        assert peers.connections == [("relay.example", 587, {"timeout": 30 if i == 2 else 10}) for i in range(5)]
     else:
         assert len(peers.requests) == 1
         assert len([ev for ev in peers.events if ev[0] == "AUTH"]) == 5

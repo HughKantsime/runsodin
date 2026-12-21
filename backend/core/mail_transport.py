@@ -181,11 +181,16 @@ def smtp_encryption(config):
     return config.get("encryption", "implicit" if config.get("port") in (465, "465") else "starttls")
 
 
+def smtp_uses_tls(config):
+    # An explicit choice overrides the legacy flag. Port inference alone must not.
+    return config.get("encryption") == "implicit" or config.get("use_tls", True)
+
+
 def verify_mail_certificate(config):
     if config.get("auth") == "microsoft365":
         return True
     # Only legacy STARTTLS retains the old unchecked default.
-    implicit = config.get("use_tls", True) and smtp_encryption(config) == "implicit"
+    implicit = smtp_uses_tls(config) and smtp_encryption(config) == "implicit"
     return config.get("verify_certificate", True if implicit else None)
 
 
@@ -195,14 +200,14 @@ def _open_mail(config, timeout):
         key, token = _token(config)
         host, port, tls, timeout = MICROSOFT_HOST, 587, True, 10
     else:
-        tls = config.get("use_tls", True)
+        tls = smtp_uses_tls(config)
         host, port = config["host"], config.get("port", 587 if tls else 25)
     implicit = tls and smtp_encryption(config) == "implicit"
     server = context = None
     tls_failure = "Could not start a secure connection to the mail server (TLS)."
     failure = tls_failure
     try:
-        options = {} if timeout is None else {"timeout": timeout}
+        options = {"timeout": 30 if timeout is None else timeout}
         if tls and verify_mail_certificate(config):
             context = ssl.create_default_context()
             if not microsoft and config.get("ca_certificate"):
@@ -236,7 +241,7 @@ def _open_mail(config, timeout):
             raise
         if isinstance(exc, ssl.SSLCertVerificationError):
             failure = _certificate_error(getattr(exc, "verify_code", None))
-        elif implicit and isinstance(exc, ssl.SSLError):
+        elif implicit and (isinstance(exc, ssl.SSLError) or (server is None and isinstance(exc, TimeoutError))):
             failure = tls_failure
         raise MailError(failure) from None
 

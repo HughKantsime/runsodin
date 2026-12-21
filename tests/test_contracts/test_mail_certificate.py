@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
+from pathlib import Path
 import smtplib
 import socket
 import ssl
@@ -167,6 +168,43 @@ def test_legacy_465_and_explicit_opt_out(monkeypatch):
     plain.return_value.starttls.assert_not_called()
 
 
+def test_stored_implicit_always_signs_in_over_tls(monkeypatch):
+    monkeypatch.delenv("ODIN_ITAR_MODE", raising=False)
+    plain, secure = Mock(), Mock()
+    monkeypatch.setattr(smtplib, "SMTP", plain)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", secure)
+    mail.open_mail(dict(PASSWORD, port=2465, encryption="implicit", use_tls=False))
+    plain.assert_not_called()
+    plain.return_value.login.assert_not_called()
+    assert secure.call_args.kwargs["context"].check_hostname
+    secure.return_value.login.assert_called_once()
+
+
+def test_implicit_normalizes_tls_on_save_and_read(admin_api, notif_env):
+    body = dict(host=HOST, port=2465, encryption="implicit", use_tls=False)
+    notif_env.add(SystemConfig(key="smtp_config", value=body))
+    notif_env.commit()
+    shown = admin_api.get("/smtp-config").json()
+    assert shown["use_tls"] and shown["verify_certificate"]
+    assert admin_api.put("/smtp-config", json=body).status_code == 200
+    notif_env.expire_all()
+    assert notif_env.get(SystemConfig, "smtp_config").value["use_tls"] is True
+
+
+def test_old_client_port_change_does_not_store_a_certificate_choice(admin_api, notif_env):
+    notif_env.add(SystemConfig(key="smtp_config", value=dict(host=HOST, port=465)))
+    notif_env.commit()
+    for port, expected in [(587, None), (465, True), (587, None)]:
+        assert admin_api.put("/smtp-config", json=dict(host=HOST, port=port)).status_code == 200
+        notif_env.expire_all()
+        assert "verify_certificate" not in notif_env.get(SystemConfig, "smtp_config").value
+        shown = admin_api.get("/smtp-config").json()
+        assert shown["verify_certificate"] is expected
+        assert shown.get("verify_certificate_inferred", False) is (port == 465)
+    assert admin_api.put("/smtp-config", json=dict(host=HOST, port=465, verify_certificate=True)).status_code == 200
+    assert "verify_certificate_inferred" not in admin_api.get("/smtp-config").json()
+
+
 def test_encryption_round_trip_and_older_client(admin_api, notif_env):
     assert admin_api.get("/smtp-config").json()["encryption"] == "starttls"
     notif_env.add(SystemConfig(key="smtp_config", value={"host": HOST, "port": 465}))
@@ -178,14 +216,16 @@ def test_encryption_round_trip_and_older_client(admin_api, notif_env):
         assert admin_api.put("/smtp-config", json=dict(body, encryption=mode)).status_code == 200
         assert admin_api.put("/smtp-config", json=body).status_code == 200
         shown = admin_api.get("/smtp-config").json()
-        assert shown["encryption"] == mode and shown["verify_certificate"] is True
+        assert shown["encryption"] == mode
+        assert shown["verify_certificate"] is (True if mode == "implicit" else None)
     assert admin_api.put("/smtp-config", json={"host": HOST, "encryption": "none"}).status_code == 422
     assert admin_api.get("/smtp-config").json()["encryption"] == "implicit"
 
 
-def test_implicit_test_email_refuses_failed_handshake(admin_api, monkeypatch):
+@pytest.mark.parametrize("failure", [ssl.SSLError, TimeoutError])
+def test_implicit_test_email_refuses_failed_handshake(admin_api, monkeypatch, failure):
     monkeypatch.delenv("ODIN_ITAR_MODE", raising=False)
-    plain, secure = Mock(), Mock(side_effect=ssl.SSLError("raw TLS error"))
+    plain, secure = Mock(), Mock(side_effect=failure("raw TLS error"))
     monkeypatch.setattr(smtplib, "SMTP", plain)
     monkeypatch.setattr(smtplib, "SMTP_SSL", secure)
     body = dict(enabled=True, host=HOST, port=2465, encryption="implicit")
@@ -200,6 +240,28 @@ def test_implicit_test_email_refuses_failed_handshake(admin_api, monkeypatch):
     assert admin_api.post("/alerts/test-email").status_code == 200
     secure.return_value.send_message.assert_called_once()
     secure.return_value.starttls.assert_not_called()
+
+
+def test_mail_tls_errors_match_web_translations(admin_api, monkeypatch):
+    monkeypatch.setattr(itar_connect, "smtp_connection", Mock(side_effect=ssl.SSLError()))
+    with pytest.raises(mail.MailError) as error:
+        mail.open_mail(dict(host=HOST, encryption="implicit"))
+    invalid = admin_api.put("/smtp-config", json={"ca_certificate": "invalid"})
+    assert invalid.status_code == 400
+    messages = {
+        "notify.smtp_tls_failed": str(error.value),
+        "notify.smtp_certificate_expired": mail._certificate_error(10),
+        "notify.smtp_certificate_name": mail._certificate_error(62),
+        "notify.smtp_certificate_issuer": mail._certificate_error(18),
+        "notify.smtp_certificate_failed": mail._certificate_error(None),
+        "notify.smtp_certificate_pem": invalid.json()["detail"],
+    }
+    locales = Path(__file__).resolve().parents[2] / "frontend/src/i18n"
+    english = json.loads((locales / "en.json").read_text())
+    assert {key: english.get(key) for key in messages} == messages
+    for locale in ("de", "es", "it", "ja"):
+        translated = json.loads((locales / f"{locale}.json").read_text())
+        assert all(translated[key] for key in messages)
 
 
 def test_save_without_encryption_follows_port_until_a_mode_is_selected(admin_api):

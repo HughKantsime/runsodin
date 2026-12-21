@@ -4830,6 +4830,7 @@
   "notify.smtp_certificate_name": "メールサーバーの証明書の名前が異なります。証明書に記載された名前をホスト名に指定してください。",
   "notify.smtp_certificate_issuer": "ODIN はメールサーバーの証明書の発行元を認識できません。認証局の証明書を追加するか、メールサーバーの管理者にお問い合わせください。",
   "notify.smtp_certificate_failed": "メールサーバーの証明書を確認できませんでした。",
+  "notify.smtp_certificate_pem": "証明書はPEM形式である必要があります。",
   "notify.smtp_password": "SMTP パスワード",
   "notify.saved": "--------  （保存済み）",
   "notify.app_password_or_smtp_password": "アプリパスワードまたは SMTP パスワード",

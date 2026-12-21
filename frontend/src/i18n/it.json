@@ -4830,6 +4830,7 @@
   "notify.smtp_certificate_name": "Il certificato del server di posta è valido per un altro nome. Usa come nome host quello indicato sul certificato.",
   "notify.smtp_certificate_issuer": "ODIN non riconosce chi ha emesso il certificato del server di posta. Aggiungi il certificato della tua autorità di certificazione o chiedi a chi gestisce il server.",
   "notify.smtp_certificate_failed": "Impossibile verificare il certificato del server di posta.",
+  "notify.smtp_certificate_pem": "Il certificato deve essere in formato PEM.",
   "notify.smtp_password": "Password SMTP",
   "notify.saved": "--------  (salvata)",
   "notify.app_password_or_smtp_password": "Password per l’app o SMTP",

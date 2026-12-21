@@ -138,6 +138,7 @@ export interface SmtpConfigResponse {
   use_tls: boolean;
   encryption?: SmtpConfig['encryption'];
   verify_certificate: boolean | null;
+  verify_certificate_inferred?: boolean;
   ca_certificate: string;
   base_url: string;
 }
