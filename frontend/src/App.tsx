@@ -17,7 +17,7 @@ import '@fontsource/ibm-plex-sans/700.css'
 // lazy-loaded by BrandingContext when selected — see loadBrandingFonts()
 
 import { lazy, Suspense, useState, useEffect } from "react"
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, createRoutesFromElements, matchRoutes, renderMatches } from 'react-router-dom'
 import { useCloseOnNavigate } from './hooks/useCloseOnNavigate'
 import Toast from './components/ui/Toast'
 import SerialLookup from './pages/jobs/SerialLookup'
@@ -80,9 +80,19 @@ import RoleGate from './components/auth/RoleGate'
 import NotFound from './components/layout/NotFound'
 
 
-// ThemeToggle, MobileHeader, ProtectedRoute, RoleGate, NotFound
-// extracted to components/layout/ and components/auth/
+// These pages use the pre-sign-in locale and can show global branding immediately.
+// TV still requires a verified session before displaying any dashboard data.
+const standaloneRoutes = createRoutesFromElements(<>
+  <Route path="/setup" element={<FoundryPage name="/setup"><Setup /></FoundryPage>} />
+  <Route path="/login" element={<FoundryPage name="/login"><Login /></FoundryPage>} />
+  <Route path="/reset-password" element={<FoundryPage name="/reset-password"><ResetPassword /></FoundryPage>} />
+  <Route path="/overlay/:printerId" element={<FoundryPage name="/overlay/:printerId"><Overlay /></FoundryPage>} />
+  <Route path="/tv" element={<FoundryPage name="/tv"><ProtectedRoute><TVDashboard /></ProtectedRoute></FoundryPage>} />
+</>)
 
+export function matchStandalonePage(pathname: string) {
+  return matchRoutes(standaloneRoutes, pathname)
+}
 
 export default function App() {
   const { t } = useTranslation()
@@ -90,7 +100,7 @@ export default function App() {
   useWebSocket()
   const { showHelp, setShowHelp } = useKeyboardShortcuts()
 
-  const location = useLocation()
+  const standalone = matchStandalonePage(useLocation().pathname)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   // Close the drawer on any navigation (back, search result, programmatic), not only on a menu click
@@ -98,7 +108,8 @@ export default function App() {
 
   // Check if first-time setup is needed
   useEffect(() => {
-    if (location.pathname === '/setup' || location.pathname === '/tv') return
+    const path = standalone?.[0].route.path
+    if (path === '/setup' || path === '/tv') return
     setup.status()
       .then(data => {
         if (data.needs_setup) {
@@ -108,30 +119,7 @@ export default function App() {
       .catch(() => {})
   }, [])
 
-  // Show setup wizard without sidebar
-  if (location.pathname === '/setup') {
-    return <FoundryPage name="/setup"><Setup /></FoundryPage>
-  }
-
-  // Show login page without sidebar
-  if (location.pathname === '/login') {
-    return <FoundryPage name="/login"><Login /></FoundryPage>
-  }
-
-  // Password reset — no auth, no sidebar
-  if (location.pathname === '/reset-password') {
-    return <FoundryPage name="/reset-password"><ResetPassword /></FoundryPage>
-  }
-
-  // OBS streaming overlay — no auth, no sidebar
-  if (location.pathname.startsWith('/overlay/')) {
-    return <Routes><Route path="/overlay/:printerId" element={<FoundryPage name="/overlay/:printerId"><Overlay /></FoundryPage>} /></Routes>
-  }
-
-  // TV dashboard mode — full viewport, no sidebar
-  if (location.pathname === '/tv') {
-    return <FoundryPage name="/tv"><ProtectedRoute><TVDashboard /></ProtectedRoute></FoundryPage>
-  }
+  if (standalone) return renderMatches(standalone)
 
   return (
     <ProtectedRoute>

@@ -7,7 +7,7 @@ import { getCurrentUser, PRINCIPAL_CHANGED } from './permissions'
 import { OrgProvider } from './contexts/OrgContext'
 import { I18nProvider } from './contexts/I18nContext'
 import type { Locale } from './i18n/translate'
-import App from './App'
+import App, { matchStandalonePage } from './App'
 
 export default function SessionApp({ pendingLocale }: { pendingLocale?: Promise<Locale> }) {
   const client = useQueryClient()
@@ -22,19 +22,19 @@ export default function SessionApp({ pendingLocale }: { pendingLocale?: Promise<
     return () => window.removeEventListener(PRINCIPAL_CHANGED, sync)
   }, [client])
 
-  // Public pages have no ProtectedRoute. Their optional identity check must
-  // never seed the authenticated query before permissions have loaded.
-  const { pathname } = useLocation()
-  const publicPage = ['/login', '/setup', '/reset-password'].includes(pathname) || pathname.startsWith('/overlay/')
-  const { data: principal, isPending } = useQuery<{ group_id?: number } | null>({
+  const standalone = matchStandalonePage(useLocation().pathname)
+  const { data: principal, isPending } = useQuery<{ id: number, group_id?: number } | null>({
     queryKey: ['auth', 'me'], queryFn: skipToken,
   })
   const license = useLicense()
-  const groupId = publicPage && isPending ? undefined : principal?.group_id ?? null
-  const pending = (!publicPage && isPending) || (groupId !== null && license.loading)
-  return <BrandingProvider pending={pending} groupId={groupId} licensed={license.hasFeature('branding')}>
+  // TV gets its identity from ProtectedRoute. Other standalone pages may check
+  // for an existing session without populating the authenticated query.
+  const optionalIdentity = standalone && standalone[0].route.path !== '/tv' && isPending
+  const groupId = optionalIdentity ? undefined : principal?.group_id ?? null
+  const pending = (!standalone && isPending) || (groupId != null && license.loading)
+  return <BrandingProvider pending={pending} principalId={principal?.id} groupId={groupId} licensed={license.hasFeature('branding')}>
     <OrgProvider>
-      <I18nProvider pendingLocale={pendingLocale} beforeSignIn={publicPage || pathname === '/tv'}>
+      <I18nProvider pendingLocale={pendingLocale} beforeSignIn={!!standalone}>
         <App />
       </I18nProvider>
     </OrgProvider>

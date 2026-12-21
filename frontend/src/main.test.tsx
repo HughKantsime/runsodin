@@ -50,7 +50,8 @@ beforeEach(async () => {
   vi.doMock('./i18n/de.json', de.load)
   vi.doMock('./i18n/ja.json', ja.load)
   const { useTranslation } = await import('./contexts/I18nContext')
-  vi.doMock('./App', () => ({
+  vi.doMock('./App', async importOriginal => ({
+    ...await importOriginal<typeof import('./App')>(),
     default() {
       const { t, setLocale } = useTranslation()
       rendered.add(t.locale)

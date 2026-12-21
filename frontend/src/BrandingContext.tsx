@@ -1,7 +1,7 @@
 import { auth } from './api/auth'
 import { contrastRatio } from "./utils/contrast"
 import { DEFAULT_SURFACE_COLORS } from "./utils/brandingPalette"
-import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from "react"
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react"
 
 const API_BASE = '/api'
 
@@ -65,6 +65,7 @@ const BrandingUpdateContext = createContext<(patch: any) => void>(() => {})
 // The app supplies the resolved session and licence. A standalone provider can
 // still resolve its own branding without granting access to protected pages.
 async function organizationBranding(groupId: number | null | undefined, licensed: boolean | undefined, signal: AbortSignal) {
+  if (licensed === false) return {}
   const org = groupId === undefined ? (await auth.me())?.group_id : groupId
   if (!org || signal.aborted) return {}
   if (licensed === undefined) {
@@ -82,63 +83,72 @@ async function organizationBranding(groupId: number | null | undefined, licensed
   return overlay
 }
 
-export function BrandingProvider({ children, pending = false, groupId, licensed }: {
+export function BrandingProvider({ children, pending = false, principalId, groupId, licensed }: {
   children: React.ReactNode
   pending?: boolean
+  principalId?: number
   groupId?: number | null
   licensed?: boolean
 }) {
-  const [branding, setBranding] = useState(DEFAULT_BRANDING)
+  const session = useMemo(() => ({ principalId, groupId, licensed, pending }), [principalId, groupId, licensed, pending])
   const [brandingResolved, setBrandingResolved] = useState(false)
-  const generation = useRef(0)
-  const organizationOverlay = useRef({})
-  const confirmedPatch = useRef({})
-  const currentBranding = useRef(DEFAULT_BRANDING)
+  const [loaded, setLoaded] = useState<{
+    session: typeof session
+    global: Partial<typeof DEFAULT_BRANDING>
+    overlay: Record<string, string>
+  } | null>(null)
+  const [confirmedPatch, setConfirmedPatch] = useState({})
   const updateConfirmedBranding = useCallback((patch) => {
-    generation.current += 1
-    confirmedPatch.current = { ...confirmedPatch.current, ...patch }
-    const merged = { ...currentBranding.current, ...patch, ...organizationOverlay.current }
-    currentBranding.current = merged
-    setBranding(merged)
-    loadBrandingFonts(merged)
-    applyBrandingCSS(merged)
-    applyBrandingMeta(merged)
+    setConfirmedPatch(previous => ({ ...previous, ...patch }))
   }, [])
+
+  // Never render the previous session's overlay while the next settings load.
+  const lostLicense = loaded?.session.licensed === true && licensed === false
+  const branding = useMemo(() => lostLicense ? DEFAULT_BRANDING : ({
+    ...DEFAULT_BRANDING, ...loaded?.global, ...confirmedPatch,
+    ...(loaded?.session === session ? loaded.overlay : {}),
+  }), [lostLicense, loaded, confirmedPatch, session])
+
+  useLayoutEffect(() => {
+    if (!brandingResolved && !Object.keys(confirmedPatch).length) return
+    loadBrandingFonts(branding)
+    applyBrandingCSS(branding)
+    applyBrandingMeta(branding)
+  }, [branding, brandingResolved, confirmedPatch])
 
   const globalRequest = useRef<Promise<Partial<typeof DEFAULT_BRANDING>> | null>(null)
   useEffect(() => {
+    // The server also gates global customizations. Re-read its effective settings
+    // after a downgrade, discarding any confirmed edits from the licensed session.
+    if (lostLicense) {
+      globalRequest.current = null
+      setLoaded(null)
+      setConfirmedPatch({})
+      return
+    }
     const controller = new AbortController()
     const { signal } = controller
-    const initialGeneration = generation.current
+    const { pending, groupId, licensed } = session
     if (!globalRequest.current) {
       globalRequest.current = fetch(`${API_BASE}/branding`).then(res => {
         if (!res.ok) throw new Error("Branding fetch failed")
         return res.json()
+      }).catch(error => {
+        globalRequest.current = null
+        throw error
       })
     }
-    organizationOverlay.current = {}
     globalRequest.current
       .then(async (data) => {
         if (signal.aborted || pending) return
         const overlay = await organizationBranding(groupId, licensed, signal).catch(() => ({}))
         if (signal.aborted) return
-        organizationOverlay.current = overlay
-        // Preserve confirmed fields while filling settings absent from partial patches.
-        const merged = { ...DEFAULT_BRANDING, ...data, ...confirmedPatch.current, ...organizationOverlay.current }
-        currentBranding.current = merged
-        setBranding(merged)
-        loadBrandingFonts(merged)
-        applyBrandingCSS(merged)
-        applyBrandingMeta(merged)
+        setLoaded({ session, global: data, overlay })
       })
-      .catch(() => {
-        if (signal.aborted || generation.current !== initialGeneration) return
-        applyBrandingCSS(DEFAULT_BRANDING)
-        applyBrandingMeta(DEFAULT_BRANDING)
-      })
+      .catch(() => { /* Keep defaults and confirmed updates until the next session. */ })
       .finally(() => { if (!signal.aborted && !pending) setBrandingResolved(true) })
     return () => controller.abort()
-  }, [pending, groupId, licensed])
+  }, [session, lostLicense])
 
   // Re-apply branding when theme toggles (html.light class changes)
   useEffect(() => {
@@ -155,9 +165,9 @@ export function BrandingProvider({ children, pending = false, groupId, licensed 
   const value = useMemo(() => ({
     ...branding,
     // Withhold the initial stock name; an explicitly confirmed name remains visible.
-    app_name: brandingResolved || 'app_name' in confirmedPatch.current ? branding.app_name : '',
+    app_name: brandingResolved || 'app_name' in confirmedPatch ? branding.app_name : '',
     brandingResolved,
-  }), [branding, brandingResolved])
+  }), [branding, brandingResolved, confirmedPatch])
 
   return (
     <BrandingContext.Provider value={value}>
