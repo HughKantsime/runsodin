@@ -34,15 +34,20 @@ def _hex_to_rgb(value):
     return (34, 197, 94)
 
 
-def _fmt(value, currency):
-    if value is None:
-        return 'Not recorded'
+def _rounded_amount(value, currency):
     if not isfinite(value):
         raise InvoiceInvalidAmount('Invalid stored billing amount')
     digits = CURRENCY_MINOR_UNITS.get(currency, 2)
+    amount = Decimal(str(value))
     with localcontext() as context:
-        context.rounding = ROUND_HALF_UP
-        amount = f'{Decimal(str(value)):,.{digits}f}'
+        context.prec = max(context.prec, amount.adjusted() + digits + 2)
+        return amount.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+
+
+def _fmt(value, currency):
+    if value is None:
+        return 'Not recorded'
+    amount = f'{_rounded_amount(value, currency):,f}'
     return f'{currency} {amount}' if currency else amount
 
 
@@ -89,9 +94,17 @@ class _InvoicePDF(FPDF):
         self.cell(0, 5, f'Page {self.page_no()}/{{nb}}', align='C')
 
 
+def validate_tax_label(label):
+    # Reject unsupported glyphs before a global setting can block every invoice.
+    pdf = _InvoicePDF({}, _hex_to_rgb(None))
+    pdf.set_font('Invoice', '', 10)
+    pdf.normalize_text(label)
+
+
 class InvoiceGenerator:
-    def __init__(self, branding, order, currency=None):
+    def __init__(self, branding, order, currency=None, invoice_tax=None):
         self.currency = currency
+        self.invoice_tax = invoice_tax
         self.branding = branding
         self.order = order
         self.primary_rgb = _hex_to_rgb(branding.get('primary_color'))
@@ -177,13 +190,13 @@ class InvoiceGenerator:
     def _add_totals(self, subtotal):
         pdf = self.pdf
         # Keep this small block together rather than splitting totals across pages.
-        if pdf.will_page_break(30):
+        if pdf.will_page_break(38 if self.invoice_tax else 30):
             pdf.add_page()
         pdf.set_font('Invoice', '', 10)
         def row(label, value, bold=False):
             pdf.set_font('Invoice', 'B' if bold else '', 10)
-            pdf.set_x(110)
-            pdf.cell(55, 8, label, align='R')
+            pdf.set_x(pdf.l_margin)
+            pdf.cell(165 - pdf.l_margin, 8, label, align='R')
             pdf.cell(35, 8, _fmt(value, self.currency), align='R', new_x='LMARGIN', new_y='NEXT')
         row('Items Subtotal:', subtotal)
         shipping = self.order.get('shipping_charged')
@@ -193,6 +206,13 @@ class InvoiceGenerator:
         total = self.order.get('revenue')
         if total is None and subtotal is not None:
             total = subtotal + (shipping if shipping is not None else 0)
+        if self.invoice_tax:
+            rate = Decimal(str(self.invoice_tax['rate_percent'])).normalize()
+            amount = None if total is None else _rounded_amount(total, self.currency) * rate / (100 + rate)
+            # Treat the footer's {nb} page-count placeholder literally in a tax name.
+            pdf.alias_nb_pages(None)
+            row(f"Includes {self.invoice_tax['label']} ({rate:f}%):", amount)
+            pdf.alias_nb_pages()
         row('Invoice Total:', total, bold=True)
 
     def generate(self):

@@ -458,6 +458,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ### 9.4 PDF Invoice Export (v1.0.26)
 - Branded PDF invoices via `GET /api/orders/{id}/invoice.pdf` using fpdf2
+- Admins can set a tax name and rate in Settings → General to show the tax already included in each invoice total.
 - Integrates branding system: logo, primary color, app name and footer text
 - Download Invoice button on order detail modal
 
@@ -738,7 +739,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Installable web app (v1.2.0)
 
 ### 16.5 Internationalization
-- Multi-language: EN, DE, JA, ES, IT (7910 keys covering the menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, Print Archive, filament settlement, Timelapses (recording, editing and archive settings), Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing), Settings (General, Notifications, security, organizations, quotas, audit logs, retention, System, backups, integrations, reports, budgets and licenses), Permissions, Branding and user administration)
+- Multi-language: EN, DE, JA, ES, IT (7915 keys covering the menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, Print Archive, filament settlement, Timelapses (recording, editing and archive settings), Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing), Settings (General, Notifications, security, organizations, quotas, audit logs, retention, System, backups, integrations, reports, budgets and licenses), Permissions, Branding and user administration)
 
 ### 16.6 Dashboard Layout
 - Responsive printer card grid that adapts to the screen width

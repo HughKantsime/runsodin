@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from license_manager import feature_gate
 from .attempt_valuation import router as attempt_valuation_router
 from .finance_settings import router as finance_settings_router
+from .invoice_tax import router as invoice_tax_router
 from .products import router as products_router
 from .shopify import router as shopify_router
 from .square import router as square_router
@@ -29,6 +30,7 @@ router.include_router(replenishment_router, dependencies=[Depends(feature_gate("
 router.include_router(square_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])
 router.include_router(products_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])
 router.include_router(finance_settings_router)
+router.include_router(invoice_tax_router)
 router.include_router(shopify_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(show_orders_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(packing_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])

@@ -5,6 +5,7 @@ import type { AppConfig } from '../../api/system'
 import EnergyTariffSetting from './EnergyTariffSetting'
 import MqttBrokerSettings from './MqttBrokerSettings'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
+import InvoiceTaxSetting from './InvoiceTaxSetting'
 import ThemeSettings from './ThemeSettings'
 import RemoteAccessStatus from './RemoteAccessStatus'
 import { getCurrentUser } from '../../permissions'
@@ -497,7 +498,10 @@ export default function GeneralTab() {
       </div>
 
       {isSuperadmin && <MqttBrokerSettings key={principal.id} />}
-      {principal?.role === 'admin' && configData && <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />}
+      {principal?.role === 'admin' && configData && <>
+        <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />
+        <InvoiceTaxSetting />
+      </>}
       <FarmTimeZoneSetting config={configData} />
       {principal?.role === 'admin' && <EnergyTariffSetting />}
 
