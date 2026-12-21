@@ -67,7 +67,7 @@
     "frontend/src/pages/education/EducationWorkbench.tsx": "4da62dc39bbb8fa316a5989c6833b9acfedaccf23f2631569f5e543bbb158cfe",
     "frontend/src/pages/inventory/Consumables.tsx": "da07f005e491ffc400cec6aef4809606a7cb6a9e6f0cc1b317278e88208819f9",
     "frontend/src/pages/inventory/Spools.tsx": "69a9c84e41d75c39262763fc17edef2eedd0d98a551dce4a389d8923e565b65a",
-    "frontend/src/pages/jobs/Jobs.tsx": "6183c4b6771cb92e102a8d475c4f4750eb6356418fcb57eac1e4f5604fd87caf",
+    "frontend/src/pages/jobs/Jobs.tsx": "fa3138ffc0df3fea430447dbbba56b991143861a2f2a26eeef5b8ce49ea4c5d0",
     "frontend/src/pages/jobs/Timeline.tsx": "b567213322df202b8897baf934cefe6706cfa4874ecf41c71660048e67ba4421",
     "frontend/src/pages/models/Models.tsx": "49e598cd194e435b1b6f3fe03df9b0a4840f6f9e7dda31dc846caf2f8404a6b3",
     "frontend/src/pages/models/ProfileHistory.tsx": "89f0134461d2cb8e1d015b4da02b791173ac66cb6e7228f7ddf7f81d06afc53a",
@@ -81,7 +81,7 @@
     "frontend/src/pages/printers/Cameras.tsx": "56bf35bf2f45b41533b5e141bf8a52246b2cff775e9ecdd54121ae2aed8bcfe2",
     "frontend/src/pages/printers/Maintenance.tsx": "dbf08f68202130808614eefcf723e18aab7257d66336e05947783df340a13168",
     "frontend/src/pages/printers/PrinterDetail.tsx": "b4576d8772396a34362af97763cfda285260347e162c11065e32e74e1cea5906",
-    "frontend/src/pages/printers/Printers.tsx": "6f7fe6e170df34854a8d13f75857b4fd69cb80079e5494befb11554e5036f070",
+    "frontend/src/pages/printers/Printers.tsx": "7e16ddc8c273791a37a1c78c4e6ee0547132cf3233880aabdd7ee4d98c2dd147",
     "frontend/src/pages/vision/Detections.tsx": "42d8e0df6aa50b891c091be29c01057409af531a9df2526a775723cfe687f521"
   },
   "repinned": {

@@ -152,7 +152,7 @@ export default function Printers() {
   }
   const bulkPrinterAction = useMutation({
     mutationFn: ({ action }: { action: string }) => runBulkUpdate({
-      item: 'printer', selected: selectedPrinters, setSelected: setSelectedPrinters,
+      item: 'printer', t, selected: selectedPrinters, setSelected: setSelectedPrinters,
       send: ids => bulkOps.printers(ids, action),
       nameOf: id => {
         const printer = printersData?.find(printer => printer.id === id)

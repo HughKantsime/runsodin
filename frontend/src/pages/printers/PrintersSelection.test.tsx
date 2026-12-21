@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Printers from './Printers'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import { applyTheme } from '../../hooks/themePreferences'
 import { bulkOps } from '../../api'
 import { bulkNames, testBulkUpdatePage } from '../../test/bulkUpdateCases'
@@ -37,15 +39,31 @@ it.each(['classic', 'foundry'] as const)('%s printer selection retains its name 
   expect(checkbox).not.toBeChecked()
 })
 
+function showBulkPrinters() {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+  client.setQueryData(['auth', 'me'], { role: 'admin' })
+  client.setQueryData(['printers', null], bulkNames.map((name, i) => ({ id: 41 + i, name, api_type: 'bambu', is_active: true, filament_slots: [], tags: [] })))
+  render(<QueryClientProvider client={client}><MemoryRouter><I18nProvider localOnly><Printers /></I18nProvider></MemoryRouter></QueryClientProvider>)
+}
+
+it.each([1, 2])('reports %i updated printers in German', async affected => {
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  vi.spyOn(bulkOps, 'printers').mockResolvedValue({ status: 'ok', affected })
+  showBulkPrinters()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Alle auswählen' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren' }))
+  await waitFor(() => expect(notices.partial).toHaveBeenCalledWith(
+    `${affected} Drucker aktualisiert. Unverändert: ${3 - affected}.\n${3 - affected}: Kein Grund angegeben.`, expect.anything(),
+  ))
+})
+
 testBulkUpdatePage({
   item: 'printer', action: 'Disable', notices,
   checkbox: name => screen.getByRole('checkbox', { name: `Select ${name}` }),
   mount: async (affected, skips) => {
     vi.spyOn(bulkOps, 'printers').mockResolvedValue({ status: 'ok', affected, skipped: skips.map(({ id, detail }) => ({ printer_id: id, detail })) })
-    const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-    client.setQueryData(['auth', 'me'], { role: 'admin' })
-    client.setQueryData(['printers', null], bulkNames.map((name, i) => ({ id: 41 + i, name, api_type: 'bambu', is_active: true, filament_slots: [], tags: [] })))
-    render(<QueryClientProvider client={client}><MemoryRouter><Printers /></MemoryRouter></QueryClientProvider>)
+    showBulkPrinters()
     await screen.findByRole('checkbox', { name: 'Select Birch' })
   },
 })

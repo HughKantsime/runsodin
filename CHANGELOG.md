@@ -58,6 +58,7 @@ All notable changes to O.D.I.N. are documented here.
 - A Bambu printer that is printing no longer shows its stage as Idle, and no longer appears under the Idle filter on the Printers page.
 - When a submission cannot be corrected because a print is being sent, ODIN now says where an administrator can release it.
 - Live updates now come back on their own after the server refuses one connection attempt while you are still signed in.
+- Bulk updates on printers and jobs now report their result in your language.
 - In Classic and Foundry, screen readers now announce the Branding tabs on phones and the Vigil AI Auto-pause and Collect data checkboxes are larger. In Classic, the Vigil AI Save button, the detection labels and the selected Branding tab are easier to read. The Branding preview now shows buttons as they will really look in Classic and Foundry.
 - Pause and Stop now work on a Bambu rack printer that ODIN could not identify, and Vigil can pause it. Everything else on such a printer stays monitoring only.
 - Kobra S1 slots now show “Ran out” instead of the old filament colour. If a print needs that slot, ODIN tells you which slot to reload before sending the file.

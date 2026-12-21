@@ -7,6 +7,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import Jobs from './Jobs'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import wire from '../../test-fixtures/certDops-bulk-jobs-wire.json'
 
 import { bulkNames, testBulkUpdatePage } from '../../test/bulkUpdateCases'
@@ -34,7 +36,7 @@ const clients: QueryClient[] = []
 function show() {
   const c = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(c)
   c.setQueryData(['auth', 'me'], { id: 3, role: 'admin', group_id: null })
-  return render(<QueryClientProvider client={c}><MemoryRouter><Jobs /></MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={c}><MemoryRouter><I18nProvider localOnly><Jobs /></I18nProvider></MemoryRouter></QueryClientProvider>)
 }
 function bulkCalls() { return transport.mock.calls.filter(([url]) => String(url).endsWith('/jobs/bulk-update')) }
 async function selectBoth() {
@@ -95,6 +97,45 @@ describe('F04-4.3-05 / F19-19.2-01 multi-select bulk job toolbar', () => {
     expect(JSON.parse(init.body)).toEqual(wire[action].request)
     await waitFor(() => expect(h.success).toHaveBeenCalledWith(toastText))
     await waitFor(() => expect(screen.queryByText('2 selected')).not.toBeInTheDocument())
+  })
+})
+
+describe('German bulk results', () => {
+  beforeEach(async () => {
+    await loadLocale('de')
+    localStorage.setItem('odin-locale', 'de')
+  })
+  afterEach(() => localStorage.removeItem('odin-locale'))
+
+  async function reschedule(count: number) {
+    h.list.mockResolvedValue(Array.from({ length: count }, (_, i) => ({ ...wire.jobs[0], id: i + 1 })))
+    show()
+    await screen.findAllByText('Owned ordinary batch')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alle Jobs auswählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Neu planen' }))
+  }
+
+  it.each([[1, 'Job'], [2, 'Jobs']] as const)('reports %i updated jobs', async (affected, noun) => {
+    transport.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'ok', affected, skipped: 3 - affected })))
+    await reschedule(3)
+    await waitFor(() => expect(h.partial).toHaveBeenCalledWith(
+      `${affected} ${noun} aktualisiert. Unverändert: ${3 - affected}.\n${3 - affected}: Kein Grund angegeben.`, expect.anything(),
+    ))
+  })
+
+  it('translates the network error for the first batch', async () => {
+    transport.mockRejectedValueOnce(new TypeError())
+    await reschedule(2)
+    await waitFor(() => expect(h.error).toHaveBeenCalledWith('Neuplanung mehrerer Jobs fehlgeschlagen: Netzwerkfehler. Verbindung prüfen und erneut versuchen.'))
+  })
+
+  it('translates the result and network error when the next batch fails', async () => {
+    transport.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'ok', affected: 100, skipped: 0 })))
+      .mockRejectedValueOnce(new TypeError())
+    await reschedule(101)
+    await waitFor(() => expect(h.error).toHaveBeenCalledWith(
+      '100 Jobs aktualisiert. Unverändert: 0.\nDie nächste Gruppe konnte nicht aktualisiert werden. Netzwerkfehler. Verbindung prüfen und erneut versuchen.', expect.anything(),
+    ))
   })
 })
 

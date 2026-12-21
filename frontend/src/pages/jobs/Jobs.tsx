@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { requestMessage } from '../../i18n/requestError'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
 import Table from '../../components/ui/Table'
@@ -172,7 +173,7 @@ function JobQueue() {
 
   const bulkAction = useMutation({
     mutationFn: ({ action, extra }: { action: string; extra?: Record<string, unknown> }) => runBulkUpdate({
-      item: 'job', selected: selectedJobs, setSelected: setSelectedJobs, batchSize: BULK_BATCH,
+      item: 'job', t, selected: selectedJobs, setSelected: setSelectedJobs, batchSize: BULK_BATCH,
       send: ids => bulkOps.jobs(ids, action, extra),
       nameOf: id => {
         const job = deepJob?.id === id ? deepJob : jobsData?.find(job => job.id === id)
@@ -189,7 +190,7 @@ function JobQueue() {
     // An earlier batch may already have been applied: show the real state.
     onError: (err, vars) => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      const error = err.message
+      const error = requestMessage(err, t)
       toast.error({
         reschedule: t('jobs.bulk_reschedule', { error }), cancel: t('jobs.bulk_cancel', { error }),
         delete: t('jobs.bulk_delete', { error }), set_priority: t('jobs.bulk_priority', { error }),
