@@ -83,6 +83,7 @@ def http_request(url: str, method: str = "GET", headers: dict = None,
             pin = pinned_device_destination(url)
             pin.__enter__()
         except DeviceHostUnresolved:
+            log.warning("Smart plug host could not be resolved")
             return 0, "HTTP request failed"
         except DeviceDestinationBlocked:
             log.warning("Smart plug destination blocked by device policy")
