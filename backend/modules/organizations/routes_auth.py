@@ -521,7 +521,7 @@ async def _log_ws_refusal(request: Request):
             ) else "authentication_refused"
         else:
             raise
-        log.info("WS token refused user_id=%s status=%s code=%s", user_id if user_id is not None else "unknown", exc.status_code, code)
+        log.info("Live updates connection refused user_id=%s status=%s code=%s", user_id if user_id is not None else "unknown", exc.status_code, code)
         raise
 
 

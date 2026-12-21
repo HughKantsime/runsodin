@@ -90,11 +90,11 @@ def test_ws_refusal_logged_once_without_changing_response(stage, monkeypatch, ca
     if stage == 'anonymous':
         assert response.status_code == 401
         assert response.json() == {'detail': 'Not authenticated'}
-        expected = 'WS token refused user_id=unknown status=401 code=Not authenticated'
+        expected = 'Live updates connection refused user_id=unknown status=401 code=Not authenticated'
     else:
         assert response.status_code == refusal.status_code
         assert response.json() == {'detail': refusal.detail}
         who = 'unknown' if stage == 'printer_lock' else 17
-        expected = f'WS token refused user_id={who} status={refusal.status_code} code={refusal.detail["code"]}'
+        expected = f'Live updates connection refused user_id={who} status={refusal.status_code} code={refusal.detail["code"]}'
     assert [r.getMessage() for r in caplog.records
             if r.name == routes_auth.log.name and r.levelno == logging.INFO] == [expected]
