@@ -22,7 +22,9 @@ async function refresh() {
 function subscribe(notify: () => void) {
   listeners.add(notify)
   if (listeners.size === 1) {
-    void refresh()
+    // Strict Mode can discard the first subscription before the mount completes.
+    const subscribed = generation
+    queueMicrotask(() => { if (generation === subscribed) void refresh() })
     timer = setInterval(refresh, 10000)
     window.addEventListener('odin:alerts-changed', refresh)
   }

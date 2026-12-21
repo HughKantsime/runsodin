@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => vi.fn())
 vi.mock('./api', () => ({ fetchAPI: api }))
 vi.mock('./BrandingContext', () => ({ BrandingProvider: ({ children }) => children }))
-vi.mock('./LicenseContext', () => ({ LicenseProvider: ({ children }) => children }))
+vi.mock('./LicenseContext', () => ({ LicenseProvider: ({ children }) => children, useLicense: () => ({ hasFeature: () => false }) }))
 vi.mock('./contexts/OrgContext', () => ({ OrgProvider: ({ children }) => children }))
 vi.mock('./components/auth/OIDCBootstrap', () => ({ default: ({ children }) => children }))
 

@@ -30,23 +30,29 @@ const LEGACY_SENSITIVE_KEYS = [
   'reset_token',
 ]
 
+export const PRINCIPAL_CHANGED = 'odin:principal-changed'
+let revision = 0
 let currentUser: CachedUser | null = null
 let permissions: PermissionsConfig | null = null
 
 export function purgeLegacySensitiveStorage(): void {
   if (typeof window === 'undefined') return
-  for (const key of LEGACY_SENSITIVE_KEYS) {
-    window.localStorage.removeItem(key)
-    window.sessionStorage.removeItem(key)
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name]
+      for (const key of LEGACY_SENSITIVE_KEYS) storage.removeItem(key)
+    } catch { /* Blocked storage must not prevent in-memory sign-out. */ }
   }
 }
 
 export async function clearSensitiveBrowserState(): Promise<void> {
+  revision++
   currentUser = null
   permissions = null
   purgeLegacySensitiveStorage()
 
   if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
   if ('caches' in window) {
     const names = await window.caches.keys()
     await Promise.all(names.map((name) => window.caches.delete(name)))
@@ -81,6 +87,7 @@ export function canDo(action: string): boolean {
 }
 
 export async function refreshPermissions(meResponse?: Response): Promise<PermissionsConfig | null> {
+  const request = ++revision
   purgeLegacySensitiveStorage()
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -88,17 +95,18 @@ export async function refreshPermissions(meResponse?: Response): Promise<Permiss
       meResponse ?? fetch('/api/auth/me', { headers, credentials: 'include' }),
       fetch('/api/permissions', { headers, credentials: 'include' }),
     ])
-    if (!meRes.ok || !permRes.ok) {
-      await clearSensitiveBrowserState()
-      return null
-    }
+    if (!meRes.ok || !permRes.ok) throw new Error('Not authenticated')
     const me = await meRes.json()
     const data = await permRes.json()
+    if (!data) throw new Error('Permissions unavailable')
+    if (request !== revision) return null
     currentUser = { id: me.id, group_id: me.group_id ?? null, username: me.username, role: me.role,
       has_local_password: me.has_local_password }
     permissions = data
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
     return data
   } catch {
+    if (request !== revision) return null
     await clearSensitiveBrowserState()
     return null
   }

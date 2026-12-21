@@ -340,7 +340,6 @@ def test_malformed_material_record_does_not_block_outcome(client, review_db, val
 
 @pytest.mark.parametrize('linked', [True, False])
 def test_success_rate_and_hours_follow_outcome(client, review_db, monkeypatch, linked):
-    import asyncio
     from modules.reporting.routes import analytics
     monkeypatch.setattr(analytics, 'get_spoolman_url', lambda db: None)
     if not linked:
@@ -350,7 +349,7 @@ def test_success_rate_and_hours_follow_outcome(client, review_db, monkeypatch, l
     review_db.commit()
     def stats():
         review_db.expire_all()
-        result = asyncio.run(analytics.get_stats(db=review_db, current_user={'id': 3, 'role': 'admin', 'group_id': 1}, days=365))
+        result = analytics.get_stats(db=review_db, current_user={'id': 3, 'role': 'admin', 'group_id': 1}, days=365)
         return next(row for row in result['printer_stats'] if row['id'] == 9)
     before = stats()
     # Unlinking the print leaves the stopped job as a separate record in this
