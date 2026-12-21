@@ -510,7 +510,7 @@ async def _log_ws_refusal(request: Request):
         user_id = getattr(request.state, "ws_user_id", actor.get("id"))
         if isinstance(exc, LicenseLockError):
             code = exc.detail["code"]
-            if user_id is None:
+            if user_id is None and exc.detail.get("resource_type") == "user":
                 user_id = exc.detail.get("resource_id")
         elif exc.status_code in (401, 403, 503):
             # Only emit fixed authentication details, never arbitrary request data.

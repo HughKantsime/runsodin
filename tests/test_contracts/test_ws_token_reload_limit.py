@@ -51,7 +51,7 @@ def test_reload_budget_is_shared_by_accounts_on_the_same_ip(monkeypatch):
         limiter._storage.reset()
 
 
-@pytest.mark.parametrize('stage', ['anonymous', 'authentication', 'issuance', 'unavailable'])
+@pytest.mark.parametrize('stage', ['anonymous', 'authentication', 'issuance', 'unavailable', 'printer_lock'])
 def test_ws_refusal_logged_once_without_changing_response(stage, monkeypatch, caplog):
     from core import license_lock
     from core.db import get_db
@@ -60,11 +60,14 @@ def test_ws_refusal_logged_once_without_changing_response(stage, monkeypatch, ca
 
     if stage == 'unavailable':
         refusal = license_lock.LicenseLockError('license_policy_unavailable', status=503)
+    elif stage == 'printer_lock':
+        # A lock on something other than a user must not be logged as a user id.
+        refusal = license_lock.LicenseLockError('license_printer_locked', resource_id=9, resource_type='printer')
     else:
         refusal = license_lock.LicenseLockError('license_user_locked', resource_id=17, revision=3)
 
     def principal():
-        if stage == 'authentication':
+        if stage in ('authentication', 'printer_lock'):
             raise refusal
         return None if stage == 'anonymous' else {'id': 17}
 
@@ -91,6 +94,7 @@ def test_ws_refusal_logged_once_without_changing_response(stage, monkeypatch, ca
     else:
         assert response.status_code == refusal.status_code
         assert response.json() == {'detail': refusal.detail}
-        expected = f'WS token refused user_id=17 status={refusal.status_code} code={refusal.detail["code"]}'
+        who = 'unknown' if stage == 'printer_lock' else 17
+        expected = f'WS token refused user_id={who} status={refusal.status_code} code={refusal.detail["code"]}'
     assert [r.getMessage() for r in caplog.records
             if r.name == routes_auth.log.name and r.levelno == logging.INFO] == [expected]

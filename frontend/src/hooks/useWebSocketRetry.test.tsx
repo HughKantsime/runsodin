@@ -130,6 +130,23 @@ describe('live updates token retry', () => {
     expect(sockets).toHaveLength(0)
   })
 
+  it('ignores a session check that finishes after unmount', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const session = new Promise<ReturnType<typeof reply>>((res) => { resolve = res })
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply(403)).mockReturnValueOnce(session)
+    vi.stubGlobal('fetch', fetchMock)
+    const { unmount } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    unmount()
+    await act(async () => { resolve(reply(200)) })
+    expect(sockets).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    await settle(120000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sockets).toHaveLength(0)
+  })
+
   it('ignores a token body that finishes decoding after unmount', async () => {
     let resolve!: (value: { token: string }) => void
     const body = new Promise<{ token: string }>((res) => { resolve = res })
