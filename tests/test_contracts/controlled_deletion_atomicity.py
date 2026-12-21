@@ -10,7 +10,7 @@ def deletion_is_atomic(root):
             (helper_path, 'redact_deleted_job_history'),
             ('modules/jobs/bulk_deletion.py', 'delete_bulk_jobs'),
             ('modules/jobs/services.py', 'delete_org_jobs'),
-            ('modules/system/routes_config.py', 'run_retention_cleanup')},
+            ('core/retention_cleanup.py', 'run_retention_cleanup')},
         'redact_deleted_job_history': {('modules/jobs/routes/jobs_crud.py', 'delete_job')},
         'delete_bulk_jobs': {('modules/jobs/routes/jobs_crud.py', 'bulk_update_jobs')},
         'delete_org_jobs': {('modules/organizations/routes.py', 'delete_org'),

@@ -129,7 +129,19 @@ export interface AdminLogEntry {
   source: string;
 }
 
+export interface AutomaticRetentionRun {
+  date: string;
+  farm_timezone: string;
+  started_at: string;
+  finished_at?: string;
+  state: 'running' | 'ok' | 'partial' | 'conflict' | 'failed';
+  deleted?: Record<string, number>;
+  refused?: string[];
+}
+
 export interface RetentionConfig {
+  auto_cleanup?: boolean;
+  last_auto_run?: AutomaticRetentionRun | null;
   completed_jobs_days: number;
   audit_logs_days: number;
   timelapses_days: number;

@@ -42,14 +42,15 @@ def test_defaults_and_ttl_configurable_for_each_of_four_data_types(odin):
     r = o.get("/api/config/retention", headers=o.H)
     assert r.status_code == 200
     o.wire["get_defaults"] = r.json()
-    assert r.json() == {"completed_jobs_days": 0, "audit_logs_days": 365, "timelapses_days": 30, "alert_history_days": 90}
+    assert r.json() == {"completed_jobs_days": 0, "audit_logs_days": 365, "timelapses_days": 30, "alert_history_days": 90,
+                        "auto_cleanup": False, "last_auto_run": None}
     body = {"completed_jobs_days": 30, "audit_logs_days": 90, "timelapses_days": 7, "alert_history_days": 10}
     r = o.put("/api/config/retention", headers=o.H, json=body)
-    assert r.status_code == 200 and r.json() == body
+    assert r.status_code == 200 and r.json() == {**body, "auto_cleanup": False}
     o.wire["put_result"] = r.json()
-    assert o.get("/api/config/retention", headers=o.H).json() == body
+    assert o.get("/api/config/retention", headers=o.H).json() == {**body, "auto_cleanup": False, "last_auto_run": None}
     stored = json.loads(o.sql("SELECT value FROM system_config WHERE key='data_retention'")[0][0])
-    assert stored == body
+    assert stored == {**body, "auto_cleanup": False}
 
 
 @pytest.mark.parametrize("bad", [{"audit_logs_days": 89}, {"audit_logs_days": -1}, {"alert_history_days": None}, {"completed_jobs_days": "x"}])

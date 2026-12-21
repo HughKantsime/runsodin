@@ -221,7 +221,7 @@ def test_only_known_consumers_compare_bookkeeping_times():
                     assert "AuditLog.timestamp >= row.last_used_at" in line
                 comparisons.add(name)
     assert comparisons == {
-        "core/dependencies.py", "modules/system/routes_config.py",
+        "core/dependencies.py", "core/retention_cleanup.py",
         # BiometricToken.last_used_at is written at rotation and never throttled.
         "modules/push/routes/biometric.py",
     }, comparisons

@@ -555,6 +555,8 @@ def create_app() -> FastAPI:
         hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop))
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance())
+        from modules.system.retention_job import run as nightly_retention
+        retention_task = asyncio.create_task(nightly_retention())
         # Raises maintenance due-soon / overdue alerts once per stage change (hourly).
         from modules.system.maintenance_alerts import run as maintenance_alerts
         maintenance_alert_task = asyncio.create_task(maintenance_alerts())
@@ -591,13 +593,14 @@ def create_app() -> FastAPI:
         outbox_task.cancel()
         hook_task.cancel()
         audit_task.cancel()
+        retention_task.cancel()
         maintenance_alert_task.cancel()
         demand_alert_task.cancel()
         shopify_task.cancel()
         offline_task.cancel()
         temperature_task.cancel()
         pause_reminder_task.cancel()
-        await asyncio.gather(hook_task, audit_task, maintenance_alert_task, demand_alert_task, shopify_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
+        await asyncio.gather(hook_task, audit_task, retention_task, maintenance_alert_task, demand_alert_task, shopify_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
     # FastAPI instance

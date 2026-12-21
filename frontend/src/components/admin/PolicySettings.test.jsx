@@ -59,7 +59,7 @@ it('saves explicit zero and blocks cleanup until changed policy is saved',async(
   fireEvent.change(inputs[0],{target:{value:'0'}})
   expect(screen.getByRole('button',{name:'Run Cleanup Now'})).toBeDisabled()
   fireEvent.click(screen.getByRole('button',{name:'Save Policy'}))
-  await waitFor(()=>expect(retention.set).toHaveBeenCalledWith({completed_jobs_days:0,audit_logs_days:365,timelapses_days:60,alert_history_days:90}))
+  await waitFor(()=>expect(retention.set).toHaveBeenCalledWith({auto_cleanup:false,completed_jobs_days:0,audit_logs_days:365,timelapses_days:60,alert_history_days:90}))
   await waitFor(()=>expect(screen.getByRole('button',{name:'Run Cleanup Now'})).not.toBeDisabled())
 })
 it('does not call cleanup when confirmation is canceled',async()=>{
