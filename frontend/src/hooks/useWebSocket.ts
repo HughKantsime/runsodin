@@ -58,7 +58,9 @@ export default function useWebSocket() {
         const data = await res.json()
         wsToken = data.token || ''
       } else if (res.status === 401 || res.status === 403) {
-        signedOut = true
+        if (stopped.current) return
+        const session = await fetch('/api/auth/me', { credentials: 'include' })
+        signedOut = session.status === 401 || session.status === 403
       }
     } catch {}
     if (stopped.current) return
@@ -68,7 +70,7 @@ export default function useWebSocket() {
     if (!wsToken) {
       // No token (rate limited, server restarting, network blip): try again later, backing
       // off from 5 s to 60 s, so the page gets its live updates back without a reload.
-      // A refused session (401/403) is not retried: the app is about to show the sign-in page.
+      // Stop only if /auth/me also refuses the session (401/403).
       if (!signedOut) {
         const delay = tokenRetryDelayMs(tokenFailures.current)
         tokenFailures.current += 1
