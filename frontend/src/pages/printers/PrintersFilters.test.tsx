@@ -2,17 +2,18 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import wire from '../../test-fixtures/cert-A-printers-wire.json'
 import Printers from './Printers'
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, atPrinterLimit: () => false }) }))
 vi.mock('../../permissions', () => ({ canDo: () => false, canAccessPage: () => false, getCurrentUser: () => null }))
 beforeEach(() => { sessionStorage.clear(); localStorage.clear() })
 afterEach(cleanup)
 const base = { nickname: null, model: 'Synthetic model', is_active: true, last_seen: new Date().toISOString(), gcode_state: 'IDLE', print_stage: 'Idle', filament_slots: [], tags: [] }
-function page(activeState = 'RUNNING') {
+function page(activeState = 'RUNNING', activeStage = 'Heating', activeType = 'moonraker') {
  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
  client.setQueryData(['printers', null], [
   { ...base, id: 1, name: 'Zulu', nickname: 'Workshop', api_type: 'bambu', tags: ['business'] },
-  { ...base, id: 2, name: 'Alpha', api_type: 'moonraker', tags: ['home'], gcode_state: activeState, print_stage: 'Heating' },
+  { ...base, id: 2, name: 'Alpha', api_type: activeType, tags: ['home'], gcode_state: activeState, print_stage: activeStage },
   { ...base, id: 3, name: 'Offline', api_type: 'bambu', gcode_state: 'OFFLINE', print_stage: 'Printing' },
  ])
  return render(<QueryClientProvider client={client}><MemoryRouter><Printers /></MemoryRouter></QueryClientProvider>)
@@ -34,6 +35,15 @@ it('searches nicknames without case sensitivity, combines type/tag filters and s
 it.each(['RUNNING', 'PAUSE'])('printing filter uses current online %s state rather than stale or incidental stages', state => {
  page(state)
  fireEvent.change(screen.getByLabelText('Filter printers by status'), { target: { value: 'printing' } })
+ expect(names()).toEqual(['Alpha'])
+})
+it('shows a running Bambu printer under Printing and only the idle printer under Idle', () => {
+ const bambu = wire.printers[0]
+ page(bambu.gcode_state, bambu.print_stage, bambu.api_type)
+ const status = screen.getByLabelText('Filter printers by status')
+ fireEvent.change(status, { target: { value: 'idle' } })
+ expect(names()).toEqual(['Zulu'])
+ fireEvent.change(status, { target: { value: 'printing' } })
  expect(names()).toEqual(['Alpha'])
 })
 it('preserves card-size preference and filter choices across remount', () => {
