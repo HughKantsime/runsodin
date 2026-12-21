@@ -67,7 +67,7 @@ DEFAULT_PREFERENCES = [
     {"alert_type": AlertType.PRINT_CANCELLED, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.PRINT_FAILED, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.PRINTER_ERROR, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
-    {"alert_type": AlertType.SPOOL_LOW, "in_app": True, "browser_push": False, "email": False, "threshold_value": 100.0},
+    {"alert_type": AlertType.SPOOL_LOW, "in_app": True, "browser_push": False, "email": False, "threshold_value": None},
     {"alert_type": AlertType.MAINTENANCE_OVERDUE, "in_app": True, "browser_push": False, "email": False, "threshold_value": None},
     {"alert_type": AlertType.JOB_SUBMITTED, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.JOB_APPROVED, "in_app": True, "browser_push": False, "email": False, "threshold_value": None},

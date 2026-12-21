@@ -91,3 +91,11 @@ it('a balance known only as a percentage shows the percentage, never "undefinedg
   expect(view.container).toHaveTextContent('45% / 1000g')
   expect(view.container).not.toHaveTextContent('undefined')
 })
+
+it.each([[174, true], [175, false], [176, false]] as const)(
+  'uses the server warning at %i g even when less than 20 percent remains', (grams, low) => {
+    const view = card({ ...base, remaining_weight_g: grams, low_stock_threshold_g: 175, percent_remaining: grams / 10, is_low_stock: low })
+    expect(screen.getByRole('progressbar').firstElementChild?.classList.contains('bg-yellow-500')).toBe(low)
+    expect(!!view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBe(low)
+  },
+)

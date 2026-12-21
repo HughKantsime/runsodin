@@ -54,7 +54,7 @@ it('F06-6.2-02 selected spools open one batch label sheet for exactly those ids'
 it('F06-6.4-03 low-stock card and warning follow the server is_low_stock flag', async () => {
   await mount()
   expect(rows.find(s => s.id === 1).is_low_stock).toBe(true)
-  expect(card('Low (<20%)')).toHaveTextContent('1')
+  expect(card('Low on filament')).toHaveTextContent('1')
   expect(screen.getByText('1 spool running low on filament')).toBeInTheDocument()
 })
 
@@ -298,4 +298,12 @@ it('opens the exact archived spool from its printed page code', async () => {
   expect(await screen.findByText('SPL-CERT0003')).toBeVisible()
   expect(screen.queryByText('SPL-CERT0001')).toBeNull()
   expect(screen.getByRole('link', { name: 'Show all spools' })).toHaveAttribute('href', '/spools')
+})
+
+it('does not count a spool at its threshold as low even at 5 percent remaining', async () => {
+  api.list.mockResolvedValue([{ ...rows[0], initial_weight_g: 1000, remaining_weight_g: 50, percent_remaining: 5, is_low_stock: false }])
+  await mount()
+  expect(screen.queryByText(/running low on filament/)).toBeNull()
+  expect(document.querySelector('circle[stroke="var(--status-warning)"]')).toBeNull()
+  expect(card('Low on filament')).toHaveTextContent('0')
 })

@@ -4,6 +4,7 @@ from core.base import SpoolStatus
 from core.enum_filters import enum_filter
 from core.rbac import _get_org_filter, get_org_scope, should_filter_org, check_org_write
 from core.tray_identity import bound_reading
+from core.spool_weight_changes import is_low_stock
 from modules.inventory.catalogue import catalogue_fields
 from modules.inventory.custom_fields import (
     parse_custom_query_filters, filter_spools_by_custom_fields, load_spool_definitions_index,
@@ -74,7 +75,7 @@ def spool_records(db, current_user, request, fields):
             "pa_profile": s.pa_profile,
             "low_stock_threshold_g": s.low_stock_threshold_g,
             "spoolman_spool_id": s.spoolman_spool_id,
-            "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
+            "is_low_stock": is_low_stock(s.remaining_weight_g, s.low_stock_threshold_g),
             **spool_length_fields(s),
             "custom_fields": defs_index.project(s),
             "tags": tags_map.get(s.id, []),

@@ -15,6 +15,7 @@ from core.print_payload import canonical_loaded_material, canonical_material
 from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
 from core.spool_seals import break_spool_seal, seal_key
+from core.spool_weight_changes import is_low_stock, spool_threshold
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot
 
@@ -60,16 +61,14 @@ def spool_seal_refusal(db, spool_id):
 def low_stock_rows(spools, custom_fields_for=None):
     result = []
     for s in spools:
-        threshold = s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50
-        remaining = s.remaining_weight_g or 0
-        if remaining < threshold:
+        if is_low_stock(s.remaining_weight_g, s.low_stock_threshold_g):
             result.append({
                 "id": s.id,
                 "filament_brand": s.filament.brand if s.filament else None,
                 "filament_name": s.filament.name if s.filament else None,
                 "filament_material": s.filament.material if s.filament else None,
-                "remaining_weight_g": remaining,
-                "low_stock_threshold_g": threshold,
+                "remaining_weight_g": s.remaining_weight_g or 0,
+                "low_stock_threshold_g": spool_threshold(s.low_stock_threshold_g),
                 "location_printer_id": s.location_printer_id,
                 "custom_fields": custom_fields_for(s) if custom_fields_for else {},
             })

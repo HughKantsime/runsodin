@@ -13,7 +13,7 @@ from core.rbac import should_filter_org, require_action
 from typing import Optional
 import logging
 
-from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
+from core.spool_weight_changes import clear_spool_crossings, is_low_stock, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -254,7 +254,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
         "pa_profile": spool.pa_profile,
         "low_stock_threshold_g": spool.low_stock_threshold_g,
         "spoolman_spool_id": spool.spoolman_spool_id,
-        "is_low_stock": (spool.remaining_weight_g or 0) < (spool.low_stock_threshold_g if spool.low_stock_threshold_g is not None else 50),
+        "is_low_stock": is_low_stock(spool.remaining_weight_g, spool.low_stock_threshold_g),
         **spool_length_fields(spool),
         "custom_fields": defs_index.project(spool),
         "tags": tags_for_spool(db, spool.id),

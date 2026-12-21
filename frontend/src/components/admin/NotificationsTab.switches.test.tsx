@@ -117,3 +117,21 @@ it('gives every rendered switch an accessible name, including temperature alerts
   await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(45))
   for (const control of screen.getAllByRole('switch')) expect(control).toHaveAccessibleName()
 })
+
+it('lets a person switch back from a saved threshold to each spool’s threshold', async () => {
+  render(<NotificationsTab />)
+  const control = await screen.findByRole('checkbox', { name: 'Use a personal threshold for all spools' })
+  expect(control).toBeChecked()
+  expect(screen.getByRole('slider', { name: 'Spool Low threshold' })).toHaveValue('100')
+  fireEvent.click(control)
+  expect(screen.queryByRole('slider', { name: 'Spool Low threshold' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await screen.findByText('Preferences saved!')
+  const request = vi.mocked(fetch).mock.calls.find(([url, init]) => url === '/api/alert-preferences' && init?.method === 'PUT')
+  expect(JSON.parse(String(request?.[1]?.body)).preferences).toContainEqual({
+    alert_type: 'spool_low', in_app: false, browser_push: true, email: true, threshold_value: null,
+  })
+  fireEvent.click(control)
+  fireEvent.change(screen.getByRole('slider', { name: 'Spool Low threshold' }), { target: { value: '250' } })
+  expect(screen.getByText('250g')).toBeVisible()
+})

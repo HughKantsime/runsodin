@@ -266,8 +266,7 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
 
   // Summary stats
   const activeSpools = allSpools?.filter(s => s.status === 'active') || []
-  // Low = below the spool's server-side threshold (is_low_stock) or under 20% remaining.
-  const lowSpools = activeSpools.filter(s => s.is_low_stock === true || s.percent_remaining < 20)
+  const lowSpools = activeSpools.filter(s => s.is_low_stock === true)
   const loadedSpools = activeSpools.filter(s => s.location_printer_id)
 
   if (searchParams.get('view') === 'label-designer' && canDo('spools.edit')) {

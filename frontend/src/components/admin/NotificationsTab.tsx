@@ -87,7 +87,7 @@ export default function NotificationsTab() {
         const types = ['print_started', 'print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start']
         const prefs = types.map(type => {
           const existing = data.find(p => p.alert_type.toLowerCase() === type)
-          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: !['print_started', 'first_layer_done'].includes(type), browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
+          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: !['print_started', 'first_layer_done'].includes(type), browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: null }
         })
         setAlertPrefs(prefs)
       } catch (err) {
@@ -101,7 +101,7 @@ export default function NotificationsTab() {
           { alert_type: 'print_failed', in_app: true, browser_push: true, email: false, threshold_value: null },
           { alert_type: 'printer_error', in_app: true, browser_push: true, email: false, threshold_value: null },
           { alert_type: 'printer_offline', in_app: true, browser_push: true, email: false, threshold_value: null },
-          { alert_type: 'spool_low', in_app: true, browser_push: false, email: false, threshold_value: 100 },
+          { alert_type: 'spool_low', in_app: true, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'maintenance_overdue', in_app: true, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'first_layer_done', in_app: false, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'bed_cooled', in_app: true, browser_push: false, email: false, threshold_value: 40 },
@@ -461,19 +461,24 @@ export default function NotificationsTab() {
                     {/* Threshold for spool_low */}
                     {typeKey === 'spool_low' && (
                       <div className="mt-3 pt-3 border-t border-[var(--brand-border)] ml-6 md:ml-0">
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap max-sm:whitespace-normal">{t('notify.label_threshold', { label: meta.label })}</label>
+                        <label className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)]">
+                          <input type="checkbox" checked={pref.threshold_value != null}
+                            onChange={e => setThreshold(pref.alert_type, e.target.checked ? 100 : null)} />
+                          {t('notify.personal_spool_threshold')}
+                        </label>
+                        {pref.threshold_value != null && <div className="mt-2 flex items-center gap-3 flex-wrap">
+                          <span className="text-xs text-[var(--brand-text-secondary)]">{t('notify.label_threshold', { label: meta.label })}</span>
                           <input aria-label={t('notify.threshold_input', { label: meta.label })}
                             type="range"
                             min="50"
                             max="500"
                             step="25"
-                            value={pref.threshold_value || 100}
+                            value={pref.threshold_value}
                             onChange={(e) => setThreshold(pref.alert_type, parseInt(e.target.value))}
                             className="flex-1 min-w-20 accent-[var(--brand-primary)] max-w-[200px]"
                           />
-                          <span className="text-sm font-mono text-[var(--brand-primary)] w-14 text-right">{pref.threshold_value || 100}g</span>
-                        </div>
+                          <span className="text-sm font-mono text-[var(--brand-primary)] w-14 text-right">{pref.threshold_value}g</span>
+                        </div>}
                       </div>
                     )}
                   </div>
