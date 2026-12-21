@@ -105,6 +105,15 @@ class ConnectionManager:
         audience = list(self.active)
         if not audience:
             return
+        displays = [(ws, p) for ws, p in audience if p.get("_auth_kind") == "display"]
+        if displays:
+            from core.display_session import expired_sockets
+            try:
+                expired = await asyncio.to_thread(expired_sockets, displays)
+            except Exception:
+                expired = [ws for ws, _ in displays]
+            await asyncio.gather(*(self.close(ws, 4001, "Display link expired") for ws in expired))
+            audience = [(ws, p) for ws, p in audience if ws not in expired]
         from core.license_lock import user_allowed
         try:
             policy = await asyncio.to_thread(self.policy_snapshot)
@@ -123,6 +132,8 @@ class ConnectionManager:
 
     @staticmethod
     def _can_receive(principal: dict, user_ids: set[int] | None, org_id: int | None, shared: bool) -> bool:
+        if principal.get("_auth_kind") == "display" and user_ids is not None:
+            return False
         if user_ids is not None:
             return principal.get("id") in user_ids
         if shared or org_id is None:
@@ -155,7 +166,7 @@ class ConnectionManager:
                 or (p.get("role") in roles and cls._can_receive(p, None, printer.org_id, printer.shared))]
 
     @staticmethod
-    def _printer_scope(message: dict) -> tuple[int | None, bool]:
+    def _printer_scope(message: dict, *, active_only=False) -> tuple[int | None, bool]:
         printer_id = message.get("data", {}).get("printer_id")
         if printer_id is None:
             return None, False
@@ -164,10 +175,10 @@ class ConnectionManager:
 
             with SessionLocal() as db:
                 row = db.execute(
-                    text("SELECT org_id, shared FROM printers WHERE id = :id"),
+                    text("SELECT org_id, shared, is_active FROM printers WHERE id = :id"),
                     {"id": printer_id},
                 ).fetchone()
-            if not row:
+            if not row or (active_only and not row.is_active):
                 return -1, False
             return row[0], bool(row[1])
         except Exception:
@@ -211,6 +222,16 @@ class ConnectionManager:
         dead = []
         delivered = 0
         connections = list(self.active)
+        if any(p.get("_auth_kind") == "display" for _, p in connections):
+            # A wall screen never inherits personal or staff event audiences.
+            printer_id = (message.get("data") or {}).get("printer_id")
+            telemetry = message.get("type") in ("printer_telemetry", "printer_status", "printer.state_changed",
+                                                 "printer.connected", "printer.disconnected")
+            target = None
+            if telemetry and printer_id is not None and user_ids is None:
+                target = await asyncio.to_thread(self._printer_scope, message, active_only=True)
+            connections = [(ws, p) for ws, p in connections if p.get("_auth_kind") != "display"
+                           or (target and self._can_receive(p, None, *target))]
         if message.get("type") == "job_schedule_changed" and audience.get("printer_id") is not None:
             connections = await asyncio.to_thread(self._timeline_connections, connections, audience["printer_id"], org_id)
         from core.controlled_events import audience_messages

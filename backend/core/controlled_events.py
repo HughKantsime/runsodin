@@ -95,7 +95,7 @@ def audience_messages(principals, message):
         result = []
         by_viewer = {}
         for principal in principals:
-            identity = (principal.get('id'), principal.get('_auth_kind') == 'legacy_global_api_key')
+            identity = (principal.get('id'), principal.get('_auth_kind') in ('legacy_global_api_key', 'display'))
             if identity not in by_viewer:
                 if resolved is None:
                     by_viewer[identity] = {**message, 'data': printer_status(db, data['printer_id'], principal, data)}

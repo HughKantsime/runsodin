@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
 - A line under the top bar now says when live updates are paused and ODIN is reconnecting.
 - In Settings → General, admins can show the tax included in each invoice total without changing what customers pay.
 - In Scheduler Settings, you can skip printers that have been offline for longer than you choose. Existing bookings stay in place. This is off by default.

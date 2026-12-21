@@ -1,3 +1,4 @@
+import type { DisplayClient, DisplayRead } from '../../api/display'
 import { useTranslation } from '../../contexts/I18nContext'
 import ActiveHms from '../../components/printers/ActiveHms'
 import { hmsFaults } from '../../utils/hms'
@@ -43,12 +44,12 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
   )
 }
 
-function TVPrinterCard({ printer }: { printer: any }) {
+function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayClient }) {
   const { t } = useTranslation()
   const online = isOnline(printer)
   const isPrinting = isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0
-  const hasCamera = printer.camera_url && printer.camera_enabled !== false
+  const hasCamera = (!display || display.cameras) && printer.camera_url && printer.camera_enabled !== false
   const progress = printer.mc_percent || 0
   const remaining = printer.mc_remaining_time
   // displayName never returns empty; show a job line only when the printer reports one.
@@ -72,7 +73,11 @@ function TVPrinterCard({ printer }: { printer: any }) {
       className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden flex flex-col"
     >
       {/* Camera thumbnail */}
-      {hasCamera ? (
+      {hasCamera && display ? (
+        <div className="relative aspect-video">
+          <CameraFallback cameraId={printer.id} active displayId={display.id} />
+        </div>
+      ) : hasCamera ? (
         <div className="aspect-video">
           <TVCameraStream cameraId={printer.id} />
         </div>
@@ -117,7 +122,13 @@ function TVPrinterCard({ printer }: { printer: any }) {
   )
 }
 
-export default function TVDashboard() {
+async function displayData<T>(display: DisplayClient, path: DisplayRead): Promise<T> {
+  const result = await display.request(path)
+  if (!result.ok) throw new Error()
+  return result.json()
+}
+
+export default function TVDashboard({ display }: { display?: DisplayClient }) {
   const { t, formatLocale } = useTranslation()
   const navigate = useNavigate()
   const branding = useBranding()
@@ -132,25 +143,28 @@ export default function TVDashboard() {
 
   // Escape to exit
   useEffect(() => {
+    if (display) return
     const handleKey = (e) => {
       if (e.key === 'Escape') navigate('/')
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [navigate])
+  }, [navigate, display])
 
   const autoPageTimerRef = useRef(null)
 
   // Data
   const { data: printerList, isLoading: printersLoading, isError: printersError, refetch: retryPrinters } = useQuery({
     queryKey: ['printers'],
-    queryFn: () => printersApi.list(true),
+    queryFn: (): ReturnType<typeof printersApi.list> => display
+      ? displayData(display, '/printers?active_only=true') : printersApi.list(true),
     refetchInterval: 15000,
   })
 
   const { data: alertSummary, isError: alertsError, isLoading: alertsLoading } = useQuery({
     queryKey: ['alert-summary-tv'],
-    queryFn: alertsApi.summary,
+    queryFn: (): ReturnType<typeof alertsApi.summary> => display
+      ? displayData(display, '/alerts/summary') : alertsApi.summary(),
     refetchInterval: 60000,
   })
 
@@ -204,13 +218,13 @@ export default function TVDashboard() {
               {currentTime.toLocaleDateString(formatLocale, { weekday: 'short', month: 'short', day: 'numeric' })}
             </div>
           </div>
-          <button
+          {!display && <button
             onClick={() => navigate('/')}
             className="p-1.5 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)] transition-colors rounded-md"
             title={t('display.exit')}
           >
             <X size={18} />
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -229,7 +243,7 @@ export default function TVDashboard() {
         ) : (
           <div className="grid gap-3 h-full" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
             {visiblePrinters.map(printer => (
-              <TVPrinterCard key={printer.id} printer={printer} />
+              <TVPrinterCard key={printer.id} printer={printer} display={display} />
             ))}
           </div>
         )}

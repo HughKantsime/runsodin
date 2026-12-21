@@ -150,12 +150,12 @@ export default function APITokenManager({ user }: { user?: User }) {
     }
   }
 
-  const handleRevoke = async (id) => {
-    if (!confirm(t('apiToken.revoke'))) return
+  const handleRevoke = async (id: number, display: boolean) => {
+    if (!confirm(display ? t('tvLink.confirm') : t('apiToken.revoke'))) return
     try {
       await apiTokens.revoke(id)
       setTokens(tokens.filter(token => token.id !== id))
-    } catch { setError(t('apiToken.revoke_failed')) }
+    } catch { setError(display ? t('tvLink.revokeFailed') : t('apiToken.revoke_failed')) }
   }
 
   const copyToken = () => {
@@ -290,14 +290,16 @@ export default function APITokenManager({ user }: { user?: User }) {
       {/* Token list */}
       {tokens.length > 0 ? (
         <div className="space-y-2">
-          {tokens.map(token => (
+          {tokens.map(token => {
+            const display = token.scopes?.includes('display:tv')
+            return (
             <div key={token.id} className="flex flex-wrap items-center justify-between p-3 bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
               <div className="flex-1 min-w-0 max-sm:basis-full max-sm:break-all">
                 <div className="flex flex-wrap items-center gap-2 mb-1">
                   <span className="font-medium text-sm">{token.name}</span>
                   {'owner_username' in token
                     ? <span className="text-xs text-[var(--brand-text-muted)]">{t('apiToken.owner', { name: token.owner_username })}</span>
-                    : <code className="text-xs text-[var(--brand-text-muted)] font-mono">{token.prefix}...</code>}
+                    : !display && <code className="text-xs text-[var(--brand-text-muted)] font-mono">{token.prefix}...</code>}
                 </div>
                 {'arrival' in token && token.arrival && <p className="mb-1 text-sm">
                   {token.arrival === 'library' && t('apiToken.library')}
@@ -305,7 +307,9 @@ export default function APITokenManager({ user }: { user?: User }) {
                 </p>}
                 <div className="flex flex-wrap gap-1">
                   {(token.scopes || []).map(s => (
-                    <span key={s} className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">{s}</span>
+                    <span key={s} className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">
+                      {s === 'display:tv' ? t('tvLink.kind') : s === 'display:cameras' ? t('tvLink.cameras') : s}
+                    </span>
                   ))}
                   {(!token.scopes || token.scopes.length === 0) && (
                     <span className="text-xs text-[var(--brand-text-muted)] italic">{t('apiToken.legacy')}</span>
@@ -322,7 +326,7 @@ export default function APITokenManager({ user }: { user?: User }) {
                   )}
                 </div>
               </div>
-              {isAdmin && token.scopes?.length > 0 && !token.scopes.includes('read:cameras') && !token.scopes.includes('submit:slicer') && (
+              {isAdmin && !display && token.scopes?.length > 0 && !token.scopes.includes('read:cameras') && !token.scopes.includes('submit:slicer') && (
                 token.scopes.includes('write:square_setup') || (!('owner_username' in token) && license.hasFeature('products') && !educationMode &&
                   (!token.expires_at || parseServerDate(token.expires_at).getTime() > now))
               ) && <button
@@ -334,15 +338,16 @@ export default function APITokenManager({ user }: { user?: User }) {
               >
                 {token.scopes.includes('write:square_setup') ? t('apiToken.remove') : t('apiToken.grant')}
               </button>}
-              {!('owner_username' in token) && <button
-                aria-label={t('apiToken.revoke_token', { name: token.name })}
-                onClick={() => handleRevoke(token.id)}
+              {(display || !('owner_username' in token)) && <button
+                aria-label={display ? t('tvLink.revoke', { name: token.name }) : t('apiToken.revoke_token', { name: token.name })}
+                onClick={() => handleRevoke(token.id, display)}
                 className="p-2 rounded hover:bg-red-900/30 text-[var(--brand-text-muted)] hover:text-red-400"
               >
                 <Trash2 size={14} />
               </button>}
             </div>
-          ))}
+            )
+          })}
         </div>
       ) : !showCreate && (
         <p className="text-sm text-[var(--brand-text-muted)] italic">{t('apiToken.empty')}</p>

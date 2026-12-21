@@ -514,6 +514,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ]},
     # Public, login and setup flows
     **{(m, p): _PUBLIC for m, p in [
+        ("POST", "/api/display/session"),
         ("POST", "/api/auth/forgot-password"), ("POST", "/api/auth/login"), ("POST", "/api/auth/mfa/verify"),
         ("POST", "/api/auth/classroom/{connection_id}/login"),
         ("POST", "/api/auth/classroom/{connection_id}/launch"),

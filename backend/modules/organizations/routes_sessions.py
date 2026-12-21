@@ -154,7 +154,7 @@ async def admin_revoke_session(session_id: int, current_user: dict = Depends(req
 
 # ============== Scoped API Tokens ==============
 
-from core.api_token_policy import VALID_SCOPES, can_manage_square, parse_token_scopes, SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE, require_square_setup_available
+from core.api_token_policy import DISPLAY_SCOPES, is_display, VALID_SCOPES, can_manage_square, parse_token_scopes, SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE, require_square_setup_available
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 
@@ -186,6 +186,18 @@ async def create_api_token(request: Request, body: Annotated[dict, Body(json_sch
     invalid = set(scopes) - VALID_SCOPES
     if invalid:
         raise HTTPException(status_code=400, detail=f"Invalid scopes: {', '.join(invalid)}")
+    display = bool(DISPLAY_SCOPES.intersection(scopes))
+    if display:
+        if current_user.get("_auth_kind") not in ("session_jwt", "bearer_jwt") or current_user["role"] not in ("admin", "operator"):
+            raise HTTPException(403, "Sign in as an operator or administrator to create a TV display link.")
+        if request.headers.get("Idempotency-Key"):
+            raise HTTPException(400, "Create a display link without a retry key.")
+        if not is_display(scopes):
+            raise HTTPException(422, "A TV display link can only show the dashboard and optional camera pictures.")
+        if expires_days is None:
+            expires_days = 90
+        if type(expires_days) is not int or not 1 <= expires_days <= 365:
+            raise HTTPException(422, "Choose an expiry of 1 to 365 days.")
     if SQUARE_SETUP_SCOPE in scopes:
         raise HTTPException(403, "Create the token first, then grant Square setup permission from its token list entry")
     if "admin" in scopes and current_user["role"] != "admin":
@@ -264,9 +276,14 @@ async def create_api_token(request: Request, body: Annotated[dict, Body(json_sch
             raise HTTPException(status_code=403, detail="Parent credential expiry is invalid") from None
         expires_at = min(expires_at, parent) if expires_at is not None else parent
 
-    raw_token = f"odin_{secrets.token_urlsafe(32)}"
-    if destination:
-        raw_token += SLICER_TOKEN_SUFFIX
+    if display:
+        # Bind the original group inside the hashed value. Moving the owner
+        # must not silently move an existing wall screen into another group.
+        raw_token = f"tv_{secrets.token_urlsafe(32)}.{current_user.get('group_id')}"
+    else:
+        raw_token = f"odin_{secrets.token_urlsafe(32)}"
+        if destination:
+            raw_token += SLICER_TOKEN_SUFFIX
     token_prefix = raw_token[:10]
     token_hash_val = hash_password(raw_token)
 
@@ -279,7 +296,10 @@ async def create_api_token(request: Request, body: Annotated[dict, Body(json_sch
         db.execute(text("UPDATE api_tokens SET arrival=:arrival,printer_id=:printer_id,cost_center_id=:cost_center_id "
                         "WHERE id=:id"), {**destination, "id": token_id})
     db.flush()
-    log_audit(db, "api_token_created", "api_token", token_id, f"Token '{name}' created")
+    if display:
+        log_audit(db, "display_link_created", "api_token", token_id, {"name": name})
+    else:
+        log_audit(db, "api_token_created", "api_token", token_id, f"Token '{name}' created")
     db.commit()
 
     return {
@@ -295,7 +315,7 @@ SESSION_KINDS = ('jwt', 'session_jwt', 'bearer_jwt')
 # Any valid scoped token may list its owner's token metadata.
 @router.get("/tokens", tags=["API Tokens"], dependencies=[Depends(handler_enforces_token_scope())])
 async def list_api_tokens(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db),
-                          managed_square_setup: bool = False):
+                          managed_square_setup: bool = False, managed_displays: bool = False):
     """Optionally include revocable Square grants in a signed-in admin's list."""
     rows = db.execute(text(
         "SELECT id, name, token_prefix, scopes, expires_at, last_used_at, created_at, arrival, printer_id, cost_center_id "
@@ -315,6 +335,15 @@ async def list_api_tokens(current_user: dict = Depends(require_role("viewer")), 
              "pattern": "%" + SQUARE_SETUP_SCOPE + "%"}).all()
         tokens.extend({"id": r.id, "name": r.name, "owner_username": r.username, "scopes": [SQUARE_SETUP_SCOPE]}
                       for r in rows if SQUARE_SETUP_SCOPE in (parse_token_scopes(r.scopes) or []))
+    if managed_displays and current_user["role"] == "admin" and current_user.get("_auth_kind") in SESSION_KINDS:
+        rows = db.execute(text(
+            "SELECT t.id, t.name, t.scopes, t.expires_at, u.username FROM api_tokens t JOIN users u ON u.id=t.user_id "
+            "WHERE t.user_id<>:uid AND (u.group_id=:gid OR (u.group_id IS NULL AND :ungrouped)) "
+            "AND t.scopes LIKE :pattern ORDER BY t.id"),
+            {"uid": current_user["id"], "gid": current_user.get("group_id"),
+             "ungrouped": current_user.get("group_id") is None, "pattern": "%display:tv%"}).all()
+        tokens.extend({"id": r.id, "name": r.name, "owner_username": r.username, "expires_at": r.expires_at,
+                       "scopes": scopes} for r in rows if is_display(scopes := parse_token_scopes(r.scopes)))
     return tokens
 
 
@@ -350,6 +379,8 @@ async def set_square_setup_grant(token_id: int, body: SquareSetupGrant,
             raise HTTPException(403, "You need the Manage Square permission to grant Square setup access.")
         check_grant_expiry(row.expires_at)
     scopes = parse_token_scopes(row.scopes)
+    if is_display(scopes):
+        raise HTTPException(409, "A TV display link cannot have other permissions.")
     if scopes and "submit:slicer" in scopes:
         raise HTTPException(409, "A slicer key can only send files.")
     if not scopes or 'read:cameras' in scopes:
@@ -371,11 +402,15 @@ async def revoke_api_token(token_id: int, current_user: dict = Depends(require_r
         if not row:
             raise HTTPException(status_code=404, detail="Token not found")
         target_user = db.execute(text("SELECT group_id FROM users WHERE id = :uid"), {"uid": row.user_id}).fetchone()
-        if not target_user or not _check_org_admin_access(current_user, target_user.group_id):
+        if (not target_user or not _check_org_admin_access(current_user, target_user.group_id)
+                or (is_display(parse_token_scopes(row.scopes)) and target_user.group_id != current_user.get("group_id"))):
             raise HTTPException(status_code=403, detail="Cannot revoke tokens outside your group")
 
     db.execute(text("DELETE FROM api_tokens WHERE id = :id"), {"id": token_id})
-    log_audit(db, "api_token_revoked", "api_token", token_id, f"Token '{row.name}' revoked")
+    if is_display(parse_token_scopes(row.scopes)):
+        log_audit(db, "display_link_revoked", "api_token", token_id, {"name": row.name})
+    else:
+        log_audit(db, "api_token_revoked", "api_token", token_id, f"Token '{row.name}' revoked")
     db.commit()
     return {"status": "ok"}
 
@@ -624,3 +659,32 @@ async def erase_user_data(user_id: int, current_user: dict = Depends(require_rol
     from starlette.concurrency import run_in_threadpool
     from modules.organizations.gdpr_erasure import erase_user_data_sync
     return await run_in_threadpool(erase_user_data_sync, user_id, current_user, db)
+
+
+@router.post("/display/session", tags=["Auth"])
+@limiter.limit("10/minute")
+def start_display(request: Request, body: dict, db: Session = Depends(get_db)):
+    """Exchange the fragment credential. Never put the link in a cookie or response."""
+    import re
+    from fastapi.responses import JSONResponse
+    from core.audit_actor import bind_verified_actor
+    from core.audit_views import audit_view
+    from core.auth import create_access_token
+    from core.config import settings
+    from core.dependencies import resolve_user_api_token
+    from core.display_session import COOKIE, COOKIE_PATH, LIFETIME, claims
+    from core.remote_access import session_cookie_secure
+    raw = body.get("token")
+    if not isinstance(raw, str) or not re.fullmatch(r"tv_[A-Za-z0-9_-]{43}\.(?:None|[0-9]{1,19})", raw):
+        raise HTTPException(401, "This display link is no longer valid")
+    owner = resolve_user_api_token(raw, db, request, for_display=True)
+    if not owner:
+        raise HTTPException(401, "This display link is no longer valid")
+    bind_verified_actor(db, owner)
+    owner["_display_cameras"] = "display:cameras" in owner["_token_scopes"]
+    audit_view(db, "display_session_started", "api_token", owner["_token_id"])
+    response = JSONResponse({"id": owner["_token_id"], "cameras": owner["_display_cameras"]})
+    response.set_cookie(COOKIE, create_access_token(claims(owner), LIFETIME), path=COOKIE_PATH,
+                        httponly=True, secure=session_cookie_secure(request, settings), samesite="strict",
+                        max_age=int(LIFETIME.total_seconds()))
+    return response

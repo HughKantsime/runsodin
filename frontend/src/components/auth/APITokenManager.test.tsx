@@ -162,3 +162,16 @@ it('removes the grant button when an open account page reaches the token expiry'
     vi.useRealTimers()
   }
 })
+
+it('shows and revokes group TV links without offering extra permissions', async () => {
+  vi.mocked(getCurrentUser).mockReturnValue({ role: 'admin' } as any)
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Wall', owner_username: 'manager', scopes: ['display:tv', 'display:cameras'] }])
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<APITokenManager />)
+  expect(await screen.findByText('TV display link')).toBeInTheDocument()
+  expect(screen.getByText('Show cameras')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /grant/i })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke TV display link Wall' }))
+  await waitFor(() => expect(screen.queryByText('Wall')).toBeNull())
+  expect(apiTokens.revoke).toHaveBeenCalledWith(7)
+})
