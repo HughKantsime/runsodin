@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 
 from modules.printers.monitors.mqtt_telemetry import STAGE_MAP, resolve_stage_label
@@ -44,3 +47,11 @@ def test_bambu_stage_map_labels():
         else:
             assert label not in ('Idle', 'Offline')
     assert max(len(label) for label in STAGE_MAP.values()) <= 40
+
+
+def test_bambu_stage_map_is_the_checked_table():
+    # The table was checked code by code against Bambu Studio's get_stage_string on 2026-12-21.
+    # A swap of two names passes every other test here; change this pin only with the maker's table open.
+    table = json.dumps(sorted(STAGE_MAP.items())).encode()
+    assert len(STAGE_MAP) == 81
+    assert hashlib.sha256(table).hexdigest() == '35e22a1056916e67279964f495ed22a1ad4ef0f594d0a139f75cb5fc16d7adb5'
