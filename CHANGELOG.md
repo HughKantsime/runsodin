@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Upload several print files in one go: pick or drop up to 25 and ODIN uploads them one after another, showing how each one went.
 - Use the Up and Down arrow keys in global search to choose a result, then press Enter to open it.
 - Filter the Print Archive by the day a print finished. The archive now shows times in your farm’s time zone. When an integration sends a date to the archive list, it now means that whole day at the farm.
 - Choose STARTTLS or implicit TLS in email settings to use mail servers that require encryption from the start, usually on port 465.

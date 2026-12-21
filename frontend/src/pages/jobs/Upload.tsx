@@ -17,7 +17,8 @@ import { printFiles, getApprovalSetting, printers } from '../../api'
 import { models as modelsApi } from '../../api'
 import { getCurrentUser } from '../../permissions'
 
-const printFileExtensions = ['.3mf', '.gcode', '.bgcode']
+import { batchLimit, isPrintFile, printFileExtensions, sendPrintFile, UploadBatch, useUploadBatch } from './UploadBatch'
+
 const supportedFiles = printFileExtensions.join(', ')
 
 function DropZone({ onFileSelect, isUploading, uploadProgress }) {
@@ -30,17 +31,18 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
   const handleDrop = useCallback((e) => {
     e.preventDefault(); e.stopPropagation(); setIsDragging(false)
     const files = e.dataTransfer?.files
-    if (files && files.length > 0) {
-      const file = files[0]
-      if (printFileExtensions.some(ext => file.name.toLowerCase().endsWith(ext))) {
-        onFileSelect(file)
-      } else {
-        toast.error(t('upload.supported', { types: supportedFiles }))
-      }
+    if (!files?.length || isUploading) return
+    if (files.length === 1 && !isPrintFile(files[0])) {
+      toast.error(t('upload.supported', { types: supportedFiles }))
+      return
     }
-  }, [onFileSelect, t])
+    onFileSelect(Array.from(files))
+  }, [onFileSelect, isUploading, t])
 
-  const handleFileInput = (e) => { const file = e.target.files?.[0]; if (file) onFileSelect(file) }
+  const handleFileInput = (e) => {
+    if (e.target.files?.length) onFileSelect(Array.from(e.target.files))
+    if (e.target.files?.length > batchLimit) e.target.value = ''
+  }
 
   return (
     <div
@@ -56,6 +58,7 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
     >
       <input
         type="file"
+        multiple
         accept={printFileExtensions.join(',')}
         onChange={handleFileInput}
         className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:p-2 focus:bg-[var(--brand-card-bg)]"
@@ -103,10 +106,10 @@ function FilamentBadge({ filament }) {
   )
 }
 
-function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, onUpdateObjects, submitForApproval }) {
+function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, onUpdateObjects, submitForApproval, onBack = null, queued = false }) {
   const { t } = useTranslation()
   const [piecesBefore, piecesAfter] = t('upload.pieces').split('{pieces}')
-  const [quickPrinted, setQuickPrinted] = useState(false)
+  const [quickPrinted, setQuickPrinted] = useState(queued)
   const quickPrintMut = useMutation({
     mutationFn: () => modelsApi.schedule(data.model_id, undefined, { quick_print: true }),
     onSuccess: (job) => {
@@ -245,6 +248,9 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
       </div>
 
       <div className="flex flex-wrap justify-end gap-3 p-3 md:p-4 bg-[var(--brand-content-bg)] border-t border-[var(--brand-card-border)]">
+        {onBack && <button onClick={() => onBack(quickPrinted)} disabled={quickPrintMut.isPending} className="rounded-md border border-[var(--brand-card-border)] px-4 py-2 text-sm hover:bg-[var(--brand-input-bg)]">
+          {t('upload.back')}
+        </button>}
         <button onClick={onUploadAnother} className="flex items-center gap-2 px-4 py-2 rounded-md border border-[var(--brand-card-border)] hover:bg-[var(--brand-input-bg)] transition-colors text-sm">
           <UploadIcon size={16} /> {t('upload.another')}
         </button>
@@ -332,6 +338,10 @@ export default function Upload() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [uploadedFile, setUploadedFile] = useState(null)
+  const [overLimit, setOverLimit] = useState(false)
+  const [reviewId, setReviewId] = useState<number | null>(null)
+  const batch = useUploadBatch()
+  const review = batch.rows.find(row => row.id === reviewId)
   const [uploadProgress, setUploadProgress] = useState(null)
   const [targetPrinter, setTargetPrinter] = useState('')
   const { data: uploadPrinters = [] } = useQuery({ queryKey: ['printers'], queryFn: () => printers.list(true) })
@@ -387,33 +397,7 @@ export default function Upload() {
   const uploadMutation = useMutation({
     mutationFn: (file: File) => {
       setUploadProgress(0)
-      return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest()
-        xhr.upload.addEventListener('progress', (e) => {
-          if (e.lengthComputable) {
-            setUploadProgress(Math.round((e.loaded / e.total) * 100))
-          }
-        })
-        xhr.addEventListener('load', () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(JSON.parse(xhr.responseText))
-          } else {
-            try {
-              const err = JSON.parse(xhr.responseText)
-              reject(new Error(err.detail || err.message || t('upload.failed')))
-            } catch {
-              reject(new Error(t('upload.status', { status: xhr.status })))
-            }
-          }
-        })
-        xhr.addEventListener('error', () => reject(new Error(t('common.network'))))
-        xhr.open('POST', '/api/print-files/upload')
-        xhr.withCredentials = true  // send session cookie
-        const formData = new FormData()
-        formData.append('file', file)
-        if (targetPrinter) formData.append('target_printer_id', targetPrinter)
-        xhr.send(formData)
-      })
+      return sendPrintFile(file, targetPrinter, t, setUploadProgress)
     },
     onSuccess: finishUpload,
     onError: (err) => {
@@ -422,7 +406,24 @@ export default function Upload() {
     },
   })
 
-  const handleFileSelect = (file) => uploadMutation.mutate(file)
+  function handleFileSelect(files: File[]) {
+    setOverLimit(files.length > batchLimit)
+    if (files.length > batchLimit) return
+    if (files.length === 1) uploadMutation.mutate(files[0])
+    else batch.start(files, targetPrinter)
+  }
+
+  function uploadMore() {
+    if (batch.rows.length) {
+      flushQuantity()
+      setReviewId(null)
+      batch.clear()
+      uploadMutation.reset()
+    }
+    setUploadedFile(null)
+  }
+
+  const viewLibrary = () => navigate('/models')
 
   return (
     <div className="p-4 md:p-6">
@@ -441,8 +442,15 @@ export default function Upload() {
       {uploadedFile ? (
         <UploadSuccess
           data={uploadedFile}
-          onUploadAnother={() => setUploadedFile(null)}
-          onViewLibrary={() => navigate('/models')}
+          onUploadAnother={uploadMore}
+          onViewLibrary={viewLibrary}
+          queued={review?.queued}
+          onBack={review && ((queued: boolean) => {
+            flushQuantity()
+            batch.update(review.id, { data: uploadedFile, queued })
+            setReviewId(null)
+            setUploadedFile(null)
+          })}
           onUpdateObjects={(newObjects) => {
             setUploadedFile(prev => ({ ...prev, objects: newObjects }))
             if (uploadedFile?.is_new_model === true) saveQuantity(uploadedFile?.model_id, newObjects)
@@ -452,18 +460,25 @@ export default function Upload() {
         />
       ) : (
         <>
-          <Select label={t('upload.target')} id="upload-target-printer" value={targetPrinter} onChange={e => setTargetPrinter(e.target.value)} disabled={uploadMutation.isPending} className="w-full mb-4 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] px-3 py-2">
-            <option value="">{t('upload.any')}</option>
-            {uploadPrinters.filter(p => p.is_active).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
-          <DropZone onFileSelect={handleFileSelect} isUploading={uploadMutation.isPending} uploadProgress={uploadProgress} />
-          {uploadMutation.isError && (
-            <div className="mt-4 bg-red-900/30 border border-red-700 rounded-md p-4">
-              <p className="text-red-400 text-sm">{uploadMutation.error?.message || t('upload.failed')}</p>
-            </div>
-          )}
-          <LibraryFolderPicker disabled={uploadMutation.isPending} targetPrinter={targetPrinter} onAdded={finishUpload} />
-          <RecentUploads />
+          <UploadBatch batch={batch} onMore={uploadMore} onViewLibrary={viewLibrary} onReview={id => {
+            setReviewId(id)
+            setUploadedFile(batch.rows.find(row => row.id === id).data)
+          }} />
+          {!batch.rows.length && <>
+            <Select label={t('upload.target')} id="upload-target-printer" value={targetPrinter} onChange={e => setTargetPrinter(e.target.value)} disabled={uploadMutation.isPending} className="w-full mb-4 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] px-3 py-2">
+              <option value="">{t('upload.any')}</option>
+              {uploadPrinters.filter(p => p.is_active).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+            <DropZone onFileSelect={handleFileSelect} isUploading={uploadMutation.isPending} uploadProgress={uploadProgress} />
+            {overLimit && <p role="alert" className="mt-4 text-sm">{t('upload.limit', { limit: batchLimit })}</p>}
+            {uploadMutation.isError && !overLimit && (
+              <div className="mt-4 bg-red-900/30 border border-red-700 rounded-md p-4">
+                <p className="text-red-400 text-sm">{uploadMutation.error?.message || t('upload.failed')}</p>
+              </div>
+            )}
+            <LibraryFolderPicker disabled={uploadMutation.isPending} targetPrinter={targetPrinter} onAdded={finishUpload} />
+            <RecentUploads />
+          </>}
         </>
       )}
     </div>

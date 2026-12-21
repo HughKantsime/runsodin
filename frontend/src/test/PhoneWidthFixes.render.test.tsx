@@ -886,6 +886,26 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
         }
+        const longName = 'LongFileName'.repeat(16) + '.3mf'
+        const send = vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(noop)
+        fireEvent.change(view.container.querySelector('input[type=file]')!, { target: {
+          files: [new File(['x'], longName), new File(['y'], 'second.gcode'), new File(['z'], 'notes.txt')],
+        } })
+        await screen.findByRole('progressbar', { name: new RegExp(longName) })
+        send.mockRestore()
+        for (const width of [320, 360, 1280]) {
+          await page.setViewportSize({ width, height: 800 })
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/upload">${view.container.innerHTML}</main></body></html>`)
+          const list = page.getByRole('list', { name: t('upload.heading') })
+          expect(await list.getByRole('listitem').count()).toBe(3)
+          expect(await list.getByTitle(longName).evaluate(el => getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth)).toBe(true)
+          for (const label of [t('upload.stop'), t('common.remove'), t('upload.invalid')]) {
+            const line = page.getByText(label, { exact: true }).first()
+            expect(await line.isVisible(), label).toBe(true)
+            expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1), label).toBe(true)
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        }
         view.unmount()
         client.clear()
       }
