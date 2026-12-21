@@ -27,7 +27,19 @@
     "currency": null,
     "currency_basis": null
   },
-  "GET /api/library/folders": { "configured": false, "folders": [] },
+  "GET /api/config/mqtt-republish": {
+    "enabled": false,
+    "host": "",
+    "port": 1883,
+    "username": "",
+    "password": "",
+    "topic_prefix": "odin",
+    "use_tls": false
+  },
+  "GET /api/library/folders": {
+    "configured": false,
+    "folders": []
+  },
   "GET /api/license": {
     "features": [
       "rbac",

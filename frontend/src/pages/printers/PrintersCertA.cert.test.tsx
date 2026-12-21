@@ -312,7 +312,8 @@ it('smart plug saved from the printer settings panel goes through PUT /printers/
   const call = (method: string, suffix: string) => fetchMock.mock.calls.find(([url, init]: any[]) =>
     String(url).endsWith(suffix) && (init?.method || 'GET') === method)
   await waitFor(() => expect(call('PUT', '/printers/401/plug')).toBeTruthy())
-  expect(JSON.parse(call('PUT', '/printers/401/plug')[1].body)).toEqual({ type: 'tasmota', host: '192.0.2.60', entity_id: null })
+  // The dialog sends only the plug fields that changed; the server keeps the rest (PUT merges).
+  expect(JSON.parse(call('PUT', '/printers/401/plug')[1].body)).toEqual({ type: 'tasmota', host: '192.0.2.60' })
   const patch = call('PATCH', '/printers/401')
   expect(patch).toBeTruthy()
   expect(JSON.parse(patch[1].body)).not.toHaveProperty('plug')

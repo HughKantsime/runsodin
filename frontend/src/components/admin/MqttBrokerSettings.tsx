@@ -9,13 +9,14 @@ import { Button, Input, Switch } from '../ui'
 
 const mask = '••••••••'
 // Translate the broker test's fixed responses without rendering arbitrary error text.
-const failures = new Map([
-  ['MQTT connection could not be established', 'mqtt.connect_failed'],
-  ['MQTT broker did not answer', 'mqtt.no_answer'],
-  ['MQTT broker refused the connection', 'mqtt.refused'],
-  ['MQTT test publication failed', 'mqtt.publish_failed'],
-  ['MQTT test publication timed out', 'mqtt.timeout'],
-  ['MQTT republish module not available', 'mqtt.unavailable'],
+type Outcome = '' | 'saved' | 'save_failed' | 'ok' | 'connect' | 'no_answer' | 'refused' | 'publish' | 'timeout' | 'unavailable' | 'failed'
+const failures = new Map<string, Outcome>([
+  ['MQTT connection could not be established', 'connect'],
+  ['MQTT broker did not answer', 'no_answer'],
+  ['MQTT broker refused the connection', 'refused'],
+  ['MQTT test publication failed', 'publish'],
+  ['MQTT test publication timed out', 'timeout'],
+  ['MQTT republish module not available', 'unavailable'],
 ])
 
 export default function MqttBrokerSettings() {
@@ -55,7 +56,15 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
   const [password, setPassword] = useState('')
   const [testPassword, setTestPassword] = useState('')
   const [pending, setPending] = useState<'save' | 'test' | null>(null)
-  const [message, setMessage] = useState('')
+  const [outcome, setOutcome] = useState<Outcome>('')
+
+  // Literal keys, so the translation checks can see each one is used.
+  const outcomeText: Record<Exclude<Outcome, ''>, string> = {
+    saved: t('general.settings_saved'), save_failed: t('library.save_failed'), ok: t('general.connection_successful'),
+    connect: t('mqtt.connect_failed'), no_answer: t('mqtt.no_answer'), refused: t('mqtt.refused'),
+    publish: t('mqtt.publish_failed'), timeout: t('mqtt.timeout'), unavailable: t('mqtt.unavailable'),
+    failed: t('mqtt.test_failed'),
+  }
 
   const values = {
     ...draft, port: Number(draft.port), host: draft.host.trim(),
@@ -75,33 +84,33 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
 
   function update(patch: Partial<typeof draft>) {
     setDraft({ ...draft, ...patch })
-    setMessage('')
+    setOutcome('')
     setTestPassword('')
   }
 
   function passwordAction(next: typeof action) {
     setAction(next)
     setPassword('')
-    setMessage('')
+    setOutcome('')
     setTestPassword('')
   }
 
   async function save() {
     setPending('save')
-    setMessage('')
+    setOutcome('')
     try {
       const result = await mqttBroker.save(changes)
       if (result.status !== 'ok') {
-        setMessage('library.save_failed')
+        setOutcome('save_failed')
         return
       }
       setSaved(values)
       setDraft({ ...values, port: draft.port })
       if (changes.password !== undefined) setHasPassword(Boolean(changes.password))
       passwordAction('keep')
-      setMessage('general.settings_saved')
+      setOutcome('saved')
     } catch {
-      setMessage('library.save_failed')
+      setOutcome('save_failed')
     } finally {
       setPending(null)
     }
@@ -110,14 +119,14 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
   // The test route never looks up a saved password. A test-only entry never goes into a PUT.
   async function test() {
     setPending('test')
-    setMessage('')
+    setOutcome('')
     setTestPassword('')
     const { host, port, username, use_tls, topic_prefix } = saved
     try {
       const result = await mqttBroker.test({ host, port, username, use_tls, topic_prefix, ...(needsPassword && { password: testPassword }) })
-      setMessage(result.success ? 'general.connection_successful' : failures.get(result.message) ?? 'mqtt.test_failed')
+      setOutcome(result.success ? 'ok' : failures.get(result.message) ?? 'failed')
     } catch (error) {
-      setMessage(failures.get(error instanceof Error ? error.message : '') ?? 'mqtt.test_failed')
+      setOutcome(failures.get(error instanceof Error ? error.message : '') ?? 'failed')
     } finally {
       setPending(null)
     }
@@ -145,7 +154,7 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
           <div>
             <Input label={t('login.password')} type="password" autoComplete="new-password" value={password}
               error={password === mask ? t('mqtt.password_error') : undefined}
-              onChange={e => { setPassword(e.target.value); setMessage('') }} />
+              onChange={e => { setPassword(e.target.value); setOutcome('') }} />
             {hasPassword && <Button size="sm" variant="ghost" onClick={() => passwordAction('keep')}>{t('common.cancel')}</Button>}
           </div>
         )}
@@ -170,7 +179,7 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
         <div>
           <Input label={t('mqtt.test_password')} type="password" autoComplete="off" value={testPassword}
             aria-describedby="mqtt-test-help" error={testPassword === mask ? t('mqtt.password_error') : undefined}
-            onChange={e => { setTestPassword(e.target.value); setMessage('') }} />
+            onChange={e => { setTestPassword(e.target.value); setOutcome('') }} />
           <p id="mqtt-test-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">{t('mqtt.test_help')}</p>
         </div>
       )}
@@ -179,8 +188,8 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
         <Button variant="secondary" disabled={!canTest} onClick={test}>{pending === 'test' ? t('setupPrinter.testing') : t('mqtt.test')}</Button>
       </div>
       <p role="status">
-        {message && t(message)}
-        {message === 'general.connection_successful' && !saved.enabled && <span className="block">{t('mqtt.test_disabled')}</span>}
+        {outcome && outcomeText[outcome]}
+        {outcome === 'ok' && !saved.enabled && <span className="block">{t('mqtt.test_disabled')}</span>}
       </p>
     </fieldset>
   )
