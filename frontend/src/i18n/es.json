@@ -6299,6 +6299,7 @@
   "frame.edition": "{edition} — 5 impresoras, 1 usuario.",
   "frame.unlimited": "Pasa a Pro para quitar los límites",
   "frame.dismiss_banner": "Cerrar aviso de mejora de plan",
+  "frame.live_paused": "Las actualizaciones en directo están en pausa. ODIN se está reconectando.",
   "frame.navigation": "Navegación (pulsa g y luego la letra)",
   "frame.global": "Búsqueda global",
   "frame.show_help": "Mostrar esta ayuda",

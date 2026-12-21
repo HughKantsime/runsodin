@@ -69,6 +69,7 @@ import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import historyWire from '../test-fixtures/spool-history-wire.json'
 import SpoolCard from '../components/inventory/SpoolCard'
 import AmsMappingEditor from '../components/shared/AmsMappingEditor'
+import LiveUpdatesNotice from '../components/shared/LiveUpdatesNotice'
 import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
@@ -307,6 +308,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('fits the live updates notice at 320 px in %s', async family => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const locale of ['en', 'de', 'es', 'it', 'ja']) {
+        localStorage.setItem('odin-locale', locale)
+        const view = render(<I18nProvider localOnly><LiveUpdatesNotice paused /></I18nProvider>)
+        await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+        expect(await page.getByRole('status').evaluate(el => el.scrollWidth <= el.clientWidth), locale).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
+        view.unmount()
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  })
 
   it.each([390, 1280])('settlement queue and actions fit at %i px', async width => {
     const page = await browser.newPage({ viewport: { width, height: 844 } })

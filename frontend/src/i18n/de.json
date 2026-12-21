@@ -6299,6 +6299,7 @@
   "frame.edition": "{edition} — 5 Drucker, 1 Benutzer.",
   "frame.unlimited": "Mit Pro unbegrenzt nutzen",
   "frame.dismiss_banner": "Upgrade-Hinweis schließen",
+  "frame.live_paused": "Live-Updates sind pausiert. ODIN stellt die Verbindung wieder her.",
   "frame.navigation": "Navigation (g, dann Buchstabe drücken)",
   "frame.global": "Globale Suche",
   "frame.show_help": "Diese Hilfe anzeigen",

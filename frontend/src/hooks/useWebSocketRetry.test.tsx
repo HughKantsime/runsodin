@@ -21,6 +21,69 @@ const settle = async (ms: number) => { await act(async () => { await vi.advanceT
 beforeEach(() => { sockets = []; vi.useFakeTimers(); vi.stubGlobal('WebSocket', Socket) })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
+describe('live updates paused', () => {
+  it('counts from mount across failed token requests', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(429)))
+    const { result } = renderHook(() => useWebSocket(), { wrapper })
+    expect(result.current.paused).toBe(false)
+    await settle(19900)
+    expect(result.current.paused).toBe(false)
+    await settle(100)
+    expect(result.current.paused).toBe(true)
+  })
+
+  it('cancels the countdown when a socket opens at five seconds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, 'local-token')))
+    const { result } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(5000)
+    act(() => sockets[0].onopen())
+    await settle(55000)
+    expect(result.current.paused).toBe(false)
+  })
+
+  it.each(['close', 'silence'])('counts from the loss of an open socket (%s) across failed connections', async loss => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, 'local-token')))
+    const { result } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(5000)
+    act(() => sockets[0].onopen())
+    if (loss === 'close') act(() => sockets[0].onclose())
+    else await settle(75000)
+    await settle(5000)
+    act(() => sockets[1].onclose())
+    await settle(14999)
+    expect(result.current.paused).toBe(false)
+    await settle(1)
+    expect(result.current.paused).toBe(true)
+    act(() => sockets[1].onopen())
+    expect(result.current.paused).toBe(true)
+    act(() => sockets[2].onopen())
+    expect(result.current.paused).toBe(false)
+  })
+
+  it('clears an existing pause when the session is refused', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply(503)).mockResolvedValueOnce(reply(503))
+      .mockResolvedValueOnce(reply(503)).mockResolvedValue(reply(401)))
+    const { result } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(20000)
+    expect(result.current.paused).toBe(true)
+    await settle(15000)
+    expect(result.current.paused).toBe(false)
+  })
+
+  it('leaves no timer or update after unmount at ten seconds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(503)))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { result, unmount } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(10000)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    await settle(20000)
+    expect(result.current.paused).toBe(false)
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+})
+
 describe('live updates token retry', () => {
   it('backs off 5, 10, 20, 40 then 60 seconds', () => {
     expect([0, 1, 2, 3, 4, 5, 50].map(tokenRetryDelayMs)).toEqual([5000, 10000, 20000, 40000, 60000, 60000, 60000])
@@ -78,8 +141,9 @@ describe('live updates token retry', () => {
   it.each([401, 403])('does not keep asking once the session is refused (%i)', async status => {
     const fetchMock = vi.fn().mockResolvedValueOnce(reply(401)).mockResolvedValue(reply(status))
     vi.stubGlobal('fetch', fetchMock)
-    renderHook(() => useWebSocket(), { wrapper })
-    await settle(120000)
+    const { result } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(120001)
+    expect(result.current.paused).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/me', { credentials: 'include' })
     expect(sockets).toHaveLength(0)

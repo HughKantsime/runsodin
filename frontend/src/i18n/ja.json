@@ -6299,6 +6299,7 @@
   "frame.edition": "{edition} — プリンター 5 台、ユーザー 1 人。",
   "frame.unlimited": "Pro にアップグレードして無制限に利用",
   "frame.dismiss_banner": "アップグレードのお知らせを閉じる",
+  "frame.live_paused": "リアルタイム更新は一時停止中です。ODIN が再接続しています。",
   "frame.navigation": "移動（g の後に文字キーを押す）",
   "frame.global": "全体検索",
   "frame.show_help": "このヘルプを表示",

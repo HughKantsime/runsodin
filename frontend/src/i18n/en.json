@@ -6299,6 +6299,7 @@
   "frame.edition": "{edition} — 5 printers, 1 user.",
   "frame.unlimited": "Upgrade to Pro for unlimited",
   "frame.dismiss_banner": "Dismiss upgrade banner",
+  "frame.live_paused": "Live updates are paused. ODIN is reconnecting.",
   "frame.navigation": "Navigation (press g then letter)",
   "frame.global": "Global search",
   "frame.show_help": "Show this help",
