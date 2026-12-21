@@ -10,12 +10,37 @@ import re
 from typing import NamedTuple, Optional
 
 
-# Stage code to human-readable label mapping from Bambu MQTT protocol
+# Bambu Studio get_stage_string (read 2026-12-21), plus code 82 from the community
+# Home Assistant integration (reported on an H3C). Keep labels at most 40 characters.
 STAGE_MAP = {
-    0: 'Idle', 1: 'Auto-leveling', 2: 'Heatbed preheating', 3: 'Sweeping XY',
-    4: 'Changing filament', 5: 'Paused', 6: 'Filament runout', 7: 'Heating hotend',
-    8: 'Calibrating', 9: 'Homing', 10: 'Cleaning nozzle', 11: 'Heating bed',
-    12: 'Scanning bed', 13: 'First layer check', 14: 'Printing', 255: 'Idle', -1: 'Idle'
+    0: 'Idle', -1: 'Idle', 255: 'Idle',
+    1: 'Auto bed leveling', 2: 'Heatbed preheating', 3: 'Vibration compensation', 4: 'Changing filament',
+    5: 'Paused (M400)', 6: 'Paused (filament ran out)', 7: 'Heating nozzle', 8: 'Calibrating dynamic flow',
+    9: 'Scanning bed surface', 10: 'Inspecting first layer', 11: 'Identifying build plate',
+    12: 'Calibrating Micro Lidar', 13: 'Homing toolhead', 14: 'Cleaning nozzle tip',
+    15: 'Checking extruder temperature', 16: 'Paused by the user', 17: 'Paused (front cover fell off)',
+    18: 'Calibrating Micro Lidar', 19: 'Calibrating flow ratio', 20: 'Paused (nozzle temperature fault)',
+    21: 'Paused (heatbed temperature fault)', 22: 'Unloading filament', 23: 'Paused (step loss)',
+    24: 'Loading filament', 25: 'Motor noise cancellation', 26: 'Paused (AMS offline)',
+    27: 'Paused (heatbreak fan too slow)', 28: 'Paused (chamber temperature fault)', 29: 'Cooling chamber',
+    30: 'Paused (G-code pause)', 31: 'Motor noise showoff', 32: 'Paused (nozzle clumping)',
+    33: 'Paused (cutter error)', 34: 'Paused (first layer error)', 35: 'Paused (nozzle clog)',
+    36: 'Measuring motion precision', 37: 'Enhancing motion precision', 38: 'Measuring motion accuracy',
+    39: 'Nozzle offset calibration', 40: 'High-temperature bed leveling', 41: 'Checking quick release lever',
+    42: 'Checking door and top cover', 43: 'Laser calibration', 44: 'Checking platform',
+    45: 'Checking BirdsEye camera position', 46: 'Calibrating BirdsEye camera',
+    47: 'Auto bed leveling (phase 1)', 48: 'Auto bed leveling (phase 2)', 49: 'Heating chamber',
+    50: 'Adjusting heatbed temperature', 51: 'Printing calibration lines', 52: 'Checking material',
+    53: 'Calibrating live view camera', 54: 'Waiting for heatbed temperature', 55: 'Checking material position',
+    56: 'Calibrating cutting module offset', 57: 'Measuring surface', 58: 'Thermal preconditioning',
+    59: 'Homing blade holder', 60: 'Calibrating camera offset', 61: 'Calibrating blade holder position',
+    62: 'Hotend pick and place test', 63: 'Waiting for chamber temperature', 64: 'Preparing hotend',
+    65: 'Calibrating clumping detection', 66: 'Purifying chamber air', 67: 'Measuring rotary attachment',
+    68: 'Moving toolhead to purge chute', 69: 'Cooling nozzle', 70: 'Moving toolhead to bed center',
+    71: 'Active arc fitting', 72: 'Detecting hotend type', 73: 'Checking build plate alignment',
+    74: 'Checking heatbed surface for objects', 75: 'Checking under the heatbed for objects',
+    76: 'Pre-extrusion before printing', 77: 'Preparing AMS',
+    82: 'Heatbed stabilizing',
 }
 
 ACTIVE_STAGE_LABELS = {'RUNNING': 'Printing', 'PREPARE': 'Preparing', 'PAUSE': 'Paused'}
