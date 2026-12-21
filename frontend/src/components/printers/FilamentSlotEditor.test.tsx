@@ -2,6 +2,7 @@ import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import FilamentSlotEditor from './FilamentSlotEditor'
+import { FilamentSlotsPanel } from './PrinterPanels'
 import { printers } from '../../api'
 import { getCurrentUser } from '../../permissions'
 vi.mock('../../api', () => ({ printers: { assignSlotSpool: vi.fn(), sealedMatches: vi.fn().mockResolvedValue([]), confirmTrayIdentity: vi.fn() }, spools: { create: vi.fn() } }))
@@ -29,6 +30,32 @@ for (const mode of ['hover', 'drag']) for (const dismiss of ['Escape', 'Cancel',
   })
 }
 
+
+it('shows runout instead of the previous spool on a Classic printer card and detail panel', () => {
+  const empty = { ...slot, device_status: 'runout', color: 'Old purple', remaining_weight: 340,
+    do_not_feed: true, do_not_feed_note: 'Feed fault' }
+  const { container } = render(<><FilamentSlotEditor slot={empty} allFilaments={[]} spools={[]} printerId={1} onSave={vi.fn()} />
+    <FilamentSlotsPanel printer={{ filament_slots: [empty] } as any} /></>)
+  expect(screen.getAllByText('Ran out')).toHaveLength(2)
+  expect(screen.getAllByText('Last loaded: PLA')).toHaveLength(2)
+  expect(screen.queryByText('Old purple')).toBeNull()
+  expect(screen.getAllByTitle('Feed fault')).toHaveLength(2)
+  expect(container.querySelector('.f-slot, .f-slot-button, svg')).toBeNull()
+  expect(container).not.toHaveTextContent('340')
+  fireEvent.click(screen.getByTestId('filament-slot'))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+})
+
+it('keeps the Foundry tile on both runout surfaces', () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    const ranOut = { ...slot, device_status: 'runout', material_type: 'PLA_CF' }
+    const { container } = render(<><FilamentSlotEditor slot={ranOut} allFilaments={[]} spools={[]} printerId={1} onSave={vi.fn()} />
+      <FilamentSlotsPanel printer={{ filament_slots: [ranOut] } as any} /></>)
+    expect(container.querySelectorAll('.f-slot[data-slot-state="runout"]')).toHaveLength(2)
+    expect(screen.getAllByText('Last loaded: PLA-CF')).toHaveLength(2)
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
+})
 
 it('renders flagged tray fields and confirms the bound spool using the observed state', async () => {
   vi.mocked(printers.confirmTrayIdentity).mockResolvedValue({ spool_id: 56, replayed: false })

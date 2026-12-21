@@ -83,6 +83,7 @@ export function plainRefusal(message: string | null | undefined, options?: { rac
   if (!message) return ''
   const match = /^([a-z][a-z0-9_]{2,60}): ([\s\S]+)$/.exec(message.trim())
   if (!match) return dispatchFailure(message.trim(), t)
+  if (match[1] === 's1_slot_unusable') return dispatchFailure(match[2].trim(), t)
   let next = REFUSAL_NEXT_STEP[match[1]]
   if (match[1] === 'ams_mapping_required') {
     const detail = match[2]

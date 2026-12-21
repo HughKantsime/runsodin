@@ -11,7 +11,7 @@ import { Search } from 'lucide-react'
 import { printers } from '../../api'
 import { filaments as catalogueApi } from '../../api/inventory'
 import { canDo, getCurrentUser } from '../../permissions'
-import SlotLabel from './SlotLabel'
+import SlotLabel, { RunoutLabels } from './SlotLabel'
 import { SpoolRing, Button } from '../ui'
 import { sealedSpoolLabel, useSealedSlotMatches } from '../../hooks/useSealedSlotMatches'
 import type { SealedSlotMatch } from '../../api/printers'
@@ -174,6 +174,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         onDragStart={event => { event.preventDefault(); event.stopPropagation() }}
         onClick={(event) => { event.stopPropagation(); if ((!slot.spool_change_pending || admin) && (typeof canDo === 'function' ? canDo('printers.slots') : true)) { setConfirmFeed(false); setFeedNote(slot.do_not_feed_note || ''); setIsEditing(true) } }}
       >
+        {slot.device_status === 'runout' ? <RunoutLabels slot={slot} /> : <>
         <SpoolRing
           color={appearance.color}
           material=""
@@ -193,6 +194,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         {slot.printer_reading && <SlotLabel text={slot.remaining_weight == null ? t('slot.balance_unknown') : t('slot.shows', { grams: Math.round(slot.remaining_weight) })} />}
         <PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} />
         {!slot.printer_reading && slot.remaining == null && <SlotLabel text={t('slot.remaining_unknown')} />}
+        </>}
       </div>
 )}
       {slot.spool_change_pending && slot.observed_state && <TrayIdentityConfirm

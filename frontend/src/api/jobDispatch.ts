@@ -1,8 +1,24 @@
 import { fetchAPI } from './client'
 import { english, type Translate } from '../i18n/translate'
 
+function slotReason(detail: string, t: Translate) {
+  const slot = /^Slot (\d+) /.exec(detail)
+  if (!slot) return
+  const values = { number: slot[1] }
+  if (detail === english('jobAction.slot_runout', values)) return t('jobAction.slot_runout', values)
+  if (detail === english('jobAction.slot_empty', values)) return t('jobAction.slot_empty', values)
+  if (detail === english('jobAction.slot_moving', values)) return t('jobAction.slot_moving', values)
+  if (detail === english('jobAction.slot_unreported', values)) return t('jobAction.slot_unreported', values)
+  if (detail === english('jobAction.slot_no_type', values)) return t('jobAction.slot_no_type', values)
+}
+
 /** Translate only exact refusals so that added reconciliation warnings always survive. */
 export function dispatchFailure(message: string, t: Translate): string {
+  const detail = message.replace(/^s1_slot_unusable: /, '')
+  if (detail.startsWith('Slot ')) {
+    const translated = detail.split(/ (?=Slot \d+ )/).map(reason => slotReason(reason, t))
+    if (translated.every(Boolean)) return translated.join(' ')
+  }
   if (message === english('jobAction.upload_unconfirmed')) return t('jobAction.upload_unconfirmed')
   if (message === english('jobAction.upload_unidentified')) return t('jobAction.upload_unidentified')
   if (message === english('jobAction.start_refused')) return t('jobAction.start_refused')

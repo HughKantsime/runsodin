@@ -283,10 +283,10 @@ def sync_ace_inventory(conn, printer_id, ace):
     conn.execute(text('UPDATE printers SET ace_status=:status WHERE id=:id'),
                  {'id': printer_id, 'status': json.dumps(ace)})
     for slot in ace['slots']:
-        # Only an empty report or a blank type clears a slot. Any other status describes
-        # motion: the fed slot unwinds and shifts during a print, and clearing it would
-        # change the dispatch configuration key and strand the attempt being started.
-        cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] != 'unreported')
+        # Keep the last load on runout, even if the hub omits the material.
+        # After reload ODIN cannot tell whether the same spool came back, so it keeps the binding.
+        # Clearing it or a moving slot would change the dispatch configuration key.
+        cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
         settled = cleared or slot['status'] == 'ready'
         existing = conn.execute(text('SELECT id FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
                                 dict(pid=printer_id, sn=slot['index'] + 1)).first()

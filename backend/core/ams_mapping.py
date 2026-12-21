@@ -196,6 +196,9 @@ def preview(db, filaments_json, printer_id, actor, *, stored_path=None, plate_in
         from modules.printers.kobra_s1 import S1Refusal
         from modules.printers.services import is_ace_slot
         available = [slot for slot in available if is_ace_slot(slot['slot'])]
+        statuses = {slot.slot_number: slot.device_status for slot in labelled.filament_slots}
+        for slot in available:
+            slot['device_status'] = statuses.get(slot['slot'])
         try:
             filaments_json = s1_filaments_json(filaments_json, stored_path)
         except S1Refusal as refusal:

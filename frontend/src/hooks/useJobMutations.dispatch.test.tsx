@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, renderHook, act, waitFor, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { plainRefusal, useJobMutations } from './useJobMutations'
+import { dispatchFailure } from '../api/jobDispatch'
 import { loadLocale, translator } from '../i18n/translate'
 import { jobs } from '../api'
 import toast from 'react-hot-toast'
@@ -10,6 +11,36 @@ vi.mock('../api', () => ({jobs:{dispatch:vi.fn()},approveJob:vi.fn(),rejectJob:v
 vi.mock('../permissions', () => ({canDo:()=>true,getCurrentUser:()=>({role:'admin'})}))
 vi.mock('react-hot-toast', () => ({default:Object.assign(vi.fn(),{success:vi.fn(),error:vi.fn()})}))
 afterEach(() => {cleanup();vi.clearAllMocks()})
+it.each(['de', 'es', 'it', 'ja'] as const)('localizes ACE slot refusals for job dispatch and Start next in %s', async locale => {
+  await loadLocale(locale)
+  const t = translator(locale)
+  for (const [status, detail] of Object.entries({
+    runout: 'Slot 2 has run out. Load filament, then try again.', empty: 'Slot 2 is empty.',
+    moving: 'Slot 2 is moving. Wait until it is ready.', unreported: 'Slot 2 is not reported by the filament hub.',
+    no_type: 'Slot 2 reports no filament type.',
+  })) {
+    const message = 's1_slot_unusable: ' + detail
+    const translated = t('jobAction.slot_' + status, { number: 2 })
+    expect(plainRefusal(message, undefined, t)).toBe(translated)
+    expect(dispatchFailure(message, t)).toBe(translated)
+    expect(translated).toContain('2')
+    expect(translated).not.toEqual(detail)
+  }
+})
+it.each(['en', 'de', 'es', 'it', 'ja'] as const)('translates every slot in one refusal without losing warnings in %s', async locale => {
+  await loadLocale(locale)
+  const t = translator(locale)
+  const detail = 'Slot 2 has run out. Load filament, then try again. Slot 1 is empty. Slot 3 reports no filament type.'
+  const message = 's1_slot_unusable: ' + detail
+  const translated = [t('jobAction.slot_runout', { number: 2 }), t('jobAction.slot_empty', { number: 1 }),
+    t('jobAction.slot_no_type', { number: 3 })].join(' ')
+  expect(plainRefusal(message, undefined, t)).toBe(translated)
+  expect(dispatchFailure(message, t)).toBe(translated)
+  if (locale === 'en') expect(translated).toBe(detail)
+  const warning = ' Additional checks required.'
+  expect(plainRefusal(message + warning, undefined, t)).toBe(detail + warning)
+  expect(dispatchFailure(message + warning, t)).toBe(message + warning)
+})
 it.each(['de', 'es', 'it', 'ja'] as const)('translates split print failures in %s and preserves warnings', async locale => {
   await loadLocale(locale)
   const t = translator(locale)

@@ -6,7 +6,7 @@ import type { FilamentSlot } from '../../types'
 import { materialLabel } from '../../utils/shared'
 import { number } from './data'
 
-export type SlotState = 'loaded' | 'feeding' | 'empty' | 'blocked' | 'changed' | 'support'
+export type SlotState = 'loaded' | 'feeding' | 'empty' | 'runout' | 'blocked' | 'changed' | 'support'
 export type SlotData = Omit<Partial<FilamentSlot>, 'filament_type'> & { slot_number: number; filament_type?: string; display_name?: string | null; catalogue_name?: string | null; catalogue_choices?: { id: number; name: string }[]; mapping_status?: string | null }
 export function slotLabel(apiType: string | null | undefined, n: number, t = english) {
   if (apiType === 'bambu' && n >= 17 && n <= 24) return n === 17 ? 'HT' : `HT ${n - 16}`
@@ -15,6 +15,7 @@ export function slotLabel(apiType: string | null | undefined, n: number, t = eng
   return t('slot.name', { number: n })
 }
 export function slotState(slot: SlotData): SlotState {
+  if (slot.device_status === 'runout') return 'runout'
   if (slot.do_not_feed) return 'blocked'
   if (slot.spool_change_pending) return 'changed'
   if (slot.filament_type === 'empty') return 'empty'
@@ -25,18 +26,25 @@ export function slotState(slot: SlotData): SlotState {
  * Inside a selection button, expandable=false keeps the complete name visible. */
 export default function SlotTile({ slot, apiType, state: explicitState, label, showState = true, variant = 'full', expandable = true }: { slot: SlotData; apiType?: string | null; state?: SlotState; label?: string; showState?: boolean; variant?: 'full' | 'compact'; expandable?: boolean }) {
   const { t } = useTranslation()
-  const labels: Record<SlotState, string> = { loaded: t('slot.loaded'), feeding: t('slot.feeding'), empty: t('slot.no_spool'), blocked: t('slot.blocked'), changed: t('slot.changed'), support: t('slot.support') }
+  const labels: Record<SlotState, string> = { loaded: t('slot.loaded'), feeding: t('slot.feeding'), empty: t('slot.no_spool'), runout: t('slot.runout'), blocked: t('slot.blocked'), changed: t('slot.changed'), support: t('slot.support') }
   const [expanded, setExpanded] = useState(false)
   const readingId = useId()
   const nozzle = variant === 'full' ? (slot.nozzle === 'right' ? t('floor.right_nozzle') : slot.nozzle === 'left' ? t('floor.left_nozzle') : '') : ''
   const canExpand = expandable && variant === 'full'
   const Tile = canExpand ? 'button' : 'span'
   const missing = slot.reported_by_printer === false
-  const state = slot.do_not_feed ? 'blocked' : explicitState || slotState(slot)
+  const observed = slotState(slot)
+  const state = observed === 'runout' || observed === 'blocked' ? observed : explicitState || observed
   const unavailable = slot.mapping_status && slot.mapping_status !== 'mapped'
   const code = slot.material_type || slot.filament_type
   const named = slot.color && slot.color !== code && !/^preset:|^#?[a-f0-9]{6}$/i.test(slot.color) ? slot.color : null
   const displayMaterial = code ? materialLabel(code, variant === 'compact') : null
+  if (state === 'runout') return <span className="f-slot flex flex-col gap-1 text-xs [overflow-wrap:anywhere]" data-slot-state={state} data-variant={variant}>
+    <span className="f-slot-label f-slot-message">{labels.runout}</span>
+    {displayMaterial && code !== 'empty' && <span className="f-slot-state">{t('slot.last_loaded', { material: displayMaterial })}</span>}
+    <span className="f-mono">{label || slot.display_name || slotLabel(apiType, slot.slot_number, t)}</span>
+    {slot.do_not_feed && <span className="f-slot-state" title={slot.do_not_feed_note || undefined}>{labels.blocked}</span>}
+  </span>
   const labelText = unavailable ? (slot.mapping_status === 'unavailable' ? t('slot.unavailable') : t('slot.unmapped')) : state === 'empty' ? t('slot.empty') : variant === 'compact' ? (displayMaterial || t('common.unknown')) : slot.catalogue_name || named || displayMaterial || t('slot.material')
   const stateText = missing ? t('slot.missing') : slot.do_not_feed || explicitState || slot.filament_type || slot.material_type ? labels[state] : t('slot.state')
   const color = slot.color_hex?.replace(/^#/, '')

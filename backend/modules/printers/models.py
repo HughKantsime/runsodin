@@ -152,7 +152,8 @@ class Printer(Base):
         from modules.printers.bambu_slots import unreported_slots
         missing = unreported_slots(self)
         return [slot.color.lower() for slot in self.filament_slots
-                if slot.color and not slot.do_not_feed and slot.slot_number not in missing]
+                if slot.color and not slot.do_not_feed and slot.slot_number not in missing
+                and slot.device_status != 'runout']
 
     def __repr__(self):
         return f"<Printer {self.name}>"
@@ -196,6 +197,26 @@ class FilamentSlot(Base):
     @property
     def nozzle(self) -> Optional[str]:
         return getattr(self.printer, 'slot_nozzles', {}).get(self.slot_number)
+
+    @property
+    def device_status(self) -> Optional[str]:
+        """The S1's last ACE report is independent of the saved spool assignment."""
+        from core.display_json import display_object
+        from modules.printers.dispatch_support import is_kobra_s1
+        if not is_kobra_s1(self.printer):
+            return None
+        report = self.printer.ace_status
+        cached, slots = getattr(self.printer, '_ace_display_slots', (None, None))
+        if report != cached:
+            slots = (display_object(report) or {}).get('slots')
+            self.printer._ace_display_slots = (report, slots)
+        if not isinstance(slots, list):
+            return None
+        matches = [s for s in slots if isinstance(s, dict) and s.get('index') == self.slot_number - 1]
+        if len(matches) != 1:
+            return 'unreported'
+        status = matches[0].get('status')
+        return status if status in ('ready', 'empty', 'runout', 'unreported') else 'moving'
 
     @property
     def remaining(self) -> Optional[float]:

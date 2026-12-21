@@ -152,14 +152,14 @@ def pipeline(review_db, tmp_path, monkeypatch):
         conn.execute(text("UPDATE printers SET model='Kobra S1',slot_count=4 WHERE id=59"))
         conn.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(59,2,'PLA')"))
         conn.execute(text("UPDATE jobs SET ams_mapping='[1]' WHERE id=53"))
-    device = SimpleNamespace(engine=engine, reports=[True], decoys=[], starts=[], uploads=[], sleeps=[],
+    device = SimpleNamespace(engine=engine, hub=copy.deepcopy(HUB), reports=[True], decoys=[], starts=[], uploads=[], sleeps=[],
         absent=404, idle=True, now=0.0, silent=False, after_upload=lambda: None, on_sleep=lambda: None,
         after_decoy=lambda: None, events=[])
     def status(self):
         active = device.starts and not device.silent
         return SimpleNamespace(internal_state='RUNNING' if active or not device.idle else 'IDLE',
             raw_print_state='printing' if active or not device.idle else 'standby',
-            raw_data={'webhooks': {'state': 'ready'}}, ace_status=parse_ace(HUB),
+            raw_data={'webhooks': {'state': 'ready'}}, ace_status=parse_ace(device.hub),
             nozzle_target=210 if active else 0, filename=device.starts[-1]['data']['filename'] if active else '')
     def upload(self, local, remote):
         device.uploads.append(remote)
@@ -217,6 +217,37 @@ def evidence(device):
         starts = conn.execute(text("SELECT count(*) FROM system_config WHERE key LIKE 's1_start:%'")).scalar_one()
         rows = conn.execute(text("SELECT details FROM audit_logs WHERE action='job.dispatch_preflight'")).scalars().all()
     return claim, status, starts, [r if isinstance(r, dict) else json.loads(r) for r in rows]
+
+
+@pytest.mark.parametrize('status,detail', [
+    ('runout', 'Slot 2 has run out. Load filament, then try again.'),
+    ('empty', 'Slot 2 is empty.'),
+    ('unwinding', 'Slot 2 is moving. Wait until it is ready.'),
+    (None, 'Slot 2 is not reported by the filament hub.'),
+])
+def test_unusable_mapped_slot_refuses_before_upload(pipeline, status, detail):
+    slots = pipeline.hub['filament_hubs'][0]['slots']
+    if status is None:
+        del slots[1]
+    else:
+        slots[1]['status'] = status
+    ok, message = pipeline.run()
+    assert not ok and f's1_slot_unusable: {detail}' in message
+    assert not pipeline.uploads and not pipeline.decoys and not pipeline.starts
+    assert evidence(pipeline) == (None, 'scheduled', 0, [])
+
+
+def test_ready_slot_without_material_refuses_before_upload(pipeline):
+    pipeline.hub['filament_hubs'][0]['slots'][1]['type'] = ''
+    ok, message = pipeline.run()
+    assert not ok and message == 's1_slot_unusable: Slot 2 reports no filament type.'
+    assert not pipeline.uploads and not pipeline.decoys and not pipeline.starts
+
+
+def test_runout_in_an_unused_slot_does_not_block_start(pipeline):
+    pipeline.hub['filament_hubs'][0]['slots'][0]['status'] = 'runout'
+    assert pipeline.run()[0] is True
+    assert len(pipeline.starts) == 1
 
 
 @pytest.mark.parametrize('reports,count,seconds', [([True], 1, 3), ([False, True], 2, 31), ([False], 3, 59)])
