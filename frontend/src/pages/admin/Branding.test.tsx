@@ -51,6 +51,20 @@ test('Classic light preview shows the darkened colour real buttons get, readable
  }
 })
 
+test.each(['#123456', '#d9'])('Classic light preview handles draft colour %s like the real button path', async primary => {
+ document.documentElement.dataset.themeFamily = 'classic'
+ document.documentElement.classList.add('light')
+ vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, json: async () => ({primary_color: primary})})))
+ const { brandingColors } = await import('../../BrandingContext')
+ const real = brandingColors({ primary_color: primary }, true, false)['--brand-primary']
+ // A colour white text can sit on is left alone; a malformed one must not break the page.
+ if (primary === '#123456') expect(real).toBe(primary)
+ render(<Branding />)
+ const sample = await screen.findByText('Start Job')
+ if (primary === '#123456') expect(sample).toHaveStyle({backgroundColor: primary})
+ expect(screen.getByText('Sign In')).toBeInTheDocument()
+})
+
 test('Classic dark preview keeps the draft colour, as real buttons do', async () => {
  document.documentElement.dataset.themeFamily = 'classic'
  vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, json: async () => ({primary_color: '#d97706'})})))
