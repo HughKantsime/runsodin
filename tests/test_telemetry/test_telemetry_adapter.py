@@ -319,3 +319,27 @@ def test_a_report_with_any_stage_code_reaches_the_reader(adapter, captured_event
         assert reports[0].section.stg_cur == code and reports[0].section.mc_percent == 40
     finally:
         adapter.stop()
+
+
+@pytest.mark.parametrize("code", [6, 16, 24])
+def test_one_shot_reader_gets_the_report_of_a_paused_or_loading_printer(config, monkeypatch, code):
+    """Sync AMS on a rack printer reads through read_status_once whatever the telemetry flag says
+    (routes_ams.py); without a report it answers "No AMS data received"."""
+    import threading
+    from modules.printers.telemetry.bambu.session import read_status_once
+
+    class PrinterSendsOneFullReport(FakeMqttClient):
+        def __init__(self):
+            super().__init__()
+            self.loop_start = lambda: threading.Thread(target=self._network_loop, daemon=True).start()
+
+        def _network_loop(self):
+            self.fire_connect(reason_code=0)
+            self.fire_message("device/synthetic/report", json.dumps(
+                {"print": {"gcode_state": "PAUSE", "stg_cur": code, "mc_percent": 40}}).encode())
+
+    monkeypatch.setattr(BambuTelemetryAdapter, "_client_factory", staticmethod(PrinterSendsOneFullReport))
+    result = read_status_once(config, timeout=2.0)
+    assert result.success is True
+    assert result.section is not None and result.section.stg_cur == code
+
