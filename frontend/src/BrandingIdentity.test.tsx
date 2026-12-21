@@ -13,8 +13,60 @@ const icons = () => [...document.querySelectorAll<HTMLLinkElement>('link[rel~="i
 
 function BrandName() {
   const branding = useBranding()
-  return <span data-testid="brand-name">{branding.app_name}</span>
+  return <span data-testid="brand-name" data-logo={branding.logo_url}>{branding.app_name}</span>
 }
+
+test.each([
+  ['changing groups', 8],
+  ['signing out', null],
+] as const)('removes the old organization immediately when %s', async (_, groupId) => {
+  let finish!: (value: Response) => void
+  const delayed = new Promise<Response>(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/branding') return Response.json({ app_name: 'Global', logo_url: '/global.png' })
+    if (url === '/api/orgs/7/settings') return Response.json({ branding_app_name: 'First', branding_logo_url: '/first.png' })
+    return delayed
+  }))
+  const { rerender } = render(<BrandingProvider groupId={7} licensed><BrandName /></BrandingProvider>)
+  const name = await screen.findByText('First')
+  expect(name).toHaveAttribute('data-logo', '/first.png')
+  rerender(<BrandingProvider groupId={groupId} licensed><BrandName /></BrandingProvider>)
+  expect(name).toHaveTextContent('Global')
+  expect(name).toHaveAttribute('data-logo', '/global.png')
+  expect(document.title).toBe('Global Print Farm Management')
+  await act(async () => { finish(Response.json({ branding_app_name: 'Second' })) })
+  expect(name).toHaveTextContent(groupId === 8 ? 'Second' : 'Global')
+})
+
+test('a licence downgrade cannot leave cached custom branding on the signed-out page', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ app_name: 'Licensed workshop', logo_url: '/custom.png' }))
+    .mockResolvedValueOnce(Response.json(stock))
+  vi.stubGlobal('fetch', fetcher)
+  const { rerender } = render(<BrandingProvider principalId={1} groupId={null} licensed><BrandName /><UpdateButtons /></BrandingProvider>)
+  const name = await screen.findByText('Licensed workshop')
+  fireEvent.click(screen.getByText('Set logo'))
+  expect(name).toHaveAttribute('data-logo', '/custom-logo.png')
+  rerender(<BrandingProvider groupId={null} licensed={false}><BrandName /></BrandingProvider>)
+  expect(name).toHaveTextContent(stock.app_name)
+  expect(name).not.toHaveAttribute('data-logo')
+  expect(document.title).toBe('O.D.I.N. Print Farm Management')
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+  expect(name).toHaveTextContent(stock.app_name)
+  expect(name).not.toHaveAttribute('data-logo')
+})
+
+test('retries a failed global request on the next principal change and then reuses it', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ app_name: 'Recovered' }))
+  vi.stubGlobal('fetch', fetcher)
+  const { rerender } = render(<BrandingProvider groupId={null}><BrandName /></BrandingProvider>)
+  await screen.findByText('O.D.I.N.')
+  await act(async () => { rerender(<BrandingProvider principalId={1} groupId={null}><BrandName /></BrandingProvider>) })
+  expect(screen.getByTestId('brand-name')).toHaveTextContent('Recovered')
+  await act(async () => { rerender(<BrandingProvider groupId={null}><BrandName /></BrandingProvider>) })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
 
 function loadPageIcons() {
   const html = readFileSync(resolve(__dirname, '../index.html'), 'utf8')

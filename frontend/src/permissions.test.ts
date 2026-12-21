@@ -81,4 +81,40 @@ describe('in-memory permission state', () => {
     expect(getCurrentUser()?.role).toBe('admin')
     expect(canDo('printers.add')).toBe(true)
   })
+
+  it.each(['older first', 'newer first', 'older failed'])('returns the newest permissions to both callers (%s)', async order => {
+    const latest = { page_access: { jobs: ['operator'] } }
+    let finishFirst!: (value: Response) => void
+    let finishSecond!: (value: Response) => void
+    vi.stubGlobal('fetch', vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finishFirst = resolve }))
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finishSecond = resolve })))
+    const first = refreshPermissions(response({ username: 'member', role: 'viewer' }))
+    const second = refreshPermissions(response({ username: 'member', role: 'operator' }))
+    if (order === 'newer first') {
+      finishSecond(response(latest))
+      await second
+      finishFirst(response({}))
+    } else {
+      finishFirst(response({}, order !== 'older failed'))
+      finishSecond(response(latest))
+    }
+    expect(await Promise.all([first, second])).toEqual([latest, latest])
+    expect(getCurrentUser()?.role).toBe('operator')
+    expect(canAccessPage('jobs')).toBe(true)
+  })
+
+  it('returns null to all overlapping callers when sign-out wins', async () => {
+    let finish!: (value: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response({})).mockReturnValueOnce(delayed))
+    const user = { username: 'member', role: 'operator' }
+    const first = refreshPermissions(response(user))
+    const second = refreshPermissions(response(user))
+    await clearSensitiveBrowserState()
+    finish(response({ page_access: { jobs: ['operator'] } }))
+    expect(await Promise.all([first, second])).toEqual([null, null])
+    expect(getCurrentUser()).toBeNull()
+    expect(canAccessPage('jobs')).toBe(false)
+  })
 })

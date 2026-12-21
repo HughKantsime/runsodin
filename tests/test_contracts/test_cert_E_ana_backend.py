@@ -199,6 +199,26 @@ def test_backend_model_cost_breakdown_components(ana):
 
 # ---------------- F10.3 Utilization ----------------
 
+def test_stats_runs_off_the_event_loop_and_preserves_the_wire_body(ana, monkeypatch):
+    import asyncio
+    from core import spoolman_client
+    from modules.reporting.routes import analytics
+
+    client, _, _ = ana
+
+    def configured_url(db):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return "https://spoolman.invalid"
+
+    monkeypatch.setattr(analytics, "get_spoolman_url", configured_url)
+    monkeypatch.setattr(spoolman_client, "spoolman_healthy", lambda timeout: timeout == 3)
+    response = client.get("/stats", params={"days": 7})
+    assert response.status_code == 200, response.text
+    expected = json.loads((FIXTURES / "cert-E-ana-stats-7.json").read_text())
+    assert response.json() == {**expected, "spoolman_connected": True}
+
+
 def test_stats_per_printer_counts_follow_window_and_wire_capture(ana):
     client, _, db = ana
     db.execute(text("UPDATE printers SET total_print_hours=6 WHERE id=9"))

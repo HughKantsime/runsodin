@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => vi.fn())
 vi.mock('./api', () => ({ fetchAPI: api }))
 vi.mock('./BrandingContext', () => ({ BrandingProvider: ({ children }) => children }))
-vi.mock('./LicenseContext', () => ({ LicenseProvider: ({ children }) => children }))
+vi.mock('./LicenseContext', () => ({ LicenseProvider: ({ children }) => children, useLicense: () => ({ hasFeature: () => false }) }))
 vi.mock('./contexts/OrgContext', () => ({ OrgProvider: ({ children }) => children }))
 vi.mock('./components/auth/OIDCBootstrap', () => ({ default: ({ children }) => children }))
 
@@ -50,7 +50,8 @@ beforeEach(async () => {
   vi.doMock('./i18n/de.json', de.load)
   vi.doMock('./i18n/ja.json', ja.load)
   const { useTranslation } = await import('./contexts/I18nContext')
-  vi.doMock('./App', () => ({
+  vi.doMock('./App', async importOriginal => ({
+    ...await importOriginal<typeof import('./App')>(),
     default() {
       const { t, setLocale } = useTranslation()
       rendered.add(t.locale)

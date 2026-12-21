@@ -30,23 +30,31 @@ const LEGACY_SENSITIVE_KEYS = [
   'reset_token',
 ]
 
+export const PRINCIPAL_CHANGED = 'odin:principal-changed'
+type RefreshResult = PermissionsConfig | null
+let finishRefresh: ((result: RefreshResult | Promise<RefreshResult>) => void) | null = null
 let currentUser: CachedUser | null = null
 let permissions: PermissionsConfig | null = null
 
 export function purgeLegacySensitiveStorage(): void {
   if (typeof window === 'undefined') return
-  for (const key of LEGACY_SENSITIVE_KEYS) {
-    window.localStorage.removeItem(key)
-    window.sessionStorage.removeItem(key)
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name]
+      for (const key of LEGACY_SENSITIVE_KEYS) storage.removeItem(key)
+    } catch { /* Blocked storage must not prevent in-memory sign-out. */ }
   }
 }
 
 export async function clearSensitiveBrowserState(): Promise<void> {
+  finishRefresh?.(null)
+  finishRefresh = null
   currentUser = null
   permissions = null
   purgeLegacySensitiveStorage()
 
   if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
   if ('caches' in window) {
     const names = await window.caches.keys()
     await Promise.all(names.map((name) => window.caches.delete(name)))
@@ -80,7 +88,16 @@ export function canDo(action: string): boolean {
   return permissions.action_access[action]?.includes(currentUser.role) ?? false
 }
 
-export async function refreshPermissions(meResponse?: Response): Promise<PermissionsConfig | null> {
+export function refreshPermissions(meResponse?: Response): Promise<RefreshResult> {
+  // Forward earlier callers to the newest request. Sign-out settles the entire chain.
+  const previous = finishRefresh
+  const result = new Promise<RefreshResult>(resolve => { finishRefresh = resolve })
+  previous?.(result)
+  void loadPermissions(finishRefresh, meResponse)
+  return result
+}
+
+async function loadPermissions(finish: typeof finishRefresh, meResponse?: Response) {
   purgeLegacySensitiveStorage()
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -88,19 +105,20 @@ export async function refreshPermissions(meResponse?: Response): Promise<Permiss
       meResponse ?? fetch('/api/auth/me', { headers, credentials: 'include' }),
       fetch('/api/permissions', { headers, credentials: 'include' }),
     ])
-    if (!meRes.ok || !permRes.ok) {
-      await clearSensitiveBrowserState()
-      return null
-    }
+    if (!meRes.ok || !permRes.ok) throw new Error('Not authenticated')
     const me = await meRes.json()
     const data = await permRes.json()
+    if (!data) throw new Error('Permissions unavailable')
+    if (finish !== finishRefresh) return
     currentUser = { id: me.id, group_id: me.group_id ?? null, username: me.username, role: me.role,
       has_local_password: me.has_local_password }
     permissions = data
-    return data
+    finish(data)
+    finishRefresh = null
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
   } catch {
+    if (finish !== finishRefresh) return
     await clearSensitiveBrowserState()
-    return null
   }
 }
 

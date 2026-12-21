@@ -1,6 +1,7 @@
+import { auth } from './api/auth'
 import { contrastRatio } from "./utils/contrast"
 import { DEFAULT_SURFACE_COLORS } from "./utils/brandingPalette"
-import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from "react"
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react"
 
 const API_BASE = '/api'
 
@@ -61,74 +62,93 @@ function loadBrandingFonts(b) {
 const BrandingContext = createContext({ ...DEFAULT_BRANDING, brandingResolved: true })
 const BrandingUpdateContext = createContext<(patch: any) => void>(() => {})
 
-export function BrandingProvider({ children }) {
-  const [branding, setBranding] = useState(DEFAULT_BRANDING)
+// The app supplies the resolved session and licence. A standalone provider can
+// still resolve its own branding without granting access to protected pages.
+async function organizationBranding(groupId: number | null | undefined, licensed: boolean | undefined, signal: AbortSignal) {
+  if (licensed === false) return {}
+  const org = groupId === undefined ? (await auth.me())?.group_id : groupId
+  if (!org || signal.aborted) return {}
+  if (licensed === undefined) {
+    const response = await fetch(`${API_BASE}/license`, { credentials: 'include', signal })
+    const license = response.ok ? await response.json() : null
+    licensed = Array.isArray(license?.features) && license.features.includes('branding')
+  }
+  if (!licensed || signal.aborted) return {}
+  const response = await fetch(`${API_BASE}/orgs/${org}/settings`, { credentials: 'include', signal })
+  if (!response.ok) return {}
+  const settings = await response.json()
+  const overlay: Record<string, string> = {}
+  if (settings.branding_app_name) overlay.app_name = settings.branding_app_name
+  if (settings.branding_logo_url) overlay.logo_url = settings.branding_logo_url
+  return overlay
+}
+
+export function BrandingProvider({ children, pending = false, principalId, groupId, licensed }: {
+  children: React.ReactNode
+  pending?: boolean
+  principalId?: number
+  groupId?: number | null
+  licensed?: boolean
+}) {
+  const session = useMemo(() => ({ principalId, groupId, licensed, pending }), [principalId, groupId, licensed, pending])
   const [brandingResolved, setBrandingResolved] = useState(false)
-  const generation = useRef(0)
-  const organizationOverlay = useRef({})
-  const confirmedPatch = useRef({})
-  const currentBranding = useRef(DEFAULT_BRANDING)
+  const [loaded, setLoaded] = useState<{
+    session: typeof session
+    global: Partial<typeof DEFAULT_BRANDING>
+    overlay: Record<string, string>
+  } | null>(null)
+  const [confirmedPatch, setConfirmedPatch] = useState({})
   const updateConfirmedBranding = useCallback((patch) => {
-    generation.current += 1
-    confirmedPatch.current = { ...confirmedPatch.current, ...patch }
-    const merged = { ...currentBranding.current, ...patch, ...organizationOverlay.current }
-    currentBranding.current = merged
-    setBranding(merged)
-    loadBrandingFonts(merged)
-    applyBrandingCSS(merged)
-    applyBrandingMeta(merged)
+    setConfirmedPatch(previous => ({ ...previous, ...patch }))
   }, [])
 
+  // Never render the previous session's overlay while the next settings load.
+  const lostLicense = loaded?.session.licensed === true && licensed === false
+  const branding = useMemo(() => lostLicense ? DEFAULT_BRANDING : ({
+    ...DEFAULT_BRANDING, ...loaded?.global, ...confirmedPatch,
+    ...(loaded?.session === session ? loaded.overlay : {}),
+  }), [lostLicense, loaded, confirmedPatch, session])
+
+  useLayoutEffect(() => {
+    if (!brandingResolved && !Object.keys(confirmedPatch).length) return
+    loadBrandingFonts(branding)
+    applyBrandingCSS(branding)
+    applyBrandingMeta(branding)
+  }, [branding, brandingResolved, confirmedPatch])
+
+  const globalRequest = useRef<Promise<Partial<typeof DEFAULT_BRANDING>> | null>(null)
   useEffect(() => {
-    const initialGeneration = generation.current
-    fetch(`${API_BASE}/branding`)
-      .then(res => {
-        if (res.ok) return res.json()
-        throw new Error("Branding fetch failed")
+    // The server also gates global customizations. Re-read its effective settings
+    // after a downgrade, discarding any confirmed edits from the licensed session.
+    if (lostLicense) {
+      globalRequest.current = null
+      setLoaded(null)
+      setConfirmedPatch({})
+      return
+    }
+    const controller = new AbortController()
+    const { signal } = controller
+    const { pending, groupId, licensed } = session
+    if (!globalRequest.current) {
+      globalRequest.current = fetch(`${API_BASE}/branding`).then(res => {
+        if (!res.ok) throw new Error("Branding fetch failed")
+        return res.json()
+      }).catch(error => {
+        globalRequest.current = null
+        throw error
       })
+    }
+    globalRequest.current
       .then(async (data) => {
-        let merged = { ...DEFAULT_BRANDING, ...data }
-
-        // Overlay org-level branding if user is authenticated and belongs to an org
-        try {
-          const meRes = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' })
-          if (meRes.ok) {
-            const me = await meRes.json()
-            // Org white-labelling is the Pro "branding" entitlement: values stored
-            // before a downgrade/expiry must not keep white-labelling this install.
-            const licenseRes = me.group_id ? await fetch(`${API_BASE}/license`, { credentials: 'include' }) : null
-            const license = licenseRes?.ok ? await licenseRes.json() : null
-            const brandingLicensed = Array.isArray(license?.features) && license.features.includes('branding')
-            if (me.group_id && brandingLicensed) {
-              const settingsRes = await fetch(`${API_BASE}/orgs/${me.group_id}/settings`, { credentials: 'include' })
-              if (settingsRes.ok) {
-                const orgSettings = await settingsRes.json()
-                const overlay: any = {}
-                if (orgSettings.branding_app_name) overlay.app_name = orgSettings.branding_app_name
-                if (orgSettings.branding_logo_url) overlay.logo_url = orgSettings.branding_logo_url
-                organizationOverlay.current = overlay
-                merged = { ...merged, ...overlay }
-              }
-            }
-          }
-        } catch { /* org branding overlay is best-effort */ }
-
-        // Preserve confirmed fields while filling settings absent from partial patches.
-        merged = { ...merged, ...confirmedPatch.current, ...organizationOverlay.current }
-        currentBranding.current = merged
-        setBranding(merged)
-        loadBrandingFonts(merged)
-        applyBrandingCSS(merged)
-        applyBrandingMeta(merged)
+        if (signal.aborted || pending) return
+        const overlay = await organizationBranding(groupId, licensed, signal).catch(() => ({}))
+        if (signal.aborted) return
+        setLoaded({ session, global: data, overlay })
       })
-      .catch(() => {
-        // A stale request must not replace a confirmed mutation.
-        if (generation.current !== initialGeneration) return
-        applyBrandingCSS(DEFAULT_BRANDING)
-        applyBrandingMeta(DEFAULT_BRANDING)
-      })
-      .finally(() => setBrandingResolved(true))
-  }, [])
+      .catch(() => { /* Keep defaults and confirmed updates until the next session. */ })
+      .finally(() => { if (!signal.aborted && !pending) setBrandingResolved(true) })
+    return () => controller.abort()
+  }, [session, lostLicense])
 
   // Re-apply branding when theme toggles (html.light class changes)
   useEffect(() => {
@@ -145,9 +165,9 @@ export function BrandingProvider({ children }) {
   const value = useMemo(() => ({
     ...branding,
     // Withhold the initial stock name; an explicitly confirmed name remains visible.
-    app_name: brandingResolved || 'app_name' in confirmedPatch.current ? branding.app_name : '',
+    app_name: brandingResolved || 'app_name' in confirmedPatch ? branding.app_name : '',
     brandingResolved,
-  }), [branding, brandingResolved])
+  }), [branding, brandingResolved, confirmedPatch])
 
   return (
     <BrandingContext.Provider value={value}>

@@ -34,6 +34,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- The web app asks the server for your account and licence once when it opens instead of several times, and the dashboard counters no longer hold up other requests.
 - ODIN now checks OctoPrint printers again after uploading a file and can start planned jobs when they’re already idle. PrusaLink printers can also start planned jobs while idle when they offer the newer file interface.
 - Alerts now show the full unread count and whether a warning still applies when ODIN can tell. Choose browser notifications in Settings. You can also release held jobs, find waiting jobs on an empty timeline, search spools before opening stock details, find cameras by printer nickname or model and see when a camera picture stopped updating.
 - Your browser downloads only English and the language you use, so ODIN opens faster.

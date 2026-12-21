@@ -1,7 +1,7 @@
 {
   "commit": "3d372ba2",
   "files": {
-    "frontend/src/App.tsx": "9cd785500e73614f1b8bec3e66436ffb7f331a50d3a3942f873f7f28ec5b6983",
+    "frontend/src/App.tsx": "e4edbe4e151048bceb1ae071251400f90500e8aa2ff8ccfc7a3e129948569307",
     "frontend/src/components/admin/BackupRestore.tsx": "b38b015858f58d6009d3eaab705e3e8b7ea4503512e110c8d5254a5726a0aa83",
     "frontend/src/components/admin/ChargebackReport.tsx": "e1bfd15d78dda8138b1a8a03ce77c5b368edc1d5c032632d566dc487b08e8640",
     "frontend/src/components/admin/DataRetentionSettings.tsx": "8cdc0058214923acb3e8d31d5295989fa8e9091716ef492205bc6012c2264efd",

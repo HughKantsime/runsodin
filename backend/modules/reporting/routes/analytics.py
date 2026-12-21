@@ -36,7 +36,7 @@ _NOT_AN_ODIN_JOB = " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = pj.schedu
 # ============== Stats ==============
 
 @router.get("/stats")
-async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:analytics")), days: int = Query(default=30, ge=1, le=365)):
+def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:analytics")), days: int = Query(default=30, ge=1, le=365)):
     """Get dashboard statistics."""
     org = get_org_scope(current_user)
 
@@ -96,9 +96,8 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
     spoolman_connected = False
     spoolman_url = get_spoolman_url(db)
     if spoolman_url:
-        from fastapi.concurrency import run_in_threadpool
         from core.spoolman_client import spoolman_healthy
-        spoolman_connected = await run_in_threadpool(spoolman_healthy, 3)  # validated, pinned (O1)
+        spoolman_connected = spoolman_healthy(3)  # validated, pinned (O1)
 
     # --- Printer utilization stats for Utilization page ---
     printer_stats = []
