@@ -169,6 +169,35 @@ it.each([
   expect(screen.getByText(/Last automatic cleanup/)).toHaveTextContent(words)
 })
 
+it.each([
+  ['2026-03-08T12:59:59Z', 'In progress'],
+  ['2026-03-08T13:00:00Z', 'Was interrupted'],
+])('checks the six-hour interruption boundary at %s', async (now, words) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now))
+  try {
+    policy.last_auto_run = {
+      state: 'running', date: '2026-03-08', started_at: '2026-03-08T07:00:00Z', farm_timezone: 'America/New_York',
+    }
+    render(<DataRetentionSettings />)
+    expect(await screen.findByText(/Last automatic cleanup/)).toHaveTextContent(words)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('keeps unknown deletion counts readable before and after saving', async () => {
+  policy.last_auto_run = {
+    state: 'ok', date: '2026-03-08', started_at: '2026-03-08T03:00:00Z', farm_timezone: 'UTC',
+    deleted: { future_kind: 2 },
+  }
+  render(<DataRetentionSettings />)
+  const count = 'future_kind: 2 records deleted'
+  expect(await screen.findByText(/Last automatic cleanup/)).toHaveTextContent(count)
+  fireEvent.click(screen.getByText('Save Policy'))
+  await screen.findByText('Retention policy saved')
+  expect(screen.getByText(/Last automatic cleanup/)).toHaveTextContent(count)
+})
+
 it('reports completion for the backend ok status when no type is refused', async () => {
   render(<DataRetentionSettings />)
   await screen.findByLabelText('Audit logs')

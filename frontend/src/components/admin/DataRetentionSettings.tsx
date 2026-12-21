@@ -15,7 +15,7 @@ function automaticResult(run: AutomaticRetentionRun | null | undefined, t: Trans
   try {
     time = start.toLocaleString(t.locale, { timeZone: run.farm_timezone, dateStyle: 'medium', timeStyle: 'short' })
   } catch { /* Older browsers may not recognize a farm's time zone. Keep the farm date. */ }
-  const interrupted = Date.now() - start.getTime() > 24 * 60 * 60 * 1000
+  const interrupted = Date.now() - start.getTime() >= 6 * 60 * 60 * 1000
   const states = {
     running: interrupted ? t('dataRetention.interrupted') : t('dataRetention.in_progress'),
     ok: t('dataRetention.completed'),
@@ -27,8 +27,10 @@ function automaticResult(run: AutomaticRetentionRun | null | undefined, t: Trans
     completed_jobs: t('library.completed_jobs'), audit_logs: t('auditLogs.audit_logs'),
     alerts: t('nav.alerts'), classroom_oauth_states: t('dataRetention.classroom_requests'),
   }
-  const counts = Object.entries(run.deleted ?? {}).map(([kind, count]) =>
-    t('dataRetention.key_count_records_deleted', { key: labels[kind], count }))
+  const counts = Object.entries(run.deleted ?? {}).map(([kind, count]) => {
+    const key = Object.prototype.hasOwnProperty.call(labels, kind) ? labels[kind] : kind
+    return t('dataRetention.key_count_records_deleted', { key, count })
+  })
   return [time, states[run.state], ...counts].join(', ')
 }
 
@@ -100,7 +102,7 @@ export default function DataRetentionSettings() {
       const data = await retention.set({ ...values, auto_cleanup: automatic })
       if (!mounted.current) return
       if (!validPolicy(data) || data.auto_cleanup !== automatic || FIELDS.some(({ key }) => data[key] !== values[key])) throw new Error(t('dataRetention.unable_to_verify_saved_retention_policy'))
-      setPersisted({ ...data, last_auto_run: persisted.last_auto_run })
+      setPersisted({ ...data, last_auto_run: persisted?.last_auto_run })
       setConfig(draftFor(data))
       setUncertain(false)
       setSuccess(t('dataRetention.retention_policy_saved'))
@@ -182,7 +184,7 @@ export default function DataRetentionSettings() {
         <p id="retention-nightly-help" className="text-xs text-[var(--brand-text-secondary)]">{t('dataRetention.nightly_help')}</p>
       </fieldset>
       <p className="mb-4 text-sm text-[var(--brand-text-secondary)]">
-        {t('dataRetention.last_automatic', { result: automaticResult(persisted.last_auto_run, t) })}
+        {t('dataRetention.last_automatic', { result: automaticResult(persisted?.last_auto_run, t) })}
       </p>
 
       {dirty && <p>{t('dataRetention.save_policy_changes_before_running_cleanup')}</p>}

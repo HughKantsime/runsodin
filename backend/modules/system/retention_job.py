@@ -20,22 +20,40 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _lock_enabled_policy(db):
+    if db.get_bind().dialect.name == "sqlite":
+        if db.execute(text("UPDATE system_config SET value=value WHERE key='data_retention'")).rowcount != 1:
+            return False
+    else:
+        if db.execute(text("SELECT key FROM system_config WHERE key='data_retention' FOR UPDATE")).scalar() is None:
+            return False
+    return read_config_mapping(db, "data_retention").get("auto_cleanup") is True
+
+
 def _claim(db, now, zone):
     policy = read_config_mapping(db, "data_retention")
     if policy.get("auto_cleanup") is not True:
         return None
-    zone = zone or farm_zone(db)
-    local = now.astimezone(zone)
-    day = local.date().isoformat()
-    if local.hour < 3:
-        return None
     enabled = db.execute(text(
         "SELECT CAST(value AS TEXT) FROM system_config WHERE key='data_retention_enabled_at'"
-    )).scalar_one()
-    scheduled = local.replace(hour=3, minute=0, second=0, microsecond=0, fold=0)
-    if datetime.fromisoformat(json.loads(enabled)) >= scheduled:
+    )).scalar_one_or_none()
+    if enabled is None:
+        # Treat a restored policy as a new opt-in, unless it changed during this check.
+        if _lock_enabled_policy(db):
+            db.execute(text("""INSERT INTO system_config (key, value)
+                               VALUES ('data_retention_enabled_at', :value) ON CONFLICT(key) DO NOTHING"""),
+                       {"value": json.dumps(now.isoformat())})
+            db.commit()
         return None
 
+    zone = zone or farm_zone(db)
+    local = now.astimezone(zone)
+    # Some clock changes skip 03:00 entirely. Compare the two real instants in farm time.
+    opted_in = datetime.fromisoformat(json.loads(enabled)).astimezone(zone)
+    if local.hour < 3 or (opted_in.date(), opted_in.hour) >= (local.date(), 3):
+        return None
+
+    day = local.date().isoformat()
     previous = db.execute(text(
         "SELECT CAST(value AS TEXT) FROM system_config WHERE key='data_retention_last_run'"
     )).scalar_one_or_none()
@@ -55,6 +73,7 @@ def _claim(db, now, zone):
     """), {"running": json.dumps(running), "previous": previous, "enabled": enabled}).scalar()
     if not claimed:
         return None
+    log_audit(db, "retention_auto_cleanup_started", details={"date": day})
     db.commit()
     return running, claimed, enabled
 
@@ -62,14 +81,12 @@ def _claim(db, now, zone):
 def _still_enabled(db, enabled):
     # The claim must survive a crash. Recheck the same opt-in under the policy
     # lock after that commit, before cleanup can read any replacement periods.
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(text("BEGIN IMMEDIATE"))
-    else:
-        db.execute(text("SELECT key FROM system_config WHERE key='data_retention' FOR UPDATE"))
+    if not _lock_enabled_policy(db):
+        return False
     current = db.execute(text(
         "SELECT CAST(value AS TEXT) FROM system_config WHERE key='data_retention_enabled_at'"
     )).scalar()
-    return current == enabled and read_config_mapping(db, "data_retention").get("auto_cleanup") is True
+    return current == enabled
 
 
 def check_daily(engine, *, clock=_now, zone=None):
@@ -85,6 +102,7 @@ def check_daily(engine, *, clock=_now, zone=None):
             else:
                 result = run_retention_cleanup(db)
                 if isinstance(result, JSONResponse):
+                    db.rollback()
                     if result.status_code == 409:
                         outcome["state"] = "conflict"
                 else:
@@ -93,10 +111,12 @@ def check_daily(engine, *, clock=_now, zone=None):
             db.rollback()
         outcome["finished_at"] = clock().isoformat()
         # A late finish cannot overwrite the following day's claim.
-        db.execute(text("""
+        updated = db.execute(text("""
             UPDATE system_config SET value=:result
             WHERE key='data_retention_last_run' AND CAST(value AS TEXT)=:running
         """), {"result": json.dumps(outcome), "running": claimed})
+        if updated.rowcount == 0:
+            log.warning("Nightly retention outcome did not match the current claim")
         log_audit(db, "retention_auto_cleanup", details=outcome)
         db.commit()
         return outcome
