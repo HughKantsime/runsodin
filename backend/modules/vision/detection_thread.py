@@ -686,11 +686,10 @@ class PrinterVisionThread(threading.Thread):
         try:
             with engine.connect() as conn:
                 row = conn.execute(
-                    text("SELECT api_type, api_host, api_key, model, machine_type, installed_nozzles FROM printers WHERE id = :pid"),
+                    text("SELECT api_type, api_host, api_key FROM printers WHERE id = :pid"),
                     {"pid": self.printer_id}
                 ).mappings().fetchone()
-            from modules.printers.services import rack_printer_refusal
-            if not row or rack_printer_refusal(row) or not self._live_printing():
+            if not row or not self._live_printing():
                 return
 
             from core.license_lock import LicenseLockError, require_send

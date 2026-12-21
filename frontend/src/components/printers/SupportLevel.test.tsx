@@ -5,6 +5,7 @@ import { SupportLevelBadge, ExperimentalOptIn } from './SupportLevel'
 import PrinterModal from './PrinterModal'
 import { SUPPORT_LEVELS } from '../../utils/supportLevels'
 import { printerSupport } from '../../api/printerSupport'
+import { loadLocale, translator } from '../../i18n/translate'
 
 const state = vi.hoisted(() => ({ user: { id: 1, username: 'owner', role: 'admin', group_id: null as number | null } }))
 vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => state.user }))
@@ -45,6 +46,24 @@ it('keeps the badge and top panel limited to Experimental types', () => {
 it('renders nothing for an ungated Supported printer without a query client', () => {
   render(<><SupportLevelBadge printer={bambu} /><ExperimentalOptIn printer={{ ...bambu, api_type: 'prusalink' }} /></>)
   expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
+})
+
+it('explains the only available actions for an unidentified rack without an opt-in', () => {
+  mount({ ...bambu, model: 'H3C', unidentified_rack: true })
+  expect(screen.getByRole('note')).toHaveTextContent('ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available. Pause and Stop have not been verified on this model.')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
+
+it.each([
+  ['de', 'Pausieren und Stopp', 'nicht überprüft'],
+  ['es', 'Pausar y Detener', 'no se han verificado'],
+  ['it', 'Pausa e Arresta', 'non sono stati verificati'],
+  ['ja', '一時停止、停止', '未検証'],
+] as const)('explains that both rack controls are unverified in %s', async (locale, controls, warning) => {
+  await loadLocale(locale)
+  const message = translator(locale)('support.unidentified_rack')
+  expect(message).toContain(controls)
+  expect(message).toContain(warning)
 })
 
 it('lets a platform superadmin turn job sending and controls on', async () => {

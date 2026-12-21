@@ -437,7 +437,8 @@ class PrinterResponse(PrinterBase):
         if is_p3c(self):
             return P3C_MONITORING
         from modules.printers.support_levels import support_source
-        return support_source(self.api_type, h3c=self.api_type == 'bambu' and not self.unidentified_rack and identified_h3c(self))
+        return support_source(self.api_type, h3c=self.api_type == 'bambu' and identified_h3c(self),
+                              unidentified_rack=self.unidentified_rack)
 
     @model_validator(mode='before')
     @classmethod

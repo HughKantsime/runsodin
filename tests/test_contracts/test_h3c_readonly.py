@@ -15,6 +15,7 @@ from tests.test_contracts.test_api_token_delegation_behavior import review_db, t
 from tests.test_contracts.test_printer_offline_behavior import offline_store, v2_offline_monitor
 
 
+RACK_MESSAGE = 'Identify the rack printer model before sending jobs or controls.'
 STORED_RACK_ROWS = json.dumps([{'side': 'rack', 'position': n, 'nozzle_id': 15 + n} for n in (1, 2, 3)])
 
 
@@ -224,7 +225,7 @@ def test_unidentified_dispatch_refuses_before_device_or_file_inspection(review_d
     monkeypatch.setattr(smart_plug, 'prepare_bounded_dispatch_power', lambda *a: pytest.fail('Reached device preparation'))
     ok, reason = dispatch.dispatch_job(59, 53)
     assert not ok
-    assert reason.startswith('unsupported_rack_printer:')
+    assert reason == f'unsupported_rack_printer: {RACK_MESSAGE}'
     with engine.connect() as conn:
         assert conn.execute(text('SELECT count(*) FROM printer_dispatch_claims')).scalar_one() == 0
 
@@ -266,18 +267,99 @@ def test_conflicting_h3c_identities_refuse_a_non_rack_plate(review_db, tmp_path,
         assert reason == 'Unverifiable source mapping'
 
 
-def test_rack_refusal_depends_only_on_printer_identity():
-    from inspect import signature
+def test_rack_refusal_defaults_to_blocking_other_commands():
     from modules.printers.printer_models import rack_printer_refusal
-    from modules.printers.support_levels import require_control_capable_model
-    for guard in (rack_printer_refusal, require_control_capable_model):
-        assert list(signature(guard).parameters) == ['printer']
-    assert rack_printer_refusal({'unidentified_rack': True}).startswith('unsupported_rack_printer:')
+    from modules.printers.support_levels import command_refusal
+    printer = SimpleNamespace(api_type='bambu', unidentified_rack=True)
+    assert rack_printer_refusal(printer) == f'unsupported_rack_printer: {RACK_MESSAGE}'
+    for action in ('pause_print', 'stop_print', 'cancel_print'):
+        assert command_refusal(printer, action) is None
+    for action in (None, 'pause', 'stop', 'resume_print', 'start_print', 'stop_drying', 'set_print_speed'):
+        assert command_refusal(printer, action) == f'unsupported_rack_printer: {RACK_MESSAGE}'
 
 
-def test_printer_controls_without_opt_in(offline_store, token_client, monkeypatch):
+@pytest.mark.parametrize('suffix', ['ams/{unit}/drying/stop', 'other/pause', 'other/stop_print'])
+def test_rack_guard_rejects_nested_control_routes(offline_store, token_client, suffix):
+    from modules.printers.routes_experimental import experimental_controls_guard
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'), {'rows': STORED_RACK_ROWS})
+    offline_store.commit()
+    client, issue = token_client
+    path = '/api/v1/printers/{printer_id}/' + suffix
+
+    @client.app.post(path, dependencies=[Depends(experimental_controls_guard)])
+    def nested_control():
+        pytest.fail('Reached a non-print control')
+
+    response = client.post(path.format(printer_id=199, unit=1), headers=issue(['admin']))
+    assert response.status_code == 409
+    assert response.json()['detail'] == {'code': 'unsupported_rack_printer', 'message': RACK_MESSAGE}
+
+
+@pytest.mark.parametrize('action,scope,prefix', [
+    ('pause', 'write:printers', '/api/v1'), ('stop', 'write:printers', '/api/v1'),
+    ('pause', 'agent:write', '/api/v1'), ('pause', None, '/api'), ('stop', None, '/api'),
+])
+def test_unidentified_rack_print_controls(offline_store, token_client, monkeypatch, action, scope, prefix):
+    from unittest.mock import Mock
+    from core.middleware.dry_run import dry_run_middleware
     from modules.printers import routes_controls, routes_experimental
-    offline_store.execute(text("UPDATE printers SET machine_type='Bambu Lab H3C' WHERE id=199"))
+    from modules.printers.adapters import bambu
+    from modules.printers.telemetry import feature_flag
+    offline_store.execute(text("UPDATE printers SET installed_nozzles=:rows,api_host='127.0.0.1',"
+                               "api_key=:stored WHERE id=199"), {'rows': STORED_RACK_ROWS, 'stored': 'synthetic|fixture'})
+    offline_store.commit()
+    client, issue = token_client
+    client.app.middleware('http')(dry_run_middleware)
+    client.app.include_router(routes_controls.router, prefix=prefix,
+                              dependencies=[Depends(routes_experimental.experimental_controls_guard)])
+    adapter = Mock(spec=bambu.BambuPrinter)
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: False)
+    monkeypatch.setattr(bambu, 'BambuPrinter', Mock(return_value=adapter))
+    path = f'{prefix}/printers/199/{action}'
+    if scope is None:
+        from tests.test_contracts.test_cert_A_harness import bearer
+        offline_store.execute(text("UPDATE users SET role='operator' WHERE username='manager'"))
+        offline_store.commit()
+        headers = bearer('manager', 'operator')
+    else:
+        headers = issue([scope])
+    if action == 'pause' and prefix == '/api/v1':
+        preview = client.post(path, headers={**headers, 'X-Dry-Run': 'true'})
+        assert preview.status_code == 200 and preview.json()['dry_run']
+        assert [item['tool'] for item in preview.json()['next_actions']] == ['get_printer']
+        adapter.connect.assert_not_called()
+    response = client.post(path, headers=headers)
+    assert response.status_code == 200
+    getattr(adapter, f'{action}_print').assert_called_once_with()
+    if action == 'pause':
+        assert [item['tool'] for item in response.json()['next_actions']] == ['get_printer']
+
+
+def test_unidentified_rack_refuses_resume_filament_and_tag_read(offline_store, token_client):
+    from modules.printers import routes_ams_env, routes_controls, routes_experimental
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'), {'rows': STORED_RACK_ROWS})
+    offline_store.commit()
+    client, issue = token_client
+    client.app.include_router(routes_controls.router, dependencies=[Depends(routes_experimental.experimental_controls_guard)])
+    client.app.include_router(routes_ams_env.router)
+    headers = issue(['write:printers'])
+    slot = dict(preset_id='PLA', material='PLA', color='ffffff', nozzle_temp_min=190, nozzle_temp_max=220)
+    for response in (client.post('/printers/199/resume', headers=headers),
+                     client.put('/printers/199/ams/0/slots/0', headers=headers, json=slot)):
+        assert response.status_code == 409
+        assert response.json()['detail'] == {'code': 'unsupported_rack_printer', 'message': RACK_MESSAGE}
+    response = client.post('/printers/199/ams/refresh', headers=headers)
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'ODIN cannot read spool tags on a rack printer.'
+    response = client.post('/printers/199/ams/1/drying/stop', headers=headers)
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Use the printer to control drying on a rack printer.'
+
+
+@pytest.mark.parametrize('model', ['Bambu Lab H3C', 'P1S'])
+def test_printer_controls_without_opt_in(offline_store, token_client, monkeypatch, model):
+    from modules.printers import routes_controls, routes_experimental
+    offline_store.execute(text("UPDATE printers SET machine_type=:model WHERE id=199"), {'model': model})
     offline_store.commit()
     client, issue = token_client
     client.app.include_router(routes_controls.router, dependencies=[Depends(routes_experimental.experimental_controls_guard)])
@@ -406,9 +488,9 @@ def test_rack_refusal_at_sender(sender, identity, api_type, capture, offline_sto
                                                deadline=time.monotonic() + 3))
             assert outcome == ('accepted' if allowed else 'refused')
         elif sender == 'fallback':
-            assert route_utils._send_printer_command(target or offline_store.get(Printer, 199), 'pause_print') is allowed
+            assert route_utils._send_printer_command(target or offline_store.get(Printer, 199), 'resume_print') is allowed
         else:
-            assert adapter.pause_print() is allowed
+            assert adapter.resume_print() is allowed
 
     def stored_nozzles():
         raw = offline_store.execute(text('SELECT installed_nozzles FROM printers WHERE id=199')).scalar_one()
@@ -427,7 +509,7 @@ def test_rack_refusal_at_sender(sender, identity, api_type, capture, offline_sto
             payload = {'system': {'sequence_id': '0', 'command': 'ledctrl', 'led_node': 'chamber_light', 'led_mode': 'on'}}
             wire.publish.assert_called_once_with(topic, json.dumps(payload), qos=0)
         else:
-            wire.publish.assert_called_once_with(topic, json.dumps({'print': {'sequence_id': '0', 'command': 'pause'}}))
+            wire.publish.assert_called_once_with(topic, json.dumps({'print': {'sequence_id': '0', 'command': 'resume'}}))
         wire.publish.reset_mock()
     if identity in ('get_version', 'rack_report_on_p1s'):
         info = {'command': 'get_version', 'module': [{'name': 'ota', 'sw_ver': '1', 'product_name': 'Bambu Lab H3C'}]}

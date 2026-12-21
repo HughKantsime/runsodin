@@ -23,6 +23,7 @@ from core.rbac import (
 from core.responses import build_next_actions, next_action
 import core.crypto as crypto
 from modules.printers.models import Printer
+from modules.printers.printer_models import rack_printer_refusal
 from modules.printers.moonraker_controls import send_control
 from modules.printers.schemas import PlateClearConfirmation, PlateClearState
 from modules.printers.route_utils import _send_printer_command, _bambu_command_direct
@@ -113,6 +114,9 @@ async def pause_printer(
         )
     require_hardware(db, printer_id, 'C')
 
+    resume_hint = None if rack_printer_refusal(printer, "resume") else next_action(
+        "resume_printer", {"printer_id": printer_id}, "when ready to continue",
+    )
     if is_dry_run(request):
         return dry_run_preview(
             would_execute={
@@ -122,18 +126,10 @@ async def pause_printer(
                 "current_gcode_state": printer.gcode_state,
                 "target_gcode_state": "PAUSED",
             },
-            next_actions=[
-                next_action(
-                    "get_printer",
-                    {"printer_id": printer_id},
-                    "verify paused state",
-                ),
-                next_action(
-                    "resume_printer",
-                    {"printer_id": printer_id},
-                    "when ready to continue",
-                ),
-            ],
+            next_actions=build_next_actions(
+                next_action("get_printer", {"printer_id": printer_id}, "verify paused state"),
+                resume_hint,
+            ),
             notes="Would send MQTT pause_print command; no DB or printer side effects.",
         )
 
@@ -172,11 +168,7 @@ async def pause_printer(
                 {"printer_id": printer_id},
                 "confirm paused state",
             ),
-            next_action(
-                "resume_printer",
-                {"printer_id": printer_id},
-                "when ready to continue",
-            ),
+            resume_hint,
         ),
     }
 

@@ -1168,6 +1168,7 @@
   "support.allow_label": "Permitir envío de trabajos y controles en esta impresora experimental",
   "support.admin": "Solo un administrador de la plataforma puede cambiarlo.",
   "support.monitor": "Por ahora solo supervisión. El envío de trabajos y los controles aún no están disponibles para este tipo de impresora.",
+  "support.unidentified_rack": "ODIN no pudo identificar esta impresora con soporte de boquillas. Solo están disponibles la supervisión y los controles Pausar y Detener. Estos controles aún no se han verificado en este modelo.",
   "support.p3c": "ODIN puede supervisar la P3C, pero aún no puede enviarle impresiones.",
   "support.all_on": "La supervisión siempre está activa. El envío de trabajos y los controles están activados para esta impresora.",
   "support.controls_on": "Pausar, reanudar y detener están activados para esta impresora.",

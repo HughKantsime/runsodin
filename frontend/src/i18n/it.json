@@ -1168,6 +1168,7 @@
   "support.allow_label": "Consenti invio lavori e comandi su questa stampante sperimentale",
   "support.admin": "Solo un amministratore della piattaforma può modificarlo.",
   "support.monitor": "Per ora solo monitoraggio. Invio dei lavori e comandi non sono ancora disponibili per questo tipo di stampante.",
+  "support.unidentified_rack": "ODIN non ha riconosciuto questa stampante con rastrelliera degli ugelli. Sono disponibili solo il monitoraggio e i comandi Pausa e Arresta. Questi comandi non sono stati verificati su questo modello.",
   "support.p3c": "ODIN può monitorare la P3C, ma non può ancora inviarle stampe.",
   "support.all_on": "Il monitoraggio è sempre attivo. Invio lavori e comandi sono attivi per questa stampante.",
   "support.controls_on": "Pausa, ripresa e arresto sono attivi per questa stampante.",

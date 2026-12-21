@@ -372,7 +372,18 @@ def identified_h3c(printer):
     return printer_rack(printer) == RACK_LAYOUTS['H3C']
 
 
-def rack_printer_refusal(printer):
+# Print controls and MQTT print commands use short names. Adapters require the full method name.
+PRINT_SAFETY_METHODS = {'pause': 'pause_print', 'stop': 'stop_print'}
+
+
+def is_print_safety_command(action, *, direct=False):
+    """Only the generic command dispatcher understands the cancel alias."""
+    return action in PRINT_SAFETY_METHODS.values() or (not direct and action == 'cancel_print')
+
+
+def rack_printer_refusal(printer, action=None):
+    if is_print_safety_command(action):
+        return None
     flagged = printer.get('unidentified_rack') if isinstance(printer, Mapping) else getattr(printer, 'unidentified_rack', False)
     if flagged or (is_h3c_printer(printer) and not identified_h3c(printer)):
         return 'unsupported_rack_printer: Identify the rack printer model before sending jobs or controls.'
@@ -395,6 +406,9 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
         section, fields = next(iter(payload.items()))
         if isinstance(fields, dict):
             command = (section, fields.get('command'))
+            if (section == 'print' and fields.keys() <= {'command', 'sequence_id'}
+                    and isinstance(command[1], str) and command[1] in PRINT_SAFETY_METHODS):
+                return None
             if command in (('pushing', 'pushall'), ('info', 'get_version')):
                 return None
             if allow_print_start and command == ('print', 'project_file') and not known_h3c:

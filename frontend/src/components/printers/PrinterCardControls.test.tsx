@@ -286,6 +286,31 @@ it.each(['IDLE', 'FINISH', 'rack'])('directly mounted controls stay quiet for %s
  expect(view.container).toBeEmptyDOMElement()
 })
 
+it.each(['RUNNING', 'PAUSED'])('offers only rack safety controls on the card and Emergency panel for %s', async gcode_state => {
+ const target = { ...printer, model: 'H3C', unidentified_rack: true, gcode_state,
+   unproven_controls: ['pause' as const, 'stop' as const], unavailable_controls: ['resume' as const], last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockImplementation(async path => path === '/printers' ? [target] : { success: true })
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /><EmergencyStop /></PrintControlsProvider>)
+ const card = within(screen.getByTestId('printer-card'))
+ expect(await card.findByRole('button', { name: 'Stop (unproven)' })).toBeVisible()
+ expect(card.queryByRole('button', { name: 'Turn lights on' })).toBeNull()
+ fireEvent.click(screen.getByRole('button', { name: /Emergency controls/ }))
+ const panel = within(screen.getByRole('region', { name: 'Emergency printer controls' }))
+ for (const surface of [card, panel]) {
+   expect(surface.queryByRole('button', { name: 'Resume' })).toBeNull()
+   expect(!!surface.queryByRole('button', { name: 'Pause (unproven)' })).toBe(gcode_state === 'RUNNING')
+ }
+ if (gcode_state === 'RUNNING') {
+   fireEvent.click(card.getByRole('button', { name: 'Pause (unproven)' }))
+   await waitFor(() => expect(panel.getByRole('button', { name: 'Stop (unproven)' })).toBeEnabled())
+   expect(state.fetch).toHaveBeenCalledWith('/printers/199/pause', { method: 'POST' })
+ }
+ fireEvent.click(panel.getByRole('button', { name: 'Stop (unproven)' }))
+ expect(state.fetch).not.toHaveBeenCalledWith('/printers/199/stop', expect.anything())
+ fireEvent.click(panel.getByRole('button', { name: 'Confirm Stop (unproven)' }))
+ await waitFor(() => expect(state.fetch).toHaveBeenCalledWith('/printers/199/stop', { method: 'POST' }))
+})
+
 it.each([true, false])('card and floating controls share permission, Stop confirmation, and pending state (allowed=%s)', async allowed => {
  state.allowed = allowed
  const target = { ...printer, api_type: 'moonraker', last_seen: new Date().toISOString() }

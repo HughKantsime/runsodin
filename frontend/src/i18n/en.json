@@ -1168,6 +1168,7 @@
   "support.allow_label": "Allow job sending and controls on this Experimental printer",
   "support.admin": "Only a platform administrator can change this.",
   "support.monitor": "Monitoring only for now. Job sending and controls are not available for this printer type yet.",
+  "support.unidentified_rack": "ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available. Pause and Stop have not been verified on this model.",
   "support.p3c": "ODIN can monitor the P3C but cannot send prints to it yet.",
   "support.all_on": "Monitoring is always on. Job sending and controls are on for this printer.",
   "support.controls_on": "Pause, resume and stop are on for this printer.",

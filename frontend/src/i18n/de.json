@@ -1168,6 +1168,7 @@
   "support.allow_label": "Senden von Jobs und Steuerung für diesen experimentellen Drucker zulassen",
   "support.admin": "Nur ein Plattformadministrator kann dies ändern.",
   "support.monitor": "Derzeit nur Überwachung. Senden von Jobs und Steuerung sind für diesen Druckertyp noch nicht verfügbar.",
+  "support.unidentified_rack": "ODIN konnte diesen Drucker mit Düsengestell nicht erkennen. Nur Überwachung, Pausieren und Stopp sind verfügbar. Die beiden Befehle wurden bei diesem Modell noch nicht überprüft.",
   "support.p3c": "ODIN kann den P3C überwachen, aber noch keine Drucke an ihn senden.",
   "support.all_on": "Die Überwachung ist immer aktiv. Senden von Jobs und Steuerung sind für diesen Drucker aktiviert.",
   "support.controls_on": "Pause, Fortsetzen und Stopp sind für diesen Drucker aktiviert.",
