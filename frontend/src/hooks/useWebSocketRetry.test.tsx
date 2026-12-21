@@ -72,12 +72,15 @@ describe('live updates paused', () => {
 
   it('leaves no timer or update after unmount at ten seconds', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(503)))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result, unmount } = renderHook(() => useWebSocket(), { wrapper })
     await settle(10000)
     unmount()
     expect(vi.getTimerCount()).toBe(0)
     await settle(20000)
     expect(result.current.paused).toBe(false)
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
   })
 })
 
