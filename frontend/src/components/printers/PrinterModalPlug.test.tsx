@@ -5,7 +5,8 @@ import PrinterModal from './PrinterModal'
 const fetchAPI = vi.hoisted(() => vi.fn())
 vi.mock('../../api/client', () => ({ fetchAPI }))
 vi.mock('../../api', () => import('../../api/printers'))
-vi.mock('../../permissions', () => ({ canDo: () => true }))
+// Not a platform superadmin, so the MQTT hint is plain text and loads nothing.
+vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'operator', group_id: 1 }) }))
 
 const printer = { id: 199, name: 'Fixture', model: 'P1S', slot_count: 4, api_type: 'bambu' }
 const saved = { configured: true, type: 'tasmota', host: '192.0.2.10', auto_on: false, auto_off: true, cooldown_minutes: 0 }

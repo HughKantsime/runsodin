@@ -277,6 +277,25 @@ export const timelapseFrames = {
   storage: (): Promise<FrameStorage> => fetchAPI('/config/timelapse-frames/storage'),
 }
 
+export interface MqttBrokerConfig {
+  host: string
+  port: number
+  username: string
+  password: string
+  topic_prefix: string
+  use_tls: boolean
+  enabled: boolean
+}
+
+const brokerPath = '/config/mqtt-republish'
+export const mqttBroker = {
+  get: (): Promise<MqttBrokerConfig> => fetchAPI(brokerPath, { quiet: true }),
+  save: (changes: Partial<MqttBrokerConfig>): Promise<{ status: string }> =>
+    fetchAPI(brokerPath, { method: 'PUT', body: JSON.stringify(changes), quiet: true }),
+  test: (connection: Omit<MqttBrokerConfig, 'enabled' | 'password'> & { password?: string }): Promise<{ success: boolean; message: string }> =>
+    fetchAPI(brokerPath + '/test', { method: 'POST', body: JSON.stringify(connection), quiet: true }),
+}
+
 // Data Retention
 export const retention = {
   get: (): Promise<RetentionConfig> => fetchAPI('/config/retention'),

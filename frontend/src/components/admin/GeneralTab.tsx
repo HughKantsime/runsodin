@@ -3,6 +3,7 @@ import { DeliveryCount, spoolmanPhoneQuery } from '../inventory/SpoolmanDeliveri
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import type { AppConfig } from '../../api/system'
 import EnergyTariffSetting from './EnergyTariffSetting'
+import MqttBrokerSettings from './MqttBrokerSettings'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
 import ThemeSettings from './ThemeSettings'
 import RemoteAccessStatus from './RemoteAccessStatus'
@@ -357,7 +358,9 @@ export default function GeneralTab() {
           this install does not show simply do nothing. */}
       <nav aria-label={t('general.on_this_page')} className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--brand-text-muted)]">
         <span>{t('general.on_page_heading')}</span>
-        {[['interface-language', t('settings.language')], ['settings-spoolman', 'Spoolman'], ['settings-farm-timezone', t('general.farm_time_zone')], ['settings-scheduler', t('waiting.quiet')], ['settings-attended-hours', t('general.attended_hours')], ['settings-interface', t('general.interface_mode')], ['settings-education', t('general.education_mode')], ['settings-camera-network', t('general.camera_network')]].map(([id, label]) => (
+        {[['interface-language', t('settings.language')], ['settings-spoolman', 'Spoolman'],
+          ...(isSuperadmin ? [['settings-mqtt', t('mqtt.title')]] : []),
+          ['settings-farm-timezone', t('general.farm_time_zone')], ['settings-scheduler', t('waiting.quiet')], ['settings-attended-hours', t('general.attended_hours')], ['settings-interface', t('general.interface_mode')], ['settings-education', t('general.education_mode')], ['settings-camera-network', t('general.camera_network')]].map(([id, label]) => (
           <a key={id} href={`#${id}`} className="underline hover:text-[var(--brand-text-primary)]"
             onClick={e => { const target = document.getElementById(id); if (target) { e.preventDefault(); target.scrollIntoView({ behavior: 'smooth', block: 'start' }) } }}>{label}</a>
         ))}
@@ -493,6 +496,7 @@ export default function GeneralTab() {
         )}
       </div>
 
+      {isSuperadmin && <MqttBrokerSettings key={principal.id} />}
       {principal?.role === 'admin' && configData && <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />}
       <FarmTimeZoneSetting config={configData} />
       {principal?.role === 'admin' && <EnergyTariffSetting />}

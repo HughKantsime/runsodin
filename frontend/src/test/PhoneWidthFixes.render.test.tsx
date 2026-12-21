@@ -94,6 +94,7 @@ import Archives from '../pages/archives/Archives'
 import SettleQueue from '../pages/archives/SettleQueue'
 import { printPreview, queuePrint } from './settlementQueueFixture'
 import GeneralTab from '../components/admin/GeneralTab'
+import MqttBrokerSettings from '../components/admin/MqttBrokerSettings'
 import Permissions from '../pages/admin/Permissions'
 import Settings from '../pages/admin/Settings'
 import NotificationsTab from '../components/admin/NotificationsTab'
@@ -1853,6 +1854,34 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(price!.y).toBeGreaterThanOrEqual(end!.y + end!.height)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('fits the MQTT broker in %s at 320 and 360 px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    localStorage.setItem('odin-locale', 'de')
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['mqtt-broker'], {
+      host: 'broker.test', port: 1883, username: 'operator', password: '•'.repeat(8),
+      topic_prefix: 'longprefix'.repeat(20), enabled: true, use_tls: true,
+    })
+    const view = mount(<I18nProvider localOnly><div className="p-4"><MqttBrokerSettings /></div></I18nProvider>, client)
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html lang="de" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="/settings">${view.container.innerHTML}</main></body></html>`)
+      for (const width of [320, 360]) {
+        await page.setViewportSize({ width, height: 800 })
+        expect(await page.getByLabel(translator('de')('mqtt.test_password')).isVisible()).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        expect(await page.locator('section, button, li, input').evaluateAll(nodes => nodes.every(node => {
+          const box = node.getBoundingClientRect()
+          return box.left >= 0 && box.right <= innerWidth && (node.matches('input') || node.scrollWidth <= node.clientWidth + 1)
+        }))).toBe(true)
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
   })
 
   it('shows smart plug guidance without a clear button at 390px', async () => {
