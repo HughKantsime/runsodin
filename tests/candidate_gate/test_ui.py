@@ -683,7 +683,7 @@ def test_compiled_profile_import_download_and_unavailable_retry(role_page_factor
         _goto(page, '/profiles')
         expect(page.get_by_role('heading',name='Profiles',exact=True)).to_be_visible()
         page.locator('input[type=file]').set_input_files({'name':f'{label}.json','mimeType':'application/json','buffer':content.encode()})
-        expect(page.get_by_text('Imported 1 profile(s)',exact=True)).to_be_visible()
+        expect(page.get_by_text('Imported 1 profile',exact=True)).to_be_visible()
         page.get_by_placeholder('Search profiles...').fill(label)
         expect(page.get_by_text(label,exact=True)).to_be_visible()
         saved = admin.get(f'{BASE_URL}/api/profiles',params={'search':label},timeout=10).json()['profiles']
@@ -749,7 +749,7 @@ def test_compiled_cfg_history_diff_and_restore_persist_without_printer_commands(
     try:
         _goto(page,'/profiles')
         page.locator('input[type=file]').set_input_files({'name':label+'.cfg','mimeType':'text/plain','buffer':original.encode()})
-        expect(page.get_by_text('Imported 1 profile(s)',exact=True)).to_be_visible()
+        expect(page.get_by_text('Imported 1 profile',exact=True)).to_be_visible()
         page.get_by_placeholder('Search profiles...').fill(label)
         expect(page.get_by_text(label,exact=True)).to_be_visible()
         saved=admin.get(f'{BASE_URL}/api/profiles',params={'search':label},timeout=10).json()['profiles']
