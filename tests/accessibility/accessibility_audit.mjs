@@ -208,13 +208,13 @@ for (const row of runs) {
           if (row.ready) await page.getByText(row.ready, { exact: true }).first().waitFor()
           if (row.id === 'A19') {
             for (const name of ['Auto-pause', 'Collect data']) {
-              const box = await page.getByRole('checkbox', { name, exact: true }).boundingBox()
+              const box = await page.getByRole('checkbox', { name, exact: true }).first().boundingBox()
               finding.assertions.push({ name: `${name} has a visible 24px target`, pass: !!box && box.width >= 24 && box.height >= 24 })
             }
           }
           if (row.id === 'A21') {
             for (const name of ['Identity', 'Sidebar', 'Content', 'Typography']) {
-              const tab = page.locator('main').getByRole('button', { name, exact: true })
+              const tab = page.locator('main').getByRole('button', { name, exact: true }).first()
               finding.assertions.push({ name: `Branding tab named ${name}`, pass: await tab.isVisible() })
             }
           }
