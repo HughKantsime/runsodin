@@ -36,8 +36,8 @@ def _http_request(url: str, method: str = "GET", headers: dict = None,
     return plug_http_protocol.http_request(url, method, headers, data, timeout)
 
 
-def tasmota_power(host: str, action: str = "TOGGLE") -> Optional[bool]:
-    return plug_http_protocol.tasmota_power(host, action, request=_http_request)
+def tasmota_power(host: str, action: str = "TOGGLE", *, request=None) -> Optional[bool]:
+    return plug_http_protocol.tasmota_power(host, action, request=request or _http_request)
 
 
 def tasmota_energy(host: str, *, require_total=False) -> Optional[Dict]:
@@ -75,8 +75,8 @@ def ha_switch(ha_url: str, entity_id: str, token: str, action: str = "toggle") -
                                        request=_http_request, readback=ha_get_state)
 
 
-def ha_get_state(ha_url: str, entity_id: str, token: str) -> Optional[bool]:
-    return plug_http_protocol.ha_get_state(ha_url, entity_id, token, request=_http_request)
+def ha_get_state(ha_url: str, entity_id: str, token: str, *, request=None) -> Optional[bool]:
+    return plug_http_protocol.ha_get_state(ha_url, entity_id, token, request=request or _http_request)
 
 
 # ---- Generic MQTT (via O.D.I.N.'s MQTT republish connection) ----
@@ -284,18 +284,41 @@ def _read_energy(config, *, require_total=False):
     return None
 
 
+def _read_power_state(config, **kwargs) -> Optional[bool]:
+    if config["type"] == "tasmota":
+        return tasmota_power(config["host"], "", **kwargs)  # Empty = status query
+    if config["type"] == "homeassistant":
+        return ha_get_state(config["host"], config["entity_id"], config["auth_token"], **kwargs)
+    return None
+
+
+def check_power_state(config):
+    """Read without updating the cache. Only a fixed reason can leave this boundary."""
+    reason = "bad_response"
+
+    def diagnostic_request(url, **kwargs):
+        nonlocal reason
+        status, body = _http_request(url, **kwargs)
+        if status in (401, 403):
+            reason = "refused"
+        elif status == 0:
+            if body in ("Destination blocked by local policy", "Destination policy could not be verified"):
+                reason = "blocked"
+            elif body != "HTTP response exceeds limit":
+                reason = "unreachable"
+        return status, body
+
+    state = _read_power_state(config, request=diagnostic_request)
+    return state, reason if state is None else None
+
+
 def get_power_state(printer_id: int) -> Optional[bool]:
     """Query current power state from smart plug."""
     config = get_plug_config(printer_id)
     if not config:
         return None
-    
-    result = None
-    if config["type"] == "tasmota":
-        result = tasmota_power(config["host"], "")  # Empty = status query
-    elif config["type"] == "homeassistant":
-        result = ha_get_state(config["host"], config["entity_id"], config["auth_token"])
-    
+
+    result = _read_power_state(config)
     if type(result) is bool:
         _update_power_state(printer_id, result, config)
     

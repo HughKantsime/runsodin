@@ -224,7 +224,14 @@ export const bulkOps = {
 
 // ---- Smart Plug ----
 export const getPlugConfig = (printerId: number): Promise<PlugConfig> => fetchAPI(`/printers/${printerId}/plug`)
-export const updatePlugConfig = (printerId: number, config: PlugConfig): Promise<PlugConfig> => fetchAPI(`/printers/${printerId}/plug`, { method: 'PUT', body: JSON.stringify(config) })
+export const updatePlugConfig = (printerId: number, config: Partial<PlugConfig>): Promise<PlugConfig> => fetchAPI(`/printers/${printerId}/plug`, { method: 'PUT', body: JSON.stringify(config) })
+export interface PlugTestResult {
+  ok: boolean
+  power_state: 'on' | 'off' | null
+  reason: 'unreachable' | 'refused' | 'bad_response' | 'not_supported' | 'blocked' | null
+}
+export const testPlug = (printerId: number, config: Pick<PlugConfig, 'type' | 'host' | 'entity_id' | 'auth_token'>): Promise<PlugTestResult> =>
+  fetchAPI(`/printers/${printerId}/plug/test`, { method: 'POST', body: JSON.stringify(config), quiet: true })
 export const removePlugConfig = (printerId: number): Promise<void> => fetchAPI(`/printers/${printerId}/plug`, { method: 'DELETE' })
 export interface PlugPowerReceipt { accepted?: boolean; power_state: boolean | null }
 // Keep the same nonce after a lost/error response; a retry may only replay its

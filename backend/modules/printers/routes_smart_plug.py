@@ -2,6 +2,7 @@
 
 import logging
 import math
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictInt
@@ -113,6 +114,14 @@ def _validate_plug_host(plug_type, host):
         raise HTTPException(400, "Plug host blocked by outbound policy")
 
 
+def _checked_plug_host(plug_type, host):
+    _validate_plug_host(plug_type, host)
+    if plug_type == "mqtt" or host is None:
+        return host
+    from core.webhook_utils import normalize_device_host, normalize_device_url
+    return normalize_device_url(host) if plug_type == "homeassistant" else normalize_device_host(host)
+
+
 @router.put("/printers/{printer_id}/plug", tags=["Smart Plug"])
 async def update_plug_config(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Update smart plug configuration (merge semantics).
@@ -150,11 +159,7 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
     plug_type = data.get("type", cur_type)
     host = data["host"] if "host" in data else cur_host
     if "type" in data or "host" in data:
-        _validate_plug_host(plug_type, host)
-        if plug_type != "mqtt" and isinstance(host, str):
-            # Stored normalized (case, IDNA, trailing dot) like api_host.
-            from core.webhook_utils import normalize_device_host, normalize_device_url
-            host = normalize_device_url(host) if plug_type == "homeassistant" else normalize_device_host(host)
+        host = _checked_plug_host(plug_type, host)
     if "auth_token" in data:
         auth_token = crypto.encrypt(data["auth_token"]) if data["auth_token"] else None
     elif plug_type == cur_type and host == cur_host:
@@ -315,6 +320,63 @@ async def plug_energy(printer_id: int, current_user: dict = Depends(require_role
     if data is None:
         raise HTTPException(400, "No energy data available")
     return data
+
+
+async def _plug_test_body(request: Request):
+    # Keep validation errors independent of the input, including malformed tokens.
+    try:
+        data = await request.json() if await request.body() else {}
+    except ValueError:
+        raise HTTPException(422, "Invalid plug settings") from None
+    if not isinstance(data, dict) or any(
+        key not in ("type", "host", "entity_id", "auth_token")
+        or (value is not None and not isinstance(value, str)) for key, value in data.items()
+    ):
+        raise HTTPException(422, "Invalid plug settings")
+    return data
+
+
+def _plug_test_result(state=None, reason=None):
+    return {"ok": reason is None, "power_state": None if state is None else ("on" if state else "off"),
+            "reason": reason}
+
+
+@router.post("/printers/{printer_id}/plug/test", tags=["Smart Plug"])
+def test_plug(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
+              db: Session = Depends(get_db), data: dict = Depends(_plug_test_body)):
+    """Read the proposed connection without storing settings or power observations."""
+    from core.webhook_utils import DeviceHostUnresolved
+
+    printer = _require_printer_org_access(printer_id, current_user, db, operate=False)
+    require_hardware(db, printer_id)
+    saved_type, saved_host, saved_entity = printer.plug_type, printer.plug_host, printer.plug_entity_id
+    kind = data.get("type", saved_type)
+    host = data.get("host", saved_host)
+    entity = data.get("entity_id", saved_entity)
+    if kind == "mqtt":
+        same = (kind, host, entity) == (saved_type, saved_host, saved_entity)
+        return _plug_test_result(printer.plug_power_state if same else None, "not_supported")
+    if kind not in PLUG_TYPES or not host:
+        return _plug_test_result(reason="unreachable")
+    saved_token = printer.plug_auth_token
+    db.rollback()
+    try:
+        host = _checked_plug_host(kind, host)
+    except HTTPException as exc:
+        return _plug_test_result(reason="unreachable" if isinstance(exc.__cause__, DeviceHostUnresolved) else "blocked")
+
+    token = data.get("auth_token")
+    if kind == "homeassistant":
+        if not entity or not re.fullmatch(r"[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+", entity):
+            return _plug_test_result(reason="blocked")
+        # Match PUT: a saved credential must never follow an edited destination.
+        if "auth_token" not in data and (kind, host) == (saved_type, saved_host):
+            token = smart_plug._plug_token(saved_token)
+        if not token:
+            return _plug_test_result(reason="refused")
+    return _plug_test_result(*smart_plug.check_power_state({
+        "type": kind, "host": host, "entity_id": entity, "auth_token": token,
+    }))
 
 
 @router.get("/printers/{printer_id}/plug/state", tags=["Smart Plug"])
