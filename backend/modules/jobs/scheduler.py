@@ -29,6 +29,7 @@ SKIP_MESSAGES = {
     "upload_binding_mismatch": "The file is bound to a different printer.",
     "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
     "printer_reserved": "Printer reserved until {until}",
+    "printer_offline_long": "Its printer has been offline for more than {hours} hours. Planning skips it until it reconnects.",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
     "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
     "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",
@@ -150,6 +151,7 @@ class SchedulerResult:
     assignments: List[SlotAssignment] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     waiting_reasons: Dict[int, str] = field(default_factory=dict)
+    skip_details: Dict[int, dict] = field(default_factory=dict)
     
     @property
     def avg_match_score(self) -> float:
@@ -503,7 +505,8 @@ class Scheduler(SchedulerPlanning):
             plan = stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
                 f"Job could not be scheduled: {row['item_name'] or 'Untitled'}",
                 result.waiting_reasons[job_id],
-                job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator], automatic_skip=automatic,
+                job_id=job_id, metadata=result.skip_details.get(job_id, {"reason": reason}),
+                target_user_ids=[creator], automatic_skip=automatic,
                 superseded=job_id in planner.external_skips)
             if plan is not None:
                 plans.append(plan)

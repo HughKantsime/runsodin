@@ -134,6 +134,39 @@ it('leaves automatic planning off until saved and explains automatic starts', as
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_auto_plan: true })))
 })
 
+it('starts the offline limit at 72 hours and saves only whole hours from 1 to 720', async () => {
+  api.config = {}
+  mount()
+  const toggle = await screen.findByRole('switch', { name: 'Skip printers that have been offline for long' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAccessibleDescription(/Printers that never connected and slots already planned are not affected/)
+  expect(screen.queryByLabelText('Hours offline')).toBeNull()
+  fireEvent.click(toggle)
+  const hours = screen.getByRole('spinbutton', { name: 'Hours offline' })
+  expect(hours).toHaveValue(72)
+  const save = screen.getByRole('button', { name: /Save Scheduling Settings/ })
+  for (const value of ['', '0', '721', '1.5']) {
+    fireEvent.change(hours, { target: { value } })
+    expect(save).toBeDisabled()
+  }
+  fireEvent.change(hours, { target: { value: '1' } })
+  expect(save).toBeEnabled()
+  fireEvent.change(hours, { target: { value: '720' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_skip_offline_hours: 720 })))
+})
+
+it('loads a saved offline limit and sends zero when switched off', async () => {
+  api.config = { scheduler_skip_offline_hours: 48 }
+  mount()
+  expect(await screen.findByLabelText('Hours offline')).toHaveValue(48)
+  fireEvent.click(screen.getByRole('switch', { name: /Skip printers/ }))
+  expect(screen.queryByLabelText('Hours offline')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_skip_offline_hours: 0 })))
+})
+
 it('links to the upgrade and allows turning off the saved choice after a downgrade', async () => {
   api.licensed = false
   api.config = { scheduler_auto_plan: true }

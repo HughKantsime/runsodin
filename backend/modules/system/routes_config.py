@@ -485,7 +485,7 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get current configuration."""
-    from core.scheduler_settings import get_blackout, get_blackout_timezone
+    from core.scheduler_settings import get_blackout, get_blackout_timezone, get_skip_offline_hours
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
     blackout_start, blackout_end = get_blackout(db)
@@ -503,6 +503,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
         **auto_plan.settings(db),
+        "scheduler_skip_offline_hours": get_skip_offline_hours(db),
         real_print_times.KEY: real_print_times.enabled(db),
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
@@ -541,6 +542,9 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         real_print_times.set_enabled(db, config.scheduler_real_print_times)
     if "scheduler_auto_plan" in config.model_fields_set:
         auto_plan.set_enabled(db, config.scheduler_auto_plan)
+    if "scheduler_skip_offline_hours" in config.model_fields_set:
+        from core.scheduler_settings import set_skip_offline_hours
+        set_skip_offline_hours(db, config.scheduler_skip_offline_hours)
     if "scheduler_job_order" in config.model_fields_set:
         set_job_order(db, config.scheduler_job_order)
     if "idle_start" in config.model_fields_set:

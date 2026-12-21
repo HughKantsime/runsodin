@@ -161,7 +161,9 @@ def assign_quick_print(db, job_id, current_user):
         return {"status": "scheduled", "printer_id": job.printer_id, "printer_name": job.printer.name,
                 "also_scheduled": also_scheduled}
     reason = result.waiting_reasons.get(job_id, unavailable) if result else unavailable
-    return {"status": "pending", "waiting_reason": reason, "also_scheduled": also_scheduled}
+    details = result.skip_details.get(job_id) if result else None
+    return {"status": "pending", "waiting_reason": reason, "also_scheduled": also_scheduled,
+            **({"waiting_details": details} if details else {})}
 
 
 def scheduler_material_modes():

@@ -53,6 +53,14 @@ describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
     expect(wire.quick_print_schedule.status).toBe('pending')
   })
 
+  it('uses the offline limit to explain a skipped Quick Print', async () => {
+    api.schedule.mockResolvedValue({ status: 'pending', waiting_details: { reason: 'printer_offline_long', hours: 48 } })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quick Print' }))
+    await waitFor(() => expect(api.success).toHaveBeenCalledWith(
+      'Waiting for a printer. Its printer has been offline for more than 48 hours. Planning skips it until it reconnects.'))
+  })
+
   it('mentions other assignments even when this job is waiting', async () => {
     api.schedule.mockResolvedValue({ ...wire.quick_print_schedule, also_scheduled: 2 })
     mount()
