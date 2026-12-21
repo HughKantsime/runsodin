@@ -125,15 +125,16 @@ def test_audience_database_lookups_run_off_event_loop(hub, monkeypatch):
     def scope(message):
         checked.append(threading.get_ident())
         return 1, False
-    def current(principal, message):
+    def snapshots(user_ids):
         checked.append(threading.get_ident())
-        return True
+        return {uid: 'current' for uid in user_ids}
     class Socket:
         async def send_json(self, message):
             pass
-    manager.active = [(Socket(), {'id':1,'group_id':1})]
+    manager.active = [(Socket(), {'id':1,'group_id':1, '_license_allowed': True,
+                                  '_capability_snapshot_id': 'current'})]
     monkeypatch.setattr(manager, '_printer_scope', scope)
-    monkeypatch.setattr(manager, '_education_principal_current', current)
+    monkeypatch.setattr(manager, '_education_snapshots', snapshots)
     try:
         assert asyncio.run(manager.broadcast({'data':{'printer_id':1,'education_internal':True}})) == 1
     finally:

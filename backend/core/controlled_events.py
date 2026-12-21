@@ -34,7 +34,10 @@ def event_allowed(principal, message, *, db=None):
             return False
     if not any_read_restrictions(db):
         return True
-    refs, unknown = references(db, message.get('data') or {})
+    return _references_allowed(db, principal, *references(db, message.get('data') or {}))
+
+
+def _references_allowed(db, principal, refs, unknown):
     return not (unknown and any_marks(db)) and all(allowed(db, kind, identifier, principal) for kind, identifier in refs)
 
 
@@ -78,20 +81,25 @@ def external_copy_decision(title, message, *, printer_id=None, job_id=None, db=N
 
 def audience_messages(principals, message):
     """One existence read per broadcast, no ORM session for an unmarked farm."""
+    from core.controlled_cache import delivery_cache, request_cache
+    from core.controlled_redaction import printer_status
     from core.db import engine
-    from sqlalchemy.orm import Session
-    with engine.connect() as connection:
-        if not any_read_restrictions(connection):
+    with engine.connect() as db, delivery_cache(db):
+        if not any_read_restrictions(db):
             return [message for _ in principals]
-        with Session(bind=connection) as db:
-            result = []
-            for principal in principals:
-                data = message.get('data') or {}
-                if data.get('printer_id') and message.get('type') in ('printer.state_changed', 'printer.connected', 'printer.disconnected', 'printer_status', 'printer_telemetry'):
-                    from core.controlled_redaction import printer_status
-                    result.append({**message, 'data': printer_status(db, data['printer_id'], principal, data)})
-                elif event_allowed(principal, message, db=db):
-                    result.append(message)
+        request_cache(db)['_controlled_event_policies'] = {}
+        data = message.get('data') or {}
+        printer_event = data.get('printer_id') and message.get('type') in (
+            'printer.state_changed', 'printer.connected', 'printer.disconnected', 'printer_status', 'printer_telemetry')
+        resolved = None if printer_event else references(db, data)
+        result = []
+        by_viewer = {}
+        for principal in principals:
+            identity = (principal.get('id'), principal.get('_auth_kind') == 'legacy_global_api_key')
+            if identity not in by_viewer:
+                if resolved is None:
+                    by_viewer[identity] = {**message, 'data': printer_status(db, data['printer_id'], principal, data)}
                 else:
-                    result.append(None)
-            return result
+                    by_viewer[identity] = message if _references_allowed(db, principal, *resolved) else None
+            result.append(by_viewer[identity])
+        return result

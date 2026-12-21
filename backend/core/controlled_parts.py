@@ -35,6 +35,19 @@ CAMERA_PRINT_ACTIVE_SQL = "status IN ('running','printing','paused')"
 
 
 def policies(db, kind, identifier):
+    # Only WebSocket fanout opts in, for the lifetime of one delivery_cache.
+    # Recursive lookups can reach the same job through several event references.
+    from core.controlled_cache import request_cache
+    cache = (request_cache(db) or {}).get('_controlled_event_policies')
+    if cache is None:
+        return _resolve_policies(db, kind, identifier)
+    key = (kind, identifier)
+    if key not in cache:
+        cache[key] = _resolve_policies(db, kind, identifier)
+    return cache[key]
+
+
+def _resolve_policies(db, kind, identifier):
     if identifier is None:
         return []
     if not any_controlled_data(db):

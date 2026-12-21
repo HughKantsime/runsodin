@@ -175,31 +175,26 @@ class ConnectionManager:
             return -1, False
 
     @staticmethod
-    def _education_principal_current(principal: dict, message: dict) -> bool:
-        data = message.get("data", {})
-        if not (message.get("education_internal") or data.get("education_internal")):
-            return True
+    def _education_snapshots(user_ids) -> dict:
         try:
             from core.db import SessionLocal
             from modules.organizations.education_access import capability_snapshot_id
 
+            snapshots = {}
             with SessionLocal() as db:
-                row = db.execute(
-                    text(
+                for user_id in user_ids:
+                    row = db.execute(text(
                         "SELECT id, username, role, group_id, is_active FROM users "
                         "WHERE id=:id AND is_active IS TRUE"
-                    ),
-                    {"id": principal.get("id")},
-                ).fetchone()
-                if not row:
-                    return False
-                live_principal = dict(row._mapping)
-                return capability_snapshot_id(db, live_principal) == principal.get(
-                    "_capability_snapshot_id"
-                )
+                    ), {"id": user_id}).mappings().first()
+                    if row:
+                        snapshots[user_id] = capability_snapshot_id(db, dict(row))
+            return snapshots
         except Exception:
+            # Fail closed for the entire Education broadcast, even for users
+            # whose snapshots were read before the shared lookup failed.
             log.exception("Unable to re-authorize Education WebSocket audience")
-            return False
+            return {}
 
     async def broadcast(self, message: dict) -> int:
         """Deliver an event only to its explicit user or tenant audience."""
@@ -221,10 +216,24 @@ class ConnectionManager:
         from core.controlled_events import audience_messages
         from core.license_lock import enabled
         license_enabled = enabled()  # env read once per broadcast; never cache it longer, the rollout flag can change
-        messages = await asyncio.to_thread(audience_messages, [p for _, p in connections], public_message)
+        principals = [p for _, p in connections]
+        education_ids = None
+        if message.get("education_internal") or (message.get("data") or {}).get("education_internal"):
+            education_ids = dict.fromkeys(
+                p.get("id") for p in principals
+                if (not license_enabled or p.get("_license_allowed") is True)
+                and self._can_receive(p, user_ids, org_id, shared)
+            )
+
+        def resolve_messages():
+            messages = audience_messages(principals, public_message)
+            snapshots = self._education_snapshots(education_ids) if education_ids else {}
+            return messages, snapshots
+
+        messages, snapshots = await asyncio.to_thread(resolve_messages)
         for (ws, principal), controlled_message in zip(connections, messages):
-            # Admission is fresh; ongoing delivery uses the shared heartbeat's
-            # individual decisions, never a database session per socket/event.
+            # Recheck the heartbeat's decision here, since it can change while
+            # resolving the audience or sending to earlier sockets.
             allowed = principal.get('_license_allowed')
             if allowed is not True and license_enabled:
                 dead.append((ws, 4403 if allowed is False else 1013,
@@ -232,8 +241,10 @@ class ConnectionManager:
                 continue
             if not self._can_receive(principal, user_ids, org_id, shared):
                 continue
-            if not await asyncio.to_thread(self._education_principal_current, principal, message):
-                continue
+            if education_ids is not None:
+                identifier = principal.get("id")
+                if identifier not in snapshots or snapshots[identifier] != principal.get("_capability_snapshot_id"):
+                    continue
             if controlled_message is None:
                 continue
             try:
