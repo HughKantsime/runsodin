@@ -123,7 +123,7 @@ it('explains the spool level below the personal threshold and saves the slider v
   const slider = await screen.findByRole('slider', { name: 'Spool Low threshold' })
   expect(slider).toHaveValue('100')
   expect(screen.getByText('When filament drops below threshold')).toBeVisible()
-  expect(slider).toHaveAccessibleDescription('You are also alerted when a spool drops below its own low stock level.')
+  expect(slider).toHaveAccessibleDescription('You are also alerted when a spool drops below its own low stock level, if that is higher than your level.')
   fireEvent.change(slider, { target: { value: '250' } })
   expect(screen.getByText('250g')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Save Preferences' }))

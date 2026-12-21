@@ -4751,7 +4751,7 @@
   "notify.a_printer_reports_an_error_a_temperature": "Una stampante segnala un errore o un problema di temperatura, oppure non conferma una pausa, una ripresa o un arresto.",
   "notify.when_a_printer_stops_reporting": "Quando una stampante smette di inviare dati",
   "notify.when_filament_drops_below_threshold": "Quando il filamento scende sotto la soglia",
-  "notify.spool_low_threshold_help": "Ricevi un avviso anche quando il filamento rimasto su una bobina scende sotto la soglia di scorta minima della bobina.",
+  "notify.spool_low_threshold_help": "Se la soglia di scorta minima di una bobina è più alta della tua, ricevi un avviso anche quando il filamento rimasto scende sotto la soglia della bobina.",
   "notify.when_printer_maintenance_is_overdue": "Quando la manutenzione della stampante è in ritardo",
   "notify.job_submitted": "Lavoro presentato",
   "notify.when_a_user_submits_a_job_for": "Quando un utente presenta un lavoro per l’approvazione",

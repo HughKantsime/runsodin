@@ -74,7 +74,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
             material={foundry ? undefined : spool.filament_material}
             className={foundry ? 'f-spool-ring' : undefined}
             level={unknownRemaining ? null : percentRemaining}
-            lowStock={isLow}
+            lowStock={spool.is_low_stock ?? undefined}
             empty={isEmpty}
             size={32}
           />

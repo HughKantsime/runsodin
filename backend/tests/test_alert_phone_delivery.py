@@ -408,8 +408,6 @@ def test_shared_spool_crossing_independent_of_personal_rows(alert_db, monkeypatc
     from core.registry import registry
     db = alert_db
     sid = db.info['alert_spool_id']
-    # Keep both personal levels (50 g and 25 g) above this spool's own level.
-    db.execute(text("UPDATE spools SET low_stock_threshold_g=20 WHERE id=:id"), {"id": sid})
     db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,threshold_value,in_app) "
                     "VALUES(1,'spool_low',250,TRUE)"))
     db.execute(text("UPDATE alert_preferences SET threshold_value=50 WHERE user_id=3 AND alert_type='spool_low'"))

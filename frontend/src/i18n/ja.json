@@ -4751,7 +4751,7 @@
   "notify.a_printer_reports_an_error_a_temperature": "プリンターがエラーや温度の問題を報告したとき、または一時停止、再開、停止の確認を返さないとき。",
   "notify.when_a_printer_stops_reporting": "プリンターからの報告が途絶えたとき",
   "notify.when_filament_drops_below_threshold": "フィラメント残量がしきい値を下回ったとき",
-  "notify.spool_low_threshold_help": "スプールの残量が、そのスプールに設定された残量警告のしきい値を下回ったときにも通知されます。",
+  "notify.spool_low_threshold_help": "スプールの残量警告のしきい値が個人設定の値より高い場合は、残量がスプールのしきい値を下回ったときにも通知されます。",
   "notify.when_printer_maintenance_is_overdue": "プリンターのメンテナンス期限を過ぎたとき",
   "notify.job_submitted": "ジョブ申請",
   "notify.when_a_user_submits_a_job_for": "ユーザーがジョブの承認を申請したとき",
