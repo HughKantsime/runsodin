@@ -55,7 +55,8 @@ def test_metrics_counts_respect_resource_ownership_and_alert_recipient(metrics_c
     review_db.add(material);review_db.flush()
     for org in [1,2,None]:
         review_db.add(Spool(filament_id=material.id,remaining_weight_g=50,org_id=org))
-        review_db.add(Order(customer_name='Synthetic metrics',status='pending',org_id=org))
+        for status in ('pending', 'in_progress', 'partial'):
+            review_db.add(Order(customer_name='Synthetic metrics',status=status,org_id=org))
         review_db.add(Job(item_name='Synthetic metrics',status='pending',charged_to_org_id=org))
     for uid in [3,3,1]:
         review_db.add(Alert(user_id=uid,alert_type='printer_offline',severity='warning',title='Synthetic unread',is_read=False))
@@ -69,7 +70,8 @@ def test_metrics_counts_respect_resource_ownership_and_alert_recipient(metrics_c
         return selected[0]
     count={'grouped':2,'unassigned':1,'superadmin':3}[identity]
     assert value('odin_spools_total')==count and value('odin_spools_low')==count
-    assert value('odin_orders_by_status',{'status':'pending'})==count
+    for status in ('pending', 'in_progress', 'partial'):
+        assert value('odin_orders_by_status',{'status':status})==count
     assert value('odin_jobs_by_status',{'status':'pending'})==count
     expected_queue=count+(0 if identity=='unassigned' else 1)
     assert value('odin_queue_depth')==expected_queue

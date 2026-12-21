@@ -103,6 +103,9 @@ def test_failed_plate_and_replacement_fulfill_exactly_once(order, review_db):
     post(client, f"/jobs/{a}/complete")
     post(client, f"/jobs/{b}/fail")
     post(client, f"/jobs/{c}/complete")
+    assert snapshot(review_db, order_id)["status"] == "partial"
+    retry = client.post(f"/orders/{order_id}/schedule")
+    assert retry.status_code == 409 and "Queue what is still owed" in retry.json()["detail"]
     line, = owed(client, order_id)["items"]
     component, = line["components"]
     assert [component[k] for k in ("needed", "completed", "in_hand", "lost", "owed", "jobs_needed")] == [10, 6, 0, 4, 4, 1]

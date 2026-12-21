@@ -9,6 +9,7 @@ from pydantic import BaseModel,ConfigDict,Field,StrictInt,StrictBool,model_valid
 from fastapi import HTTPException
 from sqlalchemy import select,update,cast,String,delete,text
 from sqlalchemy.exc import IntegrityError
+from core.base import OrderStatus
 from core.models import SystemConfig
 from core.farm_time import farm_today
 from modules.orders import square_store as store,batch_production as batches
@@ -121,17 +122,17 @@ def pack(db,user,event_id,item_id,data):
     else:event['packed'].pop(item_id,None)
     save(db,owner,doc,raw);return read(db,user)
 
-def work_binding(db,order):
+def work_snapshot(db,order):
     uid=db.execute(text('SELECT economic_uid FROM orders WHERE id=:id'),{'id':order.id}).scalar_one_or_none()
     if not uid:raise HTTPException(409,'Order identity unavailable; retain for review')
-    return digest({'uid':uid,'status':str(order.status),'items':sorted([(i.id,i.product_id,i.quantity,i.fulfilled_quantity) for i in order.items])})
+    return {'uid':uid,'status':str(order.status),'items':sorted([(i.id,i.product_id,i.quantity,i.fulfilled_quantity) for i in order.items])}
 
 def set_capacity(db,user,data):
     from modules.orders.show_fulfillment import owned_order
     owner,doc,raw=editing(db,user,data.revision);estimates=[]
     for entered in sorted(data.estimates,key=lambda e:e.order_id):
         order=owned_order(db,user,entered.order_id,lock=True)
-        estimates.append({**entered.model_dump(mode='json'),'binding':work_binding(db,order)})
+        estimates.append({**entered.model_dump(mode='json'),'binding':digest(work_snapshot(db,order))})
     doc['capacity']={**data.model_dump(mode='json',exclude={'revision','estimates'}),'estimates':estimates,'recorded_on':farm_today(db).isoformat()}
     save(db,owner,doc,raw);return conflicts(db,user)
 
@@ -145,7 +146,12 @@ def conflicts(db,user):
     for order in orders[:100]:
         receipt,_=show.load(db,order);facts=show.summary(db,order,receipt);estimate=estimates.get(order.id);minutes=None;promise=None
         if estimate:
-            try:current=estimate['binding']==work_binding(db,order)
+            try:
+                work=work_snapshot(db,order)
+                current=estimate['binding']==digest(work)
+                # Before partial was automatic, the same remaining work was saved as in progress.
+                if not current and order.status == OrderStatus.PARTIAL and any(i.fulfilled_quantity for i in order.items):
+                    current=estimate['binding']==digest({**work,'status':str(OrderStatus.IN_PROGRESS)})
             except HTTPException:current=False
             if current:minutes=estimate['minutes']
             promise=estimate.get('promised_by')

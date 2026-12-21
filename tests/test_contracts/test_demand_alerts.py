@@ -123,12 +123,17 @@ def test_quiet_hours_and_delivery_recheck_use_owner(stock, checker, monkeypatch)
     assert resolve_deferred_scope(stock, deferred) == resolve_plan_scope(stock, staged) == ({3}, 1)
 
 
-def test_order_only_wording_and_license(order, review_db, checker, monkeypatch):
+@pytest.mark.parametrize('finished, plates', [(False, 3), (True, 2)])
+def test_order_only_wording_and_license(order, review_db, checker, monkeypatch, finished, plates):
     review_db.execute(text("UPDATE models SET color_requirements=:requirements WHERE id=101"),
                       {'requirements': json.dumps({'slot1': {'color': 'Blue', 'grams': 80}})})
     review_db.commit()
-    schedule(order, review_db)
-    review_db.execute(text('DELETE FROM jobs WHERE order_item_id IS NOT NULL'))
+    client, _, oid = order
+    first, *_ = schedule(order, review_db)
+    if finished:
+        assert client.post(f'/jobs/{first}/complete').status_code == 200
+        assert client.get(f'/orders/{oid}').json()['status'] == 'partial'
+    review_db.execute(text("DELETE FROM jobs WHERE order_item_id IS NOT NULL AND status != 'completed'"))
     review_db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(201,'Synthetic','PLA','PLA')"))
     review_db.execute(text("INSERT INTO spools(id,filament_id,status,org_id) VALUES(201,201,'active',1)"))
     with monkeypatch.context() as patch:
@@ -137,9 +142,8 @@ def test_order_only_wording_and_license(order, review_db, checker, monkeypatch):
     assert checker() == 1
     rows = alerts(review_db)
     assert {a.title for a in rows} == {'Not enough PLA BLUE for orders owed'}
-    assert {a.message for a in rows} == {'Short by 240 g for orders owed.'}
-    client, _, oid = order
-    assert queue_shown(client, oid)['jobs_created'] == 3
+    assert {a.message for a in rows} == {f'Short by {plates * 80} g for orders owed.'}
+    assert queue_shown(client, oid)['jobs_created'] == plates
     assert checker() == 0 and len(alerts(review_db)) == len(rows)
 
 

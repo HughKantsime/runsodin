@@ -11,8 +11,8 @@ import {getCurrentUser} from '../../permissions'
 import { useEffect, useState } from 'react'
 import type { Order } from '../../types/order'
 import { Plus, Truck } from 'lucide-react'
-import { Modal } from '../ui'
-import { ORDER_PLATFORMS, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
+import { Modal, StatusBadge } from '../ui'
+import { ORDER_PLATFORMS, isOrderInProduction, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
 
 export function CreateOrderModal({ isOpen, onClose, onSubmit, formData, setFormData, items, setItems, productList }: { isOpen: boolean; onClose: () => void; onSubmit: (e: React.FormEvent) => void; formData: any; setFormData: (d: any) => void; items: any[]; setItems: (items: any[]) => void; productList: any[] }) {
   const { t, formatLocale } = useTranslation()
@@ -228,6 +228,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
   }, [isOpen, order])
   if (!isOpen || !order) return null
   const trace = hasFeature('traceability')
+  const statusLabel = orderStatusLabel(order.status, t)
   const mayPack = trace && canDo('jobs.traceability') && canDo('orders.ship')
   if (mayPack && packingOrder === order.id) return <PackByScan key={order.id} order={order}
     onClose={() => setPackingOrder(null)} onUpdated={fresh => onShowUpdated?.(order.id, fresh)} />
@@ -236,13 +237,15 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
     <Modal isOpen={isOpen} onClose={onClose} title={t('order.title', { value: order.order_number || `#${order.id}` })} size="xl" mobileSheet={false}>
       <div className="space-y-4">
         {(order.items?.length ?? 0) > 0 && (canDo('jobs.start') || canDo('jobs.complete')) &&
-          <OrderJobs key={order.id} orderId={order.id} onUpdated={onJobsUpdated} />}
-        <MeasuredFilamentCost key={order.id} orderId={order.id} />
+          <OrderJobs key={`jobs-${order.id}`} orderId={order.id} onUpdated={onJobsUpdated} />}
+        <MeasuredFilamentCost key={`cost-${order.id}`} orderId={order.id} />
         {/* Status & Actions */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-          <span className={`px-3 py-1 rounded-md text-sm ${STATUS_CLASSES[order.status] || 'bg-[var(--brand-card-border)] text-[var(--brand-text-secondary)]'}`}>
-            {orderStatusLabel(order.status, t)}
-          </span>
+          <StatusBadge kind="order" status={order.status} label={statusLabel} classic={
+            <span className={`px-3 py-1 rounded-md text-sm ${STATUS_CLASSES[order.status] || 'bg-[var(--brand-card-border)] text-[var(--brand-text-secondary)]'}`}>
+              {statusLabel}
+            </span>
+          } />
           <div className="flex flex-wrap gap-2">
             {trace && <a className="underline" href={`/api/orders/${order.id}/tag?format=pdf`} target="_blank" rel="noopener noreferrer">{t('order.order_tag')}</a>}
             {mayPack && !['shipped', 'cancelled'].includes(order.status) &&
@@ -263,7 +266,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
                 {t('order.mark_shipped')}
               </button>
             )}
-            {canDo('orders.edit') && (order.status === 'pending' || order.status === 'in_progress') && (
+            {canDo('orders.edit') && (order.status === 'pending' || isOrderInProduction(order.status)) && (
               <button
                 onClick={() => onCancel(order)}
                 className="px-4 py-2 bg-red-600 hover:bg-red-500 rounded-md transition-colors text-sm flex items-center gap-2"
@@ -319,7 +322,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
           </div>
         </div>
 
-        {order.status === 'in_progress' && <OrderOwed key={order.id} orderId={order.id}
+        {isOrderInProduction(order.status) && <OrderOwed key={`owed-${order.id}`} orderId={order.id}
           items={order.items ?? []} maySchedule={canDo('orders.create')} onUpdated={onJobsUpdated} />}
 
         {/* Jobs Progress */}

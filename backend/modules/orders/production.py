@@ -173,7 +173,10 @@ class OrderFulfillmentService:
             if order['status'] not in ('cancelled','shipped'):
                 items=adapter.rows('SELECT quantity,fulfilled_quantity FROM order_items WHERE order_id=:id',{'id':identifier})
                 complete=bool(items) and all(i['quantity']>0 and i['fulfilled_quantity']>=i['quantity'] for i in items)
-                adapter.execute('UPDATE orders SET status=:status WHERE id=:id',{'status':'fulfilled' if complete else 'in_progress','id':identifier})
+                status = 'fulfilled' if complete else 'in_progress'
+                if not complete and any(i['fulfilled_quantity'] >= 1 for i in items):
+                    status = 'partial'
+                adapter.execute('UPDATE orders SET status=:status WHERE id=:id',{'status':status,'id':identifier})
 
     def confirm_item(self,executor,order_id,item_id,quantity):
         self.lock_orders(executor,[order_id]);adapter=Execution(executor)

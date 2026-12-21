@@ -21,6 +21,10 @@ export const ORDER_STATUSES = [
   'cancelled',
 ] as const
 
+export function isOrderInProduction(status: string): boolean {
+  return status === 'in_progress' || status === 'partial'
+}
+
 /** Humanise a raw token into space-separated words with the first letter capitalised; never blank. */
 export function humanizeOrderToken(value: string | null | undefined, fallback = 'Unknown'): string {
   const words = (value ?? '')

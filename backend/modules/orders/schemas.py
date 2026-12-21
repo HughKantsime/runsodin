@@ -271,6 +271,8 @@ class OrderSummary(BaseModel):
     # Orders entered in the app carry no order_date; the list falls back to this.
     created_at: Optional[datetime] = None
     item_count: int = 0
+    total_items: Optional[int] = None
+    fulfilled_items: Optional[int] = None
     fulfilled: bool = False
     estimated_cogs: Optional[float] = None
     estimated_profit: Optional[float] = None

@@ -230,7 +230,8 @@ it('F12-12.7-06 census: scope="col" exists on a majority of table headers', () =
   // Education Reports scopes 5 resource columns and 12 user columns.
   // The inventory reorder table now scopes its mapped column header.
   // Archive list and comparison now scope 11 more column headers.
-  expect(summary.th_scope_col).toBe(85)
+  // The Orders table scopes its eight existing columns.
+  expect(summary.th_scope_col).toBe(93)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
@@ -238,7 +239,7 @@ it('F12-12.7-06 census: scope="col" exists on a majority of table headers', () =
   expect(summary.th_total).toBe(142)
   expect(summary.th_scope_col * 2).toBeGreaterThan(summary.th_total)
   expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/FilamentDemand.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/inventory/StockReliability.tsx', 'components/jobs/JobTableHeader.tsx',
-    'components/orders/OrderOwed.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx',
+    'components/orders/OrderOwed.tsx', 'components/orders/OrderTable.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx',
     'pages/analytics/EducationReports.tsx', 'pages/analytics/PrintLog.tsx', 'pages/analytics/Utilization.tsx', 'pages/archives/Archives.tsx', 'pages/inventory/Consumables.tsx'])
 })
 

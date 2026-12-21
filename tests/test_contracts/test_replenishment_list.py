@@ -253,7 +253,8 @@ def test_unknown_negative_or_fractional_counts_are_blocked_not_guessed(floor, le
 
 # ---- ranking ----------------------------------------------------------------------------------
 
-def test_ranking_orders_first_then_zero_stock_then_share_of_target(floor):
+@pytest.mark.parametrize('status', ['in_progress', 'partial'])
+def test_ranking_orders_first_then_zero_stock_then_share_of_target(floor, status):
     db = floor['db']
     # One plate makes every product, so each has a qualified recipe; nothing is on the way.
     for pid, variation in ((105, 'V5'), (106, 'V6'), (107, 'V7'), (108, 'V8'), (109, 'V9')):
@@ -271,8 +272,8 @@ def test_ranking_orders_first_then_zero_stock_then_share_of_target(floor):
                                 'V8': '9',   # below, with a newer order stock cannot cover
                                 'V9': '3'}   # below, order fully covered by stock: ranks by share only
     old, new = datetime(2026, 10, 1), datetime(2026, 11, 1)
-    db.execute(text("INSERT INTO orders(id,status,org_id,order_date) VALUES(1,'pending',1,:old),(2,'in_progress',1,:new),(3,'pending',1,:new),"
-                    "(4,'shipped',1,:old),(5,'cancelled',1,:old),(6,'pending',2,:old)"), {'old': old, 'new': new})
+    db.execute(text("INSERT INTO orders(id,status,org_id,order_date) VALUES(1,'pending',1,:old),(2,:status,1,:new),(3,'pending',1,:new),"
+                    "(4,'shipped',1,:old),(5,'cancelled',1,:old),(6,'pending',2,:old)"), {'old': old, 'new': new, 'status': status})
     db.execute(text("INSERT INTO order_items(order_id,product_id,quantity,fulfilled_quantity) VALUES(1,105,30,0),(2,108,12,1),(3,109,2,0),"
                     "(4,104,99,0),(5,104,99,0),(6,106,99,0)"))
     db.commit()

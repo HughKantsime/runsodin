@@ -21,7 +21,7 @@ def test_order_becomes_fulfilled_when_all_generated_jobs_complete(production_ord
     assert len(ids)==3
     first=client.post(f'/jobs/{ids[0]}/complete');assert first.status_code==200,first.text
     response=client.get(f'/orders/{order_id}');assert response.status_code==200,response.text
-    assert response.json()['status']!='fulfilled'
+    assert response.json()['status']=='partial'
     assert response.json()['jobs_complete']==1
     for identifier in ids[1:]:
         response=client.post(f'/jobs/{identifier}/complete');assert response.status_code==200,response.text
@@ -31,6 +31,55 @@ def test_order_becomes_fulfilled_when_all_generated_jobs_complete(production_ord
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text('SELECT status FROM orders WHERE id=:id'),{'id':order_id}).scalar_one()=='fulfilled'
         assert fresh.execute(text('SELECT fulfilled_quantity FROM order_items WHERE order_id=:id'),{'id':order_id}).scalar_one()==3
+
+
+def test_partial_counts_whole_units_across_lines_and_filters_exactly(production_order):
+    client, actor, order_id = production_order
+    assert client.post(f'/orders/{order_id}/schedule').status_code == 200
+    other = client.post('/orders', json={'items': [{'product_id': 101, 'quantity': 2},
+                                                   {'product_id': 101, 'quantity': 3}]}).json()
+    path = f"/orders/{other['id']}"
+    actor['role'] = 'admin'
+    # With no production history the manual status stands.
+    assert client.patch(path, json={'status': 'in_progress'}).json()['status'] == 'in_progress'
+    line = other['items'][1]
+    confirm = f"{path}/items/{line['id']}/confirm-production"
+    assert client.post(confirm, json={'quantity': line['quantity']}).json()['status'] == 'partial'
+    assert client.patch(path, json={'status': 'pending'}).json()['status'] == 'partial'
+    assert client.patch(path, json={'status': 'fulfilled'}).status_code == 409
+    assert {row['id'] for row in client.get('/orders').json()} == {order_id, other['id']}
+    active, = client.get('/orders?status_filter=in_progress').json()
+    assert active['id'] == order_id
+    partial, = client.get('/orders?status_filter=partial').json()
+    assert partial['id'] == other['id'] and partial['status'] == 'partial'
+    assert (partial['item_count'], partial['fulfilled_items'], partial['total_items']) == (2, line['quantity'], 5)
+    assert client.post(confirm, json={'quantity': 0}).json()['status'] == 'in_progress'
+    assert client.get('/orders?status_filter=partial').json() == []
+
+
+@pytest.mark.parametrize('terminal', ['cancelled', 'shipped'])
+def test_reconcile_keeps_terminal_status_on_later_job_completion(production_order, review_db, monkeypatch, terminal):
+    from core.registry import registry
+    from modules.jobs.routes import jobs_lifecycle
+    from modules.organizations.services import EducationPolicyService
+    from tests.test_contracts.test_order_production_behavior import snapshot
+    monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+    client, actor, order_id = production_order
+    client.app.include_router(jobs_lifecycle.router)
+    path = f'/orders/{order_id}'
+    assert client.post(f'{path}/schedule').status_code == 200
+    first, second, last = snapshot(review_db, order_id)['jobs']
+    # One loose piece cannot make a three-piece unit.
+    assert client.post(f"/jobs/{last['id']}/complete").status_code == 200
+    assert client.get(path).json()['status'] == 'in_progress'
+    assert client.post(f"/jobs/{first['id']}/complete").status_code == 200
+    assert client.get(path).json()['status'] == 'partial'
+    actor['role'] = 'admin'
+    response = client.patch(f'{path}/ship', json={}) if terminal == 'shipped' else client.patch(path, json={'status': terminal})
+    assert response.status_code == 200 and response.json()['status'] == terminal
+    assert client.post(f"/jobs/{second['id']}/complete").status_code == 200
+    detail = client.get(path).json()
+    assert detail['status'] == terminal and detail['fulfilled_items'] == 3
 
 
 @pytest.mark.parametrize("transition", ["reset", "fail", "delete"])
@@ -53,7 +102,7 @@ def test_terminal_job_reversal_reduces_production_fulfillment(production_order, 
     response = client.delete(f'/jobs/{ids[0]}') if transition == 'delete' else client.post(f'/jobs/{ids[0]}/{transition}')
     assert response.status_code == (204 if transition == 'delete' else 200), response.text
     result = client.get(f'/orders/{order_id}').json()
-    assert result['status'] == 'in_progress'
+    assert result['status'] == 'partial'
     assert result['items'][0]['fulfilled_quantity'] == 1  # Five surviving pieces / three per product.
     if transition == 'delete':
         with Session(review_db.get_bind()) as fresh:
@@ -140,7 +189,7 @@ def test_raw_monitor_reconciles_original_production(production_order, review_db,
             assert physical_end is not None and job_times==(original_start,physical_end)
     result=client.get(f'/orders/{order_id}').json()
     complete=terminal in ('completed','provider_unavailable')
-    assert result['status']==('fulfilled' if complete else 'in_progress')
+    assert result['status']==('fulfilled' if complete else 'partial')
     assert result['items'][0]['fulfilled_quantity']==(3 if complete else 1)
     if complete:
         job_events.job_completed(59,attempts[0],success=False)
@@ -214,7 +263,7 @@ def test_direct_printer_monitor_fulfills_original_jobs(production_order, review_
         finish(index, 'completed')
     finish(0, terminal)
     result = client.get(f'/orders/{order_id}').json()
-    assert result['status'] == ('fulfilled' if terminal == 'completed' else 'in_progress')
+    assert result['status'] == ('fulfilled' if terminal == 'completed' else 'partial')
     assert result['items'][0]['fulfilled_quantity'] == (3 if terminal == 'completed' else 1)
     with engine.connect() as connection:
         assert connection.execute(text('SELECT status FROM jobs WHERE id=:id'), {'id': ids[0]}).scalar_one() == terminal
@@ -287,12 +336,12 @@ def test_explicit_confirmation_is_bounded_audited_and_idempotent(production_orde
     item = detail['items'][0]
     assert item['can_confirm_production']
     path = f"/orders/{order_id}/items/{item['id']}/confirm-production"
-    for quantity, fulfilled in [(1, 1), (1, 1), (3, 3), (0, 0)]:
+    for quantity, status in [(1, 'partial'), (1, 'partial'), (3, 'fulfilled'), (0, 'in_progress')]:
         response = client.post(path, json={'quantity': quantity})
         assert response.status_code == 200, response.text
         result = response.json()
-        assert result['items'][0]['fulfilled_quantity'] == fulfilled
-        assert result['status'] == ('fulfilled' if fulfilled == 3 else 'in_progress')
+        assert result['items'][0]['fulfilled_quantity'] == quantity
+        assert result['status'] == status
     with review_db.get_bind().connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM audit_logs WHERE action='order.production_confirmed'")).scalar_one() == 3
         assert connection.execute(text('SELECT mode FROM order_production_items WHERE order_id=:id'), {'id': order_id}).scalar_one() == kind
@@ -371,7 +420,7 @@ def test_link_completed_print_reconciles_without_stealing_original_job(productio
     response = client.post(f'/jobs/{ids[-1]}/link-print', params={'print_job_id': 800})
     assert response.status_code == (409 if already_linked else 200), response.text
     result = client.get(f'/orders/{order_id}').json()
-    assert result['status'] == ('fulfilled' if not already_linked and terminal == 'completed' else 'in_progress')
+    assert result['status'] == ('fulfilled' if not already_linked and terminal == 'completed' else 'partial')
     assert result['items'][0]['fulfilled_quantity'] == (3 if not already_linked and terminal == 'completed' else 2)
     with engine.connect() as connection:
         assert connection.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=800')).scalar_one() == (ids[0] if already_linked else ids[-1])
@@ -399,7 +448,7 @@ def test_bulk_cancel_counts_actual_changes_and_retains_production_bindings(produ
     assert response.status_code == 200, response.text
     assert response.json()['affected'] == 2  # Completed/missing/duplicate jobs are not changes.
     result = client.get(f'/orders/{order_id}').json()
-    assert result['status'] == 'in_progress' and result['items'][0]['fulfilled_quantity'] == 1
+    assert result['status'] == 'partial' and result['items'][0]['fulfilled_quantity'] == 1
     response = client.post('/jobs/bulk-update', json={'job_ids': ids, 'action': 'cancel'})
     assert response.status_code == 200 and response.json()['affected'] == 0
     response = client.post('/jobs/bulk-update', json={'job_ids': ids, 'action': 'delete'})
@@ -452,7 +501,7 @@ def test_unknown_original_job_quantity_is_not_invented_as_completed_production(p
         response = client.post(f'/jobs/{identifier}/complete')
         assert response.status_code == 200, response.text
     result = client.get(f'/orders/{order_id}').json()
-    assert result['status'] == 'in_progress' and result['items'][0]['fulfilled_quantity'] == 1
+    assert result['status'] == 'partial' and result['items'][0]['fulfilled_quantity'] == 1
     assert client.get(f'/jobs/{ids[0]}').json()['quantity'] is None
     response = client.patch(f'/jobs/{ids[0]}', json={'quantity': 1})
     assert response.status_code == 200, response.text

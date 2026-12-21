@@ -151,6 +151,8 @@ export interface OrderSummary {
   order_date: string | null;
   created_at: string | null;
   item_count: number;
+  total_items?: number | null;
+  fulfilled_items?: number | null;
   fulfilled: boolean;
   has_show_fulfillment: boolean;
   estimated_cogs: number | null;
