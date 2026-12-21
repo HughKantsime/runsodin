@@ -286,7 +286,7 @@ def test_unidentified_rack_print_controls(offline_store, token_client, monkeypat
     from modules.printers.adapters import bambu
     from modules.printers.telemetry import feature_flag
     offline_store.execute(text("UPDATE printers SET installed_nozzles=:rows,api_host='127.0.0.1',"
-                               "api_key='synthetic|fixture' WHERE id=199"), {'rows': STORED_RACK_ROWS})
+                               "api_key=:stored WHERE id=199"), {'rows': STORED_RACK_ROWS, 'stored': 'synthetic|fixture'})
     offline_store.commit()
     client, issue = token_client
     client.app.middleware('http')(dry_run_middleware)
