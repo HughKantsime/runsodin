@@ -1,4 +1,5 @@
 import { english, type Translate } from '../i18n/translate'
+import { requestMessage } from '../i18n/requestError'
 import type { Dispatch, SetStateAction } from 'react'
 import toast, { type ToastOptions } from 'react-hot-toast'
 import type { BulkUpdateResult } from '../api/printers'
@@ -41,9 +42,11 @@ export async function runBulkUpdate({ t = english, item, selected, setSelected, 
   }
 
   function summary() {
-    const lines = [item === 'spool'
-      ? t('spools.bulk', { count: affected, unchanged })
-      : `${affected} ${item}${affected === 1 ? '' : 's'} updated. ${unchanged} not changed.`]
+    const lines = [item === 'printer'
+      ? t('printers.bulk', { count: affected, unchanged })
+      : item === 'job'
+        ? t('jobs.bulk', { count: affected, unchanged })
+        : t('spools.bulk', { count: affected, unchanged })]
     for (const [reason, { count, names }] of reasons) {
       lines.push(`${count}${names.length ? ` (${t.locale === 'en' ? names.join(', ') : new Intl.ListFormat(t.locale).format(names)})` : ''}: ${reason}`)
     }
@@ -62,7 +65,8 @@ export async function runBulkUpdate({ t = english, item, selected, setSelected, 
     } catch (error) {
       if (start === 0) throw error
       // Earlier job batches have already committed. Keep the unanswered rows selected.
-      toast.error(`${summary()}\n${t('spools.next_batch', { error: error instanceof Error ? error.message : t('spools.refresh') })}`, notice)
+      const message = error instanceof Error ? requestMessage(error, t) : t('spools.refresh')
+      toast.error(`${summary()}\n${t('spools.next_batch', { error: message })}`, notice)
       return
     }
     const skipped = 'skipped_items' in reply ? reply.skipped_items : Array.isArray(reply.skipped) ? reply.skipped : []
