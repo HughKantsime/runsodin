@@ -70,6 +70,25 @@ def test_saved_token_never_follows_changed_host(probe):
     http.assert_not_called()
 
 
+@pytest.mark.parametrize('host', [' HTTP://192.0.2.15. ', 'http://192.0.2.15/'])
+def test_saved_token_matches_normalized_home_assistant_host(probe, review_db, host):
+    post, http, token = probe
+    review_db.execute(text("UPDATE printers SET plug_host=:host WHERE id=299"), {'host': host})
+    review_db.commit()
+    assert post(json={'host': 'http://192.0.2.15'}).json() == dict(ok=True, power_state='off', reason=None)
+    http.assert_called_once_with('http://192.0.2.15/api/states/switch.original',
+                                 headers={'Authorization': f'Bearer {token}'})
+
+
+@pytest.mark.parametrize('host', ['http://[broken', 'http://user@192.0.2.15', 'http://192.0.2.15:bad'])
+def test_invalid_saved_host_cannot_supply_token(probe, review_db, host):
+    post, http, _ = probe
+    review_db.execute(text("UPDATE printers SET plug_host=:host WHERE id=299"), {'host': host})
+    review_db.commit()
+    assert post(json={'host': 'http://192.0.2.15'}).json()['reason'] == 'refused'
+    http.assert_not_called()
+
+
 def test_tasmota_only_sends_empty_power_query(probe):
     post, http, _ = probe
     http.return_value = 200, '{"POWER":"ON"}'
@@ -94,13 +113,61 @@ def test_diagnostic_codes(probe, status, body, reason, caplog):
     http.assert_called_once()
 
 
-@pytest.mark.parametrize('body', [
-    {'host': 'http://127.0.0.1'}, {'type': 'tasmota', 'host': '192.0.2.1/cm?cmnd=Power%20ON'},
-    {'entity_id': '../services/switch/turn_on'},
-])
-def test_unsafe_addresses_never_reach_http(probe, body):
+def test_blocked_address_never_reaches_http(probe):
     post, http, _ = probe
-    assert post(json=body).json() == dict(ok=False, power_state=None, reason='blocked')
+    assert post(json={'host': 'http://127.0.0.1'}).json() == dict(ok=False, power_state=None, reason='blocked')
+    http.assert_not_called()
+
+
+def test_unresolved_host_is_unreachable(probe, monkeypatch):
+    from core import webhook_utils
+    post, http, _ = probe
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', Mock(side_effect=OSError))
+    assert post(json={'host': 'http://missing.invalid'}).json()['reason'] == 'unreachable'
+    http.assert_not_called()
+
+
+def test_unresolved_host_during_http_pinning_is_unreachable(probe, monkeypatch):
+    from core import webhook_utils
+    from modules.printers import plug_http_protocol, smart_plug
+    post, _, _ = probe
+    monkeypatch.setattr(smart_plug, '_http_request', plug_http_protocol.http_request)
+    monkeypatch.setattr(webhook_utils, 'pinned_device_destination',
+                        Mock(side_effect=webhook_utils.DeviceHostUnresolved))
+    assert post().json()['reason'] == 'unreachable'
+
+
+@pytest.mark.parametrize('body', [
+    {'type': None}, {'type': 'unknown'}, {'host': None}, {'host': ' '},
+    {'type': 'mqtt', 'entity_id': None}, {'type': 'mqtt', 'entity_id': ' '},
+    {'type': 'tasmota', 'host': '192.0.2.1/cm?cmnd=Power%20ON'},
+    {'type': 'tasmota', 'host': 'http://192.0.2.1'}, {'type': 'tasmota', 'host': '192.0.2.1:bad'},
+    {'entity_id': '../services/switch/turn_on'}, {'entity_id': None}, {'entity_id': 'switch'},
+    {'host': 'http://192.0.2.15:bad'}, {'host': '192.0.2.15'},
+])
+def test_invalid_settings_never_reach_http(probe, body):
+    post, http, _ = probe
+    assert post(json=body).json() == dict(ok=False, power_state=None, reason='invalid')
+    http.assert_not_called()
+
+
+@pytest.mark.parametrize('host', [
+    'http://192.0.2.15/api', 'http://192.0.2.15?command=on',
+    'http://192.0.2.15#plug', 'http://user@192.0.2.15',
+])
+def test_home_assistant_requires_base_url_before_http(probe, host):
+    post, http, token = probe
+    response = post(json={'host': host, 'auth_token': token})
+    http.assert_not_called()
+    assert response.json() == dict(ok=False, power_state=None, reason='invalid')
+
+
+def test_mqtt_cache_ignores_leftover_http_host(probe, review_db):
+    post, http, _ = probe
+    review_db.execute(text("UPDATE printers SET plug_type='mqtt', plug_entity_id='same' WHERE id=299"))
+    review_db.commit()
+    assert post(json={'type': 'mqtt', 'host': None, 'entity_id': 'same'}).json() == dict(
+        ok=False, power_state='on', reason='not_supported')
     http.assert_not_called()
 
 

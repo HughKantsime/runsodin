@@ -11,6 +11,7 @@ const printer = { id: 199, name: 'Fixture', model: 'P1S', slot_count: 4, api_typ
 const saved = { configured: true, type: 'tasmota', host: '192.0.2.10', auto_on: false, auto_off: true, cooldown_minutes: 0 }
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
 const testButton = () => screen.getByRole('button', { name: 'Test' })
+const plugType = () => screen.getByRole('option', { name: 'MQTT Plug' }).closest('select')!
 const delay = () => screen.getByRole('spinbutton', { name: /Wait before switching off/ })
 const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } })
 
@@ -51,6 +52,35 @@ it('keeps the disabled delay and submits only changed switches', async () => {
   expect(delay()).toBeEnabled()
   save()
   expect(submit.mock.calls[0][0].plug).toEqual({ auto_off: true, auto_on: true })
+})
+
+it.each(['15', '0', '1440', '-1', '1441', '1.5', ''])('saves only valid edited waits when switching auto-off off (%s)', async value => {
+  const submit = await edit({ cooldown_minutes: 5 })
+  change(delay(), value)
+  fireEvent.click(screen.getByRole('switch', { name: 'Switch off after a print' }))
+  expect(delay()).toBeDisabled()
+  save()
+  expect(submit.mock.calls[0][0].plug).toEqual(['15', '0', '1440'].includes(value)
+    ? { auto_off: false, cooldown_minutes: Number(value) } : { auto_off: false })
+})
+
+it.each(['success', 'failure'])('locks the plug controls until loading ends in %s', async outcome => {
+  let finish!: () => void
+  fetchAPI.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => outcome === 'success' ? resolve(saved) : reject(new Error('offline'))
+  }))
+  render(<PrinterModal isOpen printer={printer} onClose={vi.fn()} onSubmit={vi.fn()} />)
+  expect(plugType()).toBeDisabled()
+  expect(plugType().closest('[aria-busy="true"]')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+  await act(async () => finish())
+  expect(plugType()).toBeEnabled()
+  expect(plugType().closest('[aria-busy="true"]')).toBeNull()
+  if (outcome === 'failure') change(plugType(), 'tasmota')
+  else expect(screen.getByDisplayValue(saved.host)).toBeEnabled()
+  expect(delay()).toBeEnabled()
+  expect(testButton()).toBeEnabled()
+  for (const control of screen.getAllByRole('switch')) expect(control).toBeEnabled()
 })
 
 it.each(['-1', '1441', '1.5', ''])('rejects a delay of "%s" and saves a corrected delay alone', async value => {
@@ -113,11 +143,12 @@ it.each([
   [null, 'on', 'Plug answered: on'],
   ['unreachable', null, 'ODIN could not reach the plug'],
   ['refused', null, 'Check the access token'],
+  ['invalid', null, 'Check the plug settings: something is missing or not valid.'],
   ['blocked', null, 'Destination blocked by local policy'],
   ['bad_response', null, 'ODIN could not read the plug'],
-  ['not_supported', null, 'No state has been received'],
-  ['not_supported', 'off', 'Last known state: off'],
-  ['not_supported', 'on', 'Last known state: on'],
+  ['not_supported', null, 'ODIN cannot ask an MQTT plug for its state, and has not seen one yet.'],
+  ['not_supported', 'off', 'ODIN cannot ask an MQTT plug for its state. The last state it saw: off.'],
+  ['not_supported', 'on', 'ODIN cannot ask an MQTT plug for its state. The last state it saw: on.'],
 ])('announces %s / %s without sending a blank token', async (reason, power_state, message) => {
   await edit({ type: reason === 'not_supported' ? 'mqtt' : 'homeassistant', entity_id: 'switch.saved' })
   fetchAPI.mockResolvedValueOnce({ ok: !reason, power_state, reason })

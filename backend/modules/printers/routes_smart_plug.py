@@ -74,37 +74,46 @@ PLUG_TYPES = ("tasmota", "homeassistant", "mqtt")
 PLUG_COOLDOWN_MAX_MINUTES = 1440
 
 
-def _validate_plug_host(plug_type, host):
-    """Config-time destination policy for HTTP plug hosts.
+class _InvalidPlugAddress(HTTPException):
+    """The address failed format checks before any destination policy ran."""
 
-    Same policy as printer hosts (Moonraker/PrusaLink api_host):
-    _check_ssrf_blocklist, plus the ITAR outbound check that the plug HTTP
-    helper repeats at request time. MQTT plugs publish to a topic and have
-    no HTTP destination.
-    """
-    if plug_type == "mqtt" or host is None:
-        return
+
+def _parse_plug_host(plug_type, host):
+    """Return the authority and URL without resolving a stored address."""
     if not isinstance(host, str) or not host.strip():
-        raise HTTPException(422, "Plug host must be a non-empty string")
+        raise _InvalidPlugAddress(422, "Plug host must be a non-empty string")
     import urllib.parse
     if plug_type == "homeassistant":
         try:
             parsed = urllib.parse.urlsplit(host.strip())
             parsed.port
         except ValueError:
-            raise HTTPException(400, "Home Assistant URL is malformed")
+            raise _InvalidPlugAddress(400, "Home Assistant URL is malformed")
         # scheme://host[:port] only: no userinfo, path, query or fragment.
         if (parsed.scheme.lower() not in ("http", "https") or not parsed.hostname
                 or "@" in parsed.netloc or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
-            raise HTTPException(400, "Home Assistant URL must be http(s)://host[:port] with no path or query")
+            raise _InvalidPlugAddress(400, "Home Assistant URL must be http(s)://host[:port] with no path or query")
         hostname = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
         if parsed.port:
             hostname += f":{parsed.port}"
         url = host.strip()
     else:
         if "://" in host or "/" in host:
-            raise HTTPException(400, "Tasmota host must be a host or host:port")
+            raise _InvalidPlugAddress(400, "Tasmota host must be a host or host:port")
         hostname, url = host.strip(), f"http://{host.strip()}/"
+    from core.webhook_utils import DeviceDestinationBlocked, split_device_host
+    try:
+        split_device_host(hostname)
+    except DeviceDestinationBlocked as exc:
+        raise _InvalidPlugAddress(400, "Invalid printer host") from exc
+    return hostname, url
+
+
+def _checked_plug_host(plug_type, host):
+    """Apply the printer blocklist and the ITAR check repeated at request time."""
+    if plug_type == "mqtt" or host is None:
+        return host
+    hostname, url = _parse_plug_host(plug_type, host)
     from modules.printers.route_utils import _check_ssrf_blocklist
     _check_ssrf_blocklist(hostname)
     from core.itar import enforce_request_destination, ItarOutboundBlocked
@@ -112,12 +121,6 @@ def _validate_plug_host(plug_type, host):
         enforce_request_destination(url)
     except ItarOutboundBlocked:
         raise HTTPException(400, "Plug host blocked by outbound policy")
-
-
-def _checked_plug_host(plug_type, host):
-    _validate_plug_host(plug_type, host)
-    if plug_type == "mqtt" or host is None:
-        return host
     from core.webhook_utils import normalize_device_host, normalize_device_url
     return normalize_device_url(host) if plug_type == "homeassistant" else normalize_device_host(host)
 
@@ -341,6 +344,15 @@ def _plug_test_result(state=None, reason=None):
             "reason": reason}
 
 
+def _same_home_assistant_host(host, saved_host):
+    from core.webhook_utils import normalize_device_url
+    try:
+        _, url = _parse_plug_host("homeassistant", saved_host)
+        return normalize_device_url(url).rstrip("/") == host.rstrip("/")
+    except (_InvalidPlugAddress, ValueError):
+        return False
+
+
 @router.post("/printers/{printer_id}/plug/test", tags=["Smart Plug"])
 def test_plug(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
               db: Session = Depends(get_db), data: dict = Depends(_plug_test_body)):
@@ -354,23 +366,26 @@ def test_plug(printer_id: int, current_user: dict = Depends(require_action("prin
     host = data.get("host", saved_host)
     entity = data.get("entity_id", saved_entity)
     if kind == "mqtt":
-        same = (kind, host, entity) == (saved_type, saved_host, saved_entity)
+        if not entity or not entity.strip():
+            return _plug_test_result(reason="invalid")
+        same = (kind, entity) == (saved_type, saved_entity)
         return _plug_test_result(printer.plug_power_state if same else None, "not_supported")
     if kind not in PLUG_TYPES or not host:
-        return _plug_test_result(reason="unreachable")
+        return _plug_test_result(reason="invalid")
+    if kind == "homeassistant" and not re.fullmatch(r"[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+", entity or ""):
+        return _plug_test_result(reason="invalid")
     saved_token = printer.plug_auth_token
     db.rollback()
     try:
         host = _checked_plug_host(kind, host)
+    except _InvalidPlugAddress:
+        return _plug_test_result(reason="invalid")
     except HTTPException as exc:
         return _plug_test_result(reason="unreachable" if isinstance(exc.__cause__, DeviceHostUnresolved) else "blocked")
 
     token = data.get("auth_token")
     if kind == "homeassistant":
-        if not entity or not re.fullmatch(r"[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+", entity):
-            return _plug_test_result(reason="blocked")
-        # Match PUT: a saved credential must never follow an edited destination.
-        if "auth_token" not in data and (kind, host) == (saved_type, saved_host):
+        if "auth_token" not in data and kind == saved_type and _same_home_assistant_host(host, saved_host):
             token = smart_plug._plug_token(saved_token)
         if not token:
             return _plug_test_result(reason="refused")

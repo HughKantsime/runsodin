@@ -228,7 +228,7 @@ export const updatePlugConfig = (printerId: number, config: Partial<PlugConfig>)
 export interface PlugTestResult {
   ok: boolean
   power_state: 'on' | 'off' | null
-  reason: 'unreachable' | 'refused' | 'bad_response' | 'not_supported' | 'blocked' | null
+  reason: 'unreachable' | 'refused' | 'bad_response' | 'not_supported' | 'blocked' | 'invalid' | null
 }
 export const testPlug = (printerId: number, config: Pick<PlugConfig, 'type' | 'host' | 'entity_id' | 'auth_token'>): Promise<PlugTestResult> =>
   fetchAPI(`/printers/${printerId}/plug/test`, { method: 'POST', body: JSON.stringify(config), quiet: true })
