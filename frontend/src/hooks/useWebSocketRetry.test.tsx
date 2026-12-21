@@ -48,12 +48,55 @@ describe('live updates token retry', () => {
     expect(sockets).toHaveLength(1)
   })
 
-  it('does not keep asking once the session is refused', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(reply(401))
+  it('backs off after refusals with a live session and resets after connecting', async () => {
+    const issued = reply(200, 'synthetic-local-token')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply(403)).mockResolvedValueOnce(reply(200))
+      .mockResolvedValueOnce(reply(403)).mockResolvedValueOnce(reply(200))
+      .mockResolvedValueOnce(issued).mockResolvedValueOnce(reply(429)).mockResolvedValue(issued)
+    vi.stubGlobal('fetch', fetchMock)
+    renderHook(() => useWebSocket(), { wrapper })
+    const post = ['/api/auth/ws-token', { method: 'POST', credentials: 'include' }]
+    const check = ['/api/auth/me', { credentials: 'include' }]
+    await settle(4999)
+    expect(fetchMock.mock.calls).toEqual([post, check])
+    await settle(1)
+    expect(fetchMock.mock.calls).toEqual([post, check, post, check])
+    await settle(9999)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(sockets).toHaveLength(0)
+    await settle(1)
+    expect(fetchMock.mock.calls).toEqual([post, check, post, check, post])
+    expect(sockets).toHaveLength(1)
+    act(() => { sockets[0].onopen(); sockets[0].onclose() })
+    await settle(5000)
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    await settle(5000)
+    expect(sockets).toHaveLength(2)
+  })
+
+  it.each([401, 403])('does not keep asking once the session is refused (%i)', async status => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply(401)).mockResolvedValue(reply(status))
     vi.stubGlobal('fetch', fetchMock)
     renderHook(() => useWebSocket(), { wrapper })
     await settle(120000)
-    expect(fetchMock).toHaveBeenCalledTimes(1); expect(sockets).toHaveLength(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/me', { credentials: 'include' })
+    expect(sockets).toHaveLength(0)
+  })
+
+  it.each(['offline', 429, 503])('retries when the session check fails (%s)', async outcome => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply(403))
+    if (outcome === 'offline') fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    else fetchMock.mockResolvedValueOnce(reply(Number(outcome)))
+    fetchMock.mockResolvedValue(reply(200, 'synthetic-local-token'))
+    vi.stubGlobal('fetch', fetchMock)
+    renderHook(() => useWebSocket(), { wrapper })
+    await settle(4999)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/me', { credentials: 'include' })
+    await settle(1)
+    expect(sockets).toHaveLength(1)
   })
 
   it('stops retrying when the page goes away', async () => {
@@ -66,7 +109,7 @@ describe('live updates token retry', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['token', 'rate limit', 'network error'])('ignores an in-flight token request completing after unmount: %s', async (outcome) => {
+  it.each(['token', 'rate limit', 'network error', 'refusal'])('ignores an in-flight token request completing after unmount: %s', async (outcome) => {
     let resolve!: (value: ReturnType<typeof reply>) => void
     let reject!: (reason: Error) => void
     const pending = new Promise<ReturnType<typeof reply>>((res, rej) => { resolve = res; reject = rej })
@@ -77,12 +120,30 @@ describe('live updates token retry', () => {
     unmount()
     await act(async () => {
       if (outcome === 'network error') reject(new TypeError('offline'))
+      else if (outcome === 'refusal') resolve(reply(403))
       else resolve(outcome === 'token' ? reply(200, 'synthetic-local-token') : reply(429))
     })
     expect(sockets).toHaveLength(0)
     expect(vi.getTimerCount()).toBe(0)
     await settle(120000)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(sockets).toHaveLength(0)
+  })
+
+  it('ignores a session check that finishes after unmount', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const session = new Promise<ReturnType<typeof reply>>((res) => { resolve = res })
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply(403)).mockReturnValueOnce(session)
+    vi.stubGlobal('fetch', fetchMock)
+    const { unmount } = renderHook(() => useWebSocket(), { wrapper })
+    await settle(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    unmount()
+    await act(async () => { resolve(reply(200)) })
+    expect(sockets).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    await settle(120000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(sockets).toHaveLength(0)
   })
 

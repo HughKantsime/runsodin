@@ -500,9 +500,34 @@ async def set_theme(prefs: ThemePreferences, current_user: dict = Depends(get_cu
     return stored
 
 
+async def _log_ws_refusal(request: Request):
+    # Run before require_scope so refusals during authentication are covered too.
+    from core.license_lock import LicenseLockError
+    try:
+        yield
+    except HTTPException as exc:
+        actor = getattr(request.state, "controlled_actor", None) or {}
+        user_id = getattr(request.state, "ws_user_id", actor.get("id"))
+        if isinstance(exc, LicenseLockError):
+            code = exc.detail["code"]
+            if user_id is None and exc.detail.get("resource_type") == "user":
+                user_id = exc.detail.get("resource_id")
+        elif exc.status_code in (401, 403, 503):
+            # Only emit fixed authentication details, never arbitrary request data.
+            code = exc.detail if exc.detail in (
+                "Not authenticated", "Service temporarily unavailable",
+                "Insufficient token scope — 'read' scope required",
+                "Insufficient token scope — 'write:tag_scan' scope grants only tag scans",
+            ) else "authentication_refused"
+        else:
+            raise
+        log.info("Live updates connection refused user_id=%s status=%s code=%s", user_id if user_id is not None else "unknown", exc.status_code, code)
+        raise
+
+
 # A WebSocket token streams fleet telemetry, so scoped API tokens need the
 # generic read scope to mint one.
-@router.post("/auth/ws-token", tags=["Auth"], dependencies=[Depends(require_scope("read"))])
+@router.post("/auth/ws-token", tags=["Auth"], dependencies=[Depends(_log_ws_refusal), Depends(require_scope("read"))])
 @limiter.limit("10/minute")
 async def get_ws_token(
     request: Request,
@@ -512,6 +537,7 @@ async def get_ws_token(
     """Issue a short-lived JWT for WebSocket authentication."""
     if not current_user:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    request.state.ws_user_id = current_user["id"]
     from core.license_lock import authorize_user
     authorize_user(db, current_user["id"], issuance=True)
     ws_token = create_access_token(
