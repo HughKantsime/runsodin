@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { fetchAPI } from '../../api/client'
 import { useTranslation } from '../../contexts/I18nContext'
+import { useLicense } from '../../LicenseContext'
 import { Button, Card, Input } from '../ui'
 
 type InvoiceTax = { label: string; rate_percent: number | null }
@@ -10,6 +11,7 @@ const queryKey = ['invoice-tax']
 
 export default function InvoiceTaxSetting() {
   const { t } = useTranslation()
+  const lic = useLicense()
   const cache = useQueryClient()
   const { data, error } = useQuery({ queryKey, queryFn: () => fetchAPI<InvoiceTax>(endpoint) })
   const [draft, setDraft] = useState<{ label: string; rate: string } | null>(null)
@@ -22,6 +24,11 @@ export default function InvoiceTaxSetting() {
       setDraft(null)
     },
   })
+
+  // A saved tax still prints on existing invoices after a downgrade.
+  // No data (loading, or a failed first read) counts as no saved tax; a failed re-read keeps the card.
+  if (!lic.hasFeature('orders') && data?.rate_percent == null) return null
+
   const label = draft?.label ?? data?.label ?? ''
   const rate = draft?.rate ?? String(data?.rate_percent ?? '')
   const unchanged = label.trim() === data?.label && Number(rate) === data?.rate_percent

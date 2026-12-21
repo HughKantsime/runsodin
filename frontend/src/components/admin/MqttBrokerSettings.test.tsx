@@ -7,7 +7,7 @@ import PrinterModal from '../printers/PrinterModal'
 const state = vi.hoisted(() => ({ user: { role: 'admin', group_id: null as number | null }, events: true, loading: false }))
 vi.mock('../../permissions', async original => ({ ...await original(), getCurrentUser: () => state.user }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({
-  loading: state.loading, isPro: state.events, hasFeature: (key: string) => state.events && key === 'mqtt_republish',
+  loading: state.loading, isPro: state.events, hasFeature: (key: string) => state.events && ['mqtt_republish', 'orders'].includes(key),
 }) }))
 
 const path = '/api/config/mqtt-republish'
