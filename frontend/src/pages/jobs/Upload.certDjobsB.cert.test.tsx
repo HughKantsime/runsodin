@@ -58,7 +58,7 @@ describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Quick Print' }))
     await waitFor(() => expect(api.success).toHaveBeenCalledWith(
-      'Waiting for a printer. A printer that could take it has been offline for more than 48 hours. Planning skips that printer until it reconnects.'))
+      'Waiting for a printer. Planning skips printers that have been offline for more than 48 hours, and no other printer can take this job.'))
   })
 
   it('mentions other assignments even when this job is waiting', async () => {

@@ -29,7 +29,7 @@ SKIP_MESSAGES = {
     "upload_binding_mismatch": "The file is bound to a different printer.",
     "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
     "printer_reserved": "Printer reserved until {until}",
-    "printer_offline_long": "A printer that could take it has been offline for more than {duration}. Planning skips that printer until it reconnects.",
+    "printer_offline_long": "Planning skips printers that have been offline for more than {duration}, and no other printer can take this job.",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
     "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
     "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",

@@ -15,7 +15,7 @@ from tests.test_contracts.test_scheduler_auto_plan import client
 from tests.test_contracts.test_scheduler_material_routing import load, need
 
 KEY = "scheduler_skip_offline_hours"
-MESSAGE = "A printer that could take it has been offline for more than 72 hours. Planning skips that printer until it reconnects."
+MESSAGE = "Planning skips printers that have been offline for more than 72 hours, and no other printer can take this job."
 
 
 @pytest.fixture(autouse=True)
