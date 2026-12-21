@@ -2562,6 +2562,7 @@
   "jobAction.slot_empty": "La ranura {number} está vacía.",
   "jobAction.slot_moving": "El filamento de la ranura {number} está en movimiento. Espera a que la ranura esté lista.",
   "jobAction.slot_unreported": "El alimentador de filamento no informa del estado de la ranura {number}.",
+  "jobAction.slot_no_type": "La ranura {number} no indica el tipo de filamento.",
   "jobAction.slot": "Para solucionarlo, abre el trabajo con el botón del lápiz y elige una ranura de filamento por color.",
   "jobAction.release": "Para solucionarlo, quita el bloqueo por mantenimiento en la página de la impresora.",
   "jobAction.wait": "Espera a que termine la impresora y vuelve a intentarlo.",

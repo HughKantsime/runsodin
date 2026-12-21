@@ -2562,6 +2562,7 @@
   "jobAction.slot_empty": "スロット{number}は空です。",
   "jobAction.slot_moving": "スロット{number}のフィラメントが移動中です。準備が整うまでお待ちください。",
   "jobAction.slot_unreported": "フィラメントハブからスロット{number}の情報が届いていません。",
+  "jobAction.slot_no_type": "スロット{number}からフィラメントの種類が報告されていません。",
   "jobAction.slot": "鉛筆ボタンでジョブを開き、色ごとにフィラメントスロットを選んでください。",
   "jobAction.release": "プリンター画面でメンテナンスの保留を解除してください。",
   "jobAction.wait": "プリンターの作業が終わってからもう一度お試しください。",

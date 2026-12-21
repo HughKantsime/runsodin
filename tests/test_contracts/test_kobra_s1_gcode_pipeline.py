@@ -133,6 +133,35 @@ def test_uploaded_gcode_schedules_with_a_mapping_and_reaches_the_printer(s1, kin
     assert parse_filament_grams(raw.decode(), len(indices)) == grams
 
 
+@pytest.mark.parametrize('multiple', [False, True])
+def test_held_mapping_rechecks_live_slots_before_upload(s1, monkeypatch, multiple):
+    from modules.printers.adapters.anycubic_lan import AnycubicLANPrinter
+    monkeypatch.setattr(AnycubicLANPrinter, 'send_decoy', lambda *a, **kw: pytest.fail('Unexpected start check'))
+    targets = [1, 2] if multiple else [2]
+    mapping = [dict(source_slot=i, target_slot=n) for i, n in enumerate(targets, 1)]
+    assert all(parse_ace(HUB)['slots'][n - 1]['usable'] for n in targets)
+    uploaded = s1.upload(TWO_COLOUR if multiple else ONE_COLOUR)
+    scheduled = _schedule(s1, uploaded, 'print-files', dict(hold=True, ams_mapping=mapping))
+    assert scheduled.status_code == 200, scheduled.text
+    job_id = scheduled.json()['job_id']
+    assert s1.client.get(f'/api/jobs/{job_id}', headers=s1.auth()).json()['hold'] is True
+
+    # Only the live hub changes. The saved inventory still looks ready on release.
+    slots = HUB['filament_hubs'][0]['slots']
+    monkeypatch.setitem(slots[1], 'status', 'runout')
+    expected = 's1_slot_unusable: Slot 2 has run out. Load filament, then try again.'
+    if multiple:
+        monkeypatch.setitem(slots[0], 'status', 'empty')
+        expected += ' Slot 1 is empty.'
+    released = s1.client.patch(f'/api/jobs/{job_id}', headers=s1.auth(), json={'hold': False})
+    assert released.status_code == 200, released.text
+    suggestion, started = _start_next(s1)
+    assert suggestion['job_id'] == job_id
+    assert started.json()['state'] == 'refused'
+    assert started.json()['message'] == expected
+    assert not s1.device.files and not s1.device.publishes
+
+
 def _finished_print(s1, name, ended):
     from core.attempt_start_observation import observe_start
     with s1.engine.begin() as c:

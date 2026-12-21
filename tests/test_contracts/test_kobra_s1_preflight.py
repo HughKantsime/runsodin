@@ -237,6 +237,13 @@ def test_unusable_mapped_slot_refuses_before_upload(pipeline, status, detail):
     assert evidence(pipeline) == (None, 'scheduled', 0, [])
 
 
+def test_ready_slot_without_material_refuses_before_upload(pipeline):
+    pipeline.hub['filament_hubs'][0]['slots'][1]['type'] = ''
+    ok, message = pipeline.run()
+    assert not ok and message == 's1_slot_unusable: Slot 2 reports no filament type.'
+    assert not pipeline.uploads and not pipeline.decoys and not pipeline.starts
+
+
 def test_runout_in_an_unused_slot_does_not_block_start(pipeline):
     pipeline.hub['filament_hubs'][0]['slots'][0]['status'] = 'runout'
     assert pipeline.run()[0] is True

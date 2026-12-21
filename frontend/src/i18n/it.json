@@ -2562,6 +2562,7 @@
   "jobAction.slot_empty": "Lo slot {number} è vuoto.",
   "jobAction.slot_moving": "Il filamento nello slot {number} è in movimento. Attendi che lo slot sia pronto.",
   "jobAction.slot_unreported": "Il sistema di alimentazione del filamento non segnala lo slot {number}.",
+  "jobAction.slot_no_type": "Lo slot {number} non indica il tipo di filamento.",
   "jobAction.slot": "Per risolvere, apri il lavoro con il pulsante a matita e scegli uno slot per ogni colore.",
   "jobAction.release": "Per risolvere, rimuovi il blocco per manutenzione nella pagina della stampante.",
   "jobAction.wait": "Attendi che la stampante finisca e riprova.",

@@ -2562,6 +2562,7 @@
   "jobAction.slot_empty": "Steckplatz {number} ist leer.",
   "jobAction.slot_moving": "Das Filament in Steckplatz {number} bewegt sich. Warte, bis der Steckplatz bereit ist.",
   "jobAction.slot_unreported": "Der Filament-Hub meldet Steckplatz {number} nicht.",
+  "jobAction.slot_no_type": "Steckplatz {number} meldet keinen Filamenttyp.",
   "jobAction.slot": "Zur Behebung den Job über das Stiftsymbol öffnen und für jede Farbe einen Filamentsteckplatz wählen.",
   "jobAction.release": "Zur Behebung die Wartungssperre auf der Druckerseite aufheben.",
   "jobAction.wait": "Warten, bis der Drucker fertig ist, dann erneut versuchen.",

@@ -284,6 +284,7 @@ def sync_ace_inventory(conn, printer_id, ace):
                  {'id': printer_id, 'status': json.dumps(ace)})
     for slot in ace['slots']:
         # Keep the last load on runout, even if the hub omits the material.
+        # After reload ODIN cannot tell whether the same spool came back, so it keeps the binding.
         # Clearing it or a moving slot would change the dispatch configuration key.
         cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
         settled = cleared or slot['status'] == 'ready'

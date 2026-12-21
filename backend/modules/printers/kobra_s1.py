@@ -184,6 +184,7 @@ def verify_mapping(filaments, slots, mapping):
     from core.print_payload import validate_mapping
     from fastapi import HTTPException
     mapping = mapping_vector(mapping, filaments)
+    runouts, other = [], []
     for n in mapping:
         if n >= len(slots) or not slots[n].get('usable'):
             status = slots[n].get('status') if n < len(slots) else 'unreported'
@@ -192,8 +193,12 @@ def verify_mapping(filaments, slots, mapping):
                 'empty': 'is empty.',
                 'unknown': 'is moving. Wait until it is ready.',
                 'unreported': 'is not reported by the filament hub.',
-            }.get(status, 'is empty or unknown')
-            raise S1Refusal('s1_slot_unusable', f'Slot {n + 1} {reason}')
+            }.get(status, 'reports no filament type.')
+            reasons = runouts if status == 'runout' else other
+            reasons.append(f'Slot {n + 1} {reason}')
+    if runouts or other:
+        raise S1Refusal('s1_slot_unusable', ' '.join(runouts + other))
+    for n in mapping:
         if not slots[n].get('color'):
             raise S1Refusal('s1_slot_color_unknown', f'Slot {n + 1} color is unknown')
     try:

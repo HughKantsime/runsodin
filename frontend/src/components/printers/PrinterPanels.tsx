@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { filaments, printers, spools } from '../../api'
 import { canDo } from '../../permissions'
 import FilamentSlotEditor from './FilamentSlotEditor'
+import { RunoutLabels } from './SlotLabel'
 import InstalledNozzles from './InstalledNozzles'
 import type { FilamentSlotUpdate, InstalledNozzle } from '../../types/printer'
 
@@ -138,11 +139,13 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
       {drying}
       <div className="space-y-2">
         {slots.map((slot: any, idx: number) => {
-          if (slot.device_status === 'runout') return <SlotTile key={idx} slot={slot} apiType={printer.api_type} />
           const appearance = classicSlotAppearance(slot)
           const name = slotFullName(slot, appearance.empty ? t('slot.empty') : t('slot.material'))
           return (
           <div key={idx} className="flex flex-wrap items-center gap-3">
+            {slot.device_status === 'runout' ? (
+              <div className="flex flex-1 min-w-0 flex-col gap-1"><RunoutLabels slot={slot} /></div>
+            ) : <>
             <SpoolRing color={appearance.color} material={slot.material_type || slot.type} level={slot.remaining ?? null} empty={appearance.empty} size={20} />
             <span title={name} className="text-sm text-[var(--brand-text-secondary)] flex-1 min-w-0 break-words">{name}</span>
             {slot.reported_by_printer === false && <span className="basis-full text-xs">{t('slot.name', { number: slot.slot_number })} · {t('slot.missing')}</span>}
@@ -156,6 +159,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
               </PrinterNumber>
             )}
             {slot.printer_reading && <div className="basis-full"><PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} /></div>}
+            </>}
           </div>
         )})}
       </div>

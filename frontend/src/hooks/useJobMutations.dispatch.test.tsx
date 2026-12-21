@@ -17,6 +17,7 @@ it.each(['de', 'es', 'it', 'ja'] as const)('localizes ACE slot refusals for job 
   for (const [status, detail] of Object.entries({
     runout: 'Slot 2 has run out. Load filament, then try again.', empty: 'Slot 2 is empty.',
     moving: 'Slot 2 is moving. Wait until it is ready.', unreported: 'Slot 2 is not reported by the filament hub.',
+    no_type: 'Slot 2 reports no filament type.',
   })) {
     const message = 's1_slot_unusable: ' + detail
     const translated = t('jobAction.slot_' + status, { number: 2 })
@@ -25,6 +26,20 @@ it.each(['de', 'es', 'it', 'ja'] as const)('localizes ACE slot refusals for job 
     expect(translated).toContain('2')
     expect(translated).not.toEqual(detail)
   }
+})
+it.each(['en', 'de', 'es', 'it', 'ja'] as const)('translates every slot in one refusal without losing warnings in %s', async locale => {
+  await loadLocale(locale)
+  const t = translator(locale)
+  const detail = 'Slot 2 has run out. Load filament, then try again. Slot 1 is empty. Slot 3 reports no filament type.'
+  const message = 's1_slot_unusable: ' + detail
+  const translated = [t('jobAction.slot_runout', { number: 2 }), t('jobAction.slot_empty', { number: 1 }),
+    t('jobAction.slot_no_type', { number: 3 })].join(' ')
+  expect(plainRefusal(message, undefined, t)).toBe(translated)
+  expect(dispatchFailure(message, t)).toBe(translated)
+  if (locale === 'en') expect(translated).toBe(detail)
+  const warning = ' Additional checks required.'
+  expect(plainRefusal(message + warning, undefined, t)).toBe(detail + warning)
+  expect(dispatchFailure(message + warning, t)).toBe(message + warning)
 })
 it.each(['de', 'es', 'it', 'ja'] as const)('translates split print failures in %s and preserves warnings', async locale => {
   await loadLocale(locale)

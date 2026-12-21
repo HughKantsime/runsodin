@@ -2562,6 +2562,7 @@
   "jobAction.slot_empty": "Slot {number} is empty.",
   "jobAction.slot_moving": "Slot {number} is moving. Wait until it is ready.",
   "jobAction.slot_unreported": "Slot {number} is not reported by the filament hub.",
+  "jobAction.slot_no_type": "Slot {number} reports no filament type.",
   "jobAction.slot": "To fix it: open the job with the pencil button and choose a filament slot for each colour.",
   "jobAction.release": "To fix it: release the maintenance hold on the printer page.",
   "jobAction.wait": "Wait for the printer to finish, then try again.",

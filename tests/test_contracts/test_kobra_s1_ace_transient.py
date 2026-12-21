@@ -167,6 +167,23 @@ def test_runout_keeps_the_bound_slot_but_reports_no_filament(inventory, material
         assert 'device_status' not in PrinterFilamentSlotResponse.model_validate(slot).model_dump()
 
 
+def test_device_status_decodes_each_printer_report_once(monkeypatch):
+    from core import display_json
+    from modules.printers.models import FilamentSlot, Printer
+    printer = Printer(api_type='moonraker', model='Kobra S1', ace_status=json.dumps(parse_ace(hub(FRAMES[0]))))
+    slots = [FilamentSlot(printer=printer, slot_number=n) for n in (1, 2)]
+    decode, calls = display_json.display_object, []
+    def counted(value):
+        calls.append(value)
+        return decode(value)
+    monkeypatch.setattr(display_json, 'display_object', counted)
+    assert [slot.device_status for slot in slots] == ['ready', 'ready']
+    assert calls == [printer.ace_status]
+    printer.ace_status = '{"slots": [{"index": 0, "status": "runout"}]}'
+    assert [slot.device_status for slot in slots] == ['runout', 'unreported']
+    assert len(calls) == 2
+
+
 def test_preview_skips_stale_ace_matches_and_reports_motion(inventory):
     from sqlalchemy.orm import Session
     from core.ams_mapping import preview

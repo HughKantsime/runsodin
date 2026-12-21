@@ -205,7 +205,11 @@ class FilamentSlot(Base):
         from modules.printers.dispatch_support import is_kobra_s1
         if not is_kobra_s1(self.printer):
             return None
-        slots = (display_object(self.printer.ace_status) or {}).get('slots')
+        report = self.printer.ace_status
+        cached, slots = getattr(self.printer, '_ace_display_slots', (None, None))
+        if report != cached:
+            slots = (display_object(report) or {}).get('slots')
+            self.printer._ace_display_slots = (report, slots)
         if not isinstance(slots, list):
             return None
         matches = [s for s in slots if isinstance(s, dict) and s.get('index') == self.slot_number - 1]
