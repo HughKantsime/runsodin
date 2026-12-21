@@ -31,7 +31,7 @@ export const archives = {
     return fetchAPI(`/archives/${id}/filament-settlement?${q}`)
   },
   settleFilament: (id: number, data: FilamentSettlement): Promise<{ deductions: { spool_id: number; remaining_unknown: boolean }[] }> => fetchAPI(`/archives/${id}/settle-filament`, { method: 'POST', body: JSON.stringify(data) }),
-  list: (params: ArchiveListParams = {}): Promise<PaginatedResponse<Archive>> => {
+  list: (params: ArchiveListParams = {}): Promise<PaginatedResponse<Archive> & { farm_timezone?: string }> => {
     const q = new URLSearchParams()
     if (params.page) q.set('page', String(params.page))
     if (params.per_page) q.set('per_page', String(params.per_page))

@@ -3965,6 +3965,7 @@
   "archive.count_archived_prints_other": "{count} stampe archiviate",
   "archive.one_record_for_each_finished_print": "Una voce per ogni stampa terminata. Il registro stampe è l’elenco esportabile. Progetti raggruppa le stampe correlate e Timelapse contiene i video.",
   "archive.search_prints": "Cerca stampe…",
+  "archive.invalid_date_range": "La data di fine non può precedere la data di inizio.",
   "archive.filter_by_printer": "Filtra per stampante",
   "archive.all_printers": "Tutte le stampanti",
   "archive.filter_by_filament_accounting": "Filtra per contabilizzazione filamento",

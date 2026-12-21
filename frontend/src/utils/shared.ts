@@ -222,9 +222,9 @@ export function serverDayOffset(value: string | null | undefined, now: Date = ne
 }
 
 /** Format an ISO date string to locale-friendly display (e.g. "Jan 5, 2026, 03:45 PM"). */
-export function formatDate(d: string | null | undefined, locale?: string): string {
+export function formatDate(d: string | null | undefined, locale?: string, timeZone?: string): string {
   if (!d) return '--'
-  return parseServerDate(d).toLocaleString(locale, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return parseServerDate(d).toLocaleString(locale, { timeZone, month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 /** Format an ISO datetime string to time-only display (e.g. "3:45 PM"). */

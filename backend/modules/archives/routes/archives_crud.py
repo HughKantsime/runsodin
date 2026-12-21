@@ -27,6 +27,7 @@ from core.display_names import name_payloads, human_name
 from modules.jobs.services import annotate_print_failures
 from core.audit import audit_download, export_filters
 from core.db import get_db
+from core.farm_time import farm_zone
 from core.dependencies import get_current_user, log_audit
 from core.rbac import check_org_access, check_org_write, require_org_write, get_org_scope, require_action, require_role, require_superadmin
 
@@ -128,8 +129,9 @@ def list_archives(
     """List print archives with pagination and filters."""
     conditions = []
     params = {}
+    zone = farm_zone(db)
     _build_archive_query(conditions, params, printer_id, status, search,
-                         start_date, end_date, None, tag)
+                         start_date, end_date, None, tag, zone=zone)
 
     if accounting:
         conditions.append("a.accounting_state = :accounting")
@@ -178,6 +180,7 @@ def list_archives(
         statuses = archive_statuses(db, [dict(r._mapping) for r in rows])
     items = [_archive_row_to_dict(r, db, user, statuses[r.id]) for r in rows]
     return {
+        "farm_timezone": zone.key,
         "items": annotate_print_failures(db, name_payloads(db, 'archive', add_materials(db, items, user), user), archive=True, user=user),
         "total": total,
         "page": page,
@@ -257,7 +260,7 @@ def archive_log(
     conditions = []
     params = {}
     _build_archive_query(conditions, params, printer_id, status, search,
-                         start_date, end_date, user_id, tag)
+                         start_date, end_date, user_id, tag, zone=farm_zone(db))
 
     # Org scoping — main query already JOINs printers as p
     org = get_org_scope(user)
@@ -323,7 +326,7 @@ def export_archive_log(
     conditions = []
     params = {}
     _build_archive_query(conditions, params, printer_id, status, search,
-                         start_date, end_date, user_id, tag)
+                         start_date, end_date, user_id, tag, zone=farm_zone(db))
 
     # Org scoping — main query already JOINs printers as p
     org = get_org_scope(user)

@@ -3965,6 +3965,7 @@
   "archive.count_archived_prints_other": "{count} archived prints",
   "archive.one_record_for_each_finished_print": "One record for each finished print. Print Log is the plain list you can export, Projects groups related prints, and Timelapses holds the videos.",
   "archive.search_prints": "Search prints...",
+  "archive.invalid_date_range": "The end date must be on or after the start date.",
   "archive.filter_by_printer": "Filter by printer",
   "archive.all_printers": "All Printers",
   "archive.filter_by_filament_accounting": "Filter by filament accounting",

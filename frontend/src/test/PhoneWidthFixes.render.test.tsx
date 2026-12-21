@@ -681,8 +681,8 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' && width < 640 }))
           const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
           client.setQueryData(['models', '', null, {}], [{ id: 1, name: 'Bracket', default_filament_type: 'PLA' }])
-          client.setQueryData(['archives', 1, '', '', '', '', ''], { total: 1, items: [
-            { id: 1, print_name: 'Gear', printer_display: 'Synthetic', status: 'completed', tags: [] },
+          client.setQueryData(['archives', 1, '', '', '', '', ''], { total: 1, farm_timezone: 'America/New_York', items: [
+            { id: 1, print_name: 'Gear', printer_display: 'Synthetic', status: 'completed', completed_at: '2026-03-09 03:59:00', tags: [] },
           ] })
           const library = mount(<I18nProvider><Models /></I18nProvider>, client, '/models')
           expect(await library.findByText(t('library.add_model'))).toBeVisible()
@@ -702,11 +702,19 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           for (const [path, html, labels] of [
             ['/models', list, [t('library.add_model'), 'Bracket']],
             ['/models', form, [t('library.add_new_model'), t('library.model_name')]],
-            ['/archives', rows, [t('archive.print_archive'), 'Gear']],
+            ['/archives', rows, [t('archive.print_archive'), t('auditLogs.from'), t('auditLogs.to'), t('planner.farm_time', { zone: 'America/New_York' }), 'Gear']],
             ['/printers', dialog, [t('setupPrinter.add_new_printer'), t('setupPrinter.display_name')]],
           ] as const) {
             await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="${path}">${html}</main></body></html>`)
             const context = `${family} ${width} ${labels[0]}`
+            if (path === '/archives') {
+              const dates = page.locator('input[type="date"]')
+              expect(await dates.count(), context).toBe(2)
+              expect(await dates.evaluateAll(inputs => inputs.every(input => {
+                const rect = input.getBoundingClientRect()
+                return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth
+              })), context).toBe(true)
+            }
             for (const label of labels) {
               const line = page.getByText(label, { exact: true }).first()
               expect(await line.isVisible(), context + ' ' + label).toBe(true)

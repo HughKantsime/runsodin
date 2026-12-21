@@ -59,7 +59,7 @@
     "frontend/src/pages/analytics/EducationReports.tsx": "28f47c94b048e0f4b37303418b02b5d752e8eb72c8bbf08f4e6360024dfa26e1",
     "frontend/src/pages/analytics/PrintLog.tsx": "5ef7c4dced460632db06f65a6ea8c5d881b30d1a1e0cbc62a7c2662e3b742917",
     "frontend/src/pages/analytics/Utilization.tsx": "717e13b8225951283011c1ecb79ba85cf8619d4a7823d7ce1ed7c02106422da4",
-    "frontend/src/pages/archives/Archives.tsx": "5b514163ce98ec82e5b21a7fdd5651514b5c9f3d9cc589e447874056e9a0312b",
+    "frontend/src/pages/archives/Archives.tsx": "c72a289ab3b97cabfb0ea217a007f06690d70c14c048c75cd9a4e5a83371d5c7",
     "frontend/src/pages/archives/Timelapses.tsx": "74d09f8df5aa1bcb31fd55c16a71b1047e20a33e0fdc711275bef2ac5c219064",
     "frontend/src/pages/dashboard/Dashboard.tsx": "ca8373d40b2eab9574f27e89c22bdcf0d22489158d9a9a9cbfdf38bd4d3d7acb",
     "frontend/src/pages/dashboard/Overlay.tsx": "7d3238c744f45b5d092c4ee7f88fa7d50e0b9afe9599f6ae559df0e0dd930680",

@@ -3965,6 +3965,7 @@
   "archive.count_archived_prints_other": "アーカイブ済みの印刷{count}件",
   "archive.one_record_for_each_finished_print": "終了した印刷ごとに1件記録します。印刷ログはエクスポート可能な一覧です。プロジェクトでは関連する印刷をまとめ、タイムラプスでは動画を保存します。",
   "archive.search_prints": "印刷を検索…",
+  "archive.invalid_date_range": "終了日は開始日以降にしてください。",
   "archive.filter_by_printer": "プリンターで絞り込み",
   "archive.all_printers": "すべてのプリンター",
   "archive.filter_by_filament_accounting": "フィラメント使用量の精算で絞り込み",
