@@ -602,13 +602,13 @@ class SchedulerPlanning:
             else:
                 result.skipped_count += 1
                 if offline_explains_skip(candidate):
-                    reason = "printer_offline_long"
                     duration = "1 hour" if offline_hours == 1 else f"{offline_hours} hours"
-                    message = SKIP_MESSAGES[reason].format(duration=duration)
+                    message = SKIP_MESSAGES["printer_offline_long"].format(duration=duration)
                     result.waiting_reasons[job.id] = message
-                    result.skip_details[job.id] = {"reason": reason, "hours": offline_hours}
+                    result.skip_details[job.id] = {"reason": "printer_offline_long", "hours": offline_hours}
                     result.errors.append(f"Could not schedule job {job.id}: {message}")
-                    skipped.append((job.id, reason))
+                    # A literal: test_planner_skip_reasons_have_messages reads the reasons from the source.
+                    skipped.append((job.id, "printer_offline_long"))
                     continue
                 fixed = printer_states.get(approved_printer_id) if approved_printer_id is not None else None
                 material_reason = material_plan.reason(job.id, fixed.name if fixed else None)
