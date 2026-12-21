@@ -496,7 +496,7 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
             raise HTTPException(409, 'Submission changed; reload before correcting it')
         if db.execute(text('SELECT 1 FROM printer_dispatch_claims WHERE job_id=:id'), {'id':job_id}).first():
             db.rollback()
-            raise HTTPException(409, 'Submission has an active dispatch claim')
+            raise HTTPException(409, "Submission has an active dispatch claim. An administrator can release it from the printer's Dispatch recovery panel.")
         assert_generic_job_mutation_allowed(db, job_id)
 
     if (job.print_file_id is not None and "model_id" in updates.model_fields_set

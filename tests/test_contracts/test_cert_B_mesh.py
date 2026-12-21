@@ -85,6 +85,41 @@ def _write(path, model, parts=None):
     return str(path)
 
 
+@pytest.mark.parametrize("case", ["normal", "at_limit", "declared_large", "actual_large", "unreadable"])
+def test_root_model_relationship_read_is_bounded(tmp_path, monkeypatch, case):
+    from modules.models_library.threemf_parser import _root_model_path
+
+    limit = 2**20
+    rels = b'<Relationships><Relationship Type="http://example.org/3dmodel" Target="/3D/start.model"/></Relationships>'
+    if case == "at_limit":
+        rels = rels.ljust(limit)
+    elif case in ("declared_large", "actual_large"):
+        rels = rels.ljust(limit + 10)
+    path = _write(tmp_path / "start.3mf", "<model/>", {"3D/start.model": "<model/>", "_rels/.rels": rels})
+    reads = []
+    read = zipfile.ZipExtFile.read
+
+    def counted_read(member, size=-1):
+        if case == "unreadable":
+            raise OSError("unreadable member")
+        data = read(member, size)
+        reads.append(len(data))
+        return data
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", counted_read)
+    with zipfile.ZipFile(path) as z:
+        if case == "actual_large":
+            # Open the full stream before understating its size in the directory.
+            member = z.open("_rels/.rels")
+            z.getinfo("_rels/.rels").file_size = 100
+            monkeypatch.setattr(z, "open", lambda *args, **kwargs: member)
+        expected = "3D/start.model" if case in ("normal", "at_limit") else "3D/3dmodel.model"
+        assert _root_model_path(z) == expected
+        assert sum(reads) <= limit + 1
+        if case == "declared_large":
+            assert not reads
+
+
 def _bounded(fn, seconds=5):
     """Run fn in a thread; fail if it does not finish within `seconds` (no hang, no OOM)."""
     import threading

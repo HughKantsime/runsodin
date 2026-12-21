@@ -546,12 +546,13 @@ def _root_model_path(zf: zipfile.ZipFile):
     names = zf.namelist()
     lower = {n.lower(): n for n in names}
     try:
-        rels = ET.fromstring(zf.read(lower['_rels/.rels']))
-        for rel in rels.iter():
-            if _local(rel.tag) == 'Relationship' and (rel.get('Type') or '').endswith('/3dmodel'):
-                target = (rel.get('Target') or '').lstrip('/')
-                if target.lower() in lower:
-                    return lower[target.lower()]
+        data = _member_bytes(zf, lower['_rels/.rels'], MAX_RELS_BYTES)
+        if data is not None:
+            for rel in ET.fromstring(data).iter():
+                if _local(rel.tag) == 'Relationship' and (rel.get('Type') or '').endswith('/3dmodel'):
+                    target = (rel.get('Target') or '').lstrip('/')
+                    if target.lower() in lower:
+                        return lower[target.lower()]
     except (KeyError, ET.ParseError, zipfile.BadZipFile):
         pass
     if '3d/3dmodel.model' in lower:
@@ -785,6 +786,7 @@ from core.fact_text import fact_text as _fact_text
 from core.thumbnail_check import MAX_THUMBNAIL_BYTES, thumbnail_kind  # noqa: E402
 
 MAX_FACT_PLATES = 64
+MAX_RELS_BYTES = 2**20
 MAX_SLICE_INFO_BYTES = 4 * 2**20
 MAX_PROJECT_SETTINGS_BYTES = 8 * 2**20
 MAX_PROJECT_MODEL_BYTES = 8 * 2**20

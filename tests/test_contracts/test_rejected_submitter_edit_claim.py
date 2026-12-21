@@ -71,6 +71,11 @@ def test_original_submitter_can_correct_own_rejected_job(review_db, signed_licen
     with TestClient(app) as client:
         response = client.post(f'/jobs/{job.id}/resubmit', headers=headers) if mode.startswith('resubmit_') else client.patch(f'/jobs/{job.id}', json=body, headers=headers)
         assert response.status_code == expected
+        if mode == 'claimed':
+            assert response.json()['detail'] == (
+                "Submission has an active dispatch claim. "
+                "An administrator can release it from the printer's Dispatch recovery panel."
+            )
         if mode == 'correct_and_resubmit':
             with Session(review_db.get_bind()) as observer:
                 assert observer.get(Job, job.id).status == JobStatus.REJECTED
