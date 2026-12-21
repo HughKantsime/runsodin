@@ -1,4 +1,5 @@
 """Phone delivery contracts using disposable databases and mocked transports."""
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,8 +133,11 @@ def test_spool_low_name_matches_settings_and_delivery(alert_db, devices):
     name, _, details = title.partition(': ')
     assert details.startswith('Test PLA (')
     assert name == 'Spool Low'
-    assert re.findall(r"'spool_low':\s*\{\s*label:\s*'([^']+)'", notifications) == [name]
-    assert re.findall(r"\bspool_low:\s*'([^']+)'", webhooks) == [name]
+    english = json.loads((admin.parents[1] / 'i18n/en.json').read_text())
+    labels = re.findall(r"'spool_low':\s*\{\s*label:\s*t\('([^']+)'\)", notifications)
+    hooks = re.findall(r"case 'spool_low': return t\('([^']+)'\)", webhooks)
+    assert [english[key] for key in labels] == [name]
+    assert [english[key] for key in hooks] == [name]
     assert automation_hooks.sample('spool_low')['title'] == name
     assert automation_hooks.occurrence('spool_low', 1, 'warning')['title'] == name
 
