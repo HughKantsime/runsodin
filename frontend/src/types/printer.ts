@@ -42,6 +42,7 @@ export type FilamentType =
 export type NozzleSide = 'left' | 'right';
 
 export interface FilamentSlot {
+  device_status?: 'ready' | 'empty' | 'runout' | 'moving' | 'unreported' | null;
   reported_by_printer?: boolean;
   nozzle?: NozzleSide | null;
   printer_reading?: import('./inventory').PrinterTrayReading

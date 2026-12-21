@@ -73,6 +73,7 @@ class PrinterTrayReading(BaseModel):
 
 class FilamentSlotResponse(FilamentSlotBase):
     reported_by_printer: bool = True
+    device_status: Optional[Literal['ready', 'empty', 'runout', 'moving', 'unreported']] = None
     catalogue_name: Optional[str] = None
     catalogue_choices: list[dict] = Field(default_factory=list)
     do_not_feed: bool = False
@@ -104,6 +105,8 @@ class FilamentSlotResponse(FilamentSlotBase):
             values.pop('printer_reading', None)
         if self.preset_id is None:
             values.pop('preset_id', None)
+        if self.device_status is None:
+            values.pop('device_status', None)
         return values
 
     @model_validator(mode='before')

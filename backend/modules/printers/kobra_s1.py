@@ -39,7 +39,7 @@ def parse_ace(hub):
         slots.append(dict(index=i, type=material, color=color,
                           color_hex=''.join(f'{n:02X}' for n in color) if color else None,
                           usable=bool(material) and status == 'ready',
-                          status=status if status in ('ready', 'empty') else 'unknown' if i in by_index else 'unreported'))
+                          status=status if status in ('ready', 'empty', 'runout') else 'unknown' if i in by_index else 'unreported'))
     current = hub.get('current_filament')
     current = current if isinstance(current, str) and (current == '' or re.fullmatch(r'\d+-\d+', current)) else None
     return dict(slots=slots, current_filament=current, humidity=None,
@@ -186,7 +186,14 @@ def verify_mapping(filaments, slots, mapping):
     mapping = mapping_vector(mapping, filaments)
     for n in mapping:
         if n >= len(slots) or not slots[n].get('usable'):
-            raise S1Refusal('s1_slot_unusable', f'Slot {n + 1} is empty or unknown')
+            status = slots[n].get('status') if n < len(slots) else 'unreported'
+            reason = {
+                'runout': 'has run out. Load filament, then try again.',
+                'empty': 'is empty.',
+                'unknown': 'is moving. Wait until it is ready.',
+                'unreported': 'is not reported by the filament hub.',
+            }.get(status, 'is empty or unknown')
+            raise S1Refusal('s1_slot_unusable', f'Slot {n + 1} {reason}')
         if not slots[n].get('color'):
             raise S1Refusal('s1_slot_color_unknown', f'Slot {n + 1} color is unknown')
     try:

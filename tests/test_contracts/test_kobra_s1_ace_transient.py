@@ -9,7 +9,7 @@ from sqlalchemy import text
 from modules.printers.kobra_s1 import S1Refusal, parse_ace, verify_mapping
 from tests.test_contracts.test_dispatch_real_monitor_correlation import configure_dispatch
 from tests.test_contracts.test_education_review_workflow import review_db
-from tests.test_contracts.test_kobra_s1_release1 import S1_HEADER, _bed_clear_request
+from tests.test_contracts.test_kobra_s1_release1 import S1_HEADER, _bed_clear_request, inventory
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'backend/tests/fixtures/kobra_s1'
 FRAMES = json.loads((FIXTURES / 'ace_status_sequence.json').read_text())['frames']
@@ -129,6 +129,70 @@ def test_start_binds_once_and_completes_through_the_captured_sequence(s1, channe
     result = s1.start(54)
     assert result[0] is True, result
     assert len(device.publishes) == 2
+
+
+@pytest.mark.parametrize('material', ['PLA', ''])
+def test_runout_keeps_the_bound_slot_but_reports_no_filament(inventory, material):
+    from sqlalchemy.orm import Session
+    from modules.inventory.catalogue_slots import reported_slot
+    from modules.printers.models import FilamentSlot
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+    from modules.printers.schemas import PrinterFilamentSlotResponse
+
+    frame = json.loads(json.dumps(FRAMES[0]))
+    with inventory.begin() as conn:
+        sync_ace_inventory(conn, 1, parse_ace(hub(frame)))
+        conn.execute(text("UPDATE filament_slots SET loaded_at='2026-10-01 00:00:00' WHERE id=1"))
+        row = text('SELECT * FROM filament_slots WHERE id=1')
+        before = conn.execute(row).one()
+        frame['slots'][0].update(status='runout', type=material)
+        sync_ace_inventory(conn, 1, parse_ace(hub(frame)))
+        assert conn.execute(row).one() == before
+        assert before.assigned_spool_id == 1
+        stored = json.loads(conn.execute(text('SELECT ace_status FROM printers WHERE id=1')).scalar_one())
+        assert stored['slots'][0]['status'] == 'runout'
+        assert stored['slots'][0]['usable'] is False
+    with Session(inventory) as db:
+        slot = db.get(FilamentSlot, 1)
+        assert reported_slot(slot) == (None, None)
+        payload = PrinterFilamentSlotResponse.model_validate(slot).model_dump(mode='json')
+        assert payload['device_status'] == 'runout' and payload['filament_type'] == 'PLA'
+        slot.do_not_feed = False
+        slot.color = 'Purple'
+        assert 'purple' not in slot.printer.loaded_colors
+        slot.printer.ace_status = json.dumps(parse_ace(hub(FRAMES[0])))
+        assert slot.device_status == 'ready' and 'purple' in slot.printer.loaded_colors
+        assert reported_slot(slot) == ('PLA', FILAMENT['color_hex'])
+        slot.printer.api_type = 'bambu'
+        assert 'device_status' not in PrinterFilamentSlotResponse.model_validate(slot).model_dump()
+
+
+def test_preview_skips_stale_ace_matches_and_reports_motion(inventory):
+    from sqlalchemy.orm import Session
+    from core.ams_mapping import preview
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    frame = json.loads(json.dumps(FRAMES[0]))
+    for slot in frame['slots']:
+        slot.update(status='ready', type='PLA', color=[0, 174, 66])
+    with inventory.begin() as conn:
+        sync_ace_inventory(conn, 1, parse_ace(hub(frame)))
+        conn.execute(text('UPDATE filament_slots SET do_not_feed=false WHERE id=1'))
+        frame['slots'][0]['status'] = 'runout'
+        frame['slots'][1]['status'] = 'empty'
+        del frame['slots'][2]
+        sync_ace_inventory(conn, 1, parse_ace(hub(frame)))
+    file = json.dumps([dict(slot=1, type='PLA', color='#00AE42')])
+    actor = dict(role='admin', group_id=None)
+    with Session(inventory) as db:
+        facts = preview(db, file, 1, actor)
+        assert [s['device_status'] for s in facts['available']] == ['runout', 'empty', 'unreported', 'ready']
+        assert [s['target_slot'] for s in facts['suggested_mapping']] == [4]
+    frame['slots'][0]['status'] = 'unwinding'
+    with inventory.begin() as conn:
+        sync_ace_inventory(conn, 1, parse_ace(hub(frame)))
+    with Session(inventory) as db:
+        assert preview(db, file, 1, actor)['available'][0]['device_status'] == 'moving'
 
 
 @pytest.mark.parametrize('status', ['shifting', 'unwinding', 'feeding', 'some_future_status', None])

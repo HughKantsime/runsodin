@@ -126,7 +126,7 @@ test('an S1 file that cannot be mapped says why and still allows a job without a
 })
 
 test('picking slots turns a mapping on only where a suggestion was held back for confirmation', () => {
-  const slots = s1GcodePreview.available
+  const slots = (s1GcodePreview as ArchiveAmsPreview).available
   const required = [{ slot: 1, color: '#00AE42', material: 'PLA' }]
   const pick = [{ source_slot: 1, target_slot: 2 }]
   const bambu = renderHook(() => useAmsMapping({ required, available: slots, suggested_mapping: [] }, 'bambu'))

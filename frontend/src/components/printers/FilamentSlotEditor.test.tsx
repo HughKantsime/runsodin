@@ -2,6 +2,7 @@ import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import FilamentSlotEditor from './FilamentSlotEditor'
+import { FilamentSlotsPanel } from './PrinterPanels'
 import { printers } from '../../api'
 import { getCurrentUser } from '../../permissions'
 vi.mock('../../api', () => ({ printers: { assignSlotSpool: vi.fn(), sealedMatches: vi.fn().mockResolvedValue([]), confirmTrayIdentity: vi.fn() }, spools: { create: vi.fn() } }))
@@ -29,6 +30,15 @@ for (const mode of ['hover', 'drag']) for (const dismiss of ['Escape', 'Cancel',
   })
 }
 
+
+it('shows runout instead of the previous spool on a Classic printer card and detail panel', () => {
+  const empty = { ...slot, device_status: 'runout', color: 'Old purple' }
+  render(<><FilamentSlotEditor slot={empty} allFilaments={[]} spools={[]} printerId={1} onSave={vi.fn()} />
+    <FilamentSlotsPanel printer={{ filament_slots: [empty] } as any} /></>)
+  expect(screen.getAllByText('Ran out')).toHaveLength(2)
+  expect(screen.getAllByText('Last loaded: PLA')).toHaveLength(2)
+  expect(screen.queryByText('Old purple')).toBeNull()
+})
 
 it('renders flagged tray fields and confirms the bound spool using the observed state', async () => {
   vi.mocked(printers.confirmTrayIdentity).mockResolvedValue({ spool_id: 56, replayed: false })

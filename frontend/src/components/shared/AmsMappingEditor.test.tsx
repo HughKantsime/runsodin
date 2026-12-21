@@ -12,6 +12,29 @@ function Harness({ context = 'file8:printer1', stored = wire.stored, submit = vi
     <button disabled={!selection.value} onClick={() => submit(selection.value)}>Save</button></>
 }
 
+test.each(['classic', 'foundry'])('%s rejects saved and new unavailable ACE targets', theme => {
+  document.documentElement.dataset.themeFamily = theme
+  try {
+    const file: ArchiveAmsPreview = {
+      required: [{ slot: 1, material: 'PLA', color: '#ffffff' }], confirm_suggestions: true, suggested_mapping: [],
+      available: (['runout', 'empty', 'unreported', 'ready'] as const).map((device_status, index) => ({
+        slot: index + 1, material: 'PLA', color: 'PLA', color_hex: index ? '000000' : '6558B1', spool_id: null, device_status,
+      })),
+    }
+    const submit = vi.fn()
+    render(<Harness preview={file} stored={[0]} submit={submit} />)
+    const target = (n: number) => screen.getByRole(theme === 'foundry' ? 'button' : 'option', { name: new RegExp(`(ACE · |Slot )${n} `) })
+    for (const n of [1, 2, 3]) expect(target(n)).toBeDisabled()
+    expect(target(1)).toHaveAccessibleName(/Ran out/)
+    expect(target(1)).not.toHaveAccessibleName(/6558B1/)
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    if (theme === 'foundry') fireEvent.click(target(4))
+    else fireEvent.change(screen.getByRole('combobox'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(submit).toHaveBeenCalledWith([{ source_slot: 1, target_slot: 4 }])
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
+})
+
 test.each(['classic', 'foundry'])('edits a saved H3C position and shows both colours in %s', theme => {
   document.documentElement.dataset.themeFamily = theme
   try {

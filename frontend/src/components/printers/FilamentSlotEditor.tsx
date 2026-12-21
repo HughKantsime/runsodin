@@ -160,7 +160,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
 
   return (
     <>
-      {foundry ? <button type="button" className="f-slot-button" data-testid="filament-slot"
+      {foundry || slot.device_status === 'runout' ? <button type="button" className="f-slot-button" data-testid="filament-slot"
         disabled={(slot.spool_change_pending && !admin) || !canDo('printers.slots')}
         onPointerDown={event => event.stopPropagation()}
         onClick={event => { event.stopPropagation(); setConfirmFeed(false); setFeedNote(slot.do_not_feed_note || ''); setIsEditing(true) }}>

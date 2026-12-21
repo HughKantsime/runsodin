@@ -8,6 +8,10 @@ import type { ArchiveAmsPreview, ArchiveAmsSlot, AmsMapping } from '../../types/
 
 export type { AmsMapping } from '../../types/archive'
 
+function disabledSlot(slot: ArchiveAmsSlot) {
+  return slot.do_not_feed || slot.device_status === 'runout' || slot.device_status === 'empty' || slot.device_status === 'unreported'
+}
+
 // The context key prevents a selection for one file/printer leaking into another.
 export function useAmsMapping(preview: ArchiveAmsPreview | null | undefined, context: string, stored?: number[] | null) {
   const [choice, setChoice] = useState<{ context: string; mapping: AmsMapping; enabled: boolean } | null>(null)
@@ -17,7 +21,7 @@ export function useAmsMapping(preview: ArchiveAmsPreview | null | undefined, con
     ?? preview?.suggested_mapping.map(({ source_slot, target_slot }) => ({ source_slot, target_slot })) ?? []
   const complete = (mapping: AmsMapping) => !!preview?.required.length
     && (!rack || mapping.length === preview.required.length)
-    && preview.required.every(req => mapping.some(m => m.source_slot === req.slot && preview.available.some(s => s.slot === m.target_slot && !s.do_not_feed && (!rack || req.eligible?.includes(s.slot)))))
+    && preview.required.every(req => mapping.some(m => m.source_slot === req.slot && preview.available.some(s => s.slot === m.target_slot && !disabledSlot(s) && (!rack || req.eligible?.includes(s.slot)))))
     && new Set(mapping.map(m => m.target_slot)).size === mapping.length
   const needsConfirmation = !stored && !!preview?.confirm_suggestions && preview.suggested_mapping.some(s => s.confidence === 'material_only')
   const selection = choice?.context === context ? choice : { context, mapping: initial, enabled: complete(initial) && !needsConfirmation }
@@ -33,7 +37,9 @@ export function useAmsMapping(preview: ArchiveAmsPreview | null | undefined, con
 
 // An S1 slot's colour name is only its material, so its hex is what tells same-material slots apart.
 function slotLabel(slot: ArchiveAmsSlot, t = english) {
-  if ((slot.filament_type || slot.material) === 'empty') return t('slot.empty')
+  if (slot.device_status === 'runout') return t('slot.runout')
+  if (slot.device_status === 'unreported') return t('slot.missing')
+  if (slot.device_status === 'empty' || (slot.filament_type || slot.material) === 'empty') return t('slot.empty')
   const name = slot.catalogue_name || (slot.color && slot.color !== slot.material ? slot.color : null)
   const hex = !name && slot.color_hex ? `#${slot.color_hex.replace(/^#/, '')}` : null
   return [name, slot.material ? materialLabel(slot.material) : null, hex].filter(Boolean).join(' ')
@@ -115,9 +121,9 @@ export default function AmsMappingEditor({ preview, loading, error, mapping, ena
             <span aria-hidden="true">→</span>
             {foundry ? <div className="f-slots w-full min-w-0" role="group" aria-label={t('mapping.filament_ams_slot', { slot: req.slot })}>
               <button type="button" aria-pressed={!match} onClick={() => onChange(mapping.filter(m => m.source_slot !== req.slot))}>{t('mapping.no_matching_slot')}</button>
-              {preview.available.map(slot => <button type="button" className="f-slot-button" key={slot.slot} disabled={slot.do_not_feed} aria-label={`${htLabel(slot.slot) || deviceSlotLabel(preview.confirm_suggestions ? "anycubic_lan" : "bambu", slot.slot, t)} (${slotLabel(slot, t)})${slot.nozzle ? ` · ${nozzleLabel(slot.nozzle, t)}` : ''}${slot.do_not_feed ? t('mapping.do_not_feed') : ""}`} aria-pressed={match?.target_slot === slot.slot}
+              {preview.available.map(slot => <button type="button" className="f-slot-button" key={slot.slot} disabled={disabledSlot(slot)} aria-label={`${htLabel(slot.slot) || deviceSlotLabel(preview.confirm_suggestions ? "anycubic_lan" : "bambu", slot.slot, t)} (${slotLabel(slot, t)})${slot.nozzle ? ` · ${nozzleLabel(slot.nozzle, t)}` : ''}${slot.do_not_feed ? t('mapping.do_not_feed') : ""}`} aria-pressed={match?.target_slot === slot.slot}
                 onClick={() => onChange([...mapping.filter(m => m.source_slot !== req.slot), { source_slot: req.slot, target_slot: slot.slot }].sort((a, b) => a.source_slot - b.source_slot))}>
-                <SlotTile label={htLabel(slot.slot)} expandable={false} apiType={preview.confirm_suggestions ? "anycubic_lan" : "bambu"} slot={{ slot_number: slot.slot, nozzle: slot.nozzle, filament_type: slot.filament_type || slot.material, material_type: slot.material, color: slotLabel(slot, t), color_hex: slot.color_hex, do_not_feed: slot.do_not_feed }} />
+                <SlotTile label={htLabel(slot.slot)} expandable={false} apiType={preview.confirm_suggestions ? "anycubic_lan" : "bambu"} slot={{ slot_number: slot.slot, device_status: slot.device_status, nozzle: slot.nozzle, filament_type: slot.filament_type || slot.material, material_type: slot.material, color: slotLabel(slot, t), color_hex: slot.color_hex, do_not_feed: slot.do_not_feed }} />
               </button>)}
             </div> : (            <select id={`ams-source-${req.slot}`} aria-label={t('mapping.filament_ams_slot', { slot: req.slot })}
               className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded p-1"
@@ -126,7 +132,7 @@ export default function AmsMappingEditor({ preview, loading, error, mapping, ena
                 ...(e.target.value ? [{ source_slot: req.slot, target_slot: Number(e.target.value) }] : []),
               ].sort((a, b) => a.source_slot - b.source_slot))}>
               <option value="">{t('mapping.no_matching_slot')}</option>
-              {preview.available.map(slot => <option key={slot.slot} value={slot.slot} disabled={slot.do_not_feed}>{htLabel(slot.slot) || t('mapping.slot', { slot: slot.slot })}{slot.nozzle && ` · ${nozzleLabel(slot.nozzle, t)}`} ({slotLabel(slot, t)}){slot.do_not_feed ? t('mapping.do_not_feed') : ''}</option>)}
+              {preview.available.map(slot => <option key={slot.slot} value={slot.slot} disabled={disabledSlot(slot)}>{htLabel(slot.slot) || t('mapping.slot', { slot: slot.slot })}{slot.nozzle && ` · ${nozzleLabel(slot.nozzle, t)}`} ({slotLabel(slot, t)}){slot.do_not_feed ? t('mapping.do_not_feed') : ''}</option>)}
             </select>)}
             {target && extruder != null && req.extruder != null && extruder !== req.extruder &&
               <p role="status" className="w-full text-amber-500">{req.extruder === 0 || req.extruder === 1

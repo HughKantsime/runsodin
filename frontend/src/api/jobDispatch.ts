@@ -3,6 +3,15 @@ import { english, type Translate } from '../i18n/translate'
 
 /** Translate only exact refusals so that added reconciliation warnings always survive. */
 export function dispatchFailure(message: string, t: Translate): string {
+  const detail = message.replace(/^s1_slot_unusable: /, '')
+  const slot = /^Slot (\d+) /.exec(detail)
+  if (slot) {
+    const values = { number: slot[1] }
+    if (detail === english('jobAction.slot_runout', values)) return t('jobAction.slot_runout', values)
+    if (detail === english('jobAction.slot_empty', values)) return t('jobAction.slot_empty', values)
+    if (detail === english('jobAction.slot_moving', values)) return t('jobAction.slot_moving', values)
+    if (detail === english('jobAction.slot_unreported', values)) return t('jobAction.slot_unreported', values)
+  }
   if (message === english('jobAction.upload_unconfirmed')) return t('jobAction.upload_unconfirmed')
   if (message === english('jobAction.upload_unidentified')) return t('jobAction.upload_unidentified')
   if (message === english('jobAction.start_refused')) return t('jobAction.start_refused')

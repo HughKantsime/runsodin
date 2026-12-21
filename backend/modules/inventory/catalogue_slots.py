@@ -15,6 +15,8 @@ from modules.printers.models import FilamentSlot
 
 
 def reported_slot(slot):
+    if slot.device_status == 'runout':
+        return None, None
     state = display_tray_state(slot.tray_observation)
     if slot.tray_observation:
         observed = state.get('observed')

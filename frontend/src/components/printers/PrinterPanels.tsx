@@ -138,6 +138,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
       {drying}
       <div className="space-y-2">
         {slots.map((slot: any, idx: number) => {
+          if (slot.device_status === 'runout') return <SlotTile key={idx} slot={slot} apiType={printer.api_type} />
           const appearance = classicSlotAppearance(slot)
           const name = slotFullName(slot, appearance.empty ? t('slot.empty') : t('slot.material'))
           return (
