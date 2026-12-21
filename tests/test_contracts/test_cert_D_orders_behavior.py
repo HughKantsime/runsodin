@@ -132,7 +132,7 @@ def test_lifecycle_pending_in_progress_fulfilled_shipped_over_http(production_or
     assert len(jobs) == 3
     for job in jobs[:-1]:
         assert client.post(f'/jobs/{job}/complete').status_code == 200
-    assert status()['status'] == 'in_progress'
+    assert status()['status'] == 'partial'
     assert client.post(f'/jobs/{jobs[-1]}/complete').status_code == 200
     assert status()['status'] == 'fulfilled'
     shipped = client.patch(f'/orders/{order_id}/ship', json={'tracking_number': '1Z999AA10123456784'})
@@ -214,7 +214,7 @@ def test_cancelled_order_cannot_be_marked_shipped(bom_client, review_db):
     assert _fresh(review_db, 'SELECT status FROM orders WHERE id=:id', id=identifier)[0]['status'] == 'cancelled'
 
 
-@pytest.mark.parametrize('status,allowed', [('pending', False), ('shipped', False), ('in_progress', True), ('fulfilled', True)])
+@pytest.mark.parametrize('status,allowed', [('pending', False), ('shipped', False), ('in_progress', True), ('partial', True), ('fulfilled', True)])
 def test_ship_is_only_reachable_from_the_production_lifecycle(bom_client, review_db, status, allowed):
     identifier = _order_with_status(review_db, status)
     response = bom_client.patch(f'/orders/{identifier}/ship', json={'tracking_number': 'TRACK-' + status})

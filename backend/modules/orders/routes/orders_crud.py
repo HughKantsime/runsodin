@@ -163,6 +163,8 @@ def list_orders(
     from modules.orders.show_fulfillment import has_record
     result = []
     for o in orders:
+        # item_count counts lines. Match the detail view's unit counts, including legacy quantities.
+        units = [(1 if item.quantity is None else item.quantity, item.fulfilled_quantity) for item in o.items]
         summary = OrderSummary(
             **estimated_order_financials(o, product_for),
             has_show_fulfillment=has_record(db,o),
@@ -175,9 +177,9 @@ def list_orders(
             order_date=o.order_date,
             created_at=o.created_at,
             item_count=len(o.items),
-            fulfilled=bool(o.items) and all(
-                item.fulfilled_quantity >= (1 if item.quantity is None else item.quantity) for item in o.items
-            )
+            total_items=sum(quantity for quantity, _ in units),
+            fulfilled_items=sum(min(done, quantity) for quantity, done in units),
+            fulfilled=bool(units) and all(done >= quantity for quantity, done in units),
         )
         result.append(summary)
     return result
@@ -467,7 +469,7 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
         if order.status in (OrderStatus.SHIPPED, OrderStatus.CANCELLED, OrderStatus.FULFILLED):
             raise HTTPException(409, f"This order is {order.status.value}.")
         detail = "This order has already been scheduled."
-        if order.status == OrderStatus.IN_PROGRESS:
+        if order.status in (OrderStatus.IN_PROGRESS, OrderStatus.PARTIAL):
             detail += " Use Queue what is still owed to replace failed or cancelled prints."
         raise HTTPException(409, detail)
 

@@ -23,7 +23,7 @@ interface StatusBadgeProps {
   size?: 'sm' | 'md'
   variant?: 'inline' | 'badge'
   /** 'job' labels finished jobs Completed / Failed / Cancelled in Foundry (printers keep Ready / Needs you). */
-  kind?: 'job'
+  kind?: 'job' | 'order'
 }
 
 const statusStyles: Record<string, StatusStyle> = {
@@ -43,6 +43,14 @@ const statusStyles: Record<string, StatusStyle> = {
 }
 
 const defaultStyle: StatusStyle = { dot: 'bg-[var(--status-pending)]', text: 'text-[var(--status-pending)]', bg: 'bg-[var(--status-pending)]' }
+
+const orderTones: Record<string, { classic: StatusStyle; foundry: string }> = {
+  inprogress: { classic: statusStyles.printing, foundry: 'printing' },
+  partial: { classic: statusStyles.paused, foundry: 'waitingOnYou' },
+  fulfilled: { classic: statusStyles.completed, foundry: 'ready' },
+  // Classic keeps shipped green, as the order detail has always shown it; grey would read as pending.
+  shipped: { classic: statusStyles.completed, foundry: 'neutral' },
+}
 
 function normalizeStatus(status: string): string {
   return (status || 'pending').toLowerCase().replace(/[-_\s]/g, '')
@@ -102,15 +110,17 @@ export default function StatusBadge({ status, label: explicitLabel, size = 'sm',
     return labels[label.toLowerCase()] ?? label
   }
   const foundry = useFoundry()
+  const orderTone = kind === 'order' ? orderTones[normalizeStatus(status)] : undefined
+  if (kind === 'order' && !orderTone && classic !== undefined) return <>{classic}</>
   if (foundry) {
     const key = normalizeStatus(status || 'unknown')
     const [category, label] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={category} data-testid={testId}>{explicitLabel ?? rawLabel ?? translated(label)}</span>
+    return <span className="foundry-status" data-status={orderTone?.foundry ?? category} data-testid={testId}>{explicitLabel ?? rawLabel ?? translated(label)}</span>
   }
   if (classic !== undefined) return <>{classic}</>
 
   const key = normalizeStatus(status)
-  const style = statusStyles[key] || defaultStyle
+  const style = orderTone?.classic ?? statusStyles[key] ?? defaultStyle
   const label = explicitLabel ?? translated((status || 'pending').replace(/[-_]/g, ' '))
   const isPrinting = key === 'printing' || key === 'running'
 

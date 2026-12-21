@@ -71,6 +71,19 @@ def test_full_paid_confirmation_requires_full_known_receipt(show,change):
     assert show[0].put(f'/orders/{show[2]}/show-fulfillment',json=payload).status_code==409
 
 
+def test_partial_order_stays_on_commitments_until_production_is_complete(show):
+    save(show)
+    client, _, order_id, _ = show
+    path = f'/orders/{order_id}'
+    item, = client.get(path).json()['items']
+    result = client.post(f"{path}/items/{item['id']}/confirm-production", json={'quantity': 1})
+    assert result.json()['status'] == 'partial'
+    row, = client.get('/orders/show-commitments').json()['orders']
+    assert row['order_id'] == order_id and row['production_remaining'] == 1
+    facts = client.get(f'{path}/show-fulfillment').json()
+    assert facts['state'] == 'paid_committed' and not facts['can_dispatch']
+
+
 def test_unconfirmed_address_blocks_ready_dispatch(show):
     payload=data();payload['address_confirmed']=False;save(show,payload);produced(show)
     latest=show[0].get(f'/orders/{show[2]}/show-fulfillment').json()

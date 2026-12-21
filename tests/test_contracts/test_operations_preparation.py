@@ -48,6 +48,24 @@ def test_kit_errors_private_and_tenant_guard(ops):
     ops[1]['group_id']=2;assert ops[0].get(BASE).json()['kit']==[]
     ops[1]['role']='viewer';assert ops[0].get(BASE).status_code==403
 
+def test_partial_relabel_keeps_existing_capacity_estimate_only_for_unchanged_work(ops):
+    client, db = ops[0], ops[3]
+    order = client.post('/orders', json={'items': [{'product_id': 101, 'quantity': 3}]}).json()
+    path = f"/orders/{order['id']}/items/{order['items'][0]['id']}/confirm-production"
+    assert client.post(path, json={'quantity': 1}).status_code == 200
+    # Existing installation, before the next reconciliation.
+    db.execute(text("UPDATE orders SET status='in_progress' WHERE id=:id"), {'id': order['id']})
+    db.commit()
+    today = date.today().isoformat()
+    payload = {'revision': client.get(BASE).json()['revision'], 'starts_on': today, 'ends_on': today,
+               'available_minutes': 90, 'estimates': [{'order_id': order['id'], 'minutes': 60, 'promised_by': today}]}
+    assert client.put(BASE+'/capacity', json=payload).json()['known_minutes_in_window'] == 60
+    assert client.post(path, json={'quantity': 1}).json()['status'] == 'partial'
+    assert client.get(BASE+'/conflicts').json()['known_minutes_in_window'] == 60
+    assert client.post(path, json={'quantity': 2}).json()['status'] == 'partial'
+    assert client.get(BASE+'/conflicts').json()['orders'][0]['entered_minutes'] is None
+
+
 def test_conflict_inputs_missing_then_overbooked_then_changed_order_unknown(ops):
     r=ops[0].post('/orders',json={'order_number':'SYNTHETIC-WHOLESALE','platform':'wholesale','revenue':40,'shipping_charged':0,'items':[{'product_id':101,'quantity':2,'unit_price':20}]});assert r.status_code==200,r.text
     oid=r.json()['id'];initial=ops[0].get(BASE+'/conflicts').json();assert initial['state']=='unknown' and not initial['capacity_verified']

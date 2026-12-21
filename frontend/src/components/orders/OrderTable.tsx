@@ -5,7 +5,7 @@ import { Eye, Pencil, Trash2, Play, Truck, Ban } from 'lucide-react'
 import { canDo } from '../../permissions'
 import { Button, StatusBadge } from '../ui'
 import { parseServerDate } from '../../utils/shared'
-import { orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
+import { isOrderInProduction, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
 import type { OrderSummary } from '../../types'
 
 // The order's own date; orders entered in the app have none, so the day they were entered.
@@ -17,6 +17,13 @@ const orderDay = (order: OrderSummary) => {
 export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, onSchedule, onShip, onCancel, onDelete }: { orders: OrderSummary[]; STATUS_CLASSES: Record<string, string>; onDetail: (order: OrderSummary) => void; onEdit: (order: OrderSummary) => void; onSchedule: (id: number) => void; onShip: (order: OrderSummary) => void; onCancel: (order: OrderSummary) => void; onDelete: (id: number) => void }) {
   const { t } = useTranslation()
   const money = useMoney()
+  function statusBadge(order: OrderSummary) {
+    const { status, fulfilled_items, total_items } = order
+    const label = orderStatusLabel(status, t)
+    const progress = status === 'partial' && fulfilled_items != null && total_items != null
+      ? ` ${fulfilled_items}/${total_items}` : ''
+    return <StatusBadge kind="order" status={status} label={label + progress} />
+  }
   return (
     <div tabIndex={0} role="region" aria-label={t('nav.orders')} className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
       {/* Mobile card view */}
@@ -30,7 +37,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               >
                 {order.order_number || `#${order.id}`}
               </button>
-              <StatusBadge status={order.status} label={orderStatusLabel(order.status, t)} />
+              {statusBadge(order)}
             </div>
             <div className="text-sm space-y-1 text-[var(--brand-muted)] mb-3">
               <div>{t('order.platform_value', { value: order.platform ? orderPlatformLabel(order.platform, t) : '-' })}</div>
@@ -50,7 +57,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               {canDo('orders.ship') && !order.has_show_fulfillment && order.status === 'fulfilled' && (
                 <Button variant="ghost" size="icon" icon={Truck} onClick={() => onShip(order)} className="text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" title={t('order.mark_shipped')} />
               )}
-              {canDo('orders.edit') && (order.status === 'pending' || order.status === 'in_progress') && (
+              {canDo('orders.edit') && (order.status === 'pending' || isOrderInProduction(order.status)) && (
                 <Button variant="ghost" size="icon" icon={Ban} onClick={() => onCancel(order)} className="text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/50" title={t('order.cancel_order')} />
               )}
               {canDo('orders.delete') && !order.has_show_fulfillment && (
@@ -65,14 +72,14 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
       <Table className="w-full hidden md:table">
         <thead className="bg-[var(--brand-content-bg)]">
           <tr>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.number')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.date')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.platform')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.customer')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('common.status')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.items')}</th>
-            <th className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('orders.revenue')}</th>
-            <th className="px-4 py-3 text-right text-sm font-medium text-[var(--brand-muted)]">{t('common.actions')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.number')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.date')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.platform')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.customer')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('common.status')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('order.items')}</th>
+            <th scope="col" className="px-4 py-3 text-left text-sm font-medium text-[var(--brand-muted)]">{t('orders.revenue')}</th>
+            <th scope="col" className="px-4 py-3 text-right text-sm font-medium text-[var(--brand-muted)]">{t('common.actions')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-[var(--brand-card-border)]">
@@ -89,7 +96,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.platform ? orderPlatformLabel(order.platform, t) : '-'}</td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.customer_name || '-'}</td>
               <td className="px-4 py-3">
-                <StatusBadge status={order.status} label={orderStatusLabel(order.status, t)} />
+                {statusBadge(order)}
               </td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.item_count || 0}</td>
               <td className="px-4 py-3 text-[var(--brand-text)] font-mono">{order.revenue != null ? money(order.revenue) : '-'}</td>
@@ -104,7 +111,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
                 {canDo('orders.ship') && !order.has_show_fulfillment && order.status === 'fulfilled' && (
                   <Button variant="ghost" size="icon" icon={Truck} onClick={() => onShip(order)} className="text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" title={t('order.mark_shipped')} />
                 )}
-                {canDo('orders.edit') && (order.status === 'pending' || order.status === 'in_progress') && (
+                {canDo('orders.edit') && (order.status === 'pending' || isOrderInProduction(order.status)) && (
                   <Button variant="ghost" size="icon" icon={Ban} onClick={() => onCancel(order)} className="text-[var(--brand-muted)] hover:text-red-400 hover:bg-red-900/50" title={t('order.cancel_order')} />
                 )}
                 {canDo('orders.delete') && !order.has_show_fulfillment && (

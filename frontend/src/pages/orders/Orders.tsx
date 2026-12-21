@@ -17,13 +17,13 @@ import ConfirmModal from '../../components/shared/ConfirmModal'
 import { CreateOrderModal, OrderDetailModal, ShippingModal, EditOrderModal } from '../../components/orders/OrderModals'
 import OrderTable from '../../components/orders/OrderTable'
 import { PageHeader, Button, SearchInput, StatCard, EmptyState } from '../../components/ui'
-import { ORDER_STATUSES, orderStatusLabel } from '../../utils/orderLabels'
+import { ORDER_STATUSES, isOrderInProduction, orderStatusLabel } from '../../utils/orderLabels'
 
 const STATUS_CLASSES = {
   pending: 'bg-status-pending/20 text-status-pending',
-  in_progress: 'bg-status-scheduled/20 text-status-scheduled',
-  partial: 'bg-purple-500/20 text-purple-400',
-  fulfilled: 'bg-status-printing/20 text-status-printing',
+  in_progress: 'bg-status-printing/20 text-status-printing',
+  partial: 'bg-[var(--status-warning)]/20 text-[var(--status-warning)]',
+  fulfilled: 'bg-status-completed/20 text-status-completed',
   shipped: 'bg-status-completed/20 text-status-completed',
   cancelled: 'bg-status-failed/20 text-status-failed',
 }
@@ -62,7 +62,7 @@ function OrderStatsBar({ orders: ordersList }) {
       : 'grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 md:gap-3 mb-6 [overflow-wrap:anywhere]'}>
       <StatCard label={t('order.total_orders')} value={ordersList.length} icon={Package} color="default" />
       <StatCard label={t('orders.pending')} value={ordersList.filter(o => o.status === 'pending').length} icon={Clock} color="amber" />
-      <StatCard label={t('orders.in_progress')} value={ordersList.filter(o => o.status === 'in_progress').length} icon={TrendingUp} color="blue" />
+      <StatCard label={t('orders.in_progress')} value={ordersList.filter(o => isOrderInProduction(o.status)).length} icon={TrendingUp} color="blue" />
       <StatCard label={t('orders.fulfilled')} value={ordersList.filter(o => o.status === 'fulfilled').length} icon={Package} color="green" />
       <StatCard label={t('orders.shipped')} value={ordersList.filter(o => o.status === 'shipped').length} icon={Truck} color="purple" />
       <StatCard label={t('orders.revenue')} value={revenue} icon={DollarSign} color="green" />
