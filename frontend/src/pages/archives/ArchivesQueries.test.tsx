@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -10,7 +10,7 @@ beforeEach(() => {
   fetcher.mockReset().mockImplementation(async (url: string) => new Response(JSON.stringify(url.startsWith('/api/archives?') ? { items: [], total: 0 } : [])))
   vi.stubGlobal('fetch', fetcher)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 function Location() { return <output data-testid="query">{useLocation().search}</output> }
 function mount(path: string) { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Archives /><Location /></MemoryRouter></QueryClientProvider>) }
 function requests() {
@@ -69,6 +69,51 @@ test('changing a date resets paging and keeps the range and other filters on the
   expect(query()).toEqual({ ...filters, page: '2' })
   expect(lastRequest()).toMatchObject({ ...filters, page: '2' })
 })
+
+test.each([false, true])('the same farm day and time appear before and after filtering and in detail (phone %s)', async phone => {
+  vi.stubEnv('TZ', 'UTC')
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone && query === '(max-width: 639px)' }))
+  const gear = { id: 1, print_name: 'Gear', status: 'completed', started_at: '2026-03-09 03:00:00', completed_at: '2026-03-09 03:59:00' }
+  const result = { items: [gear], total: 1, farm_timezone: 'America/New_York' }
+  fetcher.mockImplementation(async (url: string) => new Response(JSON.stringify(url.startsWith('/api/archives?') ? result : [])))
+  mount('/archives')
+  const label = 'Farm time (America/New_York)'
+  const completed = 'Mar 8, 2026, 11:59 PM'
+  expect(await screen.findByText(label)).toBeVisible()
+  expect(screen.getByText(completed)).toBeVisible()
+  expect(lastRequest()).toEqual({ page: '1', per_page: '50' })
+  for (const field of ['From', 'To']) {
+    fireEvent.change(screen.getByLabelText(field), { target: { value: '2026-03-08' } })
+  }
+  await waitFor(() => expect(lastRequest()).toMatchObject({ start_date: '2026-03-08', end_date: '2026-03-08' }))
+  expect(await screen.findByText(completed)).toBeVisible()
+  expect(screen.getByText(label)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-07' } })
+  expect(screen.getByText(label)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-08' } })
+  fireEvent.click(screen.getByText('Gear'))
+  const detail = within(screen.getByRole('dialog'))
+  expect(detail.getByText('Mar 8, 2026, 11:00 PM')).toBeVisible()
+  expect(detail.getByText(completed)).toBeVisible()
+  expect(detail.getByText(label)).toBeVisible()
+})
+
+test('comparison labels the farm time for both prints without a date filter', async () => {
+  const a = { id: 1, print_name: 'Gear', status: 'completed', started_at: '2026-03-09 03:00:00', completed_at: '2026-03-09 03:59:00' }
+  const b = { ...a, id: 2, print_name: 'Axle', completed_at: '2026-03-09 04:01:00' }
+  const result = { items: [a, b], total: 2, farm_timezone: 'America/New_York' }
+  fetcher.mockImplementation(async (url: string) => new Response(JSON.stringify(
+    url.startsWith('/api/archives?') ? result : url.startsWith('/api/archives/compare?') ? { a, b } : [])))
+  mount('/archives')
+  for (const box of await screen.findAllByRole('checkbox')) fireEvent.click(box)
+  fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+  const comparison = within(screen.getByRole('dialog'))
+  expect(await comparison.findByText('Mar 8, 2026, 11:59 PM')).toBeVisible()
+  expect(comparison.getByText('Mar 9, 2026, 12:01 AM')).toBeVisible()
+  expect(comparison.getAllByText('Mar 8, 2026, 11:00 PM')).toHaveLength(2)
+  expect(comparison.getByText('Farm time (America/New_York)')).toBeVisible()
+})
+
 test('URL initialises the accounting filter and the real request carries it', async () => {
   mount('/archives?accounting=unresolved')
   expect(screen.getByLabelText('Filter by filament accounting')).toHaveValue('unresolved')

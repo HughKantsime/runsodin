@@ -100,6 +100,11 @@ function TagEditor({ tags, onChange }) {
   )
 }
 
+function FarmTimeLabel({ zone }: { zone?: string }) {
+  const { t } = useTranslation()
+  return zone ? <p className="py-2 text-xs break-all text-[var(--brand-text-muted)]">{t('planner.farm_time', { zone })}</p> : null
+}
+
 function CompareModal({ a, b, onClose, timeZone }) {
   const { t, formatLocale } = useTranslation()
   const money = useMoney()
@@ -123,6 +128,7 @@ function CompareModal({ a, b, onClose, timeZone }) {
 
   return (
     <Modal isOpen={true} onClose={onClose} title={t('archive.compare_archives')} size="xl" mobileSheet={false}>
+      <FarmTimeLabel zone={timeZone} />
       {isLoading ? (
         <PageState kind="loading" className="text-center py-8 text-[var(--brand-text-muted)]">{t('common.loading')}</PageState>
       ) : data ? (
@@ -233,6 +239,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
         )}
 
         {/* Details grid */}
+        <FarmTimeLabel zone={timeZone} />
         <div className="grid grid-cols-2 gap-3 text-sm mb-4">
           <div>
             <span className="text-[var(--brand-text-muted)] text-xs">{t('common.printer')}</span>
@@ -503,7 +510,11 @@ export default function ArchivesPage() {
     })
   }
 
-  const timeZone = data?.farm_timezone && zoneOffsetMinutes(data.farm_timezone) !== null ? data.farm_timezone : undefined
+  // Keep the label while a new filter loads or an invalid range pauses requests.
+  const [lastZone, setLastZone] = useState<string>()
+  const zone = data ? data.farm_timezone : lastZone
+  useEffect(() => { if (data) setLastZone(data.farm_timezone) }, [data])
+  const timeZone = zone && zoneOffsetMinutes(zone) !== null ? zone : undefined
   const items = data?.items || []
   const selected = items.find(item => item.id === selectedId)
   const total = data?.total || 0
@@ -560,7 +571,7 @@ export default function ArchivesPage() {
         <Input type="date" label={t('auditLogs.to')} value={endDate} wrapperClassName="min-w-0 max-w-full"
           error={invalidRange ? t('archive.invalid_date_range') : undefined}
           onChange={e => { updateSearchParams({ end_date: e.target.value }); setPage(1) }} />
-        {timeZone && <span className="py-2 text-xs break-all text-[var(--brand-text-muted)]">{t('planner.farm_time', { zone: timeZone })}</span>}
+        <FarmTimeLabel zone={timeZone} />
         {filterTag && (
           <button
             onClick={() => { setFilterTag(''); setPage(1) }}

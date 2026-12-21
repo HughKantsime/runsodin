@@ -1,6 +1,8 @@
 """Archive list filters shared by archive reads and exports."""
 from datetime import date, datetime, time, timedelta
 
+from fastapi import HTTPException
+
 from core.datetime_wire import to_storage_utc
 
 
@@ -8,20 +10,22 @@ ARCHIVE_PRINTER_NAME = "COALESCE(p.name, a.deleted_printer_name || ' (deleted)')
 
 
 def _day_boundary(value, zone, *, following=False):
-    """Only the archive list interprets YYYY-MM-DD as a farm calendar day."""
-    if not zone or not value or len(value) != 10:
+    """Convert a farm calendar day to UTC, leaving timestamp filters untouched."""
+    if len(value) != 10:
         return None
     try:
         day = date.fromisoformat(value)
+        if day.isoformat() != value:  # fromisoformat also accepts ISO week dates.
+            raise ValueError
         if following:
             day += timedelta(days=1)
         return to_storage_utc(datetime.combine(day, time.min, zone))
     except (ValueError, OverflowError):
-        return None
+        raise HTTPException(422, "Enter a valid calendar date in YYYY-MM-DD format.") from None
 
 
 def build_archive_query(conditions, params, printer_id, status, search,
-                         start_date, end_date, user_id, tag, *, zone=None):
+                         start_date, end_date, user_id, tag, *, zone):
     """Build WHERE clause for archive queries."""
     if printer_id is not None:
         conditions.append("a.printer_id = :printer_id")
