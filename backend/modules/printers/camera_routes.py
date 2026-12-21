@@ -426,6 +426,7 @@ def get_camera_stream(printer_id: int, db: Session = Depends(get_db), current_us
         "transport": "mjpeg" if current_user.get("_auth_kind") == "display" or controlled_camera or camera_url == CHAMBER_CAMERA_SOURCE or camera_url.lower().startswith(("http://", "https://")) else "webrtc",
     }
 
+
 @router.post("/cameras/{printer_id}/webrtc", tags=["Cameras"])
 async def camera_webrtc(printer_id: int, request: Request, db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:printers"))):
     """Proxy WebRTC signaling to go2rtc."""
@@ -439,8 +440,6 @@ async def camera_webrtc(printer_id: int, request: Request, db: Session = Depends
         raise HTTPException(status_code=404, detail="Camera not found")
     from core.controlled_parts import assert_access
     assert_access(db, 'printer', printer_id, current_user)
-    if current_user.get("_auth_kind") == "display":
-        raise HTTPException(409, "Use the MJPEG stream for this display.")
     from core.controlled_parts import policies, refuse
     if policies(db, 'printer', printer_id):
         refuse(db, 'controlled_part_use_authenticated_mjpeg', 'printer', printer_id)

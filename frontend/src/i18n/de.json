@@ -6658,6 +6658,7 @@
   "tvLink.cameras": "Kamerabilder anzeigen",
   "tvLink.notice": "Wer diesen Link hat, kann das Dashboard ohne Anmeldung sehen. Du kannst den Link unter Konto widerrufen.",
   "tvLink.once": "Kopiere den Link jetzt. Er wird nur einmal angezeigt.",
+  "tvLink.unencrypted": "Du greifst ohne HTTPS auf ODIN zu. Daher werden der Link und deine Anmeldedaten unverschlüsselt über dein Netzwerk übertragen.",
   "tvLink.copied": "Link kopiert",
   "tvLink.manual": "Wähle den Link aus und kopiere ihn manuell.",
   "tvLink.failed": "Der Link konnte nicht erstellt werden. Versuche es erneut.",

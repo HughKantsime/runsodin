@@ -6658,6 +6658,7 @@
   "tvLink.cameras": "Mostrar cámaras",
   "tvLink.notice": "Cualquier persona con este enlace puede ver el panel sin iniciar sesión. Puedes revocarlo en Cuenta.",
   "tvLink.once": "Copia el enlace ahora. No volverá a mostrarse.",
+  "tvLink.unencrypted": "Accedes a ODIN sin HTTPS, por lo que el enlace se transmite sin cifrar por tu red, igual que los datos de inicio de sesión.",
   "tvLink.copied": "Enlace copiado",
   "tvLink.manual": "Selecciona el enlace y cópialo manualmente.",
   "tvLink.failed": "No se pudo crear el enlace. Inténtalo de nuevo.",

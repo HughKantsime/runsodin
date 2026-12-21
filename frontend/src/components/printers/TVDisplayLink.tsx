@@ -54,6 +54,7 @@ function LinkDialog({ close }: { close: () => void }) {
     {link ? <div className="space-y-4">
       <p>{t('tvLink.once')}</p>
       <textarea aria-label={t('tvLink.kind')} className={field} readOnly rows={4} value={link} onFocus={e => e.target.select()} />
+      {window.location.protocol === 'http:' && <p className="text-sm">{t('tvLink.unencrypted')}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" onClick={close}>{t('common.close')}</button>
         <button type="button" className={action} onClick={copy}>{copied ? t('tvLink.copied') : t('codes.copy')}</button>

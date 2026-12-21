@@ -53,7 +53,7 @@ def start(client, cameras=False, name="admin"):
 def test_registered_routes_deny_by_default(browser, cameras):
     start(browser, cameras)
     allowed = {("GET", "/auth/me"), ("GET", "/printers"), ("GET", "/alerts/summary"), ("POST", "/auth/ws-token")}
-    camera_routes = {("GET", "stream"), ("POST", "webrtc"), ("GET", "snapshot"), ("GET", "mjpeg")}
+    camera_routes = {("GET", "stream"), ("GET", "snapshot"), ("GET", "mjpeg")}
     if cameras:
         allowed.update((verb, "/cameras/9/" + suffix) for verb, suffix in camera_routes)
     cookie = COOKIE + "=" + browser.cookies[COOKIE]
@@ -152,18 +152,37 @@ def test_exchange_and_live_recheck(browser, review_db, change):
     assert browser.get(TV + "/printers").status_code == 401
 
 
-def test_limit_and_perimeter(browser, monkeypatch):
+def test_limit_and_ip_allowlist(browser, monkeypatch):
+    monkeypatch.setattr("core.config.settings.api_key", secrets.token_hex())
     for _ in range(10):
         assert browser.post(EXCHANGE, json={}).status_code == 401
     assert browser.post(EXCHANGE, json={}).status_code == 429
-    from core.rate_limit import limiter
-    limiter._storage.reset()
-    link = start(browser)
-    monkeypatch.setattr("core.config.settings.api_key", secrets.token_hex())
-    assert browser.post(EXCHANGE, json={"token": link["token"]}).status_code == 401
-    assert browser.get(TV + "/printers").status_code == 401
     monkeypatch.setattr("core.ip_allowlist_cache.policy", lambda _: {"enabled": True, "cidrs": ["192.0.2.0/24"]})
     assert browser.post(EXCHANGE, json={}).status_code == 403
+
+
+@pytest.mark.parametrize("exchange", [EXCHANGE, TV + "/display/session"])
+def test_display_with_global_api_key(browser, upstream, monkeypatch, exchange):
+    link = mint(browser, ["display:tv", "display:cameras"]).json()
+    monkeypatch.setattr("core.config.settings.api_key", secrets.token_hex())
+    assert browser.get(TV + "/printers").status_code == 401
+    assert browser.get(exchange).status_code == 401
+    assert browser.post(exchange + "/", follow_redirects=False).status_code == 401
+    assert browser.post(exchange, json={"token": link["token"]}).status_code == 200
+    assert browser.get(TV + "/auth/me").json()["display"] is True
+    assert browser.get(TV + "/printers?active_only=true").status_code == 200
+    assert browser.get(TV + "/alerts/summary").status_code == 200
+    assert browser.post(TV + "/auth/ws-token").status_code == 200
+    for suffix in ("stream", "mjpeg", "snapshot"):
+        assert browser.get(TV + "/cameras/901/" + suffix).status_code == 200
+    assert browser.get(TV + "/printers/901").status_code == 403
+    assert browser.post(TV + "/cameras/901/webrtc").status_code == 403
+
+    cookie = browser.cookies[COOKIE]
+    browser.cookies.clear()
+    expired = create_access_token(decode(cookie), timedelta(minutes=-1))
+    for invalid in (cookie + "x", expired):
+        assert browser.get(TV + "/printers", headers={"Cookie": COOKIE + "=" + invalid}).status_code == 401
 
 
 def test_active_group_only_and_owner_counts(browser, review_db):
@@ -231,7 +250,7 @@ def test_camera_relay_cap_audit_and_recheck(browser, review_db, upstream, monkey
     data = decode(browser.cookies[COOKIE])
     path = TV + "/cameras/901/"
     assert browser.get(path + "stream").json()["transport"] == "mjpeg"
-    assert browser.post(path + "webrtc").status_code == 409
+    assert browser.post(path + "webrtc").status_code == 403
     assert browser.get(path + "mjpeg").status_code == 200
     detail = review_db.scalar(text("SELECT details FROM audit_logs WHERE action='camera.viewed'"))
     assert json.loads(detail)["display_name"] == "Hall"

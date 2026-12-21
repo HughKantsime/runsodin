@@ -194,6 +194,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
             or path.endswith("/label")
             or path.endswith("/labels/batch")
             or _api_path.startswith("/auth")
+            or (_api_path == "/display/session" and request.method == "POST")
             or slicer_route  # Receiver verifies its own upload-only key.
             or _api_path.startswith("/overlay/")
             or _api_path.startswith("/setup")
@@ -269,6 +270,10 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
                 pass  # malformed / expired cookie → fall through to 401
             if cookie_valid:
                 return await call_next(request)
+
+        # admit_display already verified the cookie and enforced the route allowlist.
+        if getattr(request.state, "display_claims", None):
+            return await call_next(request)
 
         return JSONResponse(
             status_code=401,

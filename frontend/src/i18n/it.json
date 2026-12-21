@@ -6658,6 +6658,7 @@
   "tvLink.cameras": "Mostra telecamere",
   "tvLink.notice": "Chiunque abbia il link può vedere la dashboard senza accedere. Puoi revocarlo in Account.",
   "tvLink.once": "Copia il link ora. Non verrà più mostrato.",
+  "tvLink.unencrypted": "Accedi a ODIN senza HTTPS, quindi il link viene trasmesso in chiaro sulla tua rete, come i dati di accesso.",
   "tvLink.copied": "Link copiato",
   "tvLink.manual": "Seleziona il link e copialo manualmente.",
   "tvLink.failed": "Impossibile creare il link. Riprova.",

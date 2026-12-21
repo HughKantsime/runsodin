@@ -11,7 +11,7 @@ import TVDashboard from './TVDashboard'
 export function DisplayEntry({ children, pendingLocale }: { children: ReactNode; pendingLocale?: Promise<Locale> }) {
   const { pathname, hash, key } = useLocation()
   const links = new URLSearchParams(hash.slice(1)).getAll('display')
-  if (pathname !== '/tv' || !links.length) return children
+  if (pathname.replace(/\/+$/, '') !== '/tv' || !links.length) return children
   return <I18nProvider localOnly pendingLocale={pendingLocale}>
     <FoundryPage name="/tv"><DisplayScreen key={key} link={links.length === 1 ? links[0] : ''} /></FoundryPage>
   </I18nProvider>

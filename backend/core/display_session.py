@@ -21,7 +21,6 @@ _ROUTES = (
     ("GET", r"/alerts/summary", False),
     ("POST", r"/auth/ws-token", False),
     ("GET", r"/cameras/[0-9]+/stream", True),
-    ("POST", r"/cameras/[0-9]+/webrtc", True),
     ("GET", r"/cameras/[0-9]+/mjpeg", True),
     ("GET", r"/cameras/[0-9]+/snapshot", True),
 )
