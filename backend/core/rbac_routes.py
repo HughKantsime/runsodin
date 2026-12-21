@@ -199,6 +199,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/printers/{printer_id}/sync-ams"),
         ("POST", "/api/printers/{printer_id}/bambu/sync-ams"),
         ("PUT", "/api/printers/{printer_id}/plug"),
+        ("POST", "/api/printers/{printer_id}/plug/test"),
         ("DELETE", "/api/printers/{printer_id}/plug"),
     ],
     "printers.delete": [("DELETE", "/api/printers/{printer_id}")],

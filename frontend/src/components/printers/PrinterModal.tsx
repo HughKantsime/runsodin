@@ -3,7 +3,7 @@ import { connectionState, nozzleType } from './printerLabels'
 import { useState, useEffect, useRef, useId, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Lock, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
-import { printers, getPlugConfig } from '../../api'
+import { printers, getPlugConfig, testPlug, type PlugTestResult } from '../../api'
 import type { CameraSearchReason } from '../../api/printers'
 import type { ApiError } from '../../api/client'
 import type { PlugConfig } from '../../types'
@@ -70,6 +70,9 @@ interface FormData {
   plug_topic?: string
   plug_entity?: string
   plug_token?: string
+  plug_auto_on?: boolean
+  plug_auto_off?: boolean
+  plug_cooldown?: string
   tags?: string[]
   timelapse_enabled?: boolean
   shared?: boolean
@@ -128,7 +131,8 @@ function lookupBedSize(modelStr: string): [number, number] | null {
   return null
 }
 
-type PlugFields = Pick<FormData, 'plug_type' | 'plug_host' | 'plug_topic' | 'plug_entity'>
+type PlugFields = Pick<FormData, 'plug_type' | 'plug_host' | 'plug_topic' | 'plug_entity' | 'plug_token'
+  | 'plug_auto_on' | 'plug_auto_off' | 'plug_cooldown'>
 const EMPTY_PLUG: PlugFields = { plug_type: '', plug_host: '', plug_topic: '', plug_entity: '' }
 
 /** Form fields for a stored plug config (GET /printers/{id}/plug). */
@@ -136,28 +140,98 @@ function plugFieldsFromConfig(config: PlugConfig): PlugFields {
   const type = config.type || ''
   return {
     plug_type: type,
+    plug_auto_on: config.auto_on ?? true,
+    plug_auto_off: config.auto_off ?? true,
+    plug_cooldown: String(config.cooldown_minutes ?? 5),
     plug_host: type === 'mqtt' ? '' : config.host || '',
     plug_topic: type === 'mqtt' ? config.entity_id || '' : '',
     plug_entity: type === 'homeassistant' ? config.entity_id || '' : '',
   }
 }
 
-/**
- * Plug config to save through PUT /printers/{id}/plug, null to remove it,
- * or undefined when the plug fields are unchanged.
- */
-export function plugConfigToSave(form: FormData, baseline: PlugFields): PlugConfig | null | undefined {
-  const type = form.plug_type || ''
-  const changed = (Object.keys(EMPTY_PLUG) as (keyof PlugFields)[]).some(key => (form[key] || '') !== (baseline[key] || ''))
-  if (!changed && !form.plug_token) return undefined
-  if (!type) return baseline.plug_type ? null : undefined
-  const config: PlugConfig = {
+function plugConnection(form: PlugFields): PlugConfig {
+  const type = form.plug_type
+  return {
     type: type as PlugConfig['type'],
     host: type === 'mqtt' ? null : form.plug_host || null,
     entity_id: type === 'mqtt' ? form.plug_topic || null : type === 'homeassistant' ? form.plug_entity || null : null,
+    ...(type === 'homeassistant' && form.plug_token ? { auth_token: form.plug_token } : {}),
   }
-  if (form.plug_token) config.auth_token = form.plug_token
-  return config
+}
+
+function cooldownMinutes(value = '5') {
+  const minutes = Number(value)
+  return value.trim() && Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440 ? minutes : null
+}
+
+/** Omit unchanged fields from PUT, including the write-only token. */
+export function plugConfigToSave(form: FormData, baseline: PlugFields): Partial<PlugConfig> | null | undefined {
+  if (!form.plug_type) return baseline.plug_type ? null : undefined
+  const current = plugConnection(form)
+  const saved = plugConnection(baseline)
+  const changes: Partial<PlugConfig> = {}
+  if (current.type !== saved.type) changes.type = current.type
+  if (current.host !== saved.host) changes.host = current.host
+  if (current.entity_id !== saved.entity_id) changes.entity_id = current.entity_id
+  if (current.auth_token) changes.auth_token = current.auth_token
+  if ((form.plug_auto_on ?? true) !== (baseline.plug_auto_on ?? true)) changes.auto_on = form.plug_auto_on ?? true
+  if ((form.plug_auto_off ?? true) !== (baseline.plug_auto_off ?? true)) changes.auto_off = form.plug_auto_off ?? true
+  const minutes = cooldownMinutes(form.plug_cooldown)
+  if (minutes !== null && minutes !== cooldownMinutes(baseline.plug_cooldown)) changes.cooldown_minutes = minutes
+  return Object.keys(changes).length ? changes : undefined
+}
+
+function PlugTestButton({ printerId, connection }: { printerId?: number, connection: PlugConfig }) {
+  const { t } = useTranslation()
+  const hint = useId()
+  const revision = useRef(0)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<PlugTestResult | 'failed' | null>(null)
+  useEffect(() => {
+    revision.current++
+    setResult(null)
+  }, [printerId, connection.type, connection.host, connection.entity_id, connection.auth_token])
+
+  async function check() {
+    if (!printerId || busy) return
+    const version = revision.current
+    setBusy(true)
+    setResult(null)
+    try {
+      const response = await testPlug(printerId, connection)
+      if (revision.current === version) setResult(response)
+    } catch {
+      if (revision.current === version) setResult('failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function message(response: PlugTestResult | 'failed') {
+    if (response === 'failed') return t('setupPrinter.failed_to_test_connection')
+    const { ok, reason, power_state } = response
+    if (ok && power_state) return power_state === 'on' ? t('setupPrinter.plug_answer_on') : t('setupPrinter.plug_answer_off')
+    if (reason === 'not_supported') {
+      if (power_state === 'on') return t('setupPrinter.plug_mqtt_on')
+      if (power_state === 'off') return t('setupPrinter.plug_mqtt_off')
+      return t('setupPrinter.plug_mqtt_unknown')
+    }
+    if (reason === 'invalid') return t('setupPrinter.plug_invalid')
+    if (reason === 'refused') return t('setupPrinter.plug_refused')
+    if (reason === 'blocked') return t('setupPrinter.plug_blocked')
+    if (reason === 'bad_response') return t('setupPrinter.plug_bad_response')
+    return t('setupPrinter.plug_unreachable')
+  }
+
+  return <div>
+    <button type="button" onClick={check} disabled={!printerId || busy} aria-busy={busy}
+      aria-describedby={printerId ? undefined : hint}
+      className="min-h-11 px-4 py-2 text-sm rounded-md border border-[var(--brand-card-border)] hover:bg-[var(--brand-card-border)] disabled:opacity-60">
+      {busy ? t('setupPrinter.testing') : t('setupPrinter.plug_test')}
+    </button>
+    {!printerId && <p id={hint} className="mt-1 text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.plug_save_first')}</p>}
+    <p role="status" className="mt-1 text-sm text-[var(--brand-text-secondary)]">{result && message(result)}</p>
+  </div>
 }
 
 export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms, onCameraFound, defaultBedClear }: PrinterModalProps) {
@@ -171,6 +245,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     blocked_by_policy: t('setupPrinter.odin_s_network_policy_blocks_this'),
   }
   const bedClearHintId = useId()
+  const plugHintId = useId()
   const [formData, setFormData] = useState<FormData>({
     name: '',
     nickname: '',
@@ -254,6 +329,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   }
 
   const [plugBaseline, setPlugBaseline] = useState<PlugFields>(EMPTY_PLUG)
+  const [plugLoadedFor, setPlugLoadedFor] = useState<PrinterLike | null>(null)
+  const plugLoading = !!printer?.id && plugLoadedFor !== printer
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [testStatus, setTestStatus] = useState<TestStatus>(null)
   const [testMessage, setTestMessage] = useState('')
@@ -279,11 +356,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         nickname: printer.nickname || '',
         model: savedModel,
         camera_url: printer.camera_source === 'auto' ? '' : printer.camera_url || '',
-        plug_type: printer.plug_type || '',
-        plug_host: printer.plug_host || '',
-        plug_topic: printer.plug_topic || '',
-        plug_entity: printer.plug_entity || '',
-        plug_token: printer.plug_token || '',
+        ...EMPTY_PLUG,
         tags: printer.tags || [],
         timelapse_enabled: printer.timelapse_enabled || false,
         shared: printer.shared || false,
@@ -304,16 +377,18 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
   // The printer list does not carry plug settings; load them for editing.
   useEffect(() => {
+    setPlugLoadedFor(null)
     if (!isOpen || !printer?.id) return
     let cancelled = false
     getPlugConfig(printer.id).then(config => {
       if (cancelled || !config || typeof config !== 'object' || !('configured' in config)) return
-      const fields = config.configured ? plugFieldsFromConfig(config) : EMPTY_PLUG
+      const fields = plugFieldsFromConfig(config)
       setPlugBaseline(fields)
       setFormData(prev => ({ ...prev, ...fields, plug_token: '' }))
     }).catch(() => { /* plug settings stay empty; saving them still works */ })
+      .finally(() => { if (!cancelled) setPlugLoadedFor(printer) })
     return () => { cancelled = true }
-  }, [printer?.id, isOpen])
+  }, [printer, isOpen])
 
   // Each axis follows the model until the user edits it, including an explicit clear.
   const changedModel = formData.model !== savedModel
@@ -381,11 +456,6 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     try {
       const result = await printers.testConnection({
         api_type: formData.api_type || 'bambu',
-        plug_type: formData.plug_type || null,
-        plug_host: formData.plug_host || null,
-        plug_topic: formData.plug_topic || null,
-        plug_entity: formData.plug_entity || null,
-        plug_token: formData.plug_token || null,
         api_host: formData.api_host,
         serial: formData.serial,
         ...(!cc2 && formData.api_type !== 'bambu' && formData.api_type !== 'anycubic_lan' && formData.api_key_field ? { api_key: formData.api_key_field } : {}),
@@ -458,8 +528,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       : rack ? t('setupPrinter.count_rack_positions', { count: n }) : n === 9 ? t('setupPrinter.9_slots_2x_ams_ht_slot') : t('setupPrinter.count_slots_number_x_ams', { count: n, number: n / 4 })}</option>)}
   </>
 
+  const cooldown = formData.plug_cooldown ?? '5'
+  const invalidCooldown = !!formData.plug_type && formData.plug_auto_off !== false && cooldownMinutes(cooldown) === null
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
+    if (invalidCooldown) return
     if (needsCount) {
       setSubmitError(t('setupPrinter.choose_a_slot_count_for_this'))
       return
@@ -754,9 +828,9 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
         {/* Smart Plug Configuration */}
         {formData.api_type && (
-        <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
+        <fieldset disabled={plugLoading} aria-busy={plugLoading} className="min-w-0 border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">{t('setupPrinter.smart_plug_optional')}</label>
-          <select value={formData.plug_type || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_type: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm mb-3">
+          <select value={formData.plug_type || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_type: e.target.value, plug_token: '' }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm mb-3">
             <option value="">{t('setupPrinter.no_smart_plug')}</option>
             <option value="tasmota">Tasmota (HTTP)</option>
             <option value="mqtt">{t('setupPrinter.mqtt_plug')}</option>
@@ -765,7 +839,6 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           {formData.plug_type === 'tasmota' && (
             <div className="space-y-2">
               <input type="text" value={formData.plug_host || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.tasmota_ip_e_g_192_168')} />
-              <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.auto_power_on_before_print_auto')}</p>
             </div>
           )}
           {formData.plug_type === 'mqtt' && (
@@ -782,7 +855,31 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.uses_ha_rest_api_to_control')}</p>
             </div>
           )}
-        </div>
+          {formData.plug_type && (
+            <div className="mt-3 space-y-2 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" role="switch" checked={formData.plug_auto_on ?? true}
+                  onChange={e => setFormData(prev => ({ ...prev, plug_auto_on: e.target.checked }))} />
+                {t('setupPrinter.plug_auto_on')}
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" role="switch" checked={formData.plug_auto_off ?? true}
+                  onChange={e => setFormData(prev => ({ ...prev, plug_auto_off: e.target.checked }))} />
+                {t('setupPrinter.plug_auto_off')}
+              </label>
+              <label className="block text-[var(--brand-text-secondary)]">
+                {t('setupPrinter.plug_wait')}
+                <input type="number" min={0} max={1440} step={1} required value={cooldown}
+                  disabled={formData.plug_auto_off === false} aria-invalid={invalidCooldown} aria-describedby={plugHintId}
+                  onChange={e => setFormData(prev => ({ ...prev, plug_cooldown: e.target.value }))}
+                  className="mt-1 block w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 disabled:opacity-60" />
+              </label>
+              <p id={plugHintId} className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.plug_wait_hint')}</p>
+              {invalidCooldown && <p role="alert" className="text-sm text-red-400">{t('setupPrinter.plug_wait_range')}</p>}
+              <PlugTestButton printerId={printer?.id} connection={plugConnection(formData)} />
+            </div>
+          )}
+        </fieldset>
         )}
 
         {/* Camera URL */}

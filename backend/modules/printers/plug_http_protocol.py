@@ -78,10 +78,13 @@ def http_request(url: str, method: str = "GET", headers: dict = None,
 
             handlers.extend((HttpHandler(), HttpsHandler()))
         opener = urllib.request.build_opener(*handlers)
-        from core.webhook_utils import DeviceDestinationBlocked, pinned_device_destination
+        from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved, pinned_device_destination
         try:
             pin = pinned_device_destination(url)
             pin.__enter__()
+        except DeviceHostUnresolved:
+            log.warning("Smart plug host could not be resolved")
+            return 0, "HTTP request failed"
         except DeviceDestinationBlocked:
             log.warning("Smart plug destination blocked by device policy")
             return 0, "Destination blocked by local policy"
