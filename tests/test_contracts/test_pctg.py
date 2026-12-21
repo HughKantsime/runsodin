@@ -29,13 +29,14 @@ def test_studio_filament_types(label, expected):
     ('PA6', 'PA'), ('PA12-CF', 'NYLON_CF'), ('PLA+', 'PLA'), ('TPU 95A', 'OTHER'),
     ('PETG-HF', 'PETG'), ('PETG HF', 'PETG'), ('PC-FR', 'PC'), ('PC FR', 'PC'),
     ('PAHT-CF', 'PA'), ('PLA-S', 'PLA_SUPPORT'), ('PA-S', 'PLA_SUPPORT'), ('TPU-AMS', 'TPU_AMS'),
+    ('PLAwood', 'PLA'), ('PETGHF', 'PETG'), ('PAHT', 'PA'), ('ABSplus', 'ABS'),
 ])
 def test_existing_family_and_specialty_labels(label, expected):
     assert slot_filament_value(label) == expected
 
 
-@pytest.mark.parametrize('label', ['PCL', 'PPS-GF', 'PPA', 'PCTG-CF', 'PLAwood', 'PCé'])
-def test_family_prefix_does_not_consume_another_word(label):
+@pytest.mark.parametrize('label', ['PCL', 'PPS-GF', 'PPA', 'PCTG-CF', 'PCé', 'PAwood', 'PPE'])
+def test_two_letter_family_does_not_consume_another_word(label):
     assert map_bambu_filament_type(label) == slot_filament_value(label) == 'OTHER'
 
 
