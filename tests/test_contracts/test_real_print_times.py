@@ -117,7 +117,10 @@ def test_off_keeps_entire_legacy_plan(review_db, planner, queue):
     history(review_db, [1.21] * 8)
     assert record_plate_clear(review_db, queue, ADMIN)
     times.set_enabled(review_db, False)
-    plan = json.dumps(asdict(planner.run(review_db, NOW)), sort_keys=True, default=str).encode()
+    snapshot = asdict(planner.run(review_db, NOW))
+    # skip_details arrived with the long-offline skip; the snapshot predates the field.
+    assert snapshot.pop("skip_details") == {}
+    plan = json.dumps(snapshot, sort_keys=True, default=str).encode()
     # Same pre-feature snapshot as test_attended_finish.test_plan.
     assert hashlib.sha256(plan).hexdigest() == "6b0072fe8aac1cd47db9aac1dd0c5ec80662a39fa8a21c7a11c5d6b84c0136b1"
 

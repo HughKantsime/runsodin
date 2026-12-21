@@ -51,7 +51,10 @@ def test_plan(review_db, planner, mode, first, digest):
     assert result.assignments[0].start_time == NOW
     assert result.assignments[0].job_id == first
     if digest is not None:
-        plan = json.dumps(asdict(result), sort_keys=True, default=str).encode()
+        snapshot = asdict(result)
+        # skip_details arrived with the long-offline skip; the snapshot predates the field.
+        assert snapshot.pop("skip_details") == {}
+        plan = json.dumps(snapshot, sort_keys=True, default=str).encode()
         assert hashlib.sha256(plan).hexdigest() == digest
 
 
