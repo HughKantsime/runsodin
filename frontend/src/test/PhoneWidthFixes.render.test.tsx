@@ -702,11 +702,19 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           for (const [path, html, labels] of [
             ['/models', list, [t('library.add_model'), 'Bracket']],
             ['/models', form, [t('library.add_new_model'), t('library.model_name')]],
-            ['/archives', rows, [t('archive.print_archive'), 'Gear']],
+            ['/archives', rows, [t('archive.print_archive'), t('auditLogs.from'), t('auditLogs.to'), 'Gear']],
             ['/printers', dialog, [t('setupPrinter.add_new_printer'), t('setupPrinter.display_name')]],
           ] as const) {
             await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body><main data-foundry-page="${path}">${html}</main></body></html>`)
             const context = `${family} ${width} ${labels[0]}`
+            if (path === '/archives') {
+              const dates = page.locator('input[type="date"]')
+              expect(await dates.count(), context).toBe(2)
+              expect(await dates.evaluateAll(inputs => inputs.every(input => {
+                const rect = input.getBoundingClientRect()
+                return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth
+              })), context).toBe(true)
+            }
             for (const label of labels) {
               const line = page.getByText(label, { exact: true }).first()
               expect(await line.isVisible(), context + ' ' + label).toBe(true)

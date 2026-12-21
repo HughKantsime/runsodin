@@ -3964,6 +3964,7 @@
   "archive.count_archived_prints_other": "{count} impresiones archivadas",
   "archive.one_record_for_each_finished_print": "Un registro por impresión terminada. El registro de impresiones es la lista que puedes exportar. Proyectos agrupa impresiones relacionadas y Timelapses guarda los vídeos.",
   "archive.search_prints": "Buscar impresiones…",
+  "archive.invalid_date_range": "La fecha de fin no puede ser anterior a la fecha de inicio.",
   "archive.filter_by_printer": "Filtrar por impresora",
   "archive.all_printers": "Todas las impresoras",
   "archive.filter_by_filament_accounting": "Filtrar por registro de consumo",

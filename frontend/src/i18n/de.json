@@ -3964,6 +3964,7 @@
   "archive.count_archived_prints_other": "{count} archivierte Drucke",
   "archive.one_record_for_each_finished_print": "Ein Eintrag pro beendetem Druck. Das Druckprotokoll ist die exportierbare Liste. Projekte gruppiert zusammengehörige Drucke. Unter Zeitraffer liegen die Videos.",
   "archive.search_prints": "Drucke suchen…",
+  "archive.invalid_date_range": "Das Enddatum darf nicht vor dem Startdatum liegen.",
   "archive.filter_by_printer": "Nach Drucker filtern",
   "archive.all_printers": "Alle Drucker",
   "archive.filter_by_filament_accounting": "Nach Filamentabrechnung filtern",

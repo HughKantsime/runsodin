@@ -25,8 +25,13 @@ import { canDo } from '../../permissions'
 const ModelViewer = lazy(() => import('../../components/models/ModelViewer'))
 import { Archive, X, Trash2, Clock, ChevronLeft, ChevronRight, GitCompare, Tag, RotateCcw, Box } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { durationLabel, formatDurationSecs, formatDate } from '../../utils/shared'
-import { PageHeader, SearchInput, StatusBadge as SharedStatusBadge, Button, EmptyState, Modal } from '../../components/ui'
+import { durationLabel, formatDurationSecs, formatDate, parseServerDay } from '../../utils/shared'
+import { zoneOffsetMinutes } from '../../utils/farmTime'
+import { PageHeader, SearchInput, Input, StatusBadge as SharedStatusBadge, Button, EmptyState, Modal } from '../../components/ui'
+
+function archiveDay(value: string | null) {
+  return value?.length === 10 && parseServerDay(value) ? value : ''
+}
 
 function formatDuration(seconds: number | null | undefined, t: Translate) {
   return seconds && t.locale !== 'en' ? durationLabel(Math.floor(seconds / 60), t) : formatDurationSecs(seconds)
@@ -95,7 +100,7 @@ function TagEditor({ tags, onChange }) {
   )
 }
 
-function CompareModal({ a, b, onClose }) {
+function CompareModal({ a, b, onClose, timeZone }) {
   const { t, formatLocale } = useTranslation()
   const money = useMoney()
   const { data, isLoading } = useQuery({
@@ -112,8 +117,8 @@ function CompareModal({ a, b, onClose }) {
     field('actual_duration_seconds', t('jobs.duration'), v => formatDuration(v, t)),
     { key: 'filament_used_grams', label: t('archive.filament_g'), format: (archive: ArchiveDto) => <ArchiveFilament archive={archive} /> },
     field('cost_estimate', t('models.cost'), v => v != null ? money(v) : '--'),
-    field('started_at', t('archive.started'), v => formatDate(v, formatLocale)),
-    field('completed_at', t('jobs.completed'), v => formatDate(v, formatLocale)),
+    field('started_at', t('archive.started'), v => formatDate(v, formatLocale, timeZone)),
+    field('completed_at', t('jobs.completed'), v => formatDate(v, formatLocale, timeZone)),
   ]
 
   return (
@@ -149,7 +154,7 @@ function CompareModal({ a, b, onClose }) {
   )
 }
 
-function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate, printerList }) {
+function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate, printerList, timeZone }) {
   const { t, formatLocale } = useTranslation()
   const [notes, setNotes] = useState(archive.notes || '')
   const [saving, setSaving] = useState(false)
@@ -239,11 +244,11 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
           </div>
           <div>
             <span className="text-[var(--brand-text-muted)] text-xs">{t('archive.started')}</span>
-            <p className="text-xs">{formatDate(archive.started_at, formatLocale)}</p>
+            <p className="text-xs">{formatDate(archive.started_at, formatLocale, timeZone)}</p>
           </div>
           <div>
             <span className="text-[var(--brand-text-muted)] text-xs">{t('jobs.completed')}</span>
-            <p className="text-xs">{formatDate(archive.completed_at, formatLocale)}</p>
+            <p className="text-xs">{formatDate(archive.completed_at, formatLocale, timeZone)}</p>
           </div>
           <div>
             <span className="text-[var(--brand-text-muted)] text-xs">{t('jobs.duration')}</span>
@@ -402,6 +407,10 @@ export default function ArchivesPage() {
   const [filterStatus, _setFilterStatus] = useState(() => searchParams.get('status') || '')
   const [filterAccounting, setFilterAccounting] = useState(() => ['unresolved', 'reconciliation_required'].includes(searchParams.get('accounting') || '') ? searchParams.get('accounting')! : '')
   const [filterTag, _setFilterTag] = useState(() => searchParams.get('tag') || '')
+  const startDate = archiveDay(searchParams.get('start_date'))
+  const endDate = archiveDay(searchParams.get('end_date'))
+  const invalidRange = !!endDate && endDate < startDate
+  const filtered = search || filterPrinter || filterStatus || filterAccounting || filterTag || startDate || endDate
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [compareIds, setCompareIds] = useState(new Set<number>())
   const [showCompare, setShowCompare] = useState(false)
@@ -460,7 +469,9 @@ export default function ArchivesPage() {
   })
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['archives', page, search, filterPrinter, filterStatus, filterTag, filterAccounting],
+    queryKey: ['archives', page, search, filterPrinter, filterStatus, filterTag, filterAccounting,
+      ...(startDate || endDate ? [startDate, endDate] : [])],
+    ...(invalidRange && { enabled: false }),
     queryFn: () => archives.list({
       page,
       per_page: 50,
@@ -469,6 +480,8 @@ export default function ArchivesPage() {
       status: filterStatus || undefined,
       tag: filterTag || undefined,
       accounting: filterAccounting || undefined,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
     }),
   })
 
@@ -490,6 +503,7 @@ export default function ArchivesPage() {
     })
   }
 
+  const timeZone = data?.farm_timezone && zoneOffsetMinutes(data.farm_timezone) !== null ? data.farm_timezone : undefined
   const items = data?.items || []
   const selected = items.find(item => item.id === selectedId)
   const total = data?.total || 0
@@ -507,7 +521,7 @@ export default function ArchivesPage() {
       </p>}
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2 mb-4">
+      <div className="flex flex-wrap items-end gap-2 mb-4">
         <SearchInput
           value={searchInput}
           onChange={e => setSearchInput(e.target.value)}
@@ -537,10 +551,16 @@ export default function ArchivesPage() {
         </select>
         <select aria-label={t('archive.filter_by_filament_accounting')} value={filterAccounting}
           onChange={e => { setFilterAccounting(e.target.value); updateSearchParams({ accounting: e.target.value }); setPage(1) }}
-          className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm">
+          className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-2 text-sm">
           <option value="">{t('archive.all_filament_records')}</option><option value="unresolved">{t('archive.needs_filament_settled_last_30_days')}</option>
           <option value="reconciliation_required">{t('archive.spool_balance_needs_review')}</option>
         </select>
+        <Input type="date" label={t('auditLogs.from')} value={startDate} wrapperClassName="min-w-0 max-w-full"
+          onChange={e => { updateSearchParams({ start_date: e.target.value }); setPage(1) }} />
+        <Input type="date" label={t('auditLogs.to')} value={endDate} wrapperClassName="min-w-0 max-w-full"
+          error={invalidRange ? t('archive.invalid_date_range') : undefined}
+          onChange={e => { updateSearchParams({ end_date: e.target.value }); setPage(1) }} />
+        {timeZone && <span className="py-2 text-xs break-all text-[var(--brand-text-muted)]">{t('planner.farm_time', { zone: timeZone })}</span>}
         {filterTag && (
           <button
             onClick={() => { setFilterTag(''); setPage(1) }}
@@ -557,7 +577,7 @@ export default function ArchivesPage() {
       </div>
 
       {/* Table */}
-      {isLoading ? (
+      {invalidRange ? null : isLoading ? (
         <PageState kind="loading" className="text-center py-12 text-[var(--brand-text-muted)]">{t('common.loading')}</PageState>
       ) : isError ? (
         <PageState kind="error" role="alert" className="py-8 text-center">
@@ -567,8 +587,8 @@ export default function ArchivesPage() {
       ) : items.length === 0 ? (
         <EmptyState
           icon={Archive}
-          title={search || filterPrinter || filterStatus || filterAccounting || filterTag ? t('archive.no_prints_match_these_filters') : t('archive.no_archived_prints_yet')}
-          description={search || filterPrinter || filterStatus || filterAccounting || filterTag ? t('archive.change_or_clear_the_filters_to') : t('archive.prints_are_automatically_archived_when_they')}
+          title={filtered ? t('archive.no_prints_match_these_filters') : t('archive.no_archived_prints_yet')}
+          description={filtered ? t('archive.change_or_clear_the_filters_to') : t('archive.prints_are_automatically_archived_when_they')}
         />
       ) : (
         <>
@@ -595,7 +615,7 @@ export default function ArchivesPage() {
                     [t('spools.material'), <ArchiveMaterial archive={item} />],
                     [t('jobs.duration'), formatDuration(item.actual_duration_seconds, t)],
                     [t('slot.filament'), <ArchiveFilament archive={item} />],
-                    [t('order.date'), formatDate(item.completed_at, formatLocale)],
+                    [t('order.date'), formatDate(item.completed_at, formatLocale, timeZone)],
                   ]}
                 >
                   <AccountingBadge item={item} />
@@ -667,7 +687,7 @@ export default function ArchivesPage() {
                     <td className="py-2 px-3 text-[var(--brand-text-muted)] hidden lg:table-cell">
                       <ArchiveFilament archive={item} />
                     </td>
-                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs">{formatDate(item.completed_at, formatLocale)}</td>
+                    <td className="py-2 px-3 text-[var(--brand-text-muted)] text-xs">{formatDate(item.completed_at, formatLocale, timeZone)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -705,6 +725,7 @@ export default function ArchivesPage() {
       {selected && (
         <ArchiveDetail
           archive={selected}
+          timeZone={timeZone}
           onClose={() => setSelectedId(null)}
           onDelete={(id) => deleteMutation.mutate(id)}
           onNotesUpdate={(id, notes) => archives.update(id, { notes })}
@@ -719,6 +740,7 @@ export default function ArchivesPage() {
       {/* Compare modal */}
       {showCompare && compareArr.length === 2 && (
         <CompareModal
+          timeZone={timeZone}
           a={items.find(i => i.id === compareArr[0]) || { id: compareArr[0] }}
           b={items.find(i => i.id === compareArr[1]) || { id: compareArr[1] }}
           onClose={() => setShowCompare(false)}

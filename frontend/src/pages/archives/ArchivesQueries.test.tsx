@@ -1,5 +1,5 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Archives from './Archives'
@@ -11,7 +11,64 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetcher)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
-function mount(path: string) { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Archives /></MemoryRouter></QueryClientProvider>) }
+function Location() { return <output data-testid="query">{useLocation().search}</output> }
+function mount(path: string) { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Archives /><Location /></MemoryRouter></QueryClientProvider>) }
+function requests() {
+  return fetcher.mock.calls.filter(([url]) => url.startsWith('/api/archives?'))
+    .map(([url]) => Object.fromEntries(new URL(url, 'http://localhost').searchParams))
+}
+function lastRequest() { return requests().pop() }
+function query() { return Object.fromEntries(new URLSearchParams(screen.getByTestId('query').textContent!)) }
+
+test('either date filters the list, and clearing both restores the original empty state', async () => {
+  mount('/archives?end_date=2026-03-08')
+  expect(screen.getByLabelText('To')).toHaveValue('2026-03-08')
+  expect(screen.getByLabelText('From')).toHaveAttribute('type', 'date')
+  await screen.findByText('No prints match these filters')
+  expect(lastRequest()).toEqual({ page: '1', per_page: '50', end_date: '2026-03-08' })
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-08' } })
+  await waitFor(() => expect(lastRequest()).toMatchObject({ start_date: '2026-03-08', end_date: '2026-03-08' }))
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '' } })
+  await waitFor(() => expect(lastRequest()).toEqual({ page: '1', per_page: '50', start_date: '2026-03-08' }))
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } })
+  await screen.findByText('No archived prints yet')
+  expect(query()).toEqual({})
+  expect(lastRequest()).toEqual({ page: '1', per_page: '50' })
+})
+
+test('a reversed range blocks requests and shows an inline error until corrected', async () => {
+  mount('/archives?start_date=2026-03-09&end_date=2026-03-08')
+  const end = screen.getByLabelText('To')
+  expect(end).toHaveAccessibleDescription('The end date must be on or after the start date.')
+  expect(screen.queryByText('No prints match these filters')).toBeNull()
+  expect(requests()).toEqual([])
+  fireEvent.change(end, { target: { value: '2026-03-10' } })
+  await screen.findByText('No prints match these filters')
+  expect(end).not.toHaveAttribute('aria-invalid')
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-11' } })
+  expect(end).toHaveAttribute('aria-invalid', 'true')
+  expect(requests()).toHaveLength(1)
+})
+
+test('changing a date resets paging and keeps the range and other filters on the next page', async () => {
+  const result = { items: [{ id: 1, print_name: 'Gear', status: 'completed', completed_at: '2026-03-09 03:59:00' }],
+    total: 60, farm_timezone: 'America/New_York' }
+  fetcher.mockImplementation(async (url: string) => new Response(JSON.stringify(url.startsWith('/api/archives?') ? result : [])))
+  mount('/archives?start_date=2026-03-07&status=completed&page=2')
+  await screen.findByText('2 / 2')
+  expect(screen.getByLabelText('From')).toHaveValue('2026-03-07')
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-08' } })
+  await screen.findByText('1 / 2')
+  const filters = { status: 'completed', start_date: '2026-03-07', end_date: '2026-03-08' }
+  expect(query()).toEqual(filters)
+  expect(lastRequest()).toMatchObject({ ...filters, page: '1' })
+  expect(screen.getByText('Farm time (America/New_York)')).toBeVisible()
+  expect(screen.getByText('Gear').closest('tr')).toHaveTextContent('Mar 8, 2026')
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  await screen.findByText('2 / 2')
+  expect(query()).toEqual({ ...filters, page: '2' })
+  expect(lastRequest()).toMatchObject({ ...filters, page: '2' })
+})
 test('URL initialises the accounting filter and the real request carries it', async () => {
   mount('/archives?accounting=unresolved')
   expect(screen.getByLabelText('Filter by filament accounting')).toHaveValue('unresolved')
