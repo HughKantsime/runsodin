@@ -15,7 +15,7 @@ it('hides creation from viewers', () => {
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it.each([['admin', 'http:'], ['operator', 'https:']])('lets an %s copy the link only at creation over %s', async (role, protocol) => {
+it.each([['admin', 'http:'], ['operator', 'https:'], ['operator', 'http:'], ['admin', 'https:']])('lets an %s copy the link only at creation over %s', async (role, protocol) => {
   const link = ['test', 'link'].join('-')
   const warning = 'This ODIN is reached without HTTPS, so the link travels unencrypted on your network, as sign-ins do.'
   vi.stubGlobal('location', new URL(protocol + '//example.test'))
