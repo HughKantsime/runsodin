@@ -115,6 +115,8 @@ def test_no_tax_line_by_default(api_client):
     ('VAT', 20, None, {'revenue': 0.025}, '0.01', '0.03'),
     ('W' * 20, 50, None, {'revenue': 150}, '50.00', '150.00'),
     ('Tax {nb}', 8.125, None, {'revenue': 120}, '9.02', '120.00'),
+    # One rounding only: the division keeps the cents on a very large total.
+    ('VAT', 50, None, {'revenue': 1e27}, '333,333,333,333,333,333,333,333,333.33', '1,000,000,000,000,000,000,000,000,000.00'),
 ])
 def test_pdf_included_tax(api_client, review_db, label, rate, currency, order, tax, total):
     client, identity = api_client
@@ -127,4 +129,6 @@ def test_pdf_included_tax(api_client, review_db, label, rate, currency, order, t
     identity.update(role='operator', group_id=1)
     content = invoice_text(client, **order)
     assert content.count('Includes') == 1
-    assert f'Includes {label} ({rate}%): {tax} Invoice Total: {total}' in content
+    # A very wide amount touches its label in the extracted text: compare without spaces.
+    expected = f'Includes {label} ({rate}%): {tax} Invoice Total: {total}'
+    assert expected.replace(' ', '') in content.replace(' ', '')

@@ -208,7 +208,13 @@ class InvoiceGenerator:
             total = subtotal + (shipping if shipping is not None else 0)
         if self.invoice_tax:
             rate = Decimal(str(self.invoice_tax['rate_percent'])).normalize()
-            amount = None if total is None else _rounded_amount(total, self.currency) * rate / (100 + rate)
+            amount = None
+            if total is not None:
+                printed = _rounded_amount(total, self.currency)
+                with localcontext() as context:
+                    # One rounding only (in _fmt): the division must not lose cents on a very large total.
+                    context.prec = max(context.prec, printed.adjusted() + 12)
+                    amount = printed * rate / (100 + rate)
             # Treat the footer's {nb} page-count placeholder literally in a tax name.
             pdf.alias_nb_pages(None)
             row(f"Includes {self.invoice_tax['label']} ({rate:f}%):", amount)

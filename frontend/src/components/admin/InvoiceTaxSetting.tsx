@@ -36,7 +36,7 @@ export default function InvoiceTaxSetting() {
       }}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label={t('farmConfig.tax_name')} placeholder={t('farmConfig.tax_name_example')}
-            value={label} required maxLength={20} disabled={save.isPending}
+            value={label} required disabled={save.isPending}
             onChange={event => setDraft({ label: event.target.value, rate })} />
           <Input label={t('farmConfig.tax_rate')} type="number" min="0.001" max="50" step="0.001"
             value={rate} required disabled={save.isPending}
