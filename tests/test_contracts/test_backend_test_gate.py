@@ -28,6 +28,7 @@ def test_every_backend_test_reaches_the_gate(monkeypatch, entrypoint, future_fil
 
         monkeypatch.setattr(Path, 'rglob', rglob)
 
+    solo = frozenset()
     if entrypoint == 'structured':
         calls = []
         interpreter = ROOT / '.venv-contracts/bin/python'
@@ -44,13 +45,15 @@ def test_every_backend_test_reaches_the_gate(monkeypatch, entrypoint, future_fil
         assert structured_targets.contracts() == 0
         command = calls[0]['command']
         assert command[:3] == [str(interpreter), '-m', 'ops.release_control.contract_batches']
-        assert structured_targets.CONTRACT_BATCH_TIMEOUT_SECONDS == 3600
+        assert structured_targets.CONTRACT_BATCH_TIMEOUT_SECONDS == 5400
         assert structured_targets.CONTRACT_BATCH_STALL_SECONDS == 900
         assert structured_targets.CONTRACT_SUITE_TIMEOUT_SECONDS == 14400
         assert structured_targets.CONTRACT_TIMEOUT_SECONDS == 14700
         assert calls[0]['timeout'] == structured_targets.CONTRACT_TIMEOUT_SECONDS
         pairs = list(zip(command, command[1:]))
-        assert ('--batch-timeout', '3600') in pairs
+        assert ('--batch-timeout', '5400') in pairs
+        assert ('--solo-files', 'tests/test_contracts/solo_batch_files.txt') in pairs
+        solo = frozenset(contract_batches.read_inventory(ROOT / command[command.index('--solo-files') + 1]))
         assert ('--stall-seconds', '900') in pairs
         assert ('--suite-timeout', '14400') in pairs
         start = command.index('--tests') + 1
@@ -65,6 +68,7 @@ def test_every_backend_test_reaches_the_gate(monkeypatch, entrypoint, future_fil
         assert {'tests/test_contracts', 'tests/test_telemetry', 'tests/test_release_control'} <= set(roots)
 
     files = contract_batches.discover(roots)
-    planned = [path for batch in contract_batches.plan(files, 10) for path in batch.files]
+    planned = [path for batch in contract_batches.plan(files, 10, solo) for path in batch.files]
+    assert planned == files
     assert expected <= set(planned)
     assert len(planned) == len(set(planned))

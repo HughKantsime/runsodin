@@ -1,0 +1,28 @@
+# Contract gate files that run in a batch of their own. Add any file measured
+# at 900 s or more of test time on odin-ci. Use one repository-relative path per line.
+#
+# 2026-12-21 on odin-ci, 8 jobs, 10 files per batch. Seconds by file, runs 1 / 2:
+# test_archive_ownership_accounting_boundary   977 / 976
+# test_external_alert_handoff                 1356 / 1467
+# test_plug_command_overlap                   1832 / 2203
+# test_spoolman_delivery_queue                 759 / 976
+# test_timelapse_archive                      1201 / batch killed
+# test_timelapse_archive_playback             2476 / batch killed
+# test_timelapse_frame_cleanup                1377 / 1774
+# test_timelapse_reads_by_content              832 / 1013
+# test_timelapse_removal_by_content           2199 / 3033
+# test_timelapse_undeletable_states           1896 / 2434
+# Run 1 (3d528efe5): batches 122 and 126 took 3061 s and 3129 s.
+# Run 2 (0d76d290b): batch 122 hit 3600 s with both archive files together.
+# Batch 127 took 3164 s.
+
+tests/test_contracts/test_archive_ownership_accounting_boundary.py
+tests/test_contracts/test_external_alert_handoff.py
+tests/test_contracts/test_plug_command_overlap.py
+tests/test_contracts/test_spoolman_delivery_queue.py
+tests/test_contracts/test_timelapse_archive.py
+tests/test_contracts/test_timelapse_archive_playback.py
+tests/test_contracts/test_timelapse_frame_cleanup.py
+tests/test_contracts/test_timelapse_reads_by_content.py
+tests/test_contracts/test_timelapse_removal_by_content.py
+tests/test_contracts/test_timelapse_undeletable_states.py

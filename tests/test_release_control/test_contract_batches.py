@@ -30,6 +30,62 @@ def test_batches_are_fixed_sorted_slices():
     assert [batch.name for batch in batches] == ["batch-000", "batch-001"]
 
 
+def test_solo_files_close_batches_on_both_sides():
+    files = [f"tests/test_{name}.py" for name in "abcdefgh"]
+    assert contract_batches.plan(files, 3, frozenset()) == contract_batches.plan(files, 3)
+    batches = contract_batches.plan(files, 3, {files[1], files[4], files[5]})
+    assert [batch.files for batch in batches] == [
+        (files[0],), (files[1],), (files[2], files[3]), (files[4],), (files[5],), (files[6], files[7])]
+    assert [batch.name for batch in batches] == [f"batch-{i:03d}" for i in range(6)]
+
+
+def test_a_certification_family_file_cannot_run_solo():
+    files = ["tests/test_cert_F_B_capture.py", "tests/test_cert_F_B_wire_fixtures.py"]
+    with pytest.raises(SystemExit) as error:
+        contract_batches.plan(files, 10, {files[1]})
+    assert str(error.value) == f"a certification family file cannot run alone: {files[1]}"
+
+
+def test_invalid_solo_entries_are_reported_before_batches_start(tmp_path, capsys):
+    suite = _suite(tmp_path / "suite", {"test_ok.py": "def test_ok():\n    pass\n"})
+    solo = tmp_path / "solo.txt"
+    path = suite / "test_ok.py"
+    solo.write_text(f"{path}\nmissing.py\n{path}\n")
+    work = tmp_path / "work"
+    code = contract_batches.main(["--tests", str(suite), "--junit", str(tmp_path / "junit.xml"),
+                                  "--work", str(work), "--solo-files", str(solo)])
+    assert code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert sorted(lines) == sorted(["solo file not found among the tests: missing.py", f"duplicate solo file: {path}"])
+    assert not list(work.glob("batch-*.log"))
+
+
+def test_solo_list_ignores_comments_and_blank_lines(tmp_path):
+    suite = _suite(tmp_path / "suite", {f"test_{i}.py": "def test_ok():\n    pass\n" for i in range(3)})
+    solo = tmp_path / "solo.txt"
+    solo.write_text(f"  # slow file\n\n  {suite / 'test_1.py'}  \n")
+    work = tmp_path / "work"
+    code = contract_batches.main(["--tests", str(suite), "--junit", str(tmp_path / "junit.xml"),
+                                  "--work", str(work), "--solo-files", str(solo)])
+    assert code == 0
+    timings = json.loads((work / "timings.json").read_text())
+    assert [row["files"] for row in timings["batches"]] == [1, 1, 1]
+
+
+def test_committed_solo_files_run_alone_and_every_file_runs_once():
+    files = contract_batches.discover(["tests/test_contracts", "backend/tests"])
+    entries = contract_batches.read_inventory(contract_batches.ROOT / "tests/test_contracts/solo_batch_files.txt")
+    solo = frozenset(entries)
+    assert entries and len(solo) == len(entries)
+    assert solo <= set(files)
+    for path in solo:
+        assert (contract_batches.ROOT / path).is_file()
+        assert contract_batches._family(path) is None
+    batches = contract_batches.plan(files, 10, solo)
+    assert [path for batch in batches for path in batch.files] == files
+    assert solo <= {batch.files[0] for batch in batches if len(batch.files) == 1}
+
+
 def test_every_outcome_reaches_the_merged_junit_and_a_failure_fails_the_run(tmp_path):
     suite = _suite(tmp_path / "suite", {
         "test_pass.py": "def test_ok():\n    assert True\n",
@@ -87,7 +143,9 @@ def test_a_batch_that_times_out_fails_the_run(tmp_path, capsys):
     code = contract_batches.main(["--tests", str(suite), "--junit", str(tmp_path / "junit.xml"),
                                   "--work", str(tmp_path / "work"), "--batch-timeout", "2"])
     assert code == 1
-    assert "PROBLEM batch-000: timed out after 2s" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "PROBLEM batch-000: timed out after 2s" in out
+    assert "near limit: batch-000 " in out
 
 
 def test_an_empty_suite_is_a_failure(tmp_path):
@@ -407,7 +465,41 @@ def test_per_batch_line_appears_when_batch_ends_not_only_at_end(tmp_path, capsys
     assert progress_lines[3].startswith("batch-001 files=1 exit=0 ")
 
 
-def test_timings_json_on_clean_run(tmp_path):
+def test_near_limit_is_above_seventy_percent_and_skips_unstarted_batches(tmp_path, capsys):
+    def result(index, state, seconds):
+        batch = contract_batches.Batch(f"batch-{index:03d}", (f"tests/test_{index}.py",))
+        return contract_batches.BatchResult(batch, 0, state, seconds, 0.0, 1, tmp_path / "j.xml", tmp_path / "l.log")
+
+    results = [result(0, "pass", 700.0), result(1, "pass", 700.5), result(2, "fail", 990.0),
+               result(3, "timeout", 1000.0), result(4, "stalled", 950.0), result(5, "not_started", 0.0)]
+    contract_batches._write_timings(tmp_path, results, jobs=2, wall_seconds=1.0, batch_timeout=1000,
+                                    stall_seconds=900, suite_timeout=None)
+    timings = json.loads((tmp_path / "timings.json").read_text())
+    assert timings["near_limit"] == [
+        {"name": "batch-001", "seconds": 700, "percent": 70}, {"name": "batch-002", "seconds": 990, "percent": 99},
+        {"name": "batch-003", "seconds": 1000, "percent": 100}, {"name": "batch-004", "seconds": 950, "percent": 95}]
+    assert capsys.readouterr().out.splitlines() == [
+        "near limit: batch-001 700 s of 1000 s (70 %)", "near limit: batch-002 990 s of 1000 s (99 %)",
+        "near limit: batch-003 1000 s of 1000 s (100 %)", "near limit: batch-004 950 s of 1000 s (95 %)"]
+
+
+def test_near_limit_notice_does_not_fail_a_slow_passing_batch(tmp_path, capsys):
+    # 14.5 s of a 20 s limit: 5 s of room for pytest to start on a busy runner before the batch would be killed.
+    suite = _suite(tmp_path / "suite", {"test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(14.5)\n"})
+    work = tmp_path / "work"
+    code = contract_batches.main(["--tests", str(suite), "--junit", str(tmp_path / "junit.xml"),
+                                  "--work", str(work), "--batch-timeout", "20"])
+    assert code == 0
+    timings = json.loads((work / "timings.json").read_text())
+    seconds = timings["batches"][0]["seconds"]
+    assert seconds > 20 * 0.7
+    percent = round(100 * seconds / 20)
+    assert timings["near_limit"] == [{"name": "batch-000", "seconds": round(seconds), "percent": percent}]
+    line = f"near limit: batch-000 {round(seconds)} s of 20 s ({percent} %)"
+    assert capsys.readouterr().out.splitlines().count(line) == 1
+
+
+def test_timings_json_on_clean_run(tmp_path, capsys):
     suite = _suite(tmp_path / "suite", {
         f"test_{i}.py": "def test_ok():\n    assert True\n" for i in range(4)
     })
@@ -420,6 +512,8 @@ def test_timings_json_on_clean_run(tmp_path):
     assert code == 0
     timings = json.loads((work / "timings.json").read_text())
     assert timings["jobs"] == 2
+    assert timings["near_limit"] == []
+    assert "near limit:" not in capsys.readouterr().out
     assert timings["wall_seconds"] > 0
     assert timings["limits"] == {
         "batch_timeout_seconds": 120,

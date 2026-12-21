@@ -13,11 +13,14 @@ out, never starts or writes no JUnit makes the whole run fail.
 Usage:
   python3.11 -m ops.release_control.contract_batches --tests tests/test_contracts backend/tests \
       --junit <junit.xml> --work <dir> [--jobs N] [--batch-size N] [--batch-timeout S] \
-      [--stall-seconds S] [--suite-timeout S] [--faulthandler-timeout S] \
+      [--solo-files PATH] [--stall-seconds S] [--suite-timeout S] [--faulthandler-timeout S] \
       [--exclude-marker live_environment --inventory <node-id list>]
 
 Defaults: 6 jobs, 40 files a batch, batch timeout 3600 s, stall 900 s, faulthandler 600 s, no
 suite deadline. The release gate passes its own values (structured_targets.py).
+
+Each test file listed in --solo-files runs in its own batch. Batches above 70% of their
+timeout are reported in the summary and timings.json without changing the result.
 
 With --exclude-marker, tests carrying that marker are deselected from every batch, and the
 run fails unless the deselected node ids equal the committed --inventory exactly, so no test
@@ -37,6 +40,8 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Set
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,23 +97,26 @@ def _family(path: str) -> str | None:
     return None if match is None else "cert_" + "_".join(part for part in match.groups() if part)
 
 
-def plan(files: list[str], batch_size: int) -> list[Batch]:
+def plan(files: list[str], batch_size: int, solo: Set[str] = frozenset()) -> list[Batch]:
     """Sorted slices of at most batch_size files; a certification family is never split.
 
-    A family larger than batch_size becomes one batch of its own.
+    A family larger than batch_size or a solo file becomes one batch of its own.
     """
     if batch_size < 1:
         raise SystemExit("--batch-size must be at least 1")
     units: list[list[str]] = []
     for path in files:
         family = _family(path)
+        if family is not None and path in solo:
+            raise SystemExit(f"a certification family file cannot run alone: {path}")
         if family is not None and units and _family(units[-1][-1]) == family:
             units[-1].append(path)
         else:
             units.append([path])
     batches: list[list[str]] = []
     for unit in units:
-        if batches and len(batches[-1]) + len(unit) <= batch_size:
+        if (batches and unit[0] not in solo and batches[-1][-1] not in solo
+                and len(batches[-1]) + len(unit) <= batch_size):
             batches[-1].extend(unit)
         else:
             batches.append(list(unit))
@@ -228,8 +236,17 @@ def _write_timings(
     work: Path, results: list[BatchResult], *, jobs: int, wall_seconds: float,
     batch_timeout: int, stall_seconds: int, suite_timeout: int | None,
 ) -> None:
+    near_limit = []
+    for result in results:
+        if result.state == "not_started" or result.seconds <= batch_timeout * 7 / 10:
+            continue
+        seconds = round(result.seconds)
+        percent = round(100 * result.seconds / batch_timeout)
+        near_limit.append({"name": result.batch.name, "seconds": seconds, "percent": percent})
+        print(f"near limit: {result.batch.name} {seconds} s of {batch_timeout} s ({percent} %)")
     payload = {
         "jobs": jobs, "wall_seconds": wall_seconds,
+        "near_limit": near_limit,
         "limits": {"batch_timeout_seconds": batch_timeout, "stall_seconds": stall_seconds, "suite_timeout_seconds": suite_timeout},
         "batches": [
             {"name": r.batch.name, "files": len(r.batch.files), "seconds": r.seconds,
@@ -249,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--batch-size", type=int, default=40)
+    parser.add_argument("--solo-files", type=Path)
     parser.add_argument("--batch-timeout", type=int, default=DEFAULT_BATCH_TIMEOUT)
     parser.add_argument("--stall-seconds", type=int, default=DEFAULT_STALL_SECONDS)
     parser.add_argument("--suite-timeout", type=int, default=None)
@@ -262,7 +280,18 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("jobs and timeout options must be at least 1")
     if args.suite_timeout is not None and args.suite_timeout < 1:
         raise SystemExit("--suite-timeout must be at least 1")
-    batches = plan(discover(args.tests), args.batch_size)
+    files = discover(args.tests)
+    solo = frozenset()
+    if args.solo_files:
+        counts = Counter(read_inventory(args.solo_files))
+        solo = frozenset(counts)
+        issues = [f"solo file not found among the tests: {path}" for path in sorted(solo - set(files))]
+        issues.extend(f"duplicate solo file: {path}" for path, count in counts.items() if count > 1)
+        if issues:
+            for issue in issues:
+                print(issue)
+            return 1
+    batches = plan(files, args.batch_size, solo)
     if not batches:
         print(f"no test files under {args.tests}"); return 1
     args.work.mkdir(parents=True, exist_ok=True)

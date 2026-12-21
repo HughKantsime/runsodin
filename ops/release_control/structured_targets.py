@@ -58,9 +58,12 @@ CONTRACT_BATCH_FILES = 10
 # single test 279 s). Silence stall detection (900 s) + faulthandler (600 s) catch stuck
 # tests; because faulthandler's stack dump at 600 s writes to the log and resets the
 # silence timer, a silently stuck test is killed about 600 + 900 s after its last line,
-# not 900 s. The 3,600 s batch limit stays as a backstop only.
+# not 900 s.
 CONTRACT_BATCH_STALL_SECONDS = 900
-CONTRACT_BATCH_TIMEOUT_SECONDS = 3600
+# 2026-12-21 on odin-ci: the slowest single file took 3,033 s (56 % of 5,400 s).
+# Slow files now run alone. The batch limit is a backstop; the 900 s silence
+# stall limit and faulthandler still catch stuck tests.
+CONTRACT_BATCH_TIMEOUT_SECONDS = 5400
 # 2026-11-18 (2.4.0 RC1): 25,430 cases and 41,345 s of test time on 8 jobs; five of 112
 # batches were unfinished at 5,400 s. 2026-11-27 (2.7.2 run 3): 6,576 s wall of 7,200 s
 # (91 %). Suite deadline inside the runner is 14,400 s (2.2x measured 6,576 s); outer
@@ -86,6 +89,7 @@ def contracts() -> int:
                  "--tests", "tests/test_contracts", "backend/tests", "--junit", "{junit}",
                  "--work", str(directory / "batches"), "--jobs", str(CONTRACT_BATCH_JOBS),
                  "--batch-size", str(CONTRACT_BATCH_FILES),
+                 "--solo-files", "tests/test_contracts/solo_batch_files.txt",
                  "--batch-timeout", str(CONTRACT_BATCH_TIMEOUT_SECONDS),
                  "--stall-seconds", str(CONTRACT_BATCH_STALL_SECONDS),
                  "--suite-timeout", str(CONTRACT_SUITE_TIMEOUT_SECONDS),
