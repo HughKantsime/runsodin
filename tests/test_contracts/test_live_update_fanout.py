@@ -162,8 +162,16 @@ def test_education_lookup_failure_refuses_entire_event(farm, monkeypatch):
             raise RuntimeError('lookup failed')
         return capability_snapshot_id(db, principal)
 
-    monkeypatch.setattr('modules.organizations.education_access.capability_snapshot_id', fail_second)
+    looked_up = []
+
+    def recording(db, principal):
+        looked_up.append(principal['id'])
+        return fail_second(db, principal)
+
+    monkeypatch.setattr('modules.organizations.education_access.capability_snapshot_id', recording)
     assert all(ws.sent == [] for ws in broadcast(principals, EDUCATION))
+    # The first user's lookup succeeded; the second one's failure still refuses both.
+    assert looked_up == [1, 3]
 
 
 def test_next_broadcast_reads_live_policy_and_membership(farm):
@@ -172,5 +180,12 @@ def test_next_broadcast_reads_live_policy_and_membership(farm):
     control_job(farm)
     assert broadcast(principals, STATUS)[0].sent == [REDACTED]
     farm.execute(text('INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(1,3)'))
+    farm.commit()
+    assert broadcast(principals, STATUS)[0].sent == [STATUS]
+    # The job's policy itself changes between two events: nothing may be kept from the last one.
+    farm.execute(text('UPDATE controlled_jobs SET audience_id=2 WHERE job_id=1'))
+    farm.commit()
+    assert broadcast(principals, STATUS)[0].sent == [REDACTED]
+    farm.execute(text('INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(2,3)'))
     farm.commit()
     assert broadcast(principals, STATUS)[0].sent == [STATUS]
