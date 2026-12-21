@@ -387,7 +387,9 @@ def test_ledger_printers_open_over_http(db, fake, api_type):
     assert opened.status_code == 200
     detail = opened.json()
     times = detail.pop("real_print_times", None)
-    assert times is None and detail == listed
+    # The printer page adds firmware history (F57); the list does not carry it.
+    firmware = {detail.pop(key, None) for key in ("firmware_version", "firmware_update", "firmware_since")}
+    assert times is None and firmware == {None} and detail == listed
     assert detail["filament_source"] == "filament-ledger" and len(detail["filament_slots"]) > 0
 
 
