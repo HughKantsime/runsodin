@@ -1,27 +1,20 @@
 import { jobStatusLabel } from '../jobs/jobUtils'
 import { useTranslation } from '../../contexts/I18nContext'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, X, Package, ListTodo, Printer, Database } from 'lucide-react'
-import { search } from '../../api'
+import { search, type SearchResponse } from '../../api'
 import { useLicense } from '../../LicenseContext'
 import { canAccessPage } from '../../permissions'
 
-interface SearchResultItem {
-  id: number
-  name: string
-  qr_code?: string
-  status?: string
-}
-
-interface SearchResults {
-  orders: SearchResultItem[]
-  products: SearchResultItem[]
-  models: SearchResultItem[]
-  jobs: SearchResultItem[]
-  spools: SearchResultItem[]
-  printers: SearchResultItem[]
-}
+const resultGroups = [
+  { key: 'orders', Icon: Package, color: '' },
+  { key: 'products', Icon: Package, color: '' },
+  { key: 'models', Icon: Package, color: 'text-blue-400' },
+  { key: 'jobs', Icon: ListTodo, color: 'text-green-400' },
+  { key: 'spools', Icon: Database, color: 'text-purple-400' },
+  { key: 'printers', Icon: Printer, color: 'text-orange-400' },
+] as const
 
 interface HighlightProps {
   text: string
@@ -49,7 +42,8 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
   const { t } = useTranslation()
   const resultsId = `${id}-results`
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SearchResults | null>(null)
+  const [results, setResults] = useState<SearchResponse | null>(null)
+  const [activeIndex, setActiveIndex] = useState(-1)
   const [isOpen, setIsOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -57,11 +51,26 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
   const navigate = useNavigate()
   const license = useLicense()
 
+  const expanded = isOpen && query.length >= 2
+  const groups = resultGroups.map(group => ({
+    ...group,
+    options: (results?.[group.key] ?? []).map(item => ({
+      item, group: group.key, id: `${resultsId}-${group.key}-${item.id}`,
+    })),
+  }))
+  const options = groups.flatMap(group => group.options)
+  const activeOption = expanded ? options[activeIndex] : undefined
+
+  useEffect(() => {
+    if (activeOption) document.getElementById(activeOption.id)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeOption?.id])
+
   // Close on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false)
+        setActiveIndex(-1)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -92,6 +101,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
   useEffect(() => {
     let active = true
     setResults(null)
+    setActiveIndex(-1)
     setLoading(false)
     if (query.length < 2) {
       return () => { active = false }
@@ -111,26 +121,33 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
     return () => { active = false; clearTimeout(timer) }
   }, [query, license.isPro])
 
-  const handleSelect = (type: string, id: number) => {
+  const handleSelect = ({ group, item }: typeof options[number]) => {
     setIsOpen(false)
     setQuery('')
-    const routes: Record<string, string> = {
-      order: '/orders',
-      product: '/products',
-      model: '/models',
-      job: '/jobs',
-      spool: '/spools',
-      printer: '/printers',
-    }
-    const path = routes[type]
-    if (path) {
-      navigate(id ? `${path}?highlight=${id}` : path)
-    }
+    navigate(item.id ? `/${group}?highlight=${item.id}` : `/${group}`)
   }
 
-  const totalResults = results
-    ? results.models.length + results.jobs.length + results.spools.length + results.printers.length + results.orders.length + results.products.length
-    : 0
+  const handleInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!expanded || e.nativeEvent.isComposing) return
+    if (e.key === 'Escape') {
+      // Dismiss the list before the phone header handles Escape to collapse the field.
+      e.stopPropagation()
+      setIsOpen(false)
+      setQuery('')
+      return
+    }
+    if (!options.length || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveIndex(Math.min(activeIndex + 1, options.length - 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveIndex(activeIndex < 0 ? options.length - 1 : Math.max(0, activeIndex - 1))
+    } else if (e.key === 'Enter' && activeOption) {
+      e.preventDefault()
+      handleSelect(activeOption)
+    }
+  }
 
   return (
     <div ref={containerRef} className="relative">
@@ -143,12 +160,14 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
           ref={inputRef}
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); setIsOpen(true) }}
+          onKeyDown={handleInputKeyDown}
           onFocus={() => setIsOpen(true)}
           placeholder={t('frame.placeholder')}
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={isOpen && query.length >= 2}
+          aria-expanded={expanded}
+          aria-activedescendant={activeOption?.id}
           aria-controls={resultsId}
           aria-haspopup="listbox"
           className="w-44 md:w-64 bg-transparent border-b border-[var(--brand-card-border)] rounded-none pl-9 pr-8 py-1.5 text-sm max-sm:text-base placeholder-farm-500 focus:outline-hidden focus:border-[var(--brand-primary)]"
@@ -165,86 +184,48 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
       </div>
 
       {/* Results Dropdown */}
-      {isOpen && query.length >= 2 && (
+      {expanded && (
         <div id={resultsId} role="listbox" aria-label={t('frame.results')} className="absolute top-full left-0 right-0 md:w-80 mt-2 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md shadow-xl z-50 max-h-96 overflow-auto">
           {loading ? (
             <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.searching')}</div>
-          ) : totalResults === 0 ? (
+          ) : options.length === 0 ? (
             <div className="p-4 text-center text-[var(--brand-text-muted)] text-sm">{t('frame.no_results', { query })}</div>
           ) : (
-            <>
-              {(['orders', 'products'] as const).map(group => results![group].length > 0 && (
-                <div key={group}>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{group === 'orders' ? t('nav.orders') : t('nav.products')}</div>
-                  {results![group].map(item => <button key={`${group}-${item.id}`} aria-label={item.name} onClick={() => handleSelect(group === 'orders' ? 'order' : 'product', item.id)} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"><Package size={14} /><span className="truncate"><Highlight text={item.name} query={query} /></span></button>)}
-                </div>
-              ))}
-              {results!.models.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.models')}</div>
-                  {results!.models.map((item) => (
+            groups.map(({ key, Icon, color, options: rows }) => rows.length > 0 && (
+              <div key={key} role="group" aria-label={t(`nav.${key}`)}>
+                <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t(`nav.${key}`)}</div>
+                {rows.map(option => {
+                  const { item } = option
+                  const selected = option === activeOption
+                  return (
                     <button
-                      key={`model-${item.id}`}
-                      onClick={() => handleSelect('model', item.id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"
+                      key={option.id}
+                      id={option.id}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={selected}
+                      aria-label={key === 'orders' || key === 'products' ? item.name : undefined}
+                      onMouseDown={e => e.preventDefault()}
+                      onMouseMove={() => setActiveIndex(options.indexOf(option))}
+                      onClick={() => handleSelect(option)}
+                      className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${selected ? 'bg-[var(--brand-surface)] ring-2 ring-inset ring-[var(--brand-primary)]' : ''}`}
                     >
-                      <Package size={14} className="text-blue-400" />
-                      <span className="truncate"><Highlight text={item.name} query={query} /></span>{item.qr_code && <span className="text-xs text-[var(--brand-text-muted)] ml-2"><Highlight text={item.qr_code} query={query} /></span>}
+                      <Icon size={14} className={color} />
+                      <span className={key === 'jobs' ? 'truncate flex-1' : 'truncate'}><Highlight text={item.name} query={query} /></span>
+                      {key === 'jobs' ? (
+                        <span className={`text-xs px-1.5 py-0.5 rounded-lg ${
+                          item.status === 'completed' ? 'bg-green-900/50 text-green-400' :
+                          item.status === 'failed' ? 'bg-red-900/50 text-red-400' :
+                          'bg-[var(--brand-surface)] text-[var(--brand-text-secondary)]'
+                        }`}>{item.status && jobStatusLabel(item.status, t)}</span>
+                      ) : item.qr_code && (
+                        <span className="text-xs text-[var(--brand-text-muted)] ml-2"><Highlight text={item.qr_code} query={query} /></span>
+                      )}
                     </button>
-                  ))}
-                </div>
-              )}
-              {results!.jobs.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.jobs')}</div>
-                  {results!.jobs.map((item) => (
-                    <button
-                      key={`job-${item.id}`}
-                      onClick={() => handleSelect('job', item.id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"
-                    >
-                      <ListTodo size={14} className="text-green-400" />
-                      <span className="truncate flex-1"><Highlight text={item.name} query={query} /></span>
-                      <span className={`text-xs px-1.5 py-0.5 rounded-lg ${
-                        item.status === 'completed' ? 'bg-green-900/50 text-green-400' :
-                        item.status === 'failed' ? 'bg-red-900/50 text-red-400' :
-                        'bg-[var(--brand-surface)] text-[var(--brand-text-secondary)]'
-                      }`}>{item.status && jobStatusLabel(item.status, t)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {results!.spools.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.spools')}</div>
-                  {results!.spools.map((item) => (
-                    <button
-                      key={`spool-${item.id}`}
-                      onClick={() => handleSelect('spool', item.id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"
-                    >
-                      <Database size={14} className="text-purple-400" />
-                      <span className="truncate"><Highlight text={item.name} query={query} /></span>{item.qr_code && <span className="text-xs text-[var(--brand-text-muted)] ml-2"><Highlight text={item.qr_code} query={query} /></span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {results!.printers.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-medium text-[var(--brand-text-muted)] bg-[var(--brand-surface)]">{t('nav.printers')}</div>
-                  {results!.printers.map((item) => (
-                    <button
-                      key={`printer-${item.id}`}
-                      onClick={() => handleSelect('printer', item.id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--brand-surface)] text-left text-sm focus:bg-[var(--brand-surface)]"
-                    >
-                      <Printer size={14} className="text-orange-400" />
-                      <span className="truncate"><Highlight text={item.name} query={query} /></span>{item.qr_code && <span className="text-xs text-[var(--brand-text-muted)] ml-2"><Highlight text={item.qr_code} query={query} /></span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
+                  )
+                })}
+              </div>
+            ))
           )}
         </div>
       )}

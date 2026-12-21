@@ -44,7 +44,7 @@ function MobileNavigation() {
 async function searchGear() {
   const input = screen.getByRole('combobox')
   fireEvent.focus(input); fireEvent.change(input, { target: { value: 'gear' } })
-  await screen.findByRole('button', { name: /Gear.*printer.*GEAR.*P/i })
+  await screen.findByRole('option', { name: /Gear.*printer.*GEAR.*P/i })
   return input
 }
 beforeEach(() => {
@@ -152,14 +152,14 @@ describe('F16-16.2-03 global search and F16-16.3-02 focus', () => {
   })
   it.each([['model GEAR-M','/models?highlight=11'],['job completed','/jobs?highlight=12'],['spool GEAR-S','/spools?highlight=13'],['printer GEAR-P','/printers?highlight=14']])('selects %s and navigates to its highlight destination', async (suffix, path) => {
     show(<GlobalSearch />); await searchGear()
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Gear.*${suffix.split(' ').join('.*').replace('GEAR-', 'GEAR.*')}`, 'i') }))
+    fireEvent.click(screen.getByRole('option', { name: new RegExp(`Gear.*${suffix.split(' ').join('.*').replace('GEAR-', 'GEAR.*')}`, 'i') }))
     expect(screen.getByTestId('route').textContent).toBe(path)
     expect(screen.getByRole('combobox')).toHaveValue(''); expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
   it.each(['order', 'product'])('includes %s results in the rendered search dropdown', async entity => {
     api.query.mockResolvedValue({ ...results, orders: [{ id: 15, name: 'Gear order' }], products: [{ id: 16, name: 'Gear product' }] })
     show(<GlobalSearch />); await searchGear()
-    const result = screen.getByRole('button', { name: new RegExp(`Gear\\s+${entity}`, 'i') })
+    const result = screen.getByRole('option', { name: new RegExp(`Gear\\s+${entity}`, 'i') })
     expect(result).toBeInTheDocument()
     fireEvent.click(result)
     expect(screen.getByTestId('route')).toHaveTextContent(entity === 'order' ? '/orders?highlight=15' : '/products?highlight=16')
@@ -169,8 +169,8 @@ describe('F16-16.2-03 global search and F16-16.3-02 focus', () => {
     else api.access.mockReturnValue(false)
     api.query.mockResolvedValue({ ...results, orders: [{ id: 15, name: 'Gear order' }], products: [{ id: 16, name: 'Gear product' }] })
     show(<GlobalSearch />); await searchGear()
-    expect(screen.queryByRole('button', { name: 'Gear order' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Gear product' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Gear order' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Gear product' })).not.toBeInTheDocument()
   })
   it('closes and clears search on Escape', async () => {
     show(<GlobalSearch />); await searchGear(); fireEvent.keyDown(document, { key: 'Escape' })
@@ -192,10 +192,10 @@ it('older search response cannot replace newer results', async () => {
  fireEvent.change(input, { target: { value: 'newer' } })
  await waitFor(() => expect(api.query).toHaveBeenCalledWith('newer'))
  await act(async () => fresh.resolve({ ...results, models: [{ id: 90, name: 'Newer result' }] }))
- expect(screen.getByRole('button', { name: /Newer\s*result/ })).toBeInTheDocument()
+ expect(screen.getByRole('option', { name: /Newer\s*result/ })).toBeInTheDocument()
  await act(async () => old.resolve({ ...results, models: [{ id: 91, name: 'Obsolete result' }] }))
- expect(screen.queryByRole('button', { name: /Obsolete\s*result/ })).not.toBeInTheDocument()
- expect(screen.getByRole('button', { name: /Newer\s*result/ })).toBeInTheDocument()
+ expect(screen.queryByRole('option', { name: /Obsolete\s*result/ })).not.toBeInTheDocument()
+ expect(screen.getByRole('option', { name: /Newer\s*result/ })).toBeInTheDocument()
 })
 it('Escape invalidates a pending search before refocusing', async () => {
  const pending = pendingSearch(); api.query.mockReturnValue(pending.promise)
@@ -214,8 +214,8 @@ it('entitlement change invalidates pending privileged search results', async () 
  await waitFor(() => expect(api.query).toHaveBeenCalledWith('pending'))
  api.isPro = false; view.rerender(<MemoryRouter><GlobalSearch /></MemoryRouter>)
  await act(async () => pending.resolve({ ...results, orders: [{ id: 92, name: 'Obsolete order' }] } as typeof results))
- expect(screen.queryByRole('button', { name: 'Obsolete order' })).not.toBeInTheDocument()
- expect(screen.queryByRole('button', { name: /Gear.*printer/ })).not.toBeInTheDocument()
+ expect(screen.queryByRole('option', { name: 'Obsolete order' })).not.toBeInTheDocument()
+ expect(screen.queryByRole('option', { name: /Gear.*printer/ })).not.toBeInTheDocument()
 })
 
 describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', () => {
