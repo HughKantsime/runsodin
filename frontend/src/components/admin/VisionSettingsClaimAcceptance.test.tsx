@@ -14,8 +14,8 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();delete document.documentElement.dataset.themeFamily;vi.clearAllMocks();vi.restoreAllMocks()})
 async function mount(){const view=render(<VisionSettingsTab/>);await screen.findByText('Synthetic camera printer');await screen.findByText('45 days');return view}
 function printerCard(){return screen.getByText('Synthetic camera printer').parentElement!.parentElement!}
-test('Fjord gives both per-printer option checkboxes 24px targets', async () => {
- document.documentElement.dataset.themeFamily = 'fjord'
+test.each(['classic', 'foundry', 'fjord'])('%s gives both per-printer option checkboxes 24px targets', async family => {
+ document.documentElement.dataset.themeFamily = family
  await mount()
  for (const name of ['Auto-pause', 'Collect data']) {
   expect(screen.getByRole('checkbox', { name })).toHaveClass('size-6')

@@ -212,6 +212,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
       appearance: auto; width: 18px; height: 18px; min-width: 18px; min-height: 18px;
       padding: 0; flex-shrink: 0; border-radius: 3px !important;
     }
+    input[type="checkbox"].size-6 { width: 24px; height: 24px; }
     label:has(> input:is([type="checkbox"], [type="radio"]):not(.sr-only)) {
       min-width: 44px; min-height: 44px; display: inline-flex; align-items: center;
     }

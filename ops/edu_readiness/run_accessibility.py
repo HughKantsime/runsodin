@@ -52,8 +52,8 @@ def main() -> int:
     keyboard = [item for item in data["results"] if item.get("id", "").startswith("K")]
     expected_keyboard = {f"K{index:02d}" for index in range(1, 8)}
     observed_keyboard = {item.get("id") for item in keyboard}
-    # 97 Classic cases plus 126 Fjord cases across both appearances.
-    expected_matrix = 223
+    # 105 Classic cases, 126 Fjord cases and 4 Foundry cases.
+    expected_matrix = 235
     complete = len(matrix) == expected_matrix and observed_keyboard == expected_keyboard
     impact_counts = {impact: 0 for impact in ("critical", "serious", "moderate", "minor", "unknown")}
     nonblocking_rules: dict[str, set[str]] = {"moderate": set(), "minor": set(), "unknown": set()}

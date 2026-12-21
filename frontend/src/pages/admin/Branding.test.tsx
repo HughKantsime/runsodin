@@ -5,8 +5,8 @@ import { contrastRatio } from '../../utils/contrast'
 
 afterEach(()=>{cleanup();delete document.documentElement.dataset.themeFamily;vi.unstubAllGlobals()})
 
-test('Fjord names every icon-only branding tab on phones', async () => {
- document.documentElement.dataset.themeFamily = 'fjord'
+test.each(['classic', 'foundry', 'fjord'])('%s names every icon-only branding tab on phones', async family => {
+ document.documentElement.dataset.themeFamily = family
  const css = document.createElement('style')
  css.textContent = '.hidden { display: none }'
  document.head.append(css)
@@ -41,8 +41,10 @@ test('switching back to Classic restores the original branding markup', async ()
  await screen.findByText('App Identity')
  const classic = container.innerHTML
  const identity = screen.getByRole('button', { name: 'Identity' })
- expect(identity).not.toHaveAttribute('aria-label')
- expect(screen.getByText('Start Job')).toHaveClass('text-white')
+ expect(identity).toHaveAttribute('aria-label', 'Identity')
+ // Classic too: the preview uses the ink real primary buttons use, not a fixed white.
+ expect(screen.getByText('Start Job')).toHaveClass('text-[var(--brand-on-primary)]')
+ expect(screen.getByText('Start Job')).not.toHaveClass('text-white')
  await act(async () => { document.documentElement.dataset.themeFamily = 'fjord' })
  expect(identity).toHaveAttribute('aria-label', 'Identity')
  await act(async () => { document.documentElement.dataset.themeFamily = 'classic' })

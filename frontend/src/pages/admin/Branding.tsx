@@ -266,7 +266,8 @@ export default function Branding() {
   }
   const contrastWarnings = brandingContrastWarnings(draft)
   const previewInk = fjord && draft.primary_color ? { '--brand-on-primary': onBrandFill(draft.primary_color) } : {}
-  const previewText = fjord ? 'text-[var(--brand-on-primary)]' : 'text-white'
+  // Real primary buttons use this ink in every theme (Button.tsx), so the preview does too.
+  const previewText = 'text-[var(--brand-on-primary)]'
 
   const tabs = [
     { id: "identity", label: t('branding.identity'), icon: Paintbrush },
@@ -333,7 +334,7 @@ export default function Branding() {
             {tabs.map(tab => (
               <button
                 key={tab.id}
-                aria-label={fjord ? tab.label : undefined}
+                aria-label={tab.label}
                 onClick={() => setActiveTab(tab.id)}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-md text-sm font-medium transition-colors"
                 style={

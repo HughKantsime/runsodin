@@ -134,6 +134,10 @@ const fjordReviewRows = [
 ].map(row => ({ ...row, personas: ['admin'], family: 'fjord', themes: ['light', 'dark'], viewports: [[1440, 900], [390, 844]] }))
 const runs = [
   ...fjordReviewRows,
+  ...fjordReviewRows.filter(row => ['A19', 'A21'].includes(row.id)).flatMap(row => [
+    { ...row, family: 'classic' },
+    { ...row, family: 'foundry', themes: ['dark'] }, // Light mode uses Classic.
+  ]),
   ...rows.flatMap(row => [row, ...(fjordRows.includes(row.id) ? [{ ...row, family: 'fjord', themes: ['light', 'dark'] }] : [])]),
   { id: 'A09', route: '/settings', tab: 'General', fixture: 'admin.json', personas: ['admin'], family: 'fjord', themes: ['light', 'dark'], viewports: [[1440, 900], [390, 844]] },
 ]
@@ -202,6 +206,18 @@ for (const row of runs) {
             await page.getByLabel('I acknowledge logs may contain controlled part names and details.').check()
           }
           if (row.ready) await page.getByText(row.ready, { exact: true }).first().waitFor()
+          if (row.id === 'A19') {
+            for (const name of ['Auto-pause', 'Collect data']) {
+              const box = await page.getByRole('checkbox', { name, exact: true }).boundingBox()
+              finding.assertions.push({ name: `${name} has a visible 24px target`, pass: !!box && box.width >= 24 && box.height >= 24 })
+            }
+          }
+          if (row.id === 'A21') {
+            for (const name of ['Identity', 'Sidebar', 'Content', 'Typography']) {
+              const tab = page.locator('main').getByRole('button', { name, exact: true })
+              finding.assertions.push({ name: `Branding tab named ${name}`, pass: await tab.isVisible() })
+            }
+          }
           if (family === 'fjord' && row.tab === 'Notifications') {
             const host = page.getByLabel('SMTP Host')
             finding.assertions.push({ name: 'SMTP fields are inert while delivery is off', pass: await host.evaluate(input => Boolean(input.closest('[inert]'))) })

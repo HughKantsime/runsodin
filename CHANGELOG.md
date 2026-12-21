@@ -53,6 +53,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- In Classic and Foundry, screen readers now announce the Branding tabs on phones, the Vigil AI Auto-pause and Collect data checkboxes are larger and easier to tap, and the Branding preview shows button text in the colour real buttons use.
 - Pause and Stop now work on a Bambu rack printer that ODIN could not identify, and Vigil can pause it. Everything else on such a printer stays monitoring only.
 - Kobra S1 slots now show “Ran out” instead of the old filament colour. If a print needs that slot, ODIN tells you which slot to reload before sending the file.
 - You now also get a Spool Low alert when a spool drops below its own low stock level, if that is higher than your personal level. Inventory warnings use the spool's level.
