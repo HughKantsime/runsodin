@@ -39,6 +39,7 @@ it.each(['RUNNING', 'PAUSE'])('printing filter uses current online %s state rath
 })
 it('shows a running Bambu printer under Printing and only the idle printer under Idle', () => {
  const bambu = wire.printers[0]
+ expect([bambu.api_type, bambu.gcode_state, bambu.print_stage]).toEqual(['bambu', 'RUNNING', 'Printing'])
  page(bambu.gcode_state, bambu.print_stage, bambu.api_type)
  const status = screen.getByLabelText('Filter printers by status')
  fireEvent.change(status, { target: { value: 'idle' } })
