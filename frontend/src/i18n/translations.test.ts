@@ -86,7 +86,8 @@ it('translates the scheduler offline limit in skipped job alerts', () => {
     expect(message).not.toBe(alertMessage(alert, translator('en')))
   }
   alert.metadata_json = { reason: 'printer_offline_long', hours: 1 }
-  expect(alertMessage(alert, translator('en'))).toContain('more than 1 hour.')
+  expect(alertMessage(alert, translator('en'))).toBe(
+    'A printer that could take it has been offline for more than 1 hour. Planning skips that printer until it reconnects.')
 })
 
 it('keeps the server’s case for waiting details outside English', () => {

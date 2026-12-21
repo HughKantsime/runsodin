@@ -258,8 +258,9 @@ class SchedulerPlanning:
         offline_hours = get_skip_offline_hours(db)
         offline_states = {}
         if offline_hours:
+            presence_now = self.automatic_at or datetime.now(timezone.utc)
             for printer in printers:
-                if _long_offline(printer, self.automatic_at or planning_now, offline_hours):
+                if _long_offline(printer, presence_now, offline_hours):
                     offline_states[printer.id] = printer_states.pop(printer.id)
 
         # Get pending jobs to schedule
@@ -424,7 +425,7 @@ class SchedulerPlanning:
 
             return _Candidate(job, education_context, approved_printer_id, payload_snapshot)
 
-        def search(candidate, states, *, blocked_windows=None, fit_cache=None):
+        def search(candidate, states, materials, *, blocked_windows=None, fit_cache=None):
             job = candidate.job
             return self._find_best_fit(
                 job=job,
@@ -440,15 +441,27 @@ class SchedulerPlanning:
                     else job_model_requirements.get(job.id)
                 ),
                 required_printer_id=candidate.approved_printer_id,
-                material_plan=material_plan, reservations=reservations, members=members, blocked_windows=blocked_windows,
+                material_plan=materials, reservations=reservations, members=members, blocked_windows=blocked_windows,
                 attended_mask=attended_mask, fit_cache=fit_cache,
             )
 
         def find_fit(candidate):
             # The slot search records only windows that rejected an otherwise usable slot.
             candidate.blocked_windows.clear()
-            candidate.fit = search(candidate, printer_states, blocked_windows=candidate.blocked_windows,
+            candidate.fit = search(candidate, printer_states, material_plan, blocked_windows=candidate.blocked_windows,
                                    fit_cache=candidate.cache if order.standing else None)
+
+        def offline_explains_skip(candidate):
+            if candidate.approved_printer_id is not None:
+                return candidate.approved_printer_id in offline_states
+            if not offline_states:
+                return False
+            if not printer_states:
+                return True
+            # In a mixed fleet, check for a usable slot without changing the
+            # material refusals recorded by the assignment search.
+            materials = MaterialPlan(material_plan.mode, material_plan.needed, material_plan.loaded)
+            return search(candidate, offline_states, materials) is not None
 
         if order.standing:
             work = _attended_candidates(pending_jobs, education_ids, prepare, find_fit,
@@ -588,12 +601,10 @@ class SchedulerPlanning:
                 ))
             else:
                 result.skipped_count += 1
-                # For an unpinned job, blame the limit only if a filtered printer
-                # would actually have a slot under the same constraints.
-                if approved_printer_id in offline_states or (
-                        approved_printer_id is None and offline_states and search(candidate, offline_states)):
+                if offline_explains_skip(candidate):
                     reason = "printer_offline_long"
-                    message = SKIP_MESSAGES[reason].format(hours=offline_hours)
+                    duration = "1 hour" if offline_hours == 1 else f"{offline_hours} hours"
+                    message = SKIP_MESSAGES[reason].format(duration=duration)
                     result.waiting_reasons[job.id] = message
                     result.skip_details[job.id] = {"reason": reason, "hours": offline_hours}
                     result.errors.append(f"Could not schedule job {job.id}: {message}")

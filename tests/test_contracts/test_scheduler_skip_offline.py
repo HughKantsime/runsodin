@@ -1,6 +1,6 @@
 """New bookings use the farm's optional heartbeat limit, including manual runs."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -8,23 +8,30 @@ from sqlalchemy import text
 from modules.jobs.models import Job
 from modules.jobs.scheduler import Scheduler, SchedulerConfig
 from tests.test_contracts.test_cert_D_jobsB_scheduler import (
-    START, add_job, colors, fleet, only_active, rows, run,
+    START, FixedClock, add_job, colors, fleet, only_active, rows, run,
 )
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_scheduler_auto_plan import client
+from tests.test_contracts.test_scheduler_material_routing import load, need
 
 KEY = "scheduler_skip_offline_hours"
-MESSAGE = "Its printer has been offline for more than 72 hours. Planning skips it until it reconnects."
+MESSAGE = "A printer that could take it has been offline for more than 72 hours. Planning skips that printer until it reconnects."
+
+
+@pytest.fixture(autouse=True)
+def planning_clock(monkeypatch):
+    # Match the fleet fixture's clock even when the planning horizon moves.
+    monkeypatch.setattr("modules.jobs.scheduler_planning.datetime", FixedClock)
 
 
 def save(db, hours):
     assert client(db).put("/api/config", json={KEY: hours}).status_code == 200
 
 
-def heartbeat(db, printer, age, now=START):
-    seen = None if age is None else now.replace(tzinfo=None) - timedelta(hours=age)
-    db.execute(text("UPDATE printers SET last_seen=:seen, gcode_state='OFFLINE' WHERE id=:id"),
-               {"id": printer, "seen": seen})
+def heartbeat(db, printer, age, state="OFFLINE"):
+    seen = None if age is None else START.replace(tzinfo=None) - timedelta(hours=age)
+    db.execute(text("UPDATE printers SET last_seen=:seen, gcode_state=:state WHERE id=:id"),
+               {"id": printer, "seen": seen, "state": state})
     db.commit()
 
 
@@ -78,6 +85,51 @@ def test_only_elapsed_time_strictly_over_limit_blocks_a_slot(fleet, age):
         assert_offline(fleet, result, 901)
     else:
         assert [a.printer_id for a in result.assignments] == [9]
+
+
+@pytest.mark.parametrize("days,age", [(5, 1), (-5, 100)])
+def test_manual_horizon_does_not_change_heartbeat_age(fleet, days, age):
+    only_active(fleet, [9])
+    save(fleet, 72)
+    heartbeat(fleet, 9, age)
+    add_job(fleet, 901)
+    result = Scheduler().run(fleet, start_date=START + timedelta(days=days))
+    if age == 1:
+        assert [a.printer_id for a in result.assignments] == [9]
+    else:
+        assert not result.assignments
+        assert_offline(fleet, result, 901)
+
+
+def test_booked_offline_printer_does_not_mask_material_mismatch(fleet):
+    only_active(fleet, [11])
+    heartbeat(fleet, 11, 0, state="IDLE")
+    load(fleet, 11, ["PLA"])
+    add_job(fleet, 901)
+    need(fleet, 901, "PETG")
+    baseline = run(fleet)
+    assert "filament" in baseline.waiting_reasons[901]
+    assert any("no printer has PETG loaded" in error for error in baseline.errors)
+
+    only_active(fleet, [11, 12])
+    save(fleet, 72)
+    heartbeat(fleet, 12, 73)
+    load(fleet, 12, ["PETG"])
+    add_job(fleet, 900, printer=12, status="scheduled", start=START, hours=48)
+    result = run(fleet)
+    assert result.waiting_reasons == baseline.waiting_reasons
+    assert result.errors == baseline.errors
+
+
+def test_only_printer_long_offline_and_booked_for_whole_horizon(fleet):
+    only_active(fleet, [9])
+    save(fleet, 72)
+    heartbeat(fleet, 9, 73)
+    add_job(fleet, 900, printer=9, status="scheduled", start=START, hours=48)
+    add_job(fleet, 901)
+    result = run(fleet)
+    assert result.skipped_count == 1 and not result.assignments
+    assert_offline(fleet, result, 901)
 
 
 def test_mixed_fleet_respects_pins_model_and_existing_bookings(fleet):
@@ -137,13 +189,14 @@ def test_replacement_slot_checks_the_same_limit_without_changing_the_booking(fle
         assert rows(fleet, [901]) == before
 
 
-def test_quick_print_returns_the_limit_for_translation(fleet):
+@pytest.mark.parametrize("hours,duration", [(1, "1 hour"), (48, "48 hours")])
+def test_quick_print_returns_the_limit_for_translation(fleet, hours, duration):
     from modules.jobs.services import assign_quick_print
 
-    save(fleet, 48)
-    heartbeat(fleet, 9, 73, datetime.now(timezone.utc))
+    save(fleet, hours)
+    heartbeat(fleet, 9, 73)
     add_job(fleet, 901, target_filter="9")
     result = assign_quick_print(fleet, 901, {"id": 3, "role": "admin", "group_id": None})
     assert result["status"] == "pending"
-    assert result["waiting_reason"] == MESSAGE.replace("72", "48")
-    assert result["waiting_details"] == {"reason": "printer_offline_long", "hours": 48}
+    assert result["waiting_reason"] == MESSAGE.replace("72 hours", duration)
+    assert result["waiting_details"] == {"reason": "printer_offline_long", "hours": hours}
