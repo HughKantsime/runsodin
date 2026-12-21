@@ -70,7 +70,7 @@ it.each(['classic', 'foundry'])('%s shows production tones and whole units on ca
       if (theme === 'foundry') {
         expect(badge).toHaveAttribute('data-status', ['printing', 'waitingOnYou', 'ready', 'neutral'][index])
       } else {
-        const tone = ['printing', 'warning', 'completed', 'pending'][index]
+        const tone = ['printing', 'warning', 'completed', 'completed'][index]
         expect(badge.parentElement).toHaveClass(`text-[var(--status-${tone})]`)
       }
     })
@@ -84,7 +84,7 @@ it.each([
   ['Order-1', 'In progress', 'text-status-printing', 'printing'],
   ['Order-2', 'Partial', 'text-[var(--status-warning)]', 'waitingOnYou'],
   ['Order-3', 'Fulfilled', 'text-status-completed', 'ready'],
-  ['Order-4', 'Shipped', 'text-status-pending', 'neutral'],
+  ['Order-4', 'Shipped', 'text-status-completed', 'neutral'],
 ])('order detail shows the %s badge in both themes', async (number, label, classic, foundry) => {
   await mount()
   fireEvent.click(screen.getAllByText(number)[0])

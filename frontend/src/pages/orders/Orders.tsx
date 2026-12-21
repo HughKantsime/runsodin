@@ -24,7 +24,7 @@ const STATUS_CLASSES = {
   in_progress: 'bg-status-printing/20 text-status-printing',
   partial: 'bg-[var(--status-warning)]/20 text-[var(--status-warning)]',
   fulfilled: 'bg-status-completed/20 text-status-completed',
-  shipped: 'bg-status-pending/20 text-status-pending',
+  shipped: 'bg-status-completed/20 text-status-completed',
   cancelled: 'bg-status-failed/20 text-status-failed',
 }
 

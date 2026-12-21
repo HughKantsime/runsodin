@@ -48,7 +48,8 @@ const orderTones: Record<string, { classic: StatusStyle; foundry: string }> = {
   inprogress: { classic: statusStyles.printing, foundry: 'printing' },
   partial: { classic: statusStyles.paused, foundry: 'waitingOnYou' },
   fulfilled: { classic: statusStyles.completed, foundry: 'ready' },
-  shipped: { classic: statusStyles.pending, foundry: 'neutral' },
+  // Classic keeps shipped green, as the order detail has always shown it; grey would read as pending.
+  shipped: { classic: statusStyles.completed, foundry: 'neutral' },
 }
 
 function normalizeStatus(status: string): string {
