@@ -253,6 +253,7 @@ export default function GeneralTab() {
     reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
     realPrintTimes: false,
     autoPlan: false,
+    offlineHours: null as string | null,
     idleStart: false,
     jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
     gapSeconds: '0',
@@ -276,6 +277,7 @@ export default function GeneralTab() {
         reporting: configData.spoolman_usage_reporting ?? 'legacy',
         realPrintTimes: configData.scheduler_real_print_times ?? false,
         autoPlan: configData.scheduler_auto_plan ?? false,
+        offlineHours: configData.scheduler_skip_offline_hours ? String(configData.scheduler_skip_offline_hours) : null,
         idleStart: configData.idle_start ?? false,
         jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
@@ -338,15 +340,18 @@ export default function GeneralTab() {
   const farmZone = (configData?.farm_timezone as string | null | undefined) || ''
   const gap = Number(settings.gapSeconds)
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
+  const hours = settings.offlineHours === null ? 0 : Number(settings.offlineHours)
+  const validHours = settings.offlineHours === null || (Number.isInteger(hours) && hours >= 1 && hours <= 720)
   const handleSave = () => {
-    if (!validGap) return
-    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, realPrintTimes, autoPlan, idleStart, ...times } = settings
+    if (!validGap || !validHours) return
+    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, realPrintTimes, autoPlan, idleStart, offlineHours, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
       ...(configData && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
       ...(realPrintTimes !== (configData?.scheduler_real_print_times ?? false) ? { scheduler_real_print_times: realPrintTimes } : {}),
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
+      ...(hours !== (configData?.scheduler_skip_offline_hours ?? 0) ? { scheduler_skip_offline_hours: hours } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
@@ -592,6 +597,20 @@ export default function GeneralTab() {
             </span>}
           </p>
         </div>
+        <div className="mb-4 max-w-md">
+          <Switch role="switch" label={t('general.skip_offline')} checked={settings.offlineHours !== null}
+            aria-describedby="scheduler-offline-help" disabled={!isSuperadmin || !configData}
+            onChange={e => setSettings(s => ({ ...s, offlineHours: e.target.checked ? String(configData?.scheduler_skip_offline_hours || 72) : null }))} />
+          <p id="scheduler-offline-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+            {t('general.skip_offline_help')}
+          </p>
+          {settings.offlineHours !== null && (
+            <Input wrapperClassName="mt-2" label={t('general.hours_offline')} type="number" min={1} max={720} step={1}
+              disabled={!isSuperadmin || !configData} value={settings.offlineHours}
+              error={validHours ? undefined : t('general.offline_hours_range')}
+              onChange={e => setSettings(s => ({ ...s, offlineHours: e.target.value }))} />
+          )}
+        </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">
           <Input
             label={t('general.quiet_hours_start_zone', { zone: settings.blackout_timezone || 'UTC' })}
@@ -718,7 +737,7 @@ export default function GeneralTab() {
 
       {/* Save Button - General */}
       <div className="flex items-center gap-4 flex-wrap">
-        <Button id="save-scheduling" variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap} onClick={handleSave}>
+        <Button id="save-scheduling" variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap || !validHours} onClick={handleSave}>
           {t('general.save_scheduling_settings')}
         </Button>
         {saved && (

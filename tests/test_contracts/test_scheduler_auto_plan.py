@@ -99,6 +99,24 @@ def test_gates_and_eligible_only(farm, monkeypatch, tier_license):
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_offline_limit_change_replans_without_waiting_for_retry(farm):
+    planner, db = farm
+    now = not_before.now_utc()
+    db.execute(text("UPDATE printers SET last_seen=:seen"), {"seen": now - timedelta(hours=73)})
+    db.commit()
+    admin = client(db)
+    assert admin.put("/api/config", json={"scheduler_skip_offline_hours": 72}).status_code == 200
+    planner.tick(db, now)
+    previous = planner.previous
+    status = text("SELECT status FROM jobs WHERE id=901")
+    assert db.execute(status).scalar_one() == "pending"
+    assert admin.put("/api/config", json={"scheduler_skip_offline_hours": 96}).status_code == 200
+    planner.tick(db, now + timedelta(minutes=1))
+    assert planner.previous != previous
+    assert db.execute(status).scalar_one() == "scheduled"
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
 def test_changed_inputs_and_fallback(farm, monkeypatch):
     planner, db = farm
     run = Mock(wraps=scheduler.run_scheduler)

@@ -25,12 +25,26 @@ from core.models import SystemConfig
 log = logging.getLogger("odin.scheduler")
 
 BLACKOUT_KEY = "scheduler_blackout"
+SKIP_OFFLINE_KEY = "scheduler_skip_offline_hours"
 # A window whose start equals its end blocks nothing: that is how "off" is stored.
 BLACKOUT_OFF = ("00:00", "00:00")
 
 
 def auto_dispatch_enabled() -> bool:
     return os.environ.get("AUTO_DISPATCH", "false").lower() == "true"
+
+
+def get_skip_offline_hours(db: Session) -> int:
+    hours = db.query(SystemConfig.value).filter_by(key=SKIP_OFFLINE_KEY).scalar()
+    return hours if type(hours) is int and 1 <= hours <= 720 else 0
+
+
+def set_skip_offline_hours(db: Session, hours: int) -> None:
+    from sqlalchemy.dialects import postgresql, sqlite
+    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    table = SystemConfig.__table__
+    insert = dialect.insert(table).values(key=SKIP_OFFLINE_KEY, value=hours)
+    db.execute(insert.on_conflict_do_update(index_elements=[table.c.key], set_={"value": insert.excluded.value}))
 
 
 def check_blackout_clock(value: str) -> str:

@@ -7,6 +7,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - In Settings → General, admins can show the tax included in each invoice total without changing what customers pay.
+- In Scheduler Settings, you can skip printers that have been offline for longer than you choose. Existing bookings stay in place. This is off by default.
 - Test a printer's smart plug from the printer dialog without switching it, and choose there whether ODIN switches the plug on before a print, off after it, and how long it waits first.
 - Upload several print files in one go: pick or drop up to 25 and ODIN uploads them one after another, showing how each one went.
 - Set up the MQTT broker in Settings. MQTT smart plugs use it on every plan, and Enterprise farms can publish printer, job and alert events to it.

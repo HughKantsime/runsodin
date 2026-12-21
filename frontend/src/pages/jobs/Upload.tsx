@@ -116,7 +116,11 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
       setQuickPrinted(true)
       let message = t('upload.approval')
       if (job.status === 'scheduled') message = t('upload.assigned', { printer: job.printer_name })
-      if (job.status === 'pending') message = [t('upload.waiting'), job.waiting_reason].filter(Boolean).join(' ')
+      if (job.status === 'pending') {
+        const reason = job.waiting_details?.reason === 'printer_offline_long'
+          ? t('waiting.printer_offline_long', { count: job.waiting_details.hours }) : job.waiting_reason
+        message = [t('upload.waiting'), reason].filter(Boolean).join(' ')
+      }
       if (job.also_scheduled) {
         const base = t.locale === 'en' ? message.replace(/\.$/, '') : message
         message = t('upload.also', { message: base, count: job.also_scheduled })

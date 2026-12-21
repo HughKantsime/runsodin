@@ -6,6 +6,8 @@ import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLa
 import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
 import { waitingLine } from '../components/jobs/waitingLine'
 import { displayName } from '../utils/displayName'
+import { alertMessage } from '../utils/alertMessage'
+import type { Alert } from '../types/notification'
 import { durationLabel, getShortName, slotFullName } from '../utils/shared'
 import en from './en.json'
 import de from './de.json'
@@ -69,6 +71,23 @@ it('selects each fleet count independently and pluralizes schedule units', () =>
   expect(es('lane.jobs', { count: 2 })).toBe('2 trabajos')
   expect(translator('it')('lane.days', { count: 1 })).toBe('1 giorno')
   expect(de('lane.hours', { count: 1 })).toBe('1 Stunde')
+})
+
+it('translates the scheduler offline limit in skipped job alerts', () => {
+  const alert: Alert = {
+    id: 1, user_id: 1, job_id: 2, printer_id: null, spool_id: null, job_name: 'Part',
+    printer_name: null, spool_name: null, is_read: false, is_dismissed: false, created_at: '2026-10-12T12:00:00Z',
+    alert_type: 'queue_skipped', severity: 'warning', title: 'Job could not be scheduled', message: 'Server message',
+    metadata_json: { reason: 'printer_offline_long', hours: 72 },
+  }
+  for (const locale of ['de', 'es', 'it', 'ja'] as const) {
+    const message = alertMessage(alert, translator(locale))
+    expect(message).toContain('72')
+    expect(message).not.toBe(alertMessage(alert, translator('en')))
+  }
+  alert.metadata_json = { reason: 'printer_offline_long', hours: 1 }
+  expect(alertMessage(alert, translator('en'))).toBe(
+    'Planning skips printers that have been offline for more than 1 hour, and no other printer can take this job.')
 })
 
 it('keeps the server’s case for waiting details outside English', () => {

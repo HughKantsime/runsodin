@@ -118,6 +118,7 @@ class ConfigUpdate(BaseModel):
     idle_start: bool = Field(default=False, strict=True)
     scheduler_real_print_times: bool = Field(default=False, strict=True)
     scheduler_auto_plan: bool = Field(default=False, strict=True)
+    scheduler_skip_offline_hours: int = Field(default=0, strict=True, ge=0, le=720)
     scheduler_job_order: Literal["queue", "shortest_first", "attended_finish"] = "queue"
     scheduler_material_mode: Optional[str] = None
     farm_timezone: Optional[str] = None  # IANA name; where the farm's "today" starts. "" clears it

@@ -75,7 +75,8 @@ _INPUTS = (
             ORDER BY starts_at, id LIMIT 4096"""),
     text("""SELECT key, value FROM system_config
             WHERE key IN ('scheduler_blackout','attended_hours','farm_timezone','scheduler_job_order',
-                          'scheduler_material_mode','scheduler_real_print_times','license_active_selection')
+                          'scheduler_material_mode','scheduler_real_print_times','scheduler_skip_offline_hours',
+                          'license_active_selection')
                OR key LIKE 'printer.maintenance.%' OR key LIKE 'plate_clear:%'
             ORDER BY key LIMIT 8192"""),
 )

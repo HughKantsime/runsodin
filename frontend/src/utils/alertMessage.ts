@@ -10,6 +10,9 @@ export function alertTitle(alert: Alert, t: Translate) {
 
 export function alertMessage(alert: Alert, t: Translate, locale?: string) {
   const meta = alert.metadata_json
+  if (alert.alert_type === 'queue_skipped' && meta?.reason === 'printer_offline_long' && typeof meta.hours === 'number') {
+    return t('waiting.printer_offline_long', { count: meta.hours })
+  }
   if (alert.alert_type !== 'printer_offline' || !meta) return alert.message
   if (meta.kind === 'group_outage' && Array.isArray(meta.printer_ids) && typeof meta.make === 'string'
       && typeof meta.total === 'number' && typeof meta.minutes === 'number') {
