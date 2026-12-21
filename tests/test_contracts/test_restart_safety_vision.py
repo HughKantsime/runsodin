@@ -227,6 +227,9 @@ def test_auto_pause_with_unidentified_rack_or_identity_lookup_failure(model, ena
     monkeypatch.setattr(adapter, 'stop' if v2 else 'disconnect', lambda self: None)
     engine = review_db.get_bind() if model is None else Mock(connect=Mock(side_effect=RuntimeError('store unavailable')))
     monkeypatch.setattr(db, 'engine', engine)
+    if model is None:
+        monkeypatch.setattr('modules.printers.services.rack_printer_refusal',
+                            lambda *args: pytest.fail('Auto-pause must not depend on rack identification'))
     thread._auto_pause()
     wire.publish.assert_called_once()
     assert json.loads(wire.publish.call_args.args[1])['print']['command'] == 'pause'

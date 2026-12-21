@@ -13,12 +13,16 @@ from core.dependencies import get_current_user
 from core.rbac import check_org_access, require_superadmin
 from modules.printers import support_levels
 from modules.printers.models import Printer
+from modules.printers.printer_models import PRINT_SAFETY_METHODS
 
 router = APIRouter(tags=['Printers'])
 
-# Queue bookkeeping (plate-cleared) is always allowed. Safety actions (pause, stop)
-# bypass opt-in only for types that implement controls, never monitoring-only types.
-_EXEMPT_SUFFIXES = frozenset({'plate-cleared', 'pause', 'stop'})
+# A nested control such as AMS drying can also end in /stop.
+_PRINT_SAFETY_ROUTES = {
+    f'{prefix}/printers/{{printer_id}}/{action}': method
+    for prefix in ('', '/api', '/api/v1')
+    for action, method in PRINT_SAFETY_METHODS.items()
+}
 _SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 
@@ -92,7 +96,8 @@ def experimental_controls_guard(
     if request.method in _SAFE_METHODS:
         return
     route = request.scope.get('route')
-    action = (getattr(route, 'path', '') or '').rsplit('/', 1)[-1]
+    path = getattr(route, 'path', '') or ''
+    action = path.rsplit('/', 1)[-1]
     if action == 'plate-cleared':
         return
     try:
@@ -104,8 +109,9 @@ def experimental_controls_guard(
         return
     if action == 'clear-errors' and support_levels.normalize(printer.api_type) != 'bambu':
         return  # Only the local error record changes.
-    support_levels.require_control_capable_model(printer, action)
-    if action in _EXEMPT_SUFFIXES and support_levels.normalize(printer.api_type) != "elegoo_cc2" and not support_levels.is_monitor_only(printer.api_type):
+    print_method = _PRINT_SAFETY_ROUTES.get(path) if request.method == 'POST' else None
+    support_levels.require_control_capable_model(printer, print_method)
+    if print_method and support_levels.normalize(printer.api_type) != "elegoo_cc2" and not support_levels.is_monitor_only(printer.api_type):
         return
     refusal = support_levels.control_refusal(db, printer.id, printer.api_type, action)
     if refusal is None:

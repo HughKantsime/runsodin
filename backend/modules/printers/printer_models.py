@@ -372,9 +372,13 @@ def identified_h3c(printer):
     return printer_rack(printer) == RACK_LAYOUTS['H3C']
 
 
-def is_print_safety_command(action, *, wire=False):
-    """Only pause and stop the current print. MQTT accepts no adapter aliases."""
-    return action in ('pause', 'stop') or (not wire and action in ('pause_print', 'stop_print', 'cancel_print'))
+# Print controls and MQTT print commands use short names. Adapters require the full method name.
+PRINT_SAFETY_METHODS = {'pause': 'pause_print', 'stop': 'stop_print'}
+
+
+def is_print_safety_command(action, *, direct=False):
+    """Only the generic command dispatcher understands the cancel alias."""
+    return action in PRINT_SAFETY_METHODS.values() or (not direct and action == 'cancel_print')
 
 
 def rack_printer_refusal(printer, action=None):
@@ -403,7 +407,7 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
         if isinstance(fields, dict):
             command = (section, fields.get('command'))
             if (section == 'print' and fields.keys() <= {'command', 'sequence_id'}
-                    and is_print_safety_command(fields.get('command'), wire=True)):
+                    and isinstance(command[1], str) and command[1] in PRINT_SAFETY_METHODS):
                 return None
             if command in (('pushing', 'pushall'), ('info', 'get_version')):
                 return None

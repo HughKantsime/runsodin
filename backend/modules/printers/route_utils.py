@@ -736,12 +736,12 @@ def _send_printer_command(printer, action: str) -> bool:
     elif api_type == "elegoo":
         return _elegoo_command(printer, action)
     else:
-        if api_type is None and not safety:
-            from modules.printers.printer_models import stored_rack_refusal
-            if stored_rack_refusal(printer.id):
-                return False
-        if action == "cancel_print" and rack_printer_refusal(printer):
-            # The Bambu adapters expose cancellation as stop_print.
+        from modules.printers.printer_models import stored_rack_refusal
+        if api_type is None and not safety and stored_rack_refusal(printer.id):
+            return False
+        if action == "cancel_print" and (rack_printer_refusal(printer)
+                                         or (api_type is None and stored_rack_refusal(printer.id))):
+            # Preserve ordinary Bambu behavior. Only an unidentified rack needs this alias.
             action = "stop_print"
         return _bambu_command(printer, action)
 
@@ -750,7 +750,9 @@ def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     if license_lock.enabled():
         license_lock.require_send(printer.id)
     from modules.printers.support_levels import normalize
-    if rack_printer_refusal(printer, method_name) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':
+    if not is_print_safety_command(method_name, direct=True) and rack_printer_refusal(printer):
+        return False
+    if normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':
         return False
     from modules.printers.telemetry.feature_flag import is_v2_enabled
 

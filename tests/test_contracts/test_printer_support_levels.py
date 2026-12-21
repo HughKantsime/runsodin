@@ -52,14 +52,14 @@ def test_h3c_public_claim_matches_support_and_controls():
         assert support_levels.control_proof(printer, action) == 'proven'
     printer.unidentified_rack = True
     for action in ('pause', 'stop'):
-        assert support_levels.control_proof(printer, action) == 'proven'
+        assert support_levels.control_proof(printer, action) == 'unproven'
     assert support_levels.control_proof(printer, 'resume') == 'not_working'
 
 
 @pytest.mark.parametrize("api_type,model,rack,unproven,unavailable", [
     ("bambu", "P1S", False, [], []),
     ("moonraker", "Kobra S1", False, ["pause", "stop"], []),
-    ("bambu", "H3C", True, [], ["resume"]),
+    ("bambu", "H3C", True, ["pause", "stop"], ["resume"]),
     ("anycubic_lan", "Kobra S1", False, [], ["pause", "resume", "stop"]),
     ("ultimaker", "S5", False, [], ["pause", "resume", "stop"]),
 ])
@@ -71,7 +71,8 @@ def test_print_control_capabilities_in_response(api_type, model, rack, unproven,
     assert payload["unavailable_controls"] == unavailable
     if rack:
         assert payload["support_source"] == (
-            "ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available.")
+            "ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available. "
+            "Pause and Stop have not been verified on this model.")
 
 
 def test_unknown_manual_and_case_handling():

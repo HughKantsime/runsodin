@@ -274,12 +274,32 @@ def test_rack_refusal_defaults_to_blocking_other_commands():
     assert rack_printer_refusal(printer) == f'unsupported_rack_printer: {RACK_MESSAGE}'
     for action in ('pause_print', 'stop_print', 'cancel_print'):
         assert command_refusal(printer, action) is None
-    for action in (None, 'resume_print', 'start_print', 'stop_drying', 'set_print_speed'):
+    for action in (None, 'pause', 'stop', 'resume_print', 'start_print', 'stop_drying', 'set_print_speed'):
         assert command_refusal(printer, action) == f'unsupported_rack_printer: {RACK_MESSAGE}'
 
 
-@pytest.mark.parametrize('action', ['pause', 'stop'])
-def test_unidentified_rack_print_controls(offline_store, token_client, monkeypatch, action):
+@pytest.mark.parametrize('suffix', ['ams/{unit}/drying/stop', 'other/pause', 'other/stop_print'])
+def test_rack_guard_rejects_nested_control_routes(offline_store, token_client, suffix):
+    from modules.printers.routes_experimental import experimental_controls_guard
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'), {'rows': STORED_RACK_ROWS})
+    offline_store.commit()
+    client, issue = token_client
+    path = '/api/v1/printers/{printer_id}/' + suffix
+
+    @client.app.post(path, dependencies=[Depends(experimental_controls_guard)])
+    def nested_control():
+        pytest.fail('Reached a non-print control')
+
+    response = client.post(path.format(printer_id=199, unit=1), headers=issue(['admin']))
+    assert response.status_code == 409
+    assert response.json()['detail'] == {'code': 'unsupported_rack_printer', 'message': RACK_MESSAGE}
+
+
+@pytest.mark.parametrize('action,scope,prefix', [
+    ('pause', 'write:printers', '/api/v1'), ('stop', 'write:printers', '/api/v1'),
+    ('pause', 'agent:write', '/api/v1'), ('pause', None, '/api'), ('stop', None, '/api'),
+])
+def test_unidentified_rack_print_controls(offline_store, token_client, monkeypatch, action, scope, prefix):
     from unittest.mock import Mock
     from core.middleware.dry_run import dry_run_middleware
     from modules.printers import routes_controls, routes_experimental
@@ -290,14 +310,20 @@ def test_unidentified_rack_print_controls(offline_store, token_client, monkeypat
     offline_store.commit()
     client, issue = token_client
     client.app.middleware('http')(dry_run_middleware)
-    client.app.include_router(routes_controls.router, prefix='/api/v1',
+    client.app.include_router(routes_controls.router, prefix=prefix,
                               dependencies=[Depends(routes_experimental.experimental_controls_guard)])
     adapter = Mock(spec=bambu.BambuPrinter)
     monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: False)
     monkeypatch.setattr(bambu, 'BambuPrinter', Mock(return_value=adapter))
-    path = f'/api/v1/printers/199/{action}'
-    headers = issue(['write:printers'])
-    if action == 'pause':
+    path = f'{prefix}/printers/199/{action}'
+    if scope is None:
+        from tests.test_contracts.test_cert_A_harness import bearer
+        offline_store.execute(text("UPDATE users SET role='operator' WHERE username='manager'"))
+        offline_store.commit()
+        headers = bearer('manager', 'operator')
+    else:
+        headers = issue([scope])
+    if action == 'pause' and prefix == '/api/v1':
         preview = client.post(path, headers={**headers, 'X-Dry-Run': 'true'})
         assert preview.status_code == 200 and preview.json()['dry_run']
         assert [item['tool'] for item in preview.json()['next_actions']] == ['get_printer']
@@ -325,6 +351,9 @@ def test_unidentified_rack_refuses_resume_filament_and_tag_read(offline_store, t
     response = client.post('/printers/199/ams/refresh', headers=headers)
     assert response.status_code == 409
     assert response.json()['detail'] == 'ODIN cannot read spool tags on a rack printer.'
+    response = client.post('/printers/199/ams/1/drying/stop', headers=headers)
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Use the printer to control drying on a rack printer.'
 
 
 @pytest.mark.parametrize('model', ['Bambu Lab H3C', 'P1S'])

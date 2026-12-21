@@ -181,6 +181,57 @@ def test_untyped_rack_can_pause_or_cancel_the_print(action, method, monkeypatch)
     send.assert_called_once_with(target, method)
 
 
+def test_direct_rack_commands_only_allow_print_methods(monkeypatch):
+    from modules.printers import route_utils
+    from modules.printers.telemetry import feature_flag
+    from modules.printers.telemetry.bambu import session
+    target = SimpleNamespace(id=199, api_type='bambu', unidentified_rack=True,
+                             api_host='127.0.0.1', api_key='synthetic|fixture')
+    run = Mock(return_value=True)
+    monkeypatch.setattr(session, 'run_command', run)
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: True)
+    for method in ('stop', 'pause', 'cancel_print', 'resume_print'):
+        assert not route_utils._bambu_command_direct(target, method)
+    run.assert_not_called()
+    for method in ('pause_print', 'stop_print'):
+        assert route_utils._bambu_command_direct(target, method)
+    assert [call.args[1] for call in run.call_args_list] == ['pause_print', 'stop_print']
+
+
+@pytest.mark.parametrize('v2', [False, True])
+@pytest.mark.parametrize('model', [None, 'P1S', 'H3C'])
+def test_bambu_cancel_only_translates_for_unidentified_rack(offline_store, monkeypatch, v2, model):
+    from core import db
+    from modules.printers import route_utils
+    from modules.printers.adapters.bambu import BambuPrinter
+    from modules.printers.telemetry import feature_flag
+    from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
+    monkeypatch.setattr(db, 'engine', offline_store.get_bind())
+    offline_store.execute(text('UPDATE printers SET model=:model, installed_nozzles=:rows WHERE id=199'),
+                          {'model': model, 'rows': json.dumps([{'id': n} for n in (16, 17, 18)])})
+    offline_store.commit()
+    target = SimpleNamespace(id=199, api_type='bambu' if model else None, model=model,
+                             api_host='127.0.0.1', api_key='synthetic|fixture')
+    wire = Mock()
+    wire.publish.return_value.rc = 0
+    wire.publish.return_value.is_published.return_value = True
+
+    def connect(adapter):
+        adapter._client, adapter._connected = wire, True
+        return True
+
+    adapter = BambuCommandAdapter if v2 else BambuPrinter
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: v2)
+    monkeypatch.setattr(adapter, 'start' if v2 else 'connect', connect)
+    monkeypatch.setattr(adapter, 'stop' if v2 else 'disconnect', lambda self: None)
+    assert route_utils._send_printer_command(target, 'cancel_print') is (model is None)
+    if model is None:
+        wire.publish.assert_called_once()
+        assert json.loads(wire.publish.call_args.args[1])['print']['command'] == 'stop'
+    else:
+        wire.publish.assert_not_called()
+
+
 @pytest.mark.parametrize('rack_refusal', [None, 'unsupported_rack_printer'])
 def test_untyped_command_checks_stored_rack_before_bambu(rack_refusal, monkeypatch):
     from modules.printers import printer_models, route_utils
