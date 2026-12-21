@@ -28,9 +28,15 @@ class InvoiceTaxUpdate(BaseModel):
     rate_percent: float | None
 
 
+def _require_platform_admin(user: dict, action: str) -> None:
+    if user.get('role') != 'admin' or user.get('group_id') is not None:
+        raise HTTPException(403, f'Only the platform administrator can {action} the invoice tax.')
+
+
 @router.get('/invoice-tax')
 def get_invoice_tax(current_user: dict = Depends(require_role('admin', scope='read')),
                     db: Session = Depends(get_db)):
+    _require_platform_admin(current_user, 'view')
     return read_config_mapping(db, KEY) or OFF
 
 
@@ -38,6 +44,7 @@ def get_invoice_tax(current_user: dict = Depends(require_role('admin', scope='re
 def put_invoice_tax(data: InvoiceTaxUpdate,
                     current_user: dict = Depends(require_action('settings.edit', scope='admin')),
                     db: Session = Depends(get_db)):
+    _require_platform_admin(current_user, 'change')
     label = data.label.strip()
     rate = data.rate_percent
     if data.label == '' and rate is None:

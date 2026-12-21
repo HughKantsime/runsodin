@@ -6,12 +6,19 @@ from pypdf import PdfReader
 from sqlalchemy import text
 
 from tests.test_contracts.test_api_token_delegation_behavior import token_client, review_db
-from tests.test_contracts.test_finance_currency_authority import finance_client, interactive_headers, signed
+from tests.test_contracts.test_finance_currency_authority import finance_client, signed
 from tests.test_contracts.test_cert_D_orders_invoice_pdf import api_client
 
 PATH = '/api/orders/invoice-tax'
 OFF = {'label': '', 'rate_percent': None}
 VAT = {'label': 'VAT', 'rate_percent': 20}
+
+
+@pytest.fixture
+def platform_headers(review_db):
+    review_db.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))
+    review_db.commit()
+    return signed('admin')
 
 
 @pytest.mark.parametrize('role', ['viewer', 'operator'])
@@ -24,16 +31,38 @@ def test_tax_setting_denies_non_admins(finance_client, review_db, role):
     assert client.put(PATH, headers=headers, json=VAT).status_code == 403
 
 
-def test_tax_setting_is_global_and_audited(finance_client, review_db):
+@pytest.mark.parametrize('method,body,action', [
+    ('GET', None, 'view'),
+    ('PUT', {**VAT, 'rate_percent': 10}, 'change'),
+    ('PUT', OFF, 'change'),
+])
+def test_org_admin_cannot_read_or_change_tax(finance_client, platform_headers, method, body, action):
+    client, _ = finance_client
+    assert client.put(PATH, headers=platform_headers, json=VAT).status_code == 200
+    result = client.request(method, PATH, headers=signed('foreign'), json=body)
+    assert result.status_code == 403
+    assert result.json()['detail'] == f'Only the platform administrator can {action} the invoice tax.'
+    assert client.get(PATH, headers=platform_headers).json() == VAT
+
+
+def test_delegated_settings_access_cannot_change_tax(finance_client, review_db):
+    from core.models import SystemConfig
+    client, _ = finance_client
+    review_db.execute(text("UPDATE users SET group_id=NULL, role='operator' WHERE id=2"))
+    review_db.merge(SystemConfig(key='rbac_permissions', value={'action_access': {'settings.edit': ['operator']}}))
+    review_db.commit()
+    result = client.put(PATH, headers=signed('manager'), json=VAT)
+    assert result.status_code == 403
+
+
+def test_tax_setting_is_global_and_audited(finance_client, review_db, platform_headers):
     client, issue = finance_client
-    headers = interactive_headers()
+    headers = platform_headers
     reader = issue(['read'])
     assert client.get(PATH, headers=reader).json() == OFF
     assert client.put(PATH, headers=reader, json=VAT).status_code == 403
     saved = {'label': 'VAT', 'rate_percent': 8.125}
     assert client.put(PATH, headers=headers, json={**saved, 'label': ' VAT '}).json() == saved
-    review_db.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))
-    review_db.commit()
     assert client.get('/api/v1/orders/invoice-tax', headers=headers).json() == saved
     assert client.put(PATH, headers=headers, json=OFF).json() == OFF
     assert client.get(PATH, headers=headers).json() == OFF
@@ -46,9 +75,9 @@ def test_tax_setting_is_global_and_audited(finance_client, review_db):
 ] + [
     {'label': label} for label in ['', '  ', 'x' * 21, 'V\nAT', 'VAT\r', 'V\x00AT', 'VAT \U0001F9D1']
 ] + [{'extra': True}])
-def test_invalid_tax_refused_without_changing_setting(finance_client, changes):
+def test_invalid_tax_refused_without_changing_setting(finance_client, platform_headers, changes):
     client, _ = finance_client
-    headers = interactive_headers()
+    headers = platform_headers
     assert client.put(PATH, headers=headers, json=VAT).status_code == 200
     result = client.put(PATH, headers=headers, json={**VAT, **changes})
     assert result.status_code == 422
@@ -93,9 +122,9 @@ def test_pdf_included_tax(api_client, review_db, label, rate, currency, order, t
         review_db.execute(text("INSERT INTO finance_currency_settings(owner_scope,owner_key,currency) "
                                "VALUES ('org',1,:currency)"), {'currency': currency})
         review_db.commit()
-    identity['role'] = 'admin'
+    identity.update(role='admin', group_id=None)
     assert client.put(PATH, json={'label': label, 'rate_percent': rate}).status_code == 200
-    identity['role'] = 'operator'
+    identity.update(role='operator', group_id=1)
     content = invoice_text(client, **order)
     assert content.count('Includes') == 1
     assert f'Includes {label} ({rate}%): {tax} Invoice Total: {total}' in content

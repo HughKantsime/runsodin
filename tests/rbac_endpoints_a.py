@@ -241,6 +241,8 @@ ENDPOINTS = [
     # =========================================================================
     ("GET",  "/api/orders", _api_read(), None, "List orders"),
     ("POST", "/api/orders", _op_write(), {}, "Create order"),
+    ("GET",  "/api/orders/invoice-tax", _admin_read(), None, "Read invoice tax — platform admin"),
+    ("PUT",  "/api/orders/invoice-tax", {**_admin_only(), "admin": 422}, {}, "Validate invoice tax without changing it"),
     ("GET",  "/api/orders/{order_id}", _api_read(), None, "Get order"),
     ("PATCH", "/api/orders/{order_id}", _admin_only(), {"notes": "rbac"}, "Update order — admin per code"),
     ("DELETE", "/api/orders/{order_id}", _op_write(), None, "Delete order — operator per code"),

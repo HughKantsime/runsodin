@@ -500,7 +500,7 @@ export default function GeneralTab() {
       {isSuperadmin && <MqttBrokerSettings key={principal.id} />}
       {principal?.role === 'admin' && configData && <>
         <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />
-        <InvoiceTaxSetting />
+        {isSuperadmin && <InvoiceTaxSetting />}
       </>}
       <FarmTimeZoneSetting config={configData} />
       {principal?.role === 'admin' && <EnergyTariffSetting />}

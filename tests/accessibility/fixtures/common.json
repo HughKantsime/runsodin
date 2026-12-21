@@ -59,6 +59,10 @@
     "tier": "education",
     "valid": true
   },
+  "GET /api/orders/invoice-tax": {
+    "label": "",
+    "rate_percent": null
+  },
   "GET /api/orgs/1/settings": {},
   "GET /api/permissions": {
     "$dynamic": "permissions"

@@ -15,12 +15,15 @@ const mask = '•'.repeat(8)
 const config = { host: 'broker.test', port: 8883, username: 'operator', password: mask, topic_prefix: 'shop/', enabled: false, use_tls: true }
 const request = vi.fn()
 const reply = (body: unknown, status = 200) => Response.json(body, { status })
+const invoiceTax = vi.fn(() => reply({ label: '', rate_percent: null }))
 beforeEach(() => {
   state.user = { role: 'admin', group_id: null }
   state.events = true
   state.loading = false
+  invoiceTax.mockClear()
   request.mockReset().mockImplementation(async () => reply(config))
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url === '/api/orders/invoice-tax') return invoiceTax()
     if (url.startsWith(path)) return request(url, options.method ?? 'GET', options.body && JSON.parse(String(options.body)))
     if (url.endsWith('/plug')) return reply({ configured: false })
     return reply({})
@@ -32,6 +35,21 @@ function settings() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><GeneralTab /></QueryClientProvider>)
 }
+
+it('shows and loads invoice tax for a platform administrator', async () => {
+  settings()
+  expect(await screen.findByLabelText('Tax name')).toBeVisible()
+  expect(invoiceTax).toHaveBeenCalledOnce()
+})
+
+it('keeps display currency but hides invoice tax and skips its request for an organization administrator', async () => {
+  state.user.group_id = 3
+  settings()
+  expect(await screen.findByLabelText('Display currency')).toBeVisible()
+  expect(screen.queryByRole('heading', { name: 'Invoice tax' })).toBeNull()
+  expect(invoiceTax).not.toHaveBeenCalled()
+})
+
 async function open() {
   settings()
   const panel = within(screen.getByRole('region', { name: 'MQTT broker' }))
