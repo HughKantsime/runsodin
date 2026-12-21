@@ -82,6 +82,19 @@ def test_settle_named_causes_and_repeat(settlement_case, reason):
     assert detail['filament_used_grams'] == 80  # original sliced estimate, unchanged
 
 
+def test_settlement_alerts_only_for_spool_below_its_threshold(settlement_case, monkeypatch):
+    from modules.notifications import alert_dispatch
+
+    case = settlement_case
+    monkeypatch.setattr(alert_dispatch, 'engine', case[1])
+    write(case, "UPDATE spools SET status='active',remaining_weight_g=180,low_stock_threshold_g=150 "
+                "WHERE id IN (7099,7100)")
+    response = post(case, entries=[dict(spool_id=7099, grams=31), dict(spool_id=7100, grams=30)])
+    assert response.status_code == 200, response.text
+    assert query(case, "SELECT spool_id,user_id FROM alerts WHERE alert_type='spool_low' ORDER BY user_id") == [
+        (7099, uid) for uid in (1, 2, 3, 4)]
+
+
 def test_unowned_single_install_and_authoritative_job_link(settlement_case):
     case = settlement_case
     write(case, 'UPDATE groups SET is_org=FALSE')

@@ -21,6 +21,7 @@ it('an unknown balance on a printer says it is not measured, never 0g', () => {
   expect(screen.getByText('Not measured on this printer model')).toBeInTheDocument()
   expect(view.container).not.toHaveTextContent('0g')
   expect(screen.queryByRole('progressbar')).toBeNull()
+  expect(view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBeNull()
 })
 
 it('an unknown balance in storage says not measured yet', () => {
@@ -91,3 +92,16 @@ it('a balance known only as a percentage shows the percentage, never "undefinedg
   expect(view.container).toHaveTextContent('45% / 1000g')
   expect(view.container).not.toHaveTextContent('undefined')
 })
+
+it.each([undefined, null, false])('falls back to a low percentage only without a server warning flag (%s)', flag => {
+  const view = card({ ...base, remaining_weight_g: 100, percent_remaining: 10, is_low_stock: flag })
+  expect(!!view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBe(flag == null)
+})
+
+it.each([[174, true], [175, false], [176, false]] as const)(
+  'uses the server warning at %i g even when less than 20 percent remains', (grams, low) => {
+    const view = card({ ...base, remaining_weight_g: grams, low_stock_threshold_g: 175, percent_remaining: grams / 10, is_low_stock: low })
+    expect(screen.getByRole('progressbar').firstElementChild?.classList.contains('bg-yellow-500')).toBe(low)
+    expect(!!view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBe(low)
+  },
+)

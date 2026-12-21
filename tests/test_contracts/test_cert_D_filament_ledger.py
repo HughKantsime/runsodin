@@ -87,6 +87,24 @@ def test_moonraker_physical_print_deducts_once_and_operator_correction_does_not_
     assert _usage(db)[0].print_job_id == 5001
 
 
+def test_moonraker_deduction_crosses_spool_threshold_once(lifecycle_client, monkeypatch):
+    from core.spool_weight_changes import notify_after_spool_commit
+    from modules.notifications import alert_dispatch
+
+    _, db = lifecycle_client
+    monkeypatch.setattr(alert_dispatch, 'engine', db.get_bind())
+    db.execute(text("UPDATE spools SET remaining_weight_g=180,low_stock_threshold_g=175 WHERE id=111"))
+    _print_job(db, 5001)
+    deduct = _moonraker(db, print_job_id=5001)
+    with notify_after_spool_commit():
+        assert deduct().deducted
+    with notify_after_spool_commit():
+        assert deduct().state == 'already_deducted'
+    rows = db.execute(text("SELECT user_id,message FROM alerts WHERE spool_id=111 "
+                           "AND alert_type='spool_low' ORDER BY user_id")).all()
+    assert rows == [(uid, '170 g remaining (threshold: 175 g)') for uid in (1, 2, 3, 4)]
+
+
 def test_prusalink_and_elegoo_completion_never_writes_stock():
     """job_events (PrusaLink/Elegoo/OctoPrint) records the print; the archive path accounts it."""
     for target in (job_census.SPOOLS, job_census.SPOOL_USAGE):

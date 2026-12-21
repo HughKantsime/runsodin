@@ -492,6 +492,7 @@ export default function NotificationsTab() {
                         <div className="flex items-center gap-3 flex-wrap">
                           <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap max-sm:whitespace-normal">{t('notify.label_threshold', { label: meta.label })}</label>
                           <input aria-label={t('notify.threshold_input', { label: meta.label })}
+                            aria-describedby={`${descriptionId}-spool-low`}
                             type="range"
                             min="50"
                             max="500"
@@ -502,6 +503,9 @@ export default function NotificationsTab() {
                           />
                           <span className="text-sm font-mono text-[var(--brand-primary)] w-14 text-right">{pref.threshold_value || 100}g</span>
                         </div>
+                        <p id={`${descriptionId}-spool-low`} className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+                          {t('notify.spool_low_threshold_help')}
+                        </p>
                       </div>
                     )}
                   </div>

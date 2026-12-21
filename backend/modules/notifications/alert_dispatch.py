@@ -31,6 +31,7 @@ from core.db_compat import sql
 from core.event_bus import get_event_bus
 from core.monitor_observations import cache_key
 from core.printer_presence import ONLINE_SECONDS, bed_reading_key, heartbeat_time, is_online
+from core.spool_weight_changes import spool_threshold
 from core.system_config_values import read_config_mapping
 from core.interfaces.event_bus import Event
 
@@ -57,7 +58,7 @@ def dispatch_alert(
     spool_id: int = None,
     metadata: dict = None,
     *, target_users: Optional[set[int]] = None, webhook: bool = True, crossing_key: Optional[str] = None,
-    pending_claim=None, dispatch_engine=None,
+    pending_claim=None, dispatch_engine=None, personal_claims: Optional[dict[int, str]] = None,
 ):
     """
     Create alert records and deliver to all notification channels.
@@ -118,8 +119,16 @@ def dispatch_alert(
                 if not locked:
                     return
                 if crossing_key:
-                    if not crossing_key.startswith(f"spool-low:{spool_id}:{locked[0] or 'legacy'}:"):
+                    prefix = f"spool-low:{spool_id}:{locked[0] or 'legacy'}:"
+                    if not crossing_key.startswith(prefix):
                         return
+                    if personal_claims is not None:
+                        # Check under the spool lock, including personal claims from this same drop.
+                        latched = set(conn.execute(text("SELECT key FROM system_config WHERE key LIKE :pattern"),
+                                                   {"pattern": prefix + "%"}).scalars())
+                        eligible_users = {uid for uid in eligible_users if personal_claims[uid] not in latched}
+                        if not eligible_users:
+                            return
                     webhook = webhook and _claim_spool_crossing(conn, crossing_key + ":shared")
                     if not _claim_spool_crossing(conn, crossing_key):
                         if not webhook:
@@ -352,13 +361,14 @@ def _defer_quiet_delivery(conn, *, in_app, email, push, webhook, daily_claim, se
 
 
 def check_low_spool(spool_id, before, remaining):
-    """Deliver each downward crossing to its recipients after the weight commits."""
+    """Ignore a missing reading. A first known low reading counts as a crossing."""
     from modules.notifications.recipient_policy import resolve_alert_scope
     if remaining is None:
         return
     with engine.begin() as conn:
         row = conn.execute(text("""
-            SELECT s.economic_birth_nonce, p.id, COALESCE(p.nickname,p.name), fs.slot_number, fl.brand, fl.name
+            SELECT s.economic_birth_nonce, p.id, COALESCE(p.nickname,p.name), fs.slot_number,
+                   fl.brand, fl.name, s.low_stock_threshold_g
             FROM spools s LEFT JOIN filament_slots fs ON fs.assigned_spool_id=s.id
             LEFT JOIN printers p ON p.id=COALESCE(fs.printer_id,s.location_printer_id)
             LEFT JOIN filament_library fl ON fl.id=s.filament_id
@@ -366,14 +376,14 @@ def check_low_spool(spool_id, before, remaining):
         """), {"id": spool_id}).first()
         if not row:
             return
-        birth, printer, name, slot, brand, filament = row
+        birth, printer, name, slot, brand, filament, configured = row
         prefix = f"spool-low:{spool_id}:{birth or 'legacy'}:"
         # Any observed recovered balance rearms this spool, including the
         # first reading after replacement or an unknown balance on the shelf.
         keys = conn.execute(text("SELECT key FROM system_config WHERE key LIKE :pattern"),
                             {"pattern": prefix + "%"}).scalars()
         for key in keys.all():
-            threshold = float(key[len(prefix):].removesuffix(":shared"))
+            threshold = float(key[len(prefix):].removeprefix("level:").removesuffix(":shared"))
             if remaining >= threshold + max(5, threshold * 0.05):
                 conn.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": key})
         if printer is None or (before is not None and remaining >= before):
@@ -398,6 +408,19 @@ def check_low_spool(spool_id, before, remaining):
             printer_id=printer, spool_id=spool_id, target_users=users,
             webhook=threshold == min(thresholds.values()), crossing_key=prefix + str(float(threshold)),
             metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot})
+
+    level = spool_threshold(configured)
+    if remaining < level and (before is None or before >= level):
+        personal_claims = {uid: prefix + str(float(threshold)) for uid, threshold in thresholds.items()
+                           if threshold < level}
+        if personal_claims:
+            level_label = str(level).removesuffix(".0")
+            dispatch_alert(AlertType.SPOOL_LOW, AlertSeverity.WARNING,
+                f"Spool Low: {label} ({location})",
+                f"{math.floor(remaining)} g remaining (threshold: {level_label} g)",
+                printer_id=printer, spool_id=spool_id, target_users=set(personal_claims),
+                webhook=False, crossing_key=prefix + "level:" + str(float(level)), personal_claims=personal_claims,
+                metadata={"remaining_g": remaining, "threshold_g": level, "slot": slot})
 
 
 def cancel_bed_cooled_monitor(printer_id):

@@ -49,6 +49,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - Pause and Stop now work on a Bambu rack printer that ODIN could not identify, and Vigil can pause it. Everything else on such a printer stays monitoring only.
 - Kobra S1 slots now show “Ran out” instead of the old filament colour. If a print needs that slot, ODIN tells you which slot to reload before sending the file.
+- You now also get a Spool Low alert when a spool drops below its own low stock level, if that is higher than your personal level. Inventory warnings use the spool's level.
 - Pause, Resume and Stop now work on Klipper printers whose address includes a port (for example 192.168.1.50:7125), and so does sending a filament profile. Sending a profile to a Klipper printer that needs an API key now sends the saved key.
 - A display name entered while adding a printer is now saved. Before, it was only kept when you edited the printer afterwards. Tags and the timelapse recording setting are now saved when you add a printer too.
 - If an H3C disconnects before confirming a print start, ODIN tells you right away that the connection dropped and the print may have started.

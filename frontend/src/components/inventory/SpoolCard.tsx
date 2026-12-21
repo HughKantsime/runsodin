@@ -52,7 +52,8 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
   // A row that still reports a percentage is known, even without the gram figure.
   const unknownRemaining = spool.remaining_weight_g == null && !(Number(spool.percent_remaining) > 0)
   const percentRemaining = spool.percent_remaining || 0
-  const isLow = !unknownRemaining && (spool.is_low_stock === true || percentRemaining < 20)
+  // An unmeasured spool never warns; the server's flag wins when it is sent.
+  const isLow = !unknownRemaining && (spool.is_low_stock ?? percentRemaining < 20)
   const isEmpty = spool.status === 'empty'
   const isArchived = spool.status === 'archived'
   const canEdit = canDo('spools.edit')
@@ -74,6 +75,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
             material={foundry ? undefined : spool.filament_material}
             className={foundry ? 'f-spool-ring' : undefined}
             level={unknownRemaining ? null : percentRemaining}
+            lowStock={unknownRemaining ? false : spool.is_low_stock ?? undefined}
             empty={isEmpty}
             size={32}
           />

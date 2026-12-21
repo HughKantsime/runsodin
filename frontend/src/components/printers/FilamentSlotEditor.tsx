@@ -52,6 +52,7 @@ interface SpoolOption {
   filament_material: string | null
   remaining_weight_g: number
   initial_weight_g: number
+  is_low_stock?: boolean | null
   [key: string]: any
 }
 
@@ -265,6 +266,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
                       {foundry ? <SlotTile expandable={false} showState={false} label={t('slot.spool', { id: s.id })} slot={{ slot_number: slot.slot_number, color: `${s.filament_brand || ''} ${s.filament_name || ''}`, material_type: s.filament_material, color_hex: s.filament_color_hex, remaining_weight: s.remaining_weight_g }} /> : <>                      <SpoolRing
                         color={s.filament_color_hex ? `#${s.filament_color_hex}` : '#666'}
                         level={s.remaining_weight_g != null ? Math.min(100, Math.round((s.remaining_weight_g / (s.initial_weight_g || 1000)) * 100)) : 100}
+                        lowStock={s.is_low_stock ?? undefined}
                         size={20}
                       />
                       <span className="truncate flex-1">{s.filament_brand} {s.filament_name}</span>

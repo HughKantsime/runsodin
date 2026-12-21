@@ -6,6 +6,8 @@ interface SpoolRingProps {
   color?: string
   material?: string
   level?: number | null
+  /** Tracked inventory uses the spool's threshold. Printer-only readings have a percentage. */
+  lowStock?: boolean
   empty?: boolean
   /** Draw only the ring: the caller shows its own label under it. */
   bare?: boolean
@@ -13,14 +15,14 @@ interface SpoolRingProps {
   className?: string
 }
 
-export default function SpoolRing({ color = '#888', material = '', level = 100, empty = false, size = 20, className, bare = false }: SpoolRingProps) {
+export default function SpoolRing({ color = '#888', material = '', level = 100, lowStock, empty = false, size = 20, className, bare = false }: SpoolRingProps) {
   const { t } = useTranslation()
   const strokeWidth = 3
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
   const clampedLevel = Math.min(100, Math.max(0, level ?? 100))
   const offset = circumference - (clampedLevel / 100) * circumference
-  const isLow = level != null && clampedLevel < 15 && !empty
+  const isLow = !empty && (lowStock ?? (level != null && clampedLevel < 15))
 
   if (empty) {
     return (

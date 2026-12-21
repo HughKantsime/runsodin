@@ -12,6 +12,16 @@ _changes = ContextVar("spool_weight_changes", default=None)
 log = logging.getLogger(__name__)
 
 
+def spool_threshold(threshold_g):
+    """A zero threshold is intentional. Only a missing threshold defaults to 50 g."""
+    return 50 if threshold_g is None else threshold_g
+
+
+def is_low_stock(remaining_g, threshold_g):
+    """Keep the inventory's existing zero balance fallback for unmeasured spools."""
+    return (remaining_g or 0) < spool_threshold(threshold_g)
+
+
 def clear_spool_crossings(db, spool_id):
     """Retire every threshold latch in the same transaction as this spool."""
     keys = db.execute(text("SELECT key FROM system_config WHERE key LIKE :pattern"),

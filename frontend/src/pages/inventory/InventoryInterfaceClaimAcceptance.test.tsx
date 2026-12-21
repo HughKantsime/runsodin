@@ -14,7 +14,7 @@ vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 17 }) }))
 vi.mock('jsqr', () => ({ default: api.decoder }))
 const spool = { id: 1, qr_code: 'SPL-ACCEPTANCE', status: 'active', filament_brand: 'Fixture', filament_name: 'Low spool', filament_material: 'PLA', filament_color_hex: 'FF0000', initial_weight_g: 1000, remaining_weight_g: 100, percent_remaining: 10, location_printer_id: null, pa_profile: 'K0.042', is_low_stock: false }
 const lookup = { id: 1, qr_code: spool.qr_code, brand: 'Fixture', name: 'Low spool', material: 'PLA', color_hex: 'FF0000', initial_weight: 1000, remaining_weight: 100, remaining_length_mm: 33528 }
-const data = [spool, { ...spool, id: 2, qr_code: 'SPL-SECOND', filament_name: 'Loaded spool', remaining_weight_g: 600, percent_remaining: 60, location_printer_id: 5, location_slot: 2 }, { ...spool, id: 3, qr_code: 'SPL-ARCHIVED', filament_name: 'Archived spool', remaining_weight_g: 200, percent_remaining: 20, status: 'archived' }]
+const data = [{ ...spool, low_stock_threshold_g: 125, is_low_stock: true }, { ...spool, id: 2, qr_code: 'SPL-SECOND', filament_name: 'Loaded spool', remaining_weight_g: 600, percent_remaining: 60, location_printer_id: 5, location_slot: 2 }, { ...spool, id: 3, qr_code: 'SPL-ARCHIVED', filament_name: 'Archived spool', remaining_weight_g: 200, percent_remaining: 20, status: 'archived' }]
 const printer = { id: 5, name: 'Acceptance AMS', is_active: true, slot_count: 4, filament_slots: [] }
 const clients: QueryClient[] = []
 function show(node: React.ReactNode) { const c = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(c); return render(<QueryClientProvider client={c}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>) }
@@ -38,7 +38,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks(); vi.unstubAllGlobals() })
 it('F06-6.1-02 renders active count, remaining weight, loaded count and actionable low warning', async () => {
-  await inventory(); expect(card('Active Spools')).toHaveTextContent('2'); expect(card('Loaded')).toHaveTextContent('1'); expect(card('Total Filament')).toHaveTextContent('700g'); expect(card('Low (<20%)')).toHaveTextContent('1')
+  await inventory(); expect(card('Active Spools')).toHaveTextContent('2'); expect(card('Loaded')).toHaveTextContent('1'); expect(card('Total Filament')).toHaveTextContent('700g'); expect(card('Low on filament')).toHaveTextContent('1')
   expect(api.list).toHaveBeenCalledWith({ status: 'active', org_id: 17 }); fireEvent.click(screen.getByRole('button', { name: '1 spool running low on filament' }))
   const sort = screen.getAllByRole('combobox').find(el => el.querySelector('option[value="remaining"]'))!; expect(sort).toHaveValue('remaining')
 })
