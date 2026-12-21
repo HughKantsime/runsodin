@@ -7,7 +7,7 @@ import { printers, getPlugConfig } from '../../api'
 import type { CameraSearchReason } from '../../api/printers'
 import type { ApiError } from '../../api/client'
 import type { PlugConfig } from '../../types'
-import { canDo } from '../../permissions'
+import { canDo, getCurrentUser } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
 import { Modal } from '../ui'
 import { connectionFailureMessage, isRackPrinter, isP3C, detectedBambuModel, bambuSlotCounts } from '../../utils/shared'
@@ -126,6 +126,17 @@ function lookupBedSize(modelStr: string): [number, number] | null {
     if (lower.includes(key)) return dims
   }
   return null
+}
+
+function MqttPlugHint() {
+  const { t } = useTranslation()
+  const user = getCurrentUser()
+  const hint = t('mqtt.plug_hint')
+  return <p className="text-xs text-[var(--brand-text-secondary)] [overflow-wrap:anywhere]">
+    {user?.role === 'admin' && user.group_id == null
+      ? <a className="underline" href="/settings?tab=general#settings-mqtt">{hint}</a>
+      : hint}
+  </p>
 }
 
 type PlugFields = Pick<FormData, 'plug_type' | 'plug_host' | 'plug_topic' | 'plug_entity'>
@@ -772,6 +783,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <div className="space-y-2">
               <input type="text" value={formData.plug_topic || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_topic: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.mqtt_topic_e_g_cmnd_plug1')} />
               <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.publishes_on_off_to_the_configured')}</p>
+              <MqttPlugHint />
             </div>
           )}
           {formData.plug_type === 'homeassistant' && (

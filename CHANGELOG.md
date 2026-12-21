@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Set up the MQTT broker in Settings. MQTT smart plugs use it on every plan, and Enterprise farms can publish printer, job and alert events to it.
 - Use the Up and Down arrow keys in global search to choose a result, then press Enter to open it.
 - Filter the Print Archive by the day a print finished. The archive now shows times in your farm’s time zone. When an integration sends a date to the archive list, it now means that whole day at the farm.
 - Choose STARTTLS or implicit TLS in email settings to use mail servers that require encryption from the start, usually on port 465.
