@@ -56,7 +56,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- A PCTG spool or file is now shown and matched as PCTG. It used to be treated as PC.
+- A PCTG spool or file is now shown and matched as PCTG. It used to be treated as PC. Models and jobs saved earlier from a PCTG file keep PC until you change their material.
 - Bambu printers now show the right stage name while they prepare a print (homing, nozzle cleaning, bed scan and three others showed the wrong name), and newer stages have names instead of a number.
 - On Bambu printers with a nozzle rack, Sync AMS no longer answers “No AMS data received” while the printer is paused or loading filament.
 - A Bambu printer that is printing no longer shows its stage as Idle, and no longer appears under the Idle filter on the Printers page.
