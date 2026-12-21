@@ -52,7 +52,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
   // A row that still reports a percentage is known, even without the gram figure.
   const unknownRemaining = spool.remaining_weight_g == null && !(Number(spool.percent_remaining) > 0)
   const percentRemaining = spool.percent_remaining || 0
-  const isLow = !unknownRemaining && spool.is_low_stock === true
+  const isLow = spool.is_low_stock === true
   const isEmpty = spool.status === 'empty'
   const isArchived = spool.status === 'archived'
   const canEdit = canDo('spools.edit')

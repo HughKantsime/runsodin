@@ -109,14 +109,13 @@ def dispatch_alert(
                 log.warning("Quiet hours lookup failed (%s); delivering alert", type(exc).__name__)
                 suppress = False
             if target_users is not None:
-                # A spool can cross its shared threshold while every eligible
-                # person has chosen a different one.
-                if not eligible_users or not (eligible_users & target_users or (crossing_key and webhook)):
-                    return
                 eligible_users &= target_users
+                if not eligible_users:
+                    return
                 # Serialize competing post-commit checks for the same spool.
                 locked = conn.execute(text("UPDATE spools SET id=id WHERE id=:id "
-                                           "AND (status IS NULL OR status = 'active') RETURNING economic_birth_nonce"),
+                                           "AND (status IS NULL OR status NOT IN ('archived', 'empty')) "
+                                           "RETURNING economic_birth_nonce"),
                                       {"id": spool_id}).first()
                 if not locked:
                     return
@@ -137,9 +136,7 @@ def dispatch_alert(
             in_app_users = [r.user_id for r in pref_rows if r.in_app]
             if default_in_app:
                 in_app_users.extend(sorted(candidates - configured))
-            # The durable crossing claim already deduplicates this event. An
-            # unread alert from before the refill belongs to a different one.
-            resource_duplicates = set() if crossing_key else {uid for uid in candidates if alert_policy.active_resource_duplicate(
+            resource_duplicates = {uid for uid in candidates if alert_policy.active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
             # Shared destinations use every candidate's history. Personal email and
             # push follow that history only for recipients with in-app alerts enabled.
@@ -357,14 +354,14 @@ def _defer_quiet_delivery(conn, *, in_app, email, push, webhook, daily_claim, se
 
 
 def check_low_spool(spool_id, before, remaining):
-    """Deliver each downward crossing to its recipients after the weight commits."""
+    """Ignore a missing reading. A first known low reading counts as a crossing."""
     from modules.notifications.recipient_policy import resolve_alert_scope
     if remaining is None:
         return
     with engine.begin() as conn:
         row = conn.execute(text("""
             SELECT s.economic_birth_nonce, p.id, COALESCE(p.nickname,p.name), fs.slot_number,
-                   fl.brand, fl.name, s.low_stock_threshold_g, s.status
+                   fl.brand, fl.name, s.low_stock_threshold_g
             FROM spools s LEFT JOIN filament_slots fs ON fs.assigned_spool_id=s.id
             LEFT JOIN printers p ON p.id=COALESCE(fs.printer_id,s.location_printer_id)
             LEFT JOIN filament_library fl ON fl.id=s.filament_id
@@ -372,8 +369,7 @@ def check_low_spool(spool_id, before, remaining):
         """), {"id": spool_id}).first()
         if not row:
             return
-        birth, printer, name, slot, brand, filament, configured, status = row
-        shared = spool_threshold(configured)
+        birth, printer, name, slot, brand, filament, configured = row
         prefix = f"spool-low:{spool_id}:{birth or 'legacy'}:"
         # Any observed recovered balance rearms this spool, including the
         # first reading after replacement or an unknown balance on the shelf.
@@ -381,32 +377,30 @@ def check_low_spool(spool_id, before, remaining):
                             {"pattern": prefix + "%"}).scalars()
         for key in keys.all():
             threshold = float(key[len(prefix):].removesuffix(":shared"))
-            if not is_low_stock(remaining, threshold):
+            if remaining >= threshold + max(5, threshold * 0.05):
                 conn.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": key})
-        if status in ("archived", "empty") or before is None or remaining >= before:
+        if printer is None or (before is not None and remaining >= before):
             return
         eligible, _ = resolve_alert_scope(conn, printer_id=printer, spool_id=spool_id)
-        if not eligible:
-            return
-        thresholds = dict.fromkeys(eligible, shared)
+        stock_level = spool_threshold(configured)
+        thresholds = {uid: max(100, stock_level) for uid in eligible}
         for pref in preferences_for(conn, AlertType.SPOOL_LOW):
             if pref.user_id in eligible and pref.threshold_value is not None:
-                thresholds[pref.user_id] = pref.threshold_value
+                thresholds[pref.user_id] = max(pref.threshold_value, stock_level)
 
     label = f"{brand} {filament}" if brand and filament else f"Spool #{spool_id}"
     location = f"{name} slot {slot}" if slot is not None else name
-    groups = {shared: set()}
+    groups = {}
     for uid, threshold in thresholds.items():
-        groups.setdefault(threshold, set()).add(uid)
+        if is_low_stock(remaining, threshold) and (before is None or before >= threshold):
+            groups.setdefault(threshold, set()).add(uid)
     for threshold, users in groups.items():
-        if is_low_stock(before, threshold) or not is_low_stock(remaining, threshold):
-            continue
         threshold_label = str(threshold).removesuffix(".0")
         dispatch_alert(AlertType.SPOOL_LOW, AlertSeverity.WARNING,
-            f"Spool Low: {label}" + (f" ({location})" if location else ""),
+            f"Spool Low: {label} ({location})",
             f"{math.floor(remaining)} g remaining (threshold: {threshold_label} g)",
             printer_id=printer, spool_id=spool_id, target_users=users,
-            webhook=threshold == shared, crossing_key=prefix + str(float(threshold)),
+            webhook=threshold == min(thresholds.values()), crossing_key=prefix + str(float(threshold)),
             metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot})
 
 

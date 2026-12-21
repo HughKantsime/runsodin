@@ -22,7 +22,7 @@ export default function SpoolRing({ color = '#888', material = '', level = 100, 
   const circumference = 2 * Math.PI * radius
   const clampedLevel = Math.min(100, Math.max(0, level ?? 100))
   const offset = circumference - (clampedLevel / 100) * circumference
-  const isLow = level != null && !empty && (lowStock ?? clampedLevel < 15)
+  const isLow = !empty && (lowStock ?? (level != null && clampedLevel < 15))
 
   if (empty) {
     return (

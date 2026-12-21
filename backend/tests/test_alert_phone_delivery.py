@@ -19,7 +19,7 @@ def alert_db(review_db, monkeypatch):
     from modules.push import fanout
     db = review_db
     db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(32,'Test','PLA','PLA')"))
-    spool = _create_spool(db, {'filament_id': 32, 'org_id': 1, 'remaining_weight_g': 60, 'low_stock_threshold_g': 100},
+    spool = _create_spool(db, {'filament_id': 32, 'org_id': 1, 'remaining_weight_g': 60},
                           owner_org_id=1)
     db.info['alert_spool_id'] = spool.id
     db.execute(text("UPDATE filament_slots SET assigned_spool_id=:spool WHERE printer_id=9"),
@@ -334,10 +334,9 @@ def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeyp
             db.commit()
         return dict(db.execute(text('SELECT user_id,message FROM alerts ORDER BY user_id')).all())
     assert weigh(200) == {1: '200 g remaining (threshold: 250 g)'}
-    alert_dispatcher._send_org_webhook.assert_not_called()
     assert weigh(99) == {1: '200 g remaining (threshold: 250 g)', 3: '99 g remaining (threshold: 100 g)',
                           4: '99 g remaining (threshold: 100 g)'}
-    alert_dispatcher._send_org_webhook.assert_called_once()
+    alert_dispatcher._send_org_webhook.assert_not_called()
     assert weigh(40)[2] == '40 g remaining (threshold: 50 g)'
     weigh(30)
     assert db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 4
@@ -346,8 +345,7 @@ def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeyp
     db.execute(text('DELETE FROM alerts'))
     db.commit()
     weigh(500)
-    assert set(weigh(40)) == {1, 2, 3, 4}
-    db.execute(text('DELETE FROM alerts'))
+    assert weigh(40) == {}
     # A printer without a feeder can have a directly loaded spool and no assigned slot.
     db.execute(text('UPDATE spools SET location_printer_id=9 WHERE id=:id'), {'id': sid})
     db.commit()
@@ -410,7 +408,8 @@ def test_shared_spool_crossing_independent_of_personal_rows(alert_db, monkeypatc
     from core.registry import registry
     db = alert_db
     sid = db.info['alert_spool_id']
-    db.execute(text("UPDATE spools SET low_stock_threshold_g=50 WHERE id=:id"), {"id": sid})
+    # Keep both personal levels (50 g and 25 g) above this spool's own level.
+    db.execute(text("UPDATE spools SET low_stock_threshold_g=20 WHERE id=:id"), {"id": sid})
     db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,threshold_value,in_app) "
                     "VALUES(1,'spool_low',250,TRUE)"))
     db.execute(text("UPDATE alert_preferences SET threshold_value=50 WHERE user_id=3 AND alert_type='spool_low'"))
@@ -428,30 +427,29 @@ def test_shared_spool_crossing_independent_of_personal_rows(alert_db, monkeypatc
     alert_dispatch.check_low_spool(sid, 40, 60)
     alert_dispatch.check_low_spool(sid, 60, 35)
     assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 2
-    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 2
+    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 1
     db.execute(text("UPDATE alert_preferences SET threshold_value=25 WHERE user_id=3 AND alert_type='spool_low'"))
     db.commit()
     alert_dispatch.check_low_spool(sid, 35, 20)
-    assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 2
-    assert '50 g' in mqtt.call_args.kwargs['message']
-    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 3
-    assert '25 g' in db.scalar(text('SELECT message FROM alerts WHERE user_id=3 ORDER BY id DESC LIMIT 1'))
+    assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 3
+    assert '25 g' in mqtt.call_args.kwargs['message']
+    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 1
 
 
-def test_spool_rearms_at_threshold_for_external_only(alert_db):
+def test_spool_jitter_needs_clear_recovery_for_external_only(alert_db):
     from modules.notifications import alert_dispatch, channels
     db = alert_db
     db.execute(text("UPDATE alert_preferences SET in_app=FALSE WHERE user_id=3 AND alert_type='spool_low'"))
     db.commit()
     sid = db.info['alert_spool_id']
-    for before, after in [(101, 99), (99, 100), (100, 99)]:
+    for before, after in [(101, 99), (99, 101), (101, 99)]:
         alert_dispatch.check_low_spool(sid, before, after)
     for sink in (channels.send_email, channels.send_push_notification):
-        assert sink.call_count == 2
+        sink.assert_called_once()
     alert_dispatch.check_low_spool(sid, 99, 105)
     alert_dispatch.check_low_spool(sid, 105, 0)
     for sink in (channels.send_email, channels.send_push_notification):
-        assert sink.call_count == 3
+        assert sink.call_count == 2
         assert sink.call_args.args[3].startswith('0 g remaining')
 
 
@@ -491,11 +489,12 @@ def test_personal_latch_does_not_claim_future_shared_threshold(alert_db, monkeyp
     alert_dispatch.check_low_spool(sid, 260, 249)
     assert events.publish.call_args.args[0].data["_skip_mqtt"]
     alert_dispatcher._send_org_webhook.assert_not_called()
-    db.execute(text("UPDATE spools SET low_stock_threshold_g=250 WHERE id=:id"), {"id": sid})
+    db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,threshold_value,in_app) "
+                    "SELECT id,'spool_low',250,TRUE FROM users WHERE id IN (1,2,4)"))
     db.commit()
-    # Replay after a threshold edit. Only the shared destination is new.
+    alert_dispatch.check_low_spool(sid, 249, 251)  # below the re-arm margin
     for _ in range(2):
-        alert_dispatch.check_low_spool(sid, 260, 249)
+        alert_dispatch.check_low_spool(sid, 251, 249)
     alert_dispatcher._send_org_webhook.assert_called_once()
     assert sum(not c.args[0].data.get("_skip_mqtt") for c in events.publish.call_args_list) == 1
     channels.send_email.assert_called_once()

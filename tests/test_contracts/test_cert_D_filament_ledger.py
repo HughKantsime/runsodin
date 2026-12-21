@@ -1541,7 +1541,7 @@ def test_completed_klipper_charge_commits_before_low_spool_delivery(lifecycle_cl
     from modules.notifications import services, alert_dispatch
     client, db = lifecycle_client
     db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
-    db.execute(text("UPDATE spools SET remaining_weight_g=105,low_stock_threshold_g=100 WHERE id=111"))
+    db.execute(text("UPDATE spools SET remaining_weight_g=105 WHERE id=111"))
     db.commit()
     monkeypatch.setattr(alert_dispatch, 'engine', db.get_bind())
     real = services.check_low_spool

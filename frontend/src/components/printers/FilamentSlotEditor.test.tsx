@@ -187,11 +187,16 @@ it.each(['classic', 'foundry'])('labels the printer slot only while its nozzle i
   } finally { document.documentElement.dataset.themeFamily = 'classic' }
 })
 
-it('uses the tracked spool warning in the picker even at 30 percent', async () => {
+it.each([
+  { grams: 300, flag: true, warning: true },
+  { grams: 50, flag: false, warning: false },
+  { grams: 50, flag: undefined, warning: true },
+  { grams: 50, flag: null, warning: true },
+])('shows the picker warning at $grams g with is_low_stock=$flag when appropriate', async ({ grams, flag, warning }) => {
   const spool = { id: 7, filament_brand: 'Review', filament_name: 'PLA', filament_color_hex: '123456',
-    filament_material: 'PLA', remaining_weight_g: 300, initial_weight_g: 1000, is_low_stock: true }
+    filament_material: 'PLA', remaining_weight_g: grams, initial_weight_g: 1000, is_low_stock: flag }
   render(<FilamentSlotEditor slot={slot} allFilaments={[]} spools={[spool]} printerId={1} onSave={vi.fn()} />)
   fireEvent.click(screen.getByTestId('filament-slot'))
   const option = await screen.findByRole('button', { name: /Review PLA/ })
-  expect(option.querySelector('circle[stroke="var(--status-warning)"]')).toBeInTheDocument()
+  expect(!!option.querySelector('circle[stroke="var(--status-warning)"]')).toBe(warning)
 })

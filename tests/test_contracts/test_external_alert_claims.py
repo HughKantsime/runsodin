@@ -266,7 +266,6 @@ def test_independent_events_never_claim(review_db, deliveries, path, kind):
 def test_two_crossings_within_window(review_db, deliveries, org_spool_id, path):
     db = review_db
     uid, sid = 1, org_spool_id
-    db.execute(text("UPDATE spools SET low_stock_threshold_g=100 WHERE id=:sid"), {"sid": sid})
     prefs(db, uid, 'spool_low', in_app=False, email=True, push=True)
     db.execute(text("UPDATE filament_slots SET assigned_spool_id=:spool WHERE printer_id=9"), {'spool': sid})
     db.commit()
