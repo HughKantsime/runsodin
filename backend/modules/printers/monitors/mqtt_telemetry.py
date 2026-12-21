@@ -18,7 +18,8 @@ STAGE_MAP = {
     12: 'Scanning bed', 13: 'First layer check', 14: 'Printing', 255: 'Idle', -1: 'Idle'
 }
 
-ACTIVE_STATES = ('RUNNING', 'PREPARE', 'PAUSE')
+ACTIVE_STAGE_LABELS = {'RUNNING': 'Printing', 'PREPARE': 'Preparing', 'PAUSE': 'Paused'}
+ACTIVE_STATES = tuple(ACTIVE_STAGE_LABELS)
 
 
 def parse_bambu_speed(state: dict) -> dict:
@@ -44,11 +45,13 @@ def parse_bambu_speed(state: dict) -> dict:
 def resolve_stage_label(stg_cur: int, gcode_state: Optional[str]) -> str:
     """Convert numeric stage code to human-readable label.
 
-    Clears to 'Idle' when not in an active print state.
+    Use the active print state when the printer reports an idle stage.
     """
     stage = STAGE_MAP.get(stg_cur, f'Stage {stg_cur}')
     if gcode_state not in ACTIVE_STATES:
         stage = 'Idle'
+    elif stage == 'Idle':
+        stage = ACTIVE_STAGE_LABELS[gcode_state]
     return stage
 
 
