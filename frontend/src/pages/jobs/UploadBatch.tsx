@@ -16,8 +16,22 @@ class UploadError extends Error {
 function retryDelay(header: string | null) {
   if (!header) return 5000
   if (/^\d+$/.test(header)) return Number(header) * 1000
-  const date = Date.parse(header)
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 5000
+  // Normalize the two legacy HTTP date formats before checking the exact GMT string.
+  // Date.parse alone also treats values such as "2.5" as dates.
+  const legacy = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d\d:\d\d:\d\d) GMT$/.exec(header)
+  if (legacy) {
+    const [, weekday, day, month, year, time] = legacy
+    const latest = new Date().getUTCFullYear() + 50
+    const fullYear = latest - (latest - Number(year)) % 100
+    header = `${weekday.slice(0, 3)}, ${day} ${month} ${fullYear} ${time} GMT`
+  }
+  const asctime = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( \d|[12]\d|3[01]) (\d\d:\d\d:\d\d) (\d{4})$/.exec(header)
+  if (asctime) {
+    const [, weekday, month, day, time, year] = asctime
+    header = `${weekday}, ${day.replace(' ', '0')} ${month} ${year} ${time} GMT`
+  }
+  const date = new Date(header)
+  return Number.isFinite(date.getTime()) && date.toUTCString() === header ? Math.max(0, date.getTime() - Date.now()) : 5000
 }
 
 // Both paths use the same multipart request. Only a batch retries busy responses.
@@ -80,6 +94,8 @@ type Row = {
   queued?: boolean
 }
 
+const canSkip = (row: Row) => row.state === 'waiting' || row.state === 'retrying'
+
 function waitForRetry(ms: number, signal: AbortSignal) {
   return new Promise<void>(resolve => {
     function finish() {
@@ -96,9 +112,13 @@ export function useUploadBatch() {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [rows, setRows] = useState<Row[]>([])
+  const [queuedCount, setQueuedCount] = useState(0)
   const pending = useRef<Row[]>([])
-  const active = useRef<AbortController | null>(null)
-  useEffect(() => () => active.current?.abort(), [])
+  const active = useRef<{ request: AbortController; retries: AbortController } | null>(null)
+  useEffect(() => () => {
+    active.current?.request.abort()
+    active.current?.retries.abort()
+  }, [])
 
   function update(id: number, patch: Partial<Row>) {
     setRows(prev => prev.map(row => row.id === id ? { ...row, ...patch } : row))
@@ -109,26 +129,36 @@ export function useUploadBatch() {
     const initial = files.map((file, id): Row => ({ file, id, state: isPrintFile(file) ? 'waiting' : 'invalid' }))
     setRows(initial)
     pending.current = initial.filter(row => row.state === 'waiting')
-    active.current = new AbortController()
-    const { signal } = active.current
-    // Take one row at a time so Stop and Remove only affect files still waiting.
-    while (pending.current.length && !signal.aborted) {
+    setQueuedCount(pending.current.length)
+    // Stop cancels waits. Only leaving the page cancels an in-flight request.
+    active.current = { request: new AbortController(), retries: new AbortController() }
+    const { request, retries } = active.current
+    while (pending.current.length && !request.signal.aborted) {
       const { id, file } = pending.current.shift()!
-      for (let attempt = 1; attempt <= 5 && !signal.aborted; attempt++) {
+      for (let attempt = 1; attempt <= 5 && !retries.signal.aborted; attempt++) {
         update(id, { state: 'uploading', progress: 0 })
         try {
           const data = await sendPrintFile(file, targetPrinter, t, progress => {
             update(id, { state: progress === 100 ? 'checking' : 'uploading', progress })
-          }, signal)
+          }, request.signal)
           update(id, { state: 'done', data })
           client.invalidateQueries({ queryKey: ['print-files'] })
           client.invalidateQueries({ queryKey: ['models'] })
           break
         } catch (error) {
-          if (signal.aborted) return
+          if (request.signal.aborted) return
+          // Only the batch waits and retries, so only the batch refuses a long wait.
+          if (error instanceof UploadError && error.retryDelay != null && error.retryDelay > 120000) {
+            update(id, { state: 'failed', reason: t('upload.retry_too_long') })
+            break
+          }
           if (error instanceof UploadError && error.retryDelay != null && attempt < 5) {
+            if (retries.signal.aborted) {
+              update(id, { state: 'skipped' })
+              break
+            }
             update(id, { state: 'retrying' })
-            await waitForRetry(error.retryDelay, signal)
+            await waitForRetry(error.retryDelay, retries.signal)
           } else {
             update(id, { state: 'failed', reason: error.message || t('upload.failed') })
             break
@@ -147,10 +177,11 @@ export function useUploadBatch() {
 
   function stop() {
     pending.current = []
-    setRows(prev => prev.map(row => row.state === 'waiting' ? { ...row, state: 'skipped' } : row))
+    active.current?.retries.abort()
+    setRows(prev => prev.map(row => canSkip(row) ? { ...row, state: 'skipped' } : row))
   }
 
-  return { rows, start, remove, stop, update, clear: () => setRows([]) }
+  return { rows, queuedCount, start, remove, stop, update, clear: () => setRows([]) }
 }
 
 function stateLabel(row: Row, t: Translate) {
@@ -184,7 +215,8 @@ export function UploadBatch({ batch, onReview, onMore, onViewLibrary }: {
   const bytes = new Intl.NumberFormat(t.locale, { style: 'unit', unit: 'byte', unitDisplay: 'long' })
   return <>
     <div className="text-sm" aria-live="polite" aria-atomic="false">
-      {rows.map(row => <p className="sr-only" aria-atomic="true" key={row.id}>
+      {running && <p className="sr-only">{t('upload.batch_queued', { count: batch.queuedCount })}</p>}
+      {rows.filter(row => row.state !== 'waiting' && row.state !== 'invalid').map(row => <p className="sr-only" aria-atomic="true" key={row.id}>
         {row.file.name} — {stateLabel(row, t)} {row.reason} {!!row.data?.duplicate && t('upload.duplicate')}
       </p>)}
       {rows.length > 0 && !running && <p className="mb-4">{summary}</p>}
@@ -192,7 +224,7 @@ export function UploadBatch({ batch, onReview, onMore, onViewLibrary }: {
     {rows.length > 0 && <section className="space-y-4 text-sm [overflow-wrap:anywhere]">
       {running && <div className="flex flex-wrap items-center justify-between gap-2">
         <p>{t('upload.leaving')}</p>
-        <button className={action} onClick={batch.stop} disabled={!rows.some(row => row.state === 'waiting')}>{t('upload.stop')}</button>
+        <button className={action} onClick={batch.stop} disabled={!rows.some(canSkip)}>{t('upload.stop')}</button>
       </div>}
       <ul aria-label={t('upload.heading')} className="divide-y divide-[var(--brand-card-border)] rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)]">
         {rows.map(row => <li key={row.id} className="flex flex-wrap items-center gap-3 p-3">

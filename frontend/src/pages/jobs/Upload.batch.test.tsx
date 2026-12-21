@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { loadLocale, translator } from '../../i18n/translate'
 import Upload from './Upload'
 
 const api = vi.hoisted(() => ({ schedule: vi.fn(), update: vi.fn() }))
@@ -31,8 +32,9 @@ class RequestStub extends EventTarget {
 
 function Location() { return <span data-testid="location">{useLocation().pathname}</span> }
 function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { enabled: false }, mutations: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity }, mutations: { retry: false } } })
   client.setQueryData(['printers'], [{ id: 7, name: 'Printer', is_active: true }])
+  client.setQueryData(['library-folders', undefined, undefined], { folders: [{ id: 1, name: 'Files', online: false }] })
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/upload']}>
     <Upload /><Location />
   </MemoryRouter></QueryClientProvider>)
@@ -111,14 +113,14 @@ it.each([false, true])('sends the entire selection in order with the same printe
     expect(live[0]).toHaveTextContent(file.name + ' — Done')
   }
   expect(within(rows()[0]).getByText('Duplicate')).toBeVisible()
-  expect(screen.getByText('3 uploaded, 0 failed, 0 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 3. Failed: 0. Skipped: 0.')).toBeVisible()
   expect(api.schedule).not.toHaveBeenCalled()
   fireEvent.click(button('Upload more'))
   expect(container.querySelector('input[type=file]')).toBeEnabled()
 })
 
-it('rejects 26 files before sending any, and accepts 25', async () => {
-  const { select } = mount()
+it('rejects 26 files before sending any, and announces the queue once for 25', async () => {
+  const { select, container } = mount()
   const files = Array.from({ length: 26 }, (_, i) => i + '.3mf')
   await select(files, true)
   expect(requests).toHaveLength(0)
@@ -126,6 +128,48 @@ it('rejects 26 files before sending any, and accepts 25', async () => {
   await select(files.slice(1))
   expect(rows()).toHaveLength(25)
   expect(requests).toHaveLength(1)
+  const live = container.querySelector<HTMLElement>('[aria-live="polite"]')!
+  const announcement = within(live).getByText('Files queued: 25.')
+  expect(live).toHaveTextContent('1.3mf — Uploading')
+  expect(live).not.toHaveTextContent('Waiting')
+  expect(rows()[1]).toHaveTextContent('Waiting')
+  fireEvent.click(within(rows()[1]).getByRole('button'))
+  expect(within(live).getByText('Files queued: 25.')).toBe(announcement)
+  await requests[0].reply()
+  expect(live).toHaveTextContent('1.3mf — Done')
+  expect(live).toHaveTextContent('3.3mf — Uploading')
+})
+
+it.each(['printer', 'unsupported drop', 'library folder'])('clears the limit warning on another choice (%s)', async choice => {
+  const { select } = mount()
+  await select(Array(26).fill('file.3mf'))
+  const warning = screen.getByRole('alert')
+  expect(warning).toHaveTextContent('25')
+  if (choice === 'printer') fireEvent.change(screen.getByLabelText('Target printer (optional)'), { target: { value: '7' } })
+  else if (choice === 'unsupported drop') await select(['notes.txt'], true)
+  else fireEvent.click(button('Choose from a library folder'))
+  expect(warning).not.toBeInTheDocument()
+  expect(requests).toHaveLength(0)
+})
+
+it('shows small sizes in bytes or KB up to the MB boundary', () => {
+  const { input } = mount()
+  const files = [1023, 1024, 16384, 524288, 1048576].map(size => new File([new Uint8Array(size)], size + '.gcode'))
+  fireEvent.change(input, { target: { files } })
+  const list = rows()
+  const sizes = ['1,023 bytes', '1 KB', '16 KB', '512 KB', '1.0 MB']
+  sizes.forEach((size, index) => expect(within(list[index]).getByText(size)).toBeVisible())
+})
+
+it.each([
+  ['en', 'Uploaded: 1. Failed: 1. Skipped: 1.'],
+  ['de', 'Hochgeladen: 1. Fehlgeschlagen: 1. Übersprungen: 1.'],
+  ['es', 'Subidas: 1. Errores: 1. Archivos omitidos: 1.'],
+  ['it', 'Caricamenti completati: 1. Errori: 1. File saltati: 1.'],
+  ['ja', 'アップロード：1件。失敗：1件。スキップ：1件。'],
+] as const)('uses count-neutral labels for the %s summary', async (locale, summary) => {
+  await loadLocale(locale)
+  expect(translator(locale)('upload.summary', { uploaded: 1, failed: 1, skipped: 1 })).toBe(summary)
 })
 
 it('skips unsupported files, shows server failures and continues past non-busy conflicts', async () => {
@@ -139,7 +183,7 @@ it('skips unsupported files, shows server failures and continues past non-busy c
   await act(async () => { requests[1].dispatchEvent(new Event('error')) })
   checkRequest(2, files[3])
   await requests[2].reply()
-  expect(screen.getByText('1 uploaded, 2 failed, 1 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 1. Failed: 2. Skipped: 1.')).toBeVisible()
 })
 
 it('finishes an all-invalid drop without sending anything and lets the keyboard reach Upload more', async () => {
@@ -148,7 +192,7 @@ it('finishes an all-invalid drop without sending anything and lets the keyboard 
   const longName = 'notes'.repeat(30) + '.txt'
   await select([longName, 'photo.jpg'], true)
   expect(requests).toHaveLength(0)
-  expect(screen.getByText('0 uploaded, 0 failed, 2 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 0. Failed: 0. Skipped: 2.')).toBeVisible()
   await user.tab()
   expect(screen.getByTitle(longName)).toHaveFocus()
   await user.tab()
@@ -179,16 +223,25 @@ it.each([
   expect(rows()[0]).toHaveTextContent(detail)
   checkRequest(5, files[1])
   await requests[5].reply()
-  expect(screen.getByText('1 uploaded, 1 failed, 0 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 1. Failed: 1. Skipped: 0.')).toBeVisible()
 })
 
-it('resumes after a dated Retry-After, then sends the next file only after success', async () => {
+it.each([
+  ['Thu, 01 Jan 2026 00:00:04 GMT', 4000],
+  ['Thursday, 01-Jan-26 00:00:04 GMT', 4000],
+  ['Thu Jan  1 00:00:04 2026', 4000],
+  ['2.5', 5000],
+  ['-1', 5000],
+  ['2026-01-01T00:00:04Z', 5000],
+  ['Thu, 01 Jan 2026 00:00:04 UTC', 5000],
+  ['120', 120000],
+] as const)('honours only whole seconds or an HTTP date in Retry-After (%s)', async (header, ms) => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
   const { select } = mount()
   const files = await select(names.slice(0, 2))
-  await requests[0].reply(429, { detail: 'Busy' }, 'Thu, 01 Jan 2026 00:00:04 GMT')
-  await act(() => vi.advanceTimersByTimeAsync(3999))
+  await requests[0].reply(429, { detail: 'Busy' }, header)
+  await act(() => vi.advanceTimersByTimeAsync(ms - 1))
   expect(requests).toHaveLength(1)
   await act(() => vi.advanceTimersByTimeAsync(1))
   expect(requests).toHaveLength(2)
@@ -196,7 +249,49 @@ it('resumes after a dated Retry-After, then sends the next file only after succe
   await requests[1].reply()
   checkRequest(2, files[1])
   await requests[2].reply()
-  expect(screen.getByText('2 uploaded, 0 failed, 0 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 2. Failed: 0. Skipped: 0.')).toBeVisible()
+})
+
+it.each(['121', 'Thu, 01 Jan 2026 00:02:01 GMT'])('fails just the file with an excessive Retry-After (%s)', async header => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+  const { select } = mount()
+  const files = await select(names.slice(0, 2))
+  await requests[0].reply(429, { detail: 'Busy' }, header)
+  expect(rows()[0]).toHaveTextContent('The server asked ODIN to wait too long. Try this file again later.')
+  checkRequest(1, files[1])
+  await requests[1].reply()
+  expect(screen.getByText('Uploaded: 1. Failed: 1. Skipped: 0.')).toBeVisible()
+})
+
+it.each([0, 2])('stops a retry wait immediately, including on the last file (index %i)', async index => {
+  vi.useFakeTimers()
+  const { select, container } = mount()
+  await select(names)
+  for (let i = 0; i < index; i++) await requests[i].reply()
+  await requests[index].reply(429, { detail: 'Busy' }, '5')
+  expect(rows()[index]).toHaveTextContent('Trying again shortly')
+  const timers = vi.getTimerCount()
+  fireEvent.click(button('Stop'))
+  expect(vi.getTimerCount()).toBe(timers - 1)
+  expect(rows()[index]).toHaveTextContent('Skipped')
+  const live = container.querySelector('[aria-live="polite"]')!
+  expect(live).toHaveTextContent(names[index] + ' — Skipped')
+  expect(live).toHaveTextContent(`Uploaded: ${index}. Failed: 0. Skipped: ${3 - index}.`)
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(requests).toHaveLength(index + 1)
+})
+
+it('lets an in-flight request finish after Stop without starting a retry if it comes back busy', async () => {
+  vi.useFakeTimers()
+  const { select } = mount()
+  await select(names)
+  fireEvent.click(button('Stop'))
+  expect(requests[0].abort).not.toHaveBeenCalled()
+  await requests[0].reply(429, { detail: 'Busy' })
+  expect(screen.getByText('Uploaded: 0. Failed: 0. Skipped: 3.')).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(requests).toHaveLength(1)
 })
 
 it('stops after the current file and counts the remaining files as skipped', async () => {
@@ -206,7 +301,7 @@ it('stops after the current file and counts the remaining files as skipped', asy
   expect(requests[0].abort).not.toHaveBeenCalled()
   await requests[0].reply()
   expect(requests).toHaveLength(1)
-  expect(screen.getByText('1 uploaded, 0 failed, 2 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 1. Failed: 0. Skipped: 2.')).toBeVisible()
   expect(rows()[2]).toHaveTextContent('Skipped')
 })
 
@@ -218,7 +313,7 @@ it('removes only the chosen waiting row even with matching filenames', async () 
   await requests[0].reply()
   checkRequest(1, files[2])
   await requests[1].reply()
-  expect(screen.getByText('2 uploaded, 0 failed, 0 skipped')).toBeVisible()
+  expect(screen.getByText('Uploaded: 2. Failed: 0. Skipped: 0.')).toBeVisible()
 })
 
 it('reviews one result at a time and preserves edits, queue status and the list on return', async () => {

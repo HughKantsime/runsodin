@@ -424,9 +424,15 @@ export default function Upload() {
   }
 
   const viewLibrary = () => navigate('/models')
+  const clearLimit = () => setOverLimit(false)
 
   return (
-    <div className="p-4 md:p-6">
+    <div className="p-4 md:p-6"
+      onChangeCapture={clearLimit}
+      onDropCapture={clearLimit}
+      onClickCapture={event => {
+        if (event.target instanceof Element && event.target.closest('button, a, input')) clearLimit()
+      }}>
       <div className="mb-6 md:mb-8">
         <div className="flex items-center gap-3">
           <UploadIcon className="text-[var(--brand-primary)]" size={24} />
