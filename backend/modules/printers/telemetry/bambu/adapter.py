@@ -18,7 +18,7 @@ Fail-loud semantics throughout:
   observer.observe on extras.
 - `BambuGcodeState` with unknown value → `DegradedEvent` (the Pydantic
   validator raised, caller caught it).
-- `transition()` raises (OutOfOrder, UnhandledEvent, UnknownStage) →
+- `transition()` raises (OutOfOrder, UnhandledEvent) →
   adapter logs ERROR and re-raises. These are hard bugs, not runtime
   conditions. Supervisor restarts the adapter.
 - `on_message` never calls `except Exception: pass` — legacy did.
@@ -311,7 +311,7 @@ class BambuTelemetryAdapter:
         """Feed an event through transition() and emit everything.
 
         Guards:
-        - If transition raises (OutOfOrder, UnhandledEvent, UnknownStage),
+        - If transition raises (OutOfOrder, UnhandledEvent),
           log ERROR and re-raise. These are bugs, not runtime conditions.
         - All emitter calls are OUTSIDE the lock to avoid deadlocks if
           the emitter itself calls back into the adapter.

@@ -304,3 +304,18 @@ def test_invalid_speed_packet_degrades_without_invented_report_and_recovers(adap
         assert adapter.status().state == PrinterState.PRINTING
     finally:
         adapter.stop()
+
+
+@pytest.mark.parametrize("code", [6, 16, 22, 24, 74])
+def test_a_report_with_any_stage_code_reaches_the_reader(adapter, captured_events, code):
+    """A runout pause (6), a user pause (16) and filament loading (22, 24) once dropped the whole report."""
+    adapter.start()
+    adapter._fake.fire_connect(reason_code=0)
+    try:
+        adapter._fake.fire_message("device/synthetic/report", json.dumps(
+            {"print": {"gcode_state": "PAUSE", "stg_cur": code, "mc_percent": 40}}).encode())
+        reports = [e for e in captured_events if isinstance(e, BambuReportEvent)]
+        assert len(reports) == 1
+        assert reports[0].section.stg_cur == code and reports[0].section.mc_percent == 40
+    finally:
+        adapter.stop()

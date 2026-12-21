@@ -1,11 +1,9 @@
-"""Pure state-machine transition function.
+"""Deterministic state-machine transition function.
 
-`transition(prev, event)` is the heart of the V2 pipeline. It is a
-**pure function**: no I/O, no wall-clock, no random, no hidden state.
-Given the same `(prev, event)`, it always returns the same
-`(new_status, transitions)` output.
+`transition(prev, event)` always returns the same `(new_status, transitions)`
+for the same inputs. Warning deduplication never affects the result.
 
-Purity is what makes:
+Determinism is what makes:
 - the replayer deterministic (replaying a slice produces the same
   transitions every time),
 - contract tests possible (snapshot `expected.json` files),
@@ -14,8 +12,11 @@ Purity is what makes:
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
+from threading import Lock
 
+from modules.printers.monitors.mqtt_telemetry import STAGE_MAP
 from modules.printers.telemetry.bambu.enums import BambuGcodeState
 from modules.printers.telemetry.bambu.hms import get_catalog
 from modules.printers.telemetry.bambu.raw import BambuPrintSection
@@ -34,7 +35,6 @@ from modules.printers.telemetry.state import (
     PrinterStatus,
     StateTransitionEvent,
     UnhandledEventError,
-    UnknownStageError,
 )
 
 
@@ -51,24 +51,17 @@ _BAMBU_STATE_MAP: dict[BambuGcodeState, PrinterState] = {
     BambuGcodeState.FINISH: PrinterState.FINISHED,     # distinct from IDLE!
 }
 
-# All `stg_cur` values observed in odin-e2e/captures/run-2026-04-16 across
-# 4 Bambu printers. Values outside this set raise UnknownStageError (fail
-# loud) — legacy STAGE_MAP in monitors/mqtt_telemetry.py covered only
-# 0-14, 255, -1 and would render 29/39 as "Stage 29"/"Stage 39" fallback.
-# This map is the complete *observed* set; future captures may add more.
-_BAMBU_KNOWN_STAGES: set[int] = {
-    -1,     # sentinel: just-failed / not-yet-started
-    0,      # idle/finished (legacy mqtt_telemetry.STAGE_MAP calls this "Idle")
-    1,      # auto-leveling
-    2,      # heatbed preheating / first layer
-    3,      # sweeping XY
-    4,      # changing filament
-    13,     # first-layer check
-    14,     # printing (the main running stage)
-    29,     # filament unload (observed in H2D recovery; NOT in legacy STAGE_MAP)
-    39,     # post-print sequence (observed in H2D recovery; NOT in legacy STAGE_MAP)
-    255,    # sentinel: idle / between-stages
-}
+_warned_stage_codes: set[int] = set()
+_stage_warning_lock = Lock()
+
+
+def _warn_unlisted_stage(code: int) -> None:
+    # MQTT callbacks for different printers can run concurrently.
+    with _stage_warning_lock:
+        if code in _warned_stage_codes or len(_warned_stage_codes) >= 256:
+            return
+        _warned_stage_codes.add(code)
+    logging.getLogger(__name__).warning("Bambu stage code %s is not in the stage table", code)
 
 
 # ===== Public entry point =====
@@ -80,7 +73,7 @@ def transition(
     """Apply an event to a status, return the new status + any transitions.
 
     Contract:
-    - **Pure.** No side effects. No `time.time()`. No random. No I/O.
+    - **Deterministic.** Only unlisted Bambu stages can trigger a warning.
     - **Monotonic.** `event.ts` must be ≥ `prev.last_event_ts`, else
       raises `OutOfOrderError`.
     - **Exhaustive.** Every `TelemetryEvent` subclass is handled; an
@@ -130,12 +123,8 @@ def _apply_bambu_report(
         if prev.state != new_state:
             reason_parts.append(f"gcode_state={section.gcode_state.value}")
 
-    # stage validation — fail loud on unknown stg_cur
-    if section.stg_cur is not None and section.stg_cur not in _BAMBU_KNOWN_STAGES:
-        raise UnknownStageError(
-            f"stg_cur={section.stg_cur} not in known map. "
-            f"Add to _BAMBU_KNOWN_STAGES after confirming with captures."
-        )
+    if section.stg_cur is not None and section.stg_cur not in STAGE_MAP:
+        _warn_unlisted_stage(section.stg_cur)
 
     # print_error overlays ERROR — regardless of gcode_state
     if section.print_error is not None and section.print_error != 0:
