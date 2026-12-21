@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import VisionSettingsTab from './VisionSettingsTab'
+import { applyTheme } from '../../hooks/themePreferences'
 const api=vi.hoisted(()=>({get:vi.fn(),set:vi.fn(),printerGet:vi.fn(),printerSet:vi.fn(),list:vi.fn()}))
 vi.mock('../../api',()=>({vision:{getSettings:api.get,updateSettings:api.set,getPrinterSettings:api.printerGet,updatePrinterSettings:api.printerSet},printers:{list:api.list}}))
 vi.mock('../../permissions',()=>({getCurrentUser:()=>({id:2,role:'operator',group_id:1})}))
@@ -11,9 +12,35 @@ beforeEach(()=>{
  api.list.mockResolvedValue([{id:9,name:'Synthetic camera printer',camera_url:'/synthetic-frame'},{id:10,name:'Synthetic no-camera printer',camera_url:null}])
  api.printerGet.mockResolvedValue({enabled:1,spaghetti_enabled:1,spaghetti_threshold:.65,first_layer_enabled:1,first_layer_threshold:.60,detachment_enabled:1,detachment_threshold:.70,auto_pause:0,collect_training_data:0})
 })
-afterEach(()=>{cleanup();delete document.documentElement.dataset.themeFamily;vi.clearAllMocks();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();document.documentElement.classList.remove('light');delete document.documentElement.dataset.themeFamily;vi.clearAllMocks();vi.restoreAllMocks()})
 async function mount(){const view=render(<VisionSettingsTab/>);await screen.findByText('Synthetic camera printer');await screen.findByText('45 days');return view}
 function printerCard(){return screen.getByText('Synthetic camera printer').parentElement!.parentElement!}
+test('Classic Save uses primary button text and keeps the primary fill on hover across theme changes', async () => {
+ applyTheme('dark', 'classic')
+ await mount()
+ const save = screen.getByRole('button', { name: 'Save' })
+ const primary = ['bg-[var(--brand-primary)]', 'text-[var(--brand-on-primary)]', 'hover:bg-[var(--brand-primary)]']
+ expect(save).toHaveClass(...primary)
+ await act(async () => applyTheme('light', 'classic'))
+ expect(save).toHaveClass(...primary)
+ expect(screen.getByText('First Layer')).toHaveClass('text-amber-700')
+ await act(async () => applyTheme('light', 'fjord'))
+ expect(save).not.toHaveClass('text-[var(--brand-on-primary)]')
+ expect(screen.getByText('First Layer')).toHaveClass('text-amber-400')
+})
+test.each([
+ ['classic', 'light', 'text-red-400', 'text-amber-700', 'text-orange-700'],
+ ['classic', 'dark', 'text-red-300', 'text-amber-400', 'text-orange-400'],
+ ['fjord', 'light', 'text-red-400', 'text-amber-400', 'text-orange-400'],
+ ['foundry', 'dark', 'text-red-400', 'text-amber-400', 'text-orange-400'],
+])('%s %s uses its detection label colours', async (family, mode, spaghetti, firstLayer, detachment) => {
+ document.documentElement.dataset.themeFamily = family
+ document.documentElement.classList.toggle('light', mode === 'light')
+ await mount()
+ expect(screen.getByText('Spaghetti')).toHaveClass(spaghetti)
+ expect(screen.getByText('First Layer')).toHaveClass(firstLayer)
+ expect(screen.getByText('Detachment')).toHaveClass(detachment)
+})
 test.each(['classic', 'foundry', 'fjord'])('%s gives both per-printer option checkboxes 24px targets', async family => {
  document.documentElement.dataset.themeFamily = family
  await mount()

@@ -4,8 +4,8 @@ import { brandingContrastWarnings } from "../../utils/contrast"
 import { DEFAULT_SURFACE_COLORS } from "../../utils/brandingPalette"
 import { useState, useEffect, useRef } from "react"
 import { Palette, Upload, RotateCcw, Eye, Save, Image, Type, Paintbrush, Monitor, PanelLeft } from "lucide-react"
-import { applyBrandingCSS, applyBrandingFavicon, onBrandFill, useBrandingUpdate } from '../../BrandingContext'
-import { useFjord } from '../../hooks/themePreferences'
+import { applyBrandingCSS, applyBrandingFavicon, brandingColors, onBrandFill, useBrandingUpdate } from '../../BrandingContext'
+import { useClassicMode, useFjord } from '../../hooks/themePreferences'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import { Button, Input, Card, Select } from '../../components/ui'
 
@@ -113,6 +113,7 @@ function getAuthHeaders(contentType = 'application/json') {
 export default function Branding() {
   const { t } = useTranslation()
   const fjord = useFjord()
+  const classicMode = useClassicMode()
   const updateConfirmedBranding = useBrandingUpdate()
   const [branding, setBranding] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -266,9 +267,16 @@ export default function Branding() {
   }
   const contrastWarnings = brandingContrastWarnings(draft)
   const previewInk = fjord && draft.primary_color ? { '--brand-on-primary': onBrandFill(draft.primary_color) } : {}
+  // Classic light darkens a brand colour that white text cannot sit on (BrandingContext). Show that colour,
+  // so the sample looks like the real button will.
+  const previewFill = classicMode === 'light' && draft.primary_color
+    ? brandingColors(draft, true, false)['--brand-primary'] : draft.primary_color
   // Real primary buttons use this ink in every theme (Button.tsx), so the preview does too.
   const previewText = 'text-[var(--brand-on-primary)]'
 
+  const activeTabStyle = classicMode
+    ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+    : { backgroundColor: 'var(--brand-sidebar-active-bg)', color: 'var(--brand-accent)' }
   const tabs = [
     { id: "identity", label: t('branding.identity'), icon: Paintbrush },
     { id: "sidebar", label: t('branding.sidebar'), icon: PanelLeft },
@@ -337,11 +345,7 @@ export default function Branding() {
                 aria-label={tab.label}
                 onClick={() => setActiveTab(tab.id)}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-md text-sm font-medium transition-colors"
-                style={
-                  activeTab === tab.id
-                    ? { backgroundColor: 'var(--brand-sidebar-active-bg)', color: 'var(--brand-accent)' }
-                    : { color: 'var(--brand-text-secondary)' }
-                }
+                style={activeTab === tab.id ? activeTabStyle : { color: 'var(--brand-text-secondary)' }}
               >
                 <tab.icon size={16} />
                 <span className="hidden sm:inline">{tab.label}</span>
@@ -573,7 +577,7 @@ export default function Branding() {
                   </p>
                   <p className="text-[10px] mt-0.5" style={{ color: draft.text_secondary }}>{t('branding.3_of_5_online')}</p>
                   <div className="flex gap-2 mt-2">
-                    <div className={`flex-1 h-6 rounded-md text-[10px] flex items-center justify-center font-medium ${previewText}`} style={{ backgroundColor: draft.primary_color, ...previewInk }}>
+                    <div className={`flex-1 h-6 rounded-md text-[10px] flex items-center justify-center font-medium ${previewText}`} style={{ backgroundColor: previewFill, ...previewInk }}>
                       {t('branding.start_job')}
                     </div>
                     <div className="flex-1 h-6 rounded-md text-[10px] flex items-center justify-center" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}`, color: draft.text_secondary }}>
@@ -604,7 +608,7 @@ export default function Branding() {
                 <div className="space-y-2">
                   <div className="h-7 rounded-md" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}` }} />
                   <div className="h-7 rounded-md" style={{ backgroundColor: draft.input_bg, border: `1px solid ${draft.input_border}` }} />
-                  <div className={`h-7 rounded-md text-[10px] ${previewText} font-medium flex items-center justify-center`} style={{ backgroundColor: draft.primary_color, ...previewInk }}>
+                  <div className={`h-7 rounded-md text-[10px] ${previewText} font-medium flex items-center justify-center`} style={{ backgroundColor: previewFill, ...previewInk }}>
                     {t('login.title')}
                   </div>
                 </div>

@@ -53,7 +53,7 @@
     "frontend/src/index.css": "fd0c1459a73fcf360fef297b554de4ebf6f7160b93398a9e76c3afdf13fb7b08",
     "frontend/src/pages/admin/Admin.tsx": "5a0a45680dda259874d89454fca8d0e02e21aee537fb04a1f3214ff53f80fd09",
     "frontend/src/pages/admin/AuditLogs.tsx": "ee95667fdd7e797a448767ef32a7a98c10d72cdc313e5d3c97ada58f013ccc3d",
-    "frontend/src/pages/admin/Branding.tsx": "20bb368b249354e0dc2dc6e64bb0c02aaeb7c2039b8b7392046d7c421bf15111",
+    "frontend/src/pages/admin/Branding.tsx": "298ad20c3474da7c401258f6f3ffc75e4ad262e2c5e14323e9ae1412156cf186",
     "frontend/src/pages/admin/Permissions.tsx": "168b12723cf2bf8e542237665ea6b829137c42d79b6be1730e05625200f7c9ce",
     "frontend/src/pages/analytics/Analytics.tsx": "061ea6a5e005abe4c437308d405c0cdfa8f32cd569e73e015e8ed8fbe9e06b9a",
     "frontend/src/pages/analytics/EducationReports.tsx": "28f47c94b048e0f4b37303418b02b5d752e8eb72c8bbf08f4e6360024dfa26e1",

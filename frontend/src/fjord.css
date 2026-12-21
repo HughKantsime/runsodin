@@ -115,9 +115,9 @@ html[data-theme-family="fjord"]:not(.high-contrast) {
   [class~="bg-red-500/10"], [class~="bg-red-500/20"], [class~="bg-red-600/20"], [class~="bg-red-900/20"], [class~="bg-red-900/30"], [class~="bg-red-900/50"], [class~="bg-red-950/20"] { background-color: var(--fjord-status-failed-bg); }
   .text-purple-200, .text-purple-300, .text-purple-400, .text-purple-500 { color: var(--status-pending); }
   [class~="bg-purple-500/10"], [class~="bg-purple-500/20"], [class~="bg-purple-600/20"], [class~="bg-purple-900/20"], [class~="bg-purple-900/30"], [class~="bg-purple-900/50"], [class~="bg-purple-950/20"] { background-color: var(--fjord-status-pending-bg); }
-  .text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500 { color: var(--status-warning); }
+  .text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-amber-700 { color: var(--status-warning); }
   [class~="bg-amber-500/10"], [class~="bg-amber-500/20"], [class~="bg-amber-600/20"], [class~="bg-amber-900/20"], [class~="bg-amber-900/30"], [class~="bg-amber-900/50"], [class~="bg-amber-950/20"] { background-color: var(--fjord-status-warning-bg); }
-  .text-orange-400, [class~="text-orange-400/80"] { color: var(--status-warning); }
+  .text-orange-400, .text-orange-700, [class~="text-orange-400/80"] { color: var(--status-warning); }
   [class~="bg-orange-500/20"], [class~="bg-orange-600/10"], [class~="bg-orange-600/20"],
   [class~="hover:bg-orange-600/30"]:hover,
   [class~="bg-amber-500/5"], [class~="bg-amber-500/15"], [class~="bg-amber-600/10"],

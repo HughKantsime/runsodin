@@ -48,3 +48,13 @@ export function useFoundry() {
 export function useFjord() {
   return useSyncExternalStore(subscribe, () => document.documentElement.dataset.themeFamily === 'fjord', () => false)
 }
+
+// Only the two standard Classic palettes. High contrast has its own colours.
+export function useClassicMode() {
+  return useSyncExternalStore(subscribe, () => {
+    const root = document.documentElement
+    const family = root.dataset.themeFamily ?? 'classic'
+    if (family !== 'classic' || root.classList.contains('high-contrast')) return null
+    return root.classList.contains('light') ? 'light' : 'dark'
+  }, () => null)
+}

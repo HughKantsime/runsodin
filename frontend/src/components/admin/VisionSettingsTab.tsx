@@ -1,7 +1,9 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { useClassicMode } from '../../hooks/themePreferences'
 import { detectionCode, modelReadiness } from '../vision/visionLabels'
 import { useState, useEffect } from 'react'
 import { Save, Eye, CheckCircle } from 'lucide-react'
+import clsx from 'clsx'
 import { vision, printers } from '../../api'
 import ModelUpload from './VisionModelUpload'
 import VisionTrainingCrop from './VisionTrainingCrop'
@@ -9,6 +11,7 @@ import { getCurrentUser } from '../../permissions'
 
 export default function VisionSettingsTab() {
   const { t } = useTranslation()
+  const classicMode = useClassicMode()
   const [globalSettings, setGlobalSettings] = useState<{ enabled: boolean; retention_days: number; max_threads?: number }>({ enabled: true, retention_days: 30 })
   const [monitorStatus, setMonitorStatus] = useState(null)
   const [printerSettings, setPrinterSettings] = useState([])
@@ -132,7 +135,10 @@ export default function VisionSettingsTab() {
           )}
 
           <div className="flex items-center gap-2">
-            <button onClick={saveGlobal} disabled={saving} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm font-medium transition-colors disabled:opacity-50">
+            <button onClick={saveGlobal} disabled={saving} className={clsx(
+              'px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm font-medium transition-colors disabled:opacity-50',
+              classicMode && 'text-[var(--brand-on-primary)]',
+            )}>
               <Save size={14} className="inline mr-1.5" />
               {t('common.save')}
             </button>
@@ -174,7 +180,7 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.spaghetti_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { spaghetti_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-red-400">{t('vis.spaghetti')}</span>
+                        <span className={classicMode === 'dark' ? 'text-red-300' : 'text-red-400'}>{t('vis.spaghetti')}</span>
                       </label>
                       <input aria-label={t('vis.spaghetti_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.spaghetti_threshold || 0.65}
@@ -190,7 +196,7 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.first_layer_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { first_layer_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-amber-400">{t('vis.first_layer')}</span>
+                        <span className={classicMode === 'light' ? 'text-amber-700' : 'text-amber-400'}>{t('vis.first_layer')}</span>
                       </label>
                       <input aria-label={t('vis.first_layer_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.first_layer_threshold || 0.60}
@@ -206,7 +212,7 @@ export default function VisionSettingsTab() {
                         <input type="checkbox" checked={vs.detachment_enabled !== 0}
                           onChange={e => savePrinterVision(p.id, { detachment_enabled: e.target.checked ? 1 : 0 })}
                         />
-                        <span className="text-orange-400">{t('vis.detachment')}</span>
+                        <span className={classicMode === 'light' ? 'text-orange-700' : 'text-orange-400'}>{t('vis.detachment')}</span>
                       </label>
                       <input aria-label={t('vis.detachment_detection_threshold')} type="range" min="0.3" max="0.95" step="0.05"
                         value={vs.detachment_threshold || 0.70}

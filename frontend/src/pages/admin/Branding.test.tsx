@@ -3,7 +3,22 @@ import {afterEach,expect,test,vi} from 'vitest'
 import Branding from './Branding'
 import { contrastRatio } from '../../utils/contrast'
 
-afterEach(()=>{cleanup();delete document.documentElement.dataset.themeFamily;vi.unstubAllGlobals()})
+afterEach(()=>{cleanup();document.documentElement.classList.remove('light');delete document.documentElement.dataset.themeFamily;vi.unstubAllGlobals()})
+
+test.each(['light', 'dark'])('Classic %s highlights only the selected Branding tab like Settings', async mode => {
+ const { fireEvent } = await import('@testing-library/react')
+ document.documentElement.dataset.themeFamily = 'classic'
+ document.documentElement.classList.toggle('light', mode === 'light')
+ vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, json: async () => ({})})))
+ render(<Branding />)
+ const identity = await screen.findByRole('button', { name: 'Identity' })
+ const sidebar = screen.getByRole('button', { name: 'Sidebar' })
+ const selected = { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-on-primary)' }
+ expect(identity).toHaveStyle(selected)
+ fireEvent.click(sidebar)
+ expect(sidebar).toHaveStyle(selected)
+ expect(identity).toHaveStyle({ color: 'var(--brand-text-secondary)' })
+})
 
 test.each(['classic', 'foundry', 'fjord'])('%s names every icon-only branding tab on phones', async family => {
  document.documentElement.dataset.themeFamily = family
@@ -20,6 +35,27 @@ test.each(['classic', 'foundry', 'fjord'])('%s names every icon-only branding ta
  } finally {
   css.remove()
  }
+})
+
+test('Classic light preview shows the darkened colour real buttons get, readable with white text', async () => {
+ document.documentElement.dataset.themeFamily = 'classic'
+ document.documentElement.classList.add('light')
+ vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, json: async () => ({primary_color: '#d97706'})})))
+ const { brandingColors } = await import('../../BrandingContext')
+ const real = brandingColors({ primary_color: '#d97706' }, true, false)['--brand-primary']
+ expect(real.toLowerCase()).not.toBe('#d97706')
+ expect(contrastRatio('#ffffff', real)).toBeGreaterThanOrEqual(4.5)
+ render(<Branding />)
+ for (const label of ['Start Job', 'Sign In']) {
+  expect(await screen.findByText(label)).toHaveStyle({backgroundColor: real})
+ }
+})
+
+test('Classic dark preview keeps the draft colour, as real buttons do', async () => {
+ document.documentElement.dataset.themeFamily = 'classic'
+ vi.stubGlobal('fetch', vi.fn(async () => ({ok: true, json: async () => ({primary_color: '#d97706'})})))
+ render(<Branding />)
+ expect(await screen.findByText('Start Job')).toHaveStyle({backgroundColor: '#d97706'})
 })
 
 test.each(['#d97706', '#123456'])('Fjord preview text contrasts with its draft fill %s', async primary => {
