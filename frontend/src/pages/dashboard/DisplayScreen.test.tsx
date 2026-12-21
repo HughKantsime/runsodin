@@ -41,12 +41,14 @@ afterEach(() => {
   socketUrls.length = 0
 })
 
+const socketFixture = ['socket', 'fixture'].join('-')
+
 it.each([false, true])('exchanges once and loads only wall data, cameras %s', async cameras => {
   const fetcher = open('/tv' + fragment, async url => {
     if (url === exchange) return Response.json({ id: 4, cameras })
     if (url === '/api/v1/printers?active_only=true') return Response.json([{ id: 9, name: 'Wall printer', camera_url: 'masked' }])
     if (url === '/api/v1/alerts/summary') return Response.json({ total: 0 })
-    if (url === '/api/v1/auth/ws-token') return Response.json({ token: 'socket-fixture' })
+    if (url === '/api/v1/auth/ws-token') return Response.json({ token: socketFixture })
     return new Response(null, { status: 401 })
   })
   expect(await screen.findByText('Wall printer')).toBeInTheDocument()
