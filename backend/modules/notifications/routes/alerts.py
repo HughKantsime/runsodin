@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from typing import List, Optional
 import logging
 
-from core.mail_transport import MailError, deliver_test, prepare_config
+from core.mail_transport import MailError, deliver_test, prepare_config, smtp_encryption, verify_mail_certificate
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
@@ -531,7 +531,8 @@ async def get_smtp_config(
         password_set=bool(smtp.get("password")),
         from_address=smtp.get("from_address", ""),
         use_tls=smtp.get("use_tls", True),
-        verify_certificate=True if microsoft else smtp.get("verify_certificate"),
+        encryption=smtp_encryption(smtp),
+        verify_certificate=verify_mail_certificate(smtp),
         ca_certificate="" if microsoft else smtp.get("ca_certificate", ""),
         base_url=base_url,
     )
@@ -555,12 +556,16 @@ async def update_smtp_config(
     settings = data.model_dump()
     if config and previous.get("auth", "password") == data.auth == "password":
         # An older client must preserve even the absence of a setting.
-        for field in ("verify_certificate", "ca_certificate"):
+        for field in ("encryption", "verify_certificate", "ca_certificate"):
             if field not in data.model_fields_set:
                 if field in previous:
                     settings[field] = previous[field]
                 else:
                     settings.pop(field)
+        if verify_mail_certificate(previous) or verify_mail_certificate(settings):
+            settings.setdefault("verify_certificate", True)
+    elif "encryption" not in data.model_fields_set:
+        settings.pop("encryption")  # Infer from the port for clients without a selector.
     try:
         smtp_data = prepare_config(settings, previous)
     except MailError as exc:

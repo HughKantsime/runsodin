@@ -182,10 +182,11 @@ def test_invalid_settings_never_reach_token_url(admin_api, peers):
 
 
 def test_save_ignores_connection_overrides_and_never_echoes_bad_credentials(admin_api, peers):
-    incoming = dict(M365, tenant_id=OTHER, host=None, port="invalid", use_tls=None)
+    incoming = dict(M365, tenant_id=OTHER, host=None, port="invalid", use_tls=None, encryption="implicit")
     assert admin_api.put("/smtp-config", json=incoming).status_code == 200
     shown = admin_api.get("/smtp-config").json()
     assert (shown["host"], shown["port"], shown["use_tls"]) == ("smtp.office365.com", 587, True)
+    assert shown["encryption"] == "starttls"
     for key in ("client_secret", "password"):
         result = admin_api.put("/smtp-config", json={**M365, key: [RAW]})
         assert result.status_code == 400 and RAW not in result.text
@@ -248,7 +249,7 @@ def check_settings(client, db, peers):
     shown = client.get("/smtp-config").json()
     assert shown == dict(enabled=True, auth="microsoft365", tenant_id=M365["tenant_id"], client_id=APP,
                          username=M365["username"], from_address=M365["username"], password_set=False,
-                         verify_certificate=True, ca_certificate="",
+                         encryption="starttls", verify_certificate=True, ca_certificate="",
                          client_secret_set=True, host="smtp.office365.com", port=587, use_tls=True, base_url="")
     assert client.put("/smtp-config", json=blank).status_code == 200
     assert stored()["client_secret"] == secret
@@ -320,8 +321,8 @@ def test_diagnostics_and_itar(admin_api, notif_env, peers, monkeypatch):
 
 @pytest.mark.parametrize("settings", [
     PASSWORD, dict(PASSWORD, verify_certificate=True), dict(PASSWORD, verify_certificate=False),
-    dict(M365, verify_certificate=False),
-], ids=["legacy", "checked", "unchecked", "microsoft365"])
+    dict(M365, verify_certificate=False), dict(PASSWORD, encryption="implicit", port=2465),
+], ids=["legacy", "checked", "unchecked", "microsoft365", "implicit"])
 def test_all_five_senders(admin_api, notif_env, peers, settings):
     from modules.notifications import channels, alert_dispatcher
     from modules.organizations import routes_users, routes_auth
@@ -342,6 +343,14 @@ def test_all_five_senders(admin_api, notif_env, peers, settings):
     if settings.get("auth") != "microsoft365":
         assert not peers.requests
         login = ("login", settings["username"], settings["password"])
+        if settings.get("encryption") == "implicit":
+            assert peers.events == [login] * 5
+            assert len(peers.connections) == 5
+            for i, (host, port, options) in enumerate(peers.connections):
+                assert (host, port) == ("relay.example", 2465)
+                assert options["implicit"] and options["context"].check_hostname
+                assert options.get("timeout") == (None if i == 2 else 10)
+            return
         if settings.get("verify_certificate"):
             assert len(peers.events) == 20
             for i in range(0, 20, 4):

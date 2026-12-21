@@ -47,6 +47,7 @@ def prepare_config(config, previous):
     same_method = previous.get("auth", "password") == config["auth"]
     if microsoft:
         config.pop("password", None)
+        config.pop("encryption", None)
         config.pop("verify_certificate", None)
         config.pop("ca_certificate", None)
         config.update(host=MICROSOFT_HOST, port=587, use_tls=True)
@@ -174,6 +175,20 @@ def _certificate_error(code):
     return "The mail server's certificate could not be checked."
 
 
+def smtp_encryption(config):
+    if config.get("auth") == "microsoft365":
+        return "starttls"
+    return config.get("encryption", "implicit" if config.get("port") in (465, "465") else "starttls")
+
+
+def verify_mail_certificate(config):
+    if config.get("auth") == "microsoft365":
+        return True
+    # Only legacy STARTTLS retains the old unchecked default.
+    implicit = config.get("use_tls", True) and smtp_encryption(config) == "implicit"
+    return config.get("verify_certificate", True if implicit else None)
+
+
 def _open_mail(config, timeout):
     microsoft = config.get("auth", "password") == "microsoft365"
     if microsoft:
@@ -182,17 +197,25 @@ def _open_mail(config, timeout):
     else:
         tls = config.get("use_tls", True)
         host, port = config["host"], config.get("port", 587 if tls else 25)
-    server = None
-    failure = "Could not connect to the mail server."
+    implicit = tls and smtp_encryption(config) == "implicit"
+    server = context = None
+    tls_failure = "Could not start a secure connection to the mail server (TLS)."
+    failure = tls_failure
     try:
         options = {} if timeout is None else {"timeout": timeout}
+        if tls and verify_mail_certificate(config):
+            context = ssl.create_default_context()
+            if not microsoft and config.get("ca_certificate"):
+                context.load_verify_locations(cadata=config["ca_certificate"])
+        if implicit:
+            options["implicit"] = True
+            if context is not None:
+                options["context"] = context
+        failure = "Could not connect to the mail server."
         server = itar_connect.smtp_connection(host, port, **options)
-        if tls:
-            failure = "Could not start a secure connection to the mail server (TLS)."
-            if microsoft or config.get("verify_certificate"):
-                context = ssl.create_default_context()
-                if not microsoft and config.get("ca_certificate"):
-                    context.load_verify_locations(cadata=config["ca_certificate"])
+        if tls and not implicit:
+            failure = tls_failure
+            if context is not None:
                 server.ehlo()
                 server.starttls(context=context)
                 server.ehlo()
@@ -213,6 +236,8 @@ def _open_mail(config, timeout):
             raise
         if isinstance(exc, ssl.SSLCertVerificationError):
             failure = _certificate_error(getattr(exc, "verify_code", None))
+        elif implicit and isinstance(exc, ssl.SSLError):
+            failure = tls_failure
         raise MailError(failure) from None
 
 

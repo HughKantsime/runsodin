@@ -121,6 +121,26 @@ def test_starttls_sends_the_host_name_not_the_address(itar_on, connections, monk
     assert names == ["mail.plant.example"]
 
 
+def test_implicit_tls_wraps_checked_address_before_greeting(itar_on, connections, monkeypatch):
+    resolver = Resolver(monkeypatch, (PRIVATE,), (PUBLIC,))
+    names = []
+
+    class Context:
+        def wrap_socket(self, sock, server_hostname=None):
+            names.append(server_hostname)
+            assert connections == [(PRIVATE, 465)]
+            return FakeSocket(b"220 secure mail ready\r\n")
+
+    server = itar_connect.smtp_connection("mail.plant.example", 465, implicit=True, context=Context())
+    assert isinstance(server, itar_connect.smtplib.SMTP_SSL)
+    assert resolver.calls == names == ["mail.plant.example"]
+    with pytest.raises(ItarOutboundBlocked):
+        server.connect("elsewhere.example.com", 465)
+    with pytest.raises(ItarOutboundBlocked):
+        itar_connect.smtp_connection("mail.plant.example", 465, implicit=True, context=Context())
+    assert connections == [(PRIVATE, 465)]
+
+
 @pytest.mark.parametrize("answer", [(PUBLIC,), (PRIVATE, PUBLIC)])
 def test_mail_to_a_public_or_mixed_answer_is_refused_before_any_socket(itar_on, connections, monkeypatch, answer):
     Resolver(monkeypatch, answer)

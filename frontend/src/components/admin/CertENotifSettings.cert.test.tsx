@@ -5,6 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as permissions from '../../permissions'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import OrgManager from './OrgManager'
 import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import WebhookSettings from './WebhookSettings'
@@ -243,6 +245,73 @@ const pemLabel = 'Certificate authority certificate (PEM)'
 const warning = "ODIN is not checking your mail server's certificate, so someone on your network could pose as it and read the mail password."
 const lastSmtpSave = () => calls.filter(c => c.path === '/smtp-config' && c.method === 'PUT').pop()!.body
 
+test('SMTP encryption uses the saved mode, including on a custom port, and requires saving before testing', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, encryption: 'implicit' },
+    'PUT /smtp-config': { status: 'ok' }, 'POST /alerts/test-email': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByRole('combobox', { name: 'Encryption' })
+  expect(mode).toHaveDisplayValue('Implicit TLS')
+  expect(mode).toHaveAccessibleDescription(/STARTTLS.*587.*465/)
+  expect(within(mode).getAllByRole('option')).toHaveLength(2)
+  const send = screen.getByRole('button', { name: 'Send Test Email' })
+  for (const encryption of ['starttls', 'implicit']) {
+    fireEvent.change(mode, { target: { value: encryption } })
+    expect(send).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+    await waitFor(() => expect(send).toBeEnabled())
+    expect(lastSmtpSave()).toMatchObject({ encryption, port: 2525, use_tls: true })
+  }
+  fireEvent.click(send)
+  await waitFor(() => expect(calls.some(c => c.path === '/alerts/test-email')).toBe(true))
+})
+
+test('legacy port 465 selects implicit TLS and a test failure explains TLS in the chosen language', async () => {
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  try {
+    wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, port: 465, encryption: undefined } })
+    render(<I18nProvider localOnly><NotificationsTab /></I18nProvider>)
+    expect(await screen.findByLabelText('Verschlüsselung')).toHaveValue('implicit')
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      detail: 'Could not start a secure connection to the mail server (TLS).',
+    }), { status: 502, headers: { 'Content-Type': 'application/json' } }))
+    fireEvent.click(screen.getByRole('button', { name: /Test-E-Mail senden/i }))
+    expect(await screen.findByText(/sichere Verbindung.*TLS/)).toBeVisible()
+  } finally {
+    localStorage.removeItem('odin-locale')
+  }
+})
+
+test('choosing implicit TLS checks certificates unless the administrator opted out', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, verify_certificate: null },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  const check = screen.getByLabelText(certificateLabel)
+  expect(check).not.toBeChecked()
+  fireEvent.change(mode, { target: { value: 'implicit' } })
+  expect(check).toBeChecked()
+  fireEvent.click(check)
+  fireEvent.change(mode, { target: { value: 'starttls' } })
+  fireEvent.change(mode, { target: { value: 'implicit' } })
+  expect(check).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave()).toMatchObject({ encryption: 'implicit', verify_certificate: false })
+})
+
+test('an existing relay with TLS off keeps its settings on save', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, use_tls: false },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  await screen.findByLabelText('SMTP Host')
+  expect(screen.queryByLabelText('Encryption')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave().use_tls).toBe(false)
+  expect(lastSmtpSave()).not.toHaveProperty('encryption')
+})
+
 test('new mail settings check certificates and let the administrator enter or clear a CA', async () => {
   wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, enabled: false, host: '' },
     'PUT /smtp-config': { status: 'ok' } })
@@ -318,7 +387,7 @@ test('CertENotif: SMTP card shows the stored configuration and saves without res
   const put = calls.find(c => c.method === 'PUT')!
   expect(put.path).toBe('/smtp-config')
   // cert-fix-F: the SMTP card also saves the reset-link base URL (stored value, else this origin).
-  expect(put.body).toEqual({ auth: 'password', use_tls: true, enabled: true, host: 'mail.cert-e.test', port: 2525, username: 'odin', from_address: 'odin@example.test',
+  expect(put.body).toEqual({ auth: 'password', use_tls: true, encryption: 'starttls', enabled: true, host: 'mail.cert-e.test', port: 2525, username: 'odin', from_address: 'odin@example.test',
     base_url: window.location.origin })
 })
 
@@ -405,7 +474,7 @@ test('Microsoft 365 shows local setup commands and saves only the chosen method 
   expect(screen.queryByText(/end of December 2026/)).toBeNull()
   change('SMTP password', 'unused')
   change('Sign in with', 'microsoft365')
-  for (const label of ['SMTP Host', 'Port', 'SMTP password', 'Username', certificateLabel, pemLabel]) expect(screen.queryByLabelText(label)).toBeNull()
+  for (const label of ['SMTP Host', 'Port', 'Encryption', 'SMTP password', 'Username', certificateLabel, pemLabel]) expect(screen.queryByLabelText(label)).toBeNull()
   change('Directory (tenant) ID', 'company.example')
   change('Application (client) ID', applicationId)
   change('Client secret', 'synth-app')
