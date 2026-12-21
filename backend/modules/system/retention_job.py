@@ -44,12 +44,21 @@ def _claim(db, now, zone):
                                VALUES ('data_retention_enabled_at', :value) ON CONFLICT(key) DO NOTHING"""),
                        {"value": json.dumps(now.isoformat())})
             db.commit()
+        else:
+            db.rollback()
         return None
 
+    opted_in = datetime.fromisoformat(json.loads(enabled))
+    if opted_in.tzinfo is None:
+        # The route stores UTC with its offset. A hand-edited time without one is UTC, never server time.
+        opted_in = opted_in.replace(tzinfo=timezone.utc)
+    # A check whose clock was read before the opt-in never runs.
+    if now < opted_in:
+        return None
     zone = zone or farm_zone(db)
     local = now.astimezone(zone)
     # Some clock changes skip 03:00 entirely. Compare the two real instants in farm time.
-    opted_in = datetime.fromisoformat(json.loads(enabled)).astimezone(zone)
+    opted_in = opted_in.astimezone(zone)
     if local.hour < 3 or (opted_in.date(), opted_in.hour) >= (local.date(), 3):
         return None
 

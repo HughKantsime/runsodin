@@ -147,6 +147,43 @@ def test_first_run_uses_local_opt_in_hour(client, review_db, zone, enabled, chec
         assert result["date"] == tomorrow.date().isoformat()
 
 
+def _opt_in_at(client, db, value):
+    client.put(URL, json={"auto_cleanup": True})
+    db.execute(text("UPDATE system_config SET value=:value WHERE key='data_retention_enabled_at'"),
+               {"value": json.dumps(value)})
+    db.commit()
+
+
+def test_opt_in_time_without_offset_is_utc_not_server_time(client, review_db, monkeypatch):
+    """A hand-edited 03:50 with no offset, on a server in Tokyo, is 03:50 UTC: no run that day."""
+    import time
+    from modules.system.retention_job import check_daily
+
+    _opt_in_at(client, review_db, "2026-03-08T03:50:00")
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        now = datetime(2026, 3, 8, 4, tzinfo=timezone.utc)
+        assert check_daily(review_db.get_bind(), clock=lambda: now, zone=UTC) is None
+        now = datetime(2026, 3, 9, 3, tzinfo=timezone.utc)
+        assert check_daily(review_db.get_bind(), clock=lambda: now, zone=UTC)["date"] == "2026-03-09"
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+
+
+def test_check_sampled_before_the_opt_in_never_runs(client, review_db):
+    """Chatham repeats 02:45-03:45 on 5 April 2026. A check that read 03:44 before the clocks went
+    back must not run for an opt-in made at 02:45 after they did."""
+    from modules.system.retention_job import check_daily
+
+    opted_in = datetime.fromisoformat("2026-04-05T02:45+12:45")
+    now = datetime.fromisoformat("2026-04-05T03:44+13:45").astimezone(timezone.utc)
+    assert now < opted_in
+    _opt_in_at(client, review_db, opted_in.astimezone(timezone.utc).isoformat())
+    assert check_daily(review_db.get_bind(), clock=lambda: now, zone=ZoneInfo("Pacific/Chatham")) is None
+
+
 @pytest.mark.parametrize("hour", [2, 12])
 def test_missing_opt_in_time_waits_for_next_three(client, review_db, hour):
     client.put(URL, json={"auto_cleanup": True})
