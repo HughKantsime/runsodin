@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GeneralTab from './GeneralTab'
 import PrinterModal from '../printers/PrinterModal'
 
-const state = vi.hoisted(() => ({ user: { role: 'admin', group_id: null as number | null }, events: true }))
+const state = vi.hoisted(() => ({ user: { role: 'admin', group_id: null as number | null }, events: true, loading: false }))
 vi.mock('../../permissions', async original => ({ ...await original(), getCurrentUser: () => state.user }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({
-  isPro: state.events, hasFeature: (key: string) => state.events && key === 'mqtt_republish',
+  loading: state.loading, isPro: state.events, hasFeature: (key: string) => state.events && key === 'mqtt_republish',
 }) }))
 
 const path = '/api/config/mqtt-republish'
@@ -18,6 +18,7 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status })
 beforeEach(() => {
   state.user = { role: 'admin', group_id: null }
   state.events = true
+  state.loading = false
   request.mockReset().mockImplementation(async () => reply(config))
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
     if (url.startsWith(path)) return request(url, options.method ?? 'GET', options.body && JSON.parse(String(options.body)))
@@ -62,6 +63,27 @@ it('loads the saved connection, previews current topics and sends only changed f
   await panel.findByText('Settings saved!')
   expect(request).toHaveBeenLastCalledWith(path, 'PUT', { topic_prefix: 'new', use_tls: false })
   expect(save).toBeDisabled()
+})
+
+it('saves trimmed connection fields and uses those exact values for the next test', async () => {
+  request.mockResolvedValueOnce(reply({ ...config, password: '' }))
+  const panel = await open()
+  const fields = { host: 'new.test', username: 'new operator', topic_prefix: 'new/' }
+  edit(panel.getByLabelText('Host'), '  new.test ')
+  edit(panel.getByLabelText('Username'), ' new operator  ')
+  edit(panel.getByLabelText('Topic prefix'), ' new/ ')
+  request.mockResolvedValueOnce(reply({ status: 'ok' }))
+  fireEvent.click(panel.getByText('Save'))
+  await panel.findByText('Settings saved!')
+  expect(request).toHaveBeenLastCalledWith(path, 'PUT', fields)
+  expect(panel.getByLabelText('Host')).toHaveValue(fields.host)
+  expect(panel.getByLabelText('Username')).toHaveValue(fields.username)
+  expect(panel.getByLabelText('Topic prefix')).toHaveValue(fields.topic_prefix)
+  expect(panel.getByText('Save')).toBeDisabled()
+  request.mockResolvedValueOnce(reply({ success: true }))
+  fireEvent.click(panel.getByText('Test connection'))
+  await panel.findByText('Connection successful!')
+  expect(request).toHaveBeenLastCalledWith(path + '/test', 'POST', { ...fields, port: config.port, use_tls: true })
 })
 
 it('blocks the mask, changes a password, and removes it only on explicit request', async () => {
@@ -147,6 +169,25 @@ it('retries a failed load and tests a newly saved broker without sending a passw
   })
 })
 
+it('explains a successful test with the broker off until the switch is saved on', async () => {
+  request.mockResolvedValueOnce(reply({ ...config, password: '' }))
+  const panel = await open()
+  const note = 'The broker answers, but ODIN sends nothing to it until you switch this on.'
+  async function testConnection() {
+    request.mockResolvedValueOnce(reply({ success: true }))
+    fireEvent.click(panel.getByText('Test connection'))
+    await waitFor(() => expect(panel.getByRole('status')).toHaveTextContent('Connection successful!'))
+  }
+  await testConnection()
+  expect(panel.getByRole('status')).toHaveTextContent(note)
+  fireEvent.click(panel.getByRole('switch', { name: /smart plugs/i }))
+  request.mockResolvedValueOnce(reply({ status: 'ok' }))
+  fireEvent.click(panel.getByText('Save'))
+  await panel.findByText('Settings saved!')
+  await testConnection()
+  expect(panel.getByRole('status')).not.toHaveTextContent(note)
+})
+
 it('keeps the draft after save failure and never displays server text containing a password', async () => {
   request.mockResolvedValueOnce(reply({ ...config, password: '' }))
   const panel = await open()
@@ -157,6 +198,17 @@ it('keeps the draft after save failure and never displays server text containing
   await panel.findByText('Save failed')
   expect(document.body).not.toHaveTextContent(replacement)
   expect(panel.getByText('Save')).toBeEnabled()
+})
+
+it('disables the switches without suggesting an upgrade or a plug-only plan while the license loads', async () => {
+  state.events = false
+  state.loading = true
+  const panel = await open()
+  expect(panel.queryByText('Enterprise')).toBeNull()
+  expect(panel.queryByText('Enable MQTT smart plugs')).toBeNull()
+  const switches = panel.getAllByRole('switch')
+  expect(switches.length).toBeGreaterThanOrEqual(2)
+  for (const toggle of switches) expect(toggle).toBeDisabled()
 })
 
 it.each([true, false])('the shared switch controls plugs with event entitlement %s', async licensed => {
@@ -185,14 +237,35 @@ it.each([{ role: 'admin', group_id: 3 }, { role: 'operator', group_id: null }])(
   expect(request).not.toHaveBeenCalled()
 })
 
-it.each([null, 3])('shows the MQTT plug hint and links only for platform admins (group %s)', async group_id => {
-  state.user.group_id = group_id
-  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={{ id: 7, name: 'Printer', slot_count: 1, api_type: 'moonraker' }} />)
-  const hint = 'MQTT plugs need the MQTT broker set in Settings'
+const hint = 'MQTT plugs need the MQTT broker set in Settings'
+async function selectMqttPlug() {
+  await act(async () => {
+    render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={{ id: 7, name: 'Printer', slot_count: 1, api_type: 'moonraker' }} />)
+  })
   expect(screen.queryByText(hint)).toBeNull()
-  fireEvent.change(screen.getByRole('option', { name: 'MQTT Plug' }).closest('select')!, { target: { value: 'mqtt' } })
-  const line = screen.getByText(hint)
-  if (group_id === null) expect(line.closest('a')).toHaveAttribute('href', '/settings?tab=general#settings-mqtt')
-  else expect(line.closest('a')).toBeNull()
+  expect(request).not.toHaveBeenCalled()
+  await act(async () => { edit(screen.getByRole('option', { name: 'MQTT Plug' }).closest('select')!, 'mqtt') })
+}
+
+it('opens Settings in a new tab for a platform admin without a saved broker host', async () => {
+  request.mockResolvedValueOnce(reply({ ...config, host: '' }))
+  await selectMqttPlug()
+  const link = screen.getByRole('link', { name: hint + ' (opens a new tab)' })
+  expect(link).toHaveAttribute('href', '/settings?tab=general#settings-mqtt')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(request).toHaveBeenCalledExactlyOnceWith(path, 'GET', undefined)
+})
+
+it('checks the host only for an MQTT plug and hides the hint when a broker is saved', async () => {
+  await selectMqttPlug()
+  expect(request).toHaveBeenCalledExactlyOnceWith(path, 'GET', undefined)
+  expect(screen.queryByText(/MQTT plugs need/)).toBeNull()
+})
+
+it.each([{ role: 'admin', group_id: 3 }, { role: 'operator', group_id: null }])('shows plain MQTT guidance without reading settings for $role in group $group_id', async user => {
+  state.user = user
+  await selectMqttPlug()
+  expect(screen.getByText(hint).closest('a')).toBeNull()
   expect(request).not.toHaveBeenCalled()
 })

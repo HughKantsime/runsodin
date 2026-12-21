@@ -57,7 +57,10 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
   const [pending, setPending] = useState<'save' | 'test' | null>(null)
   const [message, setMessage] = useState('')
 
-  const values = { ...draft, port: Number(draft.port) }
+  const values = {
+    ...draft, port: Number(draft.port), host: draft.host.trim(),
+    username: draft.username.trim(), topic_prefix: draft.topic_prefix.trim(),
+  }
   const badPort = !/^\d+$/.test(draft.port) || values.port < 1 || values.port > 65535
   const badPassword = password === mask || (action === 'change' && !password)
   const changes: Partial<MqttBrokerConfig> = Object.fromEntries(
@@ -66,7 +69,7 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
   if (action === 'remove') changes.password = ''
   else if (password && !badPassword) changes.password = password
   const dirty = Object.keys(changes).length > 0 || action !== 'keep' || badPassword
-  const prefix = draft.topic_prefix.replace(/\/+$/, '')
+  const prefix = values.topic_prefix.replace(/\/+$/, '')
   const needsPassword = hasPassword && Boolean(saved.username)
   const canTest = !dirty && !!saved.host.trim() && !badPort && (!needsPassword || (!!testPassword && testPassword !== mask))
 
@@ -79,7 +82,8 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
   function passwordAction(next: typeof action) {
     setAction(next)
     setPassword('')
-    update({})
+    setMessage('')
+    setTestPassword('')
   }
 
   async function save() {
@@ -92,6 +96,7 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
         return
       }
       setSaved(values)
+      setDraft({ ...values, port: draft.port })
       if (changes.password !== undefined) setHasPassword(Boolean(changes.password))
       passwordAction('keep')
       setMessage('general.settings_saved')
@@ -145,14 +150,15 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
           </div>
         )}
         <Input label={t('mqtt.prefix')} value={draft.topic_prefix} onChange={e => update({ topic_prefix: e.target.value })} />
-        <Switch role="switch" label={t('mqtt.tls')} checked={draft.use_tls} onChange={e => update({ use_tls: e.target.checked })} />
+        <Switch role="switch" label={t('mqtt.tls')} checked={draft.use_tls} disabled={license.loading}
+          onChange={e => update({ use_tls: e.target.checked })} />
       </div>
       {/* One backend flag enables plug commands and, on Enterprise, event publishing together. */}
-      <Switch role="switch" label={events ? t('mqtt.both') : t('mqtt.plugs')} checked={draft.enabled}
+      <Switch role="switch" label={license.loading ? t('mqtt.title') : events ? t('mqtt.both') : t('mqtt.plugs')} checked={draft.enabled}
         disabled={license.loading} onChange={e => update({ enabled: e.target.checked })} />
       {!events && <>
         <Switch role="switch" label={t('mqtt.publish')} checked={false} disabled />
-        <RequiresLicense tier={t('license.enterprise')} what={t('mqtt.events')} />
+        {!license.loading && <RequiresLicense tier={t('license.enterprise')} what={t('mqtt.events')} />}
       </>}
       <div className="text-xs text-[var(--brand-text-secondary)]">
         <p>{t('mqtt.topics')}</p>
@@ -172,7 +178,10 @@ function BrokerForm({ initial }: { initial: MqttBrokerConfig }) {
         <Button disabled={!dirty || badPort || badPassword} onClick={save}>{pending === 'save' ? t('common.saving') : t('common.save')}</Button>
         <Button variant="secondary" disabled={!canTest} onClick={test}>{pending === 'test' ? t('setupPrinter.testing') : t('mqtt.test')}</Button>
       </div>
-      <p role="status">{message && t(message)}</p>
+      <p role="status">
+        {message && t(message)}
+        {message === 'general.connection_successful' && !saved.enabled && <span className="block">{t('mqtt.test_disabled')}</span>}
+      </p>
     </fieldset>
   )
 }

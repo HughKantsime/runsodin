@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useId, type FormEvent, type KeyboardEvent 
 import { Lock, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { printers, getPlugConfig } from '../../api'
+import { mqttBroker } from '../../api/system'
 import type { CameraSearchReason } from '../../api/printers'
 import type { ApiError } from '../../api/client'
 import type { PlugConfig } from '../../types'
@@ -131,11 +132,24 @@ function lookupBedSize(modelStr: string): [number, number] | null {
 function MqttPlugHint() {
   const { t } = useTranslation()
   const user = getCurrentUser()
-  const hint = t('mqtt.plug_hint')
+  const isSuperadmin = user?.role === 'admin' && user.group_id == null
+  const [missingHost, setMissingHost] = useState(false)
+  useEffect(() => {
+    if (!isSuperadmin) return
+    let cancelled = false
+    mqttBroker.get().then(({ host }) => {
+      if (!cancelled) setMissingHost(host.trim() === '')
+    }).catch(() => { /* An unavailable setting doesn't mean the host is missing. */ })
+    return () => { cancelled = true }
+  }, [isSuperadmin])
+
+  if (isSuperadmin && !missingHost) return null
   return <p className="text-xs text-[var(--brand-text-secondary)] [overflow-wrap:anywhere]">
-    {user?.role === 'admin' && user.group_id == null
-      ? <a className="underline" href="/settings?tab=general#settings-mqtt">{hint}</a>
-      : hint}
+    {isSuperadmin
+      ? <a className="underline" href="/settings?tab=general#settings-mqtt" target="_blank" rel="noopener noreferrer">
+          {t('mqtt.plug_link')}
+        </a>
+      : t('mqtt.plug_hint')}
   </p>
 }
 
