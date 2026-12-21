@@ -57,6 +57,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Fixed
 
 - Bambu printers now show the right stage name while they prepare a print (homing, nozzle cleaning, bed scan and three others showed the wrong name), and newer stages have names instead of a number.
+- On Bambu printers with a nozzle rack, Sync AMS no longer answers “No AMS data received” while the printer is paused or loading filament.
 - A Bambu printer that is printing no longer shows its stage as Idle, and no longer appears under the Idle filter on the Printers page.
 - When a submission cannot be corrected because a print is being sent, ODIN now says where an administrator can release it.
 - Live updates now come back on their own after the server refuses one connection attempt while you are still signed in.

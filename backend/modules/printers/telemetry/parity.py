@@ -279,7 +279,8 @@ def _compare_fields(v2: PrinterStatus, legacy: LegacyStatus) -> list[ParityDiff]
         # skip — both were uninitialized
         pass
 
-    # stage_code — legacy had STAGE_MAP limited to {0-14, 255, -1}
+    # stage_code — the historical parity baseline predates the shared
+    # stage table, which now includes both 29 and 39.
     if v2.stage_code is not None and v2.stage_code in (29, 39):
         diffs.append(ParityDiff(
             field="stage_code",

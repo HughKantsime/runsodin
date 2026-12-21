@@ -1,9 +1,9 @@
-"""Contract tests for the pure state-machine transition function
+"""Contract tests for the deterministic state-machine transition function
 (T2.5, T2.6, T2.7).
 
 Covers:
 - Bambu → canonical state mapping (including FAILED ≠ IDLE, FINISHED ≠ IDLE)
-- Stage validation (29 and 39 accepted; unknown raises)
+- Stage reporting and bounded warnings for unlisted codes
 - HMS event merging + dedup
 - print_error overlay
 - Connection + heartbeat + degraded events
@@ -14,9 +14,13 @@ Covers:
 from __future__ import annotations
 
 import copy
+import logging
+from dataclasses import replace
 
 import pytest
+from pydantic import ValidationError
 
+from modules.printers.monitors.mqtt_telemetry import STAGE_MAP
 from modules.printers.telemetry.bambu.raw import (
     BambuInfoSection,
     BambuPrintSection,
@@ -35,7 +39,6 @@ from modules.printers.telemetry.state import (
     PrinterStatus,
     StateTransitionEvent,
     UnhandledEventError,
-    UnknownStageError,
 )
 from modules.printers.telemetry.transition import transition
 
@@ -122,6 +125,12 @@ class TestH2DFailureRecoveryArc:
 
 
 class TestStageValidation:
+    @pytest.fixture
+    def warned_codes(self, monkeypatch):
+        codes = set()
+        monkeypatch.setattr("modules.printers.telemetry.transition._warned_stage_codes", codes)
+        return codes
+
     def test_observed_stages_accepted(self):
         """All 10 stages observed in run-2026-04-16."""
         for stg in [-1, 1, 2, 3, 4, 13, 14, 29, 39, 255]:
@@ -130,19 +139,51 @@ class TestStageValidation:
             assert new.stage_code == stg
             assert new.state == PrinterState.PRINTING
 
-    def test_stage_29_works_legacy_stagemap_did_not(self):
-        """Legacy STAGE_MAP in mqtt_telemetry.py only had 0-14, 255, -1 —
-        stage 29 (filament unload during H2D recovery) would have been
-        'Stage 29' fallback. V2 accepts it cleanly."""
+    @pytest.mark.parametrize("code", STAGE_MAP)
+    def test_listed_stage_only_changes_stage_code(self, code, caplog):
+        caplog.set_level(logging.DEBUG)
         prev = PrinterStatus.initial()
-        new, _ = transition(prev, _event({"gcode_state": "RUNNING", "stg_cur": 29}))
-        assert new.stage_code == 29
-        # state is PRINTING, not "Stage 29"
+        report = {"gcode_state": "RUNNING", "mc_percent": 42}
+        expected, changes = transition(prev, _event({**report, "stg_cur": 2}))
+        result = transition(prev, _event({**report, "stg_cur": code}))
+        assert result == (replace(expected, stage_code=code), changes)
+        assert not caplog.records
 
-    def test_unknown_stage_fails_loud(self):
+    def test_unlisted_stage_warns_once_per_code_across_printers(self, caplog, warned_codes):
+        caplog.set_level(logging.DEBUG)
         prev = PrinterStatus.initial()
-        with pytest.raises(UnknownStageError):
-            transition(prev, _event({"gcode_state": "RUNNING", "stg_cur": 999}))
+        for index, code in enumerate((999, 999, 998)):
+            report = {"gcode_state": "RUNNING", "mc_percent": index, "stg_cur": code}
+            prev, _ = transition(prev, _event(report, printer_id=f"printer-{index}"))
+            assert prev.state == PrinterState.PRINTING
+            assert prev.stage_code == code
+            assert prev.progress_percent == index
+            assert len(caplog.records) == (1, 1, 2)[index]
+        assert caplog.messages == [
+            "Bambu stage code 999 is not in the stage table",
+            "Bambu stage code 998 is not in the stage table",
+        ]
+        assert all(record.levelno == logging.WARNING for record in caplog.records)
+        assert warned_codes == {999, 998}
+
+    def test_stage_warning_limit_keeps_processing_reports(self, caplog, warned_codes):
+        prev = PrinterStatus.initial()
+        for code in range(1000, 1258):
+            prev, _ = transition(prev, _event({"stg_cur": code}))
+            assert prev.stage_code == code
+        assert len(caplog.records) == 256
+        assert warned_codes == set(range(1000, 1256))
+
+    def test_missing_stage_preserves_previous_code(self, caplog):
+        prev, _ = transition(PrinterStatus.initial(), _event({"stg_cur": "2"}))
+        new, _ = transition(prev, _event({"gcode_state": "RUNNING"}))
+        assert new.stage_code == 2
+        assert not caplog.records
+
+    @pytest.mark.parametrize("value", ["invalid", 2.5, True])
+    def test_invalid_stage_still_fails_validation(self, value):
+        with pytest.raises(ValidationError, match="stg_cur"):
+            _event({"stg_cur": value})
 
 
 class TestPrintErrorOverlay:

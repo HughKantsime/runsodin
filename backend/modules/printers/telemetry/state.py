@@ -139,13 +139,3 @@ class UnhandledEventError(RuntimeError):
     This is fail-loud. There is no fallback behavior; adding a new event
     kind means adding a new case to the match statement.
     """
-
-
-class UnknownStageError(RuntimeError):
-    """Raised when a Bambu `stg_cur` value is not in the known stage map.
-
-    Legacy STAGE_MAP (in `monitors/mqtt_telemetry.py`) covers 0-14 +
-    255 + -1 but the captures show 29 and 39 in use on H2D recovery.
-    The V2 mapping is the complete observed set; values outside it
-    raise so the observer surfaces the gap.
-    """
