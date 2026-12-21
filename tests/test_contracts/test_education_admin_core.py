@@ -746,6 +746,7 @@ def test_user_tenant_change_guard_covers_composite_user_references(
 def test_ws_token_contains_live_capability_snapshot(
     education_db: Session, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from unittest.mock import AsyncMock
     import jwt
     from core import auth as auth_module
     from core import db as core_db
@@ -779,18 +780,21 @@ def test_ws_token_contains_live_capability_snapshot(
         **principal,
         "_auth_kind": "websocket_token",
         "_capability_snapshot_id": payload["capability_snapshot_id"],
+        "_license_allowed": True,
     }
+    monkeypatch.setattr(core_db, "engine", education_db.get_bind())
     monkeypatch.setattr(
         core_db, "SessionLocal", sessionmaker(bind=education_db.get_bind())
     )
-    assert ConnectionManager._education_principal_current(
-        ws_principal, {"education_internal": True, "data": {}}
-    )
+    manager, socket = ConnectionManager(), AsyncMock()
+    manager.active = [(socket, ws_principal)]
+    message = {"education_internal": True, "data": {}}
+    assert _run(manager.broadcast(message)) == 1
+    socket.send_json.assert_awaited_once_with(message)
     education_db.execute(text("UPDATE users SET role='viewer' WHERE id=1"))
     education_db.commit()
-    assert not ConnectionManager._education_principal_current(
-        ws_principal, {"education_internal": True, "data": {}}
-    )
+    assert _run(manager.broadcast(message)) == 0
+    socket.send_json.assert_awaited_once_with(message)
 
 
 def _seed_readiness_class(db, center=10):
