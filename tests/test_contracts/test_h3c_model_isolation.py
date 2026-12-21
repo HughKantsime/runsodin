@@ -170,6 +170,17 @@ def test_command_config_keeps_session_label_and_row_id(monkeypatch, direct):
     assert config.printer_row_id == 199
 
 
+@pytest.mark.parametrize('action,method', [('pause_print', 'pause_print'), ('stop_print', 'stop_print'),
+                                           ('cancel_print', 'stop_print')])
+def test_untyped_rack_can_pause_or_cancel_the_print(action, method, monkeypatch):
+    from modules.printers import route_utils
+    target = SimpleNamespace(id=199, unidentified_rack=True)
+    send = Mock(return_value=True)
+    monkeypatch.setattr(route_utils, '_bambu_command', send)
+    assert route_utils._send_printer_command(target, action)
+    send.assert_called_once_with(target, method)
+
+
 @pytest.mark.parametrize('rack_refusal', [None, 'unsupported_rack_printer'])
 def test_untyped_command_checks_stored_rack_before_bambu(rack_refusal, monkeypatch):
     from modules.printers import printer_models, route_utils
@@ -180,12 +191,12 @@ def test_untyped_command_checks_stored_rack_before_bambu(rack_refusal, monkeypat
     monkeypatch.setattr(printer_models, 'stored_rack_refusal', check)
     monkeypatch.setattr(route_utils, '_bambu_command', send)
 
-    assert route_utils._send_printer_command(target, 'pause_print') is (rack_refusal is None)
+    assert route_utils._send_printer_command(target, 'resume_print') is (rack_refusal is None)
     check.assert_called_once_with(target.id)
     if rack_refusal:
         send.assert_not_called()
     else:
-        send.assert_called_once_with(target, 'pause_print')
+        send.assert_called_once_with(target, 'resume_print')
 
 
 @pytest.mark.parametrize('model', ['P1S', 'H3C'])

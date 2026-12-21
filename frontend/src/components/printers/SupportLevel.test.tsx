@@ -47,6 +47,12 @@ it('renders nothing for an ungated Supported printer without a query client', ()
   expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
 })
 
+it('explains the only available actions for an unidentified rack without an opt-in', () => {
+  mount({ ...bambu, model: 'H3C', unidentified_rack: true })
+  expect(screen.getByRole('note')).toHaveTextContent('ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available.')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
+
 it('lets a platform superadmin turn job sending and controls on', async () => {
   mount(octo)
   fireEvent.click(screen.getByRole('checkbox', { name: 'Allow job sending and controls on this Experimental printer' }))

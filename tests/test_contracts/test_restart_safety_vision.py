@@ -192,24 +192,9 @@ def test_bambu_delta_traffic_preserves_pause_authority_after_grace(guarded_visio
     assert pauses == ['pause']  # reconnect cannot reuse the old explicit state
 
 
-def test_unidentified_rack_auto_pause_stops_before_device_access(guarded_vision, review_db, monkeypatch):
-    from core import crypto
-    thread, _, clock, report, _, _, _ = guarded_vision
-    review_db.execute(text("""UPDATE printers SET api_type='bambu',model=NULL,machine_type=NULL,
-                           installed_nozzles=:nozzles WHERE id=9"""),
-                      {"nozzles": '[{"id":16},{"id":17},{"id":18}]'})
-    review_db.commit()
-    thread._analyzed_frames = 3
-    thread._first_analysis_at = clock[0] - 61
-    report()
-    assert thread._live_printing()
-    monkeypatch.setattr(crypto, 'decrypt', lambda *_: pytest.fail('Reached Bambu command preparation'))
-    thread._auto_pause()
-
-
 @pytest.mark.parametrize('v2', [False, True])
-@pytest.mark.parametrize('model,enabled', [('P1S', False), ('H3C', False), ('H3C', True)])
-def test_auto_pause_survives_identity_lookup_failure(model, enabled, v2, guarded_vision, review_db, monkeypatch):
+@pytest.mark.parametrize('model,enabled', [('P1S', False), ('H3C', False), ('H3C', True), (None, False)])
+def test_auto_pause_with_unidentified_rack_or_identity_lookup_failure(model, enabled, v2, guarded_vision, review_db, monkeypatch):
     import json
     from unittest.mock import Mock
     from core import crypto, db
@@ -219,6 +204,9 @@ def test_auto_pause_survives_identity_lookup_failure(model, enabled, v2, guarded
 
     thread, _, clock, report, _, _, _ = guarded_vision
     review_db.execute(text("UPDATE printers SET api_type='bambu',model=:model,api_host='127.0.0.1' WHERE id=9"), {'model': model})
+    if model is None:
+        review_db.execute(text('UPDATE printers SET machine_type=NULL,installed_nozzles=:rows WHERE id=9'),
+                          {'rows': '[{"id":16},{"id":17},{"id":18}]'})
     if enabled:
         from tests.test_contracts.test_printer_support_levels import opt_in
         opt_in(review_db, 9)
@@ -237,7 +225,8 @@ def test_auto_pause_survives_identity_lookup_failure(model, enabled, v2, guarded
     adapter = BambuCommandAdapter if v2 else BambuPrinter
     monkeypatch.setattr(adapter, 'start' if v2 else 'connect', connect)
     monkeypatch.setattr(adapter, 'stop' if v2 else 'disconnect', lambda self: None)
-    monkeypatch.setattr(db, 'engine', Mock(connect=Mock(side_effect=RuntimeError('store unavailable'))))
+    engine = review_db.get_bind() if model is None else Mock(connect=Mock(side_effect=RuntimeError('store unavailable')))
+    monkeypatch.setattr(db, 'engine', engine)
     thread._auto_pause()
     wire.publish.assert_called_once()
     assert json.loads(wire.publish.call_args.args[1])['print']['command'] == 'pause'

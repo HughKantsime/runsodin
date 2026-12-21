@@ -48,7 +48,7 @@ function useControlState() {
           if (!stop.inFlight) lastStops.current.delete(id)
         }
         setListError(false)
-        setPrinters(data.filter((p: Printer) => !p.unidentified_rack && (p.pending_control || (isOnline(p) && controlActivity(p)))))
+        setPrinters(data.filter((p: Printer) => p.pending_control || (isOnline(p) && controlActivity(p))))
       } catch {
         if (!active || request !== sequence) return
         setListError(true)

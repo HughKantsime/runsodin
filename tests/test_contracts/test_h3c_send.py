@@ -706,8 +706,14 @@ def test_control_commands_at_publish_boundary(target, review_db, protocol):
     review_db.execute(text('UPDATE printers SET model=NULL,machine_type=NULL WHERE id=59'))
     review_db.commit()
     sender._client.reset_mock()
-    assert not any(cmd() for cmd in (*actions, sender.pause_print, sender.stop_print))
+    assert not any(cmd() for cmd in actions)
+    assert not sender._publish({'print': {'command': 'stop'}, 'system': {'command': 'ledctrl'}})
+    assert not sender._publish({'print': {'command': 'pause', 'param': 'M355 S1'}})
+    assert not sender._publish({'print': {'command': 'cancel_print'}})
     sender._client.publish.assert_not_called()
+    assert sender.pause_print() and sender.stop_print()
+    assert [json.loads(c.args[1]) for c in sender._client.publish.call_args_list] == [
+        {'print': {'sequence_id': '0', 'command': cmd}} for cmd in ('pause', 'stop')]
 
 
 @pytest.mark.parametrize('change', ['retained', 'sequence', 'file', 'topic', 'command', 'unknown_result', 'telemetry'])
@@ -1069,12 +1075,12 @@ def test_live_h3c_controls_with_lagging_row(target, review_db, protocol, by_endp
 
 
 @pytest.mark.parametrize('api_type', [None, 'Bambu', ' bambu '])
-def test_lagging_rack_row_needs_live_identity_for_controls(target, review_db, api_type):
+def test_lagging_rack_row_needs_live_identity_for_resume(target, review_db, api_type):
     from modules.printers.printer_models import stored_rack_refusal
     review_db.execute(text('UPDATE printers SET api_type=:api_type,model=NULL,machine_type=NULL WHERE id=59'),
                       {'api_type': api_type})
     review_db.commit()
-    for command in ('pause', 'stop'):
+    for command in ('resume', 'print_speed'):
         payload = {'print': {'command': command}}
         assert stored_rack_refusal(59, payload=payload, known_h3c=False).startswith('unsupported_rack_printer:')
         assert stored_rack_refusal(59, payload=payload, known_h3c=True) is None

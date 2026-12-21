@@ -372,7 +372,14 @@ def identified_h3c(printer):
     return printer_rack(printer) == RACK_LAYOUTS['H3C']
 
 
-def rack_printer_refusal(printer):
+def is_print_safety_command(action, *, wire=False):
+    """Only pause and stop the current print. MQTT accepts no adapter aliases."""
+    return action in ('pause', 'stop') or (not wire and action in ('pause_print', 'stop_print', 'cancel_print'))
+
+
+def rack_printer_refusal(printer, action=None):
+    if is_print_safety_command(action):
+        return None
     flagged = printer.get('unidentified_rack') if isinstance(printer, Mapping) else getattr(printer, 'unidentified_rack', False)
     if flagged or (is_h3c_printer(printer) and not identified_h3c(printer)):
         return 'unsupported_rack_printer: Identify the rack printer model before sending jobs or controls.'
@@ -395,6 +402,9 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
         section, fields = next(iter(payload.items()))
         if isinstance(fields, dict):
             command = (section, fields.get('command'))
+            if (section == 'print' and fields.keys() <= {'command', 'sequence_id'}
+                    and is_print_safety_command(fields.get('command'), wire=True)):
+                return None
             if command in (('pushing', 'pushall'), ('info', 'get_version')):
                 return None
             if allow_print_start and command == ('print', 'project_file') and not known_h3c:

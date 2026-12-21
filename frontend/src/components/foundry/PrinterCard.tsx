@@ -73,7 +73,7 @@ export default function PrinterCard({ printer, alertMessage, job, next, now, chi
   const controls = usePrintControls()
   return <article className="f-card" aria-label={printer.nickname || printer.name}>
     <div className="f-row"><div className="f-printer-heading">{selection}<div><h2><Link to={`/printers/${printer.id}`}>{printer.nickname || printer.name}</Link></h2><p className="f-secondary">{[printer.model, feed(printer)].filter(Boolean).join(' · ')}</p></div></div><PrinterStatusBadge localized printer={printer} /></div>
-    {slotVariant === 'compact' && isP3C(printer) && <><SupportLevelBadge printer={printer} /><ExperimentalOptIn printer={printer} /></>}
+    {slotVariant === 'compact' && (isP3C(printer) || printer.unidentified_rack) && <><SupportLevelBadge printer={printer} /><ExperimentalOptIn printer={printer} /></>}
     {statusDetail}
     <ActiveHms printer={printer} noticesOnly={slotVariant === 'compact'} faultsShownWithActions={hasFault && faultActionsOnline(printer, controls?.printers)} />
     {job && <p className="f-job">{displayName(job, t('common.unnamed_print'))}</p>}

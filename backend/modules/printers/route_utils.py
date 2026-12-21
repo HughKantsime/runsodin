@@ -22,7 +22,7 @@ from typing import Optional
 
 from core import license_lock
 import core.crypto as crypto
-from modules.printers.printer_models import identified_h3c
+from modules.printers.printer_models import identified_h3c, is_print_safety_command, rack_printer_refusal
 from modules.printers.bambu_chamber_camera import (
     BAMBU_CHAMBER_CAMERA_MODELS, SOURCE as CHAMBER_CAMERA_SOURCE, chamber_source,
 )
@@ -585,7 +585,6 @@ def sync_go2rtc_config_raw():
 # ====================================================================
 
 _ALLOWED_COMMANDS = frozenset({"pause_print", "resume_print", "stop_print", "cancel_print"})
-_SAFETY_COMMANDS = frozenset({"pause_print", "stop_print", "cancel_print"})
 
 def _call_adapter_method(adapter, action: str, *args):
     """Dispatch an allowed command to an adapter via explicit allowlist."""
@@ -718,11 +717,11 @@ def _send_printer_command(printer, action: str) -> bool:
             return True
         except Refusal:
             return False
-    if action not in _SAFETY_COMMANDS and command_refusal(printer, action):
+    safety = is_print_safety_command(action)
+    if not safety and command_refusal(printer, action):
         log.warning("Printer command %s refused: Experimental printer without opt-in", action)
         return False
-    from modules.printers.printer_models import rack_printer_refusal
-    if api_type == "anycubic_lan" or (action in _SAFETY_COMMANDS and rack_printer_refusal(printer)):
+    if api_type == "anycubic_lan":
         return False  # Monitor-only: never fall through to the Bambu command path.
     if normalize(api_type) == "ultimaker":
         return False  # Part 1 is monitoring only: no write of any kind (pause and stop included) is sent; never the Bambu fallback.
@@ -737,19 +736,21 @@ def _send_printer_command(printer, action: str) -> bool:
     elif api_type == "elegoo":
         return _elegoo_command(printer, action)
     else:
-        if api_type is None:
+        if api_type is None and not safety:
             from modules.printers.printer_models import stored_rack_refusal
             if stored_rack_refusal(printer.id):
                 return False
+        if action == "cancel_print" and rack_printer_refusal(printer):
+            # The Bambu adapters expose cancellation as stop_print.
+            action = "stop_print"
         return _bambu_command(printer, action)
 
 def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
     if license_lock.enabled():
         license_lock.require_send(printer.id)
-    from modules.printers.printer_models import rack_printer_refusal
     from modules.printers.support_levels import normalize
-    if rack_printer_refusal(printer) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':
+    if rack_printer_refusal(printer, method_name) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':
         return False
     from modules.printers.telemetry.feature_flag import is_v2_enabled
 

@@ -77,8 +77,8 @@ CONTROL_PROOF = {
 }
 
 
-def require_control_capable_model(printer):
-    reason = rack_printer_refusal(printer)
+def require_control_capable_model(printer, action=None):
+    reason = rack_printer_refusal(printer, action)
     if reason:
         from fastapi import HTTPException
         code, _, message = reason.partition(': ')
@@ -88,7 +88,7 @@ def require_control_capable_model(printer):
 def control_proof(printer, action):
     from modules.printers.dispatch_support import is_kobra_s1
     api_type = normalize(printer.get("api_type") if isinstance(printer, Mapping) else getattr(printer, "api_type", None))
-    if rack_printer_refusal(printer) or api_type == "anycubic_lan" or api_type in MONITOR_ONLY:
+    if rack_printer_refusal(printer, action) or api_type == "anycubic_lan" or api_type in MONITOR_ONLY:
         return "not_working"
     from modules.printers.printer_models import is_p3c
     if is_p3c(printer):
@@ -125,7 +125,9 @@ def support_level(api_type) -> Optional[str]:
     return entry[0] if entry else UNSUPPORTED
 
 
-def support_source(api_type, *, h3c=False) -> Optional[str]:
+def support_source(api_type, *, h3c=False, unidentified_rack=False) -> Optional[str]:
+    if unidentified_rack:
+        return 'ODIN could not identify this rack printer. Only monitoring, Pause and Stop are available.'
     if h3c:
         return ('Job sending, resume and stop were verified on a real Bambu Lab H3C. '
                 'Multi-tool jobs were verified with up to five tools.')
@@ -277,7 +279,7 @@ def command_refusal(printer, action=None) -> Optional[str]:
 
     A Supported type with gated capabilities is refused only for a gated ``action``; with no
     action it is refused unless opted in (the "is it opted in" question)."""
-    reason = rack_printer_refusal(printer)
+    reason = rack_printer_refusal(printer, action)
     if reason:
         return reason
     api_type = getattr(printer, 'api_type', None)
