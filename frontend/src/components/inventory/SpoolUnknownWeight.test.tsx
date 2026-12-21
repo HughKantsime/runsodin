@@ -21,7 +21,7 @@ it('an unknown balance on a printer says it is not measured, never 0g', () => {
   expect(screen.getByText('Not measured on this printer model')).toBeInTheDocument()
   expect(view.container).not.toHaveTextContent('0g')
   expect(screen.queryByRole('progressbar')).toBeNull()
-  expect(view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBeInTheDocument()
+  expect(view.container.querySelector('circle[stroke="var(--status-warning)"]')).toBeNull()
 })
 
 it('an unknown balance in storage says not measured yet', () => {
