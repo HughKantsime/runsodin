@@ -265,18 +265,21 @@ test('SMTP encryption uses the saved mode, including on a custom port, and requi
   await waitFor(() => expect(calls.some(c => c.path === '/alerts/test-email')).toBe(true))
 })
 
-test('legacy port 465 selects implicit TLS and a test failure explains TLS in the chosen language', async () => {
+test.each([
+  ['Could not start a secure connection to the mail server (TLS).', /sichere Verbindung.*TLS/],
+  ['Could not reach the mail server, or it did not start a secure connection (TLS). Check the port and the encryption mode.',
+    /Mailserver.*TLS.*Port.*Verschlüsselung/],
+] as const)('legacy port 465 selects implicit TLS and translates the test failure: %s', async (detail, translated) => {
   await loadLocale('de')
   localStorage.setItem('odin-locale', 'de')
   try {
     wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, port: 465, encryption: undefined } })
     render(<I18nProvider localOnly><NotificationsTab /></I18nProvider>)
     expect(await screen.findByLabelText('Verschlüsselung')).toHaveValue('implicit')
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
-      detail: 'Could not start a secure connection to the mail server (TLS).',
-    }), { status: 502, headers: { 'Content-Type': 'application/json' } }))
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail }),
+      { status: 502, headers: { 'Content-Type': 'application/json' } }))
     fireEvent.click(screen.getByRole('button', { name: /Test-E-Mail senden/i }))
-    expect(await screen.findByText(/sichere Verbindung.*TLS/)).toBeVisible()
+    expect(await screen.findByText(translated)).toBeVisible()
   } finally {
     localStorage.removeItem('odin-locale')
   }
@@ -324,6 +327,34 @@ test.each([true, false])('switching from a saved implicit relay respects whether
   expect(check).toBeChecked()
   fireEvent.change(mode, { target: { value: 'starttls' } })
   expect((check as HTMLInputElement).checked).toBe(!inferred)
+})
+
+test('typing 4650 only selects implicit TLS while the port is 465', async () => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config, port: 587 },
+    'PUT /smtp-config': { status: 'ok' } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  const port = screen.getByLabelText('Port')
+  for (const value of ['4', '46', '465', '4650']) {
+    fireEvent.change(port, { target: { value } })
+    expect(mode).toHaveValue(value === '465' ? 'implicit' : 'starttls')
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Save SMTP' }))
+  await screen.findByText('SMTP saved!')
+  expect(lastSmtpSave()).toMatchObject({ port: 4650, encryption: 'starttls' })
+  fireEvent.change(port, { target: { value: '465' } })
+  expect(mode).toHaveValue('starttls')
+})
+
+test.each(['implicit', 'starttls'])('a stored %s mode stays selected when the port changes', async encryption => {
+  wire({ 'GET /alert-preferences': [], 'GET /smtp-config': { ...adminFixture.smtp_config,
+    port: 2525, encryption, encryption_stored: true } })
+  render(<NotificationsTab />)
+  const mode = await screen.findByLabelText('Encryption')
+  for (const value of ['587', '465', '25']) {
+    fireEvent.change(screen.getByLabelText('Port'), { target: { value } })
+    expect(mode).toHaveValue(encryption)
+  }
 })
 
 test('the usual ports select encryption until the administrator picks a mode', async () => {

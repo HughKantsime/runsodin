@@ -4826,6 +4826,7 @@
   "notify.implicit_tls": "Implicit TLS",
   "notify.smtp_encryption_ports": "STARTTLS usually uses port 587 and implicit TLS uses port 465.",
   "notify.smtp_tls_failed": "Could not start a secure connection to the mail server (TLS).",
+  "notify.smtp_implicit_timeout": "Could not reach the mail server, or it did not start a secure connection (TLS). Check the port and the encryption mode.",
   "notify.smtp_certificate_expired": "The mail server's certificate has expired.",
   "notify.smtp_certificate_name": "The mail server's certificate is for a different name. Use the name on the certificate as the host.",
   "notify.smtp_certificate_issuer": "ODIN does not recognise who issued the mail server's certificate. Add your certificate authority's certificate, or ask whoever runs the mail server.",

@@ -4826,6 +4826,7 @@
   "notify.implicit_tls": "Implizites TLS",
   "notify.smtp_encryption_ports": "STARTTLS verwendet in der Regel Port 587 und implizites TLS Port 465.",
   "notify.smtp_tls_failed": "Es konnte keine sichere Verbindung zum Mailserver hergestellt werden (TLS).",
+  "notify.smtp_implicit_timeout": "Der Mailserver war nicht erreichbar oder hat keine sichere Verbindung (TLS) gestartet. Prüfen Sie den Port und den Verschlüsselungsmodus.",
   "notify.smtp_certificate_expired": "Das Zertifikat des Mailservers ist abgelaufen.",
   "notify.smtp_certificate_name": "Das Zertifikat des Mailservers gilt für einen anderen Namen. Verwenden Sie den Namen im Zertifikat als Hostnamen.",
   "notify.smtp_certificate_issuer": "ODIN erkennt den Aussteller des Mailserverzertifikats nicht. Fügen Sie das Zertifikat Ihrer Zertifizierungsstelle hinzu oder fragen Sie den Betreiber des Mailservers.",

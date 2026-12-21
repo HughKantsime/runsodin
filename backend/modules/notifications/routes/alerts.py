@@ -506,18 +506,16 @@ async def update_alert_preferences(
 # the install's superadmin may read or change them (an org-scoped admin could
 # otherwise redirect every tenant's password-reset mail).
 
-@router.get("/smtp-config")
+@router.get("/smtp-config", response_model_exclude_unset=True)
 async def get_smtp_config(
     current_user: dict = Depends(require_superadmin()),
     db: Session = Depends(get_db)
-):
+) -> SmtpConfigResponse:
     """Get SMTP configuration (superadmin only, password masked)."""
     from core.application_url import configured_base_url
     config = db.query(SystemConfig).filter(SystemConfig.key == "smtp_config").first()
     base_url = configured_base_url(db)
-    if not config:
-        return SmtpConfigResponse(base_url=base_url)
-    smtp = config.value
+    smtp = config.value if config else {}
     microsoft = smtp.get("auth") == "microsoft365"
     response = SmtpConfigResponse(
         enabled=smtp.get("enabled", False),
@@ -532,14 +530,15 @@ async def get_smtp_config(
         from_address=smtp.get("from_address", ""),
         use_tls=smtp_uses_tls(smtp),
         encryption=smtp_encryption(smtp),
-        verify_certificate=verify_mail_certificate(smtp),
+        verify_certificate=verify_mail_certificate(smtp) if config else True,
         ca_certificate="" if microsoft else smtp.get("ca_certificate", ""),
         base_url=base_url,
     )
-    # Keep the effective value for older clients, but let the form recompute
-    # the implicit default when the administrator switches back to STARTTLS.
+    # Send effective values to older clients and flag choices the form can infer.
+    if "encryption" in smtp:
+        response.encryption_stored = True
     if response.encryption == "implicit" and response.verify_certificate and "verify_certificate" not in smtp:
-        return {**response.model_dump(), "verify_certificate_inferred": True}
+        response.verify_certificate_inferred = True
     return response
 
 

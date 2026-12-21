@@ -195,6 +195,8 @@ class SmtpConfigResponse(BaseModel):
     from_address: str = ""
     use_tls: bool = True
     encryption: SmtpEncryption = "starttls"
+    encryption_stored: bool = False
     verify_certificate: Optional[bool] = True
+    verify_certificate_inferred: Optional[bool] = None
     ca_certificate: str = ""
     base_url: str = ""

@@ -241,8 +241,11 @@ def _open_mail(config, timeout):
             raise
         if isinstance(exc, ssl.SSLCertVerificationError):
             failure = _certificate_error(getattr(exc, "verify_code", None))
-        elif implicit and (isinstance(exc, ssl.SSLError) or (server is None and isinstance(exc, TimeoutError))):
+        elif implicit and isinstance(exc, ssl.SSLError):
             failure = tls_failure
+        elif implicit and server is None and isinstance(exc, TimeoutError):
+            failure = ("Could not reach the mail server, or it did not start a secure connection (TLS). "
+                       "Check the port and the encryption mode.")
         raise MailError(failure) from None
 
 

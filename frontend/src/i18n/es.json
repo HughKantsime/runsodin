@@ -4826,6 +4826,7 @@
   "notify.implicit_tls": "TLS implícito",
   "notify.smtp_encryption_ports": "STARTTLS suele usar el puerto 587 y TLS implícito el 465.",
   "notify.smtp_tls_failed": "No se pudo establecer una conexión segura con el servidor de correo (TLS).",
+  "notify.smtp_implicit_timeout": "No se pudo contactar con el servidor de correo o el servidor no inició una conexión segura (TLS). Compruebe el puerto y el modo de cifrado.",
   "notify.smtp_certificate_expired": "El certificado del servidor de correo ha caducado.",
   "notify.smtp_certificate_name": "El certificado del servidor de correo corresponde a otro nombre. Use el nombre del certificado como nombre del servidor.",
   "notify.smtp_certificate_issuer": "ODIN no reconoce al emisor del certificado del servidor de correo. Añada el certificado de su autoridad de certificación o consulte a quien administra el servidor.",

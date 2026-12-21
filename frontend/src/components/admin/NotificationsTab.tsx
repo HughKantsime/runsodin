@@ -19,6 +19,7 @@ import { microsoftMailCommands } from './microsoftMailCommands'
 // The mail endpoints return fixed, customer-safe messages in English.
 function mailError(message: string, t: Translate) {
   if (message === english('notify.smtp_tls_failed')) return t('notify.smtp_tls_failed')
+  if (message === english('notify.smtp_implicit_timeout')) return t('notify.smtp_implicit_timeout')
   if (message === english('notify.smtp_certificate_expired')) return t('notify.smtp_certificate_expired')
   if (message === english('notify.smtp_certificate_name')) return t('notify.smtp_certificate_name')
   if (message === english('notify.smtp_certificate_issuer')) return t('notify.smtp_certificate_issuer')
@@ -204,6 +205,7 @@ export default function NotificationsTab() {
     const loadSmtp = async () => {
       try {
         const data = await smtpConfig.get()
+        setEncryptionChosen(!!data.encryption_stored)
         const verify = data.verify_certificate_inferred ? undefined : data.verify_certificate ?? undefined
         setSavedCertificate({ verify, pem: data.ca_certificate || '' })
         setPasswordSet(!!data.password_set)
@@ -245,7 +247,7 @@ export default function NotificationsTab() {
   }
 
   const editSmtpPort = (port: number) => {
-    if (!encryptionChosen && [465, 587, 25].includes(port)) {
+    if (!encryptionChosen) {
       editSmtp({ port, encryption: port === 465 ? 'implicit' : 'starttls' })
     } else {
       editSmtp({ port })
@@ -275,7 +277,7 @@ export default function NotificationsTab() {
           from_address: from_address.trim() === username.trim() ? '' : from_address.trim() }
           : { from_address: from_address.trim() || username.trim() }) }))
       setSavedCertificate(microsoft ? { verify: true, pem: '' } : { verify: verify_certificate, pem: ca_certificate })
-      if (microsoft) setEncryptionChosen(false)
+      setEncryptionChosen(!microsoft && use_tls)
       setShowSmtpPassword(false)
       setSmtpDirty(false)
       setSmtpSaved(true)

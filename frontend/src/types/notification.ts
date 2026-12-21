@@ -137,6 +137,7 @@ export interface SmtpConfigResponse {
   from_address: string;
   use_tls: boolean;
   encryption?: SmtpConfig['encryption'];
+  encryption_stored?: boolean;
   verify_certificate: boolean | null;
   verify_certificate_inferred?: boolean;
   ca_certificate: string;
