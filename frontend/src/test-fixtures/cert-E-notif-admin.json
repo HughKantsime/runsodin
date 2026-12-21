@@ -25,6 +25,7 @@
     "password_set": true,
     "from_address": "odin@example.test",
     "use_tls": true,
+    "encryption": "starttls",
     "verify_certificate": true,
     "ca_certificate": "",
     "base_url": ""

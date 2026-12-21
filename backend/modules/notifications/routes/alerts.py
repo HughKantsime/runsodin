@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from typing import List, Optional
 import logging
 
-from core.mail_transport import MailError, deliver_test, prepare_config
+from core.mail_transport import MailError, deliver_test, prepare_config, smtp_encryption, smtp_uses_tls, verify_mail_certificate
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
@@ -506,20 +506,18 @@ async def update_alert_preferences(
 # the install's superadmin may read or change them (an org-scoped admin could
 # otherwise redirect every tenant's password-reset mail).
 
-@router.get("/smtp-config")
+@router.get("/smtp-config", response_model_exclude_unset=True)
 async def get_smtp_config(
     current_user: dict = Depends(require_superadmin()),
     db: Session = Depends(get_db)
-):
+) -> SmtpConfigResponse:
     """Get SMTP configuration (superadmin only, password masked)."""
     from core.application_url import configured_base_url
     config = db.query(SystemConfig).filter(SystemConfig.key == "smtp_config").first()
     base_url = configured_base_url(db)
-    if not config:
-        return SmtpConfigResponse(base_url=base_url)
-    smtp = config.value
+    smtp = config.value if config else {}
     microsoft = smtp.get("auth") == "microsoft365"
-    return SmtpConfigResponse(
+    response = SmtpConfigResponse(
         enabled=smtp.get("enabled", False),
         host=smtp.get("host", ""),
         port=smtp.get("port", 587),
@@ -530,11 +528,18 @@ async def get_smtp_config(
         client_secret_set=bool(smtp.get("client_secret")),
         password_set=bool(smtp.get("password")),
         from_address=smtp.get("from_address", ""),
-        use_tls=smtp.get("use_tls", True),
-        verify_certificate=True if microsoft else smtp.get("verify_certificate"),
+        use_tls=smtp_uses_tls(smtp),
+        encryption=smtp_encryption(smtp),
+        verify_certificate=verify_mail_certificate(smtp) if config else True,
         ca_certificate="" if microsoft else smtp.get("ca_certificate", ""),
         base_url=base_url,
     )
+    # Send effective values to older clients and flag choices the form can infer.
+    if "encryption" in smtp:
+        response.encryption_stored = True
+    if response.encryption == "implicit" and response.verify_certificate and "verify_certificate" not in smtp:
+        response.verify_certificate_inferred = True
+    return response
 
 
 # Email notifications are a Pro feature (license_manager.TIERS "email_notifications"):
@@ -555,12 +560,15 @@ async def update_smtp_config(
     settings = data.model_dump()
     if config and previous.get("auth", "password") == data.auth == "password":
         # An older client must preserve even the absence of a setting.
-        for field in ("verify_certificate", "ca_certificate"):
+        for field in ("encryption", "verify_certificate", "ca_certificate"):
             if field not in data.model_fields_set:
                 if field in previous:
                     settings[field] = previous[field]
                 else:
                     settings.pop(field)
+    elif "encryption" not in data.model_fields_set:
+        settings.pop("encryption")  # Infer from the port for clients without a selector.
+    settings["use_tls"] = smtp_uses_tls(settings)
     try:
         smtp_data = prepare_config(settings, previous)
     except MailError as exc:
@@ -591,7 +599,7 @@ async def update_smtp_config(
 
     log_audit(db, "smtp_config_updated", "system", details={
         "auth": smtp_data["auth"], "enabled": smtp_data["enabled"], "host": smtp_data["host"],
-        "verify_certificate": data.auth == "microsoft365" or smtp_data.get("verify_certificate"),
+        "verify_certificate": verify_mail_certificate(smtp_data),
         "ca_certificate_set": bool(smtp_data.get("ca_certificate")),
         "base_url_changed": base_url is not None,
     })

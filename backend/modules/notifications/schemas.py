@@ -129,6 +129,9 @@ class PushSubscriptionCreate(BaseModel):
 
 # ============== SMTP Config Schemas ==============
 
+SmtpEncryption = Literal["starttls", "implicit"]
+
+
 class SmtpConfigBase(BaseModel):
     auth: Literal["password", "microsoft365"] = "password"
     tenant_id: str = ""
@@ -141,6 +144,7 @@ class SmtpConfigBase(BaseModel):
     password: str = Field(default="", repr=False)
     from_address: str = ""
     use_tls: bool = True
+    encryption: SmtpEncryption = "starttls"
     verify_certificate: bool = True
     ca_certificate: str = ""
     # Application URL used in emailed links (password reset). None leaves the
@@ -190,6 +194,9 @@ class SmtpConfigResponse(BaseModel):
     password_set: bool = False
     from_address: str = ""
     use_tls: bool = True
+    encryption: SmtpEncryption = "starttls"
+    encryption_stored: bool = False
     verify_certificate: Optional[bool] = True
+    verify_certificate_inferred: Optional[bool] = None
     ca_certificate: str = ""
     base_url: str = ""

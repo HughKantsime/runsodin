@@ -117,6 +117,7 @@ export interface SmtpConfig {
   password: string;
   from_address: string;
   use_tls: boolean;
+  encryption: 'starttls' | 'implicit';
   verify_certificate?: boolean;
   ca_certificate: string;
   /** Application URL used in emailed links (password reset). */
@@ -135,7 +136,10 @@ export interface SmtpConfigResponse {
   password_set: boolean;
   from_address: string;
   use_tls: boolean;
+  encryption?: SmtpConfig['encryption'];
+  encryption_stored?: boolean;
   verify_certificate: boolean | null;
+  verify_certificate_inferred?: boolean;
   ca_certificate: string;
   base_url: string;
 }

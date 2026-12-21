@@ -8,6 +8,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - Use the Up and Down arrow keys in global search to choose a result, then press Enter to open it.
 - Filter the Print Archive by the day a print finished. The archive now shows times in your farm’s time zone. When an integration sends a date to the archive list, it now means that whole day at the farm.
+- Choose STARTTLS or implicit TLS in email settings to use mail servers that require encryption from the start, usually on port 465.
 - Printer details show the firmware version, when it changed and any update the printer reports.
 - Get one offline alert when several printers with the same connection type stop answering together. It includes recent firmware changes when available.
 - Settle filament use one print at a time from the dashboard or Print Archive. See where each amount came from and how it would change the spool balance before you save.

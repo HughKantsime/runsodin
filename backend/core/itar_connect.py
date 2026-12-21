@@ -79,12 +79,8 @@ def _connect_to_one(addresses, port, timeout, source_address=None):
     raise last_error or OSError("no address to connect to")
 
 
-class _PinnedSMTP(smtplib.SMTP):
-    """smtplib.SMTP whose socket goes to the checked addresses.
-
-    smtplib keeps the host name in `self._host` and passes it to starttls() as the TLS
-    server name, so the name on the certificate is still the configured host.
-    """
+class _PinnedSocket:
+    """Connect to checked addresses while keeping the configured name in self._host."""
 
     def __init__(self, host, port, addresses, **kwargs):
         self._odin_pinned = (str(host), int(port), list(addresses))
@@ -100,16 +96,29 @@ class _PinnedSMTP(smtplib.SMTP):
         return _connect_to_one(addresses, pinned_port, timeout, self.source_address)
 
 
-def smtp_connection(host, port, **kwargs) -> smtplib.SMTP:
-    """smtplib.SMTP(host, port, **kwargs), connected.
+class _PinnedSMTP(_PinnedSocket, smtplib.SMTP):
+    pass
+
+
+class _PinnedSMTPSSL(_PinnedSocket, smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        # SMTP_SSL normally wraps its own TCP socket before reading the greeting.
+        sock = super()._get_socket(host, port, timeout)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
+def smtp_connection(host, port, *, implicit=False, **kwargs) -> smtplib.SMTP:
+    """Return a connected SMTP or SMTP_SSL client.
 
     Under ITAR mode the host is looked up once, refused unless local, and the connection is
     made to that address (ItarOutboundBlocked otherwise, before any socket is opened).
     """
     if not is_itar_mode():
-        return smtplib.SMTP(host, port, **kwargs)
+        client = smtplib.SMTP_SSL if implicit else smtplib.SMTP
+        return client(host, port, **kwargs)
     port = int(port)
-    return _PinnedSMTP(host, port, local_network_addresses(host, port, "smtp"), **kwargs)
+    client = _PinnedSMTPSSL if implicit else _PinnedSMTP
+    return client(host, port, local_network_addresses(host, port, "smtp"), **kwargs)
 
 
 def mqtt_client(host, port, *args, **kwargs):
