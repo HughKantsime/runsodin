@@ -48,7 +48,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- The printer dialog now remembers the smart plug wait time you enter even if you disable “Switch off after a print” before saving.
 - Pause and Stop now work on a Bambu rack printer that ODIN could not identify, and Vigil can pause it. Everything else on such a printer stays monitoring only.
 - Kobra S1 slots now show “Ran out” instead of the old filament colour. If a print needs that slot, ODIN tells you which slot to reload before sending the file.
 - You now also get a Spool Low alert when a spool drops below its own low stock level, if that is higher than your personal level. Inventory warnings use the spool's level.
