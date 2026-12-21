@@ -22,7 +22,7 @@ import {
 
 const HYGROSCOPIC_TYPES = new Set([
   'PA', 'NYLON_CF', 'NYLON_GF', 'PPS', 'PPS_CF',
-  'PETG', 'PETG_CF', 'PC', 'PC_ABS', 'PC_CF', 'TPU', 'PVA',
+  'PETG', 'PCTG', 'PETG_CF', 'PC', 'PC_ABS', 'PC_CF', 'TPU', 'PVA',
 ])
 
 const defaultWeights = { initial_weight_g: 1000, spool_weight_g: 250 }

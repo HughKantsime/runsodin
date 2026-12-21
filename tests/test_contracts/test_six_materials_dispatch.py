@@ -17,7 +17,7 @@ from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_six_materials import SIX, NEGATIVES
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('material', SIX)
+@pytest.mark.parametrize('material', SIX + ('PCTG',))
 def test_six_actual_dispatch_without_durable_evidence(review_db, tmp_path, monkeypatch,
                                                                protocol, material):
     from tests.test_contracts.dispatch_test_support import configure_dispatch
@@ -89,7 +89,8 @@ def test_bambu_final_gate_exact_and_cross_family_both_directions(review_db, monk
     monkeypatch.setattr(gate, 'recheck_admitted', lambda *a, **k: SimpleNamespace(admitted=True))
     monkeypatch.setattr(gate, 'read_runtime_identity', lambda: RUNTIME)
     monkeypatch.setattr(gate, 'revalidate_runtime_identity', lambda _: None)
-    for source, reported in [(m,m) for m in SIX] + NEGATIVES:
+    pctg = [('PCTG', 'PCTG'), ('PC', 'PCTG'), ('PCTG', 'PC')]
+    for source, reported in [(m,m) for m in SIX] + NEGATIVES + pctg:
         def acquired(*a, **k):
             snapshot = RawAMSSnapshot('a'*32, 'c'*32, 1, time.monotonic(), 'b'*64, 1,
                 (RawTrayFact(1,0,0,reported,'reported'),), True)

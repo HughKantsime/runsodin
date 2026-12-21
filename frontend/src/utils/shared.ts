@@ -80,7 +80,7 @@ export function fanSpeedDisplay(apiType: string | null | undefined, raw: number 
 }
 
 const MATERIAL_NAMES = {
-  empty: 'Empty', Unknown: 'Unknown', PLA: 'PLA', PETG: 'PETG', ABS: 'ABS', ASA: 'ASA', TPU: 'TPU', PA: 'PA', PC: 'PC', PVA: 'PVA',
+  empty: 'Empty', Unknown: 'Unknown', PLA: 'PLA', PETG: 'PETG', PCTG: 'PCTG', ABS: 'ABS', ASA: 'ASA', TPU: 'TPU', PA: 'PA', PC: 'PC', PVA: 'PVA',
   NYLON_CF: 'NYLON-CF', NYLON_GF: 'NYLON-GF', PC_ABS: 'PC-ABS', PC_CF: 'PC-CF', HIPS: 'HIPS', PPS: 'PPS', PPS_CF: 'PPS-CF', PPA_CF: 'PPA-CF', TPU_AMS: 'TPU for AMS',
   PLA_SUPPORT: 'PLA Support', PETG_SUPPORT: 'PETG Support', PA_SUPPORT: 'PA Support', SUPPORT: 'Support',
   PLA_CF: 'PLA-CF', PETG_CF: 'PETG-CF', PA_CF: 'PA-CF', PA_GF: 'PA-GF', PET_CF: 'PET-CF', ABS_GF: 'ABS-GF', ASA_CF: 'ASA-CF',

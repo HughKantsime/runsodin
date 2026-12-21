@@ -21,6 +21,7 @@ _MATERIAL_ALIASES = {
     "plaplus": "PLA",
     "pla+": "PLA",
     "petg": "PETG",
+    "pctg": "PCTG",
     "petgbasic": "PETG",
     "abs": "ABS",
     "asa": "ASA",

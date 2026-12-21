@@ -29,8 +29,8 @@ def upload(client, data=None):
 
 def test_alias_names_are_pinned():
     # Independent approved list, not derived from the implementation.
-    names = '''PLA Basic|PLA Dynamic|PLA Galaxy|PLA Glow|PLA Lite|PLA Marble|PLA Matte|PLA Metal|PLA Palette|PLA Pure|PLA Silk|PLA Silk+|PLA Sparkle|PLA Tough|PLA Tough+|PLA Translucent|PLA Wood|Support for PLA|Support for PLA/PETG|PLA Aero|PLA-CF|PETG Basic|PETG HF|PETG Matte|PETG Translucent|PETG-CF|ABS|Support for ABS|ABS-GF|ASA|Support for PA/PET|PAHT-CF|PA6-GF|PA6-CF|PC|PC FR|PVA|TPU 75A (2.85mm)|TPU 85A|TPU 90A|TPU 95A|TPU 95A HF|ASA Aero|ASA-CF|PET-CF|PPA-CF|PPS-CF|TPU for AMS'''.split('|')
-    assert len(names) == len(BAMBU_TYPES) == 48
+    names = '''PLA Basic|PLA Dynamic|PLA Galaxy|PLA Glow|PLA Lite|PLA Marble|PLA Matte|PLA Metal|PLA Palette|PLA Pure|PLA Silk|PLA Silk+|PLA Sparkle|PLA Tough|PLA Tough+|PLA Translucent|PLA Wood|Support for PLA|Support for PLA/PETG|PLA Aero|PLA-CF|PETG Basic|PETG HF|PETG Matte|PETG Translucent|PETG-CF|PCTG|ABS|Support for ABS|ABS-GF|ASA|Support for PA/PET|PAHT-CF|PA6-GF|PA6-CF|PC|PC FR|PVA|TPU 75A (2.85mm)|TPU 85A|TPU 90A|TPU 95A|TPU 95A HF|ASA Aero|ASA-CF|PET-CF|PPA-CF|PPS-CF|TPU for AMS'''.split('|')
+    assert len(names) == len(BAMBU_TYPES) == 49
     assert set(names) == set(BAMBU_TYPES)
     assert base_material(' Unlisted Test Polymer ') is None
     assert base_material('PLA Mat') is None
@@ -181,7 +181,7 @@ def test_import_audit_failure_rolls_back(inventory_client, review_db, monkeypatc
     assert review_db.query(FilamentLibrary).filter(FilamentLibrary.catalogue_code.isnot(None)).count()==0
 
 
-@pytest.mark.parametrize('name', ['ASA Aero','ASA-CF','PET-CF','PPA-CF','PPS-CF','TPU for AMS'])
+@pytest.mark.parametrize('name', ['ASA Aero','ASA-CF','PET-CF','PPA-CF','PPS-CF','TPU for AMS','PCTG'])
 def test_part_b_types_are_recognised(name):
     from core.material_identity import canonical_reported_material
     assert base_material(name) == BAMBU_TYPES[name]

@@ -89,6 +89,7 @@ class FilamentType(str, Enum):
     PET_CF = "PET_CF"
     PPA_CF = "PPA_CF"
     TPU_AMS = "TPU_AMS"
+    PCTG = "PCTG"
 
     @classmethod
     def from_bambu_code(cls, bambu_code: str) -> 'FilamentType':
@@ -197,5 +198,5 @@ class AlertSeverity(str, Enum):
 # Hygroscopic materials that benefit from drying (shared constant)
 HYGROSCOPIC_TYPES = {
     "PA", "NYLON_CF", "NYLON_GF", "PPS", "PPS_CF",
-    "PETG", "PETG_CF", "PC", "PC_ABS", "PC_CF", "TPU", "PVA",
+    "PETG", "PETG_CF", "PCTG", "PC", "PC_ABS", "PC_CF", "TPU", "PVA",
 }

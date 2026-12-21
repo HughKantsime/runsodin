@@ -14,7 +14,7 @@ vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () =>
 const noop = () => {}
 afterEach(() => { cleanup(); delete document.documentElement.dataset.themeFamily })
 const labels: Record<FilamentType, string> = {
-  empty: 'Empty', Unknown: 'Unknown', PLA: 'PLA', PETG: 'PETG', ABS: 'ABS', ASA: 'ASA', TPU: 'TPU', PA: 'PA', PC: 'PC', PVA: 'PVA', OTHER: 'Other',
+  empty: 'Empty', Unknown: 'Unknown', PLA: 'PLA', PETG: 'PETG', PCTG: 'PCTG', ABS: 'ABS', ASA: 'ASA', TPU: 'TPU', PA: 'PA', PC: 'PC', PVA: 'PVA', OTHER: 'Other',
   PLA_SUPPORT: 'PLA Support', PLA_CF: 'PLA-CF', PETG_CF: 'PETG-CF', NYLON_CF: 'NYLON-CF', NYLON_GF: 'NYLON-GF', PC_ABS: 'PC-ABS', PC_CF: 'PC-CF', SUPPORT: 'Support', HIPS: 'HIPS', PPS: 'PPS', PPS_CF: 'PPS-CF', ASA_AERO: 'ASA Aero', ASA_CF: 'ASA-CF', PET_CF: 'PET-CF', PPA_CF: 'PPA-CF', TPU_AMS: 'TPU for AMS',
 }
 it('every FilamentType has an explicit expected display label', () => {
@@ -28,6 +28,14 @@ it.each(['ASA_CF', 'TPU_AMS', 'ASA_AERO', 'PET_CF', 'PPA_CF', 'PPS_CF'] as Filam
     <SpoolCard spool={{ id: 1, filament_material: code, status: 'active' } as any} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} /></>)
   expect(container.textContent).not.toContain(code)
   expect(screen.getAllByText(labels[code]).length).toBeGreaterThanOrEqual(3)
+})
+it('shows a PCTG slot in Classic and the drying reminder on its spool', () => {
+  const slot = { slot_number: 1, filament_type: 'PCTG' }
+  render(<FilamentSlotsPanel printer={{ filament_slots: [slot] } as any} />)
+  expect(screen.getByTitle('PCTG')).toHaveTextContent('PCTG')
+  render(<SpoolCard spool={{ id: 1, filament_material: 'PCTG', status: 'active' } as any}
+    onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />)
+  expect(screen.getByText('Hygroscopic — dry before use')).toBeInTheDocument()
 })
 it.each(['classic', 'foundry'])('%s mapping shows catalogue then material, and explicitly empty trays', family => {
   document.documentElement.dataset.themeFamily = family
@@ -105,7 +113,7 @@ it('material guard catches text, fallbacks, aliases and accessible labels even b
   expect(rawMaterialDisplays('const label = materialLabel(row.material); const ui = <><p>{label}</p><p>{row.material && materialLabel(row.material)}</p><option value={row.material}>{materialLabel(row.material)}</option><p>{nozzle.material}</p></>')).toEqual([])
 })
 
-it.each(['ASA_CF', 'TPU_AMS', 'ASA_AERO', 'PET_CF', 'PPA_CF', 'PPS_CF'] as FilamentType[])('%s compact tiles use the short label and full tiles retain the long label', code => {
+it.each(['ASA_CF', 'TPU_AMS', 'ASA_AERO', 'PET_CF', 'PPA_CF', 'PPS_CF', 'PCTG'] as FilamentType[])('%s compact tiles use the short label and full tiles retain the long label', code => {
   const view = render(<SlotTile variant="compact" slot={{ slot_number: 1, filament_type: code }} />)
   expect(view.container.querySelector('.f-slot-label')).toHaveTextContent(code === 'TPU_AMS' ? 'TPU-AMS' : labels[code])
   view.rerender(<SlotTile expandable={false} slot={{ slot_number: 1, filament_type: code }} />)

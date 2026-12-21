@@ -40,6 +40,7 @@ BAMBU_FILAMENT_TYPE_MAP = {
     # PETG variants
     "PETG": "PETG",
     "PETG-CF": "PETG_CF",
+    "PCTG": "PCTG",
     
     # ABS variants
     "ABS": "ABS",
@@ -61,6 +62,7 @@ BAMBU_FILAMENT_TYPE_MAP = {
     "PA-CF": "NYLON_CF",
     "PA-GF": "NYLON_GF",
     "PA6": "PA",
+    "PAHT-CF": "PA",  # Preserve the previous family match.
     "PA6-CF": "NYLON_CF",
     "PA6-GF": "NYLON_GF",
     "PA12-CF": "NYLON_CF",
@@ -111,7 +113,7 @@ def map_bambu_filament_type(bambu_type: str) -> str:
         return BAMBU_FILAMENT_TYPE_MAP[cleaned]
     
     for base in ["PLA", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "PP"]:
-        if normalized.startswith(base):
+        if normalized.startswith(base) and not normalized[len(base):len(base) + 1].isalpha():
             return BAMBU_FILAMENT_TYPE_MAP.get(base, "OTHER")
     
     return "OTHER"
