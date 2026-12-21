@@ -1,8 +1,10 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import { isActivePrintState } from '../utils/shared'
 import { mergePrinter } from '../utils/printerLiveValues'
 import type { Printer } from '../types/printer'
 import { useQueryClient } from '@tanstack/react-query'
+
+export const LIVE_PAUSED_AFTER_MS = 20000
 
 function sendNotification(title, body) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
@@ -33,6 +35,14 @@ export default function useWebSocket() {
   const lastConnectAttempt = useRef(0)
   const tokenFailures = useRef(0)
   const stopped = useRef(false)
+  const [paused, setPaused] = useState(false)
+  const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const startPauseTimer = useCallback(() => {
+    clearTimeout(pauseTimer.current)
+    pauseTimer.current = setTimeout(() => {
+      if (!stopped.current) setPaused(true)
+    }, LIVE_PAUSED_AFTER_MS)
+  }, [])
 
   const inventoryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const silenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -76,6 +86,9 @@ export default function useWebSocket() {
         tokenFailures.current += 1
         if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
         reconnectTimer.current = setTimeout(connect, delay)
+      } else {
+        clearTimeout(pauseTimer.current)
+        setPaused(false)
       }
       return
     }
@@ -86,6 +99,7 @@ export default function useWebSocket() {
     try {
       const ws = new WebSocket(url)
       wsRef.current = ws
+      let opened = false
 
       const reconnect = () => {
         // A previous effect's socket may close after its replacement has connected.
@@ -94,6 +108,8 @@ export default function useWebSocket() {
         // Disconnected — reconnecting in 5s
         wsRef.current = null
         if (stopped.current) return
+        // Failed attempts belong to the same outage.
+        if (opened) startPauseTimer()
         reconnectTimer.current = setTimeout(connect, 5000)
       }
 
@@ -109,6 +125,9 @@ export default function useWebSocket() {
       recordMessage()
       ws.onopen = () => {
         if (wsRef.current !== ws) return
+        opened = true
+        clearTimeout(pauseTimer.current)
+        setPaused(false)
         recordMessage()
         refreshPrinters()
         if (reconnectTimer.current) {
@@ -260,7 +279,7 @@ export default function useWebSocket() {
       console.error('[WS] Connection failed:', e)
       reconnectTimer.current = setTimeout(connect, 5000)
     }
-  }, [queryClient, refreshPrinters])
+  }, [queryClient, refreshPrinters, startPauseTimer])
 
   useEffect(() => {
     const refreshAlerts = () => {
@@ -270,11 +289,13 @@ export default function useWebSocket() {
     }
     window.addEventListener('odin:alerts-changed', refreshAlerts)
     stopped.current = false
+    startPauseTimer()
     connect()
     const onVisible = () => { if (document.visibilityState === 'visible') refreshPrinters() }
     window.addEventListener('online', refreshPrinters)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
+      clearTimeout(pauseTimer.current)
       clearTimeout(inventoryTimer.current)
       window.removeEventListener('odin:alerts-changed', refreshAlerts)
       window.removeEventListener('online', refreshPrinters)
@@ -289,5 +310,7 @@ export default function useWebSocket() {
         clearTimeout(reconnectTimer.current)
       }
     }
-  }, [connect, refreshPrinters, queryClient])
+  }, [connect, refreshPrinters, queryClient, startPauseTimer])
+
+  return { paused }
 }

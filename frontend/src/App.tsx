@@ -27,6 +27,7 @@ import AlertBell from './components/notifications/AlertBell'
 import { PrintControlsProvider } from './components/printers/PrintControls'
 import EmergencyStop from './components/printers/EmergencyStop'
 import UpgradeBanner from './components/shared/UpgradeBanner'
+import LiveUpdatesNotice from './components/shared/LiveUpdatesNotice'
 import GlobalSearch from './components/shared/GlobalSearch'
 import ErrorBoundary from './components/shared/ErrorBoundary'
 import Dashboard from './pages/dashboard/Dashboard'
@@ -97,7 +98,7 @@ export function matchStandalonePage(pathname: string) {
 export default function App() {
   const { t } = useTranslation()
 
-  useWebSocket()
+  const { paused } = useWebSocket() ?? { paused: false }
   const { showHelp, setShowHelp } = useKeyboardShortcuts()
 
   const standalone = matchStandalonePage(useLocation().pathname)
@@ -151,6 +152,7 @@ export default function App() {
             <AlertBell />
           </div>
           <UpgradeBanner />
+          <LiveUpdatesNotice paused={paused} />
           <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto" style={{ backgroundColor: 'var(--brand-content-bg)' }}>
           {/* Screen reader live region for async status announcements */}
           <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" id="sr-status" />

@@ -6,12 +6,14 @@ import { afterEach, expect, test, vi } from 'vitest'
 import SessionApp from '../SessionApp'
 import { LicenseProvider } from '../LicenseContext'
 import { auth } from '../api'
+import useWebSocket from '../hooks/useWebSocket'
 import { canAccessPage, clearSensitiveBrowserState, getCurrentUser, refreshPermissions } from '../permissions'
 
-vi.mock('../hooks/useWebSocket', () => ({ default: () => {} }))
+vi.mock('../hooks/useWebSocket', () => ({ default: vi.fn(() => ({ paused: false })) }))
 
 afterEach(async () => {
   cleanup()
+  vi.mocked(useWebSocket).mockReset()
   await clearSensitiveBrowserState()
   document.title = ''
   vi.unstubAllGlobals()
@@ -60,6 +62,16 @@ test.each([false, true])('loads each shared resource once for an organization me
     '/api/settings/education-mode': 1,
     '/api/stats': 1,
   })
+})
+
+test('shows paused live updates in the main shell and hides them on the login page', async () => {
+  vi.mocked(useWebSocket).mockReturnValue({ paused: true })
+  await openCalculator()
+  const message = 'Live updates are paused. ODIN is reconnecting.'
+  expect(screen.getByRole('main').previousElementSibling).toBe(screen.getByText(message))
+  await act(async () => { await auth.logout() })
+  await screen.findByLabelText('Username')
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
 })
 
 test('permission refresh updates the sidebar, organization branding and access together', async () => {

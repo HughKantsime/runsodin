@@ -6299,6 +6299,7 @@
   "frame.edition": "{edition} — 5 stampanti, 1 utente.",
   "frame.unlimited": "Passa a Pro senza limiti",
   "frame.dismiss_banner": "Chiudi avviso di upgrade",
+  "frame.live_paused": "Gli aggiornamenti in tempo reale sono in pausa. ODIN si sta riconnettendo.",
   "frame.navigation": "Navigazione (premi g e poi la lettera)",
   "frame.global": "Ricerca globale",
   "frame.show_help": "Mostra questa guida",
