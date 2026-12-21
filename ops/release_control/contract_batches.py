@@ -243,7 +243,6 @@ def _write_timings(
         seconds = round(result.seconds)
         percent = round(100 * result.seconds / batch_timeout)
         near_limit.append({"name": result.batch.name, "seconds": seconds, "percent": percent})
-        print(f"near limit: {result.batch.name} {seconds} s of {batch_timeout} s ({percent} %)")
     payload = {
         "jobs": jobs, "wall_seconds": wall_seconds,
         "near_limit": near_limit,
@@ -257,6 +256,9 @@ def _write_timings(
         ],
     }
     (work / "timings.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    # After the file is written: a notice that cannot be printed must not cost the timing evidence.
+    for row in near_limit:
+        print(f"near limit: {row['name']} {row['seconds']} s of {batch_timeout} s ({row['percent']} %)")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -483,20 +483,25 @@ def test_near_limit_is_above_seventy_percent_and_skips_unstarted_batches(tmp_pat
         "near limit: batch-003 1000 s of 1000 s (100 %)", "near limit: batch-004 950 s of 1000 s (95 %)"]
 
 
-def test_near_limit_notice_does_not_fail_a_slow_passing_batch(tmp_path, capsys):
-    # 14.5 s of a 20 s limit: 5 s of room for pytest to start on a busy runner before the batch would be killed.
-    suite = _suite(tmp_path / "suite", {"test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(14.5)\n"})
+def test_near_limit_notice_does_not_fail_a_slow_passing_batch(tmp_path, capsys, monkeypatch):
+    # The measured time is replaced, not slept: a real slow batch would race the batch limit on a busy runner.
+    real_run_batch = contract_batches.run_batch
+
+    def slow_run_batch(*args, **kwargs):
+        result = real_run_batch(*args, **kwargs)
+        result.seconds = 4321.4
+        return result
+
+    monkeypatch.setattr(contract_batches, "run_batch", slow_run_batch)
+    suite = _suite(tmp_path / "suite", {"test_ok.py": "def test_ok():\n    pass\n"})
     work = tmp_path / "work"
     code = contract_batches.main(["--tests", str(suite), "--junit", str(tmp_path / "junit.xml"),
-                                  "--work", str(work), "--batch-timeout", "20"])
+                                  "--work", str(work), "--batch-timeout", "5400"])
     assert code == 0
     timings = json.loads((work / "timings.json").read_text())
-    seconds = timings["batches"][0]["seconds"]
-    assert seconds > 20 * 0.7
-    percent = round(100 * seconds / 20)
-    assert timings["near_limit"] == [{"name": "batch-000", "seconds": round(seconds), "percent": percent}]
-    line = f"near limit: batch-000 {round(seconds)} s of 20 s ({percent} %)"
-    assert capsys.readouterr().out.splitlines().count(line) == 1
+    assert timings["batches"][0]["state"] == "pass"
+    assert timings["near_limit"] == [{"name": "batch-000", "seconds": 4321, "percent": 80}]
+    assert capsys.readouterr().out.splitlines().count("near limit: batch-000 4321 s of 5400 s (80 %)") == 1
 
 
 def test_timings_json_on_clean_run(tmp_path, capsys):
