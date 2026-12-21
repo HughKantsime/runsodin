@@ -19,8 +19,8 @@ def test_retention_numeric_policy_persists_all_categories(allowlist_app):
     with TestClient(allowlist_app,client=('198.51.100.7',50000)) as client:
         response=client.put('/api/config/retention',json=policy)
         assert response.status_code==200
-        assert response.json()==policy
-        assert client.get('/api/config/retention').json()==policy
+        assert response.json()=={**policy,"auto_cleanup":False}
+        assert client.get('/api/config/retention').json()=={**policy,"auto_cleanup":False,"last_auto_run":None}
 
 
 def test_negative_retention_refuses_without_write(allowlist_app,review_db):
@@ -37,7 +37,7 @@ def test_invalid_update_preserves_existing_policy_and_audit(allowlist_app,review
         with Session(review_db.get_bind()) as db:
             audit_count=db.execute(text('SELECT COUNT(*) FROM audit_logs')).scalar_one()
         assert client.put('/api/config/retention',json={**policy,'completed_jobs_days':40,field:None}).status_code==400
-        assert client.get('/api/config/retention').json()==policy
+        assert client.get('/api/config/retention').json()=={**policy,"auto_cleanup":False,"last_auto_run":None}
         with Session(review_db.get_bind()) as db:
             assert db.execute(text('SELECT COUNT(*) FROM audit_logs')).scalar_one()==audit_count
 

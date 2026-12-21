@@ -1,9 +1,36 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import Button from '../ui/Button'
+import Switch from '../ui/Switch'
+import type { AutomaticRetentionRun, RetentionConfig } from '../../api/system'
+import type { Translate } from '../../i18n/translate'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { Clock, Save, Loader2, Trash2, AlertTriangle } from 'lucide-react'
 import { retention } from '../../api'
+
+function automaticResult(run: AutomaticRetentionRun | null | undefined, t: Translate) {
+  if (!run) return t('dataRetention.not_run')
+  const start = new Date(run.started_at)
+  let time = run.date
+  try {
+    time = start.toLocaleString(t.locale, { timeZone: run.farm_timezone, dateStyle: 'medium', timeStyle: 'short' })
+  } catch { /* Older browsers may not recognize a farm's time zone. Keep the farm date. */ }
+  const interrupted = Date.now() - start.getTime() > 24 * 60 * 60 * 1000
+  const states = {
+    running: interrupted ? t('dataRetention.interrupted') : t('dataRetention.in_progress'),
+    ok: t('dataRetention.completed'),
+    partial: t('dataRetention.timelapses_kept'),
+    conflict: t('dataRetention.jobs_changed'),
+    failed: t('dataRetention.failed'),
+  }
+  const labels = {
+    completed_jobs: t('library.completed_jobs'), audit_logs: t('auditLogs.audit_logs'),
+    alerts: t('nav.alerts'), classroom_oauth_states: t('dataRetention.classroom_requests'),
+  }
+  const counts = Object.entries(run.deleted ?? {}).map(([kind, count]) =>
+    t('dataRetention.key_count_records_deleted', { key: labels[kind], count }))
+  return [time, states[run.state], ...counts].join(', ')
+}
 
 export default function DataRetentionSettings() {
   const { t } = useTranslation()
@@ -12,9 +39,10 @@ export default function DataRetentionSettings() {
     { key: 'audit_logs_days', label: t('auditLogs.audit_logs'), desc: t('dataRetention.expired_events_leave_authenticated_checkpoints_licensed_audit') },
     { key: 'timelapses_days', label: t('nav.timelapses'), desc: t('tl.default_days') },
     { key: 'alert_history_days', label: t('dataRetention.alert_history'), desc: t('dataRetention.default_90_days') },
-  ]
+  ] as const
   const cleanupLabel = (key: string) => key === 'timelapses' && t.locale !== 'en' ? t('nav.timelapses') : key
-  const [config, setConfig] = useState({})
+  const [config, setConfig] = useState<Record<string, string>>({})
+  const [automatic, setAutomatic] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [cleaning, setCleaning] = useState(false)
@@ -23,11 +51,11 @@ export default function DataRetentionSettings() {
   const [cleanResult, setCleanResult] = useState<{ deleted: Record<string, number>; refused: Record<string, string>; partial: boolean } | null>(null)
 
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const [persisted, setPersisted] = useState(null)
+  const [persisted, setPersisted] = useState<RetentionConfig | null>(null)
   const [uncertain, setUncertain] = useState(false)
   const operation = useRef(false)
   const mounted = useRef(false)
-  const validPolicy = (data) => data && FIELDS.every(({ key }) =>
+  const validPolicy = (data) => data && (data.auto_cleanup === undefined || typeof data.auto_cleanup === 'boolean') && FIELDS.every(({ key }) =>
     typeof data[key] === 'number' && Number.isSafeInteger(data[key]) && data[key] >= 0)
   const draftFor = (data) => Object.fromEntries(FIELDS.map(({ key }) => [key, String(data[key])]))
   const numericDraft = () => {
@@ -35,7 +63,7 @@ export default function DataRetentionSettings() {
     return Object.fromEntries(FIELDS.map(({ key }) => [key, Number(config[key])]))
   }
   const draft = numericDraft()
-  const dirty = !persisted || !draft || FIELDS.some(({ key }) => draft[key] !== persisted[key])
+  const dirty = !persisted || !draft || automatic !== !!persisted.auto_cleanup || FIELDS.some(({ key }) => draft[key] !== persisted[key])
 
   useEffect(() => {
     let active = true
@@ -46,6 +74,7 @@ export default function DataRetentionSettings() {
       if (!active) return
       if (!validPolicy(data)) throw new Error(t('ipAllowlist.invalid_configuration'))
       setPersisted(data)
+      setAutomatic(data.auto_cleanup ?? false)
       setConfig(draftFor(data))
       setUncertain(false)
       setLoading(false)
@@ -68,10 +97,10 @@ export default function DataRetentionSettings() {
     setSuccess('')
     setCleanResult(null)
     try {
-      const data = await retention.set(values)
+      const data = await retention.set({ ...values, auto_cleanup: automatic })
       if (!mounted.current) return
-      if (!validPolicy(data) || FIELDS.some(({ key }) => data[key] !== values[key])) throw new Error(t('dataRetention.unable_to_verify_saved_retention_policy'))
-      setPersisted(data)
+      if (!validPolicy(data) || data.auto_cleanup !== automatic || FIELDS.some(({ key }) => data[key] !== values[key])) throw new Error(t('dataRetention.unable_to_verify_saved_retention_policy'))
+      setPersisted({ ...data, last_auto_run: persisted.last_auto_run })
       setConfig(draftFor(data))
       setUncertain(false)
       setSuccess(t('dataRetention.retention_policy_saved'))
@@ -141,7 +170,20 @@ export default function DataRetentionSettings() {
             <span className="text-xs text-[var(--brand-text-muted)]">{f.desc}</span>
           </div>
         ))}
+        <Switch role="switch" label={t('dataRetention.nightly')} checked={automatic}
+          aria-describedby="retention-nightly-help" disabled={saving || cleaning}
+          onChange={event => {
+            const enabled = event.target.checked
+            if (operation.current || (enabled && !confirm(t('dataRetention.confirm_nightly')))) return
+            setAutomatic(enabled)
+            setSuccess('')
+            setCleanResult(null)
+          }} />
+        <p id="retention-nightly-help" className="text-xs text-[var(--brand-text-secondary)]">{t('dataRetention.nightly_help')}</p>
       </fieldset>
+      <p className="mb-4 text-sm text-[var(--brand-text-secondary)]">
+        {t('dataRetention.last_automatic', { result: automaticResult(persisted.last_auto_run, t) })}
+      </p>
 
       {dirty && <p>{t('dataRetention.save_policy_changes_before_running_cleanup')}</p>}
       {uncertain && <p role="status">{t('dataRetention.save_outcome_is_uncertain_save_again_or')}</p>}
