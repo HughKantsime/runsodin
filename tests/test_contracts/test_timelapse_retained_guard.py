@@ -138,7 +138,8 @@ def test_original_numeric_root_checks_remain_live(root,monkeypatch,field,value):
 
 def test_every_open_failure_cleans_known_vector_once(root,monkeypatch):
     op=os.open;cl=os.close
-    for position in range(1,len(root.absolute().parts[1:])+4):
+    # B256 adds one open to ensure work.lock under the folder flock.
+    for position in range(1,len(root.absolute().parts[1:])+5):
         opened=[];closed=[];calls=[]
         def fail(path,*a,**kw):
             calls.append(1)

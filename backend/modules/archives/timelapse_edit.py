@@ -10,7 +10,7 @@ from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import operation,STABLE,FILE,EMPTY,version
 from core.timelapse_recipes import recipe_from_row
 from core.timelapse_derivative_timing import frame_plan
-from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_media_lock import acquire_media_guard, enter_work
 from core.timelapse_manifest import _root
 from core.timelapse_media_worker import file_facts,FILE_KEYS
 from core.media_probe_capability import probe_owned_media
@@ -282,7 +282,9 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
     if not re.fullmatch('[0-9a-f]{32}',identifier or ''):raise HTTPException(400,'Invalid edit operation ID')
     deadline=time.monotonic()+300
     sessions=lambda:Session(engine)
-    with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+    with enter_work(root,tid) as work,acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+        work.assert_root_identity(identity)
+        guard.assert_root_identity(identity)
         with sessions() as db:
             principal=fence(db,evidence)
             found=db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one_or_none()

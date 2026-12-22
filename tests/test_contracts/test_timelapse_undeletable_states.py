@@ -458,7 +458,11 @@ class TestInterruptedCapture:
                 if results:
                     results[0].close()
         assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
-        assert results and results[0]
+        # B256 keeps work.lock across recovery pauses, excluding a second encode.
+        if interleave == 'complete':
+            assert results == [False]
+        else:
+            assert results and results[0]
         assert len(orders) == 1
         if interleave == 'replace':
             assert publication(engine, 'encode')['state'] == 'abandoned'

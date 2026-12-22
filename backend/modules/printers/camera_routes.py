@@ -25,6 +25,7 @@ from core.audit_views import audit_view, view_recorder
 from fastapi.concurrency import run_in_threadpool
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
+from core.timelapse_media_lock import MediaGuardBusy, MediaGuardUnavailable
 from core.controlled_parts import allowed
 from core.display_names import display_names
 from core.dependencies import get_current_user, log_audit, validate_access_token
@@ -38,6 +39,7 @@ from modules.printers.go2rtc_access import go2rtc_target
 from modules.printers.controlled_camera import frame_guard as _controlled_frame_guard
 
 from . import timelapse_leftovers
+from .timelapse_request_authority import selected_evidence
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -134,7 +136,6 @@ def recheck_timelapse_facts(
     current_user: dict = Depends(require_superadmin()),
 ):
     """Explicit session-admin repair, with at most 100 videos per request."""
-    from modules.printers.timelapse_request_authority import selected_evidence
     if after_id and not body.all_ready:
         raise HTTPException(422, 'after_id is only valid with all_ready')
     provider = require_timelapse_media_provider()
@@ -177,9 +178,12 @@ def get_timelapse(
     }
 
 
+def _recording_busy():
+    error = OdinError(ErrorCode.http_error, 'The recording is busy. Please try again.', status=503, retriable=True)
+    return JSONResponse(error.to_envelope(), status_code=error.status, headers={'Retry-After': '1'})
+
+
 def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=False):
-    from modules.printers.timelapse_request_authority import selected_evidence
-    from core.timelapse_media_lock import MediaGuardBusy, MediaGuardUnavailable
     if len(request.headers.getlist('range'))>1:raise HTTPException(416,'Multiple byte ranges refused')
     expected=request.query_params.get('version')
     if len(request.query_params.getlist('version'))>1:raise HTTPException(400,'Invalid version precondition')
@@ -203,9 +207,7 @@ def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=Fal
             response.close()
             raise
         return response
-    except MediaGuardBusy:
-        error = OdinError(ErrorCode.http_error, 'The recording is busy. Please try again.', status=503, retriable=True)
-        return JSONResponse(error.to_envelope(), status_code=error.status, headers={'Retry-After': '1'})
+    except MediaGuardBusy:return _recording_busy()
     except (RetirementUnavailable,MediaGuardUnavailable) as error:raise HTTPException(503,detail='Timelapse admission refused: '+getattr(error,'reason','writer_active')) from None
 
 @router.api_route("/timelapses/{timelapse_id}/video",methods=['GET','HEAD'],tags=['Timelapses'],dependencies=[Depends(handler_enforces_token_scope('read:printers'))])
@@ -215,7 +217,6 @@ def get_timelapse_video(timelapse_id:int,request:Request,token:Optional[str]=Non
 @router.delete("/timelapses/{timelapse_id}",status_code=204,responses={200:{'description':'Files left on disk'},409:{'description':'Recording needs attention'}},tags=['Timelapses'])
 def delete_timelapse(timelapse_id:int,request:Request,release:bool=False,db:Session=Depends(get_db),current_user:dict=Depends(require_role('admin',scope='write:printers'))):
     import re
-    from modules.printers.timelapse_request_authority import selected_evidence
     from core.timelapse_request_budget import VerificationBudget
     value=request.headers.get('if-match')
     if value is None:raise HTTPException(428,'Exact lifetime If-Match required')
@@ -282,8 +283,6 @@ def _edit_contention(error):
 def _edit_request(tid,request,body,db,principal,kind):
     import re
     from core.timelapse_recipes import make_recipe
-    from modules.printers.timelapse_request_authority import selected_evidence
-    from core.timelapse_media_lock import MediaGuardUnavailable
     value=request.headers.get('if-match')
     if value is None:raise HTTPException(428,'Exact recording If-Match required')
     if len(request.headers.getlist('if-match'))!=1 or not re.fullmatch(r'"[A-Za-z0-9_-]{1,64}"',value):raise HTTPException(400,'Invalid recording If-Match')
@@ -298,6 +297,7 @@ def _edit_request(tid,request,body,db,principal,kind):
         engine=db.get_bind();db.rollback();db.close()
         receipt=provider.execute_edit(engine,TIMELAPSE_ROOT,tid,evidence,identifier,nonce=value[1:-1],recipe=recipe)
         return Response(content=__import__('json').dumps(receipt),media_type='application/json',headers={'ETag':'"'+receipt['result_nonce']+'"'})
+    except MediaGuardBusy:return _recording_busy()
     except (EditUnavailable,RetirementUnavailable,MediaGuardUnavailable,OSError,ValueError):raise HTTPException(503,'Timelapse edit could not be confirmed') from None
     except Exception as error:
         if _edit_contention(error):raise HTTPException(503,'Timelapse edit is busy; retry the same operation') from None
@@ -320,13 +320,12 @@ def speed_timelapse(timelapse_id:int,request:Request,body:dict=Body(...),db:Sess
 
 @router.get('/timelapses/{timelapse_id}/edits/{operation_id}',tags=['Timelapses'])
 def edit_receipt(timelapse_id:int,operation_id:str,request:Request,db:Session=Depends(get_db),current_user:dict=Depends(require_role('operator',scope='write:printers'))):
-    from modules.printers.timelapse_request_authority import selected_evidence
-    from core.timelapse_media_lock import MediaGuardUnavailable
     try:
         provider=require_timelapse_media_provider()
         evidence=selected_evidence(request,db,current_user,provider=provider,purpose='edit')
         engine=db.get_bind();db.rollback();db.close()
         return provider.execute_edit(engine,TIMELAPSE_ROOT,timelapse_id,evidence,operation_id,lookup=True)
+    except MediaGuardBusy:return _recording_busy()
     except (EditUnavailable,RetirementUnavailable,MediaGuardUnavailable,OSError,ValueError):raise HTTPException(503,'Timelapse edit could not be confirmed') from None
     except Exception as error:
         if _edit_contention(error):raise HTTPException(503,'Timelapse edit is busy; retry the same operation') from None

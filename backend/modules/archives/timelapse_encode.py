@@ -1,4 +1,6 @@
 """Durable ordered encode: completed frame receipts only; optional verified frame removal."""
+from contextlib import contextmanager, ExitStack
+import logging
 import os
 import re
 import stat
@@ -13,7 +15,7 @@ from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import STABLE,FILE,EMPTY
 from core.timelapse_frame_retirement import operation,bind,enabled
 from .timelapse_frame_cleanup import prepare_removal,remove_frames,verify_remaining
-from core.timelapse_media_lock import MediaGuardUnavailable, acquire_media_guard
+from core.timelapse_media_lock import MediaGuardBusy, MediaGuardTimeout, MediaGuardUnavailable, acquire_media_guard, enter_work
 from core.timelapse_manifest import _names,_root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
 from core.timelapse_rename import rename_noreplace
@@ -28,6 +30,7 @@ from modules.archives.timelapse_frame_publication import FrameJournal,FramePubli
 from modules.archives.timelapse_frame_capture import _capture_authority,_camera_authority
 from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW, NORMAL_REFUSAL_CUTOFF, warn_refusal
 
+log = logging.getLogger('odin.timelapse')
 TERMINAL_JOB_STATES=frozenset(value.value for value in (JobStatus.COMPLETED,JobStatus.FAILED,JobStatus.CANCELLED))
 
 
@@ -55,9 +58,11 @@ def reopen_namespace(sessions,root_fd,root_identity,guard,nonce):
 
 
 class EncodeJournal(FrameJournal):
-    def __init__(self,*,job_id,**kwargs):
+    def __init__(self,*,job_id,work_guard=None,unlocked=None,**kwargs):
         super().__init__(authority=self._authority,**kwargs)
-        self.job_id=job_id;self.deadline=time.monotonic()+300
+        self.job_id=job_id;self.work_guard=work_guard;self.unlocked=unlocked
+        self.started=time.monotonic();self.deadline=self.started+300
+        self.plan_seconds=0.;self.codec_seconds=0.;self.post_start=self.started
 
     def _authority(self,db,*,allow_ended=True,op=None,completed=False):
         for table,identifier in (('jobs',self.job_id),('printers',self.pid),('timelapses',self.tid)):
@@ -307,7 +312,7 @@ class EncodeJournal(FrameJournal):
             os.fsync(output);os.fsync(private);os.fsync(self.root_fd)
             row,saved=self._advance(identifier,'admitted','private_created',snapshot=(row,saved),added=[
                 dict(private_fact,role='private_root',relative_path=row['private_directory']),dict(creation,role='private_creation',relative_path='output.mp4')])
-            cap=MediaEncodeCapability.from_receipts(self.guard,namespace,output,_directory(os.fstat(namespace)),creation)
+            cap=MediaEncodeCapability.from_receipts(self.work_guard,namespace,output,_directory(os.fstat(namespace)),creation)
             a,b=os.pipe();c,d=os.pipe();channels=[a,b,c,d]
             group=OwnedSenderGroup(worker_command(),defer_start=True,channels={'input':a,'result':d},media=cap)
             for fd in (a,d):channels.remove(fd);os.close(fd)
@@ -320,7 +325,7 @@ class EncodeJournal(FrameJournal):
             manifest={key:manifest[key] for key in ('operation_id','recipe_version','encode_fps','frames')}
             try:
                 actual=complete_media_transport(group,manifest,input_writer=b,result_reader=c,namespace_fd=namespace,output_fd=output,
-                    private_parent_fd=private,private_parent_facts=private_fact,deadline=self.deadline)
+                    private_parent_fd=private,private_parent_facts=private_fact,deadline=self.deadline,unlocked=self.unlocked)
             except ValueError:
                 _refuse('worker_result_unconfirmed')
             # Close all owned transport FDs before recording output-ready.
@@ -445,7 +450,10 @@ class EncodeJournal(FrameJournal):
                 self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
                 if not self._absent(private,'output.mp4'):_refuse('output_conflict')
                 self._advance(identifier,'published','complete',snapshot=(row,saved),namespace=namespace)
+                completed=time.monotonic()
                 remove_frames(self,identifier,namespace)
+                log.info('Timelapse encode seconds plan=%.3f codec=%.3f post=%.3f removal=%.3f',
+                         self.plan_seconds,self.codec_seconds,completed-self.post_start,time.monotonic()-completed)
                 return True
             _refuse('publication_mismatch')
         finally:
@@ -459,8 +467,31 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         warn_refusal(timelapse_id if type(timelapse_id) is int else None, 'ticket_invalid')
         return False
     try:
-        with acquire_media_guard(root,timelapse_id) as guard,_root(root) as (root_fd,identity):
-            journal=EncodeJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,
+        with enter_work(root,timelapse_id) as work, ExitStack() as locks, _root(root) as (root_fd,identity):
+            def acquire(wait):
+                guard=locks.enter_context(acquire_media_guard(root,timelapse_id,wait_seconds=wait))
+                guard.assert_root_identity(identity)
+                work.assert_root_identity(identity)
+                return guard
+
+            @contextmanager
+            def unlocked():
+                journal.guard.assert_root_identity(identity)
+                work.assert_root_identity(identity)
+                locks.close()
+                start=time.monotonic()
+                journal.plan_seconds=start-journal.started
+                try:
+                    yield
+                finally:
+                    end=time.monotonic()
+                    journal.codec_seconds=end-start
+                    if end>=journal.deadline:raise MediaGuardTimeout('Media lock deadline expired')
+                    journal.guard=frames.guard=acquire(journal.deadline-end)
+                    journal.post_start=time.monotonic()
+
+            guard=acquire(10)
+            journal=EncodeJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,work_guard=work,unlocked=unlocked,
                 nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)
             with sessions() as db:
                 pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce,publications.c.state!='abandoned').limit(2)).scalars().all()
@@ -496,6 +527,8 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         if not error.warn:
             return False
         reason = error.reason
+    except MediaGuardBusy:
+        return False
     except MediaGuardUnavailable:
         reason = 'media_guard_unavailable'
     except FramePublicationUnavailable:

@@ -263,11 +263,13 @@ def _capture_loop():
                 session.rollback()  # No daemon reader transaction spans camera I/O.
                 capture_frame(printer['id'],ticket.timelapse_id,nonce=ticket.nonce,job_id=ticket.job_id)
 
+            # End the polling session before any encode can release the folder lock.
+            session.close()
+            session = None
             # Check for prints that just ended
             ended = set(active.keys()) - current_keys
             for key in ended:
                 ticket = active.pop(key)
-                session.rollback()
                 log.info("Print ended for timelapse %s, starting encode",ticket.timelapse_id)
                 encode_timelapse(ticket.timelapse_id,printer_id=key[0],nonce=ticket.nonce,job_id=ticket.job_id)
 

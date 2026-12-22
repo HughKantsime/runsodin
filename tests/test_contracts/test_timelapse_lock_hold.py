@@ -176,7 +176,8 @@ def test_bad_frame_leaves_no_recording(frame_writer, review_db, monkeypatch):
 
     monkeypatch.setattr(writer.httpx, 'stream', invalid)
     assert capture(frame_writer) is False
-    assert set(root.rglob('*')) <= {root / '.locks', root / '.locks/media.lock'}
+    # B256 creates both permanent locks before the first folder guard is returned.
+    assert set(root.rglob('*')) <= {root / '.locks', root / '.locks/media.lock', root / '.locks/work.lock'}
     assert review_db.scalar(text('SELECT count(*) FROM timelapse_publications')) == 0
 
 
