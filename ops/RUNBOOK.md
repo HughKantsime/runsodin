@@ -572,6 +572,7 @@ Environment variables the backend reads at startup (set in
 | `JWT_SECRET_KEY` | **required** | Signs JWTs from `/api/auth/login`. Rotation invalidates all sessions |
 | `API_KEY` | "" | Optional global API key (perimeter auth). Blank = disabled |
 | `DATABASE_URL` | `sqlite:////data/odin.db` | Only SQLite supported currently |
+| `ODIN_SQLITE_POOL` | Unset | The API keeps up to 20 SQLite file connections open between requests. Set to `off` (any capitalization) to close each connection after use. Other nonempty values prevent startup. |
 | `CORS_ORIGINS` | `localhost:8000,localhost:3000` | Add your real host |
 | `ODIN_HOST_IP` | "" | Host LAN IP for WebRTC ICE — required for camera streaming |
 | `TZ` | `America/New_York` | Log timestamps + scheduler |

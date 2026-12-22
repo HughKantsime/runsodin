@@ -7,7 +7,13 @@ from sqlalchemy import text
 def test_sqlite_engine_enables_foreign_keys_on_every_connection(tmp_path,role):
     from core.database_config import create_database_engine
     engine=create_database_engine(f'sqlite:///{tmp_path}/fk.db',role=role)
-    for _ in range(2):  # NullPool: each connect is a fresh DB-API connection
+    for attempt in range(2):
         with engine.connect() as conn:
             assert conn.execute(text('PRAGMA foreign_keys')).scalar_one()==1
+            if attempt==0:
+                first=conn.connection.driver_connection
+                conn.execute(text('PRAGMA foreign_keys=OFF'))
+                assert conn.execute(text('PRAGMA foreign_keys')).scalar_one()==0
+            elif role=='api':
+                assert conn.connection.driver_connection is first
     engine.dispose()

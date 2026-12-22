@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import stat
+from contextlib import closing
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, URL, make_url
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.pool import NullPool, QueuePool
 from core.postgres_restore_gate import assert_postgres_restore_ready
 from core.audit_integrity import install_sqlite  # installs hash UDF on every Engine connection
@@ -146,6 +149,28 @@ def _pin_postgres_connections_under_itar(engine: Engine) -> None:
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
 
+def _sqlite_pool_path(url: URL) -> str | None:
+    """Match sqlite3's file name, including SQLite URI and shared memory URLs."""
+    path = url.database
+    if not path or path == ":memory:":
+        return None
+    if path.startswith("file:") and url.query.get("uri", "").lower() in ("true", "1", "yes", "on"):
+        path = unquote(urlsplit(path).path)
+        if not path or path == ":memory:" or url.query.get("mode") == "memory":
+            return None
+    switch = os.getenv("ODIN_SQLITE_POOL", "").lower()
+    if switch == "off":
+        return None
+    if switch:
+        raise DatabaseConfigurationError("ODIN_SQLITE_POOL must be unset, empty or 'off'")
+    return os.path.abspath(path)
+
+
+def _sqlite_file_identity(path: str) -> tuple[int, int]:
+    info = os.stat(path)
+    return info.st_dev, info.st_ino
+
+
 def create_database_engine(
     database_url: str | URL,
     *,
@@ -159,10 +184,13 @@ def create_database_engine(
     # Internal callers may reuse an already resolved URL without reading credentials again.
     url = database_url if isinstance(database_url, URL) else resolve_database_url(database_url, password_file=password_file)
     if url.get_backend_name() == "sqlite":
+        pool_path = _sqlite_pool_path(url) if role == "api" and poolclass is None else None
+        pool_options = dict(pool_size=20, max_overflow=-1) if pool_path else {}
         sqlite_engine = create_engine(
             url,
             echo=echo,
-            poolclass=poolclass or NullPool,
+            poolclass=QueuePool if pool_path else poolclass or NullPool,
+            **pool_options,
             connect_args={"check_same_thread": False, "timeout": int(sqlite_busy_timeout_ms) / 1000.0},
         )
 
@@ -182,6 +210,36 @@ def create_database_engine(
                 cursor.execute("PRAGMA foreign_keys=ON")
             finally:
                 cursor.close()
+            if pool_path:
+                connection_record.info["sqlite_file"] = _sqlite_file_identity(pool_path)
+
+        if pool_path:
+            @event.listens_for(sqlite_engine, "checkout")
+            def _check_sqlite_file(dbapi_connection, connection_record, connection_proxy):
+                try:
+                    current = _sqlite_file_identity(pool_path)
+                except OSError as exc:
+                    raise DisconnectionError("SQLite database file is unavailable") from exc
+                if current != connection_record.info["sqlite_file"]:
+                    raise DisconnectionError("SQLite database file was replaced")
+
+            @event.listens_for(sqlite_engine, "checkin")
+            def _clean_sqlite_connection(dbapi_connection, connection_record):
+                # Checkin follows the pool's rollback. Invalidated connections arrive as None.
+                if dbapi_connection is None:
+                    return
+                try:
+                    dbapi_connection.row_factory = None
+                    with closing(dbapi_connection.cursor()) as cursor:
+                        cursor.execute(f"PRAGMA busy_timeout={int(sqlite_busy_timeout_ms)}")
+                        cursor.execute("PRAGMA query_only=OFF")
+                        cursor.execute("PRAGMA foreign_keys=ON")
+                        temporary = cursor.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone()
+                except Exception as exc:
+                    connection_record.invalidate(exc)
+                    return
+                if temporary is not None:
+                    connection_record.invalidate()
 
         return sqlite_engine
     _refuse_public_postgres_under_itar(url)

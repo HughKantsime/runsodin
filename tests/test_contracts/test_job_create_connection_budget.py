@@ -1,12 +1,9 @@
 """Connections a job create and a job approval open, pinned (cv06 api_load).
 
-On SQLite every new connection re-parses the 2.0 schema (about 1.4 ms), and the engine
-opens one per session (NullPool). A job create opened five: the request session, the
-org quiet-hours lookup, and three after commit (alert scope, the WebSocket event row and
-browser-push delivery). The quiet-hours lookup now reuses the request session and the
-after-commit alert delivery runs on one dispatch connection, so a create opens two.
-Measured in steady state (configuration caches warm) in a fresh process, as the EDU
-load fixture requires."""
+With NullPool both operations opened two SQLite connections, one for the request
+and one for after-commit alert dispatch. Each new connection re-parsed the schema.
+Once the API pool and configuration caches are warm both operations reuse idle
+connections and open zero. Measure in a fresh process as the EDU fixture requires."""
 import json
 import subprocess
 import sys
@@ -53,15 +50,15 @@ def _measure(tmp_path):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def test_a_job_create_opens_two_database_connections(tmp_path):
+def test_a_job_create_opens_no_new_database_connections(tmp_path):
     measured = _measure(tmp_path)["create"]
     assert measured["status"] == 201
-    assert len(measured["opened"]) == 2, measured["opened"]
+    assert not measured["opened"], measured["opened"]
 
 
-def test_a_job_approval_opens_two_database_connections(tmp_path):
+def test_a_job_approval_opens_no_new_database_connections(tmp_path):
     # The approval alert is staged and delivered after the commit on one dispatch
     # connection (as a create's alert); the response needs no refresh.
     measured = _measure(tmp_path)["approve"]
     assert measured["status"] == 200
-    assert len(measured["opened"]) == 2, measured["opened"]
+    assert not measured["opened"], measured["opened"]

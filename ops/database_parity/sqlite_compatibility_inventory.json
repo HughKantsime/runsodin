@@ -314,7 +314,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 166,
+      "line": 194,
       "path": "backend/core/database_config.py",
       "pattern": "check_same_thread",
       "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
@@ -322,7 +322,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 179,
+      "line": 207,
       "path": "backend/core/database_config.py",
       "pattern": "PRAGMA",
       "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
@@ -330,7 +330,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 181,
+      "line": 209,
       "path": "backend/core/database_config.py",
       "pattern": "PRAGMA",
       "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
@@ -338,7 +338,31 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 182,
+      "line": 210,
+      "path": "backend/core/database_config.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
+      "source": "cursor.execute(\"PRAGMA foreign_keys=ON\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 234,
+      "path": "backend/core/database_config.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
+      "source": "cursor.execute(f\"PRAGMA busy_timeout={int(sqlite_busy_timeout_ms)}\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 235,
+      "path": "backend/core/database_config.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
+      "source": "cursor.execute(\"PRAGMA query_only=OFF\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 236,
       "path": "backend/core/database_config.py",
       "pattern": "PRAGMA",
       "reason": "SQLite engine branch; PostgreSQL engine creation does not receive SQLite connect args",
