@@ -88,8 +88,9 @@ def _lock_camera_graph(db, job_id):
     lock('users', [row['submitted_by'] for row in education])
 
 
-def _camera_authority(db,nonce,printer_id,job_id):
-    _lock_camera_graph(db, job_id)
+def _camera_authority(db,nonce,printer_id,job_id,*,lock_rows=True):
+    if lock_rows:
+        _lock_camera_graph(db, job_id)
     owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one_or_none()
     if owner is None:
         raise EncodeUnavailable('owner_unresolved', 'Capture authority unavailable')
@@ -118,14 +119,19 @@ def _camera_authority(db,nonce,printer_id,job_id):
         raise EncodeUnavailable('audience_changed', 'Capture authority changed')
 
 
-def _capture_authority(db, *, nonce, timelapse_id, printer_id, job_id, allow_ended=False):
+def _capture_authority(db, *, nonce, timelapse_id, printer_id, job_id, allow_ended=False, lock_rows=True):
     import re
     if type(nonce) is not str or re.fullmatch('[0-9a-f]{32}',nonce) is None or any(type(v) is not int or v<=0 for v in (timelapse_id,printer_id,job_id)):
         raise EncodeUnavailable('ticket_invalid', 'Capture ticket unavailable')
     for table,identifier in (('jobs',job_id),('printers',printer_id),('timelapses',timelapse_id)):
-        if db.get_bind().dialect.name=='postgresql':
-            if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'),{'id':identifier}).first() is None:raise EncodeUnavailable(MISSING_ROW[table], 'Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
-        elif db.execute(text(f'UPDATE {table} SET id=id WHERE id=:id'),{'id':identifier}).rowcount!=1:raise EncodeUnavailable(MISSING_ROW[table], 'Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
+        if not lock_rows or db.get_bind().dialect.name=='postgresql':
+            statement=f'SELECT id FROM {table} WHERE id=:id'
+            if lock_rows:statement+=' FOR UPDATE NOWAIT'
+            missing=db.execute(text(statement),{'id':identifier}).first() is None  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple; lock clause is constant; values are bound
+        else:
+            statement=f'UPDATE {table} SET id=id WHERE id=:id'
+            missing=db.execute(text(statement),{'id':identifier}).rowcount!=1  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple; values are bound
+        if missing:raise EncodeUnavailable(MISSING_ROW[table], 'Capture authority unavailable')
     row=dict(db.execute(text('SELECT printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id FROM timelapses WHERE id=:id'),{'id':timelapse_id}).mappings().one())
     owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one_or_none()
     if owner is None:
@@ -137,8 +143,7 @@ def _capture_authority(db, *, nonce, timelapse_id, printer_id, job_id, allow_end
         raise EncodeUnavailable('timelapse_changed', 'Capture authority changed')
     if owner['owner_state'] not in ('known','shared') or owner['ownership_source'] != 'first_capture_job_file':
         raise EncodeUnavailable('owner_unresolved', 'Capture authority changed')
-    _camera_authority(db,nonce,printer_id,job_id)
-    row['job_status']=job['status']
+    _camera_authority(db,nonce,printer_id,job_id,lock_rows=lock_rows)
     return row
 
 
@@ -169,19 +174,23 @@ def capture_owned_frame(*,sessions,root,http,base,printer_id,timelapse_id,nonce,
     try:
         def authority(db,*,allow_ended):
             return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
-        # Release the database locks before camera I/O. An ended job can
+        # End the read-only session before camera I/O. An ended job can
         # still recover an existing frame, but must never request a new one.
         with sessions() as db:
-            printing=authority(db,allow_ended=True)['job_status']=='printing'
-        if printing:
-            payload=_fetch_frame(http,base,printer_id,auth,options)
-            if payload is None:return False
+            _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,
+                allow_ended=True,lock_rows=False)
+            printing=db.execute(text('SELECT status FROM jobs WHERE id=:id'),{'id':job_id}).scalar_one()=='printing'
+        try:
+            payload=_fetch_frame(http,base,printer_id,auth,options) if printing else None
+        except Exception:
+            # A transport failure must not prevent recovery of an earlier frame.
+            payload=None
         with acquire_media_guard(root,timelapse_id,wait_seconds=2) as guard,_root(root) as (root_fd,identity):
             try:
                 journal=FrameJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,authority=authority,
                     nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id)
                 if journal.recover():return True
-                if not printing:return False
+                if payload is None:return False
                 with sessions() as db:
                     directory=bind_or_open_namespace(db,root_fd,identity,guard,nonce=nonce,
                         timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)

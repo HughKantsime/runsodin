@@ -278,7 +278,7 @@ def test_namespace_close_uncertainty_refuses_ack_preserves_receipt_without_retry
     if failure=='camera':
         # A failed fetch now precedes namespace admission entirely.
         assert owned==attempts==[] and receipt(review_db)==[]
-        assert not list(root.iterdir())
+        assert set(root.rglob('*')) <= {root/'.locks',root/'.locks/media.lock'}
         return
     assert attempts==[owned[0]]
     rows=receipt(review_db)

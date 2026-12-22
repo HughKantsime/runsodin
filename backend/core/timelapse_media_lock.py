@@ -103,6 +103,7 @@ class MediaGuard:
     def __exit__(self,*args):self.close()
 
 def _lock(descriptor, wait_seconds):
+    busy = 'Media lock is held by another operation'
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
@@ -110,13 +111,13 @@ def _lock(descriptor, wait_seconds):
             return
         except BlockingIOError:
             if not wait_seconds:
-                raise MediaGuardBusy from None
+                raise MediaGuardBusy(busy) from None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise MediaGuardTimeout from None
+                raise MediaGuardTimeout(busy) from None
             time.sleep(min(.005, remaining))
             if time.monotonic() >= deadline:
-                raise MediaGuardTimeout from None
+                raise MediaGuardTimeout(busy) from None
 
 
 def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0):
