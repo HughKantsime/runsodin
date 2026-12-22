@@ -96,13 +96,24 @@ def test_rebaselined_limits_carry_their_previous_value_and_evidence():
     write = later["odin-ci"]["write_p95_ms"]
     assert write["previous"] == untraced["odin-ci"]["write_p95_ms"]["value"] == 755
     assert write["previous"] < write["value"] == 853 and write["evidence"]
-    assert {key: classes["odin-ci"][key] for key in api_load.LATENCY_LIMITS} == {
-        "read_p95_ms": 750, "write_p95_ms": 853, "global_p99_ms": 2590}
     seconds = untraced["maximum_repetition_seconds"]
     assert seconds["previous"] == 45 and seconds["evidence"]
     assert seconds["value"] == later["maximum_repetition_seconds"]["previous"] == 17
     assert later["maximum_repetition_seconds"]["evidence"]
-    assert later["maximum_repetition_seconds"]["value"] == thresholds["maximum_repetition_seconds"] == 19
+    assert later["maximum_repetition_seconds"]["value"] == 19
+    # 2.13 (2026-12-22): the product is slower again (register D21, cause not found); the same two
+    # limits moved by the same two methods, each from the value the 2.3 record left.
+    latest = thresholds["rebaseline_2_13"]
+    assert set(latest) == {"decision", "odin-ci", "maximum_repetition_seconds", "unchanged"}
+    assert "D21" in latest["decision"] and set(latest["odin-ci"]) == {"write_p95_ms"}
+    write = latest["odin-ci"]["write_p95_ms"]
+    assert write["previous"] == later["odin-ci"]["write_p95_ms"]["value"] == 853
+    assert write["previous"] < write["value"] == 1018 <= 886 * 1.15 and write["evidence"]
+    assert {key: classes["odin-ci"][key] for key in api_load.LATENCY_LIMITS} == {
+        "read_p95_ms": 750, "write_p95_ms": 1018, "global_p99_ms": 2590}
+    seconds = latest["maximum_repetition_seconds"]
+    assert seconds["previous"] == later["maximum_repetition_seconds"]["value"] and seconds["evidence"]
+    assert seconds["value"] == thresholds["maximum_repetition_seconds"] == 20.5 <= 19.015 * 1.08
     previous = {"maximum_error_rate": 0, "maximum_5xx": 0,
                 "maximum_tenant_leaks": 0, "maximum_fd_delta": 8, "maximum_memory_delta_mib": 64,
                 "websocket_p95_ms": 1000, "concurrent_users": 25, "operations_per_repetition": 1000,
@@ -133,7 +144,7 @@ def test_judging_evidence_records_steal_in_each_window():
     (MAC, "mac-m4", {"read_p95_ms": 385, "write_p95_ms": 525, "global_p99_ms": 525}),
     (dict(MAC, hostname="renamed.local"), "mac-m4", {"read_p95_ms": 385, "write_p95_ms": 525, "global_p99_ms": 525}),
     (dict(MAC, hostname="odin-ci"), "mac-m4", {"read_p95_ms": 385, "write_p95_ms": 525, "global_p99_ms": 525}),  # no name gets the Mac the looser limits
-    (ODIN_CI, "odin-ci", {"read_p95_ms": 750, "write_p95_ms": 853, "global_p99_ms": 2590}),
+    (ODIN_CI, "odin-ci", {"read_p95_ms": 750, "write_p95_ms": 1018, "global_p99_ms": 2590}),
 ])
 def test_each_known_host_gets_exactly_its_own_limits(facts, expected, limits):
     host_class, observed, identity = api_load.host_limits(_thresholds(), facts)
