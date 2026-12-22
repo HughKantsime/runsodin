@@ -339,7 +339,8 @@ def test_abnormal_exit_at_deadline(edit, monkeypatch, other_thread, caplog, numb
     probe = timelapse_edit.EditJournal.probe
 
     def short_probe(journal, *args):
-        journal.deadline = time.monotonic() + .5
+        # Run 2 also has to pass the source recheck, the admission and the set-up inside this deadline.
+        journal.deadline = time.monotonic() + (.5 if number == 1 else 5)
         return probe(journal, *args)
 
     def finish(index, deadline):
