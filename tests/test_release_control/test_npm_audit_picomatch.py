@@ -38,8 +38,11 @@ def approved(monkeypatch):
 def reviewed_root(tmp_path, approved):
     frontend = tmp_path / 'frontend'
     frontend.mkdir()
-    for name in ('Dockerfile', 'frontend/package.json'):
-        (tmp_path / name).write_bytes((policy.ROOT / name).read_bytes())
+    (tmp_path / 'frontend/package.json').write_bytes((policy.ROOT / 'frontend/package.json').read_bytes())
+    # The Dockerfile as it was reviewed. The live one moved to a newer base image (2.13.0).
+    dockerfile = (FIXTURES / 'picomatch-reviewed-Dockerfile.txt').read_bytes()
+    assert policy.digest(dockerfile) == approved['file_hashes']['Dockerfile']
+    (tmp_path / 'Dockerfile').write_bytes(dockerfile)
     lock_name = 'frontend/package-lock.json'
     lock = (FIXTURES / 'picomatch-reviewed-package-lock.json').read_bytes()
     assert policy.digest(lock) == REVIEWED_LOCK_SHA256 == approved['file_hashes'][lock_name]
@@ -71,7 +74,16 @@ def assess(reports, **kwargs):
 
 
 def test_live_lock_refuses_picomatch_and_passes_empty_audit(npm_reports):
-    with pytest.raises(policy.AuditError, match=r'^Reviewed build input changed: frontend/package-lock\.json$'):
+    # The recorded audits count the reviewed lockfile's packages, so the live lockfile refuses them as they are.
+    live = policy.lock_coverage(policy.ROOT)
+    if live != npm_reports[0]['metadata']['dependencies']:
+        with pytest.raises(policy.AuditError, match=r'^Audit dependency coverage changed$'):
+            assess(npm_reports, root=policy.ROOT)
+    # The same audits with the live lockfile's package counts: picomatch is still refused, an empty audit passes.
+    for report in npm_reports:
+        report['metadata']['dependencies'] = dict(live)
+    refusal = r'^(Historical exception coverage changed|Reviewed build input changed: frontend/package-lock\.json)$'
+    with pytest.raises(policy.AuditError, match=refusal):
         assess(npm_reports, root=policy.ROOT)
     _, empty_report = npm_reports
     assert policy.assess(empty_report, 0, now=NOW, root=policy.ROOT) == 'pass'
@@ -84,9 +96,13 @@ def test_committed_policy_records_the_owner_approval_and_expiry():
     assert record['expires_at'] == '2026-12-17T00:00:00Z'
 
 
-def test_current_dockerfile_matches_the_picomatch_review():
-    record = next(record for record in policy.ACCEPTANCES if record['advisory'] == ADVISORY)
-    assert policy.digest((policy.ROOT / 'Dockerfile').read_bytes()) == record['file_hashes']['Dockerfile']
+def test_current_dockerfile_is_refused_by_the_picomatch_review(approved, reviewed_root):
+    # The base image changed after the review, so the old acceptance cannot cover a build from it.
+    live = (policy.ROOT / 'Dockerfile').read_bytes()
+    assert policy.digest(live) != approved['file_hashes']['Dockerfile']
+    (reviewed_root / 'Dockerfile').write_bytes(live)
+    with pytest.raises(policy.AuditError, match=r'^Reviewed build input changed: Dockerfile$'):
+        policy.check_context(reviewed_root, approved)
 
 
 def test_acceptance_matches_recorded_graph_and_lockfile(npm_reports, reviewed_root):
