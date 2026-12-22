@@ -254,7 +254,8 @@ def test_seeded_vision_detection_state(role_page_factory):
     page = role_page_factory("admin")
     _goto(page, "/detections")
     expect(page.get_by_role("heading", name="Vigil AI Detections", exact=True)).to_be_visible(timeout=20_000)
-    expect(page.get_by_text("1 detection", exact=True)).to_be_visible(timeout=20_000)
+    # The statistics header and the list count both read "1 detection" since the header uses the singular.
+    expect(page.get_by_text("1 detection", exact=True).first).to_be_visible(timeout=20_000)
     expect(page.get_by_text("Spaghetti", exact=True).first).to_be_visible()
 
 
