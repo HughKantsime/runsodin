@@ -9,6 +9,7 @@ from sqlalchemy import event, text
 from core import attended_hours, farm_time, printer_display_facts as facts, printer_live_values as live
 from core import printer_maintenance, scheduler_settings
 from core.db import get_db
+from core.models import SystemConfig
 from core.rbac import require_role
 from core.request_settings import read_settings
 from modules.jobs import real_print_times, scheduler_job_order as ordering
@@ -17,6 +18,8 @@ from modules.printers.models import Printer
 from modules.printers.plate_clear import plate_clear_states
 from modules.printers.schemas import PrinterResponse
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
 from tests.test_contracts.test_spool_slot_prevention import USER, review_db
 
 NOW = datetime(2026, 12, 21, 12)
@@ -117,6 +120,62 @@ def confirmation(db):
 def test_stored_plate_clear_times(review_db, compare):
     compare(facts.plate_clear_key(9), confirmation(review_db),
             lambda **kw: facts.stored_plate_clear_times(review_db, [9], USER, **kw))
+
+
+def maintenance_case(db):
+    def read(**kw):
+        row = Printer(id=9)
+        printer_maintenance.enrich_maintenance(db, [row], **kw)
+        return row.maintenance
+
+    return printer_maintenance.maintenance_key(9), HOLD, read, HOLD
+
+
+def display_facts_case(db):
+    printer = db.get(Printer, 9)
+    reading = {"value": 27, "at": datetime.now(timezone.utc).timestamp()}
+    value = dict(printer_created_at=str(printer.created_at), facts={"chamber_temp": reading})
+    return facts.cache_key(9), value, lambda **kw: facts.read_facts(db, [printer], **kw), {9: {"chamber_temp": 27}}
+
+
+def plate_clear_case(db):
+    value = confirmation(db)
+    return (facts.plate_clear_key(9), value, lambda **kw: facts.stored_plate_clear_times(db, [9], USER, **kw),
+            {9: value["at"]})
+
+
+def opt_ins_case(db):
+    value = {"9": dict(api_type="elegoo_cc2", name="Test", enabled=True, send_jobs=True)}
+    return support_levels.CONFIG_KEY, value, lambda **kw: support_levels._read_store(db, **kw), value
+
+
+def blackout_case(db):
+    value = dict(start="11:00", end="13:00", timezone="UTC")
+    return (scheduler_settings.BLACKOUT_KEY, value, lambda **kw: scheduler_settings.read_blackout_config(db, **kw),
+            ("11:00", "13:00", "UTC"))
+
+
+JSON_CASES = [maintenance_case, display_facts_case, plate_clear_case, opt_ins_case, blackout_case]
+
+
+@pytest.mark.parametrize("case", JSON_CASES)
+def test_double_encoded_setting(review_db, case):
+    key, value, read, expected = case(review_db)
+    store(review_db, key, json.dumps(json.dumps(value)))
+    assert read(settings=read_settings(review_db, [key])) == expected
+
+
+@pytest.mark.parametrize("native_engine", [pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_postgresql_plain_and_double_encoded_settings(native_engine):
+    with review_session(native_engine) as db:
+        for case in JSON_CASES:
+            key, value, read, expected = case(db)
+            row = SystemConfig(key=key, value=value)
+            db.add(row)
+            for document in (value, json.dumps(value)):
+                row.value = document
+                db.flush()
+                assert read(settings=read_settings(db, [key])) == read() == expected
 
 
 def test_plate_clear_states_through_job_order(review_db, compare):

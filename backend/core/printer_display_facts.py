@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from datetime import timedelta
 from sqlalchemy import bindparam, text
 
+from core.request_settings import stored_json
+
 MAX_AGE_SECONDS = 300
 
 
@@ -27,7 +29,8 @@ def stored_plate_clear_times(db, printer_ids, actor, settings=None):
         return {}
     printers = db.execute(text('SELECT id,created_at FROM printers WHERE id IN :ids')
                           .bindparams(bindparam('ids', expanding=True)), {'ids': printer_ids}).all()
-    if settings is None:
+    mapped = settings is not None
+    if not mapped:
         query = text('SELECT key,value FROM system_config WHERE key IN :keys').bindparams(bindparam('keys', expanding=True))
         keys = [plate_clear_key(p) for p in printer_ids]
         settings = dict(db.execute(query, {'keys': keys}).all())
@@ -36,6 +39,8 @@ def stored_plate_clear_times(db, printer_ids, actor, settings=None):
     for printer_id, created_at in printers:
         try:
             entry = settings.get(plate_clear_key(printer_id), {})
+            if mapped:
+                entry = stored_json(entry)
             entry = json.loads(entry) if isinstance(entry, str) else entry
             if str(created_at) != entry.get('printer_created_at') or 'org_id' not in entry:
                 continue
@@ -240,7 +245,8 @@ def read_facts(db, printers, *, protocol=None, settings=None):
     """Read recent display facts. Optional settings map keys to raw stored text."""
     if not printers:
         return {}
-    if settings is None:
+    mapped = settings is not None
+    if not mapped:
         query = text('SELECT key,value FROM system_config WHERE key IN :keys').bindparams(bindparam('keys', expanding=True))
         settings = dict(db.execute(query, {'keys': [cache_key(p.id) for p in printers]}).all())
     now = datetime.now(timezone.utc).timestamp()
@@ -248,6 +254,8 @@ def read_facts(db, printers, *, protocol=None, settings=None):
     for printer in printers:
         try:
             entry = settings.get(cache_key(printer.id), {})
+            if mapped:
+                entry = stored_json(entry)
             entry = json.loads(entry) if isinstance(entry, str) else entry
             # Protect against deleted/recreated printer ids and stale/offline caches.
             kind = protocol if protocol is not None else printer.api_type

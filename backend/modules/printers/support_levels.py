@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import text
+from core.request_settings import stored_json
 from modules.printers.printer_models import PRINT_SAFETY_METHODS, identified_h3c, is_h3c_printer, rack_printer_refusal
 
 SUPPORTED = 'supported'
@@ -178,7 +179,7 @@ def _read_store(db, settings=None) -> dict:
     if settings is None:
         raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
     else:
-        raw = settings.get(CONFIG_KEY)
+        raw = stored_json(settings.get(CONFIG_KEY))
     return {} if raw is None else _coerce(raw)
 
 

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from core.config import settings as defaults
 from core.models import SystemConfig
+from core.request_settings import stored_json
 
 log = logging.getLogger("odin.scheduler")
 
@@ -99,7 +100,8 @@ def is_blackout_time(
 
 def read_blackout_config(db_or_conn, *, settings=None) -> tuple[str, str, str | None]:
     """Read start, end and timezone. Optional settings map keys to raw stored text."""
-    if settings is None:
+    mapped = settings is not None
+    if not mapped:
         row = db_or_conn.execute(
             text("SELECT value FROM system_config WHERE key = :key"),
             {"key": BLACKOUT_KEY},
@@ -109,6 +111,8 @@ def read_blackout_config(db_or_conn, *, settings=None) -> tuple[str, str, str | 
         start, end, tz_name = defaults.blackout_start, defaults.blackout_end, None
     else:
         raw = settings[BLACKOUT_KEY]
+        if mapped:
+            raw = stored_json(raw)
         value = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(value, dict):
             raise ValueError("Invalid quiet-hours window")

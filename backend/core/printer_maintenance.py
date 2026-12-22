@@ -2,6 +2,8 @@
 import json
 from sqlalchemy import text
 
+from core.request_settings import stored_json
+
 
 def maintenance_key(printer_id):
     return 'printer.maintenance.' + str(printer_id)
@@ -37,7 +39,7 @@ def enrich_maintenance(db, printers, settings=None):
         rows = db.execute(text('SELECT key,value FROM system_config WHERE key IN :keys')
                           .bindparams(bindparam('keys', expanding=True)), {'keys': keys})
     else:
-        rows = ((key, settings[key]) for key in keys if key in settings)
+        rows = ((key, stored_json(settings[key])) for key in keys if key in settings)
     values = {key: json.loads(value) if isinstance(value, str) else value for key, value in rows}
     for printer in printers:
         printer.maintenance = values.get(maintenance_key(printer.id),
