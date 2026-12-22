@@ -21,16 +21,28 @@ TYPES = ("prusalink", "octoprint", "ultimaker", "elegoo_cc2", "elegoo", "anycubi
 SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
+def current_handlers():
+    return {sig: signal.getsignal(sig) for sig in SIGNALS}
+
+
+def assert_clean_exit_handlers():
+    for sig, handler in current_handlers().items():
+        with pytest.raises(SystemExit) as stopped:
+            handler(sig, None)
+        assert stopped.value.code == 0
+
+
 @pytest.fixture
 def waiting(engine, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", str(engine.url))
     monkeypatch.delenv("ODIN_MONITOR_WAIT", raising=False)
     monkeypatch.delenv("ODIN_LICENSE_FLEET_LOCK_ENABLED", raising=False)
     monkeypatch.setattr(sys, "argv", ["monitor"])
-    handlers = [signal.getsignal(sig) for sig in SIGNALS]
+    handlers = current_handlers()
     yield engine
+    for sig, handler in handlers.items():
+        signal.signal(sig, handler)
     job_timeline.shutdown()
-    assert [signal.getsignal(sig) for sig in SIGNALS] == handlers
 
 
 def add_printer(engine, kind):
@@ -82,6 +94,7 @@ def test_wait_and_monitor_select_the_same_printers(waiting, kind, monkeypatch, c
 
     caplog.set_level(logging.INFO, logger="core.monitor_wait")
     wait_for_printer(monitor, clock=lambda: elapsed, sleep=sleep)
+    assert_clean_exit_handlers()
     assert elapsed == 20
     assert connections == ["open", "close"] * 3
     with waiting.connect() as conn:
@@ -104,13 +117,17 @@ def test_bypass_never_opens_database(waiting, monkeypatch, case):
     else:
         monkeypatch.setattr(sys, "argv", ["monitor", "--discover"])
     monkeypatch.setattr(database_config, "create_database_engine", lambda *a, **kw: pytest.fail("opened DB"))
+    before = current_handlers()
     wait_for_printer(monitor_printers.ELEGOO)
+    assert current_handlers() == before
 
 
 def test_existing_printer_starts_immediately(waiting, caplog):
     add_printer(waiting, "prusalink")
     caplog.set_level(logging.INFO, logger="core.monitor_wait")
+    before = current_handlers()
     wait_for_printer(monitor_printers.PRUSALINK, sleep=lambda _: pytest.fail("slept"))
+    assert current_handlers() == before
     assert not [r for r in caplog.records if r.name == "core.monitor_wait"]
     with waiting.connect() as conn:
         assert conn.scalar(text("SELECT count(*) FROM timeline_writer_state")) == 0
@@ -124,14 +141,44 @@ def test_database_error_starts_normally_with_one_warning(waiting, caplog, during
 
     if not during_wait:
         remove_table()
+    before = current_handlers()
     wait_for_printer(monitor_printers.PRUSALINK, sleep=lambda _: remove_table())
     assert [r.levelname for r in caplog.records if r.name == "core.monitor_wait"] == ["WARNING"]
+    if during_wait:
+        assert_clean_exit_handlers()
+    else:
+        assert current_handlers() == before
 
 
 def test_failed_timeline_registration_does_not_leave_monitor_waiting(waiting, monkeypatch, caplog):
     monkeypatch.setattr(job_timeline, "start", lambda *a, **kw: None)
+    before = current_handlers()
     wait_for_printer(monitor_printers.PRUSALINK, sleep=lambda _: pytest.fail("slept"))
+    assert current_handlers() == before
     assert [r.levelname for r in caplog.records if r.name == "core.monitor_wait"] == ["WARNING"]
+
+
+def test_stop_during_registration_allows_start_to_finish(waiting, monkeypatch):
+    start = job_timeline.start
+    before = current_handlers()
+    at_start = {}
+    registered = []
+
+    def register(*args, **kwargs):
+        at_start.update(current_handlers())
+        at_start[signal.SIGTERM](signal.SIGTERM, None)
+        writer = start(*args, **kwargs)
+        registered.append(writer)
+        return writer
+
+    monkeypatch.setattr(job_timeline, "start", register)
+    with pytest.raises(SystemExit) as stopped:
+        wait_for_printer(monitor_printers.PRUSALINK, sleep=lambda _: pytest.fail("slept"))
+    assert stopped.value.code == 0
+    assert registered[0].last_heartbeat
+    assert all(at_start[sig] != before[sig] for sig in SIGNALS)
+    assert at_start == current_handlers()
+    assert_clean_exit_handlers()
 
 
 def test_wait_supersedes_crash_and_full_start_keeps_the_writer(waiting, monkeypatch):
@@ -166,8 +213,12 @@ def test_wait_supersedes_crash_and_full_start_keeps_the_writer(waiting, monkeypa
         assert conn.scalar(text("SELECT count(*) FROM timeline_writer_state WHERE clean_shutdown=0")) == 2
 
 
-@pytest.mark.parametrize("kind,stop", [(kind, signal.SIGTERM) for kind in TYPES] + [("elegoo", signal.SIGINT)])
-def test_supervised_wait_imports_and_clean_exit(waiting, kind, stop):
+@pytest.mark.parametrize("kind,stop,after_match", [
+    *((kind, signal.SIGTERM, False) for kind in TYPES),
+    ("elegoo", signal.SIGINT, False),
+    ("prusalink", signal.SIGTERM, True),
+])
+def test_supervised_wait_imports_and_clean_exit(waiting, kind, stop, after_match):
     name = kind + "_monitor"
     probe = ROOT / "tests/fixtures/monitor_wait"
     # Preserve the interpreter's installed packages when the probe replaces
@@ -190,6 +241,10 @@ def test_supervised_wait_imports_and_clean_exit(waiting, kind, stop):
                                       "core.schema.bootstrap", "core.printer_presence",
                                       "modules.printers.monitors.live_state", "modules.printers.firmware",
                                       "modules.printers.adapters", "modules.printers.monitors.elegoo_monitor"})
+            if after_match:
+                add_printer(waiting, kind)
+                assert select.select([child.stderr], [], [], 15)[0]
+                assert "Found a PrusaLink printer" in child.stderr.readline()
             child.send_signal(stop)
             assert child.wait(timeout=5) == 0
         finally:

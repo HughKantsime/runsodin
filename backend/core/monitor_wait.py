@@ -17,7 +17,15 @@ def wait_for_printer(monitor: Monitor, *, clock=time.monotonic, sleep=time.sleep
             or (monitor == ELEGOO and "--discover" in sys.argv)):
         return
 
+    registering = False
+    stop_requested = False
+
     def stop(signum, frame):
+        nonlocal stop_requested
+        if registering:
+            # start() commits the row before registering its exit hook.
+            stop_requested = True
+            return
         # Normal interpreter exit runs the timeline writer's registered close.
         raise SystemExit(0)
 
@@ -39,13 +47,21 @@ def wait_for_printer(monitor: Monitor, *, clock=time.monotonic, sleep=time.sleep
         if has_printer():
             return
 
-        # Supply the resolved URL to avoid core.db. Full startup reuses
-        # this process's writer, including its original start time.
-        writer = job_timeline.start(monitor.name, url=engine.url)
-        if writer is None or not writer.last_heartbeat:
-            raise RuntimeError("Timeline registration failed")
         for sig in (signal.SIGTERM, signal.SIGINT):
             previous[sig] = signal.signal(sig, stop)
+        registering = True
+        try:
+            # Supply the resolved URL to avoid core.db. Full startup reuses this writer.
+            writer = job_timeline.start(monitor.name, url=engine.url)
+            if writer is None or not writer.last_heartbeat:
+                raise RuntimeError("Timeline registration failed")
+            # Keep stop installed through imports until the monitor takes over.
+            previous.clear()
+        finally:
+            registering = False
+            if stop_requested:
+                raise SystemExit(0)
+
         log.info("Waiting for the first %s printer.", monitor.brand)
         while True:
             sleep(max(0, checked_at + 10 - clock()))
