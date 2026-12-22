@@ -244,7 +244,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ### 4.2 Scheduling
 
 - **Start planned jobs on printers that are already idle** is off by default in Settings → General. Turn on automatic sending and set the printer to wait for a clear plate. Someone must have confirmed the plate was clear in the last 12 hours, and ODIN must have watched the printer continuously with no prints since. ODIN checks again after uploading the file. This includes OctoPrint when job sending is enabled and PrusaLink when the printer offers the newer file interface.
-- **Plan with real print times** (Pro, Education and Enterprise) adjusts planned end times using each printer’s last 30 usable prints. Each printer needs 8 finished prints with estimates first. The setting starts off. Printer details show how actual times compare with estimates even when it is off.
+- **Plan with real print times** (Pro, Education and Enterprise) adjusts planned end times using each printer’s last 30 usable prints. Each printer needs 8 finished single-copy prints with an estimate of 10 minutes or more first. The setting starts off. Printer details show how actual times compare with estimates even when it is off.
 - Set the earliest start or a finish time for a job, and choose how long each printer needs for bed clearing.
 - Smart scheduler with color-match scoring to minimize filament swaps
 - **Target type filtering** — jobs can target a specific printer, any printer matching a machine model, or any printer using a protocol (specific/model/protocol)
