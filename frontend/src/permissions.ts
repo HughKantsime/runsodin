@@ -31,6 +31,8 @@ const LEGACY_SENSITIVE_KEYS = [
 ]
 
 export const PRINCIPAL_CHANGED = 'odin:principal-changed'
+const PURGE_WAIT_MS = 5000
+let purgeChain = Promise.resolve()
 type RefreshResult = PermissionsConfig | null
 let finishRefresh: ((result: RefreshResult | Promise<RefreshResult>) => void) | null = null
 let currentUser: CachedUser | null = null
@@ -47,18 +49,57 @@ export function purgeLegacySensitiveStorage(): void {
 }
 
 export async function clearSensitiveBrowserState(): Promise<void> {
-  finishRefresh?.(null)
+  const finish = finishRefresh
   finishRefresh = null
   currentUser = null
   permissions = null
   purgeLegacySensitiveStorage()
 
+  // Each caller sees its own failure, but a failed purge must not skip the next one.
+  const purge = purgeChain.then(purgeWithTimeout)
+  purgeChain = purge.catch(() => {})
+  try {
+    await purge
+  } finally {
+    // Both the refresh result and the principal event can redirect ProtectedRoute.
+    finish?.(null)
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
+  }
+}
+
+async function purgeWithTimeout(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, PURGE_WAIT_MS) })
+  try {
+    // Stop waiting if a store hangs, leaving its deletion requests in flight.
+    await Promise.race([purgeBrowserStores(), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function purgeBrowserStores(): Promise<void> {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
+  const errors: unknown[] = []
+  const recordError = (error: unknown) => { errors.push(error) }
+  // Start both together: a cache step that hangs must not keep the databases from being deleted.
+  const caches = purgeCaches(recordError).catch(recordError)
+  const databases = purgeIndexedDB().catch(recordError)
+  await caches
+  await databases
+  if (errors.length) throw errors[0]
+}
+
+async function purgeCaches(recordError: (error: unknown) => void): Promise<void> {
   if ('caches' in window) {
     const names = await window.caches.keys()
-    await Promise.all(names.map((name) => window.caches.delete(name)))
+    await Promise.all(names.map(async name => {
+      try { await window.caches.delete(name) } catch (error) { recordError(error) }
+    }))
   }
+}
+
+async function purgeIndexedDB(): Promise<void> {
   const indexedDBWithList = window.indexedDB as IDBFactory & {
     databases?: () => Promise<Array<{ name?: string }>>
   }

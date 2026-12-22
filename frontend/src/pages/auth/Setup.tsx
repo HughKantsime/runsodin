@@ -4,7 +4,7 @@ import { useTranslation } from '../../contexts/I18nContext'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft, Loader2, AlertCircle, Printer, Tag, Hash, KeyRound, MonitorSmartphone, ArrowRight, Sparkles, Gift, FileKey, UploadCloud } from 'lucide-react'
-import { refreshPermissions } from '../../permissions'
+import { clearSensitiveBrowserState, refreshPermissions } from '../../permissions'
 import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
 import { bambuSlotCounts, connectionFailureMessage, detectedBambuModel, isRackPrinter } from '../../utils/shared'
@@ -173,7 +173,14 @@ export default function Setup() {
         if (status.is_complete) { window.location.href = '/'; return }
         const me = await fetch('/api/auth/me', { credentials: 'include' })
         if (cancelled) return
-        if (!me.ok) { window.location.href = '/login'; return }
+        if (!me.ok) {
+          try {
+            if (me.status === 401) await clearSensitiveBrowserState()
+          } finally {
+            if (!cancelled) window.location.href = '/login'
+          }
+          return
+        }
         const permissions = await refreshPermissions(me)
         if (cancelled) return
         setSessionReady(Boolean(permissions))
