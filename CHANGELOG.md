@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-22
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Weekly train release. New on Pro, Education and Enterprise: a next visit list that shows which plates to clear, which jobs are next and what filament to bring; planning with real print times; planning new jobs automatically. Also new: settle filament use one print at a time; verified copies of finished timelapses in a separate archive folder; AMS drying shown on Bambu printers; the firmware version in printer details and one offline alert when several printers drop together; upload several print files at once or choose them from a mounted folder; data retention that can run every night; an MQTT broker setting; email over implicit TLS; single sign-on groups that assign an organization and role; spool history; smart plug test and settings in the printer dialog. Experimental and not yet tried on real hardware or accounts where the notes say so: Shopify order import, Bambu Lab P3C monitoring, starting AMS drying, reading AMS tags again, Microsoft 365 email sign-in, sending to the Elegoo Centauri Carbon 2. Changed: much more of the web app is shown in German, Spanish, Italian and Japanese and it opens faster; live updates stay quick with many screens open; an order with some units finished shows as Partial, so integrations that filter orders by status should include Partial; the Print Archive shows times in the farm's time zone. Fixed: Bambu stage names; smart plugs are not switched off while a printer on them is busy; spool assignments are kept when an AMS stops reporting; interrupted timelapse recordings no longer block deletion after a restart; Pause, Resume and Stop on Klipper printers whose address includes a port; a display name entered while adding a printer is saved. Many smaller fixes. Security: new email settings check the mail server's certificate by default; the Docker image is built on the current official Python 3.11 base image. Fourteen database migrations run on update; no setting to change. -->
+
 ### Added
 
 - A line under the top bar now says when live updates are paused and ODIN is reconnecting.
