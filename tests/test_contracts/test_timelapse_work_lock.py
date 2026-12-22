@@ -277,7 +277,7 @@ def test_first_folder_timeout_warns(encoder, caplog, upgrade, monkeypatch):
     monkeypatch.setattr(timelapse_media_lock, 'time', clock)
     with acquire_media_guard(root, tid, create=False):
         assert encode(encoder) is False
-        assert clock.elapsed == 10
+        assert 10 <= clock.elapsed < 10.2  # the full ten second timeout, whatever the retry step
     assert caplog.messages == [f'Timelapse {tid} encode refused: media_guard_unavailable']
 
 

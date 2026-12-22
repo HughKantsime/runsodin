@@ -325,9 +325,13 @@ def _capture_loop(finisher):
         try:
             if not finisher.is_alive():
                 log.warning("The timelapse finisher stopped; starting it again")
-                replacement = _Finisher(finisher)
-                replacement.start()
-                finisher = replacement
+                try:
+                    replacement = _Finisher(finisher)
+                    replacement.start()
+                    finisher = replacement
+                except RuntimeError:
+                    # No thread could be started. Frames are still saved; finished prints wait in the queue.
+                    log.error("Could not start the timelapse finisher")
             _capture_pass(active, tick, finisher)
         except Exception as e:
             log.error(f"Main loop error: {e}")
