@@ -56,7 +56,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- If a recording is busy for a moment, playing or downloading it now waits and tries again by itself instead of showing an error.
+- If a recording is busy for a moment, playback and downloads on the Recordings page now wait and try again automatically. The editor preview, the player for edited recordings, and the student portfolio player do the same.
 - Playing or downloading a recording no longer fails now and then while printers are recording a timelapse.
 - Bambu printers now show the right stage name while they prepare a print (homing, nozzle cleaning, bed scan and three others showed the wrong name), and newer stages have names instead of a number.
 - On Bambu printers with a nozzle rack, Sync AMS no longer answers “No AMS data received” while the printer is paused or loading filament.

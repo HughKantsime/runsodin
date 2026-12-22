@@ -92,10 +92,10 @@ export const timelapses = {
     const response = await fetch(`/api/timelapses/${id}/restore`, { method: 'POST', credentials: 'include', signal, headers: { 'If-Match': etag } })
     if (!response.ok) throw await timelapseError(response)
   },
-  checkMedia: async (id: number, signal?: AbortSignal, etag?: string): Promise<void> => {
+  checkMedia: async (id: number, signal?: AbortSignal, etag?: string, kind: 'download' | 'stream' = 'download'): Promise<void> => {
     for (let attempt = 1; ; attempt++) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      const response = await fetch(`/api/timelapses/${id}/download` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
+      const response = await fetch(`/api/timelapses/${id}/${kind}` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
       const archiveError = response.headers?.get('X-Archive-Error')
       if (archiveError === 'slow') throw new RequestFallback(t => t('tl.slow'))
       if (archiveError === 'offline') throw new RequestFallback(t => t('tl.offline'))

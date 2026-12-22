@@ -61,6 +61,19 @@ describe('recording availability', () => {
     return new Response(null, { status: 503, headers: { 'Retry-After': retryAfter } })
   }
 
+  test('checks the versioned stream when requested and defaults to download', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response())
+    vi.stubGlobal('fetch', fetch)
+    const { signal } = new AbortController()
+    const options = { method: 'HEAD', credentials: 'include', signal }
+    await timelapses.checkMedia(17, signal, '"exact"', 'stream')
+    await timelapses.checkMedia(17, signal, '"exact"')
+    expect(fetch.mock.calls).toEqual([
+      ['/api/timelapses/17/stream?version=%22exact%22', options],
+      ['/api/timelapses/17/download?version=%22exact%22', options],
+    ])
+  })
+
   test('waits a full second before each repeat and preserves the recording version', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(busy()).mockResolvedValueOnce(busy()).mockResolvedValueOnce(new Response())
     vi.stubGlobal('fetch', fetch)
