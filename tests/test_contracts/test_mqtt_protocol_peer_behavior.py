@@ -2,6 +2,7 @@
 import json
 import socketserver
 import threading
+import time
 import pytest
 
 # Exercises Pro/Enterprise-gated routes (cert-fix-G tier gates): run under a real signed license.
@@ -165,6 +166,13 @@ def test_configured_publisher_real_wire_and_synthetic_auth_fields(mqtt_peer,revi
         assert body[2:2+size]==b'synthetic/publisher/synthetic_printer/status'
         payload=json.loads(body[2+size:]);assert payload['progress']==0 and payload['temperature']==21 and payload['printer_id']==9
         assert header&7==0
+        # Stop only after the client has read the broker's CONNACK. A client closed with that answer
+        # still unread resets the connection, and a DISCONNECT waiting behind the unacknowledged
+        # PUBLISH is thrown away with it: the peer then never sees DISCONNECT. Reproduced 20 of 20 on
+        # odin-ci on 2026-12-22 after the whole suite hit it once on 78424edb4 (register B261).
+        deadline=time.monotonic()+3
+        while not mqtt_republish._client.is_connected() and time.monotonic()<deadline:time.sleep(0.01)
+        assert mqtt_republish._client.is_connected()
     finally:mqtt_republish.disconnect()
     assert disconnected.wait(timeout=2)
     assert mqtt_republish._client is None
