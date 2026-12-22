@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool, QueuePool
 
@@ -85,6 +86,14 @@ def test_other_roles_open_a_connection_each_time(database, role):
     assert _opens(engine, 3) == 3
 
 
+def test_another_lock_wait_opens_a_connection_each_time(database):
+    engine = config.create_database_engine(f"sqlite:///{database}", role="api", sqlite_busy_timeout_ms=250)
+    assert isinstance(engine.pool, NullPool)
+    assert _opens(engine, 3) == 3
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 250
+
+
 def test_explicit_null_pool_wins(database):
     engine = config.create_database_engine(f"sqlite:///{database}", role="api", poolclass=NullPool)
     assert _opens(engine, 3) == 3
@@ -115,10 +124,10 @@ def test_postgres_pool_options_are_unchanged(monkeypatch):
 
 
 @pytest.mark.parametrize("pragma,changed,expected", [
-    ("busy_timeout", 0, 1234), ("query_only", 1, 0), ("foreign_keys", 0, 1),
+    ("busy_timeout", 0, 5000), ("query_only", 1, 0), ("foreign_keys", 0, 1),
 ])
 def test_clean_pragmas_on_reuse(database, pragma, changed, expected):
-    engine = config.create_database_engine(f"sqlite:///{database}", role="api", sqlite_busy_timeout_ms=1234)
+    engine = config.create_database_engine(f"sqlite:///{database}", role="api")
     try:
         with closing(engine.raw_connection()) as raw:
             first = raw.driver_connection
@@ -255,18 +264,97 @@ def test_failed_cleanup_discards_connection(engine):
         assert connection.exec_driver_sql("SELECT 1").scalar_one() == 1
 
 
-def test_half_read_raw_cursor_blocks_truncate_until_closed(engine, database):
-    with closing(engine.raw_connection()) as raw:
-        db = raw.driver_connection
-        db.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
-        db.executemany("INSERT INTO entries VALUES (?)", [(i,) for i in range(100)])
-        db.commit()
-        cursor = db.execute("SELECT id FROM entries ORDER BY id")
-        assert cursor.fetchone() == (0,)
+@pytest.mark.parametrize("api", ["raw", "sqlalchemy"])
+def test_half_read_result_discards_connection(engine, database, api):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO entries VALUES (1), (2), (3)")
+    query = "SELECT id FROM entries ORDER BY id"
+    if api == "raw":
+        with closing(engine.raw_connection()) as raw:
+            first = raw.driver_connection
+            result = raw.execute(query)
+            assert result.fetchone() == (1,)
+    else:
+        with engine.connect() as connection:
+            first = connection.connection.driver_connection
+            result = connection.exec_driver_sql(query)
+            assert result.fetchone() == (1,)
+
+    with closing(sqlite3.connect(database, timeout=0)) as writer:
+        writer.execute("INSERT INTO entries VALUES (4)")
+        writer.commit()
+    with engine.begin() as connection:
+        assert connection.connection.driver_connection is not first
+        assert connection.exec_driver_sql("SELECT max(id) FROM entries").scalar_one() == 4
+        connection.exec_driver_sql("INSERT INTO entries VALUES (5)")
     with closing(sqlite3.connect(database, timeout=0)) as other:
-        with closing(cursor):
-            assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
+        assert other.execute("SELECT max(id) FROM entries").fetchone() == (5,)
+        # A closed connection whose statement is still referenced lingers inside SQLite and keeps its
+        # read mark, so the log cannot be truncated until the caller lets go of the result. That is
+        # the behaviour without a pool too (next test); what the pool must not add is a second user.
+        assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
+        with pytest.raises(sqlite3.ProgrammingError if api == "raw" else ProgrammingError):
+            result.fetchone()
+        if api == "raw":  # pytest's captured log of the error keeps the SQLAlchemy result alive
+            del result
+            assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+
+def test_half_read_result_holds_the_log_without_a_pool_too(database):
+    engine = config.create_database_engine(f"sqlite:///{database}", role="api", poolclass=NullPool)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO entries VALUES (1), (2), (3)")
+    with closing(engine.raw_connection()) as raw:
+        result = raw.execute("SELECT id FROM entries ORDER BY id")
+        assert result.fetchone() == (1,)
+    with closing(sqlite3.connect(database, timeout=0)) as other:
+        other.execute("INSERT INTO entries VALUES (4)")
+        other.commit()
+        assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
+        del result
         assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+
+def test_unfetched_returning_after_rollback_discards_connection(engine):
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        raw.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        cursor = raw.execute("INSERT INTO entries VALUES (1) RETURNING id")
+        raw.rollback()
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is not first
+        assert raw.execute("SELECT count(*) FROM entries").fetchone() == (0,)
+    with pytest.raises(sqlite3.ProgrammingError):
+        cursor.fetchone()
+
+
+@pytest.mark.parametrize("case", ["fully_read", "deleted", "single_row"])
+def test_finished_statement_allows_reuse(engine, case):
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        cursor = raw.execute("SELECT 1" if case == "single_row" else "SELECT 1 UNION ALL SELECT 2")
+        assert cursor.fetchone() == (1,)
+        if case == "fully_read":
+            assert cursor.fetchall() == [(2,)]
+        elif case == "deleted":
+            del cursor
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is first
+
+
+def test_committed_session_allows_reuse(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+    with Session(engine) as session:
+        first = session.connection().connection.driver_connection
+        assert session.scalar(text("SELECT count(*) FROM entries")) == 0
+        session.execute(text("INSERT INTO entries VALUES (1)"))
+        session.commit()
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is first
+        assert connection.exec_driver_sql("SELECT id FROM entries").scalar_one() == 1
 
 
 def test_burst_can_hold_sixty_connections_and_keeps_at_most_twenty(engine):

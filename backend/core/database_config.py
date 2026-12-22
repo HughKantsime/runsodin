@@ -182,7 +182,10 @@ def create_database_engine(
     # Internal callers may reuse an already resolved URL without reading credentials again.
     url = database_url if isinstance(database_url, URL) else resolve_database_url(database_url, password_file=password_file)
     if url.get_backend_name() == "sqlite":
-        pooled = role == "api" and poolclass is None and switch != "off" and _sqlite_file_database(url)
+        # Pooled only with the default lock wait: a returned connection gets that wait back as a
+        # fixed statement (a PRAGMA takes no bound value). Other waits keep one connection per use.
+        pooled = (role == "api" and poolclass is None and switch != "off"
+                  and sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS and _sqlite_file_database(url))
         pool_options = dict(pool_size=20, max_overflow=-1) if pooled else {}
         sqlite_engine = create_engine(
             url,
@@ -247,10 +250,14 @@ def create_database_engine(
                     dbapi_connection.set_progress_handler(None, 0)
                     dbapi_connection.set_trace_callback(None)
                     dbapi_connection.set_authorizer(None)
+                    # SQLite ignores interrupt() when idle. While a statement is still
+                    # running after rollback, new statements fail with "interrupted",
+                    # so the first PRAGMA triggers invalidation instead of reusing a stale snapshot.
+                    dbapi_connection.interrupt()
                     # Keep UDFs: modules/jobs/file_print_record.py and modules/jobs/recent_terminal.py
                     # register the same module-level functions again on reuse.
                     with closing(dbapi_connection.cursor()) as cursor:
-                        cursor.execute(f"PRAGMA busy_timeout={int(sqlite_busy_timeout_ms)}")
+                        cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS, as at connect
                         cursor.execute("PRAGMA query_only=OFF")
                         cursor.execute("PRAGMA foreign_keys=ON")
                         clean = (
