@@ -793,7 +793,7 @@
   "availability.allow_overrun": "Drucke dürfen über das Ende der verfügbaren Zeit hinauslaufen",
   "availability.help": "ODIN unterbricht oder beendet laufende Drucke nie, wenn die verfügbare Zeit endet. Manuelle Starts bleiben möglich.",
   "availability.always": "Immer verfügbar",
-  "availability.overrun": "Drucke dürfen länger laufen",
+  "availability.overrun": "Drucke dürfen über das Ende der verfügbaren Zeit hinauslaufen",
   "availability.computer": "Legen Sie die verfügbaren Zeiten am Computer fest.",
   "availability.from": "Verfügbar ab {time}",
   "availability.outside": "Außerhalb der verfügbaren Zeiten",

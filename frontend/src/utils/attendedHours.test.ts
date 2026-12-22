@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Printer, PrintJob } from '../types'
-import { formatExpectedFinish, printersDoneBefore, unattendedRanges } from './attendedHours'
+import { formatExpectedFinish, printersDoneBefore, timelineBands, unattendedRanges } from './attendedHours'
 
 describe('attendedHours utilities', () => {
   it('formats unattended finish line with local day and next staffed time', () => {
@@ -50,5 +50,23 @@ describe('attendedHours utilities', () => {
     ]
     const result = printersDoneBefore(windowEnd, printers, prints, now)
     expect(result.map(r => r.printer.id)).toEqual([1])
+  })
+
+  it('shades each instant once when attendance gaps and a printer closure overlap', () => {
+    const start = Date.parse('2026-12-21T00:00:00Z'), end = Date.parse('2026-12-23T00:00:00Z'), hour = 3600000
+    const bands = timelineBands({
+      attended_hours_enabled: true,
+      attended_windows: [
+        { start: '2026-12-21T09:00:00Z', end: '2026-12-21T17:00:00Z' },
+        { start: '2026-12-22T09:00:00Z', end: '2026-12-22T17:00:00Z' },
+      ],
+      // Listed after the attendance windows although it begins between them.
+      unavailable: [{ printer_id: 4, starts_at: '2026-12-21T18:00:00Z', ends_at: '2026-12-22T08:00:00Z' }],
+    } as never, start, end, (end - start) / hour)(4)
+    const round = (value: number) => Math.round(value * 1000) / 1000
+    const spans = bands.map(band => [band.kind, round(band.left), round(band.left + band.width)]).sort((a, b) => Number(a[1]) - Number(b[1]))
+    expect(spans).toEqual([
+      ['unattended', 0, 9], ['unattended', 17, 18], ['unavailable', 18, 32], ['unattended', 32, 33], ['unattended', 41, 48],
+    ])
   })
 })

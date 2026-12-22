@@ -39,7 +39,7 @@ export default function AvailableHours({ printerId }: { printerId: number }) {
       client.setQueryData(queryKey, result)
       setDraft(null)
       toast.success(t('general.saved'))
-      for (const key of [['printer', String(printerId)], ['printers'], ['timeline'], ['next-suggestion', printerId], ['jobs']]) {
+      for (const key of [['printer', String(printerId)], ['printers'], ['timeline'], ['next-suggestion', printerId], ['jobs'], ['job']]) {
         void client.invalidateQueries({ queryKey: key })
       }
     },

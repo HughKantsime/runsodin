@@ -39,7 +39,7 @@ test('an idle S1 starts its next job only after the bed-clear confirmation', asy
   expect(await screen.findByText('Next job dispatched.')).toBeInTheDocument()
 })
 
-test.each(['suggestion', 'result', 'both'])('keeps the hours warning from the %s after a start', async source => {
+test.each(['suggestion', 'result', 'both'])('shows the hours warning from the %s before and after a start', async source => {
   const warning = "Outside this printer's available hours."
   if (source !== 'result') api.suggestion.mockResolvedValueOnce({ ...SUGGESTION, availability_notice: 'Server text' })
   if (source !== 'suggestion') api.start.mockResolvedValue({ success: true, state: 'dispatched', availability_notice: 'Server text' })
@@ -49,7 +49,9 @@ test.each(['suggestion', 'result', 'both'])('keeps the hours warning from the %s
   else expect(screen.getByText(warning).compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   fireEvent.click(screen.getByLabelText(OWNER))
   fireEvent.click(button)
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Next job dispatched. ' + warning))
+  // The start answer is checked at the moment of the start; a notice from an older suggestion is not repeated.
+  const done = source === 'suggestion' ? 'Next job dispatched.' : 'Next job dispatched. ' + warning
+  await waitFor(() => expect(screen.getByRole('status').textContent?.trim()).toBe(done))
   await waitFor(() => expect(screen.queryByText(warning)).toBeNull())
   expect(screen.queryByText(/Server text/)).toBeNull()
 })

@@ -83,6 +83,7 @@ export default function WeeklyHoursEditor({ value, onChange, disabled, idPrefix,
                     <span className="text-xs text-[var(--brand-text-muted)]">{t('service.to')}</span>
                     <input
                       type="time"
+                      id={`${idPrefix}-${key}-${idx}-end`}
                       aria-label={t('attendance.label_window_index_end', { label, index: idx + 1 })}
                       disabled={disabled || end === '24:00'}
                       value={end === '24:00' ? '00:00' : end}
@@ -91,6 +92,7 @@ export default function WeeklyHoursEditor({ value, onChange, disabled, idPrefix,
                     />
                     <label className="text-xs">
                       <input type="checkbox" checked={end === '24:00'} disabled={disabled}
+                        aria-describedby={`${idPrefix}-${key}-${idx}-end`}
                         onChange={e => updateWindow(key, idx, 1, e.target.checked ? '24:00' : '23:59')} /> {t('attendance.until_midnight')}
                     </label>
                     {!disabled && (

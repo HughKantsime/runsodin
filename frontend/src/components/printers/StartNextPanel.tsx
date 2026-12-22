@@ -32,7 +32,7 @@ export default function StartNextPanel({ printerId, active = true, children, vis
       const status = Object.prototype.hasOwnProperty.call(labels, result.state) ? labels[result.state] : result.state
       if (result.success) {
         const message = withColorWarnings(status, result.color_warnings)
-        setNotice(result.availability_notice || next.availability_notice ? `${message} ${t('availability.notice')}` : message)
+        setNotice(result.availability_notice ? `${message} ${t('availability.notice')}` : message)
         setConfirmed(null)
       } else {
         setError(result.message ? dispatchFailure(result.message, t) : status || t('start.error'))
