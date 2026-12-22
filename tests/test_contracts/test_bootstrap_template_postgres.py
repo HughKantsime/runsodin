@@ -126,10 +126,12 @@ def test_bypass_runs_real_on_original_database(fresh, real, request, monkeypatch
 @pytest.mark.parametrize('backend', ['autovacuum worker', 'client backend', 'walsender', 'background worker'])
 def test_only_autovacuum_is_ignored(fresh, backend):
     # Supply one other backend without racing a live autovacuum worker.
-    activity = """WITH pg_stat_activity(datname, pid, backend_type) AS
-                  (VALUES (current_database(), pg_backend_pid() + 1, %s::text))"""
+    # No bound parameter: a Bind message opens a portal, which pg_cursors lists,
+    # and the emptiness check refuses a session with an open cursor.
+    activity = f"""WITH pg_stat_activity(datname, pid, backend_type) AS
+                   (VALUES (current_database(), pg_backend_pid() + 1, '{backend}'::text))"""
     with fresh.connect() as db:
-        eligible = db.exec_driver_sql(activity + pg._EMPTY, (backend,)).one_or_none()
+        eligible = db.exec_driver_sql(activity + pg._EMPTY).one_or_none()
         assert (eligible is not None) == (backend == 'autovacuum worker')
 
 
