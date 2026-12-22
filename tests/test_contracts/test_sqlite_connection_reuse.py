@@ -41,15 +41,42 @@ def test_sequential_requests_open_one_connection(engine):
     assert _opens(engine, 50) == 1
 
 
-def test_file_uri_and_empty_switch_use_pool(database, monkeypatch):
+@pytest.mark.parametrize("uri", ["true", "t"])
+def test_file_uri_and_empty_switch_use_pool(database, monkeypatch, uri):
     monkeypatch.setenv("ODIN_SQLITE_POOL", "")
     path = database.with_name("file with spaces.db")
-    engine = config.create_database_engine(f"sqlite:///{path.as_uri()}?mode=rwc&uri=true", role="api")
+    engine = config.create_database_engine(f"sqlite:///{path.as_uri()}?mode=rwc&uri={uri}", role="api")
     try:
         assert _opens(engine, 3) == 1
         assert path.is_file()
     finally:
         engine.dispose()
+
+
+def test_relative_path_survives_directory_change(database, monkeypatch):
+    monkeypatch.chdir(database.parent)
+    engine = config.create_database_engine(f"sqlite:///{database.name}")
+    try:
+        with closing(engine.raw_connection()) as raw:
+            first = raw.driver_connection
+            first.execute("PRAGMA user_version=42")
+        other = database.parent / "other"
+        other.mkdir()
+        monkeypatch.chdir(other)
+        with closing(engine.raw_connection()) as raw:
+            assert raw.driver_connection is first
+            assert raw.execute("PRAGMA user_version").fetchone() == (42,)
+    finally:
+        engine.dispose()
+
+
+def test_pooled_connection_requires_a_file_reported_by_sqlite(engine):
+    @event.listens_for(engine, "do_connect")
+    def open_memory_database(dialect, record, args, kwargs):
+        return sqlite3.connect(":memory:")
+
+    with pytest.raises(config.DatabaseConfigurationError, match="database file"):
+        engine.connect()
 
 
 @pytest.mark.parametrize("role", [role for role in config.APPLICATION_NAMES if role != "api"])
@@ -66,6 +93,7 @@ def test_explicit_null_pool_wins(database):
 @pytest.mark.parametrize("url", [
     "sqlite://", "sqlite:///:memory:", "sqlite:///file::memory:?cache=shared&uri=true",
     "sqlite:///file:named?mode=memory&cache=shared&uri=true",
+    "sqlite:///file:named?mode=memory&cache=shared&uri=t",
 ])
 def test_memory_databases_remain_unpooled(url):
     engine = config.create_database_engine(url, role="api")
@@ -128,6 +156,87 @@ def test_raw_uncommitted_write_is_rolled_back(engine):
         assert connection.exec_driver_sql("SELECT count(*) FROM entries").scalar_one() == 0
 
 
+def test_session_rollback_after_raw_autocommit(engine):
+    @event.listens_for(engine, "do_connect")
+    def use_nondefault_isolation(dialect, record, args, kwargs):
+        kwargs["isolation_level"] = "IMMEDIATE"
+
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        assert first.isolation_level == "IMMEDIATE"
+        first.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        first.isolation_level = None
+    with Session(engine) as session:
+        assert session.connection().connection.driver_connection is first
+        assert first.isolation_level == "IMMEDIATE"
+        session.execute(text("INSERT INTO entries VALUES (1)"))
+        session.rollback()
+        assert session.scalar(text("SELECT count(*) FROM entries")) == 0
+
+
+def test_text_factory_is_reset(engine):
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        first.text_factory = bytes
+        assert first.execute("SELECT 'abc'").fetchone() == (b"abc",)
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is first
+        assert first.execute("SELECT 'abc'").fetchone() == ("abc",)
+
+
+@pytest.mark.parametrize("callback", ["progress", "trace", "authorizer"])
+def test_driver_callback_is_cleared(engine, callback):
+    calls = []
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        if callback == "progress":
+            first.set_progress_handler(lambda: calls.append(True) or 0, 1)
+        elif callback == "trace":
+            first.set_trace_callback(calls.append)
+        else:
+            first.set_authorizer(lambda *args: calls.append(args) or sqlite3.SQLITE_OK)
+        first.execute("SELECT 1").fetchone()
+        assert calls
+        calls.clear()
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is first
+        assert first.execute("SELECT 2").fetchone() == (2,)
+        assert not calls
+
+
+def test_transaction_remaining_after_pool_rollback_discards_connection(engine):
+    # Simulate a transaction left open between pool reset and our checkin proof.
+    @event.listens_for(engine.pool, "checkin", insert=True)
+    def reopen_transaction(db, record):
+        db.execute("BEGIN")
+
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        first.execute("BEGIN")
+    event.remove(engine.pool, "checkin", reopen_transaction)
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is not first
+        assert not raw.driver_connection.in_transaction
+
+
+def test_attached_database_discards_connection(engine):
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        first.execute("ATTACH DATABASE ':memory:' AS extra")
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is not first
+        assert "extra" not in {row[1] for row in raw.execute("PRAGMA database_list")}
+
+
+def test_exclusive_locking_discards_connection(engine):
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        assert first.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone() == ("exclusive",)
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is not first
+        assert raw.execute("PRAGMA locking_mode").fetchone() == ("normal",)
+
+
 def test_temp_table_discards_connection(engine):
     with engine.connect() as connection:
         first = connection.connection.driver_connection
@@ -140,10 +249,24 @@ def test_temp_table_discards_connection(engine):
 def test_failed_cleanup_discards_connection(engine):
     with engine.connect() as connection:
         first = connection.connection.driver_connection
-        first.set_authorizer(lambda *args: sqlite3.SQLITE_DENY)
+        first.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 1)  # cleanup SQL will raise DataError
     with engine.connect() as connection:
         assert connection.connection.driver_connection is not first
         assert connection.exec_driver_sql("SELECT 1").scalar_one() == 1
+
+
+def test_half_read_raw_cursor_blocks_truncate_until_closed(engine, database):
+    with closing(engine.raw_connection()) as raw:
+        db = raw.driver_connection
+        db.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO entries VALUES (?)", [(i,) for i in range(100)])
+        db.commit()
+        cursor = db.execute("SELECT id FROM entries ORDER BY id")
+        assert cursor.fetchone() == (0,)
+    with closing(sqlite3.connect(database, timeout=0)) as other:
+        with closing(cursor):
+            assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
+        assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
 
 
 def test_burst_can_hold_sixty_connections_and_keeps_at_most_twenty(engine):
@@ -198,6 +321,34 @@ def test_dispose_closes_all_idle_connections(engine, database):
     os.replace(replacement, database)
 
 
+@pytest.mark.parametrize("missing", [False, True])
+def test_all_idle_handles_close_before_reconnect(engine, database, missing):
+    with engine.connect() as one, engine.connect() as two, engine.connect() as three:
+        old = {conn.connection.driver_connection for conn in (one, two, three)}
+        one.exec_driver_sql("PRAGMA user_version=1")
+    if missing:
+        database.unlink()
+    else:
+        replacement = database.with_suffix(".new")
+        with closing(sqlite3.connect(replacement)) as new:
+            new.execute("PRAGMA user_version=2")
+        os.replace(replacement, database)
+    for suffix in ("-wal", "-shm"):
+        database.with_name(database.name + suffix).unlink(missing_ok=True)
+
+    events = []
+    event.listen(engine, "close", lambda db, _: events.append(("close", db)))
+    event.listen(engine, "connect", lambda db, _: events.append(("connect", db)))
+    with engine.begin() as connection:
+        assert [kind for kind, _ in events] == ["close"] * 3 + ["connect"]
+        assert {db for _, db in events[:3]} == old
+        assert connection.exec_driver_sql("PRAGMA user_version").scalar_one() == (0 if missing else 2)
+        connection.exec_driver_sql("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO entries VALUES (42)")
+    with closing(sqlite3.connect(database)) as fresh:
+        assert fresh.execute("SELECT id FROM entries").fetchall() == [(42,)]
+
+
 @pytest.mark.parametrize("setting", ["off", "OfF"])
 def test_operator_can_disable_pool(database, monkeypatch, setting):
     monkeypatch.setenv("ODIN_SQLITE_POOL", setting)
@@ -207,10 +358,18 @@ def test_operator_can_disable_pool(database, monkeypatch, setting):
 
 
 @pytest.mark.parametrize("setting", ["on", "false", " off "])
-def test_invalid_switch_is_refused(database, monkeypatch, setting):
+@pytest.mark.parametrize("role", ["api", "bootstrap"])
+def test_invalid_switch_is_refused(database, monkeypatch, setting, role):
     monkeypatch.setenv("ODIN_SQLITE_POOL", setting)
     with pytest.raises(config.DatabaseConfigurationError, match="ODIN_SQLITE_POOL.*off"):
-        config.create_database_engine(f"sqlite:///{database}", role="api")
+        config.create_database_engine(f"sqlite:///{database}", role=role)
+
+
+@pytest.mark.parametrize("url", ["sqlite:///:memory:", "postgresql://odin@db/odin"])
+def test_invalid_switch_is_refused_before_backend_setup(monkeypatch, url):
+    monkeypatch.setenv("ODIN_SQLITE_POOL", "on")
+    with pytest.raises(config.DatabaseConfigurationError, match="ODIN_SQLITE_POOL.*off"):
+        config.create_database_engine(url)
 
 
 def test_concurrent_sessions_write_then_read(engine):

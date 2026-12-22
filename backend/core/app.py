@@ -588,20 +588,18 @@ def create_app() -> FastAPI:
                 await asyncio.to_thread(drain, 30)
         finally:
             shutdown()
-        broadcast_task.cancel()
-        cleanup_task.cancel()
-        outbox_task.cancel()
-        hook_task.cancel()
-        audit_task.cancel()
-        retention_task.cancel()
-        maintenance_alert_task.cancel()
-        demand_alert_task.cancel()
-        shopify_task.cancel()
-        offline_task.cancel()
-        temperature_task.cancel()
-        pause_reminder_task.cancel()
-        await asyncio.gather(hook_task, audit_task, retention_task, maintenance_alert_task, demand_alert_task, shopify_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
-        app.state.branding_assets.close()
+            tasks = (
+                broadcast_task, cleanup_task, outbox_task, hook_task, audit_task,
+                retention_task, maintenance_alert_task, demand_alert_task, shopify_task,
+                offline_task, temperature_task, pause_reminder_task,
+            )
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, quiet_dispatch_task, return_exceptions=True)
+            app.state.branding_assets.close()
+            # Release idle connections after the lifespan tasks have finished so
+            # SQLite can checkpoint when the last connection closes.
+            engine.dispose()
 
     # FastAPI instance
     app = FastAPI(

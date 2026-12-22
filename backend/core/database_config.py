@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.pool import NullPool, QueuePool
+from sqlalchemy.util import asbool
 from core.postgres_restore_gate import assert_postgres_restore_ready
 from core.audit_integrity import install_sqlite  # installs hash UDF on every Engine connection
 
@@ -149,21 +150,15 @@ def _pin_postgres_connections_under_itar(engine: Engine) -> None:
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
 
-def _sqlite_pool_path(url: URL) -> str | None:
-    """Match sqlite3's file name, including SQLite URI and shared memory URLs."""
+def _sqlite_file_database(url: URL) -> bool:
+    """Exclude memory and temporary databases using the dialect's URI flag."""
     path = url.database
     if not path or path == ":memory:":
-        return None
-    if path.startswith("file:") and url.query.get("uri", "").lower() in ("true", "1", "yes", "on"):
+        return False
+    if path.startswith("file:") and asbool(url.query.get("uri", False)):
         path = unquote(urlsplit(path).path)
-        if not path or path == ":memory:" or url.query.get("mode") == "memory":
-            return None
-    switch = os.getenv("ODIN_SQLITE_POOL", "").lower()
-    if switch == "off":
-        return None
-    if switch:
-        raise DatabaseConfigurationError("ODIN_SQLITE_POOL must be unset, empty or 'off'")
-    return os.path.abspath(path)
+        return path not in ("", ":memory:") and url.query.get("mode") != "memory"
+    return True
 
 
 def _sqlite_file_identity(path: str) -> tuple[int, int]:
@@ -181,15 +176,18 @@ def create_database_engine(
     sqlite_busy_timeout_ms: int = SQLITE_BUSY_TIMEOUT_MS,
 ) -> Engine:
     """Create a dialect-correct engine without persisting a resolved credential URL."""
+    switch = os.getenv("ODIN_SQLITE_POOL", "").lower()
+    if switch not in ("", "off"):
+        raise DatabaseConfigurationError("ODIN_SQLITE_POOL must be unset, empty or 'off'")
     # Internal callers may reuse an already resolved URL without reading credentials again.
     url = database_url if isinstance(database_url, URL) else resolve_database_url(database_url, password_file=password_file)
     if url.get_backend_name() == "sqlite":
-        pool_path = _sqlite_pool_path(url) if role == "api" and poolclass is None else None
-        pool_options = dict(pool_size=20, max_overflow=-1) if pool_path else {}
+        pooled = role == "api" and poolclass is None and switch != "off" and _sqlite_file_database(url)
+        pool_options = dict(pool_size=20, max_overflow=-1) if pooled else {}
         sqlite_engine = create_engine(
             url,
             echo=echo,
-            poolclass=QueuePool if pool_path else poolclass or NullPool,
+            poolclass=QueuePool if pooled else poolclass or NullPool,
             **pool_options,
             connect_args={"check_same_thread": False, "timeout": int(sqlite_busy_timeout_ms) / 1000.0},
         )
@@ -201,27 +199,41 @@ def create_database_engine(
             # workers). foreign_keys: migrations such as 025 refuse to run without
             # them. journal_mode is persistent per file; asserting it here keeps a
             # copied or restored file from silently running in rollback mode.
-            cursor = dbapi_connection.cursor()
             try:
-                if sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS:
-                    cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS (pinned by test)
-                # Non-default timeouts are bound through sqlite3.connect(timeout=...).
-                cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA foreign_keys=ON")
-            finally:
-                cursor.close()
-            if pool_path:
-                connection_record.info["sqlite_file"] = _sqlite_file_identity(pool_path)
+                with closing(dbapi_connection.cursor()) as cursor:
+                    if sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS:
+                        cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS (pinned by test)
+                    # Non-default timeouts are bound through sqlite3.connect(timeout=...).
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                    if pooled:
+                        databases = cursor.execute("PRAGMA database_list")
+                        path = next((path for _, name, path in databases if name == "main"), None)
+                        if not path:
+                            raise DatabaseConfigurationError("SQLite connection pooling requires a database file")
+                        connection_record.info.update(
+                            sqlite_path=path, sqlite_file=_sqlite_file_identity(path),
+                            sqlite_isolation_level=dbapi_connection.isolation_level,
+                        )
+            except BaseException:
+                # The record is still being initialized. Close the driver directly.
+                dbapi_connection.close()
+                raise
 
-        if pool_path:
+        if pooled:
             @event.listens_for(sqlite_engine, "checkout")
             def _check_sqlite_file(dbapi_connection, connection_record, connection_proxy):
+                # Restore swaps files only while ODIN is stopped. This limits damage
+                # from an unsupported live swap: close idle handles before reconnecting
+                # so a late close cannot unlink the new file's WAL and SHM by name.
+                info = connection_record.info
                 try:
-                    current = _sqlite_file_identity(pool_path)
-                except OSError as exc:
-                    raise DisconnectionError("SQLite database file is unavailable") from exc
-                if current != connection_record.info["sqlite_file"]:
-                    raise DisconnectionError("SQLite database file was replaced")
+                    if _sqlite_file_identity(info["sqlite_path"]) == info["sqlite_file"]:
+                        return
+                except OSError:
+                    pass
+                sqlite_engine.pool.dispose()
+                raise DisconnectionError("SQLite database file is missing or was replaced")
 
             @event.listens_for(sqlite_engine, "checkin")
             def _clean_sqlite_connection(dbapi_connection, connection_record):
@@ -229,16 +241,28 @@ def create_database_engine(
                 if dbapi_connection is None:
                     return
                 try:
+                    dbapi_connection.isolation_level = connection_record.info["sqlite_isolation_level"]
                     dbapi_connection.row_factory = None
+                    dbapi_connection.text_factory = str
+                    dbapi_connection.set_progress_handler(None, 0)
+                    dbapi_connection.set_trace_callback(None)
+                    dbapi_connection.set_authorizer(None)
+                    # Keep UDFs: modules/jobs/file_print_record.py and modules/jobs/recent_terminal.py
+                    # register the same module-level functions again on reuse.
                     with closing(dbapi_connection.cursor()) as cursor:
                         cursor.execute(f"PRAGMA busy_timeout={int(sqlite_busy_timeout_ms)}")
                         cursor.execute("PRAGMA query_only=OFF")
                         cursor.execute("PRAGMA foreign_keys=ON")
-                        temporary = cursor.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone()
+                        clean = (
+                            not dbapi_connection.in_transaction
+                            and all(name in ("main", "temp") for _, name, _ in cursor.execute("PRAGMA database_list"))
+                            and cursor.execute("PRAGMA locking_mode").fetchone() == ("normal",)
+                            and cursor.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone() is None
+                        )
                 except Exception as exc:
                     connection_record.invalidate(exc)
                     return
-                if temporary is not None:
+                if not clean:
                     connection_record.invalidate()
 
         return sqlite_engine

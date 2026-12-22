@@ -18,6 +18,7 @@ from starlette.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.pool import Pool
 app, tokens = _prepare_database(Path(tempfile.mkdtemp()) / "odin.db")
+from core.db import engine
 opened = []
 @event.listens_for(Pool, "connect")
 def connect(*_):
@@ -31,6 +32,14 @@ with TestClient(app) as client:
     headers = {"Authorization": "Bearer " + tokens["viewer"][0]}
     for index in range(3):  # warm the policy, quiet-hours, republish and VAPID caches
         client.post("/api/jobs", headers=headers, json={"item_name": f"warm-{index}", "quantity": 1, "duration_hours": 0.25})
+    engine.dispose()
+    connected, closed = [], []
+    event.listen(engine, "connect", lambda db, _: connected.append(db))
+    event.listen(engine, "close", lambda db, _: closed.append(db))
+    opened.clear()
+    control = client.post("/api/jobs", headers=headers, json={"item_name": "control", "quantity": 1, "duration_hours": 0.25})
+    assert control.status_code == 201
+    assert opened, "The recorder missed the fresh connection after engine.dispose()"
     opened.clear()
     response = client.post("/api/jobs", headers=headers, json={"item_name": "measured", "quantity": 1, "duration_hours": 0.25})
     created = {"status": response.status_code, "opened": list(opened)}
@@ -38,7 +47,10 @@ with TestClient(app) as client:
     client.post("/api/jobs/10290/approve", headers=operator)  # warm
     opened.clear()
     response = client.post("/api/jobs/10291/approve", headers=operator)
-    print(json.dumps({"create": created, "approve": {"status": response.status_code, "opened": list(opened)}}))
+    approved = {"status": response.status_code, "opened": list(opened)}
+    assert set(connected) - set(closed), "Expected an idle connection before shutdown"
+assert len(closed) == len(connected) and set(closed) == set(connected), "Lifespan left API connections open"
+print(json.dumps({"create": created, "approve": approved}))
 '''
 
 
