@@ -24,14 +24,18 @@ def _goto(page: Page, path: str) -> None:
 
 
 def _allow_aborted_route(handler):
-    """Navigation can cancel an intercepted request while its upstream fetch is in flight."""
+    """Navigation or teardown can cancel an intercepted request while its upstream fetch is in flight.
+
+    'Response has been disposed' is the same case seen from fulfill(response=...): the page closed after the
+    fetch returned (2.13.0 validation gha-51049843321-1, where it surfaced in the next test's new_context)."""
     @wraps(handler)
     def handle(route):
         try:
             return handler(route)
         except PlaywrightError as error:
             message = error.message.split('\n', 1)[0]
-            if any(reason in message for reason in ('Route is already handled', 'net::ERR_ABORTED', 'Request aborted')):
+            if any(reason in message for reason in ('Route is already handled', 'net::ERR_ABORTED', 'Request aborted',
+                                                   'Response has been disposed')):
                 return
             raise
     return handle
