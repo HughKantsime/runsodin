@@ -468,6 +468,7 @@ class TimelineResponse(BaseModel):
     unavailable: list[UnavailableWindow] = Field(default_factory=list)
     reservations: list[ReservationView] = Field(default_factory=list)
     reservations_enabled: bool = False
+    reservations_mode: Literal["all", "maintenance"] | None = None
     farm_timezone: str = "UTC"
     attended_windows: List[TimelineWindow] = Field(default_factory=list)
 

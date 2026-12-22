@@ -219,6 +219,7 @@ export interface PrinterReservation {
 export interface TimelineResponse {
   reservations?: PrinterReservation[]
   reservations_enabled?: boolean
+  reservations_mode?: 'all' | 'maintenance' | null
   farm_timezone?: string
   start_date: string;
   end_date: string;

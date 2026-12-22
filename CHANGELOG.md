@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Planned maintenance windows: on Pro, Education and Enterprise an admin can block a printer for a set time (up to 14 days) from the printer's page or the Timeline. The planner works around it and starts are refused while it lasts. Education and Enterprise already had this on the Timeline as part of reservations.
 - Available hours per printer: an admin can set the weekly hours in which the planner may use a printer. A print is planned only where it fits in those hours, unless the printer allows prints to run past the end. Starts by hand are never blocked. An automatic start that begins inside the hours may end up to 15 minutes after them, and a booking made before the hours were changed moves at the next planning run. Set them on the printer's page.
 - A line under the top bar now says when live updates are paused and ODIN is reconnecting.
 - In Settings → General, admins can show the tax included in each invoice total without changing what customers pay.

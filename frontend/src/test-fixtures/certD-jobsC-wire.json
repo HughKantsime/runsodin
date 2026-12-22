@@ -4425,7 +4425,8 @@
    }
   ],
   "reservations": [],
-  "reservations_enabled": false,
+  "reservations_enabled": true,
+  "reservations_mode": "maintenance",
   "unavailable": [],
   "slot_duration_minutes": 30,
   "slots": [
@@ -4486,7 +4487,8 @@
    }
   ],
   "reservations": [],
-  "reservations_enabled": false,
+  "reservations_enabled": true,
+  "reservations_mode": "maintenance",
   "unavailable": [],
   "slot_duration_minutes": 30,
   "slots": [

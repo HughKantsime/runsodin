@@ -91,7 +91,7 @@ it('shows a move warning alongside success without using the server wording', as
 
 it('stacks the Reserve text above the current-time line and keeps bookings below it', async () => {
   await signIn(wire.me_operator, wire.permissions)
-  api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: true, farm_timezone: 'UTC',
+  api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: true, reservations_mode: 'all', farm_timezone: 'UTC',
     reservations: [{ id: 1, printer_id: 10, holder: 'Workshop',
       starts_at: '2026-10-12T12:00:00Z', ends_at: '2026-10-12T13:00:00Z' }] })
   const view = mount()
@@ -380,7 +380,7 @@ it('shows each Classic calendar day once across the fall DST change with reserva
   try {
     vi.setSystemTime(new Date('2026-11-01T05:30:00Z'))
     await signIn(wire.me_viewer, wire.permissions)
-    api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: false, farm_timezone: 'UTC', slots: [] })
+    api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: false, reservations_mode: null, farm_timezone: 'UTC', slots: [] })
     mount()
     const first = await screen.findByText('Nov 1', { selector: 'span.ml-2' })
     expect(first.previousElementSibling).toHaveTextContent('Sun')

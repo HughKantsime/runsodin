@@ -44,6 +44,7 @@ import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
 import PrintTimeComparison from '../components/printers/PrintTimeComparison'
 import AvailableHours from '../components/printers/AvailableHours'
+import PlannedMaintenance from '../components/printers/PlannedMaintenance'
 import { emptyAttendedHours } from '../utils/attendedHours'
 import PowerBlockerCard from '../components/printers/PowerBlockerCard'
 import PowerCutDialog from '../components/printers/PowerCutDialog'
@@ -311,7 +312,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
-  it.each([320, 639, 640])('fits available hours and shows the right admin controls at %d px', async width => {
+  it.each([320, 639, 640])('fits available hours and planned maintenance and shows the right admin controls at %d px', async width => {
     const page = await browser.newPage({ viewport: { width, height: 800 } })
     try {
       await page.route('**/*', route => route.abort())
@@ -323,10 +324,17 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         enabled: true, licensed: true, timezone: 'America/New_York', runs_past_end: true,
         weekly: { ...emptyAttendedHours().weekly, mon: [['08:00', '12:00'], ['14:00', '18:00']] },
       })
-      const view = mount(<AvailableHours printerId={1} />, client)
+      client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
+      client.setQueryData(['timeline', 'maintenance'], [{ id: 12, printer_id: 1, can_cancel: true,
+        org_id: null, reserved_for_user_id: null, starts_at: '2099-07-02T11:00:00Z', ends_at: '2099-07-02T12:00:00Z' }])
+      const view = mount(<><PlannedMaintenance printer={{ id: 1, name: 'West' }} /><AvailableHours printerId={1} /></>, client)
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main>`)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       expect(await page.getByRole('switch').count()).toBe(width < 640 ? 0 : 1)
+      for (const name of ['Plan maintenance', 'Cancel']) {
+        expect(await page.getByRole('button', { name, exact: true }).count()).toBe(width < 640 ? 0 : 1)
+      }
+      expect(await page.getByText(/Maintenance ·/).count()).toBe(width < 640 ? 0 : 1)
       if (width < 640) {
         expect(await page.getByText('Set available hours on a computer.').isVisible()).toBe(true)
         expect(await page.getByText('Mon 08:00-12:00, 14:00-18:00').isVisible()).toBe(true)
