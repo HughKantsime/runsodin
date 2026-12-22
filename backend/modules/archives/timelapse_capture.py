@@ -214,11 +214,12 @@ def finalize_stale_timelapses():
 class _Finisher(Thread):
     """Keep each job pending from admission through completion, including failures."""
 
-    def __init__(self):
+    def __init__(self, previous=None):
         super().__init__(name="timelapse-finisher", daemon=True)
-        self._jobs = SimpleQueue()
-        self._pending = set()
-        self._lock = Lock()
+        # Keep the same queue so main_loop's stop signal also reaches a replacement.
+        self._jobs = SimpleQueue() if previous is None else previous._jobs
+        self._pending = set() if previous is None else previous._pending
+        self._lock = Lock() if previous is None else previous._lock
 
     def enqueue_encode(self, printer_id, ticket):
         return self._enqueue(ticket.timelapse_id, ("encode", (printer_id, ticket)))
@@ -322,6 +323,11 @@ def _capture_loop(finisher):
     tick = 0
     while True:
         try:
+            if not finisher.is_alive():
+                log.warning("The timelapse finisher stopped; starting it again")
+                replacement = _Finisher(finisher)
+                replacement.start()
+                finisher = replacement
             _capture_pass(active, tick, finisher)
         except Exception as e:
             log.error(f"Main loop error: {e}")

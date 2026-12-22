@@ -14,7 +14,7 @@ import time
 import pytest
 from sqlalchemy import select, text
 
-from core import timelapse_media_worker
+from core import timelapse_media_lock, timelapse_media_worker
 from core.media_process_capability import complete_media_transport, prepare
 from core.sender_process_group import GroupCompletion, GroupLaunch, GroupRetirement
 from core.timelapse_manifest import _root
@@ -258,14 +258,26 @@ def test_busy_work_is_quiet(encoder, caplog):
 
 
 @pytest.mark.parametrize('upgrade', [False, True])
-def test_first_folder_timeout_warns(encoder, caplog, upgrade):
+def test_first_folder_timeout_warns(encoder, caplog, upgrade, monkeypatch):
     _, tid, root, *_ = encoder
     if upgrade:
         (root / '.locks/work.lock').unlink()
+
+    # Keep real flock contention, but advance only the lock's clock on each retry.
+    class Clock:
+        elapsed = 0.0
+
+        def monotonic(self):
+            return self.elapsed
+
+        def sleep(self, seconds):
+            self.elapsed += seconds
+
+    clock = Clock()
+    monkeypatch.setattr(timelapse_media_lock, 'time', clock)
     with acquire_media_guard(root, tid, create=False):
-        start = time.monotonic()
         assert encode(encoder) is False
-        assert time.monotonic() - start >= 9.9
+        assert clock.elapsed == 10
     assert caplog.messages == [f'Timelapse {tid} encode refused: media_guard_unavailable']
 
 
