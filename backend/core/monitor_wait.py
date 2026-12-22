@@ -37,7 +37,7 @@ def wait_for_printer(monitor: Monitor, *, clock=time.monotonic, sleep=time.sleep
         from core.database_config import create_database_engine
 
         engine = create_database_engine(url, role=os.getenv("ODIN_DB_ROLE", "api"), poolclass=NullPool)
-        query = text("SELECT 1 FROM printers WHERE " + monitor.where + " LIMIT 1")
+        query = text(monitor.exists)
 
         def has_printer():
             with engine.connect() as conn:

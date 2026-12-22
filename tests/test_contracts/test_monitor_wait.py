@@ -98,7 +98,7 @@ def test_wait_and_monitor_select_the_same_printers(waiting, kind, monkeypatch, c
     assert elapsed == 20
     assert connections == ["open", "close"] * 3
     with waiting.connect() as conn:
-        expected = set(conn.scalars(text("SELECT id FROM printers WHERE " + monitor.where)))
+        expected = set(conn.scalars(text("SELECT id FROM (" + monitor.rows + ") AS owned")))
     assert inventory() == expected == {5}
     assert [r.message for r in caplog.records if r.name == "core.monitor_wait"] == [
         f"Waiting for the first {monitor.brand} printer.",

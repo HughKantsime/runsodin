@@ -285,7 +285,7 @@ class Monitor(threading.Thread):
 
 def inventory():
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT id,api_host,api_key FROM printers WHERE " + ELEGOO_CC2.where)).all()
+        rows = conn.execute(text(ELEGOO_CC2.rows)).all()
     return {pid: (connection_fingerprint(host, key), (host, key)) for pid, host, key in rows}
 
 

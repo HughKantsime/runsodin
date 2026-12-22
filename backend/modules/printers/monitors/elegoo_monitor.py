@@ -407,7 +407,7 @@ def _mainboard(api_key):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host, api_key FROM printers WHERE " + ELEGOO.where)
+            text(ELEGOO.rows)
         ).mappings().fetchall()
 
 

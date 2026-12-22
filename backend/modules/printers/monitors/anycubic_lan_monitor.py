@@ -126,7 +126,7 @@ def sync_slots(printer_id, boxes):
 
 def _rows():
     with engine.connect() as conn:
-        return conn.execute(text("SELECT id,name,api_host FROM printers WHERE " + ANYCUBIC_LAN.where)).mappings().all()
+        return conn.execute(text(ANYCUBIC_LAN.rows)).mappings().all()
 
 
 def _inventory():

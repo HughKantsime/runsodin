@@ -389,7 +389,7 @@ def _credentials(api_key_raw):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host, api_key FROM printers WHERE " + PRUSALINK.where)
+            text(PRUSALINK.rows)
         ).mappings().fetchall()
 
 

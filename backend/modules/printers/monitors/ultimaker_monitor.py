@@ -381,7 +381,7 @@ class UltimakerMonitorThread(threading.Thread):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host FROM printers WHERE " + ULTIMAKER.where)
+            text(ULTIMAKER.rows)
         ).mappings().fetchall()
 
 
