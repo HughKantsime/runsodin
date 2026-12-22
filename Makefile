@@ -208,7 +208,7 @@ security-operational: ## Verify EDU HTTP, host, cache, backup-capacity, and fail
 	PYTHONPATH=backend $(PYTHON) -m pytest tests/privacy/test_operational_security.py tests/test_contracts/test_readiness_deploy_parity.py -q --tb=short -o xfail_strict=true
 
 security-audit: ## Dependency audit (pip-audit + npm audit)
-	$(SECURITY_PYTHON) -m pip_audit -r backend/requirements.txt --progress-spinner off --desc on
+	$(SECURITY_PYTHON) -m ops.release_control.pip_audit_policy --output artifacts/release-control-standalone/pip-audit/raw.json --decision artifacts/release-control-standalone/pip-audit/decision.json --table
 	$(SECURITY_PYTHON) -m ops.release_control.npm_audit_policy --output artifacts/release-control-standalone/npm-audit/raw.json --decision artifacts/release-control-standalone/npm-audit/decision.json
 
 security-secrets: ## Secret scanning (gitleaks)

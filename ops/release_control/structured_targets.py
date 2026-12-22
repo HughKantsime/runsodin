@@ -142,8 +142,8 @@ def security() -> int:
           "-q", "--tb=short", "-o", "xfail_strict=true", "--junitxml={junit}"], "junit"),
         ("gitleaks", ["gitleaks", "detect", "--source", ".", "--config", ".gitleaks.toml",
           "--redact=100", "--report-format", "json", "--report-path", str(directory / "gitleaks.json")], "gitleaks.json"),
-        ("pip_audit", ["python3.11", "-m", "pip_audit", "-r", "backend/requirements.txt",
-          "--progress-spinner", "off", "-f", "json", "-o", str(directory / "pip-audit.json")], "pip-audit.json"),
+        ("pip_audit", ["python3.11", "-m", "ops.release_control.pip_audit_policy",
+          "--output", str(directory / 'pip-audit.json'), "--decision", str(directory / 'pip-audit-decision.json')], "pip-audit.json"),
         ("npm_audit", ["python3.11", "-m", "ops.release_control.npm_audit_policy",
           "--output", str(directory / 'npm-audit.json'), "--decision", str(directory / 'npm-audit-decision.json')], "npm-audit.json"),
         ("bandit", ["python3.11", "-m", "bandit", "-r", "backend/", "ops/edu_sandbox/",
@@ -156,6 +156,8 @@ def security() -> int:
     for name, command, result_kind in commands:
         junit = directory / f"{name}.xml" if result_kind == "junit" else None
         expected = [] if junit else [str((directory / result_kind).relative_to(ROOT))]
+        if name == "pip_audit":
+            expected.append(str((directory / 'pip-audit-decision.json').relative_to(ROOT)))
         if name == "npm_audit":
             expected.append(str((directory / 'npm-audit-decision.json').relative_to(ROOT)))
         result = execute(
