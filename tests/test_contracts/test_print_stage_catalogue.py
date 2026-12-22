@@ -26,11 +26,54 @@ def test_mqtt_stage_labels():
 
 
 def literal_values(value):
+    """Every string literal a stage expression can evaluate to, as far as the syntax shows it."""
     if isinstance(value, ast.Constant) and isinstance(value.value, str):
         yield value.value
     elif isinstance(value, ast.IfExp):
         yield from literal_values(value.body)
         yield from literal_values(value.orelse)
+    elif isinstance(value, ast.BoolOp):  # reported or 'Drying'
+        for operand in value.values:
+            yield from literal_values(operand)
+    elif isinstance(value, ast.Call):  # LABELS.get(code, 'Drying')
+        for argument in [*value.args, *(keyword.value for keyword in value.keywords)]:
+            yield from literal_values(argument)
+
+
+def stage_values(node):
+    """The value expressions that an assignment gives to a variable named stage."""
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == 'stage':
+                yield node.value
+            elif isinstance(target, (ast.Tuple, ast.List)):  # stage, progress = 'Drying', 0
+                names = [isinstance(t, ast.Name) and t.id == 'stage' for t in target.elts]
+                if any(names):
+                    if isinstance(node.value, (ast.Tuple, ast.List)) and len(node.value.elts) == len(names):
+                        yield from (v for v, named in zip(node.value.elts, names) if named)
+                    else:
+                        yield node.value
+    elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+        if isinstance(node.target, ast.Name) and node.target.id == 'stage' and node.value is not None:
+            yield node.value
+    elif isinstance(node, ast.keyword) and node.arg == 'stage':
+        yield node.value
+
+
+def test_stage_literals_are_found_in_every_assignment_shape():
+    source = (
+        "stage = 'A'\n"
+        "stage = 'B' if x else 'C'\n"
+        "stage = reported or 'D'\n"
+        "stage = LABELS.get(code, 'E')\n"
+        "stage, progress = 'F', 0\n"
+        "stage: str = 'G'\n"
+        "call(stage='H')\n"
+        "other = 'not a stage'\n"
+        "other, stage = 'also not', 'I'\n"
+    )
+    found = {label for node in ast.walk(ast.parse(source)) for value in stage_values(node) for label in literal_values(value)}
+    assert found == set('ABCDEFGHI')
 
 
 def sql_labels(source):
@@ -51,17 +94,10 @@ def test_printer_stage_assignments_and_sql():
         for node in ast.walk(ast.parse(source, filename=str(path))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert sql_labels(node.value) <= STAGES, (path, node.lineno)
-            if isinstance(node, ast.Assign):
-                is_stage = any(isinstance(t, ast.Name) and t.id == 'stage' for t in node.targets)
-            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
-                is_stage = isinstance(node.target, ast.Name) and node.target.id == 'stage'
-            elif isinstance(node, ast.keyword):
-                is_stage = node.arg == 'stage'
-            else:
-                continue
-            if is_stage:
-                for label in literal_values(node.value):
-                    assert label in STAGES, (path, node.lineno, label)
+            for value in stage_values(node):
+                for label in literal_values(value):
+                    # An empty text is "no stage"; the web app shows nothing for it.
+                    assert not label or label in STAGES, (path, getattr(node, 'lineno', None), label)
 
 
 def test_cc2_stage_names():

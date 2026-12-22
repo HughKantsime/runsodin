@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
+import de from '../../i18n/de.json'
 import { I18nProvider } from '../../contexts/I18nContext'
 import PrinterCard from '../../components/printers/PrinterCard'
 import { PrinterInfoPanel } from '../../components/printers/PrinterPanels'
@@ -38,14 +39,15 @@ it('translates the printer card stage and hides the idle stage', () => {
     onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
   show(<><PrinterCard printer={active} {...props} /><PrinterCard printer={idle} {...props} /></>)
   expect(screen.getAllByTestId('printer-card')).toHaveLength(2)
-  expect(screen.queryByText(/^(Idle|Im Leerlauf)$/)).toBeNull()
+  expect(de['stage.idle']).toBeTruthy()
+  for (const text of ['Idle', de['stage.idle']]) expect(screen.queryByText(text, { exact: true })).toBeNull()
 })
 
 it('shows translated stages in the Printers list and still filters by the raw idle stage', () => {
   show(<Printers />)
   const cards = screen.getAllByTestId('printer-card')
   expect(cards).toHaveLength(2)
-  for (const card of cards) expect(card).not.toHaveTextContent(/Idle|Im Leerlauf/)
+  for (const card of cards) for (const text of ['Idle', de['stage.idle']]) expect(card).not.toHaveTextContent(text)
   fireEvent.change(screen.getByLabelText('Drucker nach Status filtern'), { target: { value: 'idle' } })
   expect(screen.getByTestId('printer-card')).toHaveAttribute('data-printer-name', 'Beta')
 })
