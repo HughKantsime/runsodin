@@ -92,6 +92,7 @@ def pytest_terminal_summary(terminalreporter):
         ):
             terminalreporter.write_line(f"{dialect} bootstrap copies: {sum(copies.values())}")
             terminalreporter.write_line(f"{dialect} bootstrap real calls by file: {bypasses.most_common()}")
+        terminalreporter.write_line(f"PostgreSQL bootstrap failures by reason: {_bootstrap_postgres.failures.most_common()}")
 
 
 def pytest_collection_modifyitems(config, items):

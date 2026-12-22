@@ -1,15 +1,18 @@
 """Equivalence and failure boundaries on the owned 512 MB PostgreSQL server."""
+from collections import Counter
+from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine, event
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from core.schema import bootstrap, bootstrap_database
 from tests.test_contracts import _bootstrap_postgres as pg
 from tests.test_contracts._bootstrap_template import template
+from tests.test_contracts.conftest import pytest_terminal_summary
 from tests.test_contracts.test_bootstrap_template import ready
 from tests.test_contracts.test_education_classes_migration import pg_engine
 
@@ -60,6 +63,12 @@ def real(fresh, monkeypatch):
     spy = Mock(wraps=template.real)
     monkeypatch.setattr(template, 'real', spy)
     return spy
+
+
+@pytest.fixture
+def uncached(monkeypatch):
+    # Exercise first publication even when both ordinary templates are warm.
+    monkeypatch.setattr(pg, 'sha256', lambda data: sha256(b'uncached' + data))
 
 
 @pytest.mark.parametrize('pristine', [True, False])
@@ -114,11 +123,24 @@ def test_bypass_runs_real_on_original_database(fresh, real, request, monkeypatch
         assert migration.validate.called
 
 
+@pytest.mark.parametrize('backend', ['autovacuum worker', 'client backend', 'walsender', 'background worker'])
+def test_only_autovacuum_is_ignored(fresh, backend):
+    # Supply one other backend without racing a live autovacuum worker.
+    activity = """WITH pg_stat_activity(datname, pid, backend_type) AS
+                  (VALUES (current_database(), pg_backend_pid() + 1, %s::text))"""
+    with fresh.connect() as db:
+        eligible = db.exec_driver_sql(activity + pg._EMPTY, (backend,)).one_or_none()
+        assert (eligible is not None) == (backend == 'autovacuum worker')
+
+
 @pytest.mark.parametrize('sql', [
     'CREATE SEQUENCE retained', "CREATE TYPE retained AS ENUM ('a')",
     'CREATE FUNCTION retained() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
     'CREATE OPERATOR public.=== (LEFTARG=int, RIGHTARG=int, FUNCTION=int4eq)',
     'CREATE EXTENSION hstore', 'CREATE SCHEMA retained',
+    'CREATE FOREIGN DATA WRAPPER retained',
+    'SELECT pg_advisory_lock(42)',
+    'DECLARE retained CURSOR WITH HOLD FOR SELECT 1',
     'ALTER DATABASE postgres SET statement_timeout = 10000',
     'ALTER DATABASE postgres CONNECTION LIMIT 10',
     'REVOKE CONNECT ON DATABASE postgres FROM PUBLIC',
@@ -134,6 +156,54 @@ def test_catalog_bypasses(fresh, real, sql):
         assert _oid(fresh) == before
     finally:
         _pristine(fresh)
+
+
+@pytest.mark.parametrize(('setup', 'check'), [
+    ('CREATE PUBLICATION retained', 'SELECT pubname FROM pg_publication'),
+    ('LISTEN retained', 'SELECT pg_listening_channels()'),
+])
+def test_bootstrap_preserves_database_and_session_state(fresh, real, setup, check):
+    try:
+        with fresh.begin() as db:
+            db.exec_driver_sql(setup)
+        assert bootstrap_database(fresh)['applied']
+        real.assert_called_once_with(fresh, None)
+        with fresh.connect() as db:
+            assert db.exec_driver_sql(check).scalar_one() == 'retained'
+    finally:
+        _pristine(fresh)
+
+
+def test_different_locale_never_publishes_template(fresh, real, uncached, monkeypatch):
+    publish = Mock(wraps=pg._publish)
+    monkeypatch.setattr(pg, '_publish', publish)
+    fresh.dispose()
+    try:
+        with pg._admin(fresh) as admin:
+            admin.exec_driver_sql('DROP DATABASE postgres')
+            admin.exec_driver_sql("CREATE DATABASE postgres LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0")
+        assert bootstrap_database(fresh)['applied']
+        real.assert_called_once_with(fresh, None)
+        publish.assert_not_called()
+    finally:
+        _pristine(fresh)
+
+
+@pytest.mark.parametrize(('operation', 'reason'), [
+    ('_database_pair', 'catalog query failed'), ('_publish', 'template publish failed'),
+])
+def test_fallback_failure_in_debug_summary(fresh, real, uncached, monkeypatch, operation, reason):
+    monkeypatch.setattr(pg, 'failures', Counter())
+    monkeypatch.setattr(pg, operation, Mock(side_effect=SQLAlchemyError()))
+    before = _oid(fresh)
+    assert bootstrap_database(fresh)['applied']
+    real.assert_called_once_with(fresh, None)
+    assert _oid(fresh) == before
+    assert pg.failures == {reason: 1}
+    monkeypatch.setenv('ODIN_TEST_BOOTSTRAP_DEBUG', '1')
+    reporter = Mock()
+    pytest_terminal_summary(reporter)
+    reporter.write_line.assert_any_call(f"PostgreSQL bootstrap failures by reason: {[(reason, 1)]}")
 
 
 @pytest.mark.parametrize('case', ['listener', 'connect', 'checkout', 'unowned'])
@@ -227,6 +297,45 @@ def test_verify_identifies_difference_and_cleans_up(fresh, real, monkeypatch):
     real.assert_called_once()
     with fresh.connect() as db:
         assert not db.exec_driver_sql("SELECT 1 FROM pg_database WHERE datname ~ '^odin_verify_'").first()
+
+
+@pytest.mark.parametrize(('value', 'called'), [(1, True), (2, True), (1, False)])
+def test_verify_compares_sequence_state_without_wal_prelogging(fresh, value, called):
+    with fresh.begin() as db:
+        db.exec_driver_sql('CREATE SEQUENCE probe')
+        db.exec_driver_sql("SELECT nextval('probe')")
+        assert db.exec_driver_sql('SELECT log_cnt FROM probe').scalar_one() > 0
+
+    def reference(engine):
+        with engine.begin() as db:
+            db.exec_driver_sql('CREATE SEQUENCE probe')
+            db.exec_driver_sql("SELECT setval('probe', %s, %s)", (value, called))
+            assert db.exec_driver_sql('SELECT log_cnt FROM probe').scalar_one() == 0
+        return {}
+
+    with pg._admin(fresh) as admin:
+        if value == 1 and called:
+            pg._verify(admin, fresh, True, {}, reference)
+        else:
+            with pytest.raises(AssertionError, match='probe, row 0'):
+                pg._verify(admin, fresh, True, {}, reference)
+
+
+@pytest.mark.parametrize('extra', ['copy', 'reference', 'both'])
+def test_verify_refuses_schemas_outside_public(fresh, extra):
+    def add_schema(engine):
+        with engine.begin() as db:
+            db.exec_driver_sql('CREATE SCHEMA retained')
+        return {}
+
+    try:
+        if extra != 'reference':
+            add_schema(fresh)
+        reference = add_schema if extra != 'copy' else lambda engine: {}
+        with pg._admin(fresh) as admin, pytest.raises(AssertionError, match='covers public only'):
+            pg._verify(admin, fresh, True, {}, reference)
+    finally:
+        _pristine(fresh)
 
 
 def test_sixty_copies_in_one_container(fresh, real, warm):

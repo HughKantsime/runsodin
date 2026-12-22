@@ -1,4 +1,5 @@
 """Lazy database templates for disposable, module-owned PostgreSQL servers."""
+from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from hashlib import sha256
@@ -16,6 +17,7 @@ from core.schema import migrator, postgres_version
 # Each fixture creates exactly one Engine and one server. Neither a reused port
 # nor another Engine with a similar URL can inherit its permission or results.
 _servers = WeakKeyDictionary()
+failures = Counter()
 
 
 def _pool_listeners(pool):
@@ -54,6 +56,19 @@ AND NOT EXISTS (SELECT FROM pg_class WHERE oid >= 16384)
 AND NOT EXISTS (SELECT FROM pg_type WHERE oid >= 16384)
 AND NOT EXISTS (SELECT FROM pg_proc WHERE oid >= 16384)
 AND NOT EXISTS (SELECT FROM pg_operator WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_collation WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_language WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_cast WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_am WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_opclass WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_opfamily WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_conversion WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_ts_config WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_ts_dict WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_ts_parser WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_ts_template WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_statistic_ext WHERE oid >= 16384)
+AND NOT EXISTS (SELECT FROM pg_transform WHERE oid >= 16384)
 AND NOT EXISTS (SELECT FROM pg_extension WHERE oid >= 16384 OR extname <> 'plpgsql')
 AND EXISTS (SELECT FROM pg_extension WHERE extname = 'plpgsql')
 AND NOT EXISTS (SELECT FROM pg_depend WHERE refclassid = 'pg_namespace'::regclass
@@ -61,9 +76,18 @@ AND NOT EXISTS (SELECT FROM pg_depend WHERE refclassid = 'pg_namespace'::regclas
 AND NOT EXISTS (SELECT FROM pg_largeobject_metadata)
 AND NOT EXISTS (SELECT FROM pg_default_acl)
 AND NOT EXISTS (SELECT FROM pg_event_trigger)
+AND NOT EXISTS (SELECT FROM pg_publication)
+AND NOT EXISTS (SELECT FROM pg_subscription
+                WHERE subdbid = (SELECT oid FROM pg_database WHERE datname = current_database()))
+AND NOT EXISTS (SELECT FROM pg_foreign_data_wrapper)
+AND NOT EXISTS (SELECT FROM pg_foreign_server)
 AND NOT EXISTS (SELECT FROM pg_stat_activity
-                WHERE datname = current_database() AND pid <> pg_backend_pid())
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                AND backend_type IS DISTINCT FROM 'autovacuum worker')
 AND NOT EXISTS (SELECT FROM pg_prepared_xacts WHERE database = current_database())
+AND NOT EXISTS (SELECT FROM pg_listening_channels())
+AND NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted)
+AND NOT EXISTS (SELECT FROM pg_cursors)
 AND NOT EXISTS (SELECT FROM pg_settings WHERE source = 'session' AND setting IS DISTINCT FROM reset_val)
 """
 
@@ -77,6 +101,10 @@ WHERE datname IN ('postgres', :name)
 AND datdba = current_user::regrole AND datconnlimit = -1 AND datacl IS NULL
 AND NOT datistemplate AND datallowconn = (datname = 'postgres')
 AND NOT EXISTS (SELECT FROM pg_db_role_setting WHERE setdatabase = d.oid)
+AND EXISTS (SELECT FROM pg_database t WHERE t.datname = 'template0'
+            AND (d.encoding, d.datcollate, d.datctype, d.datlocprovider, d.daticulocale, d.daticurules)
+            IS NOT DISTINCT FROM
+                (t.encoding, t.datcollate, t.datctype, t.datlocprovider, t.daticulocale, t.daticurules))
 """)
 
 
@@ -139,6 +167,7 @@ def bootstrap_if_eligible(engine, real, inputs, verify, idle):
             elif (source[1:] != target[1:] or name not in results or results[name][0] != source[0]):
                 return None, False
     except SQLAlchemyError:
+        failures['catalog query failed'] += 1
         return None, False
 
     if source is None:
@@ -152,7 +181,7 @@ def bootstrap_if_eligible(engine, real, inputs, verify, idle):
                     if source is not None:
                         results[name] = source[0], deepcopy(result)
             except SQLAlchemyError:
-                pass  # The real, successfully bootstrapped target is still usable.
+                failures['template publish failed'] += 1  # The real target is still usable.
         return result, False
 
     with engine.connect() as db:
@@ -230,6 +259,10 @@ _CATALOGS = {
 def _compare(target, reference, label, sql):
     actual = target.exec_driver_sql(sql).all()
     expected = reference.exec_driver_sql(sql).all()
+    if sql == _CATALOGS['schemas']:
+        for name, *_ in actual + expected:
+            if name != 'public':
+                raise AssertionError(f'PostgreSQL verification covers public only, found schema {name!r}')
     for index, (left, right) in enumerate(zip_longest(actual, expected)):
         if left != right:
             raise AssertionError(f'{label}, row {index}: copy={left!r}, real={right!r}')
@@ -252,7 +285,8 @@ def _verify(admin, engine, reset, result, real):
                     rows = _compare(target, reference, label, sql)
                     if label == 'sequences':
                         for sequence, *_ in rows:
-                            _compare(target, reference, sequence, f'SELECT * FROM public.{sequence}')
+                            _compare(target, reference, sequence,
+                                     f'SELECT last_value, is_called FROM public.{sequence}')
                     if label == 'tables':
                         for table, _, keys in rows:
                             # Independent transactions have different clock inputs.
