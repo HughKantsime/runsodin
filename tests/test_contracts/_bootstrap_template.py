@@ -32,10 +32,22 @@ def _schema_modules():
             if name in helpers or name.startswith('core.schema.migrations.')}
 
 
+def _constant_snapshot(value):
+    # Freeze every level so in-place edits cannot also change the saved snapshot.
+    if isinstance(value, dict):
+        return type(value), frozenset((_constant_snapshot(k), _constant_snapshot(v))
+                                      for k, v in value.items())
+    if isinstance(value, (set, frozenset)):
+        return type(value), frozenset(map(_constant_snapshot, value))
+    if isinstance(value, (list, tuple)):
+        return type(value), tuple(map(_constant_snapshot, value))
+    return repr(value)
+
+
 def _mutable_constants(module):
     # A setitem patch leaves the module binding itself identical.
-    return {name: repr(value) for name, value in vars(module).items()
-            if name.isupper() and isinstance(value, (dict, list, set))}
+    return {name: _constant_snapshot(value) for name, value in vars(module).items()
+            if name.isupper() and isinstance(value, (dict, list, set, frozenset, tuple))}
 
 
 def _inputs(dialect=None):
