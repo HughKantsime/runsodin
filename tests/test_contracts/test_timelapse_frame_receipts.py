@@ -242,7 +242,7 @@ def test_new_output_ready_facts_are_not_created_after_job_ends(review_db,frame_w
     assert receipt(review_db)[0]['state']=='blocked'
 
 
-@pytest.mark.parametrize('failure',['after_success','camera','complete_ack'])
+@pytest.mark.parametrize('failure',['after_success','camera','inventory','complete_ack'])
 def test_namespace_close_uncertainty_refuses_ack_preserves_receipt_without_retry(review_db,frame_writer,monkeypatch,failure):
     writer,tid,root,nonce=frame_writer
     from modules.archives import timelapse_frame_capture as capture
@@ -263,6 +263,9 @@ def test_namespace_close_uncertainty_refuses_ack_preserves_receipt_without_retry
         @contextmanager
         def camera(*args,**kwargs):raise RuntimeError('Synthetic transport refusal');yield
         monkeypatch.setattr(writer.httpx,'stream',camera)
+    elif failure=='inventory':
+        def inventory(*args):raise RuntimeError('Synthetic inventory refusal')
+        monkeypatch.setattr(FrameJournal,'inventory',inventory)
     elif failure=='complete_ack':
         engine=review_db.get_bind();lost=[]
         class LostAck(Session):
@@ -272,9 +275,14 @@ def test_namespace_close_uncertainty_refuses_ack_preserves_receipt_without_retry
                 if complete and not lost:lost.append(True);raise RuntimeError('Synthetic complete ACK loss')
         monkeypatch.setattr(writer,'SessionLocal',lambda:LostAck(engine))
     assert writer.capture_frame(77,tid,nonce=nonce,job_id=444) is False
+    if failure=='camera':
+        # A failed fetch now precedes namespace admission entirely.
+        assert owned==attempts==[] and receipt(review_db)==[]
+        assert not list(root.iterdir())
+        return
     assert attempts==[owned[0]]
     rows=receipt(review_db)
-    if failure=='camera':assert rows==[]
+    if failure=='inventory':assert rows==[]
     else:
         assert len(rows)==1 and rows[0]['phase']=='complete'
         operation(review_db,rows[0])

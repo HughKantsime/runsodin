@@ -10,7 +10,8 @@ MAX_GUARD_COMPONENTS=64
 MAX_GUARD_PATH=4096
 
 class MediaGuardUnavailable(RuntimeError):pass
-class MediaGuardTimeout(MediaGuardUnavailable):pass
+class MediaGuardBusy(MediaGuardUnavailable):pass
+class MediaGuardTimeout(MediaGuardBusy):pass
 
 def _refuse():raise MediaGuardUnavailable('Media operation ownership could not be confirmed') from None
 
@@ -109,7 +110,7 @@ def _lock(descriptor, wait_seconds):
             return
         except BlockingIOError:
             if not wait_seconds:
-                _refuse()
+                raise MediaGuardBusy from None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise MediaGuardTimeout from None
@@ -140,7 +141,7 @@ def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0):
         guard=MediaGuard(descriptor,root,(root_identity.device,root_identity.inode,root_identity.mode,root_identity.uid,root_identity.gid),_fingerprint(current_folder),_fingerprint(identity),chain,directory)
         guard.assert_owned();descriptor=None;directory=None;chain=None
         return guard
-    except MediaGuardTimeout:raise
+    except MediaGuardBusy:raise
     except Exception:_refuse()
     finally:
         owned=([descriptor] if descriptor is not None else [])+([directory] if directory is not None else [])+(chain.retire() if chain is not None else [])

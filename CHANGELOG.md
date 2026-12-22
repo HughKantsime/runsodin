@@ -56,6 +56,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Playing or downloading a recording no longer fails now and then while printers are recording a timelapse.
 - Bambu printers now show the right stage name while they prepare a print (homing, nozzle cleaning, bed scan and three others showed the wrong name), and newer stages have names instead of a number.
 - On Bambu printers with a nozzle rack, Sync AMS no longer answers “No AMS data received” while the printer is paused or loading filament.
 - A Bambu printer that is printing no longer shows its stage as Idle, and no longer appears under the Idle filter on the Printers page.

@@ -138,6 +138,7 @@ def _capture_authority(db, *, nonce, timelapse_id, printer_id, job_id, allow_end
     if owner['owner_state'] not in ('known','shared') or owner['ownership_source'] != 'first_capture_job_file':
         raise EncodeUnavailable('owner_unresolved', 'Capture authority changed')
     _camera_authority(db,nonce,printer_id,job_id)
+    row['job_status']=job['status']
     return row
 
 
@@ -149,32 +150,44 @@ def _frame_request(http,base,printer_id,auth=None,options=None):
     return http.stream('GET',f'{base}/api/frame.jpeg?src=printer_{printer_id}',timeout=5,follow_redirects=False,headers=headers,**({'auth':auth} if auth else {}),**options)
 
 
+def _fetch_frame(http,base,printer_id,auth,options):
+    deadline=time.monotonic()+10
+    data=bytearray()
+    with _frame_request(http,base,printer_id,auth,options) as response:
+        if response.status_code!=200 or response.headers.get('content-encoding','identity').lower() not in ('','identity'):return None
+        for chunk in response.iter_raw(chunk_size=65536):
+            if type(chunk) is not bytes or len(data)+len(chunk)>MAX_BYTES or time.monotonic()>=deadline:return None
+            data.extend(chunk)
+    payload=bytes(data)
+    if time.monotonic()>=deadline or not valid_jpeg(payload) or time.monotonic()>=deadline:return None
+    return payload
+
+
 def capture_owned_frame(*,sessions,root,http,base,printer_id,timelapse_id,nonce,job_id,auth=None,options=None):
     from modules.archives.timelapse_frame_publication import FrameJournal
     directory=None
     try:
-        with acquire_media_guard(root,timelapse_id) as guard,_root(root) as (root_fd,identity):
+        def authority(db,*,allow_ended):
+            return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
+        # Release the database locks before camera I/O. An ended job can
+        # still recover an existing frame, but must never request a new one.
+        with sessions() as db:
+            printing=authority(db,allow_ended=True)['job_status']=='printing'
+        if printing:
+            payload=_fetch_frame(http,base,printer_id,auth,options)
+            if payload is None:return False
+        with acquire_media_guard(root,timelapse_id,wait_seconds=2) as guard,_root(root) as (root_fd,identity):
             try:
-                def authority(db,*,allow_ended):
-                    return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
                 journal=FrameJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,authority=authority,
                     nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id)
                 if journal.recover():return True
+                if not printing:return False
                 with sessions() as db:
                     directory=bind_or_open_namespace(db,root_fd,identity,guard,nonce=nonce,
                         timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)
                     _camera_authority(db,nonce,printer_id,job_id)
                     db.commit()
                 journal.inventory(directory)
-                deadline=time.monotonic()+10
-                data=bytearray()
-                with _frame_request(http,base,printer_id,auth,options) as response:
-                    if response.status_code!=200 or response.headers.get('content-encoding','identity').lower() not in ('','identity'):return False
-                    for chunk in response.iter_raw(chunk_size=65536):
-                        if type(chunk) is not bytes or len(data)+len(chunk)>MAX_BYTES or time.monotonic()>=deadline:return False
-                        data.extend(chunk)
-                payload=bytes(data)
-                if time.monotonic()>=deadline or not valid_jpeg(payload) or time.monotonic()>=deadline:return False
                 identifier=journal.admit(payload)
                 return journal.write(identifier,payload)
             finally:

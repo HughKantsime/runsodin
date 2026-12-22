@@ -1,10 +1,6 @@
+"""O.D.I.N. — Camera & Timelapse Routes"""
 from core.interfaces.timelapse_media import require_timelapse_media_provider
 from core.timelapse_media_errors import RecordingConflict,RetirementUnavailable,EditUnavailable,NoCompletedReceiptYet
-"""O.D.I.N. — Camera & Timelapse Routes
-
-Timelapse list/video/delete, camera list/toggle/stream/WebRTC.
-"""
-
 from core.rbac import should_filter_org, require_action, require_superadmin, require_interactive_session
 
 # Domain: printers
@@ -20,7 +16,7 @@ import subprocess
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -28,6 +24,7 @@ from core.audit import audit_download
 from core.audit_views import audit_view, view_recorder
 from fastapi.concurrency import run_in_threadpool
 from core.db import get_db
+from core.errors import ErrorCode, OdinError
 from core.controlled_parts import allowed
 from core.display_names import display_names
 from core.dependencies import get_current_user, log_audit, validate_access_token
@@ -182,7 +179,7 @@ def get_timelapse(
 
 def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=False):
     from modules.printers.timelapse_request_authority import selected_evidence
-    from core.timelapse_media_lock import MediaGuardUnavailable
+    from core.timelapse_media_lock import MediaGuardBusy, MediaGuardUnavailable
     if len(request.headers.getlist('range'))>1:raise HTTPException(416,'Multiple byte ranges refused')
     expected=request.query_params.get('version')
     if len(request.query_params.getlist('version'))>1:raise HTTPException(400,'Invalid version precondition')
@@ -206,6 +203,9 @@ def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=Fal
             response.close()
             raise
         return response
+    except MediaGuardBusy:
+        error = OdinError(ErrorCode.http_error, 'The recording is busy. Please try again.', status=503, retriable=True)
+        return JSONResponse(error.to_envelope(), status_code=error.status, headers={'Retry-After': '1'})
     except (RetirementUnavailable,MediaGuardUnavailable) as error:raise HTTPException(503,detail='Timelapse admission refused: '+getattr(error,'reason','writer_active')) from None
 
 @router.api_route("/timelapses/{timelapse_id}/video",methods=['GET','HEAD'],tags=['Timelapses'],dependencies=[Depends(handler_enforces_token_scope('read:printers'))])
