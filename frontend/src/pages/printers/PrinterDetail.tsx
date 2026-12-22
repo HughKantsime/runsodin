@@ -19,6 +19,7 @@ import { useFoundry } from '../../hooks/themePreferences'
 import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
 import { displayName } from '../../utils/displayName'
+import AvailableHours from '../../components/printers/AvailableHours'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import InstalledNozzles from '../../components/printers/InstalledNozzles'
 import PowerBlockerCard from '../../components/printers/PowerBlockerCard'
@@ -182,6 +183,7 @@ export default function PrinterDetail() {
       </div>
 
       <MaintenanceBanner printerId={Number(id)} editable />
+      <AvailableHours key={`hours-${id}`} printerId={Number(id)} />
       <PowerBlockerCard key={id} printerId={Number(id)} />
 
       {/* Current Job */}

@@ -93,7 +93,10 @@ export const timeline = {
 }
 
 export const jobActions = {
-  move: (jobId: number, printerId: number, scheduledStart?: string): Promise<Job> =>
+  move: (jobId: number, printerId: number, scheduledStart?: string): Promise<{
+    success: boolean; job_id: number; printer_id: number; scheduled_start: string; scheduled_end: string
+    availability_notice?: string | null
+  }> =>
     fetchAPI('/jobs/' + jobId + '/move', {
       method: 'PATCH',
       body: JSON.stringify({ printer_id: printerId, scheduled_start: scheduledStart })

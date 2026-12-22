@@ -122,6 +122,7 @@ export interface Printer {
   experimental_actions_enabled?: boolean;
   experimental_send_jobs?: boolean;
   current_print_display_name?: string | null;
+  availability?: { available: boolean; until: string | null } | null;
   maintenance?: import('../api/printerMaintenance').MaintenanceState;
   id: number;
   name: string;

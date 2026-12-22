@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Available hours per printer: an admin can set the weekly hours in which the planner may use a printer. A print is planned only where it fits in those hours, unless the printer allows prints to run past the end. Starts by hand are never blocked. An automatic start that begins inside the hours may end up to 15 minutes after them, and a booking made before the hours were changed moves at the next planning run. (The settings screen comes with the web part.)
+- Available hours per printer: an admin can set the weekly hours in which the planner may use a printer. A print is planned only where it fits in those hours, unless the printer allows prints to run past the end. Starts by hand are never blocked. An automatic start that begins inside the hours may end up to 15 minutes after them, and a booking made before the hours were changed moves at the next planning run. Set them on the printer's page.
 - A line under the top bar now says when live updates are paused and ODIN is reconnecting.
 - In Settings → General, admins can show the tax included in each invoice total without changing what customers pay.
 - In Scheduler Settings, you can skip printers that have been offline for longer than you choose. Existing bookings stay in place. This is off by default.

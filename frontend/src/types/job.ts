@@ -81,7 +81,8 @@ export interface Job {
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
   waiting_reason?: {
     code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
-      | 'quiet_hours' | 'staggered_start' | 'plate_clear' | 'scheduled_later' | 'printer_reserved' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
+      | 'quiet_hours' | 'staggered_start' | 'plate_clear' | 'scheduled_later' | 'printer_reserved'
+      | 'outside_available_hours' | 'longer_than_available_hours' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     until?: string | null;
     /** Present only when the caller may open the printer. */
@@ -226,6 +227,7 @@ export interface TimelineResponse {
   slots: TimelineSlot[];
   attended_hours_enabled?: boolean;
   attended_windows?: TimelineWindow[];
+  unavailable?: { printer_id: number; starts_at: string; ends_at: string }[];
 }
 
 // ---- Print Jobs (MQTT tracked) ----
