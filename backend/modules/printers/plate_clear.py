@@ -151,7 +151,7 @@ def current_plate_confirmations(db, printers, actor, *, strict=False, stored=Non
 
 def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None,
                        print_plan=None, stored=None, settings=None):
-    """Reader-owned job visibility and names; physical plate state needs no job name."""
+    """Apply reader visibility to job names. Optional settings map keys to raw stored text."""
     from core.controlled_parts import any_read_restrictions
     from core.display_names import display_names
     from core.printer_display_facts import may_read
@@ -175,6 +175,8 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
 
     legacy, latest, busy = selection or select_plate_clear(db, printer_ids, order_factory=current_order, now=now)
     waiting = dict(legacy)
+    if stored is None and settings is not None:
+        stored = stored_plate_clear_times(db, printer_ids, actor, settings)
     cleared = current_plate_confirmations(db, printers, actor, stored=stored)
     needed = {}
     preview = []
@@ -192,8 +194,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
             preview.append(printer)
     if preview and not is_in_quiet_hours(db, None, settings):
         from core.printer_maintenance import enrich_maintenance
-        if settings is None:
-            enrich_maintenance(db, preview)
+        enrich_maintenance(db, preview, settings)
         ids = {p.id for p in preview if p.maintenance['state'] != 'hold'}
         if ids:
             waiting.update(preview_jobs(db.connection(), ids, order=current_order(), now=now))

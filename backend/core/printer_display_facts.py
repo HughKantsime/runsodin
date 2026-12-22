@@ -21,7 +21,7 @@ def plate_clear_key(printer_id):
 
 
 def stored_plate_clear_times(db, printer_ids, actor, settings=None):
-    """Printer-owned confirmations; job predicates do not apply to unlinked prints."""
+    """Read printer-owned confirmations. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_access
     if not printer_ids:
         return {}
@@ -237,6 +237,7 @@ def reported_ht_slots(db, printer_id):
 
 
 def read_facts(db, printers, *, protocol=None, settings=None):
+    """Read recent display facts. Optional settings map keys to raw stored text."""
     if not printers:
         return {}
     if settings is None:
@@ -344,6 +345,7 @@ def slot_nozzles(observed):
 
 
 def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None):
+    """Attach visible printer facts. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_write
     from modules.printers.ams_humidity import active_drying
     drying = active_drying(db, printers)

@@ -54,18 +54,18 @@ def list_printers(
     # Stacked auth (Phase 2 canonical read shape) — viewer floor for JWT,
     # admin/agent:write/agent:read or the legacy resource-specific read scope.
     current_user: dict = Depends(require_role("viewer")),
-    _agent_scope: dict = Depends(
-        require_any_scope("admin", AGENT_WRITE_SCOPE, AGENT_READ_SCOPE, "read:printers")
-    ),
+    _agent_scope: dict = Depends(require_any_scope("admin", AGENT_WRITE_SCOPE, AGENT_READ_SCOPE, "read:printers")),
     db: Session = Depends(get_db),
 ):
     """List all printers, optionally filtered by tag and org."""
     query = visible_printer_list_query(db, current_user, org_id)
     if active_only:
         query = query.filter(Printer.is_active.is_(True))
-
-    from modules.printers.fleet_status import printer_list_rows
-    printers, settings = printer_list_rows(query, tag)
+    printers = query.order_by(Printer.display_order, Printer.id).all()
+    if tag:
+        printers = [p for p in printers if p.tags and tag in p.tags]
+    from modules.printers.fleet_status import printer_list_settings
+    settings = printer_list_settings(db, printers)
     enrich_live_values(db, printers, current_user, settings)
     enrich_controls(db, printers, settings)
     enrich_response_opt_ins(db, printers, settings)

@@ -211,9 +211,8 @@ def list_jobs(
     # list_job_rows applies the controlled job predicate before paging, including on the floor.
     jobs = name_jobs(db, rows, current_user, visibility_checked=True)
     from core.attended_hours import attendance_setting_keys
-    from core.models import SystemConfig
-    settings = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
-        SystemConfig.key.in_(attendance_setting_keys())).all())
+    from core.request_settings import read_settings
+    settings = read_settings(db, attendance_setting_keys())
     return enrich_job_facts(db, jobs, current_user, include_next=include_next, settings=settings)
 
 

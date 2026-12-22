@@ -501,7 +501,7 @@ def attendance_setting_keys():
 
 
 def get_attended_hours(db: Session, *, now: datetime | None = None, settings=None) -> dict[str, Any]:
-    """Read the saved attended-hours setting (defaults when unset; prunes past one-off windows)."""
+    """Read and prune attended hours. Optional settings map keys to raw stored text."""
     if settings is None:
         row = db.query(SystemConfig).filter(SystemConfig.key == ATTENDED_HOURS_KEY).first()
         if not row:
@@ -510,7 +510,8 @@ def get_attended_hours(db: Session, *, now: datetime | None = None, settings=Non
     else:
         if ATTENDED_HOURS_KEY not in settings:
             return default_attended_hours()
-        value = settings[ATTENDED_HOURS_KEY]
+        # Match the JSON column's decoding before handling legacy string values.
+        value = json.loads(settings[ATTENDED_HOURS_KEY])
     raw = _decode_row(value)
     try:
         return validate_attended_hours(raw, now=now)

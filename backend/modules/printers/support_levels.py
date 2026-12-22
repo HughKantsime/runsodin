@@ -174,7 +174,7 @@ def _coerce(raw) -> dict:
 
 
 def _read_store(db, settings=None) -> dict:
-    """``db`` is a Session or a Connection."""
+    """Read the opt-in store. Optional settings map keys to raw stored text."""
     if settings is None:
         raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
     else:
@@ -189,7 +189,7 @@ def _entry_enabled(store, printer_id, api_type, name, flag='enabled'):
 
 
 def enrich_response_opt_ins(db, printers, settings=None):
-    """Read the opt-in flags from one snapshot for this response."""
+    """Attach opt-in flags for this response. Optional settings map keys to raw stored text."""
     try:
         store = _read_store(db, settings) if any(opt_in_applies(p.api_type) for p in printers) else {}
     except Exception:

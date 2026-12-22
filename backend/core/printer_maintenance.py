@@ -28,7 +28,7 @@ def delete_maintenance(db, printer_id):
 
 
 def enrich_maintenance(db, printers, settings=None):
-    """Attach maintenance in one query to the already tenant-filtered response."""
+    """Attach maintenance to visible printers. Optional settings map keys to raw stored text."""
     keys = [maintenance_key(p.id) for p in printers]
     if not keys:
         return printers

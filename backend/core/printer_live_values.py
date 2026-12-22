@@ -2,12 +2,13 @@
 from datetime import datetime, timezone
 import json
 
-from sqlalchemy import DateTime, JSON, Text, case, cast, column, func, select, table
+from sqlalchemy import DateTime, JSON, case, cast, column, func, select, table
 from sqlalchemy.dialects import postgresql, sqlite
 
 from core.controlled_parts import any_read_restrictions
 from core.controlled_redaction import printer_status
 from core.models import SystemConfig
+from core.request_settings import read_settings
 
 LIVE_FIELDS = {
     "progress": "mc_percent", "remaining_min": "mc_remaining_time",
@@ -82,12 +83,12 @@ def _read_snapshot(raw, created_at):
 
 
 def enrich_live_values(db, printers, actor, settings=None):
+    """Attach telemetry. Optional settings map keys to raw stored text."""
     targets = {cache_key(p.id): p for p in printers}
     if not targets:
         return
     if settings is None:
-        rows = db.execute(select(SystemConfig.key, cast(SystemConfig.value, Text)).where(SystemConfig.key.in_(targets)))
-        settings = dict(rows.all())
+        settings = read_settings(db, targets)
     restricted = any(key in settings for key in targets) and any_read_restrictions(db)
     for key, printer in targets.items():
         record = _read_snapshot(settings[key], printer.created_at) if key in settings else {}

@@ -13,6 +13,7 @@ A name this server's zone database does not know is skipped with a warning and
 the next rule applies, so a bad value never breaks a page.
 """
 
+import json
 import logging
 import os
 from datetime import date, datetime, timezone
@@ -52,12 +53,15 @@ def set_farm_timezone(db: Session, name: str | None) -> str | None:
 
 
 def farm_zone_source(db: Session, *, settings=None) -> tuple[str, str]:
-    """(IANA name, rule that gave it): "setting", "quiet_hours", "server" or "utc"."""
+    """Return the IANA name and source. Optional settings map keys to raw stored text."""
     if settings is None:
-        settings = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
+        saved = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
             SystemConfig.key.in_((FARM_TIMEZONE_KEY, BLACKOUT_KEY))).all())
-    quiet = settings.get(BLACKOUT_KEY)
-    setting = settings.get(FARM_TIMEZONE_KEY)
+        quiet = saved.get(BLACKOUT_KEY)
+        setting = saved.get(FARM_TIMEZONE_KEY)
+    else:
+        quiet = json.loads(settings.get(BLACKOUT_KEY, "null"))
+        setting = json.loads(settings.get(FARM_TIMEZONE_KEY, "null"))
     return resolve_farm_zone(setting if isinstance(setting, str) and setting else None,
                              (quiet.get("timezone") or None) if isinstance(quiet, dict) else None)
 

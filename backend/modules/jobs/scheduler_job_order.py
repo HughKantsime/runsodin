@@ -27,6 +27,7 @@ ORM_QUEUE_ORDER = text(_QUEUE_ORDER.format(job="jobs"))
 
 
 def get_job_order(db, *, settings=None):
+    """Read the saved order. Optional settings map keys to raw stored text."""
     if settings is None:
         value = db.execute(select(SystemConfig.value).where(SystemConfig.key == KEY)).scalar_one_or_none()
     else:
@@ -61,14 +62,14 @@ class JobOrder(NamedTuple):
 
 
 def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=None, print_plan=None, settings=None):
-    """Resolve once per batch. Keep the saved choice across license and hours changes."""
+    """Resolve the order once per batch. Optional settings map keys to raw stored text."""
     mode = mode or get_job_order(db, settings=settings)
     if print_plan is None:
         print_plan = real_print_times.load(db, printer_ids, settings=settings) if printer_ids else real_print_times.Plan()
     if mode != "attended_finish":
         return JobOrder(mode, print_plan)
     from license_manager import get_license
-    from core.attended_hours import attendance_setting_keys, get_attended_hours, printer_ready_at
+    from core.attended_hours import get_attended_hours, printer_ready_at
     from core.farm_time import farm_zone_source
 
     if not get_license().has_feature(mode):
@@ -76,12 +77,8 @@ def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=Non
     if hours is None:
         # Dispatch holds a Connection, while Start next and plate-clear use a Session.
         with (nullcontext(db) if isinstance(db, Session) else Session(bind=db)) as session:
-            saved = None
-            if settings is not None:
-                # The printer snapshot keeps raw text so malformed telemetry can be ignored.
-                saved = {key: json.loads(settings[key]) for key in attendance_setting_keys() if key in settings}
-            hours = get_attended_hours(session, now=now, settings=saved)
-            zone = farm_zone_source(session, settings=saved)[0]
+            hours = get_attended_hours(session, now=now, settings=settings)
+            zone = farm_zone_source(session, settings=settings)[0]
     if not hours.get("enabled"):
         return JobOrder("queue", print_plan)
 

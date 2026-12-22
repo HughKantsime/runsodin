@@ -43,7 +43,7 @@ def _recovery_printers(db, printers, actor):
 
 
 def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
-    """Display facts for already-visible jobs: nozzle/slot selections and what each job waits for."""
+    """Enrich visible jobs with display facts. Optional settings map keys to raw stored text."""
     from sqlalchemy import or_
     from modules.printers.models import Printer
     from modules.jobs.pinning import job_pin, preload_pin_printer_states

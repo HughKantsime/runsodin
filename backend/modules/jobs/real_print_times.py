@@ -110,6 +110,7 @@ class Plan:
 
 
 def load(db, printer_ids, *, history=None, settings=None):
+    """Load the timing plan. Optional settings map keys to raw stored text."""
     use_history = enabled(db) if settings is None else settings.get(KEY) == "true"
     if not use_history or not auto_plan.licensed():
         return Plan()

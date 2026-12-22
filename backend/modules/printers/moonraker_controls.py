@@ -4,11 +4,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, or_, select, table, text
+from sqlalchemy import or_, select, table, text
 
 from core.audit import log_audit
 from core.db_compat import as_utc_datetime
 from core.errors import ErrorCode, OdinError
+from core.request_settings import read_settings
 from core.system_config_values import config_text, write_config_text
 from modules.printers.adapters.moonraker import ControlReply, control_confirmed
 from modules.printers.moonraker_webcam import moonraker_for_printer
@@ -73,14 +74,17 @@ def _inside_deadline(record):
     return datetime.now(timezone.utc) < datetime.fromisoformat(record["deadline_at"])
 
 
+def control_keys(printers):
+    return {_key(p.id): p for p in printers if p.api_type == "moonraker"}
+
+
 def enrich_controls(db, printers, settings=None):
-    keys = {_key(p.id): p for p in printers if p.api_type == "moonraker"}
+    """Attach pending controls. Optional settings map keys to raw stored text."""
+    keys = control_keys(printers)
     for printer in keys.values():
         printer.pending_control = None
     if keys and settings is None:
-        rows = db.execute(text("SELECT key, CAST(value AS TEXT) FROM system_config WHERE key IN :keys")
-                          .bindparams(bindparam("keys", expanding=True)), {"keys": list(keys)})
-        settings = dict(rows.all())
+        settings = read_settings(db, keys)
     for key in keys:
         if key in settings:
             record = _decode(db, key, settings[key])

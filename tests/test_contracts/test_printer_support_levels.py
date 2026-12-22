@@ -514,9 +514,11 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
 
     views_20, stmts_20 = count_statements()
     assert len(views_20) == 20
-    # The printer read includes the settings for every card, including gated types.
-    assert len(stmts_20) == len(stmts_2) == 14
-    assert sum('system_config' in sql.lower() for sql in stmts_20) == 1
+    # The mapped attention lookup stays in the printer query, followed by one settings read.
+    assert len(stmts_20) == len(stmts_2) == 15
+    printer_sql, settings_sql = [sql.lower() for sql in stmts_20 if 'system_config' in sql.lower()]
+    assert 'from printers' in printer_sql and 'join system_config' not in printer_sql
+    assert 'from printers' not in settings_sql
     assert all(not v.experimental_actions_enabled for v in views_20)
 
     # Request-scoped read for gated types: a setting change shows on the next request without process cache.
@@ -558,7 +560,7 @@ def test_filtered_list_shares_settings_with_waiting_job_selection(graph):
         printer, = list_printers(tag='lab', current_user=USER, db=graph)
     finally:
         event.remove(graph.get_bind(), 'before_cursor_execute', record)
-    assert len(statements) == 1
+    assert len(statements) == 2  # Mapped attention evidence and the shared settings read.
     assert printer.id == 10 and printer.experimental_actions_enabled
     assert printer.maintenance['note'] == 'Inspection'
     assert printer.plate_clear['releases_job']['id'] == 802

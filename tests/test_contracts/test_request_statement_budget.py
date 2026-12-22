@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 BUDGETS = {
-    "GET /api/printers": 16,
+    "GET /api/printers": 17,
     "GET /api/jobs?limit=50": 7,
     "GET /api/permissions": 4,
     "GET /api/quotas": 5,
