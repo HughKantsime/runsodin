@@ -153,13 +153,13 @@ def test_a_slow_timed_pass_still_fails_on_its_own_latency(monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize('kind,values,median,findings', [
-    ('write', [750.7, 735.7, 863.6], 750.7, []),
-    ('write', [860, 860, 700], 860, ['median write p95']),
-    ('write', [700, 700, 990], 700, ['repetition 3: write p95']),
+    ('write', [750.7, 735.7, 1030.6], 750.7, []),
+    ('write', [1025, 1025, 700], 1025, ['median write p95']),
+    ('write', [700, 700, 1180], 700, ['repetition 3: write p95']),
     ('read', [660, 650, 760], 660, []),
     ('read', [760, 760, 650], 760, ['median read p95']),
     ('read', [650, 650, 863], 650, ['repetition 3: read p95']),
-    ('write', [980.95, 700], 980.95, ['median write p95']),
+    ('write', [1170.7, 700], 1170.7, ['median write p95']),
     ('read', [650, 650, 862.5], 650, []),
 ])
 def test_timed_p95_judging(monkeypatch, tmp_path, timed_pass, kind, values, median, findings):
