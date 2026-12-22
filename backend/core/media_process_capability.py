@@ -143,7 +143,7 @@ def complete_media_transport(group,manifest,*,input_writer,result_reader,namespa
     named=os.stat('output.mp4',dir_fd=private_parent_fd,follow_symlinks=False)
     if (named.st_dev,named.st_ino)!=(capability.facts[2]['device'],capability.facts[2]['inode']):raise ValueError('Private output name differs')
     for fd,role,facts in zip(capability.descriptors,ROLES,capability.facts):validate(fd,role,facts)
-    result=None;completion=None;received=bytearray();offset=0
+    result=None;received=bytearray();offset=0
     try:
         with unlocked() if unlocked is not None else nullcontext():
             if not group.arm().worker_started:raise ValueError('Media launch unconfirmed')
@@ -165,10 +165,11 @@ def complete_media_transport(group,manifest,*,input_writer,result_reader,namespa
                         result=json.loads(received)
                         if offset!=len(encoded):raise ValueError('Premature media result')
             completion=group.wait_worker(deadline)
+            if completion is None or not completion.worker_exited_normally:raise ValueError('Media completion unconfirmed')
     finally:
         retirement=group.retire()
-    if (completion is None or not completion.worker_exited_normally or not retirement.group_empty
-            or not retirement.channels_closed or not retirement.media_copies_closed):raise ValueError('Media completion unconfirmed')
+    if not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
+        raise ValueError('Media completion unconfirmed')
     if type(result) is not dict or set(result)!= {'operation_id','recipe_version','encode_fps','frame_count','output'}:
         raise ValueError('Media result differs')
     for key,expected in (('operation_id',manifest['operation_id']),('recipe_version',1),('encode_fps',30),('frame_count',len(manifest['frames']))):

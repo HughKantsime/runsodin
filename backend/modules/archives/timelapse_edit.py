@@ -268,18 +268,22 @@ class EditJournal(FrameJournal):
                 row,saved=self.advance(row,saved,'complete',metadata=meta)
             return self.receipt(row,saved)
         finally:os.close(private)
+    def _receipt_result(self,db,row):
+        source,principal=self.authority(db,row,completed=True)
+        result=db.get(Timelapse,row['result_tid'])
+        if result is None:refuse()
+        assert_timelapse_access(db,result,principal,mutation=True)
+        result_map=db.execute(select(versions).where(versions.c.version_nonce==result.ownership_operation_id)).mappings().one_or_none()
+        if result_map is None or result_map['lifetime_nonce']!=row['result_lifetime'] or result.retirement_operation_id is not None:refuse()
+        return result
     def receipt(self,row,saved):
-        with self.sessions() as db:
-            source,principal=self.authority(db,row,completed=True)
-            result=db.get(Timelapse,row['result_tid'])
-            if result is None:refuse()
-            assert_timelapse_access(db,result,principal,mutation=True)
-            result_map=db.execute(select(versions).where(versions.c.version_nonce==result.ownership_operation_id)).mappings().one_or_none()
-            if result_map is None or result_map['lifetime_nonce']!=row['result_lifetime'] or result.retirement_operation_id is not None:refuse()
-            available=result.status=='ready' and result.ownership_operation_id==row['result_nonce'] and result.filename==row['destination_path']
+        with self.sessions() as db:self._receipt_result(db,row)
         if row['phase']!='complete' or row['state']!='complete':refuse()
         with self.open_file(row,saved,output=True,published=True) as (output,output_facts):
             meta=self.probe(output,output_facts,row['operation_id'])
+        with self.sessions() as db:
+            result=self._receipt_result(db,row)
+            available=result.status=='ready' and result.ownership_operation_id==row['result_nonce'] and result.filename==row['destination_path']
         return dict(operation_id=row['operation_id'],phase='complete',kind=row['kind'],recipe=recipe_from_row(row).columns(),
             source_nonce=row['source_nonce'],source_lifetime=row['source_lifetime'],result_nonce=row['result_nonce'],result_lifetime=row['result_lifetime'],
             result_tid=row['result_tid'],frame_count=meta['count'],duration_seconds=meta['count']/30,
@@ -354,8 +358,9 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
         else:
             output=snapshot['output'];parents=[r for r in snapshot['facts'] if r['role']=='output_parent' and r['relative_path']]
             with journal.open_media(lifetime=snapshot['life'],path=snapshot['media'][3],
-                expected=output,parent_facts=parents,ctime=snapshot['op']['published_ctime_ns']) as (fd,actual):
+                expected=output,parent_facts=parents,ctime=snapshot['op']['published_ctime_ns'],with_verify=True) as (fd,actual,verify):
                 meta=journal.probe(fd,actual,identifier)
+                actual=verify(journal.guard)
                 frame_plan(recipe,meta['count'])
                 row,saved=journal.admit(identifier,recipe,snapshot,actual)
             result=journal.work(row,saved,meta)

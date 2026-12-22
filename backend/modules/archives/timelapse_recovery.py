@@ -350,10 +350,13 @@ def _skipped(swept, skipped_work):
     if _skipped_sweeps == WARN_AFTER_SKIPS:
         log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
                     _skipped_sweeps)
-    _skipped_work_sweeps = _skipped_work_sweeps + 1 if skipped_work else 0
-    if _skipped_work_sweeps == WARN_AFTER_SKIPS:
-        log.warning('Timelapse recovery left operations alone for %s checks in a row because a recording '
-                    'was still being finished or edited', _skipped_work_sweeps)
+    if skipped_work:
+        _skipped_work_sweeps += 1
+        if _skipped_work_sweeps == WARN_AFTER_SKIPS:
+            log.warning('Timelapse recovery left operations alone for %s checks in a row because a recording '
+                        'was still being finished or edited', _skipped_work_sweeps)
+    elif swept:
+        _skipped_work_sweeps = 0
     return swept
 
 

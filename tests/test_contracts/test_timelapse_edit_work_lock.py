@@ -21,8 +21,11 @@ from core.timelapse_media_lock import MediaGuardBusy, MediaGuardUnavailable, acq
 from core.timelapse_media_worker import file_facts, read_message
 from core.timelapse_publication_schema import publications
 from core.timelapse_recipes import make_recipe, recipe_from_row
+from core.timelapse_request_budget import VerificationBudget
 from modules.archives import timelapse_edit, timelapse_recovery
+from modules.archives.timelapse_lifetime_prepare import prepare_request_lifetime_retirement
 from tests.test_contracts.test_timelapse_edit_publication import edit, run
+from tests.test_contracts.test_timelapse_lifetime_action import credential
 from tests.test_contracts.test_timelapse_route_activation import (
     activated, encoder, frame_writer, owned_runtime, prepared_source, review_db,
 )
@@ -85,8 +88,8 @@ def workers(edit, monkeypatch, other_thread, during):
         def wait_worker(self, deadline):
             self.future.result()
             other_thread.submit(free_folder).result()
-            during(len(calls), deadline)
-            return groups.GroupCompletion(True, 'synthetic')
+            completion = during(len(calls), deadline)
+            return completion if completion is not None else groups.GroupCompletion(True, 'synthetic')
 
         def retire(self):
             if self.copies:
@@ -251,3 +254,143 @@ def test_exclusive_writer_refuses_preflight(edit):
         assert caught.value.reason == 'writer_active'
     with engine.connect() as db:
         assert db.scalar(select(publications.c.phase).where(publications.c.kind == 'trim')) is None
+
+
+def assert_no_edit(engine, root):
+    with engine.connect() as db:
+        assert db.scalar(select(publications.c.phase).where(publications.c.operation_id == 'a' * 32)) is None
+    assert not (root / ('publish_' + 'a' * 32)).exists()
+    assert not list(root.glob('trim_*.mp4'))
+
+
+def test_delete_source_during_preflight(edit, activated, monkeypatch, other_thread):
+    client, engine, root, tid, nonce, token = activated
+
+    def delete(number, deadline):
+        assert number == 1
+        response = client.delete(f'/timelapses/{tid}', headers={
+            'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'})
+        assert response.status_code == 204
+
+    calls = workers(edit, monkeypatch, other_thread, delete)
+    with pytest.raises(ValueError, match='Readonly probe source changed'):
+        run(edit)
+    assert calls == ['probe']
+    assert_no_edit(engine, root)
+
+
+def test_preflight_holds_shared_source_lock(edit, monkeypatch, other_thread):
+    with next(edit[2].glob('encode_*.mp4')).open('rb') as source:
+        def contend(number, deadline):
+            if number == 1:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        calls = workers(edit, monkeypatch, other_thread, contend)
+        assert run(edit)['playback_available']
+        assert calls[0] == 'probe'
+        fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_renamed_source_refused_before_admit(edit, monkeypatch):
+    service, engine, root, tid, *_ = edit
+    source = next(root.glob('encode_*.mp4'))
+
+    # Return a successful probe so only the journal's own name/ctime proof can catch the rename.
+    def probe(guard, fd, facts, deadline, identifier, *, unlocked):
+        with unlocked(), acquire_media_guard(root, tid):
+            assert file_facts(fd) == facts
+            source.rename(root / 'moved.mp4')
+            return dict(count=3, width=40, height=40)
+
+    monkeypatch.setattr(service, 'probe_owned_media', probe)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        run(edit)
+    assert (root / 'moved.mp4').is_file()
+    assert_no_edit(engine, root)
+
+
+@pytest.mark.parametrize('finish_delete', [False, True])
+def test_receipt_rechecks_deleted_speed_result(edit, activated, monkeypatch, other_thread, finish_delete):
+    client, engine, root, tid, _, token = activated
+    receipt = run(edit, recipe=make_recipe('speed', multiplier=2))
+    result, nonce = receipt['result_tid'], receipt['result_nonce']
+
+    def delete(number, deadline):
+        assert number == 1
+        if finish_delete:
+            response = client.delete(f'/timelapses/{result}', headers={
+                'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'})
+            assert response.status_code == 204
+        else:
+            # The file still verifies between the deletion commit and physical removal.
+            prepare_request_lifetime_retirement(engine, root, result, credential(engine),
+                                                expected_nonce=nonce, budget=VerificationBudget())
+            assert next(root.glob('speed_*.mp4')).is_file()
+
+    calls = workers(edit, monkeypatch, other_thread, delete)
+    with pytest.raises(ValueError, match='Readonly probe source changed' if finish_delete else 'Timelapse edit could not be confirmed'):
+        timelapse_edit.execute_edit(engine, root, tid, edit[-1], receipt['operation_id'], lookup=True)
+    assert calls == ['probe']
+
+
+@pytest.mark.parametrize('number,error', [(1, 'Readonly probe exit unconfirmed'), (2, 'Derivative completion unconfirmed')])
+def test_abnormal_exit_at_deadline(edit, monkeypatch, other_thread, caplog, number, error):
+    probe = timelapse_edit.EditJournal.probe
+
+    def short_probe(journal, *args):
+        journal.deadline = time.monotonic() + .5
+        return probe(journal, *args)
+
+    def finish(index, deadline):
+        if index == number:
+            time.sleep(max(0, deadline - time.monotonic()))
+            return groups.GroupCompletion(False, 'abnormal exit')
+
+    monkeypatch.setattr(timelapse_edit.EditJournal, 'probe', short_probe)
+    calls = workers(edit, monkeypatch, other_thread, finish)
+    with pytest.raises(ValueError, match=error):
+        run(edit)
+    assert len(calls) == number
+    assert not any('media_guard_lost_after_run' in message for message in caplog.messages)
+
+
+def test_folder_timeout_preserves_busy_work_count(edit, frame_writer, monkeypatch, other_thread, caplog):
+    _, engine, root, tid, *_ = edit
+    monkeypatch.setattr(timelapse_recovery, 'LOCK_WAIT_SECONDS', .05)
+
+    def sweep():
+        return timelapse_recovery.recover_publications(frame_writer[0].SessionLocal, root)
+
+    def warnings():
+        return [message for message in caplog.messages if 'operations alone' in message]
+
+    def contend(number, deadline):
+        if number != 2:
+            return
+        assert sweep() and sweep()
+        with acquire_media_guard(root, tid):
+            assert not sweep()
+        assert timelapse_recovery._skipped_work_sweeps == 2 and not warnings()
+        assert sweep()
+        assert len(warnings()) == 1 and '3 checks' in warnings()[0]
+        with acquire_media_guard(root, tid):
+            assert not sweep()
+        assert len(warnings()) == 1
+        assert operation(engine)['phase'] == 'worker_admitted'
+
+    workers(edit, monkeypatch, other_thread, contend)
+    assert run(edit)['playback_available']
+    assert sweep() and timelapse_recovery._skipped_work_sweeps == 0
+    assert len(warnings()) == 1
+
+
+def test_exclusive_writer_returns_503(edit, activated):
+    client, engine, root, tid, nonce, token = activated
+    with next(root.glob('encode_*.mp4')).open('rb') as source:
+        fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        response = client.post(f'/timelapses/{tid}/trim',
+                               headers={'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'},
+                               json={'operation_id': 'a' * 32, 'end_seconds': .09})
+    assert response.status_code == 503
+    assert_no_edit(engine, root)

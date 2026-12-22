@@ -96,7 +96,7 @@ def complete_derivative_transport(group,manifest,*,input_writer,result_reader,so
         raise ValueError('Derivative transport source differs')
     encoded=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
     if len(encoded)>8192:raise ValueError('Derivative manifest limit')
-    received=bytearray();offset=0;result=None;completion=None
+    received=bytearray();offset=0;result=None
     try:
         with unlocked() if unlocked is not None else nullcontext():
             if not group.arm().worker_started:raise ValueError('Derivative launch unconfirmed')
@@ -119,8 +119,9 @@ def complete_derivative_transport(group,manifest,*,input_writer,result_reader,so
                         result=json.loads(received)
                         if offset!=len(encoded):raise ValueError('Premature derivative result')
             completion=group.wait_worker(deadline)
+            if completion is None or not completion.worker_exited_normally:raise ValueError('Derivative completion unconfirmed')
     finally:retirement=group.retire()
-    if completion is None or not completion.worker_exited_normally or not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
+    if not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
         raise ValueError('Derivative completion unconfirmed')
     if type(result) is not dict or set(result)!={'operation_id','recipe','kind','frame_count','source_frame_count','output'}:
         raise ValueError('Derivative result shape')

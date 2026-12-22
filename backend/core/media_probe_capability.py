@@ -68,7 +68,7 @@ def probe_owned_media(guard,source_fd,source_facts,deadline,identifier,*,unlocke
     cap=MediaProbeCapability.from_receipts(guard,source_fd,source_facts)
     manifest={'operation_id':identifier,'source':source_facts,'deadline':deadline};checked_manifest(manifest)
     encoded=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
-    channels=[];group=None;result=None;completion=None
+    channels=[];group=None;result=None
     cleanup_error=False
     try:
         a,b=os.pipe();c,d=os.pipe();channels=[a,b,c,d]
@@ -96,6 +96,7 @@ def probe_owned_media(guard,source_fd,source_facts,deadline,identifier,*,unlocke
                         result=json.loads(received)
                         if offset!=len(encoded):raise ValueError('Premature readonly probe result')
             completion=group.wait_worker(deadline)
+            if completion is None or not completion.worker_exited_normally:raise ValueError('Readonly probe exit unconfirmed')
     finally:
         if group is not None:
             retired=group.retire()
@@ -104,7 +105,6 @@ def probe_owned_media(guard,source_fd,source_facts,deadline,identifier,*,unlocke
             try:os.close(fd)
             except OSError:cleanup_error=True
         if cleanup_error:raise ValueError('Readonly probe cleanup unconfirmed') from None
-    if completion is None or not completion.worker_exited_normally:raise ValueError('Readonly probe exit unconfirmed')
     if type(result) is not dict or set(result)!={'operation_id','source','metadata'} or result['operation_id']!=identifier or result['source']!=source_facts:
         raise ValueError('Readonly probe result differs')
     metadata=result['metadata']

@@ -80,8 +80,8 @@ def synthetic_worker(monkeypatch, root, during_run):
 
         def wait_worker(self, deadline):
             assert timelapse_media_worker.read_message(self.reader, deadline, 65536) == self.manifest
-            during_run(self.copies[0], deadline)
-            return GroupCompletion(True, 'synthetic')
+            completion = during_run(self.copies[0], deadline)
+            return completion if completion is not None else GroupCompletion(True, 'synthetic')
 
         def retire(self):
             if self.copies:
@@ -307,6 +307,7 @@ def short_deadline(monkeypatch):
 @pytest.mark.parametrize('outcome, reason', [
     ('early_error', 'worker_result_unconfirmed'),
     ('deadline_error', 'worker_result_unconfirmed'),
+    ('abnormal_exit', 'worker_result_unconfirmed'),
     ('late_success', 'media_guard_lost_after_run'),
 ])
 def test_worker_error_or_expired_deadline(encoder, short_deadline, monkeypatch, caplog, outcome, reason):
@@ -320,8 +321,19 @@ def test_worker_error_or_expired_deadline(encoder, short_deadline, monkeypatch, 
         time.sleep(max(0, deadline - time.monotonic()))
         if outcome == 'deadline_error':
             raise ValueError('Media transport deadline')
+        if outcome == 'abnormal_exit':
+            return GroupCompletion(False, 'abnormal exit')
 
     synthetic_worker(monkeypatch, root, finish)
+    if outcome == 'abnormal_exit':
+        transport = timelapse_encode.complete_media_transport
+
+        def check_error(*args, **kwargs):
+            with pytest.raises(ValueError, match='Media completion unconfirmed') as caught:
+                transport(*args, **kwargs)
+            raise caught.value
+
+        monkeypatch.setattr(timelapse_encode, 'complete_media_transport', check_error)
     assert encode(encoder) is False
     assert caplog.messages == [f'Timelapse {tid} encode refused: {reason}']
     assert short_deadline[0].codec_seconds > 0 and short_deadline[0].guard is closed[0]

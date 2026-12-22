@@ -8,7 +8,7 @@ from core.timelapse_media_worker import file_facts
 from modules.archives.timelapse_frame_publication import _directory,_file,_same
 
 @contextmanager
-def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,parent_facts,ctime,deadline,guard_after=None):
+def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,parent_facts,ctime,deadline,guard_after=None,with_verify=False):
     """No admission of raw paths: caller must hold current DB/journal authority.
 
     Current media: expected is prior complete operation output, ctime is its
@@ -49,7 +49,8 @@ def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,paren
                 if time.monotonic()>=deadline:raise ValueError('Edit verification deadline')
                 return actual
             actual=verify(guard)
-            yield descriptor,actual
+            # Fresh edits also need this proof before the admission transaction commits.
+            yield (descriptor,actual,verify) if with_verify else (descriptor,actual)
             # A child run replaces the folder guard while this file stays open.
             verify(guard_after() if guard_after is not None else guard)
     finally:
