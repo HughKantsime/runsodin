@@ -264,7 +264,8 @@ On 2026-12-22 the 2.13.0 candidate failed api_load inside trusted validation on 
 alone: 18.49, 18.63 and 19.015 s against 19 (write p95 815.5, 846.4 and 838.6 ms, median 838.6
 against 853). Run side by side on the idle machine the same day, the candidate fails two runs of
 three, one on repetition time and one on the write p95 median, and 2.11.0, the release in the
-field, sits 2 to 4% under the same two limits. Release 2.3.1 measured the same day runs as it did
+field, is at the same two limits: its worst repetition takes 18.44 s of 19, and its write p95
+goes past 853 ms in single repetitions (worst 898; its run medians stay under). Release 2.3.1 measured the same day runs as it did
 on 2026-11-19, so the machine is unchanged and the product is slower. The cause is still not
 found (ODIN register D21, open since 2026-11-17).
 
@@ -281,16 +282,25 @@ each), so no single endpoint explains it.
 Both limits moved by the methods already on record: the `odin-ci` write p95 limit from 853 to
 1018 ms (the candidate's idle worst, 886 ms, plus 15%) and `maximum_repetition_seconds` from 19 to
 20.5 (the worst inside the failed gate run, 19.015 s, plus 8%). The evidence is in
-`rebaseline_2_13`. No other limit changed, and the judging rules of 2.4 are unchanged. This lets
-the slowdown that has already happened through; it does not excuse it. Finding the cause is the
-first item of the train after 2.13.0, and both limits are to be tightened once it is found: until
-then, at idle, the gate lets a further 21% through on the write p95 median and 10% on repetition
-time, on top of a product that is about 18% slower per repetition than 2.3.1.
+`rebaseline_2_13`. No other limit changed, and the judging rules of 2.4 are unchanged. Two things
+follow from that. The cap on a single `odin-ci` write p95 repetition is 1.15 times the limit, so
+it moves with it, from 980.95 to 1170.7 ms. And `maximum_repetition_seconds` is one limit for
+every host, so the Mac's loosens as well, although the Mac's three latency limits stay.
 
-| Limit | odin-ci before | odin-ci now | candidate idle worst (9 repetitions) | worst inside the failed gate run |
+The read p95 and global p99 limits did not need to move, but both measure worse than in the 2.3
+record: read p95 worst 653 ms (530 then) of 750, global p99 worst 1100 ms in one 2.11.0 repetition
+(831 then) of 2590.
+
+This lets the slowdown that has already happened through; it does not excuse it. Finding the
+cause is the first item of the train after 2.13.0, and both limits are to be tightened once it is
+found: until then, at idle, the gate lets a further 16 to 24% through on the write p95 median (the
+candidate's run medians were 824 to 874 ms) and 8 to 10% on repetition time, on top of a product
+that is about 18% slower per repetition than 2.3.1.
+
+| Limit | before | now | candidate idle worst on odin-ci (9 repetitions) | worst inside the failed gate run |
 |---|---|---|---|---|
-| write p95 | 853 ms | 1018 ms | 886 ms | 846 ms |
-| repetition time | 19 s | 20.5 s | 19.01 s | 19.015 s |
+| write p95 (odin-ci only) | 853 ms | 1018 ms | 886 ms | 846 ms |
+| repetition time (every host) | 19 s | 20.5 s | 19.01 s | 19.015 s |
 
 ## api_load judging for 2.4
 

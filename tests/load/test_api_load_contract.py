@@ -105,7 +105,11 @@ def test_rebaselined_limits_carry_their_previous_value_and_evidence():
     # limits moved by the same two methods, each from the value the 2.3 record left.
     latest = thresholds["rebaseline_2_13"]
     assert set(latest) == {"decision", "odin-ci", "maximum_repetition_seconds", "unchanged"}
-    assert "D21" in latest["decision"] and set(latest["odin-ci"]) == {"write_p95_ms"}
+    assert set(latest["odin-ci"]) == {"write_p95_ms"}
+    # The record must keep saying what it lets through, and each limit must name the measurement it came from.
+    assert all(phrase in latest["decision"] for phrase in ("D21", "the product is slower", "still not found"))
+    assert "worst write p95 886 ms" in latest["odin-ci"]["write_p95_ms"]["evidence"]
+    assert "worst 19.015 s inside gate run" in latest["maximum_repetition_seconds"]["evidence"]
     write = latest["odin-ci"]["write_p95_ms"]
     assert write["previous"] == later["odin-ci"]["write_p95_ms"]["value"] == 853
     assert write["previous"] < write["value"] == 1018 <= 886 * 1.15 and write["evidence"]
