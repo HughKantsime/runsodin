@@ -192,10 +192,10 @@ def acquire_work_guard(root,timelapse_id):
     return acquire_media_guard(root,timelapse_id,name='work.lock',create=False,wait_seconds=0)
 
 
-def enter_work(root,timelapse_id):
+def enter_work(root,timelapse_id,*,create_wait=0):
     try:
         return acquire_work_guard(root,timelapse_id)
     except _WorkMissing:
-        with acquire_media_guard(root,timelapse_id):
+        with acquire_media_guard(root,timelapse_id,wait_seconds=create_wait):
             pass
         return acquire_work_guard(root,timelapse_id)

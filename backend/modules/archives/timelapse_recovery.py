@@ -27,6 +27,7 @@ log = logging.getLogger('odin.timelapse')
 LOCK_WAIT_SECONDS = 3
 WARN_AFTER_SKIPS = 3
 _skipped_sweeps = 0
+_skipped_operations = 0
 
 
 def leftover(path, size, reason):
@@ -311,9 +312,8 @@ def _recover_one(sessions, root, identifier):
 
 
 def recover_publications(sessions, root):
-    global _skipped_sweeps
+    skipped_work = 0
     try:
-        skipped_work = False
         with acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS) as guard, _root(root) as (fd, identity):
             guard.assert_root_identity(identity)
             with sessions() as db:
@@ -328,32 +328,34 @@ def recover_publications(sessions, root):
             except MediaGuardTimeout:
                 raise
             except MediaGuardBusy:
-                skipped_work = True
+                skipped_work += 1
             except MediaGuardUnavailable:
                 raise
             except Exception:
                 log.warning('Could not recover interrupted timelapse operation %s', identifier)
     except MediaGuardTimeout:
-        return _skipped(False)
+        return _skipped(False, skipped_work)
     except MediaGuardUnavailable:
         return False
     except Exception:
         log.warning('Could not check for interrupted timelapse recordings')
         return False
-    if skipped_work:
-        # The sweep ran. Let the finalizer try its own nonblocking work
-        # admission instead of warning that the folder was unavailable.
-        return _skipped(True)
-    _skipped_sweeps = 0
-    return True
+    # A busy work lock still allows the finalizer to try nonblocking admission.
+    return _skipped(True, skipped_work)
 
 
-def _skipped(swept):
-    global _skipped_sweeps
-    _skipped_sweeps += 1
+def _skipped(swept, skipped_work):
+    global _skipped_sweeps, _skipped_operations
+    _skipped_sweeps = 0 if swept else _skipped_sweeps + 1
     if _skipped_sweeps == WARN_AFTER_SKIPS:
         log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
                     _skipped_sweeps)
+    if _skipped_operations < WARN_AFTER_SKIPS <= _skipped_operations + skipped_work:
+        log.warning('Timelapse recovery left %s operations alone in a row because a recording was still being finished or edited',
+                    WARN_AFTER_SKIPS)
+    _skipped_operations += skipped_work
+    if swept and not skipped_work:
+        _skipped_operations = 0
     return swept
 
 

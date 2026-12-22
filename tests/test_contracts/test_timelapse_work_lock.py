@@ -1,12 +1,14 @@
 """B256: real flock, publication journal and transport, with a synthetic codec."""
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
-from threading import Event
+from threading import Event, Timer
 import time
 
 import pytest
@@ -22,7 +24,7 @@ from core.timelapse_media_lock import (
 )
 from core.timelapse_publication_recovery import publications
 from core.timelapse_recipes import make_recipe
-from modules.archives import timelapse_encode, timelapse_recovery
+from modules.archives import timelapse_encode, timelapse_recovery, timelapse_refusals
 from modules.archives.timelapse_frame_publication import FrameJournal
 from modules.archives.timelapse_snapshot_graph import fence_graph_scope
 from tests.test_contracts.test_timelapse_edit_publication import edit, run
@@ -30,6 +32,21 @@ from tests.test_contracts.test_timelapse_encoder_publication import encode
 from tests.test_contracts.test_timelapse_route_activation import (
     activated, encoder, frame_writer, owned_runtime, prepared_source, review_db,
 )
+
+
+@pytest.fixture(autouse=True)
+def fresh_diagnostics(monkeypatch):
+    monkeypatch.setattr(timelapse_refusals, '_recent', OrderedDict())
+    monkeypatch.setattr(timelapse_recovery, '_skipped_sweeps', 0)
+    monkeypatch.setattr(timelapse_recovery, '_skipped_operations', 0)
+
+
+def timing(caplog, *, resumed):
+    line, = [m for m in caplog.messages if m.startswith('Timelapse encode seconds')]
+    fields = 'wait post removal' if resumed else 'plan codec wait post removal'
+    pattern = ''.join(rf' {key}=[0-9]+\.[0-9]{{3}}' for key in fields.split())
+    assert re.fullmatch(f'Timelapse encode seconds resumed={int(resumed)}' + pattern, line)
+    return float(line.split(' wait=')[1].split()[0])
 
 
 def state(writer, tid):
@@ -117,7 +134,6 @@ def test_concurrent_capture_read_recovery_and_reentry(activated, frame_writer, r
 
     synthetic_worker(monkeypatch, root, wait)
     monkeypatch.setattr(timelapse_media_worker, 'read_frame', verify)
-    monkeypatch.setattr(timelapse_recovery, '_skipped_sweeps', 0)
     caplog.set_level(logging.INFO, logger='odin.timelapse')
     with ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(finish)
@@ -150,8 +166,13 @@ def test_concurrent_capture_read_recovery_and_reentry(activated, frame_writer, r
                 frames = select(publications.c.state).where(publications.c.source_nonce == b.nonce).order_by(
                     publications.c.frame_number)
                 assert db.scalars(frames).all() == ['complete', 'active']
-            timelapse_recovery.recover_publications(writer.SessionLocal, root)
-            assert timelapse_recovery._skipped_sweeps == 1
+            for attempt in range(1, 4):
+                assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+                assert timelapse_recovery._skipped_sweeps == 0
+                assert timelapse_recovery._skipped_operations == attempt
+                warnings = [m for m in caplog.messages if m.startswith('Timelapse recovery')]
+                assert warnings == (['Timelapse recovery left 3 operations alone in a row because a recording '
+                                     'was still being finished or edited'] if attempt == 3 else [])
             with engine.connect() as db:
                 assert db.scalars(frames).all() == ['complete', 'abandoned']
             assert state(writer, a.timelapse_id) == before
@@ -162,8 +183,7 @@ def test_concurrent_capture_read_recovery_and_reentry(activated, frame_writer, r
         assert result.result() is True
     assert checked == [True, True]
     assert state(writer, a.timelapse_id)[1]['status'] == 'ready'
-    times = [r.args for r in caplog.records if r.msg.startswith('Timelapse encode seconds')]
-    assert len(times) == 1 and len(times[0]) == 4 and all(t >= 0 for t in times[0])
+    timing(caplog, resumed=False)
 
 
 def test_surviving_worker_excludes_recovery(encoder, monkeypatch):
@@ -178,7 +198,6 @@ def test_surviving_worker_excludes_recovery(encoder, monkeypatch):
         raise ValueError('Parent interrupted')
 
     synthetic_worker(monkeypatch, root, interrupt)
-    monkeypatch.setattr(timelapse_recovery, '_skipped_sweeps', 0)
     try:
         assert not encode(encoder)
         assert child is not None
@@ -187,7 +206,7 @@ def test_surviving_worker_excludes_recovery(encoder, monkeypatch):
         with acquire_media_guard(root, tid), pytest.raises(MediaGuardBusy):
             acquire_work_guard(root, tid)
         timelapse_recovery.recover_publications(writer.SessionLocal, root)
-        assert timelapse_recovery._skipped_sweeps == 1 and state(writer, tid) == before
+        assert timelapse_recovery._skipped_operations == 1 and state(writer, tid) == before
     finally:
         if child is not None:
             child.communicate(b'x', timeout=5)
@@ -215,36 +234,112 @@ def test_recovery_skips_edit_until_work_released(edit, frame_writer, monkeypatch
                 publications.c.kind == kind)).one()
 
     monkeypatch.setattr(service.EditJournal, 'work', stop)
-    monkeypatch.setattr(timelapse_recovery, '_skipped_sweeps', 0)
     with pytest.raises(InterruptedError):
         run(edit, recipe=recipe)
     with enter_work(root, tid):
         for attempt in range(1, 5):
             timelapse_recovery.recover_publications(writer.SessionLocal, root)
             assert status() == ('admitted', 'active')
-            assert timelapse_recovery._skipped_sweeps == attempt
-            assert sum('skipped' in m for m in caplog.messages) == int(attempt >= 3)
+            assert timelapse_recovery._skipped_operations == attempt
+            assert sum('operations alone' in m for m in caplog.messages) == int(attempt >= 3)
+            assert not any('media lock was busy' in m for m in caplog.messages)
     assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
-    assert timelapse_recovery._skipped_sweeps == 0 and status() == ('admitted', 'abandoned')
+    assert timelapse_recovery._skipped_sweeps == timelapse_recovery._skipped_operations == 0
+    assert status() == ('admitted', 'abandoned')
 
 
-def test_folder_reacquisition_deadline_preserves_admission(encoder, monkeypatch):
+def test_busy_work_is_quiet(encoder, caplog):
+    _, tid, root, *_ = encoder
+    with acquire_work_guard(root, tid):
+        assert encode(encoder) is False
+    assert not caplog.messages
+
+
+@pytest.mark.parametrize('upgrade', [False, True])
+def test_first_folder_timeout_warns(encoder, caplog, upgrade):
+    _, tid, root, *_ = encoder
+    if upgrade:
+        (root / '.locks/work.lock').unlink()
+    with acquire_media_guard(root, tid, create=False):
+        start = time.monotonic()
+        assert encode(encoder) is False
+        assert time.monotonic() - start >= 9.9
+    assert caplog.messages == [f'Timelapse {tid} encode refused: media_guard_unavailable']
+
+
+def test_upgrade_waits_to_create_work_lock(encoder):
     writer, tid, root, *_ = encoder
+    path = root / '.locks/work.lock'
+    path.unlink()
+    held = Event()
+
+    def hold():
+        with acquire_media_guard(root, tid, create=False) as guard:
+            held.set()
+            time.sleep(1)
+            assert not path.exists()
+            guard.assert_owned()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holder = pool.submit(hold)
+        assert held.wait(5)
+        assert encode(encoder)
+        holder.result()
+    assert path.exists() and state(writer, tid)[1]['status'] == 'ready'
+
+
+@pytest.fixture
+def short_deadline(monkeypatch):
     work = timelapse_encode.EncodeJournal.work
-    held = []
+    journals = []
 
     def short_run(journal, identifier):
+        journals.append(journal)
         journal.deadline = time.monotonic() + .5
         return work(journal, identifier)
+
+    monkeypatch.setattr(timelapse_encode.EncodeJournal, 'work', short_run)
+    return journals
+
+
+@pytest.mark.parametrize('outcome, reason', [
+    ('early_error', 'worker_result_unconfirmed'),
+    ('deadline_error', 'worker_result_unconfirmed'),
+    ('late_success', 'media_guard_lost_after_run'),
+])
+def test_worker_error_or_expired_deadline(encoder, short_deadline, monkeypatch, caplog, outcome, reason):
+    writer, tid, root, *_ = encoder
+    closed = []
+
+    def finish(fd, deadline):
+        closed.append(short_deadline[0].guard)
+        if outcome == 'early_error':
+            raise ValueError('Media result absent')
+        time.sleep(max(0, deadline - time.monotonic()))
+        if outcome == 'deadline_error':
+            raise ValueError('Media transport deadline')
+
+    synthetic_worker(monkeypatch, root, finish)
+    assert encode(encoder) is False
+    assert caplog.messages == [f'Timelapse {tid} encode refused: {reason}']
+    assert short_deadline[0].codec_seconds > 0 and short_deadline[0].guard is closed[0]
+    with pytest.raises(MediaGuardUnavailable):
+        closed[0].assert_owned()
+    assert state(writer, tid)[0]['phase'] == 'worker_admitted'
+
+
+def test_folder_reacquisition_deadline_preserves_admission(encoder, short_deadline, monkeypatch, caplog):
+    writer, tid, root, *_ = encoder
+    held = []
 
     def contend(fd, deadline):
         held.append((acquire_media_guard(root, tid), deadline))
 
-    monkeypatch.setattr(timelapse_encode.EncodeJournal, 'work', short_run)
     synthetic_worker(monkeypatch, root, contend)
     try:
         assert not encode(encoder)
         assert held and time.monotonic() >= held[0][1]
+        assert caplog.messages == [f'Timelapse {tid} encode refused: media_guard_lost_after_run']
         op, row = state(writer, tid)
         assert (op['phase'], op['state'], row['status']) == ('worker_admitted', 'active', 'encoding')
         with acquire_work_guard(root, tid):
@@ -254,6 +349,43 @@ def test_folder_reacquisition_deadline_preserves_admission(encoder, monkeypatch)
             guard.close()
     with enter_work(root, tid), acquire_media_guard(root, tid):
         pass
+
+
+def test_finished_worker_waits_for_folder(encoder, monkeypatch, caplog):
+    writer, tid, root, *_ = encoder
+    timers = []
+
+    def contend(fd, deadline):
+        guard = acquire_media_guard(root, tid)
+        timer = Timer(2, guard.close)
+        timers.append(timer)
+        timer.start()
+
+    synthetic_worker(monkeypatch, root, contend)
+    caplog.set_level(logging.INFO, logger='odin.timelapse')
+    try:
+        assert encode(encoder)
+    finally:
+        for timer in timers:
+            timer.join()
+    assert state(writer, tid)[1]['status'] == 'ready'
+    assert timing(caplog, resumed=False) >= 1.9
+
+
+@pytest.mark.parametrize('recovery', [False, True])
+def test_resumed_timing_omits_codec_and_plan(encoder, monkeypatch, caplog, recovery):
+    writer, tid, root, *_ = encoder
+    with monkeypatch.context() as patch:
+        patch.setattr(timelapse_encode.EncodeJournal, 'resume', lambda *args: False)
+        assert not encode(encoder)
+    assert state(writer, tid)[0]['phase'] == 'output_ready'
+    caplog.set_level(logging.INFO, logger='odin.timelapse')
+    if recovery:
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+    else:
+        assert encode(encoder)
+    assert state(writer, tid)[1]['status'] == 'ready'
+    timing(caplog, resumed=True)
 
 
 def test_upgrade_never_creates_work_under_a_live_folder_guard(tmp_path):

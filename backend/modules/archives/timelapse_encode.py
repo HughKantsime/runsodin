@@ -62,7 +62,7 @@ class EncodeJournal(FrameJournal):
         super().__init__(authority=self._authority,**kwargs)
         self.job_id=job_id;self.work_guard=work_guard;self.unlocked=unlocked
         self.started=time.monotonic();self.deadline=self.started+300
-        self.plan_seconds=0.;self.codec_seconds=0.;self.post_start=self.started
+        self.plan_seconds=None;self.codec_seconds=None;self.wait_seconds=0.;self.post_start=self.started
 
     def _authority(self,db,*,allow_ended=True,op=None,completed=False):
         for table,identifier in (('jobs',self.job_id),('printers',self.pid),('timelapses',self.tid)):
@@ -326,6 +326,8 @@ class EncodeJournal(FrameJournal):
             try:
                 actual=complete_media_transport(group,manifest,input_writer=b,result_reader=c,namespace_fd=namespace,output_fd=output,
                     private_parent_fd=private,private_parent_facts=private_fact,deadline=self.deadline,unlocked=self.unlocked)
+            except EncodeUnavailable:
+                raise
             except ValueError:
                 _refuse('worker_result_unconfirmed')
             # Close all owned transport FDs before recording output-ready.
@@ -452,8 +454,13 @@ class EncodeJournal(FrameJournal):
                 self._advance(identifier,'published','complete',snapshot=(row,saved),namespace=namespace)
                 completed=time.monotonic()
                 remove_frames(self,identifier,namespace)
-                log.info('Timelapse encode seconds plan=%.3f codec=%.3f post=%.3f removal=%.3f',
-                         self.plan_seconds,self.codec_seconds,completed-self.post_start,time.monotonic()-completed)
+                removal=time.monotonic()-completed
+                if self.codec_seconds is None:
+                    log.info('Timelapse encode seconds resumed=1 wait=%.3f post=%.3f removal=%.3f',
+                             self.wait_seconds,completed-self.post_start,removal)
+                else:
+                    log.info('Timelapse encode seconds resumed=0 plan=%.3f codec=%.3f wait=%.3f post=%.3f removal=%.3f',
+                             self.plan_seconds,self.codec_seconds,self.wait_seconds,completed-self.post_start,removal)
                 return True
             _refuse('publication_mismatch')
         finally:
@@ -467,7 +474,15 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         warn_refusal(timelapse_id if type(timelapse_id) is int else None, 'ticket_invalid')
         return False
     try:
-        with enter_work(root,timelapse_id) as work, ExitStack() as locks, _root(root) as (root_fd,identity):
+        try:
+            work=enter_work(root,timelapse_id,create_wait=10)
+        except MediaGuardTimeout:
+            raise  # Waiting to create work.lock timed out on the folder lock.
+        except MediaGuardBusy:
+            return False
+        with work, ExitStack() as locks, _root(root) as (root_fd,identity):
+            journals=[]
+
             def acquire(wait):
                 guard=locks.enter_context(acquire_media_guard(root,timelapse_id,wait_seconds=wait))
                 guard.assert_root_identity(identity)
@@ -486,13 +501,22 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
                 finally:
                     end=time.monotonic()
                     journal.codec_seconds=end-start
-                    if end>=journal.deadline:raise MediaGuardTimeout('Media lock deadline expired')
-                    journal.guard=frames.guard=acquire(journal.deadline-end)
-                    journal.post_start=time.monotonic()
+                # A raised worker error leaves the closed guard in place.
+                if end>=journal.deadline:_refuse('media_guard_lost_after_run')
+                try:
+                    replacement=acquire(journal.deadline-end)
+                except MediaGuardUnavailable:
+                    _refuse('media_guard_lost_after_run')
+                journal.post_start=time.monotonic()
+                if journal.post_start>=journal.deadline:_refuse('media_guard_lost_after_run')
+                journal.wait_seconds=journal.post_start-end
+                for current in journals:
+                    current.guard=replacement
 
             guard=acquire(10)
             journal=EncodeJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,work_guard=work,unlocked=unlocked,
                 nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)
+            journals.append(journal)
             with sessions() as db:
                 pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce,publications.c.state!='abandoned').limit(2)).scalars().all()
             if len(pending)>1:_refuse('publication_mismatch')
@@ -500,6 +524,7 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
             def authority(db,*,allow_ended):return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
             frames=FrameJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,authority=authority,
                 nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id)
+            journals.append(frames)
             frames.recover()
             with sessions() as db:
                 journal._authority(db)
@@ -527,8 +552,6 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         if not error.warn:
             return False
         reason = error.reason
-    except MediaGuardBusy:
-        return False
     except MediaGuardUnavailable:
         reason = 'media_guard_unavailable'
     except FramePublicationUnavailable:
