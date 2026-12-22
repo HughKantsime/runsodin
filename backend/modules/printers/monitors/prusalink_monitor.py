@@ -14,11 +14,15 @@ Architecture:
 This is a clone of moonraker_monitor.py adapted for PrusaLink's API shape.
 """
 
+from core.monitor_printers import PRUSALINK
+
 if __name__ == "__main__":
     from core.log_redaction import install_log_redaction
     install_log_redaction()
     from core.supervised_log import setup_logging
     setup_logging()
+    from core.monitor_wait import wait_for_printer
+    wait_for_printer(PRUSALINK)
 
 import os
 import sys
@@ -385,7 +389,7 @@ def _credentials(api_key_raw):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host, api_key FROM printers WHERE api_type='prusalink' AND api_host IS NOT NULL AND is_active IS TRUE")
+            text("SELECT id, name, api_host, api_key FROM printers WHERE " + PRUSALINK.where)
         ).mappings().fetchall()
 
 

@@ -44,6 +44,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- ODIN uses less memory when you have no PrusaLink, OctoPrint, Ultimaker, Elegoo or Anycubic printers: the monitor for each of those brands now waits lightly until the first printer of that brand is added.
 - Live updates stay quick when many screens are open at once.
 - An order with some of its units finished now shows as Partial instead of In progress. If an integration filters orders by status, include Partial.
 - The web app asks the server for your account and licence once when it opens instead of several times, and the dashboard counters no longer hold up other requests.

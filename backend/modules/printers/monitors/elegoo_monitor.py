@@ -16,11 +16,15 @@ Key difference from PrusaLink/Moonraker:
   We don't need to poll — just listen. Status arrives every few seconds.
 """
 
+from core.monitor_printers import ELEGOO
+
 if __name__ == "__main__":
     from core.log_redaction import install_log_redaction
     install_log_redaction()
     from core.supervised_log import setup_logging
     setup_logging()
+    from core.monitor_wait import wait_for_printer
+    wait_for_printer(ELEGOO)
 
 import os
 import sys
@@ -403,7 +407,7 @@ def _mainboard(api_key):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host, api_key FROM printers WHERE api_type='elegoo' AND api_host IS NOT NULL AND is_active IS TRUE")
+            text("SELECT id, name, api_host, api_key FROM printers WHERE " + ELEGOO.where)
         ).mappings().fetchall()
 
 

@@ -1,9 +1,13 @@
 """Stock Anycubic monitor. Reuses Elegoo's common telemetry/lifecycle sink."""
+from core.monitor_printers import ANYCUBIC_LAN
+
 if __name__ == '__main__':
     from core.log_redaction import install_log_redaction
     install_log_redaction()
     from core.supervised_log import setup_logging
     setup_logging()
+    from core.monitor_wait import wait_for_printer
+    wait_for_printer(ANYCUBIC_LAN)
 
 from core.base import slot_filament_value
 from core.printer_identity_audit import observe_printer_identity
@@ -122,7 +126,7 @@ def sync_slots(printer_id, boxes):
 
 def _rows():
     with engine.connect() as conn:
-        return conn.execute(text("SELECT id,name,api_host FROM printers WHERE api_type='anycubic_lan' AND api_host IS NOT NULL AND is_active IS TRUE")).mappings().all()
+        return conn.execute(text("SELECT id,name,api_host FROM printers WHERE " + ANYCUBIC_LAN.where)).mappings().all()
 
 
 def _inventory():

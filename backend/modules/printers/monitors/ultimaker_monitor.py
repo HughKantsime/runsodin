@@ -18,11 +18,15 @@ Architecture:
   - No dispatch is attempted after a print: job sending is not available for this type yet.
 """
 
+from core.monitor_printers import ULTIMAKER
+
 if __name__ == "__main__":
     from core.log_redaction import install_log_redaction
     install_log_redaction()
     from core.supervised_log import setup_logging
     setup_logging()
+    from core.monitor_wait import wait_for_printer
+    wait_for_printer(ULTIMAKER)
 
 import time
 import logging
@@ -377,7 +381,7 @@ class UltimakerMonitorThread(threading.Thread):
 def _rows():
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT id, name, api_host FROM printers WHERE api_type='ultimaker' AND api_host IS NOT NULL AND is_active IS TRUE")
+            text("SELECT id, name, api_host FROM printers WHERE " + ULTIMAKER.where)
         ).mappings().fetchall()
 
 

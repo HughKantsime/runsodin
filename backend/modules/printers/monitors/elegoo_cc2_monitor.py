@@ -1,4 +1,14 @@
 """Supervised Experimental CC2 monitor. Each printer thread owns one MQTT session."""
+from core.monitor_printers import ELEGOO_CC2
+
+if __name__ == '__main__':
+    from core.log_redaction import install_log_redaction
+    install_log_redaction()
+    from core.supervised_log import setup_logging
+    setup_logging()
+    from core.monitor_wait import wait_for_printer
+    wait_for_printer(ELEGOO_CC2)
+
 import json
 import logging
 import re
@@ -275,8 +285,7 @@ class Monitor(threading.Thread):
 
 def inventory():
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT id,api_host,api_key FROM printers WHERE api_type='elegoo_cc2' "
-                                 "AND api_host IS NOT NULL AND is_active IS TRUE")).all()
+        rows = conn.execute(text("SELECT id,api_host,api_key FROM printers WHERE " + ELEGOO_CC2.where)).all()
     return {pid: (connection_fingerprint(host, key), (host, key)) for pid, host, key in rows}
 
 
@@ -303,12 +312,8 @@ def supervise(shutdown):
 
 
 if __name__ == '__main__':
-    from core.log_redaction import install_log_redaction
-    install_log_redaction()
-    from core.supervised_log import setup_logging
     from core.schema.bootstrap import configure_orm
     from core.job_timeline import start
-    setup_logging()
     configure_orm()
     start('elegoo_cc2_monitor')
     shutdown = threading.Event()
