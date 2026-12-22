@@ -74,19 +74,31 @@ def assess(reports, **kwargs):
 
 
 def test_live_lock_refuses_picomatch_and_passes_empty_audit(npm_reports):
-    # The recorded audits count the reviewed lockfile's packages, so the live lockfile refuses them as they are.
+    # The recorded audits count the reviewed lockfile's packages. Give them the live lockfile's counts.
+    record = next(record for record in policy.ACCEPTANCES if record['advisory'] == ADVISORY)
     live = policy.lock_coverage(policy.ROOT)
-    if live != npm_reports[0]['metadata']['dependencies']:
-        with pytest.raises(policy.AuditError, match=r'^Audit dependency coverage changed$'):
-            assess(npm_reports, root=policy.ROOT)
-    # The same audits with the live lockfile's package counts: picomatch is still refused, an empty audit passes.
     for report in npm_reports:
         report['metadata']['dependencies'] = dict(live)
-    refusal = r'^(Historical exception coverage changed|Reviewed build input changed: frontend/package-lock\.json)$'
-    with pytest.raises(policy.AuditError, match=refusal):
+    # Picomatch is refused by the first guard the live lockfile reaches.
+    refusal = ('Reviewed build input changed: frontend/package-lock.json' if live == record['coverage']
+               else 'Historical exception coverage changed')
+    with pytest.raises(policy.AuditError) as refused:
         assess(npm_reports, root=policy.ROOT)
+    assert str(refused.value) == refusal
     _, empty_report = npm_reports
     assert policy.assess(empty_report, 0, now=NOW, root=policy.ROOT) == 'pass'
+
+
+@pytest.mark.parametrize('scope', [0, 1])
+def test_live_lock_refuses_an_audit_that_counts_other_packages(npm_reports, scope):
+    # An audit taken from another lockfile (one package more or less) never passes, vulnerable or empty.
+    report = npm_reports[scope]
+    report['metadata']['dependencies'] = dict(policy.lock_coverage(policy.ROOT))
+    report['metadata']['dependencies']['total'] += 1
+    with pytest.raises(policy.AuditError) as refused:
+        policy.assess(report, 1 - scope, now=NOW, root=policy.ROOT,
+                      production_report=npm_reports[1], production_exit_code=0)
+    assert str(refused.value) == 'Audit dependency coverage changed'
 
 
 def test_committed_policy_records_the_owner_approval_and_expiry():
