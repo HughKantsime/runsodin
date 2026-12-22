@@ -32,6 +32,7 @@
       "orders",
       "permissions",
       "print_quotas",
+      "printer_availability",
       "products",
       "program_reports",
       "push_notifications",

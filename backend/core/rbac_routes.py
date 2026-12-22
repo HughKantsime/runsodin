@@ -436,6 +436,8 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/api/printers/reservations/{reservation_id}"): "Reservation creator or administrator",
     ("GET", "/api/budgets/current"): "Viewer reads their own monthly budget",
     ("POST", "/api/system/diagnostics"): "Admin diagnostics read; install-wide logs additionally require interactive superadmin and controlled acknowledgement.",
+    ("GET", "/api/printers/{printer_id}/availability"): "Viewers can read hours for visible printers",
+    ("PUT", "/api/printers/{printer_id}/availability"): "Only administrators can set hours for their printers",
     ("PUT", "/api/printers/{printer_id}/maintenance-state"): "Safety hold administration is fixed admin-only, with write:printers scope and owner check; not delegable via the permissions matrix.",
     ("POST", "/api/spoolman/deliveries/{spool_id}/{delivery_id}"): "admin role; audited resolution can repeat a filament deduction",
     ("POST", "/api/inventory/conflicts/resolve"): "admin role; audited explicit inventory conflict resolution is stricter than spools.edit",

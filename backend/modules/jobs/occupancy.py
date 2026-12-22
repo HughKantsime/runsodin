@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, text
 from sqlalchemy.engine import Row
 
-from core import printer_reservations as calendar
+from core import printer_availability, printer_reservations as calendar
 from core.base import JobStatus
 from modules.jobs import not_before, real_print_times
 from modules.jobs.models import Job
@@ -34,14 +34,14 @@ def lock_booking_printer(db, printer_id, *, skip_locked=False):
 
 @dataclass
 class Conflict:
-    until: datetime
+    until: datetime | None
     job_id: int | None = None
     item_name: str | None = None
     reservation: Row | None = None
 
 
 def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_end=None,
-                     earliest_end=None, ready_at=None):
+                     earliest_end=None, ready_at=None, schedules=None):
     """Check a half-open interval. A planner may extend it for setup or bed clearing."""
     start = calendar.utc(start)
     end = calendar.utc(end)
@@ -53,6 +53,12 @@ def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_e
                                               start, reservation_end)
         if blocked:
             return Conflict(blocked.ends_at, reservation=blocked)
+
+    if schedules is None:
+        schedules = printer_availability.load(db, [printer_id], start, reservation_end)
+    refused = printer_availability.refusal(schedules.get(printer_id), start, reservation_end)
+    if refused:
+        return Conflict(calendar.utc(refused.until) if refused.until else None)
 
     # SQLite stores both offset-bearing text and ORM timestamps. Include ties in
     # its coarse SQL prefilter and compare exact instants below.

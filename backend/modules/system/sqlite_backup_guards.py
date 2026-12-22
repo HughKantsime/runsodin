@@ -300,19 +300,25 @@ def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=Fals
 
 
 
-def validate_printer_firmware(connection, columns):
+def validate_printer_tables(connection, columns):
     from modules.system.backup_service import BackupValidationError
+    from sqlalchemy import MetaData
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.schema import CreateTable
-    migration = importlib.import_module('core.schema.migrations.103_printer_firmware')
-    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
-        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
-    if recorded or migration.history.name in columns:
-        expected = CreateTable(migration.history).compile(dialect=dialect())
-        actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-                                    (migration.history.name,)).fetchone()
-        if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
-            raise BackupValidationError('Backup has incomplete printer firmware history')
+    firmware = importlib.import_module('core.schema.migrations.103_printer_firmware')
+    availability = importlib.import_module('core.schema.migrations.105_printer_availability')
+    for migration, table, description in (
+        (firmware, firmware.history, 'printer firmware history'),
+        (availability, availability.table(MetaData()), 'printer available hours'),
+    ):
+        recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+            'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+        if recorded or table.name in columns:
+            expected = CreateTable(table).compile(dialect=dialect())
+            actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                                        (table.name,)).fetchone()
+            if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
+                raise BackupValidationError(f'Backup has incomplete {description}')
 
 
 def validate_removal_confirmations(connection, columns):

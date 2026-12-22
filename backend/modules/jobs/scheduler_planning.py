@@ -5,6 +5,7 @@ from typing import Optional, Dict, Tuple
 from sqlalchemy import literal_column, text
 from sqlalchemy.orm import Session
 from core.base import JobStatus
+from core import printer_availability
 from core.printer_presence import heartbeat_time
 from core.registry import registry
 from core.scheduler_settings import get_skip_offline_hours
@@ -34,6 +35,7 @@ class _Candidate:
     payload_snapshot: Optional[dict]
     fit: Optional[dict] = None
     blocked_windows: dict = field(default_factory=dict)
+    hours_refusals: dict = field(default_factory=dict)
     cache: dict = field(default_factory=dict)
 
 
@@ -182,9 +184,11 @@ class SchedulerPlanning:
             for row in db.execute(text('SELECT id,org_id,shared,is_active FROM printers'))
         }
         from core import printer_reservations as calendar
-        reservations = calendar.windows(db, raw_authorities, start_date, self._slot_to_time(total_slots, start_date))
+        horizon_end = self._slot_to_time(total_slots, start_date)
+        reservations = calendar.windows(db, raw_authorities, start_date, horizon_end)
+        schedules = printer_availability.load(db, raw_authorities, start_date, horizon_end)
         self.print_plan = result.print_plan = real_print_times.load(db, raw_authorities)
-        displaced = self._displaced_bookings(db, candidates, reservations)
+        displaced = self._displaced_bookings(db, candidates, reservations, schedules, planning_now)
         released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
@@ -232,7 +236,6 @@ class SchedulerPlanning:
         attended_mask = None
         if attended_enabled and any(needs_person_between_jobs(p) for p in printers):
             from core.attended_hours import attended_intervals
-            horizon_end = self._slot_to_time(total_slots, start_date)
             intervals = attended_intervals(
                 start_date, horizon_end, self.config.attended_hours, self.config.attended_timezone
             )
@@ -442,7 +445,8 @@ class SchedulerPlanning:
                 ),
                 required_printer_id=candidate.approved_printer_id,
                 material_plan=materials, reservations=reservations, members=members, blocked_windows=blocked_windows,
-                attended_mask=attended_mask, fit_cache=fit_cache,
+                attended_mask=attended_mask, fit_cache=fit_cache, schedules=schedules,
+                hours_refusals=candidate.hours_refusals if blocked_windows is not None else None,
             )
 
         def find_fit(candidate):
@@ -505,7 +509,7 @@ class SchedulerPlanning:
                         continue
                 else:
                     sqlite_writer(db)
-                if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots) is not None:
+                if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots, schedules) is not None:
                     if attempt is not None:
                         attempt.rollback()
                     result.skipped_count += 1
@@ -619,6 +623,14 @@ class SchedulerPlanning:
                     result.errors.append(f"Could not schedule job {job.id}: {message}")
                     skipped.append((job.id, "printer_reserved"))
                     continue
+                denied = candidate.hours_refusals.values()
+                if denied and all(denied):
+                    too_long = all(r.code == "longer_than_available_hours" for r in denied)
+                    skipped.append((job.id, "longer_than_available_hours" if too_long else "outside_available_hours"))
+                    reason = "longer_than_available_hours" if too_long else "outside_available_hours"
+                    result.skip_details[job.id] = {"reason": reason}
+                    result.errors.append(f"Could not schedule job {job.id}: {SKIP_MESSAGES[reason]}")
+                    continue
                 skipped.append((job.id, "material_mismatch" if material_reason else "no_fit"))
                 req = job_model_requirements.get(job.id)
                 if material_reason:
@@ -660,12 +672,12 @@ class SchedulerPlanning:
             windows[printer.id].append((utc(start), utc(end) if end is not None else datetime.max))
         return windows
 
-    def _displaced_bookings(self, db, candidate_ids, reservations):
-        """Lock and recheck bookings displaced by a reservation or a running print."""
+    def _displaced_bookings(self, db, candidate_ids, reservations, schedules, now):
+        """Lock and recheck bookings displaced by a reservation, missed window or running print."""
         from core import printer_reservations as calendar
 
         printing = self._printing_windows(db)
-        printers = reservations.keys() | printing.keys()
+        printers = reservations.keys() | printing.keys() | schedules.keys()
         if not printers:
             return set()
         scheduled = db.query(Job).filter(Job.id.in_(candidate_ids), Job.status == JobStatus.SCHEDULED,
@@ -680,6 +692,11 @@ class SchedulerPlanning:
                 finish = max(finish, start + timedelta(hours=hours))
             if any(began < finish and start < ready for began, ready in runs):
                 return True
+            # A late automatic start can miss its window even though the original booking fit.
+            if job.printer_id in schedules and start <= calendar.utc(now):
+                end = printer_availability.expected_end(now, hours)
+                if printer_availability.refusal(schedules[job.printer_id], now, end):
+                    return True
             uid = calendar.job_user(job)
             return calendar.reservation_blocks(windows, uid, groups.get(uid), start, finish)
 
@@ -718,20 +735,21 @@ class SchedulerPlanning:
         if start < now:
             start = self._slot_to_time(1, start)
         total = self.config.horizon_days * 24 * (60 // self.slot_minutes)
+        schedules = printer_availability.load(db, [printer.id], start, self._slot_to_time(total, start))
         search_start = 0
         for _ in range(2):
             states = {printer.id: PrinterState(printer)}
             occupied = self._booked_capacity(db, states, now, start, total, [], exclude_job=job.id)
-            fit = self._find_best_fit(job, states, occupied, start, total, search_start=search_start)
+            fit = self._find_best_fit(job, states, occupied, start, total, search_start=search_start, schedules=schedules)
             if fit is None:
                 return None
-            conflict_end = self._slot_conflict_end(db, job.id, printer, fit, start, total, refit=True)
+            conflict_end = self._slot_conflict_end(db, job.id, printer, fit, start, total, schedules, refit=True)
             if conflict_end is None:
                 return fit
             search_start = conflict_end
         return None
 
-    def _slot_conflict_end(self, db, job_id, printer, fit, start, total, *, refit=False):
+    def _slot_conflict_end(self, db, job_id, printer, fit, start, total, schedules, *, refit=False):
         """Re-read stored bookings and return the first grid slot after their conflict."""
         from modules.jobs.not_before import utc
         from modules.jobs.scheduler import needs_person_between_jobs
@@ -755,10 +773,10 @@ class SchedulerPlanning:
             earliest_end = None if refit else start
         conflict = booking_conflict(db, job, printer.id, since, self._slot_to_time(last, start),
                                     reservation_end=physical_end, ready_at=ready_at,
-                                    earliest_end=earliest_end)
+                                    earliest_end=earliest_end, schedules=schedules)
         if conflict is None:
             return None
-        return self._time_to_slot_ceil(conflict.until, start)
+        return total if conflict.until is None else self._time_to_slot_ceil(conflict.until, start)
 
     def _booked_capacity(self, db, printer_states, planning_now, start_date, total_slots, errors, *, exclude_job=None):
         from modules.jobs.scheduler import needs_person_between_jobs

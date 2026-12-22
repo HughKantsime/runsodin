@@ -610,9 +610,10 @@ def move_job(
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)
 
-    from core import printer_reservations as calendar
+    from core import printer_availability, printer_reservations as calendar
+    # A manual move warns about available hours but still respects reservations.
     conflict = booking_conflict(db, job, printer.id, request.scheduled_start, scheduled_end,
-                                earliest_end=request.scheduled_start)
+                                earliest_end=request.scheduled_start, schedules={})
     if conflict:
         if conflict.reservation:
             raise HTTPException(409, calendar.manual_message(db, conflict.reservation, now))
@@ -622,6 +623,8 @@ def move_job(
                   else 'Time slot conflicts with another job')
         raise HTTPException(status_code=400, detail=detail)
 
+    schedule = printer_availability.load(db, [printer.id], request.scheduled_start, scheduled_end).get(printer.id)
+    notice = printer_availability.notice(schedule, request.scheduled_start, scheduled_end)
     # Moving a job onto a printer is an explicit printer choice: a pinned job's
     # pin follows the move (it never stays pointing at the old printer).
     # A deleted:<id> pin is re-pinned to the printer the operator chose.
@@ -651,6 +654,7 @@ def move_job(
         "job_id": job.id,
         "printer_id": request.printer_id,
         "scheduled_start": request.scheduled_start.isoformat(),
+        "availability_notice": notice,
         "scheduled_end": scheduled_end.isoformat()
     }
 

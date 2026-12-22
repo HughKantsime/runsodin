@@ -312,7 +312,13 @@ class AmsDrying(BaseModel):
     filament: Optional[str]
 
 
+class AvailabilityState(BaseModel):
+    available: bool
+    until: datetime | None
+
+
 class PrinterResponse(PrinterBase):
+    availability: AvailabilityState | None = None
     # Older edits accepted counts above the creation limit.
     slot_count: int = 4
     _legacy_defaults = field_validator('tags', 'timelapse_enabled', 'shared', mode='before')(read_null_as_default)

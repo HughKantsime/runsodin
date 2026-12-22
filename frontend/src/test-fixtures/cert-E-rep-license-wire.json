@@ -51,6 +51,7 @@
         "multi_user",
         "orders",
         "permissions",
+        "printer_availability",
         "products",
         "push_notifications",
         "rbac",

@@ -231,7 +231,8 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
     order = order or load_job_order(db, at, printer_ids=[printer.id])
     candidates = ordered_jobs(db, candidates, education_ids, now=at, order=order, printer_id=printer.id,
                               bed_clear_minutes=printer.bed_clear_minutes)
-    from core import printer_reservations as calendar
+    from core import printer_availability, printer_reservations as calendar
+    print_plan = order.print_plan
     reservations = calendar.windows(db, [printer.id], at).get(printer.id)
     members = calendar.memberships(db, candidates) if reservations else {}
     first_conflict = None
@@ -244,7 +245,7 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
         if not eligible(db, job, printer, at):
             continue
         if reservations:
-            hours = order.print_plan.hours(printer.id, job.known_duration)
+            hours = print_plan.hours(printer.id, job.known_duration)
             conflict = calendar.job_conflict(reservations, job, members, at, hours)
             if conflict:
                 first_conflict = first_conflict or conflict
@@ -297,7 +298,10 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
         if problem:
             # It stays the suggestion, so say why nothing after it can start either.
             reason = f"Job {job.id} can't start: {problem}. Fix it, or hold it to start later jobs."
-    suggestion = {'job_id': job.id, 'reason': reason, 'filament': filament, 'load': changes,
+    schedule = printer_availability.load(db, [printer.id], at, at).get(printer.id)
+    end = printer_availability.expected_end(at, print_plan.hours(printer.id, job.known_duration))
+    suggestion = {'availability_notice': printer_availability.notice(schedule, at, end),
+            'job_id': job.id, 'reason': reason, 'filament': filament, 'load': changes,
             'fingerprint': fingerprint, 'finished_attempt_uid': finished['economic_uid'] if finished else None,
             'inputs': {'computed_at': at.isoformat(), 'job_updated_at': str(job.updated_at), 'material': facts, 'stock': stock_inputs, 'order_created_at': order_created_at}}
 

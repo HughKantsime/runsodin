@@ -28,6 +28,7 @@ class StartNext(BaseModel):
 
 
 class Suggestion(BaseModel):
+    availability_notice: str | None = None
     job_id: int | None
     reason: str
     filament: Literal['no_change', 'change_needed', 'verify_needed']
@@ -38,6 +39,7 @@ class Suggestion(BaseModel):
 
 
 class StartResult(BaseModel):
+    availability_notice: str | None = None
     success: bool
     state: Literal['preparing', 'admitted', 'dispatched', 'refused', 'uncertain']
     job_id: int

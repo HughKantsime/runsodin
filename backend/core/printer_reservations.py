@@ -111,7 +111,11 @@ def holder(row):
 
 
 def end_clock(row, zone, now):
-    end = row.ends_at.replace(tzinfo=timezone.utc).astimezone(zone)
+    return local_clock(row.ends_at, zone, now)
+
+
+def local_clock(instant, zone, now):
+    end = utc(instant).replace(tzinfo=timezone.utc).astimezone(zone)
     today = utc(now).replace(tzinfo=timezone.utc).astimezone(zone).date()
     if end.date() == today:
         return end.strftime("%H:%M")
