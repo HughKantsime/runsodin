@@ -113,6 +113,9 @@ def test_only_preserved_schema_sources_are_excluded(exception, root):
         policy.assess(report, 1, [exception], root=root, now=NOW)
 
 
+MISSING = object()  # pip-audit ended without writing its report (resolver or network error).
+
+
 def run_audit(monkeypatch, root, raw, code):
     output, decision = root / 'pip-audit.json', root / 'decision.json'
     output.write_bytes(CLEAN)
@@ -124,8 +127,9 @@ def run_audit(monkeypatch, root, raw, code):
         assert kwargs['cwd'] == root
         if raw is None:
             raise subprocess.TimeoutExpired(command, 900)
-        output.write_bytes(raw)
-        return subprocess.CompletedProcess(command, code)
+        if raw is not MISSING:
+            output.write_bytes(raw)
+        return subprocess.CompletedProcess(command, code, stderr=b'pip-audit said why')
 
     monkeypatch.setattr(policy.subprocess, 'run', run)
     original = policy.assess
@@ -141,7 +145,7 @@ def test_clean_decision(monkeypatch, root):
 
 
 def test_every_finding_needs_its_own_live_exception(monkeypatch, root, exception):
-    other = dict(exception, advisory='GHSA-xxxx-yyyy-zzzz', aliases=[], unused_symbol='OtherSymbol')
+    other = dict(exception, advisory='GHSA-2222-3333-4444', aliases=[], unused_symbol='OtherSymbol')
     report = json.loads(PILLOW)
     report['dependencies'][0]['vulns'].append({'id': other['advisory'], 'fix_versions': []})
     monkeypatch.setattr(policy, 'EXCEPTIONS', [exception, other])
@@ -167,16 +171,61 @@ def test_decision_and_table_preserve_the_finding(monkeypatch, root, capsys, exce
 
 @pytest.mark.parametrize('raw,code', [
     (None, 1), (b'{', 1), (b'{}', 0), (b'{"dependencies":[{"name":"pillow","skip_reason":"error"}]}', 0),
-    (CLEAN, 1), (PILLOW, 0), (PILLOW, 2),
+    (CLEAN, 1), (PILLOW, 0), (PILLOW, 2), (MISSING, 1), (MISSING, 0),
 ])
-def test_failed_or_inconsistent_audit_replaces_prior_success(monkeypatch, root, raw, code, exception):
+def test_failed_or_inconsistent_audit_replaces_prior_success(monkeypatch, root, raw, code, exception, capsys):
     monkeypatch.setattr(policy, 'EXCEPTIONS', [exception])
     result, decision = run_audit(monkeypatch, root, raw, code)
     assert result == 1
     assert decision['status'] == 'fail' and decision['reason']
     assert not decision['matched_exceptions']
-    if raw is None:
+    if raw is None or raw is MISSING:
         assert not (root / 'pip-audit.json').exists()
+    if raw is MISSING:
+        assert 'pip-audit said why' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('change', [
+    {'unused_symbol': 'ImageMath '}, {'unused_symbol': 'PIL.ImageMath'}, {'unused_symbol': 'caf\u00e9'},
+    {'advisory': 'GHSA-0000-0000-0000'}, {'advisory': 'GHSA-rr9w-vmjp-9cg9-x'},
+])
+def test_malformed_symbol_or_advisory_never_passes(change, exception, root):
+    with pytest.raises(policy.AuditError, match='Invalid audit exception'):
+        policy.assess(json.loads(PILLOW), 1, [dict(exception, **change)], root=root, now=NOW)
+
+
+def test_source_that_cannot_be_checked_fails(exception, root, tmp_path_factory):
+    report = json.loads(PILLOW)
+    elsewhere = tmp_path_factory.mktemp('elsewhere')
+    (elsewhere / 'image.py').write_text('from PIL import ImageMath\n')
+    (root / 'backend/linked').symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(policy.AuditError, match='Could not check backend source'):
+        policy.assess(report, 1, [exception], root=root, now=NOW)
+    (root / 'backend/linked').unlink()
+    assert policy.assess(report, 1, [exception], root=root, now=NOW) == 'pass_with_exception'
+    with pytest.raises(policy.AuditError, match='Could not check backend source'):
+        policy.assess(report, 1, [exception], root=root / 'missing', now=NOW)
+
+
+def test_stale_pass_is_removed_even_when_the_raw_path_is_unusable(monkeypatch, root):
+    output, decision = root / 'pip-audit.json', root / 'decision.json'
+    output.mkdir()
+    decision.write_text('{"status":"pass"}')
+    monkeypatch.setattr(policy.subprocess, 'run', lambda *a, **k: pytest.fail('the audit must not run'))
+    assert policy.audit(output, decision, root=root) == 1
+    assert json.loads(decision.read_text())['status'] == 'fail'
+
+
+def test_one_path_for_both_files_is_refused(root):
+    with pytest.raises(SystemExit):
+        policy.audit(root / 'same.json', root / 'same.json', root=root)
+    assert not (root / 'same.json').exists()
+
+
+def test_gate_entrypoints_do_not_ignore_the_exit_status():
+    makefile = (policy.ROOT / 'Makefile').read_text()
+    line = next(line for line in makefile.splitlines() if 'ops.release_control.pip_audit_policy' in line)
+    assert line.startswith('\t$(SECURITY_PYTHON) -m ') and '||' not in line and not line.rstrip().endswith('true')
 
 
 def test_both_gate_entrypoints_use_policy():

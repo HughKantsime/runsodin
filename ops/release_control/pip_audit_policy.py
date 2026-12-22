@@ -29,7 +29,9 @@ def _approval_window(entry: dict) -> tuple[datetime, datetime]:
     if (not isinstance(entry, dict) or not all(_text(entry.get(key)) for key in fields)
             or not _strings(entry.get('versions')) or not entry['versions']
             or not _strings(entry.get('aliases'))
-            or not re.fullmatch(r'GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}', entry['advisory'])
+            or not re.fullmatch(r'GHSA(-[23456789cfghjmpqrvwx]{4}){3}', entry['advisory'])
+            # The source scan looks for these bytes, so the symbol must be a plain identifier.
+            or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', entry['unused_symbol'])
             or any(not re.fullmatch(r'CVE-[0-9]{4}-[0-9]{4,}', alias) for alias in entry['aliases'])):
         raise AuditError('Invalid audit exception')
     try:
@@ -117,12 +119,15 @@ def assess(report: dict, exit_code: int, exceptions: list[dict], *, now: datetim
 
 def audit(output: Path, decision_path: Path, root: Path = ROOT, *, table: bool = False) -> int:
     decision = {'status': 'fail', 'pip_exit_code': None, 'matched_exceptions': [], 'raw_audit_sha256': None}
-    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.resolve() == decision_path.resolve():
+        raise SystemExit('--output and --decision must be different files')
     decision_path.parent.mkdir(parents=True, exist_ok=True)
-    # An audit error must never reuse evidence from an earlier successful run.
-    output.unlink(missing_ok=True)
+    # An audit error must never reuse evidence from an earlier successful run: the old decision goes first.
     decision_path.unlink(missing_ok=True)
+    completed = None
     try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.unlink(missing_ok=True)
         command = [sys.executable, '-m', 'pip_audit', '-r', 'backend/requirements.txt',
                    '--progress-spinner', 'off', '-f', 'json', '-o', str(output.resolve())]
         completed = subprocess.run(command, cwd=root, capture_output=True, timeout=900)
@@ -135,8 +140,12 @@ def audit(output: Path, decision_path: Path, root: Path = ROOT, *, table: bool =
                               else 'No known vulnerabilities found')
     except (AuditError, OSError, subprocess.SubprocessError) as exc:
         decision['reason'] = str(exc) if isinstance(exc, AuditError) else 'Audit execution or input failure'
+        if completed is not None and completed.stderr:
+            # The wrapper captures pip-audit's own words; show them when the audit did not produce a verdict.
+            sys.stderr.write(completed.stderr.decode('utf-8', 'replace')[-4000:])
+    # Say the result before recording it: a failed write to stdout must not leave a passing decision behind.
+    print(json.dumps(decision, sort_keys=True), flush=True)
     decision_path.write_text(json.dumps(decision, sort_keys=True, indent=2) + '\n')
-    print(json.dumps(decision, sort_keys=True))
     return 1 if decision['status'] == 'fail' else 0
 
 
