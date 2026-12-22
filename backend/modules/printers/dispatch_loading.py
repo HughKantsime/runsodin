@@ -288,7 +288,8 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
         schedule = schedules.get(row.printer_id)
         hours = order.print_plan.hours(row.printer_id, row_duration(row)) if windows or schedule else None
         reserved = windows and calendar.job_conflict(windows, row, members, now, hours)
-        outside = schedule and printer_availability.refusal(schedule, now, printer_availability.expected_end(now, hours))
+        outside = schedule and printer_availability.refusal(
+            schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
         # Deferred picks only retain the idle retry marker. Replay makes a fresh normal pick.
         if bool(gate or reserved or outside) == deferred:
             eligible[row.printer_id].append(row)

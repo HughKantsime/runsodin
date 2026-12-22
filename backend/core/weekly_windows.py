@@ -121,7 +121,10 @@ def validate_weekly(raw_weekly):
 
 
 def weekly_intervals(weekly, start_utc, end_utc, tz):
-    """Whole merged intervals, including a day either side for overnight windows."""
+    """Merge windows from one local day before the range through one day after.
+
+    An interval that began earlier starts at the first window of that extra day.
+    """
     first_day = (start_utc.astimezone(tz).date()) - timedelta(days=1)
     last_day = (end_utc.astimezone(tz).date()) + timedelta(days=1)
 

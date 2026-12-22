@@ -13,6 +13,9 @@ from core.weekly_windows import DAYS, as_utc, validate_weekly, weekly_intervals
 
 hours = import_module("core.schema.migrations.105_printer_availability").table(MetaData())
 LOOKAHEAD = timedelta(days=8)
+# Print-time estimates aren't exact to the minute. Only automatic starts get
+# this allowance at closing time. The planner still requires a strict fit.
+START_GRACE = timedelta(minutes=15)
 ALWAYS = (datetime.min.replace(tzinfo=timezone.utc), datetime.max.replace(tzinfo=timezone.utc))
 
 
@@ -76,9 +79,10 @@ def load(db, printer_ids, start, end, zone=None):
     if isinstance(zone, str):
         zone = ZoneInfo(zone)
     # Even a start at the end of the search needs the next eight days of openings.
-    # Allow a further week for a multi-day window to finish before measuring it.
+    # Spring forward can skip the only weekly closure, merging two windows
+    # into one that lasts just under two weeks.
     first = as_utc(start)
-    last = as_utc(end) + LOOKAHEAD + timedelta(days=7)
+    last = as_utc(end) + LOOKAHEAD + timedelta(days=14)
     schedules = {}
     for row in rows:
         if all(row.weekly.get(day) == [["00:00", "24:00"]] for day in DAYS):
@@ -89,7 +93,7 @@ def load(db, printer_ids, start, end, zone=None):
     return schedules
 
 
-def refusal(schedule, start, end):
+def refusal(schedule, start, end, grace=timedelta()):
     if schedule is None:
         return None
     start = as_utc(start)
@@ -97,7 +101,7 @@ def refusal(schedule, start, end):
     for opening, closing in schedule.intervals:
         if closing <= start:
             continue
-        if opening <= start and start + duration <= closing:
+        if opening <= start and duration <= closing - start + grace:
             return None
         if duration and opening > start + LOOKAHEAD:
             break
@@ -146,8 +150,8 @@ def summary(weekly):
     return ", ".join(parts)
 
 
-def notice(schedule, start, end):
-    if refusal(schedule, start, end):
+def notice(schedule, start, end, grace=timedelta()):
+    if refusal(schedule, start, end, grace=grace):
         return f"Outside this printer's available hours ({summary(schedule.weekly)})."
     return None
 

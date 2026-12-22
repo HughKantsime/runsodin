@@ -172,7 +172,8 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                     if conflict:
                         raise _Refused(calendar.manual_message(conn, conflict, now))
                 if schedule:
-                    message = printer_availability.notice(schedule, now, printer_availability.expected_end(now, hours))
+                    message = printer_availability.notice(
+                        schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
                     if message:
                         raise _Refused(message)
             if current_job and starts_later(current_job):

@@ -83,6 +83,17 @@ def test_wall_clock(zone, day, opening, closing):
     assert end - start == (HOUR if "-03-" in day else 3*HOUR)
 
 
+def test_spring_forward_skips_the_only_weekly_closure(farm):
+    zone = ZoneInfo("America/New_York")
+    now = datetime(2027, 2, 28, 4, tzinfo=zone)
+    weekly = {day: [["00:00", "24:00"]] for day in DAYS}
+    weekly["sun"] = [["00:00", "02:00"], ["03:00", "24:00"]]
+    availability.save(farm, 201, {"enabled": True, "weekly": weekly}, 3)
+    schedule = availability.load(farm, [201], now, now, zone)[201]
+    assert availability.refusal(schedule, now, now + timedelta(days=11)) == availability.Refusal(
+        "outside_available_hours", datetime(2027, 3, 7, 8, tzinfo=timezone.utc))
+
+
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_empty_bootstrap_and_printer_cascade(native_engine):
     migration = import_module("core.schema.migrations.105_printer_availability")
@@ -208,30 +219,98 @@ def test_waiting_reason_mixed_and_private(farm):
     assert add_waiting_reasons(db, [job], ADMIN, NOW)[0].waiting_reason is None
 
 
-def test_delayed_automatic_start(farm, monkeypatch):
+@pytest.mark.parametrize("duration,seconds,allowed", [
+    (2, 5, True), (2, 899, True), (2, 900, True), (2, 901, False), (1, 5400, False),
+])
+def test_delayed_automatic_start(farm, monkeypatch, duration, seconds, allowed):
+    from core import dispatch_claims
+    from core.dispatch_identity import build_identity
     from modules.printers.dispatch_admission import _check_attempt
     db = farm
+    db.get(Job, 202).duration_hours = duration
+    db.execute(text("UPDATE printers SET api_host='printer.example.test' WHERE id=201"))
     availability.save(db, 201, HOURS, 3)
     db.commit()
     assert Scheduler().run(db, NOW).assignments[0].start_time == NOW + HOUR
-    late = NOW + 2.5*HOUR
+    late = NOW + HOUR + timedelta(seconds=seconds)
     monkeypatch.setattr(not_before, "now_utc", lambda: utc(late))
     with db.get_bind().connect() as conn:
         job = _load_job(202, connection=conn)
+        creds = dispatch._get_printer_info(201, connection=conn)
         assert _get_next_scheduled_job(201, now=NOW+HOUR, connection=conn)["id"] == 202
-        assert _get_next_scheduled_job(201, now=late, connection=conn) is None
-        assert _get_next_scheduled_job(201, now=late, deferred=True, connection=conn)["id"] == 202
+        candidate = _get_next_scheduled_job(201, now=late, connection=conn)
+        deferred = _get_next_scheduled_job(201, now=late, deferred=True, connection=conn)
+        assert (candidate if allowed else deferred)["id"] == 202
+        assert (deferred if allowed else candidate) is None
+    key = b"x"*32
+    identity = build_identity(creds, key)
+    claim = dispatch_claims.acquire(db.get_bind(), 201, 202, identity.target_key, identity.configuration_key, "a"*64)
+    assert claim.status == "acquired"
     marker = dispatch._automatic.set("idle")
     try:
-        result = _check_attempt(db.get_bind(), token="a"*32, job=job,
-            creds={"api_type": "moonraker", "ip": "127.0.0.1", "is_active": True}, key=b"x"*32,
-            payload_sha256="a"*64, transport_filename="queue.gcode", power_accepted=True, already_admitted=False)
+        result = _check_attempt(db.get_bind(), token=claim.token, job=job, creds=creds, key=key,
+            payload_sha256="a"*64, transport_filename=f"odin-dispatch-{claim.token}.gcode",
+            power_accepted=True, already_admitted=False)
     finally:
         dispatch._automatic.reset(marker)
-    assert not result.admitted and result.reason == NOTICE
+    assert result.admitted is allowed, result.reason
+    if allowed:
+        assert dispatch_claims.release_unstarted(db.get_bind(), claim.token)
+    else:
+        assert result.reason == NOTICE
+        assert dispatch_claims.release_preparing(db.get_bind(), claim.token)
     assert db.scalar(text("SELECT status FROM jobs WHERE id=202")) == "scheduled"
     replanned = Scheduler().run(db, late)
-    assert replanned.assignments[0].start_time == NOW + (7*24+1)*HOUR
+    if allowed:
+        assert not replanned.assignments
+        assert utc(db.get(Job, 202).scheduled_start) == utc(NOW + HOUR)
+    elif duration == 2:
+        # Next week's full two-hour window ends beyond the seven-day planning horizon.
+        assert db.get(Job, 202).scheduled_start is None
+    else:
+        assert replanned.assignments[0].start_time == NOW + (7*24+1)*HOUR
+
+
+def test_grace_only_extends_the_current_finish(farm):
+    availability.save(farm, 201, HOURS, 3)
+    schedule = availability.load(farm, [201], NOW, NOW)[201]
+    opening = NOW + HOUR
+    minute = timedelta(minutes=1)
+    assert Scheduler()._find_first_available_slot(201, 8, {}, opening + minute, 8, availability=schedule) is None
+    assert availability.notice(schedule, opening + minute, opening + 2*HOUR + minute) == NOTICE
+    assert availability.refusal(schedule, opening - minute, opening + HOUR, grace=availability.START_GRACE) == (
+        availability.Refusal("outside_available_hours", opening))
+    closing = opening + 2*HOUR
+    assert availability.refusal(schedule, closing, closing + minute, grace=availability.START_GRACE) == (
+        availability.Refusal("outside_available_hours", opening + timedelta(days=7)))
+    assert availability.refusal(schedule, NOW, NOW + 2*HOUR + minute, grace=availability.START_GRACE) == (
+        availability.Refusal("longer_than_available_hours", None))
+
+
+@pytest.mark.parametrize("offset,hours,moved", [
+    (19*HOUR, HOURS, True), (2*HOUR + timedelta(minutes=1), HOURS, True),
+    (2*HOUR, HOURS, False), (19*HOUR, None, False),
+])
+def test_future_booking_after_hours_change(farm, offset, hours, moved):
+    booked = NOW + offset
+    assert Scheduler().run(farm, booked).assignments[0].start_time == booked
+    if hours:
+        availability.save(farm, 201, hours, 3)
+        farm.commit()
+    result = Scheduler().run(farm, NOW)
+    assert [a.start_time for a in result.assignments] == ([NOW + HOUR] if moved else [])
+    assert utc(farm.get(Job, 202).scheduled_start) == utc(NOW + HOUR if moved else booked)
+
+
+def test_locked_booking_rechecks_current_hours(farm):
+    booked = NOW + 19*HOUR
+    planner = Scheduler()
+    assert planner.run(farm, booked).assignments[0].start_time == booked
+    availability.save(farm, 201, HOURS, 3)
+    stale = availability.load(farm, [201], NOW, booked)
+    availability.save(farm, 201, {"enabled": True, "weekly": {"tue": [["10:00", "11:00"]]}}, 3)
+    farm.commit()
+    assert planner._displaced_bookings(farm, [202], {}, stale, NOW) == set()
 
 
 def test_person_can_start_with_notice(farm, queue, monkeypatch):
@@ -281,6 +360,7 @@ def test_continuous_week_has_no_closing_time(farm):
     # The planner can round the search start up while checking a booking due now.
     assert availability.state(schedule, NOW - HOUR/4) == {"available": True, "until": None}
     assert availability.refusal(schedule, NOW, NOW + timedelta(days=21)) is None
+    assert availability.refusal(schedule, NOW, NOW + HOUR, grace=availability.START_GRACE) is None
 
 
 def test_backup_requires_hours_only_after_migration(tmp_path):

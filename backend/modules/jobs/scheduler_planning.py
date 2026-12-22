@@ -685,24 +685,28 @@ class SchedulerPlanning:
         candidates = scheduled.order_by(Job.id).all()
         members = calendar.memberships(db, candidates) if reservations else {}
 
-        def conflict(job, windows, groups, runs):
+        def conflict(job, windows, groups, runs, schedule):
             start, finish = calendar.utc(job.scheduled_start), calendar.utc(job.scheduled_end)
             hours = self.print_plan.hours(job.printer_id, job.known_duration)
             if hours:
                 finish = max(finish, start + timedelta(hours=hours))
             if any(began < finish and start < ready for began, ready in runs):
                 return True
-            # A late automatic start can miss its window even though the original booking fit.
-            if job.printer_id in schedules and start <= calendar.utc(now):
-                end = printer_availability.expected_end(now, hours)
-                if printer_availability.refusal(schedules[job.printer_id], now, end):
+            if schedule:
+                if start > calendar.utc(now):
+                    refused = printer_availability.refusal(schedule, start, finish)
+                else:
+                    end = printer_availability.expected_end(now, hours)
+                    refused = printer_availability.refusal(schedule, now, end, grace=printer_availability.START_GRACE)
+                if refused:
                     return True
             uid = calendar.job_user(job)
             return calendar.reservation_blocks(windows, uid, groups.get(uid), start, finish)
 
         displaced = set()
         for old in candidates:
-            if not conflict(old, reservations.get(old.printer_id, ()), members, printing.get(old.printer_id, ())):
+            if not conflict(old, reservations.get(old.printer_id, ()), members, printing.get(old.printer_id, ()),
+                            schedules.get(old.printer_id)):
                 continue
             sqlite_writer(db)
             job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
@@ -710,7 +714,9 @@ class SchedulerPlanning:
                 continue
             current = calendar.windows(db, [job.printer_id], job.scheduled_start).get(job.printer_id, ())
             runs = self._printing_windows(db, job.printer_id).get(job.printer_id, ())
-            if conflict(job, current, calendar.memberships(db, [job]) if current else {}, runs):
+            check_at = max(calendar.utc(now), calendar.utc(job.scheduled_start))
+            schedule = printer_availability.load(db, [job.printer_id], check_at, check_at).get(job.printer_id)
+            if conflict(job, current, calendar.memberships(db, [job]) if current else {}, runs, schedule):
                 displaced.add(job.id)
         return displaced
 
