@@ -418,7 +418,7 @@ def test_daemon_skips_unconfigured_and_stops_on_exit(review_db, monkeypatch, tmp
     monkeypatch.setattr(timelapse_capture, 'engine', engine)
     monkeypatch.setattr(timelapse_capture, 'TIMELAPSE_DIR', tmp_path / 'capture')
     monkeypatch.setattr(timelapse_capture, 'SessionLocal', lambda: Session(engine))
-    monkeypatch.setattr(timelapse_capture, '_capture_loop', lambda: None)
+    monkeypatch.setattr(timelapse_capture, '_capture_loop', lambda finisher: None)  # B256 passes the worker to the loop.
     monkeypatch.setattr(controlled_retention, 'start_worker', lambda *args: None)
     stop = threading.Event()
     monkeypatch.setattr(timelapse_archive, 'start_worker', lambda *args: stop)

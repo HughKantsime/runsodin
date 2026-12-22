@@ -56,6 +56,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Other printers keep recording frames while one recording is being finished.
 - Playing or downloading a recording no longer waits while another recording is being finished or edited.
 - If a recording is busy for a moment, playback and downloads on the Recordings page now wait and try again automatically. The editor preview, the player for edited recordings, and the student portfolio player do the same.
 - Playing or downloading a recording no longer fails now and then while printers are recording a timelapse.
