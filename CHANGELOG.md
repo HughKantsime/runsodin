@@ -103,6 +103,7 @@ All notable changes to O.D.I.N. are documented here.
 - New email settings check the mail server's certificate by default when using TLS. Existing settings stay unchanged, with a notice in Settings → Notifications if the check is off.
 - The Docker image is now built on an updated official Python 3.11 base image, which brings in the operating-system security fixes published since the old one.
 - The tools that build and test the web app are updated for two security advisories (Vite 8.3.7, parse5 8.1.1). Neither tool runs in an installed ODIN.
+- A helper library used by the charts (es-toolkit) is updated to 1.54.0 for a security advisory published on December 22, 2026 in a function ODIN does not use.
 
 ## [2.11.0] - 2026-12-15
 
