@@ -1,4 +1,5 @@
 """Internal readonly media preflight: live guard and one proven source FD only."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 import os,sys,json,select,time
 from pathlib import Path
@@ -59,7 +60,7 @@ def validate_envelope(record):
     if len(set(record['fds']))!=2:raise ValueError('Readonly probe descriptors overlap')
     return tuple(record['fds'])
 
-def probe_owned_media(guard,source_fd,source_facts,deadline,identifier):
+def probe_owned_media(guard,source_fd,source_facts,deadline,identifier,*,unlocked=None):
     """Caller proves DB lifetime/authority/name/parents before and after this call."""
     from core.sender_process_group import OwnedSenderGroup
     from core.timelapse_media_worker import file_facts
@@ -75,25 +76,26 @@ def probe_owned_media(guard,source_fd,source_facts,deadline,identifier):
         if remaining<=0:raise ValueError('Readonly probe deadline')
         group=OwnedSenderGroup(worker_command(),defer_start=True,channels={'input':a,'result':d},media=cap,startup_seconds=min(2,remaining))
         for fd in (a,d):channels.remove(fd);os.close(fd)
-        if not group.arm().worker_started:raise ValueError('Readonly probe start unconfirmed')
-        os.set_blocking(b,False);os.set_blocking(c,False);offset=0;received=bytearray()
-        while result is None or offset<len(encoded):
-            remaining=deadline-time.monotonic()
-            if remaining<=0:raise ValueError('Readonly probe deadline')
-            readable,writable,_=select.select([c],[b] if offset<len(encoded) else [],[],remaining)
-            if writable:
-                try:offset+=os.write(b,encoded[offset:])
-                except BlockingIOError:pass
-            if readable:
-                try:block=os.read(c,8193-len(received))
-                except BlockingIOError:continue
-                if not block:raise ValueError('Readonly probe result absent')
-                received.extend(block)
-                if len(received)>8192:raise ValueError('Readonly probe result limit')
-                if received.endswith(b'\n'):
-                    result=json.loads(received)
-                    if offset!=len(encoded):raise ValueError('Premature readonly probe result')
-        completion=group.wait_worker(deadline)
+        with unlocked() if unlocked is not None else nullcontext():
+            if not group.arm().worker_started:raise ValueError('Readonly probe start unconfirmed')
+            os.set_blocking(b,False);os.set_blocking(c,False);offset=0;received=bytearray()
+            while result is None or offset<len(encoded):
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ValueError('Readonly probe deadline')
+                readable,writable,_=select.select([c],[b] if offset<len(encoded) else [],[],remaining)
+                if writable:
+                    try:offset+=os.write(b,encoded[offset:])
+                    except BlockingIOError:pass
+                if readable:
+                    try:block=os.read(c,8193-len(received))
+                    except BlockingIOError:continue
+                    if not block:raise ValueError('Readonly probe result absent')
+                    received.extend(block)
+                    if len(received)>8192:raise ValueError('Readonly probe result limit')
+                    if received.endswith(b'\n'):
+                        result=json.loads(received)
+                        if offset!=len(encoded):raise ValueError('Premature readonly probe result')
+            completion=group.wait_worker(deadline)
     finally:
         if group is not None:
             retired=group.retire()

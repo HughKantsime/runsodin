@@ -27,7 +27,7 @@ log = logging.getLogger('odin.timelapse')
 LOCK_WAIT_SECONDS = 3
 WARN_AFTER_SKIPS = 3
 _skipped_sweeps = 0
-_skipped_operations = 0
+_skipped_work_sweeps = 0
 
 
 def leftover(path, size, reason):
@@ -312,7 +312,7 @@ def _recover_one(sessions, root, identifier):
 
 
 def recover_publications(sessions, root):
-    skipped_work = 0
+    skipped_work = False
     try:
         with acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS) as guard, _root(root) as (fd, identity):
             guard.assert_root_identity(identity)
@@ -328,7 +328,7 @@ def recover_publications(sessions, root):
             except MediaGuardTimeout:
                 raise
             except MediaGuardBusy:
-                skipped_work += 1
+                skipped_work = True
             except MediaGuardUnavailable:
                 raise
             except Exception:
@@ -345,17 +345,15 @@ def recover_publications(sessions, root):
 
 
 def _skipped(swept, skipped_work):
-    global _skipped_sweeps, _skipped_operations
+    global _skipped_sweeps, _skipped_work_sweeps
     _skipped_sweeps = 0 if swept else _skipped_sweeps + 1
     if _skipped_sweeps == WARN_AFTER_SKIPS:
         log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
                     _skipped_sweeps)
-    if _skipped_operations < WARN_AFTER_SKIPS <= _skipped_operations + skipped_work:
-        log.warning('Timelapse recovery left %s operations alone in a row because a recording was still being finished or edited',
-                    WARN_AFTER_SKIPS)
-    _skipped_operations += skipped_work
-    if swept and not skipped_work:
-        _skipped_operations = 0
+    _skipped_work_sweeps = _skipped_work_sweeps + 1 if skipped_work else 0
+    if _skipped_work_sweeps == WARN_AFTER_SKIPS:
+        log.warning('Timelapse recovery left operations alone for %s checks in a row because a recording '
+                    'was still being finished or edited', _skipped_work_sweeps)
     return swept
 
 

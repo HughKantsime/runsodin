@@ -38,7 +38,7 @@ from tests.test_contracts.test_timelapse_route_activation import (
 def fresh_diagnostics(monkeypatch):
     monkeypatch.setattr(timelapse_refusals, '_recent', OrderedDict())
     monkeypatch.setattr(timelapse_recovery, '_skipped_sweeps', 0)
-    monkeypatch.setattr(timelapse_recovery, '_skipped_operations', 0)
+    monkeypatch.setattr(timelapse_recovery, '_skipped_work_sweeps', 0)
 
 
 def timing(caplog, *, resumed):
@@ -169,9 +169,9 @@ def test_concurrent_capture_read_recovery_and_reentry(activated, frame_writer, r
             for attempt in range(1, 4):
                 assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
                 assert timelapse_recovery._skipped_sweeps == 0
-                assert timelapse_recovery._skipped_operations == attempt
+                assert timelapse_recovery._skipped_work_sweeps == attempt
                 warnings = [m for m in caplog.messages if m.startswith('Timelapse recovery')]
-                assert warnings == (['Timelapse recovery left 3 operations alone in a row because a recording '
+                assert warnings == (['Timelapse recovery left operations alone for 3 checks in a row because a recording '
                                      'was still being finished or edited'] if attempt == 3 else [])
             with engine.connect() as db:
                 assert db.scalars(frames).all() == ['complete', 'abandoned']
@@ -206,7 +206,7 @@ def test_surviving_worker_excludes_recovery(encoder, monkeypatch):
         with acquire_media_guard(root, tid), pytest.raises(MediaGuardBusy):
             acquire_work_guard(root, tid)
         timelapse_recovery.recover_publications(writer.SessionLocal, root)
-        assert timelapse_recovery._skipped_operations == 1 and state(writer, tid) == before
+        assert timelapse_recovery._skipped_work_sweeps == 1 and state(writer, tid) == before
     finally:
         if child is not None:
             child.communicate(b'x', timeout=5)
@@ -231,21 +231,23 @@ def test_recovery_skips_edit_until_work_released(edit, frame_writer, monkeypatch
     def status():
         with engine.connect() as db:
             return db.execute(select(publications.c.phase, publications.c.state).where(
-                publications.c.kind == kind)).one()
+                publications.c.kind == kind)).all()
 
     monkeypatch.setattr(service.EditJournal, 'work', stop)
-    with pytest.raises(InterruptedError):
-        run(edit, recipe=recipe)
+    # B256: two interrupted operations skipped together still count as one sweep.
+    for identifier in ('a' * 32, 'b' * 32):
+        with pytest.raises(InterruptedError):
+            run(edit, identifier, recipe=recipe)
     with enter_work(root, tid):
         for attempt in range(1, 5):
             timelapse_recovery.recover_publications(writer.SessionLocal, root)
-            assert status() == ('admitted', 'active')
-            assert timelapse_recovery._skipped_operations == attempt
+            assert status() == [('admitted', 'active')] * 2
+            assert timelapse_recovery._skipped_work_sweeps == attempt
             assert sum('operations alone' in m for m in caplog.messages) == int(attempt >= 3)
             assert not any('media lock was busy' in m for m in caplog.messages)
     assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
-    assert timelapse_recovery._skipped_sweeps == timelapse_recovery._skipped_operations == 0
-    assert status() == ('admitted', 'abandoned')
+    assert timelapse_recovery._skipped_sweeps == timelapse_recovery._skipped_work_sweeps == 0
+    assert status() == [('admitted', 'abandoned')] * 2
 
 
 def test_busy_work_is_quiet(encoder, caplog):

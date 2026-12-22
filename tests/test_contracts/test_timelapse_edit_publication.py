@@ -24,19 +24,23 @@ def edit(prepared_source,monkeypatch):
         request=Request({'type':'http','headers':[(b'authorization',('Bearer '+token).encode())], 'query_string':b'',
                          'odin.private.audit_actor_scope':RequestAuditScope(None)})
         evidence=capture_action_credential(request,db,token,kind='bearer_jwt',carrier='bearer',purpose='edit')
-    def probe(guard,fd,facts,deadline,identifier):
+    def metadata(fd,facts):
         payload=os.pread(fd,1000,0)
         count=int(payload.split(b':')[1]) if payload.startswith(b'synthetic:') else 3
         assert file_facts(fd)==facts
         return {'count':count,'width':40,'height':40}
+    # B256: the synthetic probe and codec now run outside the folder lock.
+    def probe(guard,fd,facts,deadline,identifier,*,unlocked):
+        with unlocked():return metadata(fd,facts)
     class Group:
         def __init__(self,*a,**kw):self._media_capability=kw['media']
         def retire(self):return GroupRetirement(True,'explicit synthetic codec seam',channels_closed=True,media_copies_closed=True)
     def codec(group,manifest,**kw):
         recipe=service.recipe_from_row({'kind':manifest['kind'],**manifest['recipe']})
-        source=probe(group._media_capability.guard,kw['source_fd'],manifest['source'],kw['deadline'],manifest['operation_id'])
-        count=len(frame_plan(recipe,source['count']))
-        os.write(kw['output_fd'],('synthetic:'+str(count)).encode());os.fsync(kw['output_fd'])
+        with kw['unlocked']():
+            source=metadata(kw['source_fd'],manifest['source'])
+            count=len(frame_plan(recipe,source['count']))
+            os.write(kw['output_fd'],('synthetic:'+str(count)).encode());os.fsync(kw['output_fd'])
         return {'operation_id':manifest['operation_id'],'kind':manifest['kind'],'recipe':manifest['recipe'],
                 'source_frame_count':source['count'],'frame_count':count,'output':file_facts(kw['output_fd'])}
     monkeypatch.setattr(service,'probe_owned_media',probe);monkeypatch.setattr(service,'OwnedSenderGroup',Group)
