@@ -16,14 +16,14 @@ export default function TimelapseEditor({ row, onClose, onComplete }: { row: Tim
   const client = useQueryClient()
   const { data: user } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const owner = audience(user), key = owner && row ? `${owner}:${row.id}` : ''
-  const video = useRef<HTMLVideoElement | null>(null), previewRange = useRef<{ start: number; end: number } | null>(null)
+  const video = useRef<HTMLVideoElement | null>(null), previewRange = useRef<{ start: number; end: number; pending?: boolean } | null>(null)
   const liveKey = useRef(key); liveKey.current = key
   const epoch = useRef(0), abort = useRef<AbortController | null>(null), attempts = useRef(new Map<string, Attempt>()), busy = useRef(false)
   const [etag, setEtag] = useState(''), [pending, setPending] = useState(false), [error, setError] = useState(''), [needsReload, setNeedsReload] = useState(false)
   const [start, setStart] = useState('0'), [end, setEnd] = useState(''), [speed, setSpeed] = useState('1'), [receipt, setReceipt] = useState<TimelapseEditReceipt | null>(null)
   const [duration, setDuration] = useState<number | null>(null)
   const permitted = !!user && ['admin', 'operator'].includes(user.role) && canDo('printers.edit')
-  const preview = useMediaRetry(key && permitted && etag ? row.id : null, etag)
+  const preview = useMediaRetry(row && key && permitted && etag ? row.id : null, etag)
   const resultTag = receipt ? `"${receipt.result_nonce}"` : undefined
   const result = useMediaRetry(key && permitted && receipt?.playback_available ? receipt.result_tid : null, resultTag)
   const current = (generation: number) => !!owner && liveKey.current === key && canDo('printers.edit') && audience(client.getQueryData<User | null>(['auth', 'me'])) === owner && generation === epoch.current
@@ -68,11 +68,21 @@ export default function TimelapseEditor({ row, onClose, onComplete }: { row: Tim
     } catch (err: any) { if (current(generation)) { setNeedsReload(true); setError(t('tl.edit_retry', { message: requestMessage(err, t) || t('tl.edit_error') })) } }
     finally { if (current(generation)) { busy.current = false; setPending(false) } }
   }
-  function playPreview(range = { start: Number(start), end: Number(end) }) {
+  function previewSelection() {
+    const range = { start: Number(start), end: Number(end) }
+    if (!Number.isFinite(range.start) || range.start < 0 || !(range.end > range.start)) return
+    if (preview.failed) {
+      preview.retry()
+      previewRange.current = { ...range, pending: true }
+      return
+    }
+    playPreview(range)
+  }
+  function playPreview(range: { start: number; end: number }) {
     const player = video.current
-    if (!player || !Number.isFinite(range.start) || range.start < 0 || !(range.end > range.start)) return
+    if (!player || preview.failed) return
     player.currentTime = range.start
-    previewRange.current = range
+    previewRange.current = { start: range.start, end: range.end }
     player.play().catch(() => {
       // Media errors are handled by the stream check, including a pending retry.
       if (player === video.current && !player.error) setError(t('tl.preview_unavailable'))
@@ -81,8 +91,9 @@ export default function TimelapseEditor({ row, onClose, onComplete }: { row: Tim
   if (!row || !owner || !permitted) return null
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label={t('tl.editor')} className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg border bg-[var(--brand-card-bg)] p-4 space-y-3">
     <h2>{t('tl.edit', { id: row.id })}</h2><button onClick={onClose}>{t('tl.close_editor')}</button><p>{t('tl.edit_help')}</p>
-    {etag && <video key={preview.attempt} ref={video} controls src={timelapses.streamUrl(row.id, etag)} onError={preview.onError}
+    {etag && <video key={preview.reloadKey} ref={video} controls src={timelapses.streamUrl(row.id, etag)} onError={preview.onError}
       onLoadedMetadata={() => { if (preview.attempt && previewRange.current) playPreview(previewRange.current) }}
+      onCanPlay={() => { if (previewRange.current?.pending) playPreview(previewRange.current) }}
       onTimeUpdate={() => { if (video.current && previewRange.current && video.current.currentTime >= previewRange.current.end) { video.current.pause(); previewRange.current = null } }} />}
     {preview.failed && <p role="alert">{preview.error || t('tl.preview_error')}</p>}
     {duration != null && <div className="space-y-1">
@@ -91,7 +102,7 @@ export default function TimelapseEditor({ row, onClose, onComplete }: { row: Tim
     </div>}
     <label>{t('tl.start')} <input type="number" lang="en" min="0" step="any" value={start} disabled={pending} onChange={e => setStart(e.target.value)} /></label>
     <label>{t('tl.end')} <input type="number" lang="en" min="0" step="any" value={end} disabled={pending} onChange={e => setEnd(e.target.value)} /></label>
-    <button disabled={pending || !etag} onClick={() => playPreview()}>{t('tl.preview')}</button>
+    <button disabled={pending || !etag} onClick={previewSelection}>{t('tl.preview')}</button>
     <button disabled={pending || needsReload || !etag} onClick={() => submit('trim')}>{t('tl.trim')}</button>
     <label>{t('tl.speed')} <select value={speed} disabled={pending} onChange={e => setSpeed(e.target.value)}>{[.5,1,1.5,2,4,8].map(value => <option key={value} value={value}>{t('tl.multiplier', { value: displayNumber(value, t) })}</option>)}</select></label>
     <button disabled={pending || needsReload || !etag} onClick={() => submit('speed')}>{t('tl.create_speed')}</button>
@@ -101,8 +112,9 @@ export default function TimelapseEditor({ row, onClose, onComplete }: { row: Tim
       frames: frameCount(receipt.frame_count, t),
       duration: t('tl.seconds', { count: receipt.duration_seconds, number: displayNumber(receipt.duration_seconds, t) }),
     })}</p>{receipt.playback_available ? <>
-      <video key={result.attempt} controls src={timelapses.streamUrl(receipt.result_tid, resultTag)} onError={result.onError} />
-      {result.failed && <p role="alert">{result.error || t('tl.preview_error')}</p>}
+      <video key={result.reloadKey} controls src={timelapses.streamUrl(receipt.result_tid, resultTag)} onError={result.onError} />
+      {result.failed && <div className="flex items-center gap-2"><p role="alert">{result.error || t('tl.preview_error')}</p>
+        <button type="button" className="text-sm underline" onClick={result.retry}>{t('common.retry')}</button></div>}
       <a href={timelapses.downloadUrl(receipt.result_tid, resultTag)}>{t('tl.download_edit')}</a>
     </> : <p>{t('tl.old_version')}</p>}</div>}
   </section></div>

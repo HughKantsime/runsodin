@@ -97,16 +97,16 @@ export const timelapses = {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const response = await fetch(`/api/timelapses/${id}/${kind}` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
       const archiveError = response.headers?.get('X-Archive-Error')
-      if (archiveError === 'slow') throw new RequestFallback(t => t('tl.slow'))
-      if (archiveError === 'offline') throw new RequestFallback(t => t('tl.offline'))
-      if (archiveError === 'changed') throw new RequestFallback(t => t('tl.copy_changed'))
+      if (archiveError === 'slow') throw new RequestFallback(t => t('tl.slow'), 'slow')
+      if (archiveError === 'offline') throw new RequestFallback(t => t('tl.offline'), 'offline')
+      if (archiveError === 'changed') throw new RequestFallback(t => t('tl.copy_changed'), 'changed')
       if (response.ok) return
       const retryAfter = response.headers?.get('Retry-After') || ''
       const seconds = Number(retryAfter)
       if (response.status !== 503 || !/^\d+$/.test(retryAfter) || seconds < 1 || seconds > 30) {
-        throw new RequestFallback(t => t('tl.media_error', { status: response.status }))
+        throw new RequestFallback(t => t('tl.media_error', { status: response.status }), 'status')
       }
-      if (attempt === 4) throw new RequestFallback(t => t('tl.busy'))
+      if (attempt === 4) throw new RequestFallback(t => t('tl.busy'), 'busy')
       await waitForMedia(seconds, signal)
     }
   },

@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { RequestFallback } from '../../i18n/requestError'
 import TimelapseEditor from './TimelapseEditor'
 const api = vi.hoisted(() => ({ detail: vi.fn(), edit: vi.fn(), receipt: vi.fn(), check: vi.fn(), allowed: true }))
 vi.mock('../../api', () => ({ auth: { me: vi.fn() }, timelapses: { detail: api.detail, edit: api.edit, editReceipt: api.receipt, checkMedia: api.check, streamUrl: (id: number, etag: string) => `/stream/${id}?version=${etag}`, downloadUrl: (id: number, etag: string) => `/download/${id}?version=${etag}` } }))
@@ -43,15 +44,33 @@ test('a passing stream check replaces the preview and keeps the selected trim ra
   fireEvent.timeUpdate(retry)
   expect(pause).toHaveBeenCalledTimes(1)
 })
-test('a busy preview reports the stream error without replacing the video', async () => {
-  const busy = 'This recording is busy right now. Try again in a moment.'
-  api.check.mockRejectedValueOnce(new Error(busy))
+test('a busy preview waits for a manual retry then plays the selected range on the new video', async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  api.check.mockRejectedValueOnce(new RequestFallback(t => t('tl.busy'), 'busy'))
   const { container } = mount()
   await waitFor(() => expect(screen.getByText('Preview selected range')).toBeEnabled())
   const first = container.querySelector('video')!
   fireEvent.error(first)
-  expect(await screen.findByRole('alert')).toHaveTextContent(busy)
+  expect(await screen.findByRole('alert')).toHaveTextContent('This recording is busy right now. Try again in a moment.')
   expect(container.querySelector('video')).toBe(first)
+  fireEvent.change(screen.getByLabelText('Start seconds'), { target: { value: '0.2' } })
+  fireEvent.change(screen.getByLabelText('End seconds (exclusive)'), { target: { value: '0.7' } })
+  fireEvent.click(screen.getByText('Preview selected range'))
+  const retry = container.querySelector('video')!
+  expect(retry).not.toBe(first)
+  expect(retry).toHaveAttribute('src', first.getAttribute('src'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(play).not.toHaveBeenCalled()
+  fireEvent.loadedMetadata(retry)
+  expect(play).not.toHaveBeenCalled()
+  fireEvent.canPlay(retry)
+  fireEvent.canPlay(retry)
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(retry.currentTime).toBe(0.2)
+  retry.currentTime = 0.7
+  fireEvent.timeUpdate(retry)
+  expect(pause).toHaveBeenCalledTimes(1)
 })
 test('the edited recording checks its own version and falls back after one reload', async () => {
   api.check.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
@@ -68,6 +87,12 @@ test('the edited recording checks its own version and falls back after one reloa
   fireEvent.error(retry)
   expect(await screen.findByRole('alert')).toHaveTextContent('Preview unavailable. Reload the recording.')
   expect(container.querySelector('video')).toBe(retry)
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  const manual = container.querySelector('video')!
+  expect(manual).not.toBe(retry)
+  expect(manual).toHaveAttribute('src', first.getAttribute('src'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.edit).toHaveBeenCalledTimes(1)
 })
 test('range and all six speeds use exact verified precondition and explicit operation', async () => {
   mount(); await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm trim' })).toBeEnabled())

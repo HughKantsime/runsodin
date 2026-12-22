@@ -121,7 +121,7 @@ describe('recording availability', () => {
   test('does not retry another status with Retry-After', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 429, headers: { 'Retry-After': '1' } }))
     vi.stubGlobal('fetch', fetch)
-    await expect(timelapses.checkMedia(17)).rejects.toThrow('Media unavailable (429).')
+    await expect(timelapses.checkMedia(17)).rejects.toMatchObject({ code: 'status', message: expect.stringContaining('Media unavailable (429).') })
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 

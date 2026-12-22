@@ -4,6 +4,8 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { timelapses } from '../../api/cameras'
+import { RequestFallback } from '../../i18n/requestError'
 import ClassroomManager from './ClassroomManager'
 import ClassesPanel from './ClassesPanel'
 import StudentPortfolio from './StudentPortfolio'
@@ -28,7 +30,7 @@ beforeEach(() => {
   api.printers.mockResolvedValue({ items: [{ printer_id: 9, name: 'Lab printer', state: 'active' }], next_cursor: null })
   api.save.mockResolvedValue(assignment); api.assess.mockResolvedValue({}); api.link.mockResolvedValue({ linked: true, auto_approval: 'manual_review' })
 })
-afterEach(() => { cleanup(); client.clear() })
+afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals() })
 function mount(element: React.ReactElement) { return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>) }
 async function choose() {
   await screen.findByRole('option', { name: 'Design · Fall' }); fireEvent.change(screen.getByLabelText('Select class'), { target: { value: 'c1' } })
@@ -69,9 +71,20 @@ it('retries the same portfolio stream once and keeps the student fallback', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent('Timelapse unavailable.')
   expect(document.querySelector('video')).toBe(retry)
 })
+it.each(['403', 'network failure'])('keeps the portfolio access explanation after a %s', async failure => {
+  const fetch = vi.fn()
+  if (failure === '403') fetch.mockResolvedValue(new Response(null, { status: 403 }))
+  else fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+  vi.stubGlobal('fetch', fetch)
+  api.check.mockImplementationOnce(timelapses.checkMedia)
+  fireEvent.error(await watchRecording())
+  expect(await screen.findByRole('alert')).toHaveTextContent('Timelapse unavailable. Access and recording provenance are checked when playing.')
+  expect(screen.queryByText(/Failed to fetch|Media unavailable/)).toBeNull()
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/timelapses/8/stream', expect.objectContaining({ method: 'HEAD' }))
+})
 it.each([8, 9])('clears the busy message and starts a fresh player when choosing recording %i', async id => {
   const busy = 'This recording is busy right now. Try again in a moment.'
-  api.check.mockRejectedValueOnce(new Error(busy))
+  api.check.mockRejectedValueOnce(new RequestFallback(t => t('tl.busy'), 'busy'))
   const first = await watchRecording()
   fireEvent.error(first)
   expect(await screen.findByRole('alert')).toHaveTextContent(busy)

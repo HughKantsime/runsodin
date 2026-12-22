@@ -43,11 +43,12 @@ function PortfolioCard({ item, assessable }: { item: PortfolioItem; assessable: 
     </div>
     {!assessable && <><p>{t('edu.grade')} {item.grade || t('edu.not_graded')}</p><p className="whitespace-pre-wrap">{item.feedback || t('edu.no_feedback_yet')}</p></>}
     {item.timelapse_ids.map(id => <Button key={id} variant="secondary" onClick={() => {
+      if (playing?.id === id && media.failed) return media.retry()
       media.reset()
       setPlaying({ id, epoch: (playing?.epoch ?? 0) + 1 })
     }}>{t('edu.watch', { id })}</Button>)}
     {playing && <div><Button variant="secondary" onClick={() => { media.reset(); setPlaying(null) }}>{t('edu.close_video')}</Button>
-      <video key={`${playing.epoch}:${media.attempt}`} className="w-full" controls src={`/api/timelapses/${playing.id}/stream`} onError={media.onError} />
+      <video key={`${playing.epoch}:${media.reloadKey}`} className="w-full" controls src={`/api/timelapses/${playing.id}/stream`} onError={media.onError} />
       {media.failed && <p role="alert">{media.error || t('edu.timelapse_unavailable_access_and_recording_provenance_are')}</p>}</div>}
     {assessable && item.assignment_id && <form className="space-y-3" onSubmit={async e => {
       e.preventDefault(); if (pending) return
