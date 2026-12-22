@@ -29,6 +29,13 @@ def engine(database):
     engine.dispose()
 
 
+@pytest.fixture
+def drop_warnings(monkeypatch, caplog):
+    monkeypatch.setattr(config, "_drop_warnings", {})
+    caplog.set_level("WARNING", logger="odin.database")
+    return caplog
+
+
 def _opens(engine, cycles):
     opened = []
     event.listen(engine, "connect", lambda db, _: opened.append(db))
@@ -213,7 +220,7 @@ def test_driver_callback_is_cleared(engine, callback):
         assert not calls
 
 
-def test_transaction_remaining_after_pool_rollback_discards_connection(engine):
+def test_transaction_remaining_after_pool_rollback_discards_connection(engine, drop_warnings):
     # Simulate a transaction left open between pool reset and our checkin proof.
     @event.listens_for(engine.pool, "checkin", insert=True)
     def reopen_transaction(db, record):
@@ -223,27 +230,117 @@ def test_transaction_remaining_after_pool_rollback_discards_connection(engine):
         first = raw.driver_connection
         first.execute("BEGIN")
     event.remove(engine.pool, "checkin", reopen_transaction)
+    assert "transaction was still open" in drop_warnings.text
     with closing(engine.raw_connection()) as raw:
         assert raw.driver_connection is not first
         assert not raw.driver_connection.in_transaction
 
 
-def test_attached_database_discards_connection(engine):
+def test_attached_database_discards_connection(engine, drop_warnings):
     with closing(engine.raw_connection()) as raw:
         first = raw.driver_connection
         first.execute("ATTACH DATABASE ':memory:' AS extra")
+    assert "database was still attached" in drop_warnings.text
+    assert "extra" not in drop_warnings.text
     with closing(engine.raw_connection()) as raw:
         assert raw.driver_connection is not first
         assert "extra" not in {row[1] for row in raw.execute("PRAGMA database_list")}
 
 
-def test_exclusive_locking_discards_connection(engine):
+@pytest.mark.parametrize("pragma,changed", [
+    ("synchronous", 0), ("secure_delete", 1), ("legacy_alter_table", 1),
+    ("ignore_check_constraints", 1), ("recursive_triggers", 1), ("writable_schema", 1),
+    ("trusted_schema", 0), ("read_uncommitted", 1), ("defer_foreign_keys", 1),
+    ("automatic_index", 0), ("reverse_unordered_selects", 1), ("cell_size_check", 1),
+    ("temp_store", 2), ("cache_size", 321), ("cache_spill", 0), ("wal_autocheckpoint", 11),
+    ("checkpoint_fullfsync", 1), ("fullfsync", 1), ("analysis_limit", 10),
+    ("threads", 1), ("mmap_size", 1048576), ("locking_mode", "exclusive"),
+])
+def test_changed_pragma_discards_connection(engine, pragma, changed, drop_warnings):
     with closing(engine.raw_connection()) as raw:
         first = raw.driver_connection
-        assert first.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone() == ("exclusive",)
+        default = first.execute(f"PRAGMA {pragma}").fetchone()
+        if default == (changed,):
+            changed = 0 if changed else 1
+        first.execute(f"PRAGMA {pragma}={changed}").fetchall()
+        assert first.execute(f"PRAGMA {pragma}").fetchone() == (changed,)
+    assert pragma in drop_warnings.text
     with closing(engine.raw_connection()) as raw:
         assert raw.driver_connection is not first
-        assert raw.execute("PRAGMA locking_mode").fetchone() == ("normal",)
+        assert raw.execute(f"PRAGMA {pragma}").fetchone() == default
+
+
+def test_legacy_alter_table_through_sqlalchemy(engine):
+    with engine.begin() as connection:
+        first = connection.connection.driver_connection
+        connection.exec_driver_sql("PRAGMA legacy_alter_table=ON")
+        assert connection.exec_driver_sql("PRAGMA legacy_alter_table").scalar_one() == 1
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is not first
+        assert connection.exec_driver_sql("PRAGMA legacy_alter_table").scalar_one() == 0
+
+
+@pytest.mark.parametrize("name", [name for name in vars(sqlite3) if name.startswith("SQLITE_LIMIT_")])
+def test_changed_limit_discards_connection(engine, name, drop_warnings):
+    category = getattr(sqlite3, name)
+    with closing(engine.raw_connection()) as raw:
+        first = raw.driver_connection
+        default = first.getlimit(category)
+        first.setlimit(category, default - 1 if default else 1)
+        assert first.getlimit(category) != default
+    assert name in drop_warnings.text
+    with closing(engine.raw_connection()) as raw:
+        assert raw.driver_connection is not first
+        assert raw.driver_connection.getlimit(category) == default
+
+
+if hasattr(sqlite3.Connection, "autocommit"):  # Python 3.12 and later; a skip would fail the release gate
+    def test_changed_autocommit_discards_connection(engine):
+        with closing(engine.raw_connection()) as raw:
+            first = raw.driver_connection
+            default = first.autocommit
+            first.autocommit = True
+            assert first.autocommit != default
+        with closing(engine.raw_connection()) as raw:
+            assert raw.driver_connection is not first
+            assert raw.driver_connection.autocommit == default
+
+
+def test_unreadable_settings_fail_at_connect(engine):
+    @event.listens_for(engine, "do_connect")
+    def deny_setting(dialect, record, args, kwargs):
+        db = sqlite3.connect(*args, **kwargs)
+        db.set_authorizer(lambda action, name, *_: sqlite3.SQLITE_DENY
+                          if action == sqlite3.SQLITE_PRAGMA and name == "mmap_size" else sqlite3.SQLITE_OK)
+        return db
+
+    with pytest.raises(config.DatabaseConfigurationError, match="connection settings"):
+        engine.connect()
+
+
+def test_drop_warnings_are_limited_per_reason(engine, monkeypatch, drop_warnings):
+    now = 0
+    monkeypatch.setattr(config, "monotonic", lambda: now)
+
+    def change_settings():
+        with closing(engine.raw_connection()) as raw:
+            raw.execute("PRAGMA legacy_alter_table=ON")
+            raw.execute("PRAGMA ignore_check_constraints=ON")
+
+    change_settings()
+    now = 59
+    change_settings()
+    change_settings()
+    with closing(engine.raw_connection()) as raw:
+        raw.execute("CREATE TEMP TABLE private_name (id INTEGER)")
+    now = 60
+    change_settings()
+    messages = [r.getMessage() for r in drop_warnings.records if r.name == "odin.database"]
+    assert len(messages) == 3
+    assert "legacy_alter_table" in messages[0] and "ignore_check_constraints" in messages[0]
+    assert "0 similar warnings suppressed" in messages[0]
+    assert "temporary object" in messages[1] and "private_name" not in messages[1]
+    assert "2 similar warnings suppressed" in messages[2]
 
 
 def test_temp_table_discards_connection(engine):
@@ -255,17 +352,18 @@ def test_temp_table_discards_connection(engine):
         assert connection.exec_driver_sql("SELECT name FROM sqlite_temp_master").all() == []
 
 
-def test_failed_cleanup_discards_connection(engine):
+def test_failed_cleanup_discards_connection(engine, drop_warnings):
     with engine.connect() as connection:
         first = connection.connection.driver_connection
         first.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 1)  # cleanup SQL will raise DataError
+    assert "cleanup failed (DataError)" in drop_warnings.text
     with engine.connect() as connection:
         assert connection.connection.driver_connection is not first
         assert connection.exec_driver_sql("SELECT 1").scalar_one() == 1
 
 
 @pytest.mark.parametrize("api", ["raw", "sqlalchemy"])
-def test_half_read_result_discards_connection(engine, database, api):
+def test_half_read_result_discards_connection(engine, database, api, drop_warnings):
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
         connection.exec_driver_sql("INSERT INTO entries VALUES (1), (2), (3)")
@@ -281,6 +379,7 @@ def test_half_read_result_discards_connection(engine, database, api):
             result = connection.exec_driver_sql(query)
             assert result.fetchone() == (1,)
 
+    assert "statement was still running" in drop_warnings.text
     with closing(sqlite3.connect(database, timeout=0)) as writer:
         writer.execute("INSERT INTO entries VALUES (4)")
         writer.commit()

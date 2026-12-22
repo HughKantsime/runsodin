@@ -54,12 +54,54 @@ print(json.dumps({"create": created, "approve": approved}))
 '''
 
 
-def _measure(tmp_path):
-    result = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, capture_output=True, text=True, timeout=300,
+def _measure(tmp_path, probe=PROBE):
+    result = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, capture_output=True, text=True, timeout=300,
                             env={"PATH": "/usr/bin:/bin", "PYTHONPATH": f"{ROOT / 'backend'}:{ROOT}",
                                  "HOME": str(tmp_path), "TMPDIR": str(tmp_path)})
     assert result.returncode == 0, result.stderr[-3000:]
     return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_lifespan_disposes_engine_even_if_planning_ignores_cancellation(tmp_path):
+    measured = _measure(tmp_path, r'''
+import asyncio, json, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from ops.edu_readiness.api_load import _prepare_database
+app, _ = _prepare_database(Path(tempfile.mkdtemp()) / "odin.db")
+from core import app as application
+from core.db import engine
+from modules.jobs.services import auto_plan
+
+async def exercise():
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def stubborn():
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            await release.wait()
+
+    assert application._TASK_SHUTDOWN_SECONDS == 10
+    application._TASK_SHUTDOWN_SECONDS = 0.1
+    auto_plan.run = stubborn
+    loop = asyncio.get_running_loop()
+    with patch.object(application.log, "warning") as warning:
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(started.wait(), 5)
+            pool = engine.pool
+            loop.call_later(3, release.set)  # Bound the test even if shutdown regresses.
+            start = loop.time()
+        elapsed = loop.time() - start
+        release.set()
+        return {"elapsed": elapsed, "disposed": engine.pool is not pool,
+                "warned": any("planning" in str(call) for call in warning.call_args_list)}
+
+print(json.dumps(asyncio.run(exercise())))
+''')
+    assert 0.1 <= measured["elapsed"] < 2
+    assert measured["disposed"] and measured["warned"]
 
 
 def test_a_job_create_opens_no_new_database_connections(tmp_path):

@@ -18,6 +18,7 @@ from starlette.routing import get_route_path
 from sqlalchemy import text
 
 log = logging.getLogger("odin.api")
+_TASK_SHUTDOWN_SECONDS = 10
 
 _version_file = pathlib.Path(__file__).parent.parent.parent / "VERSION"
 if _version_file.exists():
@@ -543,46 +544,48 @@ def create_app() -> FastAPI:
 
         from core.ws_hub import current_event_id
         last_event_id = await asyncio.to_thread(current_event_id)
-        broadcast_task = asyncio.create_task(_ws_broadcaster(last_event_id))
-        cleanup_task = asyncio.create_task(_periodic_cleanup())
+        broadcast_task = asyncio.create_task(_ws_broadcaster(last_event_id), name="broadcast")
+        cleanup_task = asyncio.create_task(_periodic_cleanup(), name="cleanup")
         # Replays job alerts a crash or a failed dispatch left in the outbox (migration 034).
         from modules.notifications.alert_outbox import run_sweeper
         from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
-        outbox_task = asyncio.create_task(run_sweeper())
+        outbox_task = asyncio.create_task(run_sweeper(), name="outbox")
         hook_stop = Event()
         from modules.archives.services import start_filament_sweeper
         stop_filament_sweeper = start_filament_sweeper()
-        hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop))
+        hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop), name="hook")
         from modules.system.audit_integrity_job import run as audit_maintenance
-        audit_task = asyncio.create_task(audit_maintenance())
+        audit_task = asyncio.create_task(audit_maintenance(), name="audit")
         from modules.system.retention_job import run as nightly_retention
-        retention_task = asyncio.create_task(nightly_retention())
+        retention_task = asyncio.create_task(nightly_retention(), name="retention")
         # Raises maintenance due-soon / overdue alerts once per stage change (hourly).
         from modules.system.maintenance_alerts import run as maintenance_alerts
-        maintenance_alert_task = asyncio.create_task(maintenance_alerts())
+        maintenance_alert_task = asyncio.create_task(maintenance_alerts(), name="maintenance alert")
         from modules.inventory.demand_alerts import run as demand_alerts
-        demand_alert_task = asyncio.create_task(demand_alerts())
+        demand_alert_task = asyncio.create_task(demand_alerts(), name="demand alert")
         from modules.orders.shopify_import import run as poll_shopify
-        shopify_task = asyncio.create_task(poll_shopify())
+        shopify_task = asyncio.create_task(poll_shopify(), name="shopify")
         from modules.notifications.offline_alerts import run as offline_alerts
-        offline_task = asyncio.create_task(offline_alerts())
+        offline_task = asyncio.create_task(offline_alerts(), name="offline")
         from modules.notifications.temperature_alerts import run as temperature_alerts
-        temperature_task = asyncio.create_task(temperature_alerts())
+        temperature_task = asyncio.create_task(temperature_alerts(), name="temperature")
         from modules.notifications.pause_reminders import run as pause_reminders
-        pause_reminder_task = asyncio.create_task(pause_reminders())
+        pause_reminder_task = asyncio.create_task(pause_reminders(), name="pause reminder")
         from modules.printers.dispatch_background import startup, drain
         startup()
         from modules.printers.quiet_dispatch import run as retry_quiet_dispatch
-        quiet_dispatch_task = asyncio.create_task(retry_quiet_dispatch())
+        quiet_dispatch_task = asyncio.create_task(retry_quiet_dispatch(), name="quiet dispatch")
         from modules.jobs.services import auto_plan
-        planning_task = asyncio.create_task(auto_plan.run())
+        planning_task = asyncio.create_task(auto_plan.run(), name="planning")
         try:
             try:
                 yield
             finally:
+                # Give planning a chance to finish its transaction before its services
+                # stop. Bounded: a task that ignores cancellation must not hang shutdown.
                 quiet_dispatch_task.cancel()
                 planning_task.cancel()
-                await asyncio.gather(planning_task, return_exceptions=True)
+                await asyncio.wait({planning_task}, timeout=_TASK_SHUTDOWN_SECONDS)
                 hook_stop.set()
                 stop_filament_sweeper()
                 await asyncio.to_thread(drain, 30)
@@ -595,10 +598,18 @@ def create_app() -> FastAPI:
             )
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, quiet_dispatch_task, return_exceptions=True)
+            done, pending = await asyncio.wait(
+                (*tasks, quiet_dispatch_task, planning_task), timeout=_TASK_SHUTDOWN_SECONDS,
+            )
+            for task in done:
+                if not task.cancelled():
+                    task.exception()  # Retrieve failures as gather(return_exceptions=True) did.
+            if pending:
+                log.warning("Background tasks did not stop in time (%s)",
+                            ", ".join(sorted(task.get_name() for task in pending)))
             app.state.branding_assets.close()
-            # Release idle connections after the lifespan tasks have finished so
-            # SQLite can checkpoint when the last connection closes.
+            # SQLite's checkpoint on last close is best effort. A worker thread
+            # may still hold a connection after its task has been cancelled.
             engine.dispose()
 
     # FastAPI instance
