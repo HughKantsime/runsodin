@@ -33,6 +33,7 @@ import toast from 'react-hot-toast'
 import CameraModal from '../../components/printers/CameraModal'
 import SpoolRing from '../../components/ui/SpoolRing'
 import { controlActivity } from '../../utils/printControl'
+import { stageLabel } from '../../utils/printStage'
 import { PrintControls } from '../../components/printers/PrintControls'
 import LivePrintValues, { showPrinterReadings } from '../../components/printers/LivePrintValues'
 import PrintProgress from '../../components/printers/PrintProgress'
@@ -171,7 +172,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             </PrinterNumber>
           )}
           {stage && (
-            <span className="text-[var(--brand-primary)]">{stage}</span>
+            <span className="text-[var(--brand-primary)]">{stageLabel(stage, t)}</span>
           )}
         </div>
         </div>

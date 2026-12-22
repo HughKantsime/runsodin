@@ -6,6 +6,7 @@ import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
 import { displayName } from '../../utils/displayName'
+import { stageLabel } from '../../utils/printStage'
 import { Thermometer, Wind, Activity } from 'lucide-react'
 import { classicSlotAppearance, slotFullName, nozzleLabel, isOnline, isActivePrintState, fanSpeedDisplay } from '../../utils/shared'
 import { SpoolRing } from '../ui'
@@ -64,7 +65,7 @@ export function PrinterInfoPanel({ printer }: { printer: PrinterLike }) {
         {stage && (
           <div className="flex items-center justify-between">
             <span className="text-sm text-[var(--brand-text-secondary)]">{t('detail.stage')}</span>
-            <span className="text-sm text-[var(--brand-primary)]">{stage}</span>
+            <span className="text-sm text-[var(--brand-primary)]">{stageLabel(stage, t)}</span>
           </div>
         )}
         {nozTemp != null && (

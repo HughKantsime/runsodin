@@ -44,6 +44,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Printer stage names such as Auto bed leveling or Heating nozzle now appear in German, Spanish, Italian and Japanese. The API still sends them in English.
 - Live updates stay quick when many screens are open at once.
 - An order with some of its units finished now shows as Partial instead of In progress. If an integration filters orders by status, include Partial.
 - The web app asks the server for your account and licence once when it opens instead of several times, and the dashboard counters no longer hold up other requests.
