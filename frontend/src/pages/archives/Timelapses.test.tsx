@@ -143,6 +143,28 @@ test('list errors expose manual retry', async () => {
   api.list.mockRejectedValueOnce(new Error('unavailable')); mount(); fireEvent.click(await screen.findByRole('button', { name: 'Retry list' })); await screen.findByRole('button', { name: 'Play recording 17' })
 })
 
+test('a download started while a playback check is pending ends that check and still downloads', async () => {
+  let finishPlayback!: () => void, finishDownload!: () => void
+  api.check.mockImplementationOnce(() => new Promise<void>(resolve => { finishPlayback = resolve }))
+    .mockImplementationOnce(() => new Promise<void>(resolve => { finishDownload = resolve }))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const { container } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
+  fireEvent.error(container.querySelector('video')!)
+  const playbackSignal = api.check.mock.calls[0][1]
+  fireEvent.click(screen.getByRole('button', { name: 'Download recording 17' }))
+  expect(playbackSignal.aborted).toBe(true)
+  expect(container.querySelector('video')).toBeNull()
+  const downloadSignal = api.check.mock.calls[1][1]
+  // The playback check answers late, before the download's own check: it must not restart the player or cancel the download.
+  await act(async () => finishPlayback())
+  expect(container.querySelector('video')).toBeNull()
+  expect(downloadSignal.aborted).toBe(false)
+  await act(async () => finishDownload())
+  expect(click).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('alert')).toBeNull()
+  click.mockRestore()
+})
 test('download admission errors are visible and never initiate a download', async () => {
   api.check.mockRejectedValueOnce(new Error('Media unavailable (503). Historical recordings without verified lifetime provenance are refused.'))
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
