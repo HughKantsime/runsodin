@@ -46,17 +46,25 @@ export default function Timelapses() {
   const { data: user } = useQuery<User | null>({ queryKey: ['auth', 'me'], queryFn: auth.me, enabled: false })
   const owner = audience(user), current = () => audience(client.getQueryData<User | null>(['auth', 'me'])) === owner && !!owner
   const [printer, setPrinter] = useState(''), [status, setStatus] = useState(''), [offset, setOffset] = useState(0)
-  const [selection, setSelection] = useState<Selection | null>(null), [playing, setPlaying] = useState<{ row: Timelapse; owner: string; epoch: number } | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(null), [playing, setPlaying] = useState<{ row: Timelapse; owner: string; epoch: number; restarted: boolean } | null>(null)
   const [editing, setEditing] = useState<{ row: Timelapse; owner: string } | null>(null)
   const [error, setError] = useState(''), [pending, setPending] = useState(false), [confirm, setConfirm] = useState(false)
   const generation = useRef(0), pendingRef = useRef(false), controller = useRef<AbortController | null>(null)
+  const playbackController = useRef<AbortController | null>(null)
   const limit = 24
   const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
     refetchInterval: query => query.state.data?.timelapses.some(row => row.original === 'removing' || row.original === 'restoring') ? 5000 : false,
   })
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
-  const retire = () => { generation.current++; controller.current?.abort(); controller.current = null; pendingRef.current = false; setPending(false); setSelection(null); setPlaying(null); setConfirm(false) }
-  useEffect(() => { retire(); setEditing(null); setError(''); setOffset(0); setPrinter(''); setStatus(''); return () => { generation.current++; controller.current?.abort() } }, [owner])
+  function cancelRequests() {
+    generation.current++
+    controller.current?.abort()
+    controller.current = null
+    playbackController.current?.abort()
+    playbackController.current = null
+  }
+  const retire = () => { cancelRequests(); pendingRef.current = false; setPending(false); setSelection(null); setPlaying(null); setConfirm(false) }
+  useEffect(() => { retire(); setEditing(null); setError(''); setOffset(0); setPrinter(''); setStatus(''); return cancelRequests }, [owner])
   const canDelete = user?.role === 'admin' && canDo('printers.edit')
   const canEdit = !!user && ['admin', 'operator'].includes(user.role) && canDo('printers.edit')
   async function prepare(row: Timelapse) {
@@ -130,14 +138,30 @@ export default function Timelapses() {
       }
     }
   }
+  function play(row: Timelapse, restarted = false) {
+    if (!current()) return
+    retire()
+    setError('')
+    setPlaying({ row, owner, epoch: generation.current, restarted })
+  }
   async function playbackError(player: NonNullable<typeof playing>) {
-    let message = t('tl.play_error')
-    try { await timelapses.checkMedia(player.row.id, undefined, archiveTag(player.row)) }
-    catch (error) { if (error instanceof Error) message = requestMessage(error, t)! }
-    if (current() && player.epoch === generation.current) {
-      setError(message)
-      client.invalidateQueries({ queryKey: ['timelapses', owner] })
+    if (!current() || player.epoch !== generation.current || playbackController.current) return
+    const abort = new AbortController()
+    playbackController.current = abort
+    let message: string | null = null
+    try {
+      await timelapses.checkMedia(player.row.id, abort.signal, archiveTag(player.row))
+      if (player.restarted) message = t('tl.play_error')
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      message = error instanceof Error ? requestMessage(error, t)! : t('tl.play_error')
+    } finally {
+      if (playbackController.current === abort) playbackController.current = null
     }
+    if (!current() || player.epoch !== generation.current || abort.signal.aborted) return
+    if (message === null) return play(player.row, true)
+    setError(message)
+    client.invalidateQueries({ queryKey: ['timelapses', owner] })
   }
   async function download(row: Timelapse) {
     if (!current() || pendingRef.current) return
@@ -171,7 +195,7 @@ export default function Timelapses() {
       {row.created_at && <p>{parseServerDate(row.created_at).toLocaleString(formatLocale)}</p>}
       {row.duration_seconds != null && <RecordingDuration seconds={row.duration_seconds} t={t} />}
       {Number.isInteger(row.print_job_id) && (row.print_job_id ?? 0) > 0 && (row.print_name ? <p className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.print_name}<span className="block text-sm text-[var(--brand-text-muted)]">{t('tl.job', { id: row.print_job_id! })}</span></p> : <p>{t('tl.job', { id: row.print_job_id! })}</p>)}
-      {row.status === 'ready' && <><button onClick={() => { retire(); setError(''); setPlaying({ row, owner, epoch: generation.current }) }}>{t('tl.play', { id: row.id })}</button><button disabled={pending} onClick={() => download(row)}>{t('tl.download', { id: row.id })}</button></>}
+      {row.status === 'ready' && <><button onClick={() => play(row)}>{t('tl.play', { id: row.id })}</button><button disabled={pending} onClick={() => download(row)}>{t('tl.download', { id: row.id })}</button></>}
       {row.status === 'ready' && inArchive(row) && (canEdit || row.original !== 'removed') && <>
         <p className="text-sm">{row.original === 'restoring' ? t('tl.restoring') : row.original === 'removing' ? t('tl.removing') : t('tl.restore_first')}</p>
         {row.original === 'restoring' && row.archive_reason && <p role="status">{t('tl.restore_retry', { reason: row.archive_reason })}</p>}
@@ -182,7 +206,7 @@ export default function Timelapses() {
       {canDelete && !row.needs_attention && ['ready', 'failed', 'deleting'].includes(row.status) && <button data-foundry-ui={foundry ? 'button' : undefined} data-foundry-variant={foundry ? 'danger' : undefined} disabled={pending} onClick={() => prepare(row)}>{t('tl.delete', { id: row.id })}</button>}
     </article>)}</div>
     <div className="flex gap-4"><button disabled={!offset} onClick={() => { retire(); setOffset(Math.max(0, offset - limit)) }}>{t('common.previous')}</button><span>{t('vis.page', { page: displayNumber(Math.floor(offset / limit) + 1, t), total: displayNumber(Math.max(1, Math.ceil(total / limit)), t) })}</span><button disabled={offset + limit >= total} onClick={() => { retire(); setOffset(offset + limit) }}>{t('common.next')}</button></div>
-    {playing?.owner === owner && playing.epoch === generation.current && <section aria-label={t('tl.player')}><button onClick={retire}>{t('tl.close_player')}</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id, archiveTag(playing.row))} onError={() => playbackError(playing)} /><button onClick={() => { if (current()) { const row = playing.row; retire(); setPlaying({ row, owner, epoch: generation.current }); setError('') } }}>{t('tl.retry_play')}</button></section>}
+    {playing?.owner === owner && playing.epoch === generation.current && <section aria-label={t('tl.player')}><button onClick={retire}>{t('tl.close_player')}</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id, archiveTag(playing.row))} onError={() => playbackError(playing)} /><button onClick={() => play(playing.row)}>{t('tl.retry_play')}</button></section>}
     <TimelapseEditor row={editing?.owner === owner ? editing.row : null} onClose={() => setEditing(null)} onComplete={() => { if (current()) client.invalidateQueries({ queryKey: ['timelapses', owner] }) }} />
     <ConfirmModal open={confirm && !!active && !(phone && releasing)} pending={pending}
       title={releasing ? t('tl.release_title') : t('tl.delete_title')}

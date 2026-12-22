@@ -7765,6 +7765,7 @@
   "tl.previous": "Se desconoce el resultado de la edición anterior",
   "tl.unverified": "No se ha verificado la identidad de esta grabación. No se puede eliminar.",
   "tl.slow": "La comprobación de esta grabación tarda demasiado. Vuelve a intentarlo en breve.",
+  "tl.busy": "Esta grabación está ocupada en este momento. Inténtalo de nuevo en un momento.",
   "tl.offline": "Esta grabación está en el archivo y la carpeta de archivo está sin conexión.",
   "tl.copy_changed": "La copia guardada en el archivo no se encuentra o ha cambiado.",
   "tl.media_error": "Vídeo no disponible ({status}). Comprueba tus permisos y vuelve a intentarlo. ODIN no puede reproducir grabaciones antiguas que no pueda verificar.",

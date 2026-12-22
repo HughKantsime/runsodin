@@ -81,9 +81,59 @@ test('cache-only account switch removes old rows/player/modal and aborts old pen
   await waitFor(() => expect(screen.queryByText('Recording 17: ready, 3 frames')).not.toBeInTheDocument())
 })
 test('viewer cannot delete and a refused playback offers a retry', async () => {
-  const { container } = mount({ ...user, role: 'viewer' }); fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
-  expect(screen.queryByRole('button', { name: 'Delete recording 17' })).not.toBeInTheDocument(); const old = container.querySelector('video')!; fireEvent.error(old)
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not play this recording'); fireEvent.click(screen.getByRole('button', { name: 'Retry playback' })); expect(container.querySelector('video')).not.toBe(old)
+  const { container } = mount({ ...user, role: 'viewer' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
+  expect(screen.queryByRole('button', { name: 'Delete recording 17' })).not.toBeInTheDocument()
+  const first = container.querySelector('video')!
+  await act(async () => { fireEvent.error(first) })
+  const restarted = container.querySelector('video')!
+  expect(restarted).not.toBe(first)
+  expect(restarted).toHaveAttribute('src', first.getAttribute('src'))
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  fireEvent.error(restarted)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not play this recording')
+  expect(container.querySelector('video')).toBe(restarted)
+  fireEvent.click(screen.getByRole('button', { name: 'Retry playback' }))
+  const retry = container.querySelector('video')!
+  expect(retry).not.toBe(restarted)
+  expect(screen.queryByRole('alert')).toBeNull()
+  await act(async () => { fireEvent.error(retry) })
+  expect(container.querySelector('video')).not.toBe(retry)
+  expect(container.querySelector('video')).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.check).toHaveBeenCalledTimes(3)
+})
+test('a busy recording shows the check error without restarting playback', async () => {
+  const message = 'This recording is busy right now. Try again in a moment.'
+  api.check.mockRejectedValueOnce(new Error(message))
+  const { container } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
+  const video = container.querySelector('video')!
+  fireEvent.error(video)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(container.querySelector('video')).toBe(video)
+})
+test.each(['close', 'replace', 'switch owner', 'unmount'])('%s aborts a pending playback check and ignores late success', async action => {
+  let finish!: () => void
+  api.check.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  const { client, container, unmount } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Play recording 17' }))
+  const video = container.querySelector('video')!
+  fireEvent.error(video)
+  const signal = api.check.mock.calls[0][1]
+  expect(signal.aborted).toBe(false)
+  if (action === 'close') fireEvent.click(screen.getByRole('button', { name: 'Close player' }))
+  if (action === 'replace') fireEvent.click(screen.getByRole('button', { name: 'Retry playback' }))
+  if (action === 'switch owner') client.setQueryData(['auth', 'me'], { ...user, id: 4 })
+  if (action === 'unmount') unmount()
+  await waitFor(() => expect(signal.aborted).toBe(true))
+  const replacement = container.querySelector('video')
+  if (action === 'replace') expect(replacement).toBeInTheDocument()
+  else expect(replacement).toBeNull()
+  await act(async () => finish())
+  expect(container.querySelector('video')).toBe(replacement)
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 test('unknown lifetime detail refusal remains visible and never sends deletion', async () => {
   api.detail.mockRejectedValueOnce(new Error('This recording has no verified lifetime precondition. Deletion is unavailable.'))
@@ -256,7 +306,7 @@ test.each(['present', 'removed'])('checks playback failure and refreshes a cache
   expect(video.getAttribute('src')).toBe('/api/timelapses/17/stream' + (original === 'present' ? '' : '?version=%22exact%22'))
   fireEvent.error(video)
   expect(await screen.findByRole('alert')).toHaveTextContent('archive folder is offline')
-  expect(api.check).toHaveBeenCalledWith(17, undefined, original === 'present' ? undefined : '"exact"')
+  expect(api.check).toHaveBeenCalledWith(17, expect.any(AbortSignal), original === 'present' ? undefined : '"exact"')
   await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
 })
 
