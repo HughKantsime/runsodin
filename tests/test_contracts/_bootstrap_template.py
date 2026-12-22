@@ -32,16 +32,25 @@ def _schema_modules():
             if name in helpers or name.startswith('core.schema.migrations.')}
 
 
-def _constant_snapshot(value):
+def _freeze(value):
     # Freeze every level so in-place edits cannot also change the saved snapshot.
+    # Members are counted, so two unequal members that print alike stay two.
     if isinstance(value, dict):
-        return type(value), frozenset((_constant_snapshot(k), _constant_snapshot(v))
-                                      for k, v in value.items())
+        return type(value), frozenset(Counter((_freeze(k), _freeze(v))
+                                              for k, v in value.items()).items())
     if isinstance(value, (set, frozenset)):
-        return type(value), frozenset(map(_constant_snapshot, value))
+        return type(value), frozenset(Counter(map(_freeze, value)).items())
     if isinstance(value, (list, tuple)):
-        return type(value), tuple(map(_constant_snapshot, value))
+        return type(value), tuple(map(_freeze, value))
     return repr(value)
+
+
+def _constant_snapshot(value):
+    try:
+        return _freeze(value)
+    except (RecursionError, TypeError):
+        # A cycle or an unhashable type: the whole value as text, order included.
+        return repr(value)
 
 
 def _mutable_constants(module):
