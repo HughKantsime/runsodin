@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   canAccessPage,
   canDo,
@@ -14,9 +14,26 @@ function response(body: unknown, ok = true): Response {
   return { ok, json: async () => body } as Response
 }
 
+function watchPrincipal() {
+  const changed = vi.fn(() => getCurrentUser())
+  window.addEventListener(PRINCIPAL_CHANGED, changed)
+  onTestFinished(() => window.removeEventListener(PRINCIPAL_CHANGED, changed))
+  return changed
+}
+
+function slowDeletion() {
+  const request = { onsuccess: null as (() => void) | null }
+  const databases = vi.fn().mockResolvedValueOnce([{ name: 'private' }]).mockResolvedValue([])
+  vi.stubGlobal('indexedDB', { databases, deleteDatabase: () => request })
+  return { request, databases }
+}
+
 
 describe('in-memory permission state', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   beforeEach(async () => {
     window.localStorage.clear()
@@ -76,15 +93,9 @@ describe('in-memory permission state', () => {
     expect(window.localStorage.getItem('odin-theme')).toBe('light')
   })
 
-  it('announces sign-out once after the last IndexedDB deletion succeeds', async ({ onTestFinished }) => {
-    const request = { onsuccess: null as (() => void) | null }
-    vi.stubGlobal('indexedDB', {
-      databases: async () => [{ name: 'private' }],
-      deleteDatabase: () => request,
-    })
-    const changed = vi.fn()
-    window.addEventListener(PRINCIPAL_CHANGED, changed)
-    onTestFinished(() => window.removeEventListener(PRINCIPAL_CHANGED, changed))
+  it('announces sign-out once after the last IndexedDB deletion succeeds', async () => {
+    const { request } = slowDeletion()
+    const changed = watchPrincipal()
 
     const clearing = clearSensitiveBrowserState()
     await vi.waitFor(() => expect(request.onsuccess).toBeTypeOf('function'))
@@ -94,15 +105,155 @@ describe('in-memory permission state', () => {
     expect(changed).toHaveBeenCalledOnce()
   })
 
-  it('announces sign-out once even when the purge rejects', async ({ onTestFinished }) => {
+  it('deletes every database and announces once before rethrowing a cache listing error', async () => {
     const error = new Error('Cache Storage unavailable')
     vi.stubGlobal('caches', { keys: vi.fn().mockRejectedValue(error) })
-    const changed = vi.fn()
-    window.addEventListener(PRINCIPAL_CHANGED, changed)
-    onTestFinished(() => window.removeEventListener(PRINCIPAL_CHANGED, changed))
+    const deleteDatabase = vi.fn(() => {
+      const request = { onsuccess: null as (() => void) | null }
+      queueMicrotask(() => request.onsuccess!())
+      return request
+    })
+    vi.stubGlobal('indexedDB', { databases: async () => [{ name: 'a' }, { name: 'b' }], deleteDatabase })
+    const changed = watchPrincipal()
 
     await expect(clearSensitiveBrowserState()).rejects.toBe(error)
+    expect(deleteDatabase.mock.calls).toEqual([['a'], ['b']])
     expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('waits for slow cache deletions and reports the first error even if IndexedDB also fails', async () => {
+    vi.useFakeTimers()
+    const error = new Error('Cannot delete cache')
+    let finish!: () => void
+    const slow = new Promise<void>(resolve => { finish = resolve })
+    vi.stubGlobal('caches', {
+      keys: async () => ['failed', 'slow'],
+      delete: vi.fn().mockRejectedValueOnce(error).mockReturnValueOnce(slow),
+    })
+    const databases = vi.fn().mockRejectedValue(new Error('Cannot list databases'))
+    vi.stubGlobal('indexedDB', { databases })
+    const changed = watchPrincipal()
+    const settled = vi.fn()
+    const clearing = clearSensitiveBrowserState().finally(settled)
+    const rejected = expect(clearing).rejects.toBe(error)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+    finish()
+    await rejected
+    expect(databases).toHaveBeenCalledOnce()
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('queues a failing clear behind an earlier IndexedDB deletion', async () => {
+    vi.useFakeTimers()
+    const { request, databases } = slowDeletion()
+    const error = new Error('Cannot list caches')
+    const keys = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(error)
+    vi.stubGlobal('caches', { keys })
+    const changed = watchPrincipal()
+    const first = clearSensitiveBrowserState()
+    const second = expect(clearSensitiveBrowserState()).rejects.toBe(error)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(keys).toHaveBeenCalledOnce()
+    expect(changed).not.toHaveBeenCalled()
+    request.onsuccess!()
+    await Promise.all([first, second])
+    expect(databases).toHaveBeenCalledTimes(2)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('announces and releases the refresh at five seconds if a deletion never settles', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response({}))
+      .mockReturnValueOnce(new Promise<Response>(() => {})))
+    await refreshPermissions(response({ username: 'member', role: 'viewer' }))
+    expect(getCurrentUser()).not.toBeNull()
+    slowDeletion()
+    const changed = watchPrincipal()
+    const settled = vi.fn()
+    const refresh = refreshPermissions(response({}))
+    refresh.then(settled)
+    const clearing = clearSensitiveBrowserState()
+    expect(getCurrentUser()).toBeNull()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(getCurrentUser()).toBeNull()
+    expect(changed).not.toHaveBeenCalled()
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(settled).toHaveBeenCalledExactlyOnceWith(null)
+    expect(changed).toHaveBeenCalledOnce()
+    expect(getCurrentUser()).toBeNull()
+    await clearing
+  })
+
+  it('ignores a successful in-flight refresh until sign-out settles it with null', async () => {
+    vi.useFakeTimers()
+    const { request } = slowDeletion()
+    const changed = watchPrincipal()
+    let finish!: (value: Response) => void
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response({ username: 'member', role: 'viewer' }))
+      .mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve })))
+    const settled = vi.fn()
+    const refresh = refreshPermissions()
+    refresh.then(settled)
+    const clearing = clearSensitiveBrowserState()
+    await vi.advanceTimersByTimeAsync(0)
+    finish(response({ page_access: { jobs: ['viewer'] } }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getCurrentUser()).toBeNull()
+    expect(settled).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+    request.onsuccess!()
+    await clearing
+    expect(await refresh).toBeNull()
+    expect(getCurrentUser()).toBeNull()
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('queues exactly one further clear for a 401 refresh started during sign-out', async () => {
+    vi.useFakeTimers()
+    const { request, databases } = slowDeletion()
+    const changed = watchPrincipal()
+    const clearing = clearSensitiveBrowserState()
+    await vi.advanceTimersByTimeAsync(0)
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(response({})))
+    const settled = vi.fn()
+    const refresh = refreshPermissions()
+    refresh.then(settled)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+    request.onsuccess!()
+    await clearing
+    expect(await refresh).toBeNull()
+    expect(databases).toHaveBeenCalledTimes(2)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(getCurrentUser()).toBeNull()
+  })
+
+  it('keeps a valid session refreshed during sign-out when the late event fires', async () => {
+    vi.useFakeTimers()
+    const { request } = slowDeletion()
+    const changed = watchPrincipal()
+    const clearing = clearSensitiveBrowserState()
+    await vi.advanceTimersByTimeAsync(0)
+    const user = { username: 'member', role: 'viewer' }
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response(user))
+      .mockResolvedValueOnce(response({ page_access: { jobs: ['viewer'] } })))
+    await refreshPermissions()
+    expect(getCurrentUser()).toMatchObject(user)
+    expect(changed).toHaveBeenCalledOnce()
+    request.onsuccess!()
+    await clearing
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(changed).toHaveLastReturnedWith(expect.objectContaining(user))
+    expect(getCurrentUser()).toMatchObject(user)
+    expect(canAccessPage('jobs')).toBe(true)
   })
 
   it('keeps the protected route refresh pending until an expired session is purged', async () => {
