@@ -68,7 +68,7 @@ export async function clearSensitiveBrowserState(): Promise<void> {
 }
 
 async function purgeWithTimeout(): Promise<void> {
-  let timer: ReturnType<typeof setTimeout>
+  let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, PURGE_WAIT_MS) })
   try {
     // Stop waiting if a store hangs, leaving its deletion requests in flight.
@@ -82,8 +82,11 @@ async function purgeBrowserStores(): Promise<void> {
   if (typeof window === 'undefined') return
   const errors: unknown[] = []
   const recordError = (error: unknown) => { errors.push(error) }
-  await purgeCaches(recordError).catch(recordError)
-  await purgeIndexedDB().catch(recordError)
+  // Start both together: a cache step that hangs must not keep the databases from being deleted.
+  const caches = purgeCaches(recordError).catch(recordError)
+  const databases = purgeIndexedDB().catch(recordError)
+  await caches
+  await databases
   if (errors.length) throw errors[0]
 }
 

@@ -187,6 +187,25 @@ describe('in-memory permission state', () => {
     await clearing
   })
 
+  it('still deletes every database when the cache listing never answers', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('caches', { keys: () => new Promise(() => {}), delete: vi.fn() })
+    const deleteDatabase = vi.fn(() => {
+      const request = { onsuccess: null as (() => void) | null }
+      queueMicrotask(() => request.onsuccess?.())
+      return request
+    })
+    vi.stubGlobal('indexedDB', { databases: vi.fn().mockResolvedValue([{ name: 'private' }, { name: 'other' }]), deleteDatabase })
+    const changed = watchPrincipal()
+    const clearing = clearSensitiveBrowserState()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(deleteDatabase.mock.calls).toEqual([['private'], ['other']])
+    expect(changed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(changed).toHaveBeenCalledOnce()
+    await clearing
+  })
+
   it('ignores a successful in-flight refresh until sign-out settles it with null', async () => {
     vi.useFakeTimers()
     const { request } = slowDeletion()
