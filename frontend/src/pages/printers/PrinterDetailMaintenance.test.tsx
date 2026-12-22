@@ -26,7 +26,7 @@ function mount(role = 'admin', licensed = true) {
   </MemoryRouter></QueryClientProvider>)
 }
 
-it('plans maintenance next to the hold, lists the next window for this printer and cancels it', async () => {
+it('plans maintenance next to the hold, lists every planned window of this printer and cancels one', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2099-07-02T10:00:00Z'))
   const row = { id: 21, printer_id: 4, org_id: null, reserved_for_user_id: null, can_cancel: true,
@@ -57,8 +57,10 @@ it('plans maintenance next to the hold, lists the next window for this printer a
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(fetchAPI).toHaveBeenCalledWith('/printers/4/reservations', { method: 'POST',
     body: JSON.stringify({ starts_at: row.starts_at, ends_at: row.ends_at, note: '' }) })
-  expect(screen.getAllByText(/Maintenance ·/)).toHaveLength(1)
-  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+  // Both windows of this printer are listed; only the one this admin may cancel has the action.
+  await waitFor(() => expect(screen.getAllByText(/Maintenance ·/)).toHaveLength(2))
+  expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull())
   expect(fetchAPI).toHaveBeenCalledWith('/printers/reservations/21', { method: 'DELETE' })
 })

@@ -183,10 +183,8 @@ export default function PrinterDetail() {
         />
       </div>
 
-      <div className="flex flex-wrap items-start gap-2">
-        <MaintenanceBanner printerId={Number(id)} editable />
-        <PlannedMaintenance printer={printer} />
-      </div>
+      <MaintenanceBanner printerId={Number(id)} editable />
+      <PlannedMaintenance printer={printer} />
       <AvailableHours key={`hours-${id}`} printerId={Number(id)} />
       <PowerBlockerCard key={id} printerId={Number(id)} />
 

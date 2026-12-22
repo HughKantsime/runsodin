@@ -35,20 +35,22 @@ function MaintenanceControls({ printer }: { printer: Printer }) {
     },
     refetchInterval: 30000,
   })
-  const next = reservations.data?.find(row => row.printer_id === printer.id && isMaintenance(row))
+  const planned = reservations.data?.filter(row => row.printer_id === printer.id && isMaintenance(row)) ?? []
   const cancel = useMutation({
     mutationFn: (id: number) => timeline.cancelReservation(id),
     onSuccess: () => Promise.all(['timeline', 'jobs'].map(key => client.invalidateQueries({ queryKey: [key] }))),
   })
-  return <div className="min-w-0 space-y-2 text-sm">
+  return <div className="my-2 min-w-0 space-y-2 text-sm">
     <Button type="button" disabled={!zone || reservations.isPending} onClick={() => setAt(Date.now())}>{t('maintenance.plan')}</Button>
     {!zone && !farm.isPending && <p role="alert">{t('jobTime.load_failed')} <Button onClick={() => farm.refetch()}>{t('common.retry')}</Button></p>}
     {reservations.isError && <p role="alert">{requestMessage(reservations.error, t)} <Button onClick={() => reservations.refetch()}>{t('common.retry')}</Button></p>}
-    {zone && next && <p>
-      {t('maintenance.title')} · {reservationTimes(next, zone)}{' '}
-      {next.can_cancel && <Button type="button" size="sm" variant="ghost" disabled={cancel.isPending}
-        onClick={() => cancel.mutate(next.id)}>{t('common.cancel')}</Button>}
-    </p>}
+    {zone && planned.length > 0 && <ul className="space-y-1">
+      {planned.map(row => <li key={row.id}>
+        {t('maintenance.title')} · {reservationTimes(row, zone)}{row.note ? ` · ${row.note}` : ''}{' '}
+        {row.can_cancel && <Button type="button" size="sm" variant="ghost" disabled={cancel.isPending}
+          onClick={() => cancel.mutate(row.id)}>{t('common.cancel')}</Button>}
+      </li>)}
+    </ul>}
     {cancel.isError && <p role="alert">{requestMessage(cancel.error, t)}</p>}
     {at !== null && zone && createPortal(<ReservationDrawer selection={{ at }} printer={printer}
       zone={zone} maintenanceOnly close={() => setAt(null)} />, document.body)}

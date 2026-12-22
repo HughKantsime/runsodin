@@ -80,7 +80,7 @@
     "frontend/src/pages/printers/CameraDetail.tsx": "27e702a6e7dd51f4fce42063bc53dc4958fb84527794708997470488ca02d90e",
     "frontend/src/pages/printers/Cameras.tsx": "56bf35bf2f45b41533b5e141bf8a52246b2cff775e9ecdd54121ae2aed8bcfe2",
     "frontend/src/pages/printers/Maintenance.tsx": "dbf08f68202130808614eefcf723e18aab7257d66336e05947783df340a13168",
-    "frontend/src/pages/printers/PrinterDetail.tsx": "84ca7bcad08e592d769baec9a48d9e2ab6f01252aa100198291a57fa3d3562d1",
+    "frontend/src/pages/printers/PrinterDetail.tsx": "ae2841ec1e3dc903f0c59cad38717fc21707c709042f9d3a8532c59241d9791c",
     "frontend/src/pages/printers/Printers.tsx": "7e16ddc8c273791a37a1c78c4e6ee0547132cf3233880aabdd7ee4d98c2dd147",
     "frontend/src/pages/vision/Detections.tsx": "42d8e0df6aa50b891c091be29c01057409af531a9df2526a775723cfe687f521"
   },

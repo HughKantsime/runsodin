@@ -114,7 +114,10 @@ def start_conflict(db, printer_id, job, now, hours):
 
 
 def holder(row):
-    return row.username or row.org_name or "maintenance"
+    # No person and no organisation is a maintenance window. A name that cannot be read is not.
+    if row.reserved_for_user_id is None and row.org_id is None:
+        return "maintenance"
+    return row.username or row.org_name or "a scheduled event"
 
 
 def end_clock(row, zone, now):
