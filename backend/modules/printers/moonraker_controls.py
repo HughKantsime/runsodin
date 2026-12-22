@@ -73,15 +73,17 @@ def _inside_deadline(record):
     return datetime.now(timezone.utc) < datetime.fromisoformat(record["deadline_at"])
 
 
-def enrich_controls(db, printers):
+def enrich_controls(db, printers, settings=None):
     keys = {_key(p.id): p for p in printers if p.api_type == "moonraker"}
     for printer in keys.values():
         printer.pending_control = None
-    if keys:
+    if keys and settings is None:
         rows = db.execute(text("SELECT key, CAST(value AS TEXT) FROM system_config WHERE key IN :keys")
                           .bindparams(bindparam("keys", expanding=True)), {"keys": list(keys)})
-        for key, value in rows.all():
-            record = _decode(db, key, value)
+        settings = dict(rows.all())
+    for key in keys:
+        if key in settings:
+            record = _decode(db, key, settings[key])
             if record and not record["awaiting_reply"] and _inside_deadline(record):
                 keys[key].pending_control = public_record(record)
     return printers

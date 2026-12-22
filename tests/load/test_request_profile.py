@@ -70,15 +70,20 @@ def test_sql_events_count_errors_and_remove_listeners():
 
 
 @pytest.mark.parametrize("sequential", [False, True])
-def test_real_asgi_layers_and_thread_sql_add_up_per_request(sequential):
+@pytest.mark.parametrize("sync", [False, True])
+def test_real_asgi_layers_and_thread_sql_add_up_per_request(sequential, sync):
     app = FastAPI()
     profile = Profile(sequential=sequential)
     engine = create_engine("sqlite:///:memory:")
 
-    async def authenticate():
+    def get_current_user():
         with engine.connect() as connection:
             return connection.execute(text("SELECT 1")).scalar_one()
 
+    async def asynchronous():
+        return get_current_user()
+
+    authenticate = get_current_user if sync else asynchronous
     dependencies = SimpleNamespace(authenticate=authenticate)
 
     @app.middleware("http")
@@ -124,6 +129,7 @@ def test_real_asgi_layers_and_thread_sql_add_up_per_request(sequential):
             assert layers["response_serialization"] > 0
             assert layers["middleware.headers"] > 0
             assert layers["auth.user_resolution"] > 0
+            assert ("auth.user_resolution.thread_handoff" in layers) == sync
             assert sample.sql_by_layer["auth.user_resolution"] > 0
             assert sample.statements == (2 if sample.category == "jobs" else 1)
             if sequential:
@@ -138,6 +144,24 @@ def test_real_asgi_layers_and_thread_sql_add_up_per_request(sequential):
     assert app.middleware_stack is None
     assert app.routes[-1].dependant.call is permissions
     assert app.routes[-1].dependant.dependencies[0].call is authenticate
+
+
+def test_signed_workload_splits_user_resolution_and_identifies_sql_owners():
+    from ops.edu_readiness import request_profile
+
+    child = subprocess.run([sys.executable, "-B", request_profile.__file__, "--sequential", "--smoke",
+                            "--format", "json"], capture_output=True, text=True, timeout=120)
+    assert child.returncode == 0, child.stderr
+    result = json.loads(child.stdout)
+    row = result["mean"]["printers"]
+    layers = row["layers_ms"]
+    for name in ("jwt_token", "jwt_payload", "blacklist_lookup", "user_lookup", "principal", "audit_actor"):
+        assert layers[f"auth.user_resolution.{name}"] > 0
+    for name in ("blacklist_lookup", "user_lookup"):
+        assert row["sql_by_layer_ms"][f"auth.user_resolution.{name}"] > 0
+    assert layers["auth.user_resolution"] > 0
+    assert sum(layers.values()) == pytest.approx(row["total_ms"])
+    assert not result["warmup"]["errors"] and not result["runs"][0]["errors"]
 
 
 def test_sequential_middleware_excludes_call_next_and_suspension():
@@ -256,6 +280,9 @@ def test_statement_trace_preserves_order_callers_and_omits_parameters():
         assert all(row["source"].endswith("test_request_profile.py:issue_sql") for row in sample.sql_trace)
         assert sample.statements == len(sample.sql_trace)
         assert "synthetic-private-value" not in json.dumps(sample.sql_trace)
+        from ops.edu_readiness.request_profile_layers import statement_groups
+        source = sample.sql_trace[0]["source"]
+        assert statement_groups(sample.sql_trace * 2) == {f"SELECT | {source}": 2, f"missing_table | {source}": 2}
         with profile.database(engine), profile.request("jobs"):
             issue_sql()
         assert profile.samples[1].sql_trace is None

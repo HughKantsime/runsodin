@@ -51,12 +51,13 @@ def set_farm_timezone(db: Session, name: str | None) -> str | None:
     return name
 
 
-def farm_zone_source(db: Session) -> tuple[str, str]:
+def farm_zone_source(db: Session, *, settings=None) -> tuple[str, str]:
     """(IANA name, rule that gave it): "setting", "quiet_hours", "server" or "utc"."""
-    saved = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
-        SystemConfig.key.in_((FARM_TIMEZONE_KEY, BLACKOUT_KEY))).all())
-    quiet = saved.get(BLACKOUT_KEY)
-    setting = saved.get(FARM_TIMEZONE_KEY)
+    if settings is None:
+        settings = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
+            SystemConfig.key.in_((FARM_TIMEZONE_KEY, BLACKOUT_KEY))).all())
+    quiet = settings.get(BLACKOUT_KEY)
+    setting = settings.get(FARM_TIMEZONE_KEY)
     return resolve_farm_zone(setting if isinstance(setting, str) and setting else None,
                              (quiet.get("timezone") or None) if isinstance(quiet, dict) else None)
 

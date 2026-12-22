@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The printers list reads its settings once per request instead of six times.
+
 ## [2.13.0] - 2026-12-21
 
 

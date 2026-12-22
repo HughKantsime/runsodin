@@ -1,4 +1,5 @@
 """Installation-wide ordering of otherwise eligible print jobs."""
+import json
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -25,8 +26,11 @@ QUEUE_ORDER_SQL = _QUEUE_ORDER.format(job="j")
 ORM_QUEUE_ORDER = text(_QUEUE_ORDER.format(job="jobs"))
 
 
-def get_job_order(db):
-    value = db.execute(select(SystemConfig.value).where(SystemConfig.key == KEY)).scalar_one_or_none()
+def get_job_order(db, *, settings=None):
+    if settings is None:
+        value = db.execute(select(SystemConfig.value).where(SystemConfig.key == KEY)).scalar_one_or_none()
+    else:
+        value = json.loads(settings.get(KEY, 'null'))
     return value if value in ("shortest_first", "attended_finish") else "queue"
 
 
@@ -56,15 +60,15 @@ class JobOrder(NamedTuple):
     standing: Callable[[datetime, float | None, int | None], float] | None = None
 
 
-def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=None, print_plan=None):
+def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=None, print_plan=None, settings=None):
     """Resolve once per batch. Keep the saved choice across license and hours changes."""
-    mode = mode or get_job_order(db)
+    mode = mode or get_job_order(db, settings=settings)
     if print_plan is None:
-        print_plan = real_print_times.load(db, printer_ids) if printer_ids else real_print_times.Plan()
+        print_plan = real_print_times.load(db, printer_ids, settings=settings) if printer_ids else real_print_times.Plan()
     if mode != "attended_finish":
         return JobOrder(mode, print_plan)
     from license_manager import get_license
-    from core.attended_hours import get_attended_hours, printer_ready_at
+    from core.attended_hours import attendance_setting_keys, get_attended_hours, printer_ready_at
     from core.farm_time import farm_zone_source
 
     if not get_license().has_feature(mode):
@@ -72,8 +76,12 @@ def load_job_order(db, now, *, hours=None, zone=None, mode=None, printer_ids=Non
     if hours is None:
         # Dispatch holds a Connection, while Start next and plate-clear use a Session.
         with (nullcontext(db) if isinstance(db, Session) else Session(bind=db)) as session:
-            hours = get_attended_hours(session, now=now)
-            zone = farm_zone_source(session)[0]
+            saved = None
+            if settings is not None:
+                # The printer snapshot keeps raw text so malformed telemetry can be ignored.
+                saved = {key: json.loads(settings[key]) for key in attendance_setting_keys() if key in settings}
+            hours = get_attended_hours(session, now=now, settings=saved)
+            zone = farm_zone_source(session, settings=saved)[0]
     if not hours.get("enabled"):
         return JobOrder("queue", print_plan)
 

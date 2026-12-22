@@ -109,7 +109,8 @@ class Plan:
         return max(1, int(count) if self.times is None else ceil(round(count, 10)))
 
 
-def load(db, printer_ids, *, history=None):
-    if not enabled(db) or not auto_plan.licensed():
+def load(db, printer_ids, *, history=None, settings=None):
+    use_history = enabled(db) if settings is None else settings.get(KEY) == "true"
+    if not use_history or not auto_plan.licensed():
         return Plan()
     return Plan(history if history is not None else factors(db, printer_ids))

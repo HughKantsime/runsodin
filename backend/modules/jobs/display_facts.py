@@ -42,7 +42,7 @@ def _recovery_printers(db, printers, actor):
     return result
 
 
-def enrich_job_facts(db, jobs, actor, *, include_next=False):
+def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
     """Display facts for already-visible jobs: nozzle/slot selections and what each job waits for."""
     from sqlalchemy import or_
     from modules.printers.models import Printer
@@ -130,8 +130,8 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False):
     from core.farm_time import farm_zone_source
     from modules.printers.services import running_job_ends
 
-    attended_cfg = get_attended_hours(db)
-    zone_name = farm_zone_source(db)[0]
+    attended_cfg = get_attended_hours(db, settings=settings)
+    zone_name = farm_zone_source(db, settings=settings)[0]
     printing_pairs = [
         (j.id, j.printer_id)
         for j in jobs

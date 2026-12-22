@@ -64,14 +64,14 @@ def list_printers(
     if active_only:
         query = query.filter(Printer.is_active.is_(True))
 
-    printers = query.order_by(Printer.display_order, Printer.id).all()
-    if tag:
-        printers = [p for p in printers if p.tags and tag in p.tags]
-    enrich_live_values(db, printers, current_user)
-    enrich_controls(db, printers)
-    enrich_response_opt_ins(db, printers)
-    return enrich_printers(enrich_printer_facts(db, enrich_maintenance(db, enrich_catalogue_slots(db, name_printers(db, printers, current_user), current_user)), current_user))
-
+    from modules.printers.fleet_status import printer_list_rows
+    printers, settings = printer_list_rows(query, tag)
+    enrich_live_values(db, printers, current_user, settings)
+    enrich_controls(db, printers, settings)
+    enrich_response_opt_ins(db, printers, settings)
+    rows = enrich_catalogue_slots(db, name_printers(db, printers, current_user), current_user)
+    enrich_maintenance(db, rows, settings)
+    return enrich_printers(enrich_printer_facts(db, rows, current_user, settings=settings))
 
 @router.get("/printers/tags", tags=["Printers"])
 def list_all_tags(db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:printers"))):

@@ -81,15 +81,16 @@ def _read_snapshot(raw, created_at):
         return {}
 
 
-def enrich_live_values(db, printers, actor):
+def enrich_live_values(db, printers, actor, settings=None):
     targets = {cache_key(p.id): p for p in printers}
     if not targets:
         return
-    rows = db.execute(select(SystemConfig.key, cast(SystemConfig.value, Text)).where(SystemConfig.key.in_(targets)))
-    stored = dict(rows.all())
-    restricted = bool(stored) and any_read_restrictions(db)
+    if settings is None:
+        rows = db.execute(select(SystemConfig.key, cast(SystemConfig.value, Text)).where(SystemConfig.key.in_(targets)))
+        settings = dict(rows.all())
+    restricted = any(key in settings for key in targets) and any_read_restrictions(db)
     for key, printer in targets.items():
-        record = _read_snapshot(stored[key], printer.created_at) if key in stored else {}
+        record = _read_snapshot(settings[key], printer.created_at) if key in settings else {}
         data = printer_status(db, printer.id, actor, record) if restricted and record else record
         for wire, field in LIVE_FIELDS.items():
             setattr(printer, field, data.get(wire))

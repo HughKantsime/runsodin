@@ -173,9 +173,12 @@ def _coerce(raw) -> dict:
     return value
 
 
-def _read_store(db) -> dict:
+def _read_store(db, settings=None) -> dict:
     """``db`` is a Session or a Connection."""
-    raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
+    if settings is None:
+        raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
+    else:
+        raw = settings.get(CONFIG_KEY)
     return {} if raw is None else _coerce(raw)
 
 
@@ -185,10 +188,10 @@ def _entry_enabled(store, printer_id, api_type, name, flag='enabled'):
             and name is not None and entry.get('name') == name)
 
 
-def enrich_response_opt_ins(db, printers):
+def enrich_response_opt_ins(db, printers, settings=None):
     """Read the opt-in flags from one snapshot for this response."""
     try:
-        store = _read_store(db) if any(opt_in_applies(p.api_type) for p in printers) else {}
+        store = _read_store(db, settings) if any(opt_in_applies(p.api_type) for p in printers) else {}
     except Exception:
         store = {}  # Fail closed on an unreadable store.
     for p in printers:

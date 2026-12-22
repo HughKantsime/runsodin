@@ -210,7 +210,11 @@ def list_jobs(
     from modules.jobs.display_facts import enrich_job_facts
     # list_job_rows applies the controlled job predicate before paging, including on the floor.
     jobs = name_jobs(db, rows, current_user, visibility_checked=True)
-    return enrich_job_facts(db, jobs, current_user, include_next=include_next)
+    from core.attended_hours import attendance_setting_keys
+    from core.models import SystemConfig
+    settings = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
+        SystemConfig.key.in_(attendance_setting_keys())).all())
+    return enrich_job_facts(db, jobs, current_user, include_next=include_next, settings=settings)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, tags=["Jobs"])

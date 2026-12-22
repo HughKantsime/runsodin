@@ -97,16 +97,18 @@ def is_blackout_time(
     return blackout_start <= minutes < blackout_end
 
 
-def read_blackout_config(db_or_conn) -> tuple[str, str, str | None]:
+def read_blackout_config(db_or_conn, *, saved=None) -> tuple[str, str, str | None]:
     """Read (start, end, timezone) using either an ORM Session or a SQLAlchemy Connection."""
-    row = db_or_conn.execute(
-        text("SELECT value FROM system_config WHERE key = :key"),
-        {"key": BLACKOUT_KEY},
-    ).fetchone()
-    if row is None:
+    if saved is None:
+        row = db_or_conn.execute(
+            text("SELECT value FROM system_config WHERE key = :key"),
+            {"key": BLACKOUT_KEY},
+        ).fetchone()
+        saved = {} if row is None else {BLACKOUT_KEY: row[0]}
+    if BLACKOUT_KEY not in saved:
         start, end, tz_name = settings.blackout_start, settings.blackout_end, None
     else:
-        raw = row[0]
+        raw = saved[BLACKOUT_KEY]
         value = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(value, dict):
             raise ValueError("Invalid quiet-hours window")
@@ -115,9 +117,9 @@ def read_blackout_config(db_or_conn) -> tuple[str, str, str | None]:
     return check_blackout_clock(start), check_blackout_clock(end), tz_name
 
 
-def is_in_quiet_hours(db_or_conn, now: datetime | None = None) -> bool:
+def is_in_quiet_hours(db_or_conn, now: datetime | None = None, saved=None) -> bool:
     """True when ``now`` (UTC) falls inside the saved scheduler quiet hours."""
-    start, end, tz_name = read_blackout_config(db_or_conn)
+    start, end, tz_name = read_blackout_config(db_or_conn, saved=saved)
     ref = datetime.now(timezone.utc) if now is None else now
     return is_blackout_time(ref, start, end, tz_name)
 

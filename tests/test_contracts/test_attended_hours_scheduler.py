@@ -661,6 +661,27 @@ def test_read_side_finish_and_deadline_fields_on_list_detail_and_timeline(review
     assert slots_by_id[954]["deadline_state"] is None
 
 
+def test_job_list_uses_quiet_hours_zone_until_a_farm_zone_is_saved(review_db, monkeypatch):
+    from core.registry import registry
+    from modules.organizations.services import EducationPolicyService
+
+    monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
+    set_blackout(review_db, "23:00", "05:00", "America/New_York")
+    set_attended_hours(review_db, {"enabled": True, "weekly": {"mon": [["08:00", "10:00"]]}})
+    _add_job(review_db, 951, status="scheduled", start=datetime(2026, 10, 12, 12))
+    client = _jobs_and_timeline_client(review_db)
+
+    def attended():
+        response = client.get("/api/jobs?limit=500")
+        assert response.status_code == 200
+        return next(job["finish_attended"] for job in response.json() if job["id"] == 951)
+
+    assert attended() is True  # 13:00 UTC is 09:00 in New York.
+    set_farm_timezone(review_db, "UTC")
+    review_db.commit()
+    assert attended() is False
+
+
 def test_printing_job_uses_live_remaining_time_for_finish_facts(review_db, monkeypatch):  # noqa: F811
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService

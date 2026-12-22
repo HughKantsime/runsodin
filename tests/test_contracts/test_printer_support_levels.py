@@ -514,24 +514,54 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
 
     views_20, stmts_20 = count_statements()
     assert len(views_20) == 20
-    # 19 since F40: the last-print outcome is read for the whole fleet in one statement (not per printer).
-    # 20 since B135: the installation's job order is read once for the plate-clear preview.
-    # 21 since F36: AMS drying is read for the whole fleet in one statement.
-    # 20 since F56: the job order is read only when a job waits; none does here.
-    assert len(stmts_20) == len(stmts_2) == 20
+    # The printer read includes the settings for every card, including gated types.
+    assert len(stmts_20) == len(stmts_2) == 14
+    assert sum('system_config' in sql.lower() for sql in stmts_20) == 1
     assert all(not v.experimental_actions_enabled for v in views_20)
 
     # Request-scoped read for gated types: a setting change shows on the next request without process cache.
     graph.execute(text("UPDATE printers SET api_type='elegoo' WHERE id IN (9, 10)"))
     graph.commit()
     views_gated_off, stmts_gated_off = count_statements()
-    assert len(stmts_gated_off) == len(stmts_2) + 1
+    assert len(stmts_gated_off) == len(stmts_2)
     assert not next(v for v in views_gated_off if v.id == 9).experimental_actions_enabled
     opt_in(graph, 9)
     views_gated_on, stmts_gated_on = count_statements()
-    assert len(stmts_gated_on) == len(stmts_2) + 1
+    assert len(stmts_gated_on) == len(stmts_2)
     assert next(v for v in views_gated_on if v.id == 9).experimental_actions_enabled
     assert not next(v for v in views_gated_on if v.id == 10).experimental_actions_enabled
+
+
+def test_filtered_list_shares_settings_with_waiting_job_selection(graph):
+    from sqlalchemy import event
+    from core.models import SystemConfig
+    from core.printer_maintenance import maintenance_key
+    from modules.jobs.scheduler_job_order import set_job_order
+    from modules.printers.routes_crud import list_printers
+
+    graph.execute(text("UPDATE printers SET org_id=1, shared=FALSE, tags='[]', is_active=TRUE WHERE id IN (9,10)"))
+    graph.execute(text("""UPDATE printers SET api_type='elegoo', tags='["lab"]' WHERE id=10"""))
+    graph.add(SystemConfig(key=maintenance_key(10), value={'state': 'hold', 'note': 'Inspection'}))
+    graph.execute(text("INSERT INTO jobs(id,item_name,printer_id,charged_to_org_id,status,priority,quantity,duration_hours) "
+                       "VALUES(:id,'Box',10,1,'waiting_plate_clear',1,1,:hours)"),
+                  [{'id': 801, 'hours': 3}, {'id': 802, 'hours': 1}])
+    set_job_order(graph, 'shortest_first')
+    opt_in(graph, 10)
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        if 'system_config' in statement.lower():
+            statements.append(statement)
+
+    event.listen(graph.get_bind(), 'before_cursor_execute', record)
+    try:
+        printer, = list_printers(tag='lab', current_user=USER, db=graph)
+    finally:
+        event.remove(graph.get_bind(), 'before_cursor_execute', record)
+    assert len(statements) == 1
+    assert printer.id == 10 and printer.experimental_actions_enabled
+    assert printer.maintenance['note'] == 'Inspection'
+    assert printer.plate_clear['releases_job']['id'] == 802
 
 
 def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, review_db):

@@ -14,6 +14,43 @@ from modules.printers.printer_models import printer_rack
 from modules.printers.schemas import FilamentSlotResponse
 
 
+def printer_list_rows(query, tag):
+    """Keep monitor evidence and state in one snapshot, including under READ COMMITTED."""
+    from sqlalchemy import String, Text, and_, cast, func, or_
+    from sqlalchemy.orm import defer
+    from sqlalchemy.orm.attributes import set_committed_value
+    from core.attended_hours import attendance_setting_keys
+    from core.models import SystemConfig
+    from core.printer_display_facts import ATTENTION_PREFIX, cache_key, plate_clear_key
+    from core.printer_live_values import cache_key as live_key
+    from core.printer_maintenance import maintenance_key
+    from modules.jobs.services import JOB_ORDER_KEY, real_print_times
+    from modules.printers.models import Printer
+    from modules.printers.moonraker_controls import _key as control_key
+    from modules.printers.support_levels import CONFIG_KEY
+
+    # Join each setting once. Attach installation-wide keys to just one visible
+    # row, before applying the same Python tag membership test as the list.
+    first_id = query.with_entities(func.min(Printer.id)).correlate(None).scalar_subquery()
+    suffix = cast(Printer.id, String)
+    keys = [key('') + suffix for key in (live_key, cache_key, maintenance_key, plate_clear_key, control_key)]
+    keys.append(ATTENTION_PREFIX + suffix)
+    fixed = (CONFIG_KEY, JOB_ORDER_KEY, real_print_times.KEY, *attendance_setting_keys())
+    match = or_(SystemConfig.key.in_(keys), and_(Printer.id == first_id, SystemConfig.key.in_(fixed)))
+    rows = (query.options(defer(Printer._attention_evidence))
+            .outerjoin(SystemConfig, match).add_columns(SystemConfig.key, cast(SystemConfig.value, Text))
+            .order_by(Printer.display_order, Printer.id))
+    printers, settings = {}, {}
+    for printer, key, value in rows:
+        if key is not None:
+            settings[key] = value
+        if not tag or (printer.tags and tag in printer.tags):
+            printers[printer.id] = printer
+    for printer in printers.values():
+        set_committed_value(printer, '_attention_evidence', settings.get(f'{ATTENTION_PREFIX}{printer.id}'))
+    return list(printers.values()), settings
+
+
 def _protocol(printer):
     return normalize('bambu' if printer.api_type is None else printer.api_type)
 
