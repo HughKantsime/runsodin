@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   canAccessPage,
   canDo,
   clearSensitiveBrowserState,
   getCurrentUser,
+  PRINCIPAL_CHANGED,
   purgeLegacySensitiveStorage,
   refreshPermissions,
 } from './permissions'
@@ -15,6 +16,8 @@ function response(body: unknown, ok = true): Response {
 
 
 describe('in-memory permission state', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
   beforeEach(async () => {
     window.localStorage.clear()
     window.sessionStorage.clear()
@@ -71,6 +74,51 @@ describe('in-memory permission state', () => {
     expect(canAccessPage('jobs')).toBe(false)
     expect(window.localStorage.getItem('odin_user')).toBeNull()
     expect(window.localStorage.getItem('odin-theme')).toBe('light')
+  })
+
+  it('announces sign-out once after the last IndexedDB deletion succeeds', async ({ onTestFinished }) => {
+    const request = { onsuccess: null as (() => void) | null }
+    vi.stubGlobal('indexedDB', {
+      databases: async () => [{ name: 'private' }],
+      deleteDatabase: () => request,
+    })
+    const changed = vi.fn()
+    window.addEventListener(PRINCIPAL_CHANGED, changed)
+    onTestFinished(() => window.removeEventListener(PRINCIPAL_CHANGED, changed))
+
+    const clearing = clearSensitiveBrowserState()
+    await vi.waitFor(() => expect(request.onsuccess).toBeTypeOf('function'))
+    expect(changed).not.toHaveBeenCalled()
+    request.onsuccess!()
+    await clearing
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('announces sign-out once even when the purge rejects', async ({ onTestFinished }) => {
+    const error = new Error('Cache Storage unavailable')
+    vi.stubGlobal('caches', { keys: vi.fn().mockRejectedValue(error) })
+    const changed = vi.fn()
+    window.addEventListener(PRINCIPAL_CHANGED, changed)
+    onTestFinished(() => window.removeEventListener(PRINCIPAL_CHANGED, changed))
+
+    await expect(clearSensitiveBrowserState()).rejects.toBe(error)
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the protected route refresh pending until an expired session is purged', async () => {
+    let finish!: (names: string[]) => void
+    const keys = vi.fn(() => new Promise<string[]>(resolve => { finish = resolve }))
+    vi.stubGlobal('caches', { keys })
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(response({})))
+    const settled = vi.fn()
+    const refresh = refreshPermissions()
+    refresh.then(settled)
+    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce())
+    expect(settled).not.toHaveBeenCalled()
+    finish([])
+    expect(await refresh).toBeNull()
   })
 
   it('uses the session identity already checked by the setup wizard when loading action permissions', async () => {

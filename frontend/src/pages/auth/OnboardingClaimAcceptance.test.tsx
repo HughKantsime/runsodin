@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Setup, { defaultSlotCount } from './Setup'
 import coverage from '../../utils/bambuModels.json'
 import Settings from '../admin/Settings'
-const api=vi.hoisted(()=>({refresh:vi.fn(),discover:vi.fn(),completeOK:true,branding:true}))
-vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,getCurrentUser:()=>({id:1,role:'admin'}),canDo:(action:string)=>action==='printers.add'}))
+const api=vi.hoisted(()=>({refresh:vi.fn(),clear:vi.fn(),discover:vi.fn(),completeOK:true,branding:true}))
+vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,clearSensitiveBrowserState:api.clear,getCurrentUser:()=>({id:1,role:'admin'}),canDo:(action:string)=>action==='printers.add'}))
 // F22-22.1-06: the instance (farm) name is Pro branding; api.branding toggles the entitlement.
 vi.mock('../../LicenseContext',()=>({useLicense:()=>({isPro:api.branding,hasFeature:(feature:string)=>api.branding&&feature==='branding'})}))
 vi.mock('../../api',()=>({printers:{discoverMoonraker:api.discover},pricingConfig:{get:vi.fn().mockResolvedValue({ui_mode:'advanced'})}}))
@@ -198,6 +198,20 @@ test('a failed connection test shows its sentence and never renders the error ob
   : original(url,opts))
  fireEvent.click(screen.getByRole('button',{name:'Test Connection'}))
  expect(await screen.findByText(/^Printer refused /)).toBeInTheDocument()
+})
+
+test('reopening setup with an expired session waits for the purge before redirecting', async () => {
+ const location = { href: '/setup' }
+ vi.stubGlobal('location', location)
+ vi.mocked(fetch).mockResolvedValueOnce(Response.json({ has_users: true, is_complete: false }))
+  .mockResolvedValueOnce(new Response(null, { status: 401 }))
+ let finish!: () => void
+ api.clear.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+ mount()
+ await waitFor(() => expect(api.clear).toHaveBeenCalledOnce())
+ expect(location.href).toBe('/setup')
+ finish()
+ await waitFor(() => expect(location.href).toBe('/login'))
 })
 
 test('reopening setup with a valid session also enables Klipper discovery', async () => {

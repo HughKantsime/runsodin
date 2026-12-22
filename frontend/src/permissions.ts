@@ -47,14 +47,23 @@ export function purgeLegacySensitiveStorage(): void {
 }
 
 export async function clearSensitiveBrowserState(): Promise<void> {
-  finishRefresh?.(null)
+  const finish = finishRefresh
   finishRefresh = null
   currentUser = null
   permissions = null
   purgeLegacySensitiveStorage()
 
+  try {
+    await purgeBrowserStores()
+  } finally {
+    // Both the refresh result and the principal event can redirect ProtectedRoute.
+    finish?.(null)
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
+  }
+}
+
+async function purgeBrowserStores(): Promise<void> {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new Event(PRINCIPAL_CHANGED))
   if ('caches' in window) {
     const names = await window.caches.keys()
     await Promise.all(names.map((name) => window.caches.delete(name)))
