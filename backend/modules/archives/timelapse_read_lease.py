@@ -112,14 +112,12 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
     finally:
         if fd is not None:os.close(fd)
 
-def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
-    if evidence.purpose!='read':_refuse('unknown_authority')
+def _admitted_source(engine, root, tid, snapshot, expected_nonce, *, evidence=None):
+    """Share local and archive admission. Only an authenticated request can initiate repair."""
     from .timelapse_archive import location, policy
     from .timelapse_archive_read import admit
     from core.timelapse_media_errors import RetirementUnavailable
     from fastapi import HTTPException
-    def snapshot(db,*,lock=False):
-        return _snapshot(db,evidence,tid,lock=lock)
     with Session(engine) as db:
         fence_authorization(db)
         before = snapshot(db)
@@ -146,6 +144,8 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
             if not error.headers or error.headers.get('X-Archive-Error') != 'changed':
                 raise
             if row['phase'] == 'claimed' and row['reason']:
+                if evidence is None:
+                    raise
                 from .timelapse_original import transition
                 try:
                     transition(engine, root, row, marker, None, None, action='check', evidence=evidence)
@@ -161,6 +161,24 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
                 raise error from None
             except (OSError, RetirementUnavailable):
                 raise error from None
+    return owned, size, remote, nonce
+
+
+def admitted_poster_source(engine, root, tid, nonce):
+    """Daemon only. Verify the exact ready publication without minting a request credential."""
+    def snapshot(db, *, lock=False):
+        media = db.get(Timelapse, tid)
+        if media is None:
+            _missing()
+        return _publication_snapshot(db, media, lock=lock)
+    return _admitted_source(engine, root, tid, snapshot, nonce)[0]
+
+
+def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
+    if evidence.purpose!='read':_refuse('unknown_authority')
+    def snapshot(db,*,lock=False):
+        return _snapshot(db,evidence,tid,lock=lock)
+    owned, size, remote, nonce = _admitted_source(engine, root, tid, snapshot, expected_nonce, evidence=evidence)
     from core.license_lock import enabled, authorize_user
     authorize = None
     if enabled():

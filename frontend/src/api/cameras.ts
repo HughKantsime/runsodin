@@ -62,6 +62,7 @@ export const timelapses = {
     return response.json()
   },
   videoUrl: (id: number): string => `/api/timelapses/${id}/video`,
+  posterUrl: (id: number, etag?: string): string => `/api/timelapses/${id}/poster` + mediaVersion(etag),
   streamUrl: (id: number, etag?: string): string => `/api/timelapses/${id}/stream` + mediaVersion(etag),
   downloadUrl: (id: number, etag?: string): string => `/api/timelapses/${id}/download` + mediaVersion(etag),
   trim: (id: number, startSeconds: number, endSeconds: number, etag: string, operationId: string, signal?: AbortSignal): Promise<TimelapseEditReceipt> => timelapses.edit(id, 'trim', { start_seconds: startSeconds, end_seconds: endSeconds }, etag, operationId, signal),

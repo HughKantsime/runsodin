@@ -323,6 +323,7 @@ OTHER_SUPERVISOR_PROGRAMS = {"/usr/local/bin/go2rtc"}
 # Files that start another Python process. The child inherits the parent's environment, which
 # the parent has already cleaned. File -> what it starts.
 PYTHON_SPAWNERS = {
+    "core/media_poster_capability.py": ["core/timelapse_poster_worker.py"],
     "core/media_probe_capability.py": ["core/timelapse_probe_worker.py"],
     "core/media_derivative_capability.py": ["core/timelapse_derivative_worker.py"],
     "core/media_process_capability.py": ["core/timelapse_media_worker.py"],

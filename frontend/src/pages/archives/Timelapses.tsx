@@ -53,7 +53,11 @@ export default function Timelapses() {
   const playbackController = useRef<AbortController | null>(null)
   const limit = 24
   const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
-    refetchInterval: query => query.state.data?.timelapses.some(row => row.original === 'removing' || row.original === 'restoring') ? 5000 : false,
+    refetchInterval: query => {
+      const items = query.state.data?.timelapses
+      if (items?.some(row => row.original === 'removing' || row.original === 'restoring')) return 5000
+      return items?.some(row => row.has_poster === false && ['ready', 'capturing', 'encoding'].includes(row.status)) ? 30000 : false
+    },
   })
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
   function cancelRequests() {
@@ -189,7 +193,13 @@ export default function Timelapses() {
     {printerRows.isError && <PageState kind="error" role="alert">{t('tl.filter_error')} <button onClick={() => printerRows.refetch()}>{t('tl.retry_filters')}</button></PageState>}
     {error && <PageState kind="error" role="alert">{error}</PageState>}
     {!rows.isLoading && !rows.isError && !items.length && <p>{t('tl.empty')}</p>}
-    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2 [overflow-wrap:anywhere]"><h2>{row.printer_name || t('spools.printer', { id: row.printer_id })}</h2><p>{t('tl.recording', { id: row.id, status: statusLabel(row.status, t), frames: frameCount(row.frame_count, t) })}</p>
+    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2 [overflow-wrap:anywhere]">
+      {row.has_poster && <div className="aspect-video overflow-hidden rounded">
+        <img key={row.poster_version} loading="lazy" alt="" className="h-full w-full object-cover"
+          src={timelapses.posterUrl(row.id, row.poster_version ? `"${row.poster_version}"` : archiveTag(row))}
+          onError={event => { event.currentTarget.hidden = true }} />
+      </div>}
+      <h2>{row.printer_name || t('spools.printer', { id: row.printer_id })}</h2><p>{t('tl.recording', { id: row.id, status: statusLabel(row.status, t), frames: frameCount(row.frame_count, t) })}</p>
       {row.needs_attention && <p className="text-sm [overflow-wrap:anywhere]"><strong>{t('tl.attention')}</strong> {row.attention_reason}</p>}
       {row.archived_at && <p className="text-sm font-medium">{inArchive(row) ? t('tl.only') : t('tl.copied')} · {parseServerDate(row.archived_at).toLocaleDateString(formatLocale)}</p>}
       {row.created_at && <p>{parseServerDate(row.created_at).toLocaleString(formatLocale)}</p>}

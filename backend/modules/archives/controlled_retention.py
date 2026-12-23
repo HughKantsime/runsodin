@@ -15,6 +15,7 @@ def purge_due(engine, root, *, limit=25):
     from modules.archives.timelapse_action_authority import controlled_retention_evidence
     from modules.archives.timelapse_lifetime_prepare import prepare_request_lifetime_retirement
     from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
+    from modules.archives.timelapse_posters import remove_poster
     from core.timelapse_request_budget import VerificationBudget
     with Session(engine) as db:
         pending = select(leftovers).where(leftovers.c.state == 'attention')
@@ -50,6 +51,7 @@ def purge_due(engine, root, *, limit=25):
             prepare_request_lifetime_retirement(engine, root, identifier, evidence,
                                                 expected_nonce=nonce, budget=budget)
             retire_sealed_lifetime(engine, root, identifier, evidence, expected_nonce=nonce, budget=budget)
+            remove_poster(nonce)
             complete += 1
         except Exception as error:
             # The existing journal retains interrupted plans for the next pass.

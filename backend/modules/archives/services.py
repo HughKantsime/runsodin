@@ -72,6 +72,17 @@ def restore_timelapse(engine, root, tid, evidence, nonce):
     return bring_back(engine, root, tid, evidence, nonce)
 
 
+def timelapse_poster_fields(items):
+    from .timelapse_posters import poster_versions, poster_fields
+    versions = poster_versions()
+    return {item.id: poster_fields(item, versions) for item in items}
+
+
+def admitted_timelapse_poster(engine, tid, evidence, expected):
+    from .timelapse_posters import admitted_poster
+    return admitted_poster(engine, tid, evidence, expected)
+
+
 def timelapse_archive_badges(db, items):
     from .timelapse_archive import badges
     return badges(db, items)

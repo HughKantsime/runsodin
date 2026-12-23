@@ -117,7 +117,7 @@ def test_malformed_media_edit_returns_client_error_before_process(managed_camera
         filename=db.execute(text('SELECT filename FROM timelapses WHERE id=:id'),{'id':tid}).scalar_one()
     assert (Path(camera_routes.TIMELAPSE_ROOT)/filename).read_bytes()==expected and calls==[]
 
-@pytest.mark.parametrize('path',['/timelapses/199/video','/timelapses/199/stream','/timelapses/199/download'])
+@pytest.mark.parametrize('path',['/timelapses/199/poster','/timelapses/199/video','/timelapses/199/stream','/timelapses/199/download'])
 def test_unrelated_token_cannot_resolve_private_media(camera_client,path,monkeypatch):
     from modules.printers import camera_routes
     client,issue,calls=camera_client

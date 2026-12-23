@@ -15,6 +15,35 @@ function mount(principal: any = user) {
 }
 beforeEach(() => { api.allowed = true; api.list.mockResolvedValue({ timelapses: [row], total: 49 }); api.detail.mockResolvedValue({ row, etag: '"exact-authorized-nonce"' }); api.remove.mockResolvedValue(undefined); api.check.mockResolvedValue(undefined) })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
+test('only cards with a picture load a lazy, versioned image above the text', async () => {
+  api.list.mockResolvedValue({ timelapses: [
+    { ...row, has_poster: true, poster_version: 'current' },
+    { ...row, id: 18, has_poster: false },
+  ], total: 2 })
+  mount()
+  const cards = await screen.findAllByRole('article')
+  const image = cards[0].querySelector('img')!
+  expect(image).toHaveAttribute('loading', 'lazy')
+  expect(image).toHaveAttribute('alt', '')
+  expect(image).toHaveAttribute('src', '/api/timelapses/17/poster?version=%22current%22')
+  expect(cards[0].firstElementChild).toBe(image.parentElement)
+  expect(image.parentElement).toHaveClass('aspect-video')
+  expect(cards[1].querySelector('img')).toBeNull()
+})
+test('an unavailable picture leaves the recording usable and a new version can load', async () => {
+  const item = { ...row, has_poster: true, poster_version: 'first' }
+  api.list.mockResolvedValue({ timelapses: [item], total: 1 })
+  const { client } = mount()
+  const card = await screen.findByRole('article')
+  const image = card.querySelector('img')!
+  fireEvent.error(image)
+  expect(image).not.toBeVisible()
+  expect(screen.getByRole('button', { name: 'Play recording 17' })).toBeEnabled()
+  api.list.mockResolvedValue({ timelapses: [{ ...item, poster_version: 'second' }], total: 1 })
+  await act(async () => { await client.invalidateQueries({ queryKey: ['timelapses'] }) })
+  await waitFor(() => expect(card.querySelector('img')).toHaveAttribute('src', '/api/timelapses/17/poster?version=%22second%22'))
+  expect(card.querySelector('img')).toBeVisible()
+})
 test.each(['classic', 'foundry'])('%s card shows the full print name with a secondary job number', async theme => {
   document.documentElement.dataset.theme = theme
   try {

@@ -87,7 +87,7 @@ class TestCameraRouteTokenValidation:
     def test_camera_video_endpoints_still_require_auth(self, camera_client):
         """Anonymous media requests are denied through the actual HTTP stack."""
         client, _, _ = camera_client
-        for path in ("video", "stream", "download"):
+        for path in ("video", "stream", "download", "poster"):
             response = client.get(f"/timelapses/199/{path}")
             assert response.status_code == 401
 

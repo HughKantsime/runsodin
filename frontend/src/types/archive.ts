@@ -168,6 +168,8 @@ export interface TimelapseList {
 }
 
 export interface Timelapse {
+  has_poster?: boolean;
+  poster_version?: string;
   archived_at?: string;
   original?: 'present' | 'removing' | 'removed' | 'restoring';
   archive_version?: string;
