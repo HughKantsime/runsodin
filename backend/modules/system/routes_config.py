@@ -263,6 +263,13 @@ async def update_mqtt_republish_config(request: Request, current_user: dict = De
     body = await request.json()
     fields = []
     allowed = {"enabled", "host", "port", "username", "password", "topic_prefix", "use_tls"}
+    # Identical topics on two brokers can refer to different meters.
+    for key, default in (("host", ""), ("port", "1883")):
+        if key in body:
+            old = db.scalar(text("SELECT value FROM system_config WHERE key=:key"), {"key": f"mqtt_republish_{key}"})
+            if (config_text(old) or default) != str(body[key]):
+                db.execute(text("DELETE FROM plug_energy_reading"))
+                break
     for short_key, value in body.items():
         if short_key not in allowed:
             continue
@@ -277,6 +284,8 @@ async def update_mqtt_republish_config(request: Request, current_user: dict = De
         fields.append(short_key)
     log_audit(db, "mqtt_republish_config.updated", "settings", details={"fields": sorted(fields)})
     db.commit()
+    from modules.printers.services import refresh_plug_energy
+    refresh_plug_energy()
     if mqtt_republish:
         await asyncio.to_thread(mqtt_republish.invalidate_cache)
     return {"status": "ok"}

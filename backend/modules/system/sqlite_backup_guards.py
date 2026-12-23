@@ -307,13 +307,17 @@ def validate_printer_tables(connection, columns):
     from sqlalchemy.schema import CreateTable
     firmware = importlib.import_module('core.schema.migrations.103_printer_firmware')
     availability = importlib.import_module('core.schema.migrations.106_printer_availability')
+    energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
     for migration, table, description in (
+        (energy, energy.readings, 'plug energy readings'),
         (firmware, firmware.history, 'printer firmware history'),
         (availability, availability.table(MetaData()), 'printer available hours'),
     ):
         recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
             'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
         if recorded or table.name in columns:
+            if migration is energy and 'plug_energy_source' not in columns.get('printers', ()):
+                raise BackupValidationError('Backup has no plug energy source column')
             expected = CreateTable(table).compile(dialect=dialect())
             actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
                                         (table.name,)).fetchone()

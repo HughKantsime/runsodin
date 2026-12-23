@@ -133,6 +133,7 @@ export default function Printers() {
     if (plug === undefined || !printerId) return
     if (plug === null) await removePlugConfig(printerId)
     else await updatePlugConfig(printerId, plug)
+    void queryClient.invalidateQueries({ queryKey: ['plug-energy', printerId] })
   }
   const createPrinter = useMutation({ mutationFn: async ({ plug, ...data }: any) => { const created = await printers.create(data); await savePlug(created?.id, plug); return created }, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false) }, onError: mutErr(error => t('printers.create_error', { error })) })
   const updatePrinter = useMutation({ mutationFn: async ({ id, data }: { id: number; data: Parameters<typeof printers.update>[1] & { plug?: Parameters<typeof savePlug>[1] } }) => { const { plug, ...rest } = data; const saved = await printers.update(id, rest); await savePlug(id, plug); return saved }, onSuccess: (saved) => { saved.training_warnings?.forEach(warning => toast(warning, { duration: 10000 })); queryClient.invalidateQueries({ queryKey: ['printers'] }); setShowModal(false); setEditingPrinter(null) }, onError: mutErr(error => t('printers.update_error', { error })) })

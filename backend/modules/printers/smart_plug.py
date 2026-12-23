@@ -111,7 +111,7 @@ def get_plug_config(printer_id: int, *, include_storage_identity=False) -> Optio
     with engine.connect() as conn:
         row = conn.execute(
             text("""SELECT plug_type, plug_host, plug_entity_id, plug_auth_token,
-                      plug_auto_on, plug_auto_off, plug_cooldown_minutes, plug_power_state
+                      plug_auto_on, plug_auto_off, plug_cooldown_minutes, plug_power_state, plug_energy_source
                FROM printers WHERE id = :pid"""),
             {"pid": printer_id}
         ).fetchone()
@@ -129,6 +129,8 @@ def get_plug_config(printer_id: int, *, include_storage_identity=False) -> Optio
         "cooldown_minutes": row[6] if row[6] is not None else 5,
         "power_state": row[7],
     }
+    if config["type"] == "mqtt":
+        config.update(printer_id=printer_id, energy_source=row[8])
     if include_storage_identity:
         config['_stored_auth_token'] = row[3]
     return config
@@ -250,7 +252,11 @@ def _energy_entity(config):
 
 def get_energy(printer_id: int, *, config=None) -> Optional[Dict]:
     """The public reading excludes the internal meter reset marker."""
-    reading = _read_energy(config if config is not None else get_plug_config(printer_id))
+    if config is None:
+        config = get_plug_config(printer_id)
+    elif config.get("type") == "mqtt":
+        config = dict(config, printer_id=printer_id)
+    reading = _read_energy(config)
     if reading is not None:
         reading.pop("meter_epoch", None)
     return reading
@@ -263,6 +269,16 @@ def _read_energy(config, *, require_total=False):
     if config["type"] == "tasmota":
         return tasmota_energy(config["host"], require_total=require_total)
     
+    if config["type"] == "mqtt":
+        from modules.printers.mqtt_energy import meter_report, reading
+        if not config.get("energy_source"):
+            return None
+        with engine.connect() as conn:
+            row = meter_report(conn, config["printer_id"])
+        if row and row.plug_energy_source == config["energy_source"]:
+            return reading(row, include_epoch=True)
+        return None
+
     # HA energy tracking via sensor entity
     if config["type"] == "homeassistant":
         # Try to read energy sensor — entity_id might be switch.printer_plug
@@ -669,9 +685,23 @@ _ENERGY_APPLY_INTERVAL = 1.0
 _LATEST_PRINT = "SELECT id FROM print_jobs WHERE printer_id=:pid ORDER BY started_at DESC, id DESC LIMIT 1"
 
 
-def _meter_fingerprint(config):
+def _meter_fingerprint(config, *, connection=None):
     try:
-        kind, host = config["type"], config["host"]
+        kind = config["type"]
+        if kind == "mqtt":
+            source = config.get("energy_source")
+            if not source:
+                return None
+            if connection is None:
+                with engine.connect() as conn:
+                    broker = plug_safety._broker(conn, kind)
+            else:
+                broker = plug_safety._broker(connection, kind)
+            if not broker:
+                return None
+            facts = [kind, *broker, source]
+            return hashlib.sha256(json.dumps(facts, separators=(",", ":")).encode()).hexdigest()
+        host = config["host"]
         if not host or kind not in ("tasmota", "homeassistant"):
             return None
         url = urlsplit("http://" + host if kind == "tasmota" else host)
@@ -701,13 +731,15 @@ def _energy_snapshot(printer_id):
     # A single config read also detects a pending row if the plug was removed.
     with engine.connect() as conn:
         row = conn.execute(text("""
-            SELECT p.plug_type, p.plug_host, p.plug_entity_id, p.plug_auth_token,
+            SELECT p.plug_type, p.plug_host, p.plug_entity_id, p.plug_auth_token, p.plug_energy_source,
                    e.print_job_id, e.start_kwh, e.plug_fingerprint, e.meter_epoch, e.end_kwh
             FROM (SELECT :pid AS id) target
             LEFT JOIN printers p ON p.id=target.id
             LEFT JOIN plug_energy_open e ON e.printer_id=target.id
         """), {"pid": printer_id}).one()
     config = {"type": row.plug_type, "host": row.plug_host, "entity_id": row.plug_entity_id}
+    if row.plug_type == "mqtt":
+        config.update(printer_id=printer_id, energy_source=row.plug_energy_source)
     if row.plug_type == "homeassistant":
         config["auth_token"] = _plug_token(row.plug_auth_token)
     start = None
@@ -758,7 +790,7 @@ def _energy_licensed(printer_id, print_job_id):
 
 def record_energy_start(printer_id: int, print_job_id: int) -> None:
     config, pending = _energy_snapshot(printer_id)
-    if config["type"] not in ("tasmota", "homeassistant") and pending is None:
+    if pending is None and config["type"] not in ("tasmota", "homeassistant") and not config.get("energy_source"):
         return
     fingerprint = _meter_fingerprint(config)
     reading = _energy_counter(config) if fingerprint and _energy_licensed(printer_id, print_job_id) else None
@@ -891,11 +923,12 @@ def _apply_energy(printer_id, print_job_id, reading, consumed, rate, attempts):
                     return None
                 # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- adds only a literal lock clause; the printer id is bound
                 current = conn.execute(text("""
-                    SELECT plug_type AS type, plug_host AS host, plug_entity_id AS entity_id
+                    SELECT plug_type AS type, plug_host AS host, plug_entity_id AS entity_id,
+                           plug_energy_source AS energy_source
                     FROM printers WHERE id=:pid
                 """ + (" FOR UPDATE" if conn.dialect.name == "postgresql" else "")),
                     {"pid": printer_id}).mappings().first()
-                if current is None or _meter_fingerprint(current) != reading.plug_fingerprint:
+                if current is None or _meter_fingerprint(current, connection=conn) != reading.plug_fingerprint:
                     return None
                 from sqlalchemy.orm import Session
                 from core.energy_settings import histories

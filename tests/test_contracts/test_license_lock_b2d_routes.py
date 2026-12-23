@@ -117,7 +117,7 @@ BASELINE = {
     '/printers/live-status': (3, 200, [{'printer_id': 10, 'printer_name': 'P1S-10', 'last_seen': 'now', 'gcode_state': 'IDLE', 'bed_temp': None, 'bed_target': None, 'nozzle_temp': None, 'nozzle_target': None, 'progress': None, 'time_remaining': None, 'layer': None, 'total_layers': None, 'job_name': None, 'wifi_signal': None}], []),
     'telemetry': (2, 200, [], []),
     'hms-history': (2, 200, {'entries': [], 'frequency': {}, 'total': 0}, []),
-    'plug': (3, 200, {'type': 'mqtt', 'host': None, 'entity_id': None, 'auto_on': True, 'auto_off': True, 'cooldown_minutes': 5, 'power_state': None, 'energy_kwh': 0, 'configured': True, 'last_skip': None, 'power_mismatch': False}, []),
+    'plug': (3, 200, {'type': 'mqtt', 'host': None, 'entity_id': None, 'auto_on': True, 'auto_off': True, 'cooldown_minutes': 5, 'power_state': None, 'energy_kwh': 0, 'energy_source': None, 'configured': True, 'last_skip': None, 'power_mismatch': False}, []),
     'ams/presets': (2, 200, [], []),
     'nozzle-status': (1, 200, {'nozzle_count': 1, 'installed_nozzles': [],
                                'nozzle_0': {'temp': None, 'target': None, 'type': None, 'diameter': 0.6},
@@ -181,10 +181,11 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-2][0] == 'python:105-pctg'
-    assert POST027_MIGRATIONS[-1][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-3][0] == 'python:105-pctg'
+    assert POST027_MIGRATIONS[-2][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-1][0] == 'python:107-plug-energy-source'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'ae42b93de744b1ed3edacfe5d261b26d9b599bf32d1fc7eeb773c8418b8882c3'
+    assert fingerprint == '872654738e2324d4e6fc53c4088dfbdb8008f1e2668d5e29b7626e0fa62e7bb8'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

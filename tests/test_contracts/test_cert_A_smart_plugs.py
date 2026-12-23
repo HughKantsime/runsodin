@@ -113,7 +113,7 @@ def test_tasmota_plug_on_off_status_and_energy_over_http(plugs):
     configure(plugs, {"type": "tasmota", "host": plugs.device.host, "auto_on": True, "auto_off": True, "cooldown_minutes": 7})
     config = plugs.client.get("/printers/301/plug", headers=plugs.client.roles["viewer"]).json()
     assert config == {"type": "tasmota", "host": plugs.device.host, "entity_id": None, "auto_on": True, "auto_off": True,
-                      "cooldown_minutes": 7, "power_state": None, "energy_kwh": 0, "configured": True,
+                      "cooldown_minutes": 7, "power_state": None, "energy_kwh": 0, "energy_source": None, "configured": True,
                       "last_skip": None, "power_mismatch": False}
     on = plugs.client.post("/printers/301/plug/on", headers={**plugs.client.roles["operator"], "X-Power-Request-Nonce": "a"*32})
     assert on.status_code == 200 and on.json() == {"power_state": True}

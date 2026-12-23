@@ -179,6 +179,9 @@ POST027_RAW_TABLES = {
         "timelapse_removal_confirmations": frozenset("id root_device root_inode live_inode live_uid live_gid live_mode locks_inode actor_id confirmed_at superseded_at pending".split()),
     },
     "python:105-pctg": {},  # Enum label only.
+    "python:107-plug-energy-source": {
+        "plug_energy_reading": frozenset("printer_id source total_kwh power_w meter_epoch observed_at".split()),
+    },
     "python:106-printer-availability": {
         "printer_availability": frozenset("printer_id enabled runs_past_end weekly updated_at updated_by".split()),
     },
@@ -250,6 +253,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["ams_telemetry"] = sorted([*expected_columns["ams_telemetry"], "humidity_percent",
                                                 "dry_status", "dry_minutes_left", "dry_target_temp", "dry_filament"])
     expected_columns["users"] = sorted([*expected_columns["users"], "mfa_last_totp_step"])
+    expected_columns["printers"] = ["plug_energy_source"]
     expected_columns["spool_usage"] = ["charged_printer_id"]
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",

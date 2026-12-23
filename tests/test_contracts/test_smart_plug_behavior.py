@@ -185,3 +185,64 @@ def test_homeassistant_manual_commands_accept_nonce_without_fence(control_client
     assert response.status_code == 200 and response.json() == {'power_state':state}
     assert calls == [(config['host'],'switch.fixture',None,command)]
     assert review_db.execute(text('SELECT count(*) FROM power_target_operations')).scalar_one() == 0
+
+
+@pytest.mark.parametrize("source", ["", " ", " meter", "meter ", "$SYS/total", "a/+", "#", "a\x00b",
+                                    "a\nb", "a\x7fb", "a" * 256, 3, True, {}])
+def test_invalid_energy_topic(plug_client, source):
+    client, issue, _ = plug_client
+    assert client.put("/printers/299/plug", headers=issue(["write:printers"]),
+                      json={"energy_source": source}).status_code == 422
+
+
+def test_energy_topic_merge_and_clear(plug_client, monkeypatch):
+    from modules.printers import mqtt_energy
+    signals = []
+    monkeypatch.setattr(mqtt_energy, "settings_changed", lambda: signals.append(True))
+    client, issue, _ = plug_client
+    url = "/printers/299/plug"
+    headers = issue(["write:printers", "read:printers"])
+
+    def save(**changes):
+        assert client.put(url, headers=headers, json=changes).status_code == 200
+        return client.get(url, headers=headers).json()["energy_source"]
+
+    topic = "a" * 255
+    assert save(energy_source=topic) == topic
+    assert save(auto_on=True) == topic
+    assert save(energy_source=None) is None
+    assert save(energy_source=topic) == topic
+    assert save(type="tasmota", host=None) is None
+    assert save(type="mqtt") is None
+    assert save(energy_source=topic) == topic
+    assert client.delete(url, headers=headers).status_code == 200
+    assert save(type="mqtt") is None
+    assert len(signals) == 9
+
+
+def test_passive_report_only_exposes_the_reading(control_client, review_db, monkeypatch):
+    from modules.printers import routes_smart_plug, smart_plug
+    client, issue, _ = control_client
+    client.app.include_router(routes_smart_plug.router)
+    monkeypatch.setattr(smart_plug, "engine", review_db.get_bind())
+    url = "/printers/299/plug/energy"
+    headers = issue(["read:printers"])
+
+    def report():
+        result = client.get(url, params={"mqtt_report": True}, headers=headers)
+        assert result.status_code == 200
+        return result.json()
+
+    review_db.execute(text("UPDATE printers SET plug_type='mqtt' WHERE id=299"))
+    review_db.commit()
+    assert report() is None
+    review_db.execute(text("UPDATE printers SET plug_energy_source='meter' WHERE id=299"))
+    review_db.commit()
+    assert report() == {"reading": None}
+    assert client.get(url, headers=headers).status_code == 400
+    review_db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,total_kwh,meter_epoch,observed_at) "
+                           "VALUES(299,'meter',2,'epoch',CURRENT_TIMESTAMP)"))
+    review_db.commit()
+    reading = {"total_kwh": 2, "power_w": None, "voltage": 0, "current": 0}
+    assert report() == {"reading": reading}
+    assert client.get(url, headers=headers).json() == reading
