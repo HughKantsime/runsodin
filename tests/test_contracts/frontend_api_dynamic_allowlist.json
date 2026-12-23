@@ -256,5 +256,17 @@
         "/api/controlled-parts/audiences"
       ]
     ]
+  },
+  {
+    "file": "pageRecovery.ts",
+    "expression": "location.href",
+    "options": "{ cache: 'no-store', redirect: 'error', signal }",
+    "reason": "Not an API call: before an automatic reload the page asks for its own address, the document the reload will request, to learn whether the server answers. The web app's document route serves every page address; /index.html stands for it here.",
+    "routes": [
+      [
+        "GET",
+        "/index.html"
+      ]
+    ]
   }
 ]
