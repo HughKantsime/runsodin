@@ -170,11 +170,21 @@ def capture_frame(printer_id: int, timelapse_id: int, *, nonce=None, job_id=None
         auth=options.pop('auth',None),options=options)
 
 
+_poster_worker = None
+
+
 def encode_timelapse(timelapse_id: int, *, printer_id=None, nonce=None, job_id=None) -> bool:
     """Publish only the exact ticket's completed admitted frame manifest."""
     from modules.archives.timelapse_encode import encode_owned_timelapse
-    return encode_owned_timelapse(sessions=SessionLocal,root=TIMELAPSE_DIR,
+    published = encode_owned_timelapse(sessions=SessionLocal,root=TIMELAPSE_DIR,
         timelapse_id=timelapse_id,printer_id=printer_id,nonce=nonce,job_id=job_id)
+    worker = _poster_worker
+    if published and worker is not None:
+        try:
+            worker.jobs.put(timelapse_id)
+        except Exception:
+            log.warning('Could not queue a timelapse picture')
+    return published
 
 
 def finalize_stale_timelapses():
@@ -274,12 +284,24 @@ def main_loop():
         except Exception:
             log.warning('Could not start the timelapse archive worker')
 
+    global _poster_worker
+    try:
+        from modules.archives.timelapse_posters import PosterWorker
+        worker = PosterWorker(engine, TIMELAPSE_DIR, CAPTURE_INTERVAL)
+        worker.start()
+        _poster_worker = worker
+    except Exception:
+        log.warning('Could not start the timelapse picture worker')
+
     finisher = _Finisher()
     try:
         finisher.start()
         _capture_loop(finisher)
     finally:
         finisher.stop()
+        if _poster_worker is not None:
+            _poster_worker.jobs.put(None)
+            _poster_worker = None
         if archive_stop is not None:
             archive_stop.set()
 

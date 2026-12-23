@@ -72,6 +72,24 @@ def restore_timelapse(engine, root, tid, evidence, nonce):
     return bring_back(engine, root, tid, evidence, nonce)
 
 
+def timelapse_poster_fields(items):
+    from .timelapse_posters import poster_versions, poster_fields
+    versions = poster_versions()
+    return {item.id: poster_fields(item, versions) for item in items}
+
+
+def read_timelapse_poster(db, tid, current_user, expected):
+    from fastapi import HTTPException
+    from core.timelapse_access import assert_timelapse_access
+    from .models import Timelapse
+    from .timelapse_posters import read_poster
+    row = db.get(Timelapse, tid)
+    if row is None:
+        raise HTTPException(404, 'Timelapse not found')
+    assert_timelapse_access(db, row, current_user)
+    return read_poster(row, expected)
+
+
 def timelapse_archive_badges(db, items):
     from .timelapse_archive import badges
     return badges(db, items)

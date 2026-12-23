@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- The timelapse list shows a picture of each finished recording. Recordings made before this update get their picture within a few hours.
 - ODIN can now record the energy each print used from an MQTT smart plug: enter the plug's energy topic in the printer's smart plug settings. Tasmota, Zigbee2MQTT and Shelly (Gen2 and later) reports are understood.
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
 - Planned maintenance windows: on Pro, Education and Enterprise an admin can block a printer for a set time (up to 14 days) from the printer's page or the Timeline. The planner works around it and starts are refused while it lasts. Education and Enterprise already had this on the Timeline as part of reservations.

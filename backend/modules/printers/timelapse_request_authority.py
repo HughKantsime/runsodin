@@ -33,6 +33,16 @@ def selected_evidence(request,db,principal,*,provider,purpose,query_allowed=Fals
     return provider.capture_action_credential(request,db,credential,kind=kind,carrier=carrier,purpose=purpose,selected=principal)
 
 
+def recording_version(request):
+    expected=request.query_params.get('version')
+    if len(request.query_params.getlist('version'))>1:raise HTTPException(400,'Invalid version precondition')
+    if expected is not None:
+        import re
+        if not re.fullmatch(r'"[A-Za-z0-9_-]{1,64}"',expected):raise HTTPException(400,'Invalid version precondition')
+        expected=expected[1:-1]
+    return expected
+
+
 def restore_recording(request, db, principal, root, tid):
     import re
     from core.interfaces.timelapse_media import require_timelapse_media_provider

@@ -124,6 +124,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Exit with Escape or X button
 
 ### 2.7 Timelapse Management (v1.2.0)
+- The timelapse list shows a picture from near the end of each recording. ODIN adds pictures to older recordings in the background, including recordings stored only in a connected archive.
 - Optional [timelapse archive](docs/BACKUP_RESTORE_RUNBOOK.md#timelapse-archive) in Settings → System. ODIN verifies each copy by size and SHA-256. **Remove the original after copying** is a separate setting and is off by default. After at least 24 hours and a second check, the archive holds the only copy. Play or download it there and bring it back in the background to edit. Back up the archive folder yourself. Database backups do not include videos.
 - Supervisord daemon (`timelapse_capture.py`) polls go2rtc every 30 seconds
 - Captures JPEG frames for printers with `timelapse_enabled=True` while printing

@@ -69,6 +69,14 @@ def test_frontend_api_routes_exist(routes):
     assert not failures, '\n'.join(failures)
 
 
+def test_timelapse_image_and_video_routes_exist(routes):
+    # Browser media elements use URL builders directly, outside the fetch census.
+    registered = {(method, canonical(path)) for method, path in routes}
+    for media in ('video', 'stream', 'download', 'poster'):
+        for method in ('GET', 'HEAD'):
+            assert (method, '/api/timelapses/{param}/' + media) in registered
+
+
 def test_old_setup_offline_path_is_rejected(routes):
     source = (ROOT / 'frontend/src/pages/auth/Setup.tsx').read_text()
     assert "fetch('/api/license/upload'," in source

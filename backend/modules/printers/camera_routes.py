@@ -39,12 +39,14 @@ from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURC
 from modules.printers.go2rtc_access import go2rtc_target
 from modules.printers.controlled_camera import frame_guard as _controlled_frame_guard
 
-from . import timelapse_leftovers
-from .timelapse_request_authority import selected_evidence
+from modules.archives.services import timelapse_poster_fields
+from . import timelapse_leftovers, timelapse_poster_routes
+from .timelapse_request_authority import selected_evidence, recording_version
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
 router.include_router(timelapse_leftovers.router)
+router.include_router(timelapse_poster_routes.router)
 TIMELAPSE_ROOT="/data/timelapses"
 
 
@@ -88,6 +90,7 @@ def list_timelapses(
     attention = timelapse_leftovers.attention(db, items, current_user)
     from modules.archives.services import timelapse_archive_badges
     archived = timelapse_archive_badges(db, items)
+    posters = timelapse_poster_fields(items)
     return {
         "total": total,
         "offset": offset,
@@ -105,6 +108,7 @@ def list_timelapses(
                 "file_size_mb": t.file_size_mb,
                 "status": t.status,
                 **attention.get(t.ownership_operation_id, {}),
+                **posters[t.id],
                 **archived.get(t.ownership_operation_id, {}),
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "completed_at": t.completed_at.isoformat() if t.completed_at else None,
@@ -173,6 +177,7 @@ def get_timelapse(
         "duration_seconds": t.duration_seconds,
         "file_size_mb": t.file_size_mb,
         "status": t.status,
+        **timelapse_poster_fields([t])[t.id],
         **timelapse_leftovers.attention(db, [t], current_user, detail=True).get(t.ownership_operation_id, {}),
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "completed_at": t.completed_at.isoformat() if t.completed_at else None,
@@ -186,12 +191,7 @@ def _recording_busy():
 
 def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=False):
     if len(request.headers.getlist('range'))>1:raise HTTPException(416,'Multiple byte ranges refused')
-    expected=request.query_params.get('version')
-    if len(request.query_params.getlist('version'))>1:raise HTTPException(400,'Invalid version precondition')
-    if expected is not None:
-        import re
-        if not re.fullmatch(r'"[A-Za-z0-9_-]{1,64}"',expected):raise HTTPException(400,'Invalid version precondition')
-        expected=expected[1:-1]
+    expected=recording_version(request)
     try:
         provider=require_timelapse_media_provider()
         evidence=selected_evidence(request,db,principal,provider=provider,purpose='read',query_allowed=query_allowed)

@@ -347,7 +347,13 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
         if path == "/openapi.json" or path.startswith(("/api/", "/slicer/")):
             # API responses can contain student, user, job, report, or auth
             # state. Shared lab browsers and intermediary caches must not keep it.
-            response.headers["Cache-Control"] = "no-store"
+            # A poster may stay in the browser only with authorization on every reuse.
+            route = getattr(request.scope.get("route"), "path", None)
+            poster = (route in ("/api/timelapses/{timelapse_id}/poster", "/api/v1/timelapses/{timelapse_id}/poster")
+                      and request.method in ("GET", "HEAD") and response.status_code in (200, 304)
+                      and response.headers.get("Cache-Control") == "private, no-cache")
+            if not poster:
+                response.headers["Cache-Control"] = "no-store"
             response.headers["Pragma"] = "no-cache"
         return response
 

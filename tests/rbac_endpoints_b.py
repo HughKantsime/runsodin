@@ -371,6 +371,7 @@ ENDPOINTS = [
      {}, "Restart video re-check (interactive platform superadmin, selection required)"),
     ("GET",    "/api/timelapses",                        _api_read(),   None, "List timelapses"),
     ("GET",    "/api/timelapses/{timelapse_id}",        _api_read(),   None, "Get timelapse"),
+    ("GET",    "/api/timelapses/{timelapse_id}/poster", _api_read(),   None, "View timelapse picture"),
     ("GET",    "/api/timelapses/{timelapse_id}/video",  _api_read(),   None, "Download timelapse video"),
     ("GET",    "/api/timelapses/{timelapse_id}/stream", _api_read(),   None, "Stream timelapse for playback"),
     ("GET",    "/api/timelapses/{timelapse_id}/download", _api_read(), None, "Download timelapse as attachment"),

@@ -295,6 +295,8 @@ LOCAL_FILES = {
         "no connection: ffmpeg and ffprobe are given only /proc/self/fd/<n> files and pipes, never a URL",
     "core/timelapse_media_worker.py":
         "no connection: ffmpeg and ffprobe are given only /proc/self/fd/<n> files and pipe:0, never a URL",
+    "core/timelapse_poster_worker.py":
+        "no connection: ffmpeg reads a single /proc/self/fd/<n> file and writes a JPEG to pipe:1",
     "core/timelapse_probe_worker.py":
         "no connection: ffmpeg is given only a /proc/self/fd/<n> file, never a URL",
     "scripts/itar_printer_addresses.py":
@@ -376,7 +378,7 @@ def test_the_local_files_with_a_fixed_address_still_have_only_that_address():
         assert "LocalBroker(host" not in source and "LocalBroker(\"" not in source
     # ffmpeg / ffprobe in the timelapse workers: every input and output is a file descriptor
     # path or a pipe, and no argument holds a URL scheme.
-    for worker in ("timelapse_derivative_worker.py", "timelapse_media_worker.py", "timelapse_probe_worker.py"):
+    for worker in ("timelapse_derivative_worker.py", "timelapse_media_worker.py", "timelapse_probe_worker.py", "timelapse_poster_worker.py"):
         source = (BACKEND / "core" / worker).read_text(encoding="utf-8")
         tree = ast.parse(source)
         strings = [node.value for node in ast.walk(tree)

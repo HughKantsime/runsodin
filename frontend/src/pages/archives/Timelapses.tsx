@@ -37,6 +37,21 @@ function RecordingDuration({ seconds, t }: { seconds: number; t: Translate }) {
 }
 function archiveTag(row: Timelapse) { return inArchive(row) && row.archive_version ? `"${row.archive_version}"` : undefined }
 function inArchive(row: Timelapse) { return !!row.original && row.original !== 'present' }
+function waitingForPicture(row: Timelapse) {
+  if (row.status !== 'ready' || row.has_poster !== false || !row.completed_at) return false
+  const age = Date.now() - parseServerDate(row.completed_at).getTime()
+  // The browser's clock may run behind the server's, so a finish time slightly in the future still counts.
+  return Math.abs(age) < 15 * 60 * 1000
+}
+function RecordingPicture({ row }: { row: Timelapse }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return null
+  return <div className="aspect-video overflow-hidden rounded">
+    <img loading="lazy" alt="" className="h-full w-full object-cover"
+      src={timelapses.posterUrl(row.id, row.poster_version ? `"${row.poster_version}"` : archiveTag(row))}
+      onError={() => setFailed(true)} />
+  </div>
+}
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
 export default function Timelapses() {
   const { t, formatLocale } = useTranslation()
@@ -53,7 +68,11 @@ export default function Timelapses() {
   const playbackController = useRef<AbortController | null>(null)
   const limit = 24
   const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
-    refetchInterval: query => query.state.data?.timelapses.some(row => row.original === 'removing' || row.original === 'restoring') ? 5000 : false,
+    refetchInterval: query => {
+      const items = query.state.data?.timelapses
+      if (items?.some(row => row.original === 'removing' || row.original === 'restoring')) return 5000
+      return items?.some(waitingForPicture) ? 30000 : false
+    },
   })
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
   function cancelRequests() {
@@ -189,7 +208,9 @@ export default function Timelapses() {
     {printerRows.isError && <PageState kind="error" role="alert">{t('tl.filter_error')} <button onClick={() => printerRows.refetch()}>{t('tl.retry_filters')}</button></PageState>}
     {error && <PageState kind="error" role="alert">{error}</PageState>}
     {!rows.isLoading && !rows.isError && !items.length && <p>{t('tl.empty')}</p>}
-    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2 [overflow-wrap:anywhere]"><h2>{row.printer_name || t('spools.printer', { id: row.printer_id })}</h2><p>{t('tl.recording', { id: row.id, status: statusLabel(row.status, t), frames: frameCount(row.frame_count, t) })}</p>
+    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2 [overflow-wrap:anywhere]">
+      {row.has_poster && <RecordingPicture key={row.poster_version} row={row} />}
+      <h2>{row.printer_name || t('spools.printer', { id: row.printer_id })}</h2><p>{t('tl.recording', { id: row.id, status: statusLabel(row.status, t), frames: frameCount(row.frame_count, t) })}</p>
       {row.needs_attention && <p className="text-sm [overflow-wrap:anywhere]"><strong>{t('tl.attention')}</strong> {row.attention_reason}</p>}
       {row.archived_at && <p className="text-sm font-medium">{inArchive(row) ? t('tl.only') : t('tl.copied')} · {parseServerDate(row.archived_at).toLocaleDateString(formatLocale)}</p>}
       {row.created_at && <p>{parseServerDate(row.created_at).toLocaleString(formatLocale)}</p>}

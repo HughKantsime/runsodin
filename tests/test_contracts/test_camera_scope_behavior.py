@@ -56,7 +56,7 @@ def managed_camera_client(camera_client,prepared_source,monkeypatch):
     with Session(engine) as db:filename=db.execute(text('SELECT filename FROM timelapses WHERE id=:id'),{'id':tid}).scalar_one()
     return client,issue,calls,tid,nonce,(root/filename).read_bytes(),engine
 
-@pytest.mark.parametrize('path',['/cameras','/cameras/9/stream','/timelapses','/timelapses/199'])
+@pytest.mark.parametrize('path',['/cameras','/cameras/9/stream','/timelapses','/timelapses/199','/timelapses/199/poster'])
 def test_unrelated_token_cannot_read_camera_or_timelapse(camera_client,path):
     client,issue,calls=camera_client
     response=client.get(path,headers=issue(['write:jobs']))
