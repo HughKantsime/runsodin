@@ -227,12 +227,15 @@ LOGS_INTERACTIVE_ONLY = {"restricted": "Install-wide logs need an interactive su
 
 
 async def get_diagnostics(current_user: dict = Depends(require_role("admin")),
-                          db: Session = Depends(get_db), acknowledge_controlled: bool = False):
+                          db: Session = Depends(get_db), acknowledge_controlled: bool = False,
+                          *, request: Request | None = None):
     """Admin-only diagnostics bundle for troubleshooting."""
     from modules.system.sanitize import sanitize_log_lines, sanitize_structure
     from core.error_buffer import error_buffer
 
     result = {}
+    if request is not None and "odin.private.in_flight" in request.scope:
+        result["api_in_flight"] = request.scope["odin.private.in_flight"]()
 
     # Staged PostgreSQL restores refused at startup (database unchanged).
     try:
@@ -356,9 +359,9 @@ async def get_diagnostics(current_user: dict = Depends(require_role("admin")),
 
 
 @router.get('/system/diagnostics')
-async def legacy_diagnostics(current_user: dict = Depends(require_role('admin')),
+async def legacy_diagnostics(request: Request, current_user: dict = Depends(require_role('admin')),
                              db: Session = Depends(get_db)):
-    result = await get_diagnostics(current_user, db)
+    result = await get_diagnostics(current_user, db, request=request)
     from core.controlled_parts import any_marks
     if any_marks(db):
         result['recent_logs'] = result['error_buffer'] = {'omitted': {
@@ -371,4 +374,4 @@ async def legacy_diagnostics(current_user: dict = Depends(require_role('admin'))
 async def post_diagnostics(request: Request, current_user: dict = Depends(require_role('admin', scope='read')),
                            db: Session = Depends(get_db)):
     from core.controlled_logs import request_ack
-    return await get_diagnostics(current_user, db, request_ack(request))
+    return await get_diagnostics(current_user, db, request_ack(request), request=request)

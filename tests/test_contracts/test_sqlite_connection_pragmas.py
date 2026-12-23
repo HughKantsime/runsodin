@@ -1,4 +1,4 @@
-"""Every SQLite connection gets its PRAGMAs from one place: the engine's connect hook.
+"""Every SQLite connection gets its PRAGMAs from the engine's connection hooks.
 
 journal_mode, busy_timeout and foreign_keys used to be set partly by a one-off
 startup connection in core.db (busy_timeout there applied to that connection
@@ -14,25 +14,32 @@ def _pragmas(dbapi):
     cursor = dbapi.cursor()
     try:
         return tuple(cursor.execute(f"PRAGMA {name}").fetchone()[0]
-                     for name in ("journal_mode", "busy_timeout", "foreign_keys"))
+                     for name in ("journal_mode", "busy_timeout", "foreign_keys", "query_only"))
     finally:
         cursor.close()
 
 
 @pytest.mark.parametrize("role", ["api", "bootstrap", "worker"])
-def test_every_new_connection_is_configured_explicitly(tmp_path, role):
+def test_new_and_returned_connections_are_configured(tmp_path, role):
     from core.database_config import SQLITE_BUSY_TIMEOUT_MS, create_database_engine
     engine = create_database_engine(f"sqlite:///{tmp_path / 'p.db'}", role=role)
     seen = []
-    for _ in range(3):  # NullPool: each is a fresh DBAPI connection
+    for _ in range(3):
         with engine.connect() as connection:
-            seen.append(_pragmas(connection.connection.dbapi_connection))
+            dbapi = connection.connection.dbapi_connection
+            seen.append(_pragmas(dbapi))
+            dbapi.execute("PRAGMA busy_timeout=0")
+            dbapi.execute("PRAGMA foreign_keys=OFF")
+            dbapi.execute("PRAGMA query_only=ON")
     raw = engine.raw_connection()
     try:
         seen.append(_pragmas(raw.driver_connection))
+        if role == "api":
+            assert raw.driver_connection is dbapi
     finally:
         raw.close()
-    assert set(seen) == {("wal", SQLITE_BUSY_TIMEOUT_MS, 1)}
+        engine.dispose()
+    assert set(seen) == {("wal", SQLITE_BUSY_TIMEOUT_MS, 1, 0)}
 
 
 def test_busy_timeout_does_not_depend_on_the_driver_default(tmp_path, monkeypatch):

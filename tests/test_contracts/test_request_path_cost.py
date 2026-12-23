@@ -274,13 +274,14 @@ def test_gate_runtime_toggle_outage_and_non_http(monkeypatch):
     assert sent[2]['body'] == b'{"detail":"Service temporarily unavailable"}'
 
 
-def test_middleware_order_enforces_network_policy_before_principal_resolution():
+def test_middleware_order_enforces_network_policy_before_principal_resolution(monkeypatch):
     from core.app import create_app
+    monkeypatch.delenv('ODIN_API_IN_FLIGHT', raising=False)
     app = create_app()
     names = [m.kwargs['dispatch'].__name__ if 'dispatch' in m.kwargs else m.cls.__name__
              for m in app.user_middleware]
     assert names == [
-        'TrustedProxySchemeMiddleware', 'security_headers', 'CORSMiddleware',
+        'InFlightLimitMiddleware', 'TrustedProxySchemeMiddleware', 'security_headers', 'CORSMiddleware',
         'RequestBodyBudgetMiddleware', 'check_ip_allowlist',
         'AuditActorMiddleware', 'ControlledResponseMiddleware', 'LicensePrincipalMiddleware',
         'authenticate_request', 'idempotency_middleware', 'dry_run_middleware', 'TrustedHostMiddleware',

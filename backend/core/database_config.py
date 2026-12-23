@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import sqlite3
 import stat
+from contextlib import closing
 from pathlib import Path
+from threading import Lock
+from time import monotonic
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, URL, make_url
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.pool import NullPool, QueuePool
+from sqlalchemy.util import asbool
 from core.postgres_restore_gate import assert_postgres_restore_ready
 from core.audit_integrity import install_sqlite  # installs hash UDF on every Engine connection
 
@@ -145,6 +153,64 @@ def _pin_postgres_connections_under_itar(engine: Engine) -> None:
 # Writers wait this long for SQLite's writer lock before SQLITE_BUSY.
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
+# The last two settings have no pragma table function on SQLite 3.51–3.55.
+_SQLITE_PRAGMAS = (
+    "synchronous", "secure_delete", "legacy_alter_table", "ignore_check_constraints",
+    "recursive_triggers", "writable_schema", "trusted_schema", "read_uncommitted",
+    "defer_foreign_keys", "automatic_index", "reverse_unordered_selects", "cell_size_check",
+    "temp_store", "cache_size", "cache_spill", "checkpoint_fullfsync", "fullfsync",
+    "analysis_limit", "threads", "query_only", "foreign_keys", "busy_timeout", "locking_mode",
+    "wal_autocheckpoint", "mmap_size",
+)
+_SQLITE_PRAGMA_QUERY = " UNION ALL ".join(
+    f"SELECT * FROM pragma_{name}()" for name in _SQLITE_PRAGMAS[:-2]
+)
+_SQLITE_LIMITS = {name: value for name, value in vars(sqlite3).items() if name.startswith("SQLITE_LIMIT_")}
+_SQLITE_SETTING_NAMES = (*_SQLITE_PRAGMAS, *_SQLITE_LIMITS, "autocommit")
+_drop_warnings: dict[str, tuple[float, int]] = {}
+_drop_lock = Lock()
+
+
+def _sqlite_settings(db, cursor):
+    rows = cursor.execute(_SQLITE_PRAGMA_QUERY).fetchall()
+    if len(rows) != len(_SQLITE_PRAGMAS) - 2:
+        raise DatabaseConfigurationError("Incomplete SQLite connection settings")
+    (checkpoint,) = cursor.execute("PRAGMA wal_autocheckpoint").fetchall()
+    (mmap,) = cursor.execute("PRAGMA mmap_size").fetchall()
+    return (*rows, checkpoint, mmap, *(db.getlimit(limit) for limit in _SQLITE_LIMITS.values()),
+            getattr(db, "autocommit", None))
+
+
+def _warn_sqlite_drop(reason: str, detail: str = "") -> None:
+    # Only fixed reasons, setting names and exception types may reach this log.
+    with _drop_lock:
+        now = monotonic()
+        last, suppressed = _drop_warnings.get(reason, (-float("inf"), 0))
+        if now - last < 60:
+            _drop_warnings[reason] = (last, suppressed + 1)
+            return
+        _drop_warnings[reason] = (now, 0)
+    logging.getLogger("odin.database").warning(
+        "Dropped SQLite connection because %s%s (%d similar warnings suppressed)",
+        reason, detail, suppressed,
+    )
+
+
+def _sqlite_file_database(url: URL) -> bool:
+    """Exclude memory and temporary databases using the dialect's URI flag."""
+    path = url.database
+    if not path or path == ":memory:":
+        return False
+    if path.startswith("file:") and asbool(url.query.get("uri", False)):
+        path = unquote(urlsplit(path).path)
+        return path not in ("", ":memory:") and url.query.get("mode") != "memory"
+    return True
+
+
+def _sqlite_file_identity(path: str) -> tuple[int, int]:
+    info = os.stat(path)
+    return info.st_dev, info.st_ino
+
 
 def create_database_engine(
     database_url: str | URL,
@@ -156,13 +222,22 @@ def create_database_engine(
     sqlite_busy_timeout_ms: int = SQLITE_BUSY_TIMEOUT_MS,
 ) -> Engine:
     """Create a dialect-correct engine without persisting a resolved credential URL."""
+    switch = os.getenv("ODIN_SQLITE_POOL", "").lower()
+    if switch not in ("", "off"):
+        raise DatabaseConfigurationError("ODIN_SQLITE_POOL must be unset, empty or 'off'")
     # Internal callers may reuse an already resolved URL without reading credentials again.
     url = database_url if isinstance(database_url, URL) else resolve_database_url(database_url, password_file=password_file)
     if url.get_backend_name() == "sqlite":
+        # Pooled only with the default lock wait: a returned connection gets that wait back as a
+        # fixed statement (a PRAGMA takes no bound value). Other waits keep one connection per use.
+        pooled = (role == "api" and poolclass is None and switch != "off"
+                  and sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS and _sqlite_file_database(url))
+        pool_options = dict(pool_size=20, max_overflow=-1) if pooled else {}
         sqlite_engine = create_engine(
             url,
             echo=echo,
-            poolclass=poolclass or NullPool,
+            poolclass=QueuePool if pooled else poolclass or NullPool,
+            **pool_options,
             connect_args={"check_same_thread": False, "timeout": int(sqlite_busy_timeout_ms) / 1000.0},
         )
 
@@ -173,15 +248,96 @@ def create_database_engine(
             # workers). foreign_keys: migrations such as 025 refuse to run without
             # them. journal_mode is persistent per file; asserting it here keeps a
             # copied or restored file from silently running in rollback mode.
-            cursor = dbapi_connection.cursor()
             try:
-                if sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS:
-                    cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS (pinned by test)
-                # Non-default timeouts are bound through sqlite3.connect(timeout=...).
-                cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA foreign_keys=ON")
-            finally:
-                cursor.close()
+                with closing(dbapi_connection.cursor()) as cursor:
+                    if sqlite_busy_timeout_ms == SQLITE_BUSY_TIMEOUT_MS:
+                        cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS (pinned by test)
+                    # Non-default timeouts are bound through sqlite3.connect(timeout=...).
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                    if pooled:
+                        databases = cursor.execute("PRAGMA database_list")
+                        path = next((path for _, name, path in databases if name == "main"), None)
+                        if not path:
+                            raise DatabaseConfigurationError("SQLite connection pooling requires a database file")
+                        try:
+                            settings = _sqlite_settings(dbapi_connection, cursor)
+                        except Exception as exc:
+                            raise DatabaseConfigurationError("Could not read SQLite connection settings") from exc
+                        connection_record.info.update(
+                            sqlite_path=path, sqlite_file=_sqlite_file_identity(path),
+                            sqlite_isolation_level=dbapi_connection.isolation_level,
+                            sqlite_settings=settings,
+                        )
+            except BaseException:
+                # The record is still being initialized. Close the driver directly.
+                dbapi_connection.close()
+                raise
+
+        if pooled:
+            @event.listens_for(sqlite_engine, "checkout")
+            def _check_sqlite_file(dbapi_connection, connection_record, connection_proxy):
+                # Restore swaps files only while ODIN is stopped. This limits damage
+                # from an unsupported live swap: close idle handles before reconnecting
+                # so a late close cannot unlink the new file's WAL and SHM by name.
+                # This cannot reach connections checked out during the swap or detect
+                # a retargeted symbolic link because SQLite reports the resolved path.
+                info = connection_record.info
+                try:
+                    if _sqlite_file_identity(info["sqlite_path"]) == info["sqlite_file"]:
+                        return
+                except OSError:
+                    pass
+                sqlite_engine.pool.dispose()
+                raise DisconnectionError("SQLite database file is missing or was replaced")
+
+            @event.listens_for(sqlite_engine, "checkin")
+            def _clean_sqlite_connection(dbapi_connection, connection_record):
+                # Checkin follows the pool's rollback. Invalidated connections arrive as None.
+                if dbapi_connection is None:
+                    return
+                try:
+                    dbapi_connection.isolation_level = connection_record.info["sqlite_isolation_level"]
+                    dbapi_connection.row_factory = None
+                    dbapi_connection.text_factory = str
+                    dbapi_connection.set_progress_handler(None, 0)
+                    dbapi_connection.set_trace_callback(None)
+                    dbapi_connection.set_authorizer(None)
+                    # SQLite ignores interrupt() when idle. While a statement is still
+                    # running after rollback, new statements fail with "interrupted",
+                    # so the first PRAGMA triggers invalidation instead of reusing a stale snapshot.
+                    dbapi_connection.interrupt()
+                    # Keep UDFs: modules/jobs/file_print_record.py and modules/jobs/recent_terminal.py
+                    # register the same module-level functions again on reuse.
+                    with closing(dbapi_connection.cursor()) as cursor:
+                        cursor.execute("PRAGMA busy_timeout=5000")  # = SQLITE_BUSY_TIMEOUT_MS, as at connect
+                        cursor.execute("PRAGMA query_only=OFF")
+                        cursor.execute("PRAGMA foreign_keys=ON")
+                        expected = connection_record.info["sqlite_settings"]
+                        actual = _sqlite_settings(dbapi_connection, cursor)
+                        detail = ""
+                        if actual != expected:
+                            reason = "settings changed"
+                            changed = (name for name, old, new in zip(_SQLITE_SETTING_NAMES, expected, actual)
+                                       if old != new)
+                            detail = " (" + ", ".join(changed) + ")"
+                        elif dbapi_connection.in_transaction:
+                            reason = "a transaction was still open"
+                        elif any(name not in ("main", "temp") for _, name, _ in cursor.execute("PRAGMA database_list")):
+                            reason = "another database was still attached"
+                        elif cursor.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone() is not None:
+                            reason = "a temporary object remained"
+                        else:
+                            return
+                except Exception as exc:
+                    connection_record.invalidate(exc)
+                    if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                        _warn_sqlite_drop("a statement was still running")
+                    else:
+                        _warn_sqlite_drop("cleanup failed", f" ({type(exc).__name__})")
+                    return
+                connection_record.invalidate()
+                _warn_sqlite_drop(reason, detail)
 
         return sqlite_engine
     _refuse_public_postgres_under_itar(url)
