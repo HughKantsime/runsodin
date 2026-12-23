@@ -151,7 +151,8 @@ class AMSSlotNozzle(BaseModel):
 class WaitingReason(BaseModel):
     """Why a queued job is not printing (modules.jobs.waiting_reason). Computed on read."""
     code: Literal["awaiting_approval", "on_hold", "scheduled_later", "needs_filament_mapping",
-                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "plate_clear", "printer_reserved", "no_printer_can_run_it"]
+                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "plate_clear", "printer_reserved",
+                  "outside_available_hours", "longer_than_available_hours", "no_printer_can_run_it"]
     detail: Optional[str] = None
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.
@@ -450,6 +451,12 @@ class TimelineWindow(BaseModel):
         return to_wire(value)
 
 
+class UnavailableWindow(BaseModel):
+    printer_id: int
+    starts_at: datetime
+    ends_at: datetime
+
+
 class TimelineResponse(BaseModel):
     """Full timeline view data."""
     start_date: datetime
@@ -458,8 +465,10 @@ class TimelineResponse(BaseModel):
     printers: List[Any] = []  # List[PrinterSummary] — avoid cross-domain circular import
     slots: List[TimelineSlot]
     attended_hours_enabled: bool = False
+    unavailable: list[UnavailableWindow] = Field(default_factory=list)
     reservations: list[ReservationView] = Field(default_factory=list)
     reservations_enabled: bool = False
+    reservations_mode: Literal["all", "maintenance"] | None = None
     farm_timezone: str = "UTC"
     attended_windows: List[TimelineWindow] = Field(default_factory=list)
 

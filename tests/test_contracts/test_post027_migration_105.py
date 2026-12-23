@@ -15,7 +15,7 @@ migration = import_module('core.schema.migrations.105_pctg')
 def test_sqlite_validates_without_writing(engine):
     assert migration.CURRENT == tuple(member.value for member in FilamentType)
     first = bootstrap_database(engine)
-    assert first['applied'][-2] == migration.MIGRATION_ID
+    assert first['applied'][-3:] == [migration.MIGRATION_ID, 'python:106-printer-availability', 'orm-baseline:1']
     second = bootstrap_database(engine)
     assert second['applied'] == [] and second['schema_fingerprint'] == first['schema_fingerprint']
     with engine.begin() as db:

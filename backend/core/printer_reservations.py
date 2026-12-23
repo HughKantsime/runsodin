@@ -26,38 +26,45 @@ class ReservationView(BaseModel):
     can_cancel: bool
 
 
-def enabled():
+def mode():
     from license_manager import get_license
-    return get_license().has_feature("print_quotas")
+    license_info = get_license()
+    if license_info.has_feature("print_quotas"):
+        return "all"
+    return "maintenance" if license_info.has_feature("maintenance") else None
+
+
+def enabled():
+    return mode() is not None
 
 
 def utc(value):
     return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
 
 
-def windows(db, printer_ids, start, end=None):
-    if not enabled():
-        return {}
-    return read_windows(db, printer_ids, start, end)
-
-
-def reservation_query():
+def reservation_query(access):
     r = reservations
-    return (select(r, users.c.username, groups.c.name.label("org_name"),
+    query = (select(r, users.c.username, groups.c.name.label("org_name"),
                     printers.c.org_id.label("printer_org_id"), printers.c.shared.label("printer_shared"))
              .select_from(r.join(printers, printers.c.id == r.c.printer_id)
                           .outerjoin(users, users.c.id == r.c.reserved_for_user_id)
                           .outerjoin(groups, groups.c.id == r.c.org_id)))
+    if access == "maintenance":
+        query = query.where(r.c.reserved_for_user_id.is_(None), r.c.org_id.is_(None))
+    return query
 
 
-def read_windows(db, printer_ids, start, end=None):
+def windows(db, printer_ids, start, end=None):
     """Read non-cancelled windows once for the selected lanes. No end means look ahead."""
+    access = mode()
+    if access is None:
+        return {}
     result = defaultdict(list)
     ids = list(printer_ids)
     if not ids:
         return result
     r = reservations
-    query = (reservation_query()
+    query = (reservation_query(access)
              .where(r.c.printer_id.in_(ids), r.c.cancelled_at.is_(None), r.c.ends_at > utc(start))
              .order_by(r.c.starts_at, r.c.id))
     if end is not None:
@@ -107,11 +114,18 @@ def start_conflict(db, printer_id, job, now, hours):
 
 
 def holder(row):
+    # No person and no organisation is a maintenance window. A name that cannot be read is not.
+    if row.reserved_for_user_id is None and row.org_id is None:
+        return "maintenance"
     return row.username or row.org_name or "a scheduled event"
 
 
 def end_clock(row, zone, now):
-    end = row.ends_at.replace(tzinfo=timezone.utc).astimezone(zone)
+    return local_clock(row.ends_at, zone, now)
+
+
+def local_clock(instant, zone, now):
+    end = utc(instant).replace(tzinfo=timezone.utc).astimezone(zone)
     today = utc(now).replace(tzinfo=timezone.utc).astimezone(zone).date()
     if end.date() == today:
         return end.strftime("%H:%M")
@@ -138,4 +152,4 @@ def calendar(db, printer_ids, start, end, actor):
                  reserved_for_user_id=row.reserved_for_user_id, starts_at=row.starts_at.replace(tzinfo=timezone.utc).isoformat(),
                  ends_at=row.ends_at.replace(tzinfo=timezone.utc).isoformat(), holder=holder(row), note=row.note,
                  can_cancel=can_cancel(row, actor))
-            for rows in read_windows(db, printer_ids, start, end).values() for row in rows]
+            for rows in windows(db, printer_ids, start, end).values() for row in rows]

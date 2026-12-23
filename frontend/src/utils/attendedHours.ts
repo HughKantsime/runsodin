@@ -1,7 +1,7 @@
 import { english } from '../i18n/translate'
 import { format, isSameDay } from 'date-fns'
 import type { AttendedHoursConfig, AttendedHoursDay } from '../api/system'
-import type { Printer, PrintJob, TimelineWindow } from '../types'
+import type { Printer, PrintJob, TimelineResponse, TimelineWindow } from '../types'
 import { displayName } from './displayName'
 import { isPrintingState, parseServerDate } from './shared'
 
@@ -16,6 +16,16 @@ export const ATTENDED_DAYS: { key: AttendedHoursDay; label: string; short: strin
 ]
 
 export const WEEKDAY_KEYS: AttendedHoursDay[] = ['mon', 'tue', 'wed', 'thu', 'fri']
+
+export const MAX_WINDOWS_PER_DAY = 4
+
+export function localizedDays(locale: string, weekday: 'long' | 'short' = 'long') {
+  const formatter = new Intl.DateTimeFormat(locale, { weekday, timeZone: 'UTC' })
+  // ATTENDED_DAYS starts on Monday, as did January 2024.
+  return ATTENDED_DAYS.map(({ key }, index) => ({
+    key, label: formatter.format(Date.UTC(2024, 0, 1 + index)),
+  }))
+}
 
 export function emptyAttendedHours(): AttendedHoursConfig {
   return {
@@ -107,6 +117,43 @@ export function unattendedRanges(
     gaps.push({ startMs: cursor, endMs: rangeEndMs })
   }
   return gaps
+}
+
+export interface TimelineBand {
+  kind: 'unavailable' | 'unattended'
+  left: number
+  width: number
+}
+
+/** Scale to pixels in the planner or percentages in Foundry. Shade each instant only once. */
+export function timelineBands(data: TimelineResponse | undefined, start: number, end: number, width: number) {
+  const scale = width / (end - start)
+  const closed = new Map<number, TimelineWindow[]>()
+  for (const { printer_id, starts_at, ends_at } of data?.unavailable ?? []) {
+    const windows = closed.get(printer_id) ?? []
+    windows.push({ start: starts_at, end: ends_at })
+    closed.set(printer_id, windows)
+  }
+
+  const bands = (windows: TimelineWindow[]): TimelineBand[] => {
+    // Exclude the printer's own shading from the gaps in farm attendance.
+    const gaps = data?.attended_hours_enabled
+      ? unattendedRanges(start, end, [...(data.attended_windows ?? []), ...windows]) : []
+    const result: TimelineBand[] = gaps.map(({ startMs, endMs }) => ({
+      kind: 'unattended', left: (startMs - start) * scale, width: (endMs - startMs) * scale,
+    }))
+    for (const window of windows) {
+      const from = Math.max(start, +parseServerDate(window.start))
+      const to = Math.min(end, +parseServerDate(window.end))
+      if (to > from) result.push({ kind: 'unavailable', left: (from - start) * scale, width: (to - from) * scale })
+    }
+    return result
+  }
+  const common = bands([])
+  return (printerId: number) => {
+    const windows = closed.get(printerId)
+    return windows ? bands(windows) : common
+  }
 }
 
 export interface PrinterFinishingSoon {

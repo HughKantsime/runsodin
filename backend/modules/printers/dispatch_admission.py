@@ -154,25 +154,33 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                 raise _Refused(controlled)
             current_job=dispatch._load_job(job['id'],connection=conn)
             from modules.jobs.services import not_before
+            automatic_source = dispatch._automatic.get()
             if current_job:
                 from types import SimpleNamespace
-                from core import printer_reservations as calendar
+                from core import printer_availability, printer_reservations as calendar
                 from modules.jobs.services import row_duration, real_print_times
                 candidate = SimpleNamespace(**current_job)
                 now = not_before.now_utc()
                 rows = calendar.windows(conn, [job['printer_id']], now).get(job['printer_id'])
-                if rows:
+                schedule = (printer_availability.load(conn, [job['printer_id']], now, now).get(job['printer_id'])
+                            if automatic_source else None)
+                if rows or schedule:
                     plan = real_print_times.load(conn, [job['printer_id']])
                     hours = plan.hours(job['printer_id'], row_duration(candidate))
+                if rows:
                     conflict = calendar.job_conflict(rows, candidate, calendar.memberships(conn, [candidate]), now, hours)
                     if conflict:
                         raise _Refused(calendar.manual_message(conn, conflict, now))
+                if schedule:
+                    message = printer_availability.notice(
+                        schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
+                    if message:
+                        raise _Refused(message)
             if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:
                     raise _Refused('not_before: ' + not_before.message(current_job['not_before'], db))
             current_creds=dispatch._get_printer_info(job['printer_id'],connection=conn)
-            automatic_source = dispatch._automatic.get()
             wait_for_plate = current_creds and current_creds.get("wait_for_plate_clear")
             from modules.printers.idle_start import IdleAttempt, refusal
             if isinstance(automatic_source, IdleAttempt):

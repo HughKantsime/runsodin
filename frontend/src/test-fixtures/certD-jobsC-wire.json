@@ -4104,6 +4104,7 @@
    "org_id": 1,
    "org_write_allowed": true,
    "pending_control": null,
+   "availability": null,
    "plate_clear": {
     "has_waiting_job": false,
     "last_print_ended_at": "2026-10-11T12:30:00Z",
@@ -4222,6 +4223,7 @@
    "org_id": 1,
    "org_write_allowed": true,
    "pending_control": null,
+   "availability": null,
    "plate_clear": {
     "has_waiting_job": false,
     "last_print_ended_at": "2026-10-11T13:45:00Z",
@@ -4423,7 +4425,9 @@
    }
   ],
   "reservations": [],
-  "reservations_enabled": false,
+  "reservations_enabled": true,
+  "reservations_mode": "maintenance",
+  "unavailable": [],
   "slot_duration_minutes": 30,
   "slots": [
    {
@@ -4483,7 +4487,9 @@
    }
   ],
   "reservations": [],
-  "reservations_enabled": false,
+  "reservations_enabled": true,
+  "reservations_mode": "maintenance",
+  "unavailable": [],
   "slot_duration_minutes": 30,
   "slots": [
    {

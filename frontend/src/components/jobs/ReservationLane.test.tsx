@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import ReservationLane from './ReservationLane'
@@ -16,15 +16,54 @@ const start = Date.parse('2099-07-02T10:00:00Z')
 const booking: PrinterReservation = { id: 21, printer_id: 4, holder: 'School', note: 'Workshop',
   starts_at: '2099-07-02T11:00:00Z', ends_at: '2099-07-02T12:00:00Z', org_id: 3, reserved_for_user_id: null, can_cancel: true }
 
-function show(rows: PrinterReservation[] = [], enabled = true) {
+function show(rows: PrinterReservation[] = [], mode: TimelineResponse['reservations_mode'] = 'all') {
   const data: TimelineResponse = { start_date: '', end_date: '', slots: [], printers: [], slot_duration_minutes: 15,
-    reservations: rows, reservations_enabled: enabled, farm_timezone: 'Asia/Tokyo' }
+    reservations: rows, reservations_enabled: !!mode, reservations_mode: mode, farm_timezone: 'Asia/Tokyo' }
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <div className="overflow-auto">
       <ReservationLane data={data} printer={{ id: 4, name: 'West' }} start={start} end={start + 4 * 3600000} />
     </div>
   </QueryClientProvider>)
 }
+
+it('lets an admin plan maintenance without fetching or sending a holder', async () => {
+  actor.role = 'admin'
+  show([], 'maintenance')
+  const action = screen.getByRole('button', { name: 'Plan maintenance on West' })
+  expect(action).toHaveTextContent('Plan maintenance')
+  fireEvent.click(action)
+  const drawer = within(screen.getByRole('dialog', { name: 'Plan maintenance on West' }))
+  expect(drawer.queryByRole('combobox')).toBeNull()
+  expect(drawer.getByLabelText('Start')).toHaveValue('2099-07-02T19:00')
+  fireEvent.change(drawer.getByLabelText('Note'), { target: { value: 'Change nozzle' } })
+  fireEvent.click(drawer.getByRole('button', { name: 'Plan maintenance' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(fetchAPI).toHaveBeenCalledExactlyOnceWith('/printers/4/reservations', { method: 'POST',
+    body: JSON.stringify({ starts_at: '2099-07-02T10:00:00.000Z', ends_at: '2099-07-02T11:00:00.000Z', note: 'Change nozzle' }) })
+})
+
+it.each(['operator', 'viewer'])('shows maintenance read-only for a %s', role => {
+  actor.role = role
+  show([{ ...booking, org_id: null, holder: 'maintenance' }], 'maintenance')
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /Maintenance · Workshop/ }))
+  const drawer = within(screen.getByRole('dialog'))
+  expect(drawer.getByText('Maintenance')).toBeVisible()
+  expect(drawer.queryByRole('button', { name: /Cancel/ })).toBeNull()
+})
+
+it('keeps the full holder picker and distinguishes a person named maintenance from a block', () => {
+  actor.role = 'admin'
+  fetchAPI.mockResolvedValue([])
+  show([{ ...booking, org_id: null, holder: 'maintenance' },
+    { ...booking, id: 22, reserved_for_user_id: 5, holder: 'maintenance', note: 'Class' }])
+  expect(screen.getByRole('button', { name: /maintenance · Class/ })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /Maintenance · Workshop/ }))
+  expect(within(screen.getByRole('dialog')).getByText('Maintenance')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Reserve West' }))
+  expect(screen.getByRole('option', { name: 'Maintenance (blocks all jobs)' })).toHaveValue('block')
+})
 
 it('reserves for the selected holder using farm time and keeps the form on a conflict', async () => {
   show()
@@ -104,7 +143,7 @@ it('shows a read-only reservation to another viewer', () => {
 })
 
 it('hides the calendar controls when the feature is unavailable', () => {
-  show([], false)
+  show([], null)
   expect(screen.queryByRole('button')).toBeNull()
 })
 

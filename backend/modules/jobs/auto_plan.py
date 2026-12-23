@@ -73,6 +73,8 @@ _INPUTS = (
     text("""SELECT id, printer_id, org_id, reserved_for_user_id, starts_at, ends_at
             FROM printer_reservations WHERE cancelled_at IS NULL AND ends_at>:now
             ORDER BY starts_at, id LIMIT 4096"""),
+    text("""SELECT printer_id, weekly, runs_past_end FROM printer_availability
+            WHERE enabled IS TRUE ORDER BY printer_id LIMIT 4096"""),
     text("""SELECT key, value FROM system_config
             WHERE key IN ('scheduler_blackout','attended_hours','farm_timezone','scheduler_job_order',
                           'scheduler_material_mode','scheduler_real_print_times','scheduler_skip_offline_hours',

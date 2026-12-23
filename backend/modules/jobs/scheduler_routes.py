@@ -295,10 +295,13 @@ def get_timeline(
         else []
     )
     from core import printer_reservations as calendar
-    reservations_enabled = calendar.enabled()
+    from core import printer_availability
+    schedules = printer_availability.load(db, [p.id for p in printers], start_date, end_date, zone_name)
+    reservations_mode = calendar.mode()
     return TimelineResponse(
-        reservations=calendar.calendar(db, [p.id for p in printers], start_date, end_date, current_user) if reservations_enabled else [],
-        reservations_enabled=reservations_enabled, farm_timezone=zone_name,
+        unavailable=list(printer_availability.unavailable(schedules, start_date, end_date)),
+        reservations=calendar.calendar(db, [p.id for p in printers], start_date, end_date, current_user),
+        reservations_enabled=reservations_mode is not None, reservations_mode=reservations_mode, farm_timezone=zone_name,
         start_date=start_date,
         end_date=end_date,
         slot_duration_minutes=slot_duration,

@@ -12,7 +12,7 @@ import { movableStatus, useTimelineMove } from '../../components/jobs/TimelineMo
 import { useTimelineDetail } from '../../components/jobs/useTimelineDetail'
 import BlockDetail from '../../components/jobs/TimelineJobDetail'
 import AddVisitControl from '../../components/jobs/AddVisitControl'
-import { unattendedRanges } from '../../utils/attendedHours'
+import { timelineBands } from '../../utils/attendedHours'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -433,12 +433,7 @@ function ClassicTimeline() {
   const rangeStartMs = startDate.getTime()
   const rangeEndMs = rangeStartMs + days * 24 * 60 * 60 * 1000
   const attendedEnabled = timelineData?.attended_hours_enabled === true
-  const unattendedBands = attendedEnabled
-    ? unattendedRanges(rangeStartMs, rangeEndMs, timelineData.attended_windows || []).map(({ startMs, endMs }) => ({
-        left: ((startMs - rangeStartMs) / (SLOT_MINUTES * 60 * 1000)) * slotWidth,
-        width: ((endMs - startMs) / (SLOT_MINUTES * 60 * 1000)) * slotWidth,
-      }))
-    : []
+  const bandsFor = timelineBands(timelineData, rangeStartMs, rangeEndMs, totalSlots * slotWidth)
 
   return (
     <div 
@@ -569,10 +564,10 @@ function ClassicTimeline() {
                         ))}
                       </div>
 
-                      {unattendedBands.map((band, idx) => (
+                      {bandsFor(printer.id).map((band, idx) => (
                         <div
-                          key={`unattended-${idx}`}
-                          data-testid="unattended-band"
+                          key={`${band.kind}-${idx}`}
+                          data-testid={`${band.kind}-band`}
                           aria-hidden="true"
                           className="absolute top-0 bottom-0 pointer-events-none bg-black/25 border-x border-[var(--brand-card-border)]/40"
                           style={{ left: band.left, width: band.width, zIndex: 2 }}
@@ -650,6 +645,12 @@ function ClassicTimeline() {
           <div className="flex items-center gap-1.5">
             <div className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-md bg-black/35 border border-[var(--brand-card-border)]" />
             <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('planner.unattended')}</span>
+          </div>
+        )}
+        {!!timelineData?.unavailable?.length && (
+          <div className="flex items-center gap-1.5">
+            <div className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-md bg-black/35 border border-[var(--brand-card-border)]" />
+            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('availability.outside')}</span>
           </div>
         )}
       </div>

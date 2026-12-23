@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from core.base import JobStatus, AlertType, AlertSeverity
+from core import printer_availability
 from core.registry import registry
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
@@ -28,6 +29,8 @@ SKIP_MESSAGES = {
     'printer_dispatch_unsupported': 'This printer does not support automatic dispatch. Kobra S1 requires an explicit Start next confirmation.',
     "upload_binding_mismatch": "The file is bound to a different printer.",
     "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
+    "longer_than_available_hours": "Longer than the printer's available hours",
+    "outside_available_hours": "Outside the printer's available hours.",
     "printer_reserved": "Printer reserved until {until}",
     "printer_offline_long": "Planning skips printers that have been offline for more than {duration}, and no other printer can take this job.",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
@@ -319,7 +322,7 @@ class Scheduler(SchedulerPlanning):
         attended_mask: Optional[List[bool]] = None,
         setup_slots: int = 0,
         bed_clear_minutes: Optional[int] = None,
-        reservations=(), user_id=None, group_id=None, print_hours=0, blocked_windows=None,
+        reservations=(), user_id=None, group_id=None, print_hours=0, blocked_windows=None, availability=None,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
         def slot_is_attended(slot: int) -> bool:
@@ -352,15 +355,17 @@ class Scheduler(SchedulerPlanning):
                 ready_slot = min(total_slots, self._printer_ready_slot(end_time, start_date, total_slots, bed_clear_minutes))
                 if any((printer_id, s) in usage_map for s in range(end_slot, ready_slot)):
                     continue
-            if reservations:
+            if reservations or availability:
                 from core.printer_reservations import reservation_blocks
                 # A partial last slot still occupies the printer.
                 end_time = max(self._slot_to_time(end_slot, start_date),
                                self._slot_to_time(start_slot + setup_slots, start_date) + timedelta(hours=print_hours))
-                conflict = reservation_blocks(reservations, user_id, group_id, start_time, end_time)
+                conflict = reservation_blocks(reservations or (), user_id, group_id, start_time, end_time)
                 if conflict:
                     if blocked_windows is not None:
                         blocked_windows[conflict.id] = conflict
+                    continue
+                if printer_availability.refusal(availability, start_time, end_time):
                     continue
             return start_slot
 
@@ -558,6 +563,7 @@ class Scheduler(SchedulerPlanning):
         attended_mask: Optional[List[bool]] = None,
         search_start: int = 0,
         reservations=None, members=None, blocked_windows=None, fit_cache=None,
+        schedules=None, hours_refusals=None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -587,6 +593,8 @@ class Scheduler(SchedulerPlanning):
         if reservations is None:
             reservations = calendar.windows(db, printer_states, start_date, self._slot_to_time(total_slots, start_date))
             members = calendar.memberships(db, [job]) if reservations else {}
+        if schedules is None:
+            schedules = printer_availability.load(db, printer_states, start_date, self._slot_to_time(total_slots, start_date))
         for printer_id, state in printer_states.items():
             # Only a successful assignment changes capacity, colors or load. Cache
             # negative results too, along with the windows that prevented a fit.
@@ -650,6 +658,11 @@ class Scheduler(SchedulerPlanning):
             setup_slots = self.config.setup_duration_slots if requires_setup else 0
             hours = self.print_plan.hours(printer_id, job.effective_duration)
             duration_slots = self.print_plan.slots(hours, self.slot_minutes)
+            schedule = schedules.get(printer_id)
+            if hours_refusals is not None and schedules:
+                duration = (timedelta(minutes=setup_slots * self.slot_minutes)
+                            + max(timedelta(hours=hours), timedelta(minutes=duration_slots * self.slot_minutes)))
+                hours_refusals[printer_id] = printer_availability.refusal(schedule, start_date, start_date + duration)
             # Find first available slot on this printer
             start_slot = self._find_first_available_slot(
                 printer_id=printer_id,
@@ -661,7 +674,7 @@ class Scheduler(SchedulerPlanning):
                 bed_clear_minutes=state.printer.bed_clear_minutes,
                 reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=conflicts,
                 group_id=members.get(calendar.job_user(job)), print_hours=hours,
-                setup_slots=setup_slots,
+                setup_slots=setup_slots, availability=schedule,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,
             )

@@ -22,6 +22,20 @@ const printer = {
  last_seen: '2026-10-11T11:59:59Z',
 }
 const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
+it('shows the next opening or the outside-hours line only when unavailable', () => {
+ const card = (availability: Printer['availability']) => <PrinterCard printer={{ ...printer, availability }} {...props} />
+ const opening = new Date()
+ opening.setHours(18, 15, 0, 0)
+ const view = render(card({ available: false, until: opening.toISOString() }))
+ expect(screen.getByText('Available from 18:15')).toBeVisible()
+ view.rerender(card({ available: false, until: null }))
+ expect(screen.getByText('Outside available hours')).toBeVisible()
+ view.rerender(card({ available: true, until: opening.toISOString() }))
+ expect(screen.queryByText(/Available from|Outside available hours/)).toBeNull()
+ view.rerender(card(null))
+ expect(screen.queryByText(/Available from|Outside available hours/)).toBeNull()
+})
+
 it('shows persisted offline immediately and restores after a persisted valid report', () => {
  const view = render(<PrinterCard printer={printer} {...props} />)
  expect(screen.getByTestId('printer-status')).toHaveTextContent('Offline')
