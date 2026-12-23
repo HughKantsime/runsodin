@@ -31,6 +31,7 @@ import clsx from 'clsx'
 import toast from 'react-hot-toast'
 
 import { timeline, printers } from '../../api'
+import type { TimelineSlot } from '../../types'
 import DetailDrawer from '../../components/shared/DetailDrawer'
 import { canDo } from '../../permissions'
 import { StatusBadge } from '../../components/ui'
@@ -162,6 +163,12 @@ function NowIndicator({ startDate, slotWidth }) {
   )
 }
 
+function slotKey(slot: TimelineSlot) {
+  if (slot.job_id != null) return `job-${slot.job_id}`
+  if (slot.mqtt_job_id != null) return `print-${slot.mqtt_job_id}`
+  return `${slot.printer_id}-${slot.start}`
+}
+
 function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnabled }) {
   const { t } = useTranslation()
   // Build a printer lookup map
@@ -206,7 +213,7 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
         lastDateLabel = dateLabel
 
         return (
-          <div key={item.job_id || item.mqtt_job_id || `${item.printer_id}-${item.start}`}>
+          <div key={slotKey(item)}>
             {showHeader && (
               <h3 className="text-xs font-medium text-[var(--brand-text-muted)] uppercase tracking-wide pt-2 pb-1 first:pt-0">
                 {dateLabel}
@@ -592,7 +599,7 @@ function ClassicTimeline() {
                         const isDragging = dragUI.active && dragUI.jobId === block.job_id
                         return (
                           <Block
-                            key={block.job_id || block.mqtt_job_id || `${block.printer_id}-${block.start}`}
+                            key={slotKey(block)}
                             data-timeline-job={block.is_setup ? undefined : block.job_id}
                             data-deadline-state={block.deadline_state || undefined}
                             onMouseDown={canDrag ? (e) => handleJobMouseDown(e, block) : undefined}

@@ -62,15 +62,20 @@ it('F04-4.8-02 horizontal axis: captured 02:00-05:00 and 06:00-09:00 intervals m
 })
 
 // The "Job Details" drawer shows the slicer estimate alongside the job's actual start/end and actual duration.
-it('F04-4.7-02 job detail drawer for a completed job shows its actual print duration', async () => {
+it.each(['desktop', 'mobile'])('F04-4.7-02 one merged completed print on %s opens the queue job with its schedule and actual duration', async surface => {
+  vi.setSystemTime(new Date('2026-10-11T13:00:00Z'))
   api.timeline.mockResolvedValue(wire.timeline_two_day)
   const view = mount()
-  // Move the window back one day so the captured 10-11 window is the one rendered.
   await screen.findAllByText('CertC printing')
-  fireEvent.click(within(view.container.querySelector('.timeline-grid[data-printer-id="9"]') as HTMLElement).getByText('CertC completed overdue'))
+  const region = view.container.querySelector<HTMLElement>(surface === 'desktop' ? '.timeline-grid[data-printer-id="9"]' : '.md\\:hidden')!
+  const block = within(region).getByRole('button', { name: /CertC completed overdue/ })
+  expect(block).toHaveAttribute('data-timeline-job', '205')
+  if (surface === 'desktop') expect(block).toHaveStyle({ left: '800px', width: '198px' })
+  else expect(block).toHaveTextContent('2h 30m')
+  fireEvent.click(block)
   await waitFor(() => expect(api.get).toHaveBeenCalledWith(205))
   expect(await screen.findByText('Priority')).toBeInTheDocument()
-  expect(screen.getByText(/2h 30m/)).toBeInTheDocument()
+  expect(screen.getByText('Duration').closest('div')).toHaveTextContent('Duration2h 0m')
   expect(screen.getByText('Actual duration').closest('div')).toHaveTextContent('Actual duration2h 30m')
   expect(screen.getByText('Estimated').closest('div')).toHaveTextContent('Estimated2h') // wire duration_hours 2.0 kept
 })

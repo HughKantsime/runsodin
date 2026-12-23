@@ -361,6 +361,17 @@ it('uses the linked job slot for a live deadline when the queue is empty', () =>
   expect(blocks.map(b => b.deadlineState)).toEqual(['late'])
 })
 
+it('shows one live block for a merged retry alongside an earlier failed attempt', () => {
+  const slots = [
+    { printer_id: 1, job_id: null, mqtt_job_id: 41, status: 'failed' },
+    { printer_id: 1, job_id: 8, mqtt_job_id: 42, status: 'printing', deadline_state: 'late' },
+  ] as TimelineSlot[]
+  const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 } as PrintJob
+  const blocks = laneBlocks({ ...printer, gcode_state: 'RUNNING' }, slots, [live], [], now)
+  expect(blocks).toHaveLength(1)
+  expect(blocks[0]).toMatchObject({ key: 'live-42', kind: 'printing', end: now + 4 * 60000, deadlineState: 'late' })
+})
+
 it('keeps the linked deadline when the server marks a running job paused', () => {
   const slot = { printer_id: 1, job_id: 8, status: 'printing', deadline_state: 'late' } as TimelineSlot
   const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 } as PrintJob
