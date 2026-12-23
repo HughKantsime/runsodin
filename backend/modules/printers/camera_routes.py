@@ -423,7 +423,7 @@ def get_camera_stream(printer_id: int, db: Session = Depends(get_db), current_us
         "printer_name": printer.name,
         "stream_name": stream_name,
         "webrtc_url": f"/api/cameras/{printer_id}/webrtc",
-        "transport": "mjpeg" if controlled_camera or camera_url == CHAMBER_CAMERA_SOURCE or camera_url.lower().startswith(("http://", "https://")) else "webrtc",
+        "transport": "mjpeg" if current_user.get("_auth_kind") == "display" or controlled_camera or camera_url == CHAMBER_CAMERA_SOURCE or camera_url.lower().startswith(("http://", "https://")) else "webrtc",
     }
 
 

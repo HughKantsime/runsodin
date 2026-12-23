@@ -47,17 +47,19 @@ def _remember(key, recorded_at):
             _cache.popitem(last=False)
 
 
-def audit_view(db, action, entity_type, entity_id, transport=None):
+def audit_view(db, action, entity_type, entity_id, transport=None, display=None):
     """Audit an authorized read; never commit/roll back the caller's work."""
-    return view_recorder(db, action, entity_type, entity_id, transport)()
+    return view_recorder(db, action, entity_type, entity_id, transport, display=display)()
 
 
-def view_recorder(request_db, action, entity_type, entity_id, transport=None):
+def view_recorder(request_db, action, entity_type, entity_id, transport=None, display=None):
     """Capture the trusted request actor before a stream releases its session.
 
     Admission/revalidation owns authorization, including revocation and erasure.
     The cache only answers whether that authorized read already has a ledger row.
     """
+    link_id = display["_token_id"] if display and display.get("_auth_kind") == "display" else None
+    link_name = display["_token_name"] if link_id else None
     binder = capture_request_actor(request_db)
     engine = request_db.get_bind()
 
@@ -72,6 +74,8 @@ def view_recorder(request_db, action, entity_type, entity_id, transport=None):
                 uid = snapshot.user_id
                 window_key = (uid, scope.peer, snapshot.auth_kind,
                               action, entity_type, entity_id, transport)
+                if link_id:
+                    window_key += (link_id,)
                 cache_key = (engine, window_key)
                 if _cached(cache_key):
                     return
@@ -87,6 +91,8 @@ def view_recorder(request_db, action, entity_type, entity_id, transport=None):
                     )
                     if transport is not None:
                         query = query.where(AuditLog.details['transport'].as_string() == transport)
+                    if action == "camera.viewed":
+                        query = query.where(AuditLog.details['display_id'].as_integer() == link_id)
                     return db.execute(query.order_by(AuditLog.timestamp.desc()).limit(1)).scalar_one_or_none()
 
                 recorded_at = recent()
@@ -110,8 +116,10 @@ def view_recorder(request_db, action, entity_type, entity_id, transport=None):
                     raise RuntimeError('Media actor erased')
                 recorded_at = recent()
                 if recorded_at is None:
-                    entry = log_audit(db, action, entity_type, entity_id,
-                                      {'transport': transport} if transport else None)
+                    details = {'transport': transport} if transport else {}
+                    if link_id:
+                        details.update(display_id=link_id, display_name=link_name)
+                    entry = log_audit(db, action, entity_type, entity_id, details or None)
                     recorded_at = entry.timestamp = _now()
                 db.commit()
                 _remember(cache_key, recorded_at)

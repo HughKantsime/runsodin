@@ -8,7 +8,15 @@ SLICER_TOKEN_SUFFIX = ".slicer"
 SQUARE_SETUP_SCOPE = "write:square_setup"
 TAG_SCAN_SCOPE = "write:tag_scan"
 
+DISPLAY_SCOPES = frozenset({"display:tv", "display:cameras"})
+
+
+def is_display(scopes):
+    return bool(scopes) and "display:tv" in scopes and set(scopes) <= DISPLAY_SCOPES and len(set(scopes)) == len(scopes)
+
+
 VALID_SCOPES = {
+    *DISPLAY_SCOPES,
     "read", "write",
     # Explicit opt-in for inspected stock operations; broad write/admin do not imply it.
     "write:production",
@@ -39,6 +47,8 @@ def parse_token_scopes(value):
         return None
     if not isinstance(scopes, list) or not scopes or any(not isinstance(scope, str) or scope not in VALID_SCOPES for scope in scopes):
         return None
+    if DISPLAY_SCOPES.intersection(scopes) and not is_display(scopes):
+        return None
     if SLICER_SCOPE in scopes and scopes != [SLICER_SCOPE]:
         return None
     return scopes
@@ -46,6 +56,8 @@ def parse_token_scopes(value):
 
 def token_scope_granted(scopes, required):
     """Broad permissions never imply explicit production, Square or tag-scan delegation."""
+    if required in DISPLAY_SCOPES or DISPLAY_SCOPES.intersection(scopes):
+        return False
     if required in ("write:production", SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE, SLICER_SCOPE):
         return required in scopes
     if required in scopes or "admin" in scopes:
@@ -140,3 +152,20 @@ def revoke_legacy_camera_tokens(db) -> int:
                   {"reason": "legacy_camera_token", "user_id": row.user_id})
     db.commit()
     return len(revoked)
+
+
+def revoke_invalid_displays(db):
+    """Remove mixed or incomplete display grants, including unknown companion scopes."""
+    from sqlalchemy import text
+    from core.audit import log_audit
+    rows = db.execute(text("SELECT id, scopes FROM api_tokens")).all()
+    for row in rows:
+        try:
+            scopes = json.loads(row.scopes)
+        except (ValueError, TypeError):
+            continue
+        if (isinstance(scopes, list) and any(s in DISPLAY_SCOPES for s in scopes if isinstance(s, str))
+                and not is_display(parse_token_scopes(scopes))):
+            db.execute(text("DELETE FROM api_tokens WHERE id=:id"), {"id": row.id})
+            log_audit(db, "display_link_revoked", "api_token", row.id, {"reason": "invalid_scopes"})
+    db.commit()

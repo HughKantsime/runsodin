@@ -38,7 +38,7 @@ _AUTH_HEADER = re.compile(r"(?i)(\bauthorization\b" + _QUOTE + r"\s*[:=]\s*" + _
 _API_KEY_HEADER = re.compile(r"(?i)(\bx-api-key\b" + _QUOTE + r"\s*[:=]\s*" + _QUOTE + r")[^\s\"',;}]+")
 # Scoped API tokens: odin_ + secrets.token_urlsafe(32) (43 url-safe characters).
 # Short odin_ identifiers (odin_api, odin_schema_migrations) are not secrets.
-_API_TOKEN = re.compile(r"\bodin_[A-Za-z0-9_-]{40,}")
+_API_TOKEN = re.compile(r"\b(?:odin_[A-Za-z0-9_-]{40,}|tv_[A-Za-z0-9_-]{43}\.(?:None|[0-9]+))")
 # UniFi Protect RTSP(S) path tokens (rtsps://host:7441/<token>, also :7447), as
 # camera URLs carry them (modules/printers/route_utils.py _PATH_TOKEN_RE).
 _UNIFI_PATH_TOKEN = re.compile(r"(?i)(\brtsp[sx]?://(?:[^\s/?#\"'@]{1,512}+@)?+[^\s/?#\"':@]{1,255}+:(?:7441|7447)/)[A-Za-z0-9]{8,}+")

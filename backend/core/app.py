@@ -194,6 +194,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
             or path.endswith("/label")
             or path.endswith("/labels/batch")
             or _api_path.startswith("/auth")
+            or (_api_path == "/display/session" and request.method == "POST")
             or slicer_route  # Receiver verifies its own upload-only key.
             or _api_path.startswith("/overlay/")
             or _api_path.startswith("/setup")
@@ -270,6 +271,10 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
             if cookie_valid:
                 return await call_next(request)
 
+        # admit_display already verified the cookie and enforced the route allowlist.
+        if getattr(request.state, "display_claims", None):
+            return await call_next(request)
+
         return JSONResponse(
             status_code=401,
             content={"detail": "Invalid or missing API key"},
@@ -292,6 +297,14 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
                 return JSONResponse(status_code=403, content={"detail": "IP address not allowed"})
             if denial == 503:
                 return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
+
+        from core.display_session import admit_display
+        from fastapi import HTTPException
+        try:
+            admit_display(request)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
         return await call_next(request)
 
     # Outside in: trusted proxy, security headers, CORS, body budget, IP allowlist,
@@ -541,6 +554,14 @@ def create_app() -> FastAPI:
         except Exception as e:
             log.warning("Legacy camera token revocation failed on startup: %s", type(e).__name__)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- logs only the exception class name
 
+        try:
+            from core.api_token_policy import revoke_invalid_displays
+            with SessionLocal() as session:
+                await asyncio.to_thread(revoke_invalid_displays, session)
+        except Exception:
+            # Invalid combinations are also refused on every use.
+            log.warning("Could not remove invalid TV display links at startup")
+
         from core.ws_hub import current_event_id
         last_event_id = await asyncio.to_thread(current_event_id)
         broadcast_task = asyncio.create_task(_ws_broadcaster(last_event_id))
@@ -679,6 +700,9 @@ def create_app() -> FastAPI:
         principal = None
         if token:
             token_data = decode_token(token)
+            if not token_data:
+                from core.display_session import socket_user
+                principal = await asyncio.to_thread(socket_user, token)
             if token_data:
                 try:
                     import jwt as jwt_library

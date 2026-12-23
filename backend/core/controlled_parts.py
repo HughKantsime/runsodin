@@ -93,7 +93,7 @@ def _resolve_policies(db, kind, identifier):
 
 
 def member(db, actor, group):
-    if not actor or actor.get('_auth_kind') == 'legacy_global_api_key':
+    if not actor or actor.get('_auth_kind') in ('legacy_global_api_key', 'display'):
         return False
     return db.execute(text('SELECT 1 FROM users u JOIN controlled_audience_members m ON m.user_id=u.id WHERE u.id=:id AND m.audience_id=:group AND u.is_active IS TRUE'),
                       {'id': actor.get('id'), 'group': group}).first() is not None
@@ -202,7 +202,7 @@ def owner_audiences(db, owner):
 def _audience(actor, rules):
     from core.controlled_sql import inner_alias
     cp, cu, cam = (inner_alias(name, rules) for name in ('cp', 'cu', 'cam'))
-    uid = actor.get('id') if actor and actor.get('_auth_kind') != 'legacy_global_api_key' else None
+    uid = actor.get('id') if actor and actor.get('_auth_kind') not in ('legacy_global_api_key', 'display') else None
     condition = ('NOT EXISTS (SELECT 1 FROM (' + rules + f') {cp} WHERE NOT EXISTS '
                  f'(SELECT 1 FROM users {cu} JOIN controlled_audience_members {cam} ON {cam}.user_id={cu}.id '
                  f'WHERE {cu}.id=:_controlled_user AND {cu}.is_active IS TRUE AND {cam}.audience_id={cp}.audience_id))')

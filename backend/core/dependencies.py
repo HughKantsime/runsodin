@@ -285,7 +285,7 @@ def validate_perimeter_access_token(token: str, db: Session, request=None) -> Op
     return validate_access_token(token, db, request=request)
 
 
-def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slicer=False) -> Optional[dict]:
+def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slicer=False, for_display=False) -> Optional[dict]:
     """Principal for a per-user scoped API token (odin_xxx), or None.
 
     Shared by both API token headers and carriers that cannot send
@@ -293,7 +293,7 @@ def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slice
     """
     if for_slicer and request is None:
         raise ValueError("Slicer token resolution requires a request")
-    if not isinstance(api_key, str) or not api_key.startswith("odin_"):
+    if not isinstance(api_key, str) or not api_key.startswith("tv_" if for_display else "odin_"):
         return None
     prefix = api_key[:10]
     candidates = db.execute(
@@ -367,6 +367,12 @@ def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slice
     scopes = parse_token_scopes(candidate.scopes)
     if scopes is None or not user:
         return None
+    from core.api_token_policy import is_display
+    if is_display(scopes) != for_display:
+        return None
+    if for_display and (not candidate.expires_at or user.role not in ("admin", "operator")
+                        or not api_key.endswith(f".{user.group_id}")):
+        return None
     # Combined read:cameras tokens predate the camera-only rule and are revoked.
     from core.api_token_policy import is_legacy_camera_combination
     if is_legacy_camera_combination(scopes):
@@ -429,6 +435,9 @@ def resolve_current_user_sync(
     from core.audit_actor import clear_actor, bind_verified_actor
     if side_effects:
         clear_actor(db)
+    if getattr(request.state, "display_claims", None):
+        from core.display_session import display_user
+        return display_user(request, db, request.state.display_claims, side_effects)
     # Try 0/1: cookie first, then bearer. Only malformed JWTs may fall through;
     # failed mandatory database checks must never grant access or imply logout.
     for candidate, auth_kind in ((request.cookies.get("session"), "session_jwt"),
@@ -530,6 +539,8 @@ async def _resolve_current_user(
     db: Session = Depends(get_db),
 ):
     # Same signature as before B1, so it still works directly as a FastAPI dependency.
+    if getattr(request.state, "display_claims", None):
+        return resolve_current_user_sync(request, token, db)
     if hasattr(request.state, 'resolved_license_principal'):
         principal = request.state.resolved_license_principal
         from core.audit_actor import clear_actor, bind_verified_actor

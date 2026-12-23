@@ -28,7 +28,7 @@ def printer_status(db, printer_id, actor, value, *, force=False):
 
 def denied_ids(db, actor):
     """Bounded projections: no names and no Python full-table scans."""
-    uid = actor.get('id') if actor and actor.get('_auth_kind') != 'legacy_global_api_key' else None
+    uid = actor.get('id') if actor and actor.get('_auth_kind') not in ('legacy_global_api_key', 'display') else None
     from core.controlled_cache import request_cache
     cache = request_cache(db)
     cache_key = ('_controlled_ids', uid)

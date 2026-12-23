@@ -28,7 +28,7 @@ export function tokenRetryDelayMs(failures: number): number {
   return Math.min(60000, 5000 * 2 ** Math.max(0, Math.min(failures, 10)))
 }
 
-export default function useWebSocket() {
+export default function useWebSocket(displayRequest?: import('../api/display').DisplayRequest) {
   const queryClient = useQueryClient()
   const wsRef = useRef(null)
   const reconnectTimer = useRef(null)
@@ -63,13 +63,14 @@ export default function useWebSocket() {
     let wsToken = ''
     let signedOut = false
     try {
-      const res = await fetch('/api/auth/ws-token', { method: 'POST', credentials: 'include' })
+      const res = displayRequest ? await displayRequest('/auth/ws-token')
+        : await fetch('/api/auth/ws-token', { method: 'POST', credentials: 'include' })
       if (res.ok) {
         const data = await res.json()
         wsToken = data.token || ''
       } else if (res.status === 401 || res.status === 403) {
         if (stopped.current) return
-        const session = await fetch('/api/auth/me', { credentials: 'include' })
+        const session = displayRequest ? await displayRequest('/auth/me') : await fetch('/api/auth/me', { credentials: 'include' })
         signedOut = session.status === 401 || session.status === 403
       }
     } catch {}
@@ -279,7 +280,7 @@ export default function useWebSocket() {
       console.error('[WS] Connection failed:', e)
       reconnectTimer.current = setTimeout(connect, 5000)
     }
-  }, [queryClient, refreshPrinters, startPauseTimer])
+  }, [queryClient, refreshPrinters, startPauseTimer, displayRequest])
 
   useEffect(() => {
     const refreshAlerts = () => {

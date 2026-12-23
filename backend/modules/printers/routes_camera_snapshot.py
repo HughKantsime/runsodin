@@ -39,7 +39,7 @@ async def camera_snapshot(printer_id: int, db: Session = Depends(get_db),
         if not frame.startswith(b"\xff\xd8\xff"):
             raise HTTPException(502, "Camera snapshot unavailable")
         await run_in_threadpool(get_camera_stream, printer_id, db, user)
-        await run_in_threadpool(audit_view, db, "camera.viewed", "printer", printer_id, "snapshot")
+        await run_in_threadpool(audit_view, db, "camera.viewed", "printer", printer_id, "snapshot", user)
         return Response(bytes(frame), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
     except httpx.HTTPError:
         raise HTTPException(502, "Camera snapshot unavailable") from None
@@ -66,6 +66,12 @@ def _mjpeg_check(bind, auth_kind, credential, user_id, printer_id):
             "legacy_global_api_key": resolve_legacy_api_key,
         }.get(auth_kind)
         user = resolver(credential, db) if resolver and credential else None
+        if auth_kind == "display":
+            from core.display_session import resolve_display
+            from core.license_lock import authorize_user
+            user = resolve_display(db, credential, camera=True)
+            if user:
+                authorize_user(db, user_id)
         if not user or user["id"] != user_id:
             raise HTTPException(401, "Not authenticated")
         _authorize_media(user)
@@ -83,13 +89,15 @@ async def camera_mjpeg(printer_id: int, request: Request, db: Session = Depends(
     """Same-origin live fallback with the snapshot route's camera fence."""
     from modules.printers import mjpeg_relay
     from modules.printers.routes import sync_go2rtc_config
-    record = view_recorder(db, "camera.viewed", "printer", printer_id, "mjpeg")
+    record = view_recorder(db, "camera.viewed", "printer", printer_id, "mjpeg", display=user)
     bind = db.get_bind()
     db.close()  # dependency auth is complete; release its connection before streaming
     # Capture only the carrier that authenticated admission. Never fall back to
     # another header after revocation, or retain the request/user in the relay.
     auth_kind, user_id = user.get("_auth_kind"), user["id"]
-    if auth_kind == "session_jwt":
+    if auth_kind == "display":
+        credential = request.state.display_claims
+    elif auth_kind == "session_jwt":
         credential = request.cookies.get("session")
     elif auth_kind == "bearer_jwt":
         credential = token
@@ -105,6 +113,9 @@ async def camera_mjpeg(printer_id: int, request: Request, db: Session = Depends(
             sync_go2rtc_config(session)
 
     def claim(viewer, printer_id):
+        if auth_kind == "display":
+            from modules.printers.camera_routes import _overlay_claim
+            return _overlay_claim(viewer, printer_id)
         return mjpeg_relay.claim_stream(
             mjpeg_relay.STREAMS, viewer, printer_id,
             per_user=MJPEG_MAX_STREAMS_PER_USER_PRINTER,

@@ -424,6 +424,8 @@ async def set_require_mfa(body: RequireMFARequest, current_user: dict = Depends(
 async def get_me(current_user: dict = Depends(get_current_user)):
     if not current_user:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    if current_user.get("_auth_kind") == "display":
+        return {"display": True, "role": "viewer", "group_id": current_user.get("group_id")}
     return {"id": current_user["id"], "username": current_user["username"], "email": current_user["email"],
             "role": current_user["role"], "group_id": current_user.get("group_id"),
             "has_local_password": bool((current_user.get("password_hash") or "").strip())}
@@ -540,12 +542,12 @@ async def get_ws_token(
     request.state.ws_user_id = current_user["id"]
     from core.license_lock import authorize_user
     authorize_user(db, current_user["id"], issuance=True)
+    from core.display_session import claims
+    identity = claims(current_user, ws=True) if current_user.get("_auth_kind") == "display" else {
+        "sub": current_user["username"], "role": current_user["role"],
+        "user_id": current_user["id"], "group_id": current_user.get("group_id")}
     ws_token = create_access_token(
-        data={
-            "sub": current_user["username"],
-            "role": current_user["role"],
-            "user_id": current_user["id"],
-            "group_id": current_user.get("group_id"),
+        data={**identity,
             "capability_snapshot_id": capability_snapshot_id(db, current_user),
             "ws": True,
         },

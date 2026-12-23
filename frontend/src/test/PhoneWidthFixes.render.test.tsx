@@ -3,6 +3,7 @@ import Alerts from '../pages/notifications/Alerts'
 import AlertBell from '../components/notifications/AlertBell'
 import Timeline from '../pages/jobs/Timeline'
 import Cameras from '../pages/printers/Cameras'
+import TVDisplayLink from '../components/printers/TVDisplayLink'
 import CameraDetail from '../pages/printers/CameraDetail'
 import * as picture from '../hooks/useCameraPicture'
 import usePushNotifications from '../hooks/usePushNotifications'
@@ -308,6 +309,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('TV display link creation and copy fit at 390 px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    vi.spyOn(apiModule.apiTokens, 'create').mockResolvedValue({ token: 'x'.repeat(60) } as any)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const view = mount(<TVDisplayLink />)
+      fireEvent.click(screen.getByRole('button', { name: 'Create TV display link' }))
+      const dialog = within(screen.getByRole('dialog'))
+      const check = async () => {
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+        expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      }
+      await check()
+      fireEvent.change(dialog.getByLabelText('Display name'), { target: { value: 'Office' } })
+      fireEvent.click(dialog.getByRole('button', { name: 'Create TV display link' }))
+      await dialog.findByText('Copy')
+      await check()
+      expect(await page.getByRole('button', { name: 'Copy' }).isVisible()).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
 
   it.each(['classic', 'foundry'])('fits the live updates notice at 320 px in %s', async family => {
     const page = await browser.newPage({ viewport: { width: 320, height: 640 } })

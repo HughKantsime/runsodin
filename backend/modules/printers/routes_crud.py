@@ -61,7 +61,7 @@ def list_printers(
 ):
     """List all printers, optionally filtered by tag and org."""
     query = visible_printer_list_query(db, current_user, org_id)
-    if active_only:
+    if active_only or current_user.get("_auth_kind") == "display":
         query = query.filter(Printer.is_active.is_(True))
 
     printers = query.order_by(Printer.display_order, Printer.id).all()

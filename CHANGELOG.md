@@ -4,6 +4,14 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
+
+### Fixed
+
+- TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.
+
 ## [2.13.0] - 2026-12-21
 
 

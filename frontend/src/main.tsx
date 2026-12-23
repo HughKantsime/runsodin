@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import { sharePrinterData } from './utils/printerLiveValues'
+import { DisplayEntry } from './pages/dashboard/DisplayScreen'
 import SessionApp from './SessionApp'
 import OIDCBootstrap from './components/auth/OIDCBootstrap'
 import ErrorBoundary from './components/shared/ErrorBoundary'
@@ -42,9 +43,11 @@ function renderApp(pendingLocale?: Promise<Locale>) {
         <OIDCBootstrap pendingLocale={pendingLocale}>
           <QueryClientProvider client={queryClient}>
             <BrowserRouter>
-              <LicenseProvider>
-                <SessionApp pendingLocale={pendingLocale} />
-              </LicenseProvider>
+              <DisplayEntry pendingLocale={pendingLocale}>
+                <LicenseProvider>
+                  <SessionApp pendingLocale={pendingLocale} />
+                </LicenseProvider>
+              </DisplayEntry>
             </BrowserRouter>
           </QueryClientProvider>
         </OIDCBootstrap>

@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Same-origin cookies and camera RBAC protect both fallback transports. */
 export type FallbackState = { transport: 'mjpeg' | 'snapshot'; live: boolean; failed: boolean }
-export default function CameraFallback({ cameraId, active, onState, hideUnavailable = false }: { cameraId: number; active: boolean; hideUnavailable?: boolean; onState?: (state: FallbackState) => void }) {
-  return active && cameraId ? <FallbackStream key={cameraId} cameraId={cameraId} onState={onState} hideUnavailable={hideUnavailable} /> : null
+export default function CameraFallback({ cameraId, displayId, active, onState, hideUnavailable = false }: { cameraId: number; displayId?: number; active: boolean; hideUnavailable?: boolean; onState?: (state: FallbackState) => void }) {
+  return active && cameraId ? <FallbackStream key={cameraId} cameraId={cameraId} displayId={displayId} onState={onState} hideUnavailable={hideUnavailable} /> : null
 }
 
-function FallbackStream({ cameraId, onState, hideUnavailable }: { cameraId: number; hideUnavailable: boolean; onState?: (state: FallbackState) => void }) {
+function FallbackStream({ cameraId, displayId, onState, hideUnavailable }: { cameraId: number; displayId?: number; hideUnavailable: boolean; onState?: (state: FallbackState) => void }) {
   const { t } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
@@ -43,7 +43,9 @@ function FallbackStream({ cameraId, onState, hideUnavailable }: { cameraId: numb
     const timer = setInterval(() => { setStamp(Date.now()); if (hideUnavailable) { setRefreshing(true); setLoaded(false) } }, 5000)
     return () => clearInterval(timer)
   }, [mode, live, hideUnavailable, endStream])
-  const src = mode === 'mjpeg' ? `/api/cameras/${cameraId}/mjpeg` : `/api/cameras/${cameraId}/snapshot?t=${stamp}`
+  const src = displayId != null
+    ? `/api/v1/cameras/${cameraId}/${mode}?tv_display=${displayId}${mode === 'snapshot' ? '&t=' + stamp : ''}`
+    : mode === 'mjpeg' ? `/api/cameras/${cameraId}/mjpeg` : `/api/cameras/${cameraId}/snapshot?t=${stamp}`
   return <div ref={container} className="absolute inset-0 bg-black z-10">
     {(!hideUnavailable || !failed || refreshing) && <img ref={image} key={mode} src={src} alt={mode === 'mjpeg' ? t('camera.video') : t('camera.image')}
       className="w-full h-full object-contain" style={hideUnavailable && !loaded ? { visibility: 'hidden' } : undefined}

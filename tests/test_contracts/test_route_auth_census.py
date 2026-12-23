@@ -12,6 +12,7 @@ PUBLIC={
     'GET /api/auth/classroom/{connection_id}/login', 'POST /api/auth/classroom/{connection_id}/login',
     'GET /api/auth/classroom/{connection_id}/jwks', 'GET /api/auth/classroom/{connection_id}/callback',
     'POST /api/auth/classroom/{connection_id}/launch', 'POST /api/auth/classroom/{connection_id}/exchange',
+    'POST /api/display/session',  # authenticates a TV link from the request body
     # Authentication flows (credential or one-time-code carriers of their own)
     'POST /api/auth/biometric-refresh','GET /api/auth/capabilities','POST /api/auth/forgot-password',
     'POST /api/auth/login','POST /api/auth/mfa/enrollment/cancel','POST /api/auth/mfa/enrollment/confirm',

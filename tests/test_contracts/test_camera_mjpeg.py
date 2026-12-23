@@ -39,7 +39,8 @@ class Camera(httpx.AsyncByteStream):
 def upstream(monkeypatch, review_db):
     from core import auth
     monkeypatch.setattr(auth, 'SECRET_KEY', 'synthetic-mjpeg-test-signing-key-only')
-    review_db.execute(text("INSERT INTO printers (id,name,api_type,camera_url,camera_enabled,is_active,org_id,shared) VALUES (901,'MJPEG fixture','moonraker','rtsp://192.0.2.9/camera',1,1,1,0)"))
+    review_db.execute(text("INSERT INTO printers (id,name,api_type,camera_url,camera_enabled,is_active,org_id,shared,slot_count) "
+                           "VALUES (901,'MJPEG fixture','moonraker','rtsp://192.0.2.9/camera',1,1,1,0,1)"))
     review_db.execute(text("UPDATE users SET role='viewer' WHERE id=1"))
     review_db.commit()
     state = {'known': True, 'status': 200, 'type': CONTENT_TYPE, 'stall': False,
@@ -51,6 +52,9 @@ def upstream(monkeypatch, review_db):
             raise httpx.ConnectError('fixture offline')
         if request.url.path == '/api/streams':
             return httpx.Response(200, json={'printer_901_mjpeg': {}} if state['known'] else {})
+        if request.url.path == '/api/frame.jpeg':
+            assert request.url.params['src'] == 'printer_901_mjpeg'
+            return httpx.Response(200, content=b'\xff\xd8\xfffixture')
         assert request.url.path == '/api/stream.mjpeg'
         if state.get('open_error'):
             raise httpx.ConnectError('fixture stream offline')

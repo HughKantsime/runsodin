@@ -245,7 +245,7 @@ def require_org_write(current_user: dict, resource_org_id: Optional[int], resour
 # global API key. A session (session_jwt / bearer_jwt) is interactive; so is a
 # principal with no provenance (never produced by token auth — only by a
 # direct login session or an in-test injection).
-NONINTERACTIVE_AUTH_KINDS = frozenset({"user_api_token", "legacy_global_api_key"})
+NONINTERACTIVE_AUTH_KINDS = frozenset({"user_api_token", "legacy_global_api_key", "display"})
 CREDENTIAL_ROUTE_DETAIL = "API tokens cannot create or change credentials; sign in with a password session"
 
 

@@ -3,6 +3,7 @@ import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryCameras } from '../../components/foundry/CameraView'
+import TVDisplayLink from '../../components/printers/TVDisplayLink'
 import CameraFallback from '../../components/printers/CameraFallback'
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -104,7 +105,7 @@ export default function Cameras() {
   return useFoundry() ? <FoundryCameraPresentation /> : <ClassicCameras />
 }
 
-function ClassicCameras() {
+function ClassicCameras({ showLink = true }: { showLink?: boolean }) {
   const { t, formatLocale } = useTranslation()
   const queryClient = useQueryClient()
   const [expandedCamera, setExpandedCamera] = useState(null)
@@ -247,6 +248,7 @@ function ClassicCameras() {
         >
           <span className="hidden sm:inline">{t('cameras.control_room')}</span>
         </Button>
+        {showLink && <TVDisplayLink />}
         <a
           href="/tv"
           target="_blank"
@@ -414,5 +416,5 @@ function ControlRoomCamera({ camera, delay = 0 }) {
 function FoundryCameraPresentation() {
   const { t } = useTranslation()
   const [tools, setTools] = useState(false)
-  return <><FoundryCameras /><div className="f-planning"><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>{t('cameraView.camera_settings_and_controls')}</button>{tools && <ClassicCameras />}</div></>
+  return <><FoundryCameras /><div className="f-planning"><TVDisplayLink /><button type="button" className="f-button" aria-expanded={tools} onClick={() => setTools(!tools)}>{t('cameraView.camera_settings_and_controls')}</button>{tools && <ClassicCameras showLink={false} />}</div></>
 }
