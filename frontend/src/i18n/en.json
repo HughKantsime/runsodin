@@ -4712,7 +4712,7 @@
   "general.attended_hours_are_off_odin_will_use": "Attended hours are off. ODIN will use queue order.",
   "general.set_attended_hours": "Set attended hours",
   "general.plan_with_real_print_times": "Plan with real print times",
-  "general.odin_compares_each_printer_s_last_prints": "ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished prints first.",
+  "general.odin_compares_each_printer_s_last_prints": "ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished single-copy prints with an estimate of 10 minutes or more first.",
   "general.upgrade_real_times": "{link} to plan with real print times.",
   "general.odin_is_using_the_original_estimates": " ODIN is using the original estimates.",
   "general.skip_offline": "Skip printers that have been offline for long",

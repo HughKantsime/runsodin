@@ -15,6 +15,7 @@ def republisher(review_db,monkeypatch):
     monkeypatch.setattr(mqtt_republish,'_config_cache',None)
     monkeypatch.setattr(mqtt_republish,'_config_ts',0)
     monkeypatch.setattr(mqtt_republish,'_client',None)
+    monkeypatch.setattr(mqtt_republish,'_client_started',0.0)
     return mqtt_republish
 
 @pytest.fixture
@@ -55,7 +56,7 @@ def test_configuration_invalidation_stops_and_disconnects_previous_client(config
     assert configured._get_config()['host']=='synthetic.invalid'
     review_db.execute(text("UPDATE system_config SET value='changed.invalid' WHERE key='mqtt_republish_host'"));review_db.commit()
     configured.invalidate_cache()
-    assert calls==['stop','disconnect'] and configured._client is None
+    assert calls==['disconnect','stop'] and configured._client is None
     assert configured._get_config()['host']=='changed.invalid'
 
 @pytest.mark.parametrize('event,suffix',[
@@ -120,7 +121,7 @@ def test_diagnostic_truth_and_cleanup_use_actual_paho_message_state(republisher,
     response=republisher.test_connection('synthetic.invalid',1883)
     assert response['success'] is (outcome in ['sent','stop_failure','disconnect_failure'])
     assert 'synthetic-noncredential' not in response['message']
-    assert calls[-2:]==['stop','disconnect']
+    assert calls[-2:]==['disconnect','stop']
 
 @pytest.mark.parametrize('state',['connected','stale','check_failure'])
 def test_cached_client_reuse_and_replacement_close_previous_loop(configured,monkeypatch,state,caplog):
@@ -145,7 +146,7 @@ def test_cached_client_reuse_and_replacement_close_previous_loop(configured,monk
     if state=='connected':assert result is old and calls==[]
     else:
         assert result is new
-        assert calls==['old-stop','old-disconnect','new-connect','new-start']
+        assert calls==['new-connect','new-start','old-disconnect','old-stop']
     assert 'synthetic-noncredential' not in caplog.text
 
 @pytest.mark.parametrize('failure',['connect_rc','connect_exception','loop_start','loop_start_rc'])
@@ -154,6 +155,7 @@ def test_partial_initialization_is_cleaned_and_never_cached(configured,monkeypat
     from core import itar
     calls=[]
     class Client:
+        def is_connected(self):calls.append('unexpected wait');return False
         def connect(self,*a,**k):
             if failure=='connect_exception':raise RuntimeError('synthetic-noncredential')
             return mqtt.MQTT_ERR_NO_CONN if failure=='connect_rc' else 0
@@ -165,7 +167,7 @@ def test_partial_initialization_is_cleaned_and_never_cached(configured,monkeypat
     monkeypatch.setattr(mqtt,'Client',lambda *a,**k:Client())
     monkeypatch.setattr(itar,'enforce_host_destination',lambda *a,**k:None)
     assert configured._get_client() is None and configured._client is None
-    assert calls==['stop','disconnect']
+    assert calls==['disconnect','stop']
 
 @pytest.mark.parametrize('operation',['disconnect','invalidate_cache'])
 def test_cleanup_failure_cannot_skip_disconnect_or_leave_cached_client(configured,monkeypatch,operation):
@@ -175,7 +177,7 @@ def test_cleanup_failure_cannot_skip_disconnect_or_leave_cached_client(configure
         def disconnect(self):calls.append('disconnect')
     monkeypatch.setattr(configured,'_client',Client())
     getattr(configured,operation)()
-    assert calls==['stop','disconnect'] and configured._client is None
+    assert calls==['disconnect','stop'] and configured._client is None
 
 def test_simultaneous_callers_select_only_one_connected_replacement(configured,monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
@@ -245,10 +247,11 @@ def test_client_awaiting_connack_is_not_retired(configured, monkeypatch):
     from core import itar
     monkeypatch.setattr(mqtt, 'Client', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('synthetic-noncredential')))
     monkeypatch.setattr(itar, 'enforce_host_destination', lambda *a, **k: None)
-    assert configured._get_client() is None and calls == ['stop', 'disconnect']
+    assert configured._get_client() is None and calls == ['disconnect', 'stop']
 
 
-def test_connection_route_keeps_the_event_loop_free_while_it_waits(monkeypatch):
+@pytest.mark.parametrize('save', [False, True])
+def test_connection_route_keeps_the_event_loop_free_while_it_waits(monkeypatch, review_db, save):
     """The stub finishes only after the event loop has run other work, which a route calling
     it directly on the loop can't allow: it would hold the loop until the stub gave up."""
     import asyncio
@@ -261,22 +264,27 @@ def test_connection_route_keeps_the_event_loop_free_while_it_waits(monkeypatch):
     from modules.notifications import mqtt_republish
     from modules.system import routes_config
 
-    entered, loop_ran = threading.Event(), threading.Event()
+    entered, loop_ran, completed = threading.Event(), threading.Event(), threading.Event()
 
     def connection_test(**_kwargs):
         entered.set()
-        return {"success": loop_ran.wait(timeout=3), "message": "stub"}
+        if loop_ran.wait(timeout=3):
+            completed.set()
+        return {"success": completed.is_set(), "message": "stub"}
 
     monkeypatch.setattr(mqtt_republish, "test_connection", connection_test)
+    monkeypatch.setattr(mqtt_republish, "invalidate_cache", connection_test)
     monkeypatch.setattr(routes_config, "mqtt_republish", mqtt_republish)
     app = FastAPI()
     app.include_router(routes_config.router)
+    app.dependency_overrides[routes_config.get_db] = lambda: review_db
     app.dependency_overrides[get_current_user] = lambda: {"id": 1, "role": "admin", "group_id": None}
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://odin.test") as client:
-            request = asyncio.create_task(client.post("/config/mqtt-republish/test", json={"host": "broker.test"}))
+            path = "/config/mqtt-republish" if save else "/config/mqtt-republish/test"
+            request = asyncio.create_task(client.request("PUT" if save else "POST", path, json={"host": "broker.test"}))
             while not entered.is_set() and not request.done():
                 await asyncio.sleep(0.01)
             loop_ran.set()
@@ -284,4 +292,5 @@ def test_connection_route_keeps_the_event_loop_free_while_it_waits(monkeypatch):
 
     response = asyncio.run(scenario())
     assert response.status_code == 200, response.text
-    assert response.json() == {"success": True, "message": "stub"}
+    assert completed.is_set()
+    assert response.json() == ({"status": "ok"} if save else {"success": True, "message": "stub"})
