@@ -198,7 +198,7 @@ async def update_live_activity(
 
 
 @router.post("/push/test", status_code=200, response_model=TestPushResponse)
-async def send_test_push(
+def send_test_push(
     current_user: dict = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):

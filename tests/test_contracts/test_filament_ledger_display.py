@@ -440,7 +440,7 @@ def test_alternate_bambu_mutations_reject_before_hardware_calls(db, fake):
             patch.object(routes_bambu, "sync_ams_filaments") as sync, \
             patch.object(route_utils, "_bambu_command_direct") as command:
         with pytest.raises(HTTPException) as err:
-            asyncio.run(routes_bambu.sync_bambu_ams(9, user, db))
+            routes_bambu.sync_bambu_ams(9, user, db)
         assert err.value.status_code == 409
         for spool_id in (None, 3):
             with pytest.raises(HTTPException) as err:

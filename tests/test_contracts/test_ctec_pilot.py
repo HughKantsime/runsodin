@@ -133,7 +133,6 @@ def test_readiness_separates_signin_from_auto_create(review_db):
 
 
 def test_superadmin_grant_is_refused_with_school_account_guidance(review_db):
-    import asyncio
     from modules.organizations.routes_education import replace_cost_center_grants
     from modules.organizations.education_schemas import GrantReplacement, GrantInput
     db = review_db
@@ -141,7 +140,7 @@ def test_superadmin_grant_is_refused_with_school_account_guidance(review_db):
     center = db.execute(text('SELECT id,revision FROM education_cost_centers WHERE org_id=1 LIMIT 1')).first()
     body = GrantReplacement(revision=center.revision, org_id=1, command_id=uuid4(), grants=[GrantInput(user_id=88, roles=['manager'])])
     with pytest.raises(OdinError) as error:
-        asyncio.run(replace_cost_center_grants(center.id, body, {'id': 88, 'role': 'admin', 'group_id': None}, db))
+        replace_cost_center_grants(center.id, body, {'id': 88, 'role': 'admin', 'group_id': None}, db)
     assert 'use a school-level admin account' in str(error.value)
     assert db.execute(text('SELECT group_id FROM users WHERE id=88')).scalar() is None
 

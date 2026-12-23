@@ -598,7 +598,7 @@ def _send_odin_email(db, to_email: str, subject: str, html_body: str):
 
 @router.post("/auth/forgot-password", tags=["Auth"])
 @limiter.limit("5/minute")
-async def forgot_password(request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     """Request a password reset link. Always returns 200 to prevent user enumeration."""
     from modules.organizations.password_reset import reset_mail_base_url, send_reset_link
 

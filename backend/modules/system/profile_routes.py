@@ -24,6 +24,7 @@ import zipfile
 from datetime import datetime
 from typing import Optional
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import text
@@ -520,15 +521,31 @@ async def apply_profile(
     gcodes = _profile_commands(row.category, profile_data)
     from core.auth import SECRET_KEY
     from core.dispatch_identity import build_identity
-    from core.dispatch_target_lock import STORAGE_REASONS, acquire_target_lock
-    from core.dispatch_target_guard import unresolved_target
     from modules.printers.dispatch import _get_printer_info
     key=SECRET_KEY.encode() if isinstance(SECRET_KEY,str) else None
     initial=build_identity(_get_printer_info(target_printer_id,connection=db),key)
     if initial is None:
         raise HTTPException(409,'Profile target configuration could not be verified')
     # Release read-only request transaction before holding a target over I/O.
-    engine=db.get_bind();db.rollback()
+    from contextlib import nullcontext
+    from core.audit_actor_handoff import capture_request_actor
+    engine = db.get_bind()
+    bind_actor = capture_request_actor(db)
+    db.rollback()
+
+    def send():
+        with Session(engine) as worker, bind_actor(worker) if bind_actor else nullcontext():
+            return _apply_locked_profile(worker, profile_id, target_printer_id, row, gcodes, current_user, key, initial)
+
+    return await run_in_threadpool(send)
+
+
+def _apply_locked_profile(db, profile_id, target_printer_id, row, gcodes, current_user, key, initial):
+    from core.dispatch_identity import build_identity
+    from modules.printers.dispatch import _get_printer_info
+    from core.dispatch_target_lock import STORAGE_REASONS, acquire_target_lock
+    from core.dispatch_target_guard import unresolved_target
+    engine = db.get_bind()
     acquired=acquire_target_lock(engine,initial.target_key)
     if acquired.status!='acquired':
         if acquired.message and acquired.reason in STORAGE_REASONS:

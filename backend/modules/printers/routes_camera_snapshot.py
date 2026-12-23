@@ -23,7 +23,7 @@ async def camera_snapshot(printer_id: int, db: Session = Depends(get_db),
     get_camera_stream(printer_id, db, user)
     # Use the existing JPEG variant: an H.264 camera needs on-demand transcoding.
     stream_name = mjpeg_stream_name(printer_id)
-    go2rtc = go2rtc_target()
+    go2rtc = await run_in_threadpool(lambda: go2rtc_target())
     try:
         async with httpx.AsyncClient(**{**go2rtc.client_kwargs, "trust_env": False}) as client:
             async with client.stream("GET", f"{go2rtc.url}/api/frame.jpeg",

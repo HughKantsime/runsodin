@@ -26,6 +26,7 @@ All notable changes to O.D.I.N. are documented here.
 - Playing or downloading a recording no longer waits while another recording is being finished or edited.
 - If a recording is busy for a moment, playback and downloads on the Recordings page now wait and try again automatically. The editor preview, the player for edited recordings, and the student portfolio player do the same.
 - Playing or downloading a recording no longer fails now and then while printers are recording a timelapse.
+- ODIN keeps answering other requests when a printer, smart plug, camera, mail server or webhook is unreachable. This covers stopping, pausing and resuming prints, clearing errors, changing print or fan speed, testing Bambu connections, syncing AMS slots, applying Klipper profiles, saving or checking smart plugs, setting up the network, opening cameras, sending welcome emails, password resets and reports, saving or testing webhooks, and testing push notifications. Other pages also stay responsive during training data exports, multi-plate slicer uploads and repeated Education requests.
 
 ## [2.13.0] - 2026-12-21
 

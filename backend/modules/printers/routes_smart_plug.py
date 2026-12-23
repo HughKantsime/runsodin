@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictInt
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -162,7 +163,7 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
     plug_type = data.get("type", cur_type)
     host = data["host"] if "host" in data else cur_host
     if "type" in data or "host" in data:
-        host = _checked_plug_host(plug_type, host)
+        host = await run_in_threadpool(_checked_plug_host, plug_type, host)
     if "auth_token" in data:
         auth_token = crypto.encrypt(data["auth_token"]) if data["auth_token"] else None
     elif plug_type == cur_type and host == cur_host:
@@ -315,7 +316,7 @@ def plug_power_toggle(printer_id: int, request: Request, current_user: dict = De
 
 
 @router.get("/printers/{printer_id}/plug/energy", tags=["Smart Plug"])
-async def plug_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
+def plug_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
     """Get current energy data from smart plug."""
     _require_visible_plug_printer(printer_id, current_user, db)
     require_hardware(db, printer_id)
@@ -395,7 +396,7 @@ def test_plug(printer_id: int, current_user: dict = Depends(require_action("prin
 
 
 @router.get("/printers/{printer_id}/plug/state", tags=["Smart Plug"])
-async def plug_state(printer_id: int, include_status: bool = False, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
+def plug_state(printer_id: int, include_status: bool = False, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
     """Query current power state from smart plug."""
     printer = _require_visible_plug_printer(printer_id, current_user, db)
     require_hardware(db, printer_id)

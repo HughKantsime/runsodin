@@ -97,7 +97,7 @@ def _owned_printer(db, printer_id, current_user, *, operate=False):
 
 
 @router.post("/bambu/test-connection", tags=["Bambu"])
-async def test_bambu_printer_connection(request: BambuConnectionTest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
+def test_bambu_printer_connection(request: BambuConnectionTest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Test connection to a Bambu Lab printer via local MQTT."""
     if not BAMBU_AVAILABLE:
         raise HTTPException(status_code=501, detail="Bambu integration not available. Install: pip install paho-mqtt")
@@ -114,7 +114,7 @@ async def test_bambu_printer_connection(request: BambuConnectionTest, current_us
 
 
 @router.post("/printers/{printer_id}/bambu/sync-ams", response_model=BambuSyncResult, tags=["Bambu"])
-async def sync_bambu_ams(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
+def sync_bambu_ams(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Use the shared observed-identity writer for the legacy sync endpoint."""
     from modules.printers.routes_ams import sync_ams_state
     from modules.printers.schemas import FilamentSlotResponse

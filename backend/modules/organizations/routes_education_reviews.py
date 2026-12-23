@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.request_worker import run_transaction
 from modules.organizations.education_access import require_education_principal
 from modules.organizations.education_review_service import (
     approve_submission,
@@ -83,8 +84,8 @@ async def approve_education_submission(
         from modules.organizations.education_ams_approval_service import approve_with_explicit_ams
         return await approve_with_explicit_ams(request, db=db, principal=principal,
                                               submission_id=submission_id, body=body)
-    return approve_submission(
-        db,
+    return await run_transaction(
+        approve_submission, db,
         submission_id=submission_id,
         body=body,
         principal=principal,
@@ -92,7 +93,7 @@ async def approve_education_submission(
 
 
 @router.post("/{submission_id}/reject")
-async def reject_education_submission(
+def reject_education_submission(
     submission_id: int,
     body: SubmissionRejection,
     principal: dict = Depends(require_education_principal(write=True)),
@@ -127,7 +128,7 @@ class SubmissionArchive(BaseModel):
 
 
 @router.post('/{submission_id}/archive')
-async def archive_education_submission(submission_id: int, body: SubmissionArchive,
+def archive_education_submission(submission_id: int, body: SubmissionArchive,
     principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     from modules.organizations.education_submission_archive import archive_submission
     return archive_submission(db, submission_id=submission_id, body=body, principal=principal)

@@ -1,6 +1,5 @@
 """Signed nullable entitlements must produce usable, tier-aware user limits."""
 
-import asyncio
 import base64
 import json
 from pathlib import Path
@@ -111,10 +110,10 @@ def test_school_can_create_second_user_and_provision_oidc(signed_license, tmp_pa
             db.execute(text("INSERT INTO groups (id, name, is_org) VALUES (1, 'School', 1)"))
             db.execute(text("INSERT INTO users (username, password_hash, role, group_id) VALUES ('admin', '', 'admin', 1)"))
             db.commit()
-            result = asyncio.run(routes_users.create_user(
+            result = routes_users.create_user(
                 UserCreate(username="teacher", email="teacher@example.test", password="TestPassword123!", role="viewer", group_id=1),
                 current_user={"id": 1, "role": "admin", "group_id": 1}, db=db,
-            ))
+            )
             assert result == {"status": "created"}
             student = _resolve_oidc_user(db, {
                 "display_name": "Google", "auto_create_users": True,
@@ -228,8 +227,8 @@ def test_real_creation_http_at_10000_uses_only_count_adapter(signed_license, tmp
                     return CountResult()
                 return original_execute(statement, *args, **kwargs)
             monkeypatch.setattr(db, "execute", execute)
-            async def endpoint(user: UserCreate):
-                return await routes_users.create_user(user, current_user={"id": 1, "role": "admin", "group_id": None}, db=db)
+            def endpoint(user: UserCreate):
+                return routes_users.create_user(user, current_user={"id": 1, "role": "admin", "group_id": None}, db=db)
             app.add_api_route("/users", endpoint, methods=["POST"], status_code=201)
             payload = {"username": "synthetic-cap-user", "email": "synthetic@example.test", "password": "SyntheticPassword123!", "role": "viewer"}
         response = TestClient(app).post(f"/{resource}", json=payload)

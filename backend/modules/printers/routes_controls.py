@@ -3,11 +3,16 @@
 import asyncio
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from contextvars import copy_context
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from fastapi import BackgroundTasks, Body, APIRouter, Depends, HTTPException, Request
 from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
 
+from core.audit_actor_handoff import capture_request_actor
 from core.license_lock import require_hardware
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
@@ -37,19 +42,89 @@ router = APIRouter()
 # Printer Commands (Stop / Pause / Resume)
 # ====================================================================
 
-async def _moonraker_control(db, printer, action, actor):
-    from contextlib import nullcontext
-    from core.audit_actor_handoff import capture_request_actor
+_control_executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="printer-control")
+# Each loop owns its locks. Waiters and the completion callback keep a
+# printer's entry alive until it is idle.
+_control_locks = WeakKeyDictionary()
+
+
+def _control_lock(printer_id):
+    locks = _control_locks.setdefault(asyncio.get_running_loop(), WeakValueDictionary())
+    return locks.setdefault(printer_id, asyncio.Lock())
+
+
+async def _run_control(db, printer_id, command, *args):
     bind = db.get_bind().engine
     bind_actor = capture_request_actor(db)
-    db.expunge(printer)
-    db.rollback()
+    db.rollback()  # Don't hold a request connection while waiting for this printer.
 
-    def send():
+    def run():
         with Session(bind) as worker, bind_actor(worker) if bind_actor else nullcontext():
-            return send_control(worker, printer, action, actor)
+            return command(worker, *args)
 
-    return await asyncio.to_thread(send)
+    lock = _control_lock(printer_id)
+    await lock.acquire()
+    try:
+        work = asyncio.get_running_loop().run_in_executor(_control_executor, copy_context().run, run)
+    except BaseException:
+        lock.release()
+        raise
+
+    # A cancelled request can leave immediately. Only the worker finishing
+    # its command and writes may let the next command start.
+    def finished(future):
+        lock.release()
+        if not future.cancelled():
+            future.exception()  # Retrieve failures even if the request went away.
+
+    work.add_done_callback(finished)
+    return await asyncio.shield(work)
+
+
+def _send_and_record(db, printer, action, actor):
+    from core.audit import log_audit
+
+    sent = _send_printer_command(printer, action + "_print")
+    if sent:
+        if action == "stop":
+            db.execute(text("UPDATE printers SET gcode_state = 'IDLE', print_stage = 'Idle' WHERE id = :id"),
+                       {"id": printer.id})
+        else:
+            state = "PAUSED" if action == "pause" else "RUNNING"
+            db.execute(text("UPDATE printers SET gcode_state = :state WHERE id = :id"),
+                       {"id": printer.id, "state": state})
+    # A failed send may still have reached the printer, so it leaves a trace.
+    outcome = "requested" if sent else "failed"
+    log_audit(db, f"printer.{action}_{outcome}", "printer", printer.id,
+              {"actor_token_id": actor.get("_token_id")})
+    db.commit()
+    if not sent:
+        message = "Printer unreachable or command failed"
+        if action == "stop":
+            raise HTTPException(status_code=503, detail=message)
+        raise OdinError(ErrorCode.upstream_unavailable, message, status=503, retriable=True)
+    if action == "stop":
+        return {"success": True, "message": "Print stopped"}
+    return {"success": True, "message": "Print paused" if action == "pause" else "Print resumed", "state": state}
+
+
+async def _printer_command(db, printer, action, actor):
+    db.expunge(printer)
+    if printer.api_type == "elegoo_cc2":
+        db.commit()
+
+    def send(worker):
+        if printer.api_type == "elegoo_cc2":
+            from modules.printers.elegoo_cc2_controls import route_control
+            return route_control(worker, printer, action, actor)
+        if printer.api_type == "moonraker":
+            receipt = send_control(worker, printer, action, actor)
+            if receipt["outcome"] == "confirmed" and action != "stop":
+                receipt["state"] = "PAUSED" if action == "pause" else "RUNNING"
+            return receipt
+        return _send_and_record(worker, printer, action, actor)
+
+    return await _run_control(db, printer.id, send)
 
 
 @router.post("/printers/{printer_id}/stop", tags=["Printers"])
@@ -62,21 +137,7 @@ async def stop_printer(printer_id: int, current_user: dict = Depends(require_act
         raise HTTPException(status_code=404, detail="Printer not found")
     require_hardware(db, printer_id, 'C')
 
-    from core.audit import log_audit
-    audit_details = {"actor_token_id": current_user.get("_token_id")}
-    if printer.api_type == "elegoo_cc2":
-        from modules.printers.elegoo_cc2_controls import route_control
-        return await route_control(db, printer, "stop", current_user)
-    elif printer.api_type == "moonraker":
-        return await _moonraker_control(db, printer, "stop", current_user)
-    if _send_printer_command(printer, "stop_print"):
-        db.execute(text("UPDATE printers SET gcode_state = 'IDLE', print_stage = 'Idle' WHERE id = :id"), {"id": printer_id})
-        log_audit(db, "printer.stop_requested", "printer", printer_id, audit_details)
-        db.commit()
-        return {"success": True, "message": "Print stopped"}
-    log_audit(db, "printer.stop_failed", "printer", printer_id, audit_details)
-    db.commit()
-    raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
+    return await _printer_command(db, printer, "stop", current_user)
 
 
 @router.post("/printers/{printer_id}/pause", tags=["Printers"])
@@ -133,32 +194,7 @@ async def pause_printer(
             notes="Would send MQTT pause_print command; no DB or printer side effects.",
         )
 
-    from core.audit import log_audit
-    audit_details = {"actor_token_id": current_user.get("_token_id")}
-    if printer.api_type == "elegoo_cc2":
-        from modules.printers.elegoo_cc2_controls import route_control
-        receipt = await route_control(db, printer, "pause", current_user)
-    elif printer.api_type == "moonraker":
-        receipt = await _moonraker_control(db, printer, "pause", current_user)
-        if receipt["outcome"] == "confirmed":
-            receipt["state"] = "PAUSED"
-    else:
-        if not _send_printer_command(printer, "pause_print"):
-            log_audit(db, "printer.pause_failed", "printer", printer_id, audit_details)
-            db.commit()
-            raise OdinError(
-                ErrorCode.upstream_unavailable,
-                "Printer unreachable or command failed",
-                status=503,
-                retriable=True,
-            )
-        db.execute(
-            text("UPDATE printers SET gcode_state = 'PAUSED' WHERE id = :id"),
-            {"id": printer_id},
-        )
-        log_audit(db, "printer.pause_requested", "printer", printer_id, audit_details)
-        db.commit()
-        receipt = {"success": True, "message": "Print paused", "state": "PAUSED"}
+    receipt = await _printer_command(db, printer, "pause", current_user)
     return {
         **receipt,
         "printer_id": printer_id,
@@ -237,34 +273,7 @@ async def resume_printer(
             notes="Would send MQTT resume_print command; no DB or printer side effects.",
         )
 
-    # The audit row's actor columns name the user; only the token id is extra.
-    audit_details = {"actor_token_id": current_user.get("_token_id")}
-    if printer.api_type == "elegoo_cc2":
-        from modules.printers.elegoo_cc2_controls import route_control
-        receipt = await route_control(db, printer, "resume", current_user)
-    elif printer.api_type == "moonraker":
-        receipt = await _moonraker_control(db, printer, "resume", current_user)
-        if receipt["outcome"] == "confirmed":
-            receipt["state"] = "RUNNING"
-    else:
-        if not _send_printer_command(printer, "resume_print"):
-            # A failed send may still have reached the printer, so it leaves a trace.
-            log_audit(db, "printer.resume_failed", "printer", printer_id, audit_details)
-            db.commit()
-            raise OdinError(
-                ErrorCode.upstream_unavailable,
-                "Printer unreachable or command failed",
-                status=503,
-                retriable=True,
-            )
-        db.execute(
-            text("UPDATE printers SET gcode_state = 'RUNNING' WHERE id = :id"),
-            {"id": printer_id},
-        )
-        # Accepted by the transport, not proof the printer resumed.
-        log_audit(db, "printer.resume_requested", "printer", printer_id, audit_details)
-        db.commit()
-        receipt = {"success": True, "message": "Print resumed", "state": "RUNNING"}
+    receipt = await _printer_command(db, printer, "resume", current_user)
     return {
         **receipt,
         "printer_id": printer_id,
@@ -290,6 +299,10 @@ async def resume_printer(
 @router.post("/printers/{printer_id}/clear-errors", tags=["Printers"])
 async def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Clear the stored error and send the clear command to Bambu printers."""
+    return await _run_control(db, printer_id, _clear_printer_errors, printer_id, current_user)
+
+
+def _clear_printer_errors(db, printer_id, current_user):
     from core.audit import log_audit
     from modules.printers.support_levels import normalize
     # Compare the database's timestamp representation exactly, including older
@@ -411,6 +424,11 @@ async def set_printer_speed(
     speed = body.get("speed")
     if type(speed) is not int or speed not in (1, 2, 3, 4):
         raise HTTPException(status_code=422, detail="speed must be 1 (Silent), 2 (Standard), 3 (Sport), or 4 (Ludicrous)")
+    db.expunge(printer)
+    return await _run_control(db, printer_id, _set_printer_speed, printer, speed)
+
+
+def _set_printer_speed(db, printer, speed):
     if _bambu_command_direct(printer, "set_print_speed", speed):
         speed_names = {1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous"}
         return {"success": True, "message": f"Speed set to {speed_names[speed]}"}
@@ -446,6 +464,11 @@ async def set_fan_speed(
     speed = body.get("speed")
     if type(speed) is not int or speed < 0 or speed > 255:
         raise HTTPException(status_code=422, detail="speed must be integer 0-255")
+    db.expunge(printer)
+    return await _run_control(db, printer_id, _set_fan_speed, printer, fan, speed)
+
+
+def _set_fan_speed(db, printer, fan, speed):
     if _bambu_command_direct(printer, "set_fan_speed", fan, speed):
         return {"success": True, "message": f"{fan} fan set to {speed}/255"}
     raise HTTPException(status_code=503, detail="Printer unreachable or command failed")

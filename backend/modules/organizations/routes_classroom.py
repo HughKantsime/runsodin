@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.request_worker import run_transaction
 from core.db_compat import execute_insert_returning_id
 from core.dependencies import log_audit
 from core.rbac import require_interactive_session
@@ -393,18 +394,27 @@ async def import_classroom_course(
     db: Session = Depends(get_db),
 ):
     org_id = _org(principal, body.org_id)
-    claimed_command: tuple[str, str] | None = None
     try:
         from core.license_lock import authorize_user
         authorize_user(db, principal["id"])
         roster = await get_roster(db, org_id, course_id)
+    except (ClassroomError, IntegrityError) as error:
+        return await run_transaction(_import_failure, db, principal, org_id, None, error)
+    return await run_transaction(_import_roster, db, principal, org_id, course_id, body, roster)
+
+
+def _import_roster(db, principal, org_id, course_id, body, roster):
+    from core.license_lock import authorize_user
+    claimed_command = None
+    try:
         authorize_user(db, principal["id"], issuance=True)
         desired = _desired_roster(roster)
         # Establish the request transaction before claim_command opens its
         # savepoint, so a validation failure rolls the idempotency claim back.
         if not _connection(db, org_id):
             raise ClassroomError("classroom_not_configured", "Google Classroom is not configured", 409)
-        command_id, digest, replay = mutation_context(db, body, principal, org_id, "classroom.roster.import")
+        command_id, digest, replay = mutation_context(
+            db, body, principal, org_id, "classroom.roster.import")
         if replay is not None:
             return replay
         claimed_command = (command_id, digest)
@@ -480,51 +490,33 @@ async def import_classroom_course(
         )
         db.commit()
         return result
-    except ClassroomError as error:
-        db.rollback()
-        if claimed_command:
-            db.execute(
-                text(
-                    "DELETE FROM education_commands WHERE org_id=:org_id AND actor_kind='user' "
-                    "AND actor_id=:actor_id AND action='classroom.roster.import' "
-                    "AND command_id=:command_id AND request_hash=:request_hash AND state='pending'"
-                ),
-                {
-                    "org_id": org_id,
-                    "actor_id": str(principal["id"]),
-                    "command_id": claimed_command[0],
-                    "request_hash": claimed_command[1],
-                },
-            )
-        _record_failure_audit(
-            db,
-            action="classroom_import_failed",
-            principal=principal,
-            org_id=org_id,
-            reason=error.code,
+    except (ClassroomError, IntegrityError) as error:
+        return _import_failure(db, principal, org_id, claimed_command, error)
+
+
+def _import_failure(db, principal, org_id, claimed_command, error):
+    db.rollback()
+    if claimed_command:
+        db.execute(
+            text(
+                "DELETE FROM education_commands WHERE org_id=:org_id AND actor_kind='user' "
+                "AND actor_id=:actor_id AND action='classroom.roster.import' "
+                "AND command_id=:command_id AND request_hash=:request_hash AND state='pending'"
+            ),
+            {
+                "org_id": org_id,
+                "actor_id": str(principal["id"]),
+                "command_id": claimed_command[0],
+                "request_hash": claimed_command[1],
+            },
         )
+    _record_failure_audit(
+        db,
+        action="classroom_import_failed",
+        principal=principal,
+        org_id=org_id,
+        reason=error.code if isinstance(error, ClassroomError) else "resource_conflict",
+    )
+    if isinstance(error, ClassroomError):
         _raise_service(error)
-    except IntegrityError as error:
-        db.rollback()
-        if claimed_command:
-            db.execute(
-                text(
-                    "DELETE FROM education_commands WHERE org_id=:org_id AND actor_kind='user' "
-                    "AND actor_id=:actor_id AND action='classroom.roster.import' "
-                    "AND command_id=:command_id AND request_hash=:request_hash AND state='pending'"
-                ),
-                {
-                    "org_id": org_id,
-                    "actor_id": str(principal["id"]),
-                    "command_id": claimed_command[0],
-                    "request_hash": claimed_command[1],
-                },
-            )
-        _record_failure_audit(
-            db,
-            action="classroom_import_failed",
-            principal=principal,
-            org_id=org_id,
-            reason="resource_conflict",
-        )
-        raise OdinError(ErrorCode.resource_conflict, "Classroom import conflicts with current ODIN data", status=409) from error
+    raise OdinError(ErrorCode.resource_conflict, "Classroom import conflicts with current ODIN data", status=409) from error

@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import io
+import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -206,18 +207,18 @@ def test_queue_upload_and_web_upload_share_one_sqlite_event_loop(receiver, revie
     fresh_actor = print_files._fresh_upload_actor
 
     async def concurrent_uploads():
-        web_ready, queue_writing = asyncio.Event(), asyncio.Event()
+        web_ready, queue_writing = threading.Event(), threading.Event()
 
-        async def overlap_writes(db, actor, scope):
+        def overlap_writes(db, actor, scope):
             if scope == "submit:slicer":
-                await web_ready.wait()
-                actor = await fresh_actor(db, actor, scope)
+                assert web_ready.wait(5)
+                actor = fresh_actor(db, actor, scope)
                 queue_writing.set()  # The queue request now holds the SQLite writer lock.
                 return actor
             db.execute(text("PRAGMA busy_timeout=500"))
             web_ready.set()
-            await queue_writing.wait()
-            return await fresh_actor(db, actor, scope)
+            assert queue_writing.wait(5)
+            return fresh_actor(db, actor, scope)
 
         monkeypatch.setattr(print_files, "_fresh_upload_actor", overlap_writes)
         async with AsyncClient(transport=ASGITransport(app=receiver.app), base_url="http://testserver") as client:

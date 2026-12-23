@@ -671,7 +671,7 @@ async def annotate_training_frame_v2(detection_id: int,request: Request,
 
 
 @router.get("/vision/training-data/export", tags=["Vigil AI"])
-async def export_training_data(
+def export_training_data(
     current_user: dict = Depends(require_role("admin",scope="read")),
     db: Session = Depends(get_db),
 ):
