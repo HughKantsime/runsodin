@@ -81,6 +81,19 @@ test('only a recent ready recording missing its picture keeps the list polling',
     expect(api.list).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
 })
+test('a browser clock behind the server still polls for a missing picture', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-12-01T12:15:00Z'))
+    const ahead = { ...row, has_poster: false, completed_at: '2026-12-01T12:15:40' }
+    api.list.mockResolvedValue({ timelapses: [ahead], total: 1 })
+    mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(api.list).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    expect(api.list).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
 test.each(['removing', 'restoring'])('%s still refreshes every five seconds', async original => {
   vi.useFakeTimers()
   try {

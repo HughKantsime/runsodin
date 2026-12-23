@@ -40,7 +40,8 @@ function inArchive(row: Timelapse) { return !!row.original && row.original !== '
 function waitingForPicture(row: Timelapse) {
   if (row.status !== 'ready' || row.has_poster !== false || !row.completed_at) return false
   const age = Date.now() - parseServerDate(row.completed_at).getTime()
-  return age >= 0 && age < 15 * 60 * 1000
+  // The browser's clock may run behind the server's, so a finish time slightly in the future still counts.
+  return Math.abs(age) < 15 * 60 * 1000
 }
 function RecordingPicture({ row }: { row: Timelapse }) {
   const [failed, setFailed] = useState(false)
