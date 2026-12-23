@@ -31,7 +31,7 @@ NOW = calendar.utc(START)
 @pytest.fixture
 def farm(native_engine, monkeypatch):
     monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
-    monkeypatch.setattr(calendar, "enabled", lambda: False)
+    monkeypatch.setattr(calendar, "mode", lambda: None)
     monkeypatch.setattr(not_before, "now_utc", lambda: NOW)
     monkeypatch.setattr(scheduler, "datetime", FixedClock)
     monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
@@ -156,7 +156,7 @@ def test_immediate_education_transition_records_available_times(farm, monkeypatc
     if obstacle == "job":
         add_job(farm, 901, status="scheduled", printer=9, start=later)
     else:
-        monkeypatch.setattr(calendar, "enabled", lambda: True)
+        monkeypatch.setattr(calendar, "mode", lambda: "all")
         farm.execute(calendar.reservations.insert().values(
             printer_id=9, starts_at=later, ends_at=later + timedelta(hours=1), note="", created_at=NOW))
         farm.commit()

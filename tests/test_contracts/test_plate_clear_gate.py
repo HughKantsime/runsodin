@@ -119,7 +119,7 @@ def test_queue_edits_and_restart_recompute_the_wait(queued, change, monkeypatch)
     elif change == "reservation":
         from datetime import datetime, timedelta, timezone
         from core import printer_reservations
-        monkeypatch.setattr(printer_reservations, "enabled", lambda: True)
+        monkeypatch.setattr(printer_reservations, "mode", lambda: "all")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         db.execute(text("INSERT INTO printer_reservations(printer_id,org_id,reserved_for_user_id,starts_at,ends_at,note,created_at) "
                         "VALUES(199,1,1,:start,:end,'Reserved',:start)"), {"start": now - timedelta(hours=1), "end": now + timedelta(hours=1)})
