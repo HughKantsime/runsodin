@@ -8,6 +8,10 @@ All notable changes to O.D.I.N. are documented here.
 
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
 
+### Changed
+
+- ODIN uses less memory when you have no PrusaLink, OctoPrint, Ultimaker, Elegoo or Anycubic printers: the monitor for each of those brands now waits lightly until the first printer of that brand is added.
+
 ### Fixed
 
 - TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.
