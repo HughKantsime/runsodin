@@ -13,11 +13,11 @@ def at(seconds):
 
 
 def replay(*events, running=False, marker=0):
-    rows = [(kind, at(offset), gap) for offset, kind, gap in events]
+    rows = [(kind, at(offset), gap, None, 'a') for offset, kind, gap in events]
     if marker is not None:
-        rows.append(('started', at(marker), 0))
+        rows.append(('started', at(marker), 0, 1, 'a'))
     rows.sort(key=lambda row: row[1])
-    return paused_time(rows, START, None if running else at(600), at(600), running)
+    return paused_time(rows, 1, START, None if running else at(600), at(600), running)
 
 
 @pytest.mark.parametrize('events,seconds', [
@@ -41,23 +41,38 @@ def test_running_counts_only_closed_pauses():
     assert replay(running=True) == (0, None)
 
 
-@pytest.mark.parametrize('marker,expected', [(None, None), (-121, None), (-120, 0), (120, 0), (121, None)])
+@pytest.mark.parametrize('marker,expected', [(None, None), (-121, 0), (721, 0)])
 def test_witness_required(marker, expected):
     assert replay(marker=marker) == (expected, None)
 
 
-@pytest.mark.parametrize('offset,expected', [(119, 0), (120, 0), (121, None), (600, None), (720, None), (721, 0)])
+def test_only_one_matching_marker_counts():
+    rows = [('started', START, 0, None, 'a'), ('started', at(90), 0, 2, 'a')]
+    assert paused_time(rows, 1, START, at(60), at(600), False) == (None, None)
+    assert paused_time(rows, 2, at(90), at(600), at(600), False) == (0, None)
+    rows.append(('started', at(900), 0, 2, 'a'))
+    assert paused_time(rows, 2, at(90), at(600), at(600), False) == (None, None)
+
+
+@pytest.mark.parametrize('offset,expected', [(-1, 0), (0, None), (20, None), (600, None), (720, None), (721, 0)])
 def test_gap(offset, expected):
     assert replay((offset, 'resumed', 1)) == (expected, None)
 
 
+@pytest.mark.parametrize('running', [False, True])
+@pytest.mark.parametrize('offset,expected', [(-1, 0), (0, None), (20, None), (600, None), (720, None), (721, 0)])
+def test_monitor_restart(offset, expected, running):
+    rows = [('started', at(-1000), 0, 1, 'a'), ('resumed', at(offset), 0, None, 'b')]
+    assert paused_time(rows, 1, START, None if running else at(600), at(600), running) == (expected, None)
+
+
 def test_missing_or_invalid_window():
-    rows = [('started', START, 0)]
+    rows = [('started', START, 0, 1, 'a')]
     for start, end in [(None, at(1)), (START, None), (START, at(-1))]:
-        assert paused_time(rows, start, end, at(600), False) == (None, None)
+        assert paused_time(rows, 1, start, end, at(600), False) == (None, None)
 
 
 def test_mixed_utc_forms():
-    rows = [('started', '2026-11-01 00:00:00', 0), ('paused', '2026-11-01T03:00:05+03:00', 0),
-            ('resumed', '2026-11-01T00:00:17Z', 0)]
-    assert paused_time(rows, '2026-11-01T00:00:00', '2026-11-01 00:10:00', at(600), False) == (12, None)
+    rows = [('started', '2026-11-01 00:00:00', 0, 1, 'a'), ('paused', '2026-11-01T03:00:05+03:00', 0, None, 'a'),
+            ('resumed', '2026-11-01T00:00:17Z', 0, None, 'a')]
+    assert paused_time(rows, 1, '2026-11-01T00:00:00', '2026-11-01 00:10:00', at(600), False) == (12, None)

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.job_timeline import utc
 
-MARGIN = timedelta(seconds=120)
+END_GRACE = timedelta(seconds=120)
 
 
 def _instant(value):
@@ -12,7 +12,7 @@ def _instant(value):
     return utc(value)
 
 
-def paused_time(rows, started, ended, now, running):
+def paused_time(rows, print_job_id, started, ended, now, running):
     """Return whole closed seconds and, for a live pause, its UTC start."""
     if not started or not (now if running else ended):
         return None, None
@@ -20,16 +20,20 @@ def paused_time(rows, started, ended, now, running):
     end = _instant(now if running else ended)
     if end < start:
         return None, None
-    witnessed = False
+    markers = [process for kind, _, _, record, process in rows
+               if kind == 'started' and record == print_job_id]
+    if len(markers) != 1:
+        return None, None
+    coverage_end = end + END_GRACE
     opened = None
     total = timedelta()
-    for kind, occurred, gap in rows:
+    for kind, occurred, gap, _, process in rows:
         at = _instant(occurred)
-        if gap and start + MARGIN < at <= end + MARGIN:
+        if not start <= at <= coverage_end:
+            continue
+        if gap or process != markers[0]:
             return None, None
-        if kind == 'started' and start - MARGIN <= at <= start + MARGIN:
-            witnessed = True
-        if not start <= at <= end:
+        if at > end:
             continue
         if kind == 'paused':
             if opened is None:
@@ -37,8 +41,6 @@ def paused_time(rows, started, ended, now, running):
         elif opened is not None:
             total += at - opened
             opened = None
-    if not witnessed:
-        return None, None
     if opened is not None and not running:
         total += end - opened
         opened = None

@@ -105,8 +105,8 @@ def notify(printer_id, kind, code=None, *, occurred=None, context=None):
     return True
 
 
-# Only the single attention worker writes this cache. Absence means the
-# next observation must be recorded, even an otherwise redundant resume.
+# Only the attention worker writes this cache. Missing means first observation,
+# None means a failed write. Both force the next observation to be recorded.
 _last_logged = {}
 _LOG_KINDS = {'paused': 'paused', 'resumed': 'resumed', 'started': 'started',
               'completed': 'ended', 'cancelled': 'ended', 'failed': 'ended'}
@@ -117,20 +117,24 @@ def _log_observation(printer_id, kind, occurred):
     if kind is None:
         return
     last = _last_logged.get(printer_id)
-    if last is not None and ((kind == 'paused' and last == 'paused')
-                             or (kind == 'resumed' and last != 'paused')):
-        return
     try:
         from core.db import current_engine
-        from core.job_timeline import now, utc
+        from core.job_timeline import PAUSE_LOG_PROCESS, now, utc
         at = now() if occurred is None else utc(occurred)
+        if last is not None and at >= last[1]:
+            if (kind == 'paused' and last[0] == 'paused') or (kind == 'resumed' and last[0] != 'paused'):
+                return
+        gap = last is None and printer_id in _last_logged
         with current_engine().begin() as conn:
-            conn.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before) "
-                              "VALUES(:printer,:kind,:at,:gap)"),
-                         dict(printer=printer_id, kind=kind, at=at.replace(tzinfo=None), gap=int(last is None)))
-        _last_logged[printer_id] = kind
+            conn.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before,process) "
+                              "VALUES(:printer,:kind,:at,:gap,:process)"),
+                         dict(printer=printer_id, kind=kind, at=at.replace(tzinfo=None),
+                              gap=int(gap), process=PAUSE_LOG_PROCESS))
+        # A late row must not displace the latest state in observation order.
+        if last is None or at >= last[1]:
+            _last_logged[printer_id] = kind, at
     except Exception as exc:
-        _last_logged.pop(printer_id, None)
+        _last_logged[printer_id] = None
         logging.getLogger('odin.job_faults').warning('Pause observation failed (%s)', type(exc).__name__)
 
 

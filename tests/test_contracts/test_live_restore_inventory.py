@@ -180,7 +180,7 @@ POST027_RAW_TABLES = {
     },
     "python:105-pctg": {},  # Enum label only.
     "python:109-printer-pause-log": {
-        "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before".split()),
+        "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },
     "python:108-system-alert-type": {},  # Enum label and data on existing tables.
     "python:107-plug-energy-source": {

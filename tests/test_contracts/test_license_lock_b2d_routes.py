@@ -190,7 +190,7 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     assert POST027_MIGRATIONS[-2][0] == 'python:108-system-alert-type'
     assert POST027_MIGRATIONS[-1][0] == 'python:109-printer-pause-log'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == '8c2c7f9d9ffeeeef4d3fce7da66f21a8bd5849c45bb8db215e11c657fd3ff6da'
+    assert fingerprint == 'd0bc13747468934b95491d4d5efc8c51e1f6dd052eac7b6e6fda82ecfd59dbd3'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

@@ -26,14 +26,15 @@ class ObservedStart:
     production_orders:tuple=()
 
 
-def _record_witnessed_start(view, printer_id, started_at):
+def _record_witnessed_start(view, printer_id, print_job_id, started_at):
     """Keep the marker atomic with the print, even on daemon DBAPI connections."""
-    from core.job_timeline import utc
+    from core.job_timeline import PAUSE_LOG_PROCESS, utc
     view.execute(text('SAVEPOINT pause_start'))
     try:
-        view.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
-                          "VALUES(:printer,'started',:at)"),
-                     {'printer': printer_id, 'at': utc(started_at).replace(tzinfo=None)})
+        view.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) "
+                          "VALUES(:printer,'started',:at,:record,:process)"),
+                     {'printer': printer_id, 'at': utc(started_at).replace(tzinfo=None),
+                      'record': print_job_id, 'process': PAUSE_LOG_PROCESS})
     except Exception as exc:
         view.execute(text('ROLLBACK TO SAVEPOINT pause_start'))
         logging.getLogger('odin.job_faults').warning('Pause start observation failed (%s)', type(exc).__name__)
@@ -111,6 +112,8 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
             linked_job_id = bind_reprint(view, identifier, printer_id, protocol,
                                         (job_name, filename), auth.SECRET_KEY.encode())
             reserved = reserved or linked_job_id is not None
-        if witnessed:
-            _record_witnessed_start(view, printer_id, physical_values['started_at'])
+        # Moonraker passes the raw timer through. Bad telemetry must not abort a start.
+        if witnessed and (observed_elapsed is None or
+                          (type(observed_elapsed) in (int, float) and 0 <= observed_elapsed <= 120)):
+            _record_witnessed_start(view, printer_id, identifier, physical_values['started_at'])
         return ObservedStart(identifier,linked_job_id,True,education_sensitive,reserved,candidates,parents)

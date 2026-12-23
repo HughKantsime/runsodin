@@ -114,8 +114,8 @@ def test_org_shared_printer_and_controlled_visibility(history_client, review_db)
     review_db.execute(text("INSERT INTO printers(id,name,org_id,shared) VALUES(91,'Foreign',2,0),(92,'Shared',2,1),(93,'Global',NULL,0)"))
     for identifier in (91,92,93):
         review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) VALUES(:id,:printer,'completed','2026-11-02')"), {'id':identifier+900,'printer':identifier})
-    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
-                           "VALUES(91,'started','2026-11-02 00:00:00'),(91,'paused','2026-11-02 00:00:05')"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) "
+                           "VALUES(91,'started','2026-11-02 00:00:00',991,'a'),(91,'paused','2026-11-02 00:00:05',NULL,'a')"))
     review_db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id) VALUES(901,'Restricted','completed',1)"))
     review_db.execute(text('UPDATE print_jobs SET scheduled_job_id=901 WHERE id=905'))
     review_db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(901,'Restricted audience')"))
@@ -217,8 +217,8 @@ def test_controlled_full_page_query_count_does_not_grow_with_history(controlled_
         review_db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) "
                                "VALUES(:id,9,901,'completed','2026-10-01')"),
                           [{'id': identifier} for identifier in range(1000, 1150)])
-        review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
-                               "VALUES(9,'paused','2026-11-01 02:45:00')"), [{} for _ in range(2000)])
+        review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,process) "
+                               "VALUES(9,'paused','2026-11-01 02:45:00','a')"), [{} for _ in range(2000)])
         review_db.commit()
         queries.clear()
         second = read(controlled_history, limit=2)
@@ -274,10 +274,10 @@ def test_postgres_date_bind_values_are_aware_utc():
 def test_pause_fields_on_list_detail_and_unlinked(history_client, review_db, verified):
     from core.restart_questions import save
     # Record 903 has a +03:00 start. Insert the resume before the pause.
-    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
-                           "(9,'started','2026-11-01 02:00:00'),(9,'resumed','2026-11-01 02:00:22'),"
-                           "(9,'paused','2026-11-01 02:00:10'),(9,'paused','2026-11-01 02:00:11'),"
-                           "(10,'paused','2026-11-01 02:00:23')"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                           "(9,'started','2026-11-01 02:00:00',903,'a'),(9,'resumed','2026-11-01 02:00:22',NULL,'a'),"
+                           "(9,'paused','2026-11-01 02:00:10',NULL,'a'),(9,'paused','2026-11-01 02:00:11',NULL,'a'),"
+                           "(10,'paused','2026-11-01 02:00:23',NULL,'b')"))
     if not verified:
         save(review_db, 'restart_print:903', {'duration_verified': False})
     review_db.commit()
@@ -295,6 +295,35 @@ def test_pause_fields_on_list_detail_and_unlinked(history_client, review_db, ver
             assert row['duration_minutes'] == (60 if verified else None)
 
 
+def test_short_print_cannot_use_the_next_print_start(history_client, review_db):
+    review_db.execute(text("UPDATE print_jobs SET ended_at='2026-11-01 00:00:30' WHERE id=901"))
+    review_db.execute(text("UPDATE print_jobs SET started_at='2026-11-01 00:01:30' WHERE id=902"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) "
+                           "VALUES(9,'started','2026-11-01 00:01:30',902,'a')"))
+    review_db.commit()
+    rows = {row['id']: row for row in read(history_client).json()}
+    assert rows[901]['paused_seconds'] is None
+    assert rows[902]['paused_seconds'] == 0
+
+
+def test_marker_lookup_has_no_time_limit_and_rejects_duplicates(history_client, review_db):
+    for stamp, expected in [('2026-10-31 23:00:00', 0), ('2026-11-02 00:00:00', None)]:
+        review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) "
+                               "VALUES(9,'started',:at,901,'a')"), {'at': stamp})
+        review_db.commit()
+        row = read(history_client, job_id=901).json()[0]
+        assert row['paused_seconds'] == expected
+
+
+@pytest.mark.parametrize('stamp,expected', [('00:00:20', None), ('01:02:00', None), ('01:02:01', 0)])
+def test_other_process_invalidates_through_two_minutes_after_end(history_client, review_db, stamp, expected):
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                           "(9,'started','2026-11-01 00:00:00',901,'a'),(9,'resumed',:at,NULL,'b')"),
+                      {'at': '2026-11-01 ' + stamp})
+    review_db.commit()
+    assert read(history_client, job_id=901).json()[0]['paused_seconds'] == expected
+
+
 def test_running_pause_and_gap_after_end(history_client, review_db, monkeypatch):
     from datetime import datetime, timezone
     from modules.jobs.routes import presets
@@ -303,9 +332,9 @@ def test_running_pause_and_gap_after_end(history_client, review_db, monkeypatch)
         def now(cls, tz=None):
             return datetime(2026, 11, 1, 3, 15, tzinfo=timezone.utc)
     monkeypatch.setattr(presets, 'dt', FixedClock)
-    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before) VALUES "
-                           "(9,'started','2026-11-01 00:00:00',0),(9,'resumed','2026-11-01 01:02:00',1),"
-                           "(9,'started','2026-11-01 03:00:00',0),(9,'paused','2026-11-01 03:10:00',0)"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before,print_job_id,process) VALUES "
+                           "(9,'started','2026-11-01 00:00:00',0,901,'a'),(9,'resumed','2026-11-01 01:02:00',1,NULL,'a'),"
+                           "(9,'started','2026-11-01 03:00:00',0,905,'a'),(9,'paused','2026-11-01 03:10:00',0,NULL,'a')"))
     review_db.commit()
     rows = {row['id']: row for row in read(history_client).json()}
     assert rows[901]['paused_seconds'] is None
@@ -317,8 +346,8 @@ def test_deleted_printer_keeps_observed_time_without_exposing_id(history_client,
     review_db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(91,'Former',1)"))
     review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at,deleted_printer_org_id) "
                            "VALUES(991,91,'completed','2026-11-01','2026-11-01 00:01:00',1)"))
-    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
-                           "(91,'started','2026-11-01 00:00:00'),(91,'paused','2026-11-01 00:00:55')"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                           "(91,'started','2026-11-01 00:00:00',991,'a'),(91,'paused','2026-11-01 00:00:55',NULL,'a')"))
     review_db.execute(text('DELETE FROM printers WHERE id=91'))
     review_db.commit()
     row = read(history_client, job_id=991).json()[0]
@@ -329,12 +358,12 @@ def test_deleted_printer_keeps_observed_time_without_exposing_id(history_client,
 def test_pause_log_queries_split_large_fleets_and_bound_each_printer(review_db):
     from sqlalchemy import event
     from modules.jobs.routes.presets import _add_paused_time
-    jobs = [dict(history_printer_id=i, started_at='2026-11-01', ended_at='2026-11-01 00:01:00',
+    jobs = [dict(id=i, history_printer_id=i, started_at='2026-11-01', ended_at='2026-11-01 00:01:00',
                  status='completed') for i in range(1, 252)]
-    jobs.append(dict(history_printer_id=1, started_at='2026-12-01', ended_at='2026-12-01 01:00:00',
+    jobs.append(dict(id=252, history_printer_id=1, started_at='2026-12-01', ended_at='2026-12-01 01:00:00',
                      status='completed'))
-    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
-                           "(1,'started','2026-12-01 00:00:00'),(251,'started','2026-11-01 00:00:00')"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                           "(1,'started','2026-12-01 00:00:00',252,'a'),(251,'started','2026-11-01 00:00:00',251,'a')"))
     calls = []
 
     def capture(conn, cursor, statement, parameters, *args):
@@ -347,6 +376,7 @@ def test_pause_log_queries_split_large_fleets_and_bound_each_printer(review_db):
     finally:
         event.remove(engine, 'before_cursor_execute', capture)
     assert len(calls) == 2
+    assert str(calls[0][1]) == '2026-11-01 00:00:00'
     assert str(calls[0][2]) == '2026-12-01 01:02:00'
     assert str(calls[0][5]) == '2026-11-01 00:03:00'
     assert jobs[0]['paused_seconds'] is None

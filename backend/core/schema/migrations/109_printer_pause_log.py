@@ -13,8 +13,11 @@ observations = Table(TABLE, MetaData(),
     Column("kind", Text, nullable=False),
     Column("occurred_at", TIMESTAMP, nullable=False),
     Column("gap_before", Integer, nullable=False, server_default=text("0")),
+    Column("print_job_id", Integer),
+    Column("process", Text, nullable=False),
     CheckConstraint(KINDS, name="ck_printer_pause_kind"))
 window = Index("ix_printer_pause_time", observations.c.printer_id, observations.c.occurred_at)
+marker = Index("ix_printer_pause_job", observations.c.print_job_id)
 
 
 def apply(connection):
@@ -37,14 +40,15 @@ def validate(connection):
         default = connection.scalar(text(
             "SELECT format('nextval(%L::regclass)', pg_get_serial_sequence('printer_pause_log', 'id')::regclass::text)"))
         check = "kind = ANY (ARRAY['paused'::text, 'resumed'::text, 'started'::text, 'ended'::text])"
-    if [c["default"] for c in columns] != [default, None, None, None, "0"]:
+    if [c["default"] for c in columns] != [default, None, None, None, "0", None, None]:
         raise MigrationError("Printer pause log defaults differ")
     checks = schema.get_check_constraints(TABLE)
     if (len(checks) != 1 or checks[0]["name"] != "ck_printer_pause_kind"
             or checks[0]["sqltext"] not in (check, f"({check})")):
         raise MigrationError("Printer pause log kinds differ")
     indexes = schema.get_indexes(TABLE)
-    if (len(indexes) != 1 or indexes[0]["name"] != window.name or indexes[0]["unique"]
-            or indexes[0]["column_names"] != ["printer_id", "occurred_at"]
-            or indexes[0].get("dialect_options", {}).get(dialect.name + "_where") is not None):
+    if ({i["name"]: i["column_names"] for i in indexes}
+            != {window.name: ["printer_id", "occurred_at"], marker.name: ["print_job_id"]}
+            or any(i["unique"] or i.get("dialect_options", {}).get(dialect.name + "_where") is not None
+                   for i in indexes)):
         raise MigrationError("Printer pause log index differs")

@@ -7,7 +7,9 @@ With `read:jobs`, you can read `GET /api/print-jobs`, `GET /api/print-jobs/{job_
 - `paused_seconds` counts whole seconds ODIN saw the print paused. For a finished print, this includes any pause that lasted until the print ended. Zero means ODIN saw no completed pause.
 - `paused_since` is the UTC date and time a current pause began, or `null` when there is no open pause. For a running print, add the time since `paused_since` to `paused_seconds` to include the current pause.
 
-ODIN can only count what it observed. Both fields are `null` for older prints, prints ODIN first saw partway through, and prints with unverified times. If monitoring stopped during a print, both fields are `null` because the full pause time is unknown.
+Both fields are `null` for older prints, unverified times, or when ODIN did not see the print start. They are also `null` if ODIN detects that the printer monitor restarted or a log write failed during the print. ODIN checks observations up to two minutes after the print ends for signs of either problem.
+
+If the monitor keeps running but cannot reach the printer, a pause that begins and ends during that outage is not counted. ODIN applies observations as they arrive, so the last pause can still change the total in the first moments after a print ends.
 
 ## Printer controls
 

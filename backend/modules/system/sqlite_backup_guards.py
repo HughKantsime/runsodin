@@ -326,10 +326,11 @@ def validate_printer_tables(connection, columns):
             if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
                 raise BackupValidationError(f'Backup has incomplete {description}')
             if migration is pauses:
-                index = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
-                                           (pauses.window.name,)).fetchone()
-                if not index or _normalized_schema_sql(index[0]) != _normalized_schema_sql(CreateIndex(pauses.window).compile(dialect=dialect())):
-                    raise BackupValidationError('Backup has incomplete printer pause log index')
+                for expected_index in table.indexes:
+                    index = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                                               (expected_index.name,)).fetchone()
+                    if not index or _normalized_schema_sql(index[0]) != _normalized_schema_sql(CreateIndex(expected_index).compile(dialect=dialect())):
+                        raise BackupValidationError('Backup has incomplete printer pause log index')
 
 
 def validate_removal_confirmations(connection, columns):

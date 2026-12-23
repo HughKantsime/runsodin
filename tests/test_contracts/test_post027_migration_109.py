@@ -41,14 +41,22 @@ def test_pause_schema(native_engine, monkeypatch, upgrade):
         assert not db.exec_driver_sql("SELECT * FROM printer_pause_log").first()
         if not upgrade:
             db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(301,'New')")
-        db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES(301,'started',CURRENT_TIMESTAMP)")
+        assert bootstrap.RAW_REQUIRED_COLUMNS[migration.TABLE] == {
+            "id", "printer_id", "kind", "occurred_at", "gap_before", "print_job_id", "process"}
+        db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) "
+                           "VALUES(301,'started',CURRENT_TIMESTAMP,501,'monitor')")
+        db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,process) "
+                           "VALUES(301,'paused',CURRENT_TIMESTAMP,'monitor')")
         db.exec_driver_sql("DELETE FROM printers WHERE id=301")
         with pytest.raises(IntegrityError), db.begin_nested():
-            db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES(301,'runout',CURRENT_TIMESTAMP)")
+            db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,process) VALUES(301,'runout',CURRENT_TIMESTAMP,'monitor')")
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES(301,'paused',CURRENT_TIMESTAMP)")
     again = bootstrap.bootstrap_database(engine)
     assert again["applied"] == [] and again["schema_fingerprint"] == first["schema_fingerprint"]
     with engine.connect() as db:
-        assert db.exec_driver_sql("SELECT printer_id,kind,gap_before FROM printer_pause_log").one() == (301, "started", 0)
+        assert db.exec_driver_sql("SELECT printer_id,kind,gap_before,print_job_id,process FROM printer_pause_log ORDER BY id").all() == [
+            (301, "started", 0, 501, "monitor"), (301, "paused", 0, None, "monitor")]
         if upgrade:
             assert db.scalar(text("SELECT count(*) FROM print_jobs WHERE printer_id=301")) == 1
 
@@ -82,12 +90,24 @@ def test_backup_checks_table_and_index_after_upgrade(tmp_path, monkeypatch):
         backup_service.validate_database(path)
         bootstrap.bootstrap_database(engine)
         backup_service.validate_database(path)
-        with engine.begin() as db:
-            migration.window.drop(db)
-            with pytest.raises(MigrationError, match="index"):
-                migration.validate(db)
-        with pytest.raises(backup_service.BackupValidationError, match="pause log index"):
-            backup_service.validate_database(path)
+        for index in (migration.window, migration.marker):
+            with engine.begin() as db:
+                index.drop(db)
+                with pytest.raises(MigrationError, match="index"):
+                    migration.validate(db)
+            with pytest.raises(backup_service.BackupValidationError, match="pause log index"):
+                backup_service.validate_database(path)
+            with engine.begin() as db:
+                index.create(db)
+        for column in ("print_job_id", "process"):
+            with engine.begin() as db:
+                db.exec_driver_sql(f"ALTER TABLE printer_pause_log RENAME COLUMN {column} TO missing")
+                with pytest.raises(MigrationError, match="schema"):
+                    migration.validate(db)
+            with pytest.raises(backup_service.BackupValidationError, match="pause log"):
+                backup_service.validate_database(path)
+            with engine.begin() as db:
+                db.exec_driver_sql(f"ALTER TABLE printer_pause_log RENAME COLUMN missing TO {column}")
         with engine.begin() as db:
             migration.observations.drop(db)
         with pytest.raises(backup_service.BackupValidationError, match="pause log"):
