@@ -223,7 +223,10 @@ def test_get_preferences_returns_defaults_without_writes(alert_db, monkeypatch, 
     assert statements and all(sql.lstrip().upper().startswith('SELECT') for sql in statements)
     commit.assert_not_called()
     assert alert_db.execute(text('SELECT * FROM alert_preferences ORDER BY id')).all() == before
-    assert len(rows) == len(by_type) == 4
+    assert len(rows) == len(by_type) == 5
+    # A user with stored rows but none for System alerts is shown the default: in the app only (D232).
+    assert by_type['system'] == dict(id=-5, user_id=3, alert_type='system',
+                                     in_app=True, browser_push=False, email=False, threshold_value=None)
     assert by_type['printer_offline'] == dict(id=-4, user_id=3, alert_type='printer_offline',
                                              in_app=True, browser_push=True, email=False, threshold_value=None)
     assert by_type['print_cancelled'] == dict(id=-2, user_id=3, alert_type='print_cancelled',
