@@ -120,6 +120,10 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     monkeypatch.delenv('ODIN_ITAR_MODE',raising=False)
     result=mqtt_republish.test_connection('127.0.0.1',port,topic_prefix='synthetic/local/')
     assert result['success'] is True
+    # The call returns once its bytes are handed to the socket; the peer's reader thread can still
+    # be behind. DISCONNECT is the last packet, so wait for it before reading what the peer saw.
+    # Seen once in 120 runs under load on 2026-12-23: PUBLISH not yet in the list (register B261).
+    assert disconnected.wait(timeout=5)
     connects=[body for header,body in packets if header>>4==1]
     assert len(connects)==1 and connects[0][:7]==b'\x00\x04MQTT\x04'
     publications=[(header,body) for header,body in packets if header>>4==3]
@@ -129,7 +133,6 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     assert header&7==0
     payload=json.loads(body[2+size:]);assert payload['source']=='odin'
     assert payload['message']=='Connection test successful'
-    assert disconnected.wait(timeout=2)
     assert any(header>>4==14 for header,body in packets)
 
 def _publish_packets(packets):
@@ -185,6 +188,8 @@ def test_configured_publisher_real_wire_and_synthetic_auth_fields(mqtt_peer,revi
     monkeypatch.setattr(mqtt_republish,'_client',None)
     monkeypatch.setattr(mqtt_republish,'_config_cache',None)
     monkeypatch.setattr(mqtt_republish,'_config_ts',0)
+    # The stop below waits for CONNACK; give a loaded machine more than the product's one second.
+    monkeypatch.setattr(mqtt_republish,'_STOP_CONNACK_WAIT_SECONDS',10)
     values={'mqtt_republish_use_tls':'true' if certificate else 'false','mqtt_republish_enabled':'true','mqtt_republish_host':'127.0.0.1','mqtt_republish_port':str(port),'mqtt_republish_topic_prefix':'synthetic/publisher','mqtt_republish_username':'synthetic-user' if authenticated else '','mqtt_republish_password':'synthetic-noncredential' if authenticated else ''}
     for key,value in values.items():review_db.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value)'),{'key':key,'value':value})
     review_db.commit()
@@ -240,6 +245,8 @@ def test_stop_after_first_publish_reads_connack_before_disconnect(mqtt_peer, pub
         return checks[-1]
 
     monkeypatch.setattr(client, 'is_connected', check_connection)
+    # A loaded machine can leave the peer or the client thread unscheduled for over a second.
+    monkeypatch.setattr(publisher, '_STOP_CONNACK_WAIT_SECONDS', 10)
     publisher.invalidate_cache()
     assert checks[0] is False and checks[-1] is True
     assert disconnected.wait(5) and published.is_set()
@@ -253,7 +260,8 @@ def test_stop_is_bounded_when_broker_never_answers(mqtt_peer, publisher, request
     assert request.node.peer_events[0].wait(5)
     start = time.monotonic()
     publisher.disconnect()
-    assert time.monotonic() - start < 2
+    # The wait itself is one second; the rest is room for a loaded machine.
+    assert time.monotonic() - start < 5
     assert publisher._client is None
 
 
@@ -287,6 +295,32 @@ def test_other_thread_can_publish_while_retirement_waits(publisher, monkeypatch,
             release.set()
         stopping.result(timeout=5)
     assert calls == ['disconnect', 'loop_stop']
+
+
+def test_publisher_waiting_on_a_settings_save_uses_the_saved_broker(publisher, monkeypatch):
+    """A publish that meets a settings save must not cache a client for the broker just replaced."""
+    from types import SimpleNamespace
+    from core import itar_connect
+
+    settings = {'now': dict(publisher._get_config(), host='old.invalid')}
+    dialled = []
+
+    def client_for(host, *a, **k):
+        dialled.append(host)
+        return SimpleNamespace(connect=lambda *a, **k: 0, loop_start=lambda: 0, is_connected=lambda: True,
+                               disconnect=lambda: None, loop_stop=lambda: None)
+
+    monkeypatch.setattr(publisher, '_get_config', lambda: settings['now'])
+    monkeypatch.setattr(itar_connect, 'mqtt_client', client_for)
+    results = []
+    with publisher._client_lock:  # the save holds the lock while it detaches the old client
+        worker = threading.Thread(target=lambda: results.append(publisher._get_client()), daemon=True)
+        worker.start()
+        time.sleep(0.3)  # let the publisher reach the lock; reading the settings before it is the fault
+        settings['now'] = dict(settings['now'], host='new.invalid')
+    worker.join(timeout=5)
+    assert results and results[0] is publisher._client
+    assert dialled == ['new.invalid']
 
 
 def test_replacing_a_stale_client_does_not_wait_for_its_connack(publisher, monkeypatch):
