@@ -1,4 +1,5 @@
 """Passive MQTT meters. Only the API starts the listener, all processes read the database."""
+import hashlib
 import json
 import logging
 import math
@@ -32,7 +33,9 @@ def parse_report(payload: bytes):
     try:
         raw = payload.decode("utf-8").strip()
         try:
-            data = json.loads(raw)
+            # Parse long integers without Python's digit limit. Out-of-range values
+            # (including overflow to infinity) are rejected field by field.
+            data = json.loads(raw, parse_int=float)
         except json.JSONDecodeError:
             # Plain decimal sensor states may have a leading +, zeroes or no integer part.
             if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", raw):
@@ -52,7 +55,7 @@ def parse_report(payload: bytes):
                 if _number(total):
                     total /= 1000
             power = next((w for w in (energy.get("Power"), data.get("power"), data.get("apower"))
-                          if _number(w)), None)
+                          if _number(w) and -1_000_000 <= w <= 1_000_000), None)
         if not _number(total) or not 0 <= total <= 10_000_000:
             return None
         if not isinstance(epoch, str) or not epoch or "\x00" in epoch:
@@ -64,15 +67,24 @@ def parse_report(payload: bytes):
         return None
 
 
+def _broker_id(broker):
+    if broker is None:
+        return None
+    address = json.dumps([broker.host, broker.port], separators=(",", ":"))
+    return hashlib.sha256(address.encode()).hexdigest()
+
+
 def meter_report(conn, printer_id):
     """Read settings and matching sample together, including printers awaiting their first report."""
     now = datetime.utcnow()
+    broker = _broker_id(recovery_power_connection(conn))
     return conn.execute(text("""
         SELECT p.plug_energy_source, r.total_kwh, r.power_w, r.meter_epoch
         FROM printers p LEFT JOIN plug_energy_reading r
-          ON r.printer_id=p.id AND r.source=p.plug_energy_source AND r.observed_at BETWEEN :since AND :now
+          ON r.printer_id=p.id AND r.source=p.plug_energy_source AND r.broker=:broker
+          AND r.observed_at BETWEEN :since AND :now
         WHERE p.id=:pid AND p.plug_type='mqtt' AND p.plug_energy_source IS NOT NULL
-    """), {"pid": printer_id, "since": now - MAX_AGE, "now": now}).first()
+    """), {"pid": printer_id, "broker": broker, "since": now - MAX_AGE, "now": now}).first()
 
 
 def reading(row, *, include_epoch=False):
@@ -94,6 +106,8 @@ class EnergyListener:
         self.client = self.broker = None
         self.topics = {}
         self.subscribed = set()
+        self.pending = {}
+        self.refused = set()
         self.last_write = {}
 
     def start(self):
@@ -123,21 +137,28 @@ class EnergyListener:
             previous = self.client
             self.client = self.broker = None
             self.subscribed.clear()
+            self.pending.clear()
+            self.refused.clear()
         stop_mqtt_client(previous)
 
     def refresh(self):
         topics, last_write = {}, {}
         with self.engine.connect() as conn:
-            for pid, source, stamp in conn.execute(text("""
-                SELECT p.id, p.plug_energy_source, r.observed_at
+            rows = conn.execute(text("""
+                SELECT p.id, p.plug_energy_source, r.broker, r.observed_at
                 FROM printers p LEFT JOIN plug_energy_reading r ON r.printer_id=p.id
+                  AND r.source=p.plug_energy_source
                 WHERE p.plug_type='mqtt' AND p.plug_energy_source IS NOT NULL
-            """).columns(observed_at=DateTime)):
-                if valid_source(source):
-                    topics.setdefault(source, []).append(pid)
-                    if stamp is not None:
-                        last_write[pid] = stamp
-            broker = recovery_power_connection(conn) if topics else None
+            """).columns(observed_at=DateTime)).all()
+            broker = recovery_power_connection(conn) if rows else None
+        broker_id = _broker_id(broker)
+        for pid, source, stored_broker, stamp in rows:
+            if valid_source(source):
+                topics.setdefault(source, []).append(pid)
+                if stamp is not None and stored_broker == broker_id:
+                    last_write[pid, source] = stamp
+        if not topics:
+            broker = None
         if self.broker != broker:
             self._retire()
         with self.lock:
@@ -160,6 +181,7 @@ class EnergyListener:
             if broker.use_tls:
                 client.tls_set()
             client.on_connect = self._connected
+            client.on_subscribe = self._suback
             client.on_message = self._message
             client.connect_async(broker.host, broker.port, keepalive=60)
             with self.lock:
@@ -176,17 +198,39 @@ class EnergyListener:
         with self.lock:
             if client is self.client and reason_code == 0:
                 self.subscribed.clear()
+                self.pending.clear()
                 self._subscribe(client)
 
     def _subscribe(self, client):
+        self.refused.intersection_update(self.topics)
         for source in self.subscribed - self.topics.keys():
             if client.unsubscribe(source)[0] == 0:
                 self.subscribed.remove(source)
+        self.pending = {mid: source for mid, source in self.pending.items() if source in self.subscribed}
         for source in self.topics.keys() - self.subscribed:
-            if client.subscribe(source, qos=0)[0] == 0:
+            result, mid = client.subscribe(source, qos=0)
+            if result == 0:
+                self.pending[mid] = source
                 self.subscribed.add(source)
 
+    def _suback(self, client, userdata, mid, reason_codes, properties):
+        with self.lock:
+            if client is not self.client:
+                return
+            source = self.pending.pop(mid, None)
+            if source is None:
+                return
+            if any(code >= 0x80 for code in reason_codes):
+                self.subscribed.discard(source)
+                if source not in self.refused:
+                    log.warning("The MQTT broker refused an energy topic")
+                    self.refused.add(source)
+            else:
+                self.refused.discard(source)
+
     def _message(self, client, userdata, message):
+        if message.retain:
+            return
         try:
             source = message.topic
             now = datetime.utcnow()
@@ -196,7 +240,7 @@ class EnergyListener:
                     return
                 broker = self.broker
                 ids = [pid for pid in self.topics.get(source, ())
-                       if self.last_write.get(pid, datetime.min) <= cutoff]
+                       if not cutoff < self.last_write.get((pid, source), datetime.min) <= now]
             if not ids or not (report := parse_report(message.payload)):
                 return
             # Check the saved topic again in case a settings change overtook the callback.
@@ -205,17 +249,23 @@ class EnergyListener:
                 if recovery_power_connection(conn) != broker:
                     self.changed.set()
                     return
+                broker_id = _broker_id(broker)
                 conn.execute(text("""
-                    INSERT INTO plug_energy_reading(printer_id, source, total_kwh, power_w, meter_epoch, observed_at)
-                    SELECT id, plug_energy_source, :total_kwh, :power_w, :meter_epoch, :now
+                    INSERT INTO plug_energy_reading(printer_id, source, broker, total_kwh, power_w, meter_epoch, observed_at)
+                    SELECT id, plug_energy_source, :broker, :total_kwh, :power_w, :meter_epoch, :now
                     FROM printers WHERE id=:pid AND plug_type='mqtt' AND plug_energy_source=:source
                     ON CONFLICT(printer_id) DO UPDATE SET
-                        source=excluded.source, total_kwh=excluded.total_kwh, power_w=excluded.power_w,
+                        source=excluded.source, broker=excluded.broker,
+                        total_kwh=excluded.total_kwh, power_w=excluded.power_w,
                         meter_epoch=excluded.meter_epoch, observed_at=excluded.observed_at
                     WHERE plug_energy_reading.observed_at <= :cutoff
-                """), [dict(report, pid=pid, source=source, now=now, cutoff=cutoff) for pid in ids])
+                       OR plug_energy_reading.observed_at > excluded.observed_at
+                       OR plug_energy_reading.source <> excluded.source
+                       OR plug_energy_reading.broker <> excluded.broker
+                """), [dict(report, pid=pid, source=source, broker=broker_id, now=now, cutoff=cutoff) for pid in ids])
             with self.lock:
-                self.last_write.update(dict.fromkeys(ids, now))
+                if client is self.client:
+                    self.last_write.update({(pid, source): now for pid in ids})
         except Exception:
             log.warning("Could not save an MQTT energy report")
 

@@ -10,6 +10,7 @@ readings = Table(
     TABLE, MetaData(),
     Column("printer_id", Integer, ForeignKey(printers.c.id, ondelete="CASCADE"), primary_key=True),
     Column("source", String(255), nullable=False),
+    Column("broker", String(64), nullable=False),
     Column("total_kwh", Float, nullable=False),
     Column("power_w", Float),
     Column("meter_epoch", Text),
@@ -35,7 +36,8 @@ def validate(connection):
             or any(not isinstance(c["type"], type(col.type)) or c["nullable"] != col.nullable
                    or c["default"] is not None or c.get("computed") or c.get("identity")
                    for c, col in zip(columns, readings.c))
-            or columns[1]["type"].length != 255 or columns[-1]["type"].timezone
+            or columns[1]["type"].length != 255 or columns[2]["type"].length != 64
+            or columns[-1]["type"].timezone
             or schema.get_pk_constraint(TABLE)["constrained_columns"] != ["printer_id"]
             or schema.get_unique_constraints(TABLE) or schema.get_check_constraints(TABLE)
             or schema.get_indexes(TABLE)):

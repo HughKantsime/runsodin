@@ -1,5 +1,8 @@
 """Passive plug meter formats, freshness and physical print attribution."""
+import hashlib
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
@@ -9,12 +12,19 @@ from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_energy_tariff import setting
 from tests.test_contracts.test_telemetry_timelapse_energy_claim_acceptance import _archive, _energy, metered
 
+BROKER = hashlib.sha256(b'["broker.invalid",1883]').hexdigest()
+
 
 @pytest.mark.parametrize("payload,total,power,epoch", [
     (b'{"ENERGY":{"Total":2.5,"Power":35,"TotalStartTime":"epoch"},"energy":7}', 2.5, 35, "epoch"),
     (b'{"energy":0,"power":0,"aenergy":{"total":900}}', 0, 0, None),
     (b'{"aenergy":{"total":2500},"apower":4.5}', 2.5, 4.5, None),
     (b'{"energy":10,"power":false}', 10, None, None),
+    (b'{"energy":10,"power":1000000}', 10, 1_000_000, None),
+    (b'{"energy":10,"power":-1000000}', 10, -1_000_000, None),
+    (b'{"energy":10,"power":-1000001}', 10, None, None),
+    (b'{"energy":10,"power":1000001}', 10, None, None),
+    (b'{"energy":10,"power":NaN}', 10, None, None),
     (b'{"ENERGY":{"Total":2,"TotalStartTime":""}}', 2, None, None),
     (b'10000000', 10_000_000, None, None),
     (b' +012.50\n', 12.5, None, None),
@@ -35,15 +45,24 @@ def test_bad_meter_data(payload):
     assert mqtt_energy.parse_report(payload) is None
 
 
+@pytest.mark.parametrize("digits", [20, 400, 5000])
+def test_huge_numbers_only_invalidate_their_field(digits):
+    huge = b"9" * digits
+    assert mqtt_energy.parse_report(b'{"energy":2,"power":' + huge + b'}') == {
+        "total_kwh": 2, "power_w": None, "meter_epoch": None}
+    assert mqtt_energy.parse_report(b'{"energy":' + huge + b'}') is None
+
+
 @pytest.mark.parametrize("change", ["none", "stale", "old_topic", "topic", "host", "port", "reset", "backwards"])
 def test_job_uses_only_the_same_fresh_meter(metered, review_db, change):
     db = review_db
     db.execute(text("UPDATE printers SET plug_type='mqtt',plug_host=NULL,plug_energy_source='meter' WHERE id=9"))
-    db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,total_kwh,power_w,meter_epoch,observed_at) "
-                    "VALUES(9,'meter',3,42,'first',CURRENT_TIMESTAMP)"))
+    db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,power_w,meter_epoch,observed_at) "
+                    "VALUES(9,'meter',:broker,3,42,'first',CURRENT_TIMESTAMP)"), {"broker": BROKER})
     db.commit()
     config = smart_plug.get_plug_config(9)
     assert smart_plug._meter_fingerprint(config) is None
+    assert smart_plug._read_energy(config) is None
     setting(db, "mqtt_republish_enabled", "true")
     setting(db, "mqtt_republish_host", "broker.invalid")
     assert smart_plug._meter_fingerprint(config)
@@ -62,7 +81,7 @@ def test_job_uses_only_the_same_fresh_meter(metered, review_db, change):
                     source="new" if change in ("topic", "old_topic") else "meter",
                     stamp=datetime.utcnow() - timedelta(minutes=11 if change == "stale" else 1)))
     _archive(db)
-    if change in ("stale", "old_topic"):
+    if change in ("stale", "old_topic", "host", "port"):
         assert smart_plug.get_energy(9) is None
     else:
         assert smart_plug.get_energy(9)
@@ -72,7 +91,7 @@ def test_job_uses_only_the_same_fresh_meter(metered, review_db, change):
 
 def test_broker_save_signals_and_invalidates_other_meters(review_db, monkeypatch):
     import asyncio
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock
     from modules.printers import services
     from modules.system import routes_config
 
@@ -88,34 +107,117 @@ def test_broker_save_signals_and_invalidates_other_meters(review_db, monkeypatch
         return db.scalar(text("SELECT count(*) FROM plug_energy_reading"))
 
     for key, value in (("port", 1884), ("host", "other.invalid")):
-        db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,total_kwh,observed_at) "
-                        "VALUES(9,'meter',1,CURRENT_TIMESTAMP)"))
+        db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,observed_at) "
+                        "VALUES(9,'meter',:broker,1,CURRENT_TIMESTAMP)"), {"broker": BROKER})
         db.commit()
         assert save(host="broker.invalid", use_tls=True) == 1
         assert save(**{key: value}) == 0
     assert signal.call_count == 4
 
 
-def test_write_limit_and_refresh_across_listener_restarts(review_db, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
+@pytest.fixture
+def configured_meter(review_db, monkeypatch):
     db = review_db
     setting(db, "mqtt_republish_host", "broker.invalid")
     setting(db, "mqtt_republish_enabled", "true")
     db.execute(text("UPDATE printers SET plug_type='mqtt',plug_energy_source='meter' WHERE id=9"))
     db.commit()
+
+    def client_factory(*args, **kwargs):
+        client = Mock(loop_start=Mock(return_value=0))
+        client.subscribe.side_effect = [(0, mid) for mid in range(1, 10)]
+        return client
+
+    monkeypatch.setattr("core.itar_connect.mqtt_client", client_factory)
+    return db.get_bind()
+
+
+@pytest.fixture
+def listener(configured_meter):
+    listener = mqtt_energy.EnergyListener(configured_meter)
+    listener.refresh()
+    yield listener
+    listener._retire()
+
+
+def deliver(listener, payload, source="meter", retain=False):
+    message = SimpleNamespace(topic=source, payload=payload, retain=retain)
+    listener.client.on_message(listener.client, None, message)
+
+
+def test_retained_report_cannot_start_a_meter(listener, review_db):
+    deliver(listener, b"12", retain=True)
+    assert review_db.scalar(text("SELECT count(*) FROM plug_energy_reading")) == 0
+    deliver(listener, b"13")
+    assert review_db.execute(text("SELECT broker,total_kwh FROM plug_energy_reading")).one() == (BROKER, 13)
+
+
+def test_late_write_after_broker_change_cannot_start_a_print(metered, listener, review_db, monkeypatch):
+    # The callback already checked its connection when the administrator changed brokers.
+    snapshot = mqtt_energy.recovery_power_connection
+
+    def change_after_check(conn):
+        old = snapshot(conn)
+        setting(review_db, "mqtt_republish_host", "other.invalid")
+        return old
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mqtt_energy, "recovery_power_connection", change_after_check)
+        deliver(listener, b"8")
+    assert review_db.scalar(text("SELECT broker FROM plug_energy_reading")) == BROKER
+    smart_plug.record_energy_start(9, 993)
+    assert review_db.scalar(text("SELECT count(*) FROM plug_energy_open")) == 0
+
+
+@pytest.mark.parametrize("change", ["clock", "source", "broker"])
+def test_first_report_after_change_replaces_recent_row(listener, review_db, monkeypatch, change):
     clock = datetime.utcnow()
     monkeypatch.setattr(mqtt_energy, "datetime", SimpleNamespace(utcnow=lambda: clock, min=datetime.min))
-    client = Mock(loop_start=Mock(return_value=0))
-    monkeypatch.setattr("core.itar_connect.mqtt_client", Mock(return_value=client))
+    deliver(listener, b"1")
+    source = "meter"
+    if change == "clock":
+        clock -= timedelta(hours=1)
+    elif change == "source":
+        source = "other"
+        review_db.execute(text("UPDATE printers SET plug_energy_source='other' WHERE id=9"))
+        review_db.commit()
+    else:
+        setting(review_db, "mqtt_republish_port", "1884")
+    listener.refresh()
+    assert mqtt_energy.reading(mqtt_energy.meter_report(review_db, 9)) is None
+    deliver(listener, b"2", source)
+    deliver(listener, b"3", source)
+    assert mqtt_energy.meter_report(review_db, 9).total_kwh == 2
+
+
+def test_refused_subscription_retries_and_warns_once_per_streak(listener, caplog):
+    from paho.mqtt.reasoncodes import ReasonCode
+    from paho.mqtt.packettypes import PacketTypes
+
+    client = listener.client
+    client.on_connect(client, None, {}, 0, None)
+    for mid, code in enumerate([128, 128, 0], start=1):
+        assert client.subscribe.call_count == mid
+        client.on_subscribe(client, None, mid, [ReasonCode(PacketTypes.SUBACK, identifier=code)], None)
+        listener.refresh()
+    assert client.subscribe.call_count == 3
+    warning = "The MQTT broker refused an energy topic"
+    assert caplog.messages == [warning]
+    client.on_connect(client, None, {}, 0, None)
+    client.on_subscribe(client, None, 4, [0x87], None)
+    assert caplog.messages == [warning, warning]
+
+
+def test_write_limit_and_refresh_across_listener_restarts(configured_meter, review_db, monkeypatch):
+    clock = datetime.utcnow()
+    monkeypatch.setattr(mqtt_energy, "datetime", SimpleNamespace(utcnow=lambda: clock, min=datetime.min))
 
     def report(value):
-        listener = mqtt_energy.EnergyListener(db.get_bind())
+        listener = mqtt_energy.EnergyListener(configured_meter)
         listener.refresh()
-        client.on_message(client, None, SimpleNamespace(topic="meter", payload=value))
+        deliver(listener, value)
         listener._retire()
-        return db.execute(text("SELECT total_kwh, power_w FROM plug_energy_reading")).one()
+        return review_db.execute(text("SELECT total_kwh, power_w FROM plug_energy_reading")).one()
 
     assert report(b'{"energy":3,"power":8}') == (3, 8)
     clock += timedelta(seconds=14)

@@ -1,6 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import type { Translate } from '../../i18n/translate'
-import PlugEnergyLine from './PlugEnergyLine'
 import AmsDrying from './AmsDrying'
 import ReadTags from './ReadTags'
 import FaultActions from './FaultActions'
@@ -309,7 +308,6 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
         <Button variant="secondary" size="sm" className="mx-3 mt-1" disabled={plugPending}
           onClick={() => onPlugToggle(printer.id, true)}>{t('card.turn_off')}</Button>
       )}
-      {printer.plug_type === 'mqtt' && <PlugEnergyLine printerId={printer.id} />}
       {plugOutcome && <p role="status" className="px-3 py-1 text-xs text-[var(--brand-text-secondary)]">{plugOutcome}</p>}
       <PauseCause printer={printer} />
       <ExperimentalOptIn printer={printer} />

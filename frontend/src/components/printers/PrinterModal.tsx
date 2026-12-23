@@ -200,8 +200,9 @@ export function plugConfigToSave(form: FormData, baseline: PlugFields): Partial<
   if (current.type !== saved.type) changes.type = current.type
   if (current.host !== saved.host) changes.host = current.host
   if (current.entity_id !== saved.entity_id) changes.entity_id = current.entity_id
-  if (current.type === 'mqtt' && (form.plug_energy_source || '') !== (baseline.plug_energy_source || '')) {
-    changes.energy_source = form.plug_energy_source || null
+  const energySource = form.plug_energy_source?.trim() || ''
+  if (current.type === 'mqtt' && energySource !== (baseline.plug_energy_source || '')) {
+    changes.energy_source = energySource || null
   }
   if (current.auth_token) changes.auth_token = current.auth_token
   if ((form.plug_auto_on ?? true) !== (baseline.plug_auto_on ?? true)) changes.auto_on = form.plug_auto_on ?? true

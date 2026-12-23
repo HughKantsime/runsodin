@@ -13,14 +13,14 @@ def plug_client(control_client,review_db,monkeypatch):
     review_db.execute(text("UPDATE printers SET plug_type='mqtt',plug_host='synthetic/topic',plug_cooldown_minutes=0 WHERE id=299"));review_db.commit()
     return client,lambda scopes:{**issue(scopes),'X-Power-Request-Nonce':'a'*32},calls
 
-@pytest.mark.parametrize('suffix',['','/energy','/state'])
+@pytest.mark.parametrize('suffix',['','/energy','/mqtt-energy','/state'])
 def test_private_foreign_plug_reads_do_not_disclose_or_query_device(plug_client,review_db,suffix):
     client,issue,calls=plug_client
     review_db.execute(text('UPDATE printers SET org_id=2 WHERE id=299'));review_db.commit()
     assert client.get('/printers/299/plug'+suffix,headers=issue(['read:printers'])).status_code==404
     assert calls==[]
 
-@pytest.mark.parametrize('suffix',['','/energy','/state'])
+@pytest.mark.parametrize('suffix',['','/energy','/mqtt-energy','/state'])
 def test_unrelated_token_cannot_read_or_query_plug(plug_client,suffix):
     client,issue,calls=plug_client
     assert client.get('/printers/299/plug'+suffix,headers=issue(['write:jobs'])).status_code==403
@@ -47,7 +47,7 @@ def test_plug_config_preserves_explicit_zero_cooldown(plug_client):
 
 
 @pytest.mark.parametrize('suffix,expected,calls_expected',[
-    ('',404,[]),('/energy',200,[('get_energy',299)]),('/state',200,[('get_power_state',299)]),
+    ('',404,[]),('/energy',200,[('get_energy',299)]),('/mqtt-energy',200,[]),('/state',200,[('get_power_state',299)]),
 ])
 def test_shared_plug_status_visible_but_configuration_private(plug_client,review_db,suffix,expected,calls_expected):
     client,issue,calls=plug_client
@@ -64,7 +64,7 @@ def test_owned_resource_write_calls_plug_once(plug_client,action,value):
     assert calls==[('power_'+action,299)]
 
 
-@pytest.mark.parametrize('suffix',['/energy','/state'])
+@pytest.mark.parametrize('suffix',['/energy','/mqtt-energy','/state'])
 def test_missing_plug_printer_does_not_query_device(plug_client,suffix):
     client,issue,calls=plug_client
     assert client.get('/printers/999999/plug'+suffix,headers=issue(['read:printers'])).status_code==404
@@ -220,29 +220,56 @@ def test_energy_topic_merge_and_clear(plug_client, monkeypatch):
     assert len(signals) == 9
 
 
+@pytest.mark.parametrize("change", [None, {"type": "tasmota", "host": None}, {"energy_source": "other"},
+                                    {"energy_source": None}])
+def test_replacing_a_plug_clears_its_reading(plug_client, review_db, change):
+    client, issue, _ = plug_client
+    url = "/printers/299/plug"
+    headers = issue(["write:printers"])
+    assert client.put(url, headers=headers, json={"energy_source": "meter"}).status_code == 200
+    review_db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,observed_at) "
+                           "VALUES(299,'meter',:broker,2,CURRENT_TIMESTAMP)"), {"broker": "a" * 64})
+    review_db.commit()
+    count = text("SELECT count(*) FROM plug_energy_reading WHERE printer_id=299")
+    assert client.put(url, headers=headers, json={"auto_on": False}).status_code == 200
+    assert review_db.scalar(count) == 1
+    if change is None:
+        assert client.delete(url, headers=headers).status_code == 200
+    else:
+        assert client.put(url, headers=headers, json=change).status_code == 200
+    assert review_db.scalar(count) == 0
+
+
 def test_passive_report_only_exposes_the_reading(control_client, review_db, monkeypatch):
+    from tests.test_contracts.test_energy_tariff import setting
+    from tests.test_contracts.test_mqtt_plug_energy import BROKER
     from modules.printers import routes_smart_plug, smart_plug
     client, issue, _ = control_client
     client.app.include_router(routes_smart_plug.router)
     monkeypatch.setattr(smart_plug, "engine", review_db.get_bind())
-    url = "/printers/299/plug/energy"
+    url = "/printers/299/plug"
     headers = issue(["read:printers"])
 
     def report():
-        result = client.get(url, params={"mqtt_report": True}, headers=headers)
+        result = client.get(url + "/mqtt-energy", headers=headers)
         assert result.status_code == 200
         return result.json()
 
     review_db.execute(text("UPDATE printers SET plug_type='mqtt' WHERE id=299"))
     review_db.commit()
-    assert report() is None
+    assert report() == {"topic_set": False, "reading": None}
     review_db.execute(text("UPDATE printers SET plug_energy_source='meter' WHERE id=299"))
     review_db.commit()
-    assert report() == {"reading": None}
-    assert client.get(url, headers=headers).status_code == 400
-    review_db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,total_kwh,meter_epoch,observed_at) "
-                           "VALUES(299,'meter',2,'epoch',CURRENT_TIMESTAMP)"))
+    assert report() == {"topic_set": True, "reading": None}
+    assert client.get(url + "/energy", headers=headers).status_code == 400
+    assert client.get(url + "/energy?mqtt_report=true", headers=headers).status_code == 400
+    setting(review_db, "mqtt_republish_enabled", "true")
+    setting(review_db, "mqtt_republish_host", "broker.invalid")
+    review_db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,meter_epoch,observed_at) "
+                           "VALUES(299,'meter',:broker,2,'epoch',CURRENT_TIMESTAMP)"), {"broker": BROKER})
     review_db.commit()
     reading = {"total_kwh": 2, "power_w": None, "voltage": 0, "current": 0}
-    assert report() == {"reading": reading}
-    assert client.get(url, headers=headers).json() == reading
+    assert report() == {"topic_set": True, "reading": reading}
+    assert client.get(url + "/energy", headers=headers).json() == reading
+    setting(review_db, "mqtt_republish_host", "other.invalid")
+    assert report() == {"topic_set": True, "reading": None}

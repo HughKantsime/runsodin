@@ -18,6 +18,11 @@ function page(extra = {}) {
  const view = render(tree())
  return { ...view, client, refresh: () => view.rerender(tree()) }
 }
+it('shows MQTT power controls without starting an energy query for the card', async () => {
+ const { client } = page()
+ expect(await screen.findByRole('button', { name: 'Power on plug' })).toBeInTheDocument()
+ expect(client.getQueryState(['plug-energy', 199])).toBeUndefined()
+})
 it('uses a returned measured false instead of inverting the switch', async () => {
  state.on.mockResolvedValue({ power_state: false })
  page()

@@ -202,6 +202,8 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
         "plug_auto_off": data["auto_off"] if "auto_off" in data else (cur_off if cur_off is not None else True),
         "plug_cooldown_minutes": data["cooldown_minutes"] if "cooldown_minutes" in data else (cur_cool if cur_cool is not None else 5),
     })
+    if (plug_type, source) != (cur_type, cur_source):
+        db.execute(text("DELETE FROM plug_energy_reading WHERE printer_id=:id"), {"id": printer_id})
     db.commit()
     mqtt_energy.settings_changed()
 
@@ -219,6 +221,7 @@ async def remove_plug_config(printer_id: int, current_user: dict = Depends(requi
             plug_cooldown_minutes = 5, plug_power_state = NULL
         WHERE id = :id
     """), {"id": printer_id})
+    db.execute(text("DELETE FROM plug_energy_reading WHERE printer_id=:id"), {"id": printer_id})
     db.commit()
     mqtt_energy.settings_changed()
     return {"status": "ok"}
@@ -325,18 +328,24 @@ def plug_power_toggle(printer_id: int, request: Request, current_user: dict = De
 
 
 @router.get("/printers/{printer_id}/plug/energy", tags=["Smart Plug"])
-def plug_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")),
-                db: Session = Depends(get_db), mqtt_report: bool = False):
-    """A passive report distinguishes an unconfigured meter from a missing reading."""
+def plug_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
+    """Get current energy data from smart plug."""
     _require_visible_plug_printer(printer_id, current_user, db)
     require_hardware(db, printer_id)
-    if mqtt_report:
-        report = mqtt_energy.meter_report(db, printer_id)
-        return {"reading": mqtt_energy.reading(report)} if report else None
     data = smart_plug.get_energy(printer_id)
     if data is None:
         raise HTTPException(400, "No energy data available")
     return data
+
+
+@router.get("/printers/{printer_id}/plug/mqtt-energy", tags=["Smart Plug"])
+def plug_mqtt_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")),
+                     db: Session = Depends(get_db)):
+    """Show whether an MQTT energy topic is set and return the latest reading from the last 10 minutes."""
+    _require_visible_plug_printer(printer_id, current_user, db)
+    require_hardware(db, printer_id)
+    report = mqtt_energy.meter_report(db, printer_id)
+    return {"topic_set": report is not None, "reading": mqtt_energy.reading(report)}
 
 
 async def _plug_test_body(request: Request):

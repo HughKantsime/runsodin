@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import event, text
 
 from core.schema import bootstrap
-from core.schema.migrator import apply_python_migration
+from core.schema.migrator import MigrationError, apply_python_migration
 from modules.system import backup_service
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
@@ -42,8 +42,8 @@ def test_meter_schema(native_engine, upgrade, monkeypatch):
     with engine.begin() as db:
         migration.validate(db)
         assert db.exec_driver_sql("SELECT plug_entity_id,plug_energy_source FROM printers WHERE id=301").one() == ("cmd", None)
-        db.exec_driver_sql("INSERT INTO plug_energy_reading(printer_id,source,total_kwh,observed_at) "
-                           "VALUES(301,'meter',2,CURRENT_TIMESTAMP)")
+        db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,observed_at) "
+                        "VALUES(301,'meter',:broker,2,CURRENT_TIMESTAMP)"), {"broker": "a" * 64})
         db.exec_driver_sql("DELETE FROM printers WHERE id=301")
         assert not db.exec_driver_sql("SELECT * FROM plug_energy_reading").first()
 
@@ -56,6 +56,14 @@ def test_backup_requires_both_parts_after_upgrade(tmp_path):
         bootstrap.bootstrap_database(engine)
         backup_service.validate_database(path)
         with engine.begin() as db:
+            db.exec_driver_sql("ALTER TABLE plug_energy_reading DROP COLUMN broker")
+            with pytest.raises(MigrationError, match="reading table"):
+                migration.validate(db)
+        with pytest.raises(backup_service.BackupValidationError, match="energy readings"):
+            backup_service.validate_database(path)
+        with engine.begin() as db:
+            migration.readings.drop(db)
+            migration.readings.create(db)
             db.exec_driver_sql("ALTER TABLE printers DROP COLUMN plug_energy_source")
         with pytest.raises(backup_service.BackupValidationError, match="energy source"):
             backup_service.validate_database(path)

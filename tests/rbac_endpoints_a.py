@@ -81,6 +81,7 @@ ENDPOINTS = [
     ("POST",   "/api/printers/{printer_id}/plug/off", _op_write(), None, "Plug off"),
     ("POST",   "/api/printers/{printer_id}/plug/toggle", _op_write(), None, "Plug toggle"),
     ("GET",    "/api/printers/{printer_id}/plug/energy", _api_read(), None, "Plug energy"),
+    ("GET",    "/api/printers/{printer_id}/plug/mqtt-energy", _api_read(), None, "MQTT plug energy"),
     ("GET",    "/api/printers/{printer_id}/plug/state", _api_read(), None, "Plug state"),
 
     # =========================================================================

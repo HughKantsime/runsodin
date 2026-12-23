@@ -180,7 +180,7 @@ POST027_RAW_TABLES = {
     },
     "python:105-pctg": {},  # Enum label only.
     "python:107-plug-energy-source": {
-        "plug_energy_reading": frozenset("printer_id source total_kwh power_w meter_epoch observed_at".split()),
+        "plug_energy_reading": frozenset("printer_id source broker total_kwh power_w meter_epoch observed_at".split()),
     },
     "python:106-printer-availability": {
         "printer_availability": frozenset("printer_id enabled runs_past_end weekly updated_at updated_by".split()),

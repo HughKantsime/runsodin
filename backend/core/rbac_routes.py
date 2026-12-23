@@ -429,6 +429,7 @@ _EDU = "Education workflow: governed by cost-center grants (Education principals
 _ADMIN = "user and organization administration: admin role, no matrix key"
 
 WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/api/printers/{printer_id}/plug/mqtt-energy"): "Viewers can read MQTT energy reports for visible printers",
     ("GET", "/api/printers/{printer_id}/plug/blockers"): "Viewer reads visible smart plug blocks",
     ("GET", "/api/printers/{printer_id}/plug/blockers/{operation}/plug-state"): "Interactive administrators only",
     ("GET", "/api/printers/reservations"): "Viewer reads visible printer calendars",

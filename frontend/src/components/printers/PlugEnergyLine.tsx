@@ -9,7 +9,7 @@ export default function PlugEnergyLine({ printerId }: { printerId: number }) {
     queryFn: () => getMqttEnergyReport(printerId),
     retry: false, gcTime: 0, refetchInterval: 30000,
   })
-  if (report.isError || !report.data) return null
+  if (report.isError || !report.data?.topic_set) return null
   const { reading } = report.data
   return <p className="px-3 py-1 text-sm text-[var(--brand-text-secondary)] [overflow-wrap:anywhere]">
     {reading ? t('plug.energy_total', {

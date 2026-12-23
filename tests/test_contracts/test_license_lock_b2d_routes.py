@@ -25,6 +25,7 @@ COMMANDS = {
     'ams/0/slots/0': dict(preset_id='PLA', material='PLA', color='FFFFFF',
                           nozzle_temp_min=190, nozzle_temp_max=225),
     'plug/on': None, 'plug/off': None, 'plug/toggle': None, 'plug/energy': None, 'plug/state': None,
+    'plug/mqtt-energy': None,
     '/printers/test-connection': dict(api_host=HOST, api_type='bambu', serial='test', access_code='test'),
     '/bambu/test-connection': dict(ip_address=HOST, serial_number='test', access_code='test'),
     '/system/troubleshooting/printer': {'printer_id': 10},
@@ -36,7 +37,7 @@ READS = ('live-status', '/printers/live-status', 'telemetry', 'hms-history', 'pl
 
 
 def request(client, name, **kwargs):
-    method = 'GET' if name in (*READS, 'plug/energy', 'plug/state') else 'PUT' if name == 'ams/0/slots/0' else 'POST'
+    method = 'GET' if name in (*READS, 'plug/energy', 'plug/mqtt-energy', 'plug/state') else 'PUT' if name == 'ams/0/slots/0' else 'POST'
     path = name if name.startswith('/') else '/printers/10/' + name
     return client.request(method, path, json=COMMANDS.get(name), **kwargs)
 
@@ -151,6 +152,7 @@ BASELINE = {
     'plug/off': (2, 200, {'power_state': True}, ['power_off']),
     'plug/toggle': (1, 200, {'power_state': True}, ['power_toggle']),
     'plug/energy': (1, 200, {'watts': 2}, ['get_energy']),
+    'plug/mqtt-energy': (3, 200, {'topic_set': False, 'reading': None}, []),
     'plug/state': (1, 200, {'power_state': True}, ['get_power_state']),
     '/printers/test-connection': (0, 200, {'success': False, 'error': 'Offline', 'reason': 'unknown'}, ['mqtt']),
     '/bambu/test-connection': (0, 200, {'success': True}, ['probe']),
@@ -185,7 +187,7 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     assert POST027_MIGRATIONS[-2][0] == 'python:106-printer-availability'
     assert POST027_MIGRATIONS[-1][0] == 'python:107-plug-energy-source'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == '872654738e2324d4e6fc53c4088dfbdb8008f1e2668d5e29b7626e0fa62e7bb8'
+    assert fingerprint == 'd5467fc0524f70579283b748037e72fb937de66e6443d79157e8fc3d901d2635'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':
