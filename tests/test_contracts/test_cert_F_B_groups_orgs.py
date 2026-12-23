@@ -181,11 +181,23 @@ def test_printer_assignment_scopes_visibility(odin, orgs):
     assert odin.get(f"/api/printers/{orgs['p1']}", headers=orgs["beta"]["headers"]).status_code == 404
 
 
-def test_models_and_spools_created_by_members_belong_to_their_org(odin, orgs):
+@pytest.fixture(scope="module")
+def org_resources(odin, orgs):
+    """A model and a spool created by an Org Alpha member. A fixture, so the tests that read them do not
+    depend on an earlier test having run (D138)."""
+    member, org = orgs["alpha"], orgs["a"]
+    if odin.one("SELECT group_id FROM users WHERE id=:i", i=member["id"]).group_id != org:
+        added = odin.post(f"/api/orgs/{org}/members", json={"user_id": member["id"]}, headers=odin.admin_bearer)
+        assert added.status_code == 200, added.text
+    model = odin.post("/api/models", json={"name": "Alpha bracket"}, headers=member["headers"]).json()["id"]
+    fil = odin.post("/api/filaments", json={"brand": "Cert", "name": "Org PLA"}, headers=member["headers"]).json()["id"]
+    spool = odin.post("/api/spools", json={"filament_id": fil}, headers=member["headers"]).json()["id"]
+    return {"model": model, "spool": spool}
+
+
+def test_models_and_spools_created_by_members_belong_to_their_org(odin, orgs, org_resources):
     alpha, beta = orgs["alpha"]["headers"], orgs["beta"]["headers"]
-    model = odin.post("/api/models", json={"name": "Alpha bracket"}, headers=alpha).json()["id"]
-    fil = odin.post("/api/filaments", json={"brand": "Cert", "name": "Org PLA"}, headers=alpha).json()["id"]
-    spool = odin.post("/api/spools", json={"filament_id": fil}, headers=alpha).json()["id"]
+    model, spool = org_resources["model"], org_resources["spool"]
     assert odin.one("SELECT org_id FROM models WHERE id=:i", i=model).org_id == orgs["a"]
     assert odin.one("SELECT org_id FROM spools WHERE id=:i", i=spool).org_id == orgs["a"]
     assert model not in {m["id"] for m in odin.get("/api/models", headers=beta).json()}
@@ -193,10 +205,9 @@ def test_models_and_spools_created_by_members_belong_to_their_org(odin, orgs):
     assert odin.get(f"/api/models/{model}", headers=beta).status_code == 404
     assert odin.get(f"/api/spools/{spool}", headers=beta).status_code == 404
     assert model in {m["id"] for m in odin.get("/api/models", headers=alpha).json()}
-    odin.org_model, odin.org_spool = model, spool
 
 
-def test_no_api_assigns_an_existing_model_or_spool_to_an_org(odin, orgs):
+def test_no_api_assigns_an_existing_model_or_spool_to_an_org(odin, orgs, org_resources):
     """Evidence for the claim_mismatch: only printers have an assignment endpoint; model/spool ownership
     comes from the creating member's organization and an admin PATCH carrying org_id does not move them."""
     a = odin.admin_bearer
@@ -205,19 +216,19 @@ def test_no_api_assigns_an_existing_model_or_spool_to_an_org(odin, orgs):
     odin.patch(f"/api/models/{model}", json={"org_id": orgs["b"]}, headers=a)
     assert odin.one("SELECT org_id FROM models WHERE id=:i", i=model).org_id is None
     for path in (f"/api/orgs/{orgs['b']}/models", f"/api/orgs/{orgs['b']}/spools"):
-        assert odin.post(path, json={"model_id": model, "spool_id": odin.org_spool}, headers=a).status_code in (404, 405)
+        assert odin.post(path, json={"model_id": model, "spool_id": org_resources["spool"]}, headers=a).status_code in (404, 405)
 
 
-def test_org_with_cost_bound_spools_refuses_delete_with_409_and_changes_nothing(odin, orgs):
+def test_org_with_cost_bound_spools_refuses_delete_with_409_and_changes_nothing(odin, orgs, org_resources):
     """A spool's owning org is immutable cost history (migration 022), so the org cannot be hard deleted."""
     a = odin.admin_bearer
-    assert odin.one("SELECT economic_uid FROM spools WHERE id=:i", i=odin.org_spool).economic_uid is not None
+    assert odin.one("SELECT economic_uid FROM spools WHERE id=:i", i=org_resources["spool"]).economic_uid is not None
     r = odin.delete(f"/api/orgs/{orgs['a']}", headers=a)
     assert r.status_code == 409, r.text
     assert "spool(s) with recorded cost history" in r.json()["detail"]
     assert odin.one("SELECT 1 FROM groups WHERE id=:i", i=orgs["a"]) is not None
     assert odin.one("SELECT group_id FROM users WHERE id=:i", i=orgs["alpha"]["id"]).group_id == orgs["a"]
-    assert odin.one("SELECT org_id FROM spools WHERE id=:i", i=odin.org_spool).org_id == orgs["a"]
+    assert odin.one("SELECT org_id FROM spools WHERE id=:i", i=org_resources["spool"]).org_id == orgs["a"]
 
 
 def test_org_delete_unlinks_members_and_resources(odin, orgs):
