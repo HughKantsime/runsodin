@@ -1,0 +1,10 @@
+{
+  "source": "constructed from hass-raise3d field names, not a capture",
+  "/v1/login": {"status": 1, "data": {"token": "synthetic-session-value"}},
+  "/v1/printer/system": {"status": 1, "data": {"machine_name": "Test printer", "model": "Pro3", "firmware_version": "1.2", "nozzies_num": 2}},
+  "/v1/printer/runningstatus": {"status": 1, "data": {"running_status": "running"}},
+  "/v1/job/currentjob": {"status": 1, "data": {"job_id": 43, "file_name": "gear.gcode", "job_status": "running", "printed_time": 600, "total_time": 1440, "print_progress": 42}},
+  "/v1/printer/basic": {"status": 1, "data": {"heatbed_cur_temp": 59, "heatbed_tar_temp": 60}},
+  "/v1/printer/nozzle1": {"status": 1, "data": {"nozzle_cur_temp": 214, "nozzle_tar_temp": 215}},
+  "/v1/printer/nozzle2": {"status": 1, "data": {"nozzle_cur_temp": 189, "nozzle_tar_temp": 190}}
+}

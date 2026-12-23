@@ -318,7 +318,7 @@ def test_idle_error_waits_for_an_online_heartbeat(ha_client, review_db):
 
 
 @pytest.mark.parametrize('api_type', ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo',
-                                      'elegoo_cc2', 'anycubic_lan', 'ultimaker', None])
+                                      'elegoo_cc2', 'anycubic_lan', 'ultimaker', 'raise3d', None])
 @pytest.mark.parametrize('later_start', [True, False], ids=['start', 'completion'])
 def test_later_print_resolves_error_during_live_clear_wait(api_type, later_start):
     from modules.printers.routes_integrations import unresolved_error

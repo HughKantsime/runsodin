@@ -394,12 +394,12 @@ it('shows a supplied alert beside the controls on a full Foundry card without HM
  expect(await block.findByRole('button', { name: 'Resume' })).toBeVisible()
 })
 
-const adapters = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2', 'anycubic_lan', 'ultimaker']
+const adapters = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2', 'anycubic_lan', 'ultimaker', 'raise3d']
 it.each(['Classic', 'Foundry'].flatMap(card => adapters.flatMap(api_type =>
  ['PAUSED', 'PRINTING', 'IDLE', 'OFFLINE'].map(gcode_state => ({ card, api_type, gcode_state })))))(
  'at 375px $card $api_type $gcode_state offers only its available actions', async ({ card, api_type, gcode_state }) => {
  vi.stubGlobal('innerWidth', 375)
- const monitorOnly = ['anycubic_lan', 'ultimaker'].includes(api_type)
+ const monitorOnly = ['anycubic_lan', 'ultimaker', 'raise3d'].includes(api_type)
  const target = { ...printer, api_type, gcode_state, hms_errors: [fault], last_seen: new Date().toISOString(),
    experimental_actions_enabled: true, unavailable_controls: monitorOnly ? ['pause', 'resume', 'stop'] : [] }
  state.fetch.mockResolvedValue([target])

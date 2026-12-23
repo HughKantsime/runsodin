@@ -26,6 +26,15 @@ const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? [
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
 
+it('uses the same Raise3D menu name in the label, setup hint and connection error', () => {
+  expect(de['setupPrinter.raise3d_label']).toBe('Raise3D (Remote Access API)')
+  for (const catalog of Object.values(catalogs)) {
+    const menu = catalog['setupPrinter.raise3d_label'].slice('Raise3D ('.length, -1)
+    expect(catalog['setupPrinter.raise3d_hint']).toContain(menu)
+    expect(catalog['setupPrinter.raise3d_wrong_type']).toContain(menu)
+  }
+})
+
 it('keeps the sorted printer stages distinct and translated in every catalogue', () => {
   expect(stages).toEqual([...new Set(stages)].sort())
   expect(new Set([...stageKeys, 'stage.numbered']).size).toBe(stages.length + 1)
@@ -312,7 +321,7 @@ const exceptions = new Set([
   '/callback', '/login', '/launch', '/jwks', 'IP', 'Syslog TCP (RFC 5424)', 'https://siem.example/events', 'syslog://siem.example:6514',
   'SMTP.SendAsApp', 'Microsoft 365', 'http://192.168.1.100:7912', 'smtp.gmail.com', 'your@email.com', 'odin@yourdomain.com', 'https://odin.example.com',
   'Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
-  'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
+  'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'Raise3D', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
   // Product names, materials, code examples, units, paper sizes and file formats.
   'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
   'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG', 'h', 'SHA-256:', 'ETSY-12345', 'YODA-001', 'SKU', 'SKU:', 'USPS', 'UPS', 'FedEx', 'DHL', 'store.myshopify.com', 'Square:'])

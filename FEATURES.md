@@ -43,7 +43,7 @@
 - **SpoolRing visualization** — SVG circular arc indicator for filament visualization across all pages (color, material, fill level); dashed ring for empty, amber warning below 15% (v1.5.3+)
 
 ### 1.5 Printer Controls
-- **Emergency Stop** — controls in the main authenticated layout list active prints; permitted operators/admins can request pause, resume, or stop on Bambu, Moonraker, PrusaLink, and Elegoo SDCP printers, with confirmation before stop. OctoPrint pause and stop also work; resume requires the per-printer Experimental opt-in. Anycubic LAN and Ultimaker are monitoring only
+- **Emergency Stop** — controls in the main authenticated layout list active prints; permitted operators/admins can request pause, resume, or stop on Bambu, Moonraker, PrusaLink, and Elegoo SDCP printers, with confirmation before stop. OctoPrint pause and stop also work; resume requires the per-printer Experimental opt-in. Anycubic LAN, Ultimaker and Raise3D are monitoring only
 - **Pause / Resume** — operator/admin controls for Bambu, Moonraker, PrusaLink, Elegoo SDCP and OctoPrint printers; OctoPrint resume requires the per-printer Experimental opt-in
 - **Light Toggle** — chamber light on/off for Bambu printers with cooldown (operator/admin)
 - **Smart Plug Control** — on/off/status for configured smart plugs (operator/admin)
@@ -744,7 +744,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Installable web app (v1.2.0)
 
 ### 16.5 Internationalization
-- Multi-language: EN, DE, JA, ES, IT (8074 keys covering the menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, Print Archive, filament settlement, Timelapses (recording, editing and archive settings), Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing), Settings (General, Notifications, security, organizations, quotas, audit logs, retention, System, backups, integrations, reports, budgets and licenses), Permissions, Branding and user administration)
+- Multi-language: EN, DE, JA, ES, IT (8083 keys covering the menu, phone header, printer cards and layouts, printer details, printer setup, maintenance, visits, cameras, Models, Profiles, Projects, Print Archive, filament settlement, Timelapses (recording, editing and archive settings), Jobs (including scheduling, approvals, print starts, completion and traceability), Orders (including products, costs, payments, shipping and store connections), Calculator, Upload, Dashboard, Alerts, global search, keyboard shortcuts, first setup, sign-in, password reset, account security, API tokens, slicer connections, Consumables, the energy widget, TV dashboard, streaming overlay, Analytics, Cost per print, Print Log, printer utilization, Education classes, submissions, training and reports, Vision detections, training photos and settings, push notification errors, Spools (inventory, tags and scanning, filament library, demand, Spoolman and label design and printing), Settings (General, Notifications, security, organizations, quotas, audit logs, retention, System, backups, integrations, reports, budgets and licenses), Permissions, Branding and user administration)
 
 ### 16.6 Dashboard Layout
 - Responsive printer card grid that adapts to the screen width
@@ -899,10 +899,14 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 
 Monitor prints, temperatures and Canvas slots over LAN Only. The camera uses the printer’s local stream. A platform administrator can enable pause, resume and stop per printer. Start jobs on the printer or in ElegooSlicer. Hardware verification is pending. [Setup guide](docs/printers/elegoo-cc2.md)
 
+### 21.9 Raise3D (Experimental, monitoring only)
+
+Monitor printer status, temperatures and print progress over the local Remote Access API. ODIN cannot send jobs or control the printer. Built from two open-source clients and not yet tested on real hardware. [Setup guide](docs/printers/raise3d.md)
+
 ## 22. Deployment
 
 ### 22.1 Docker
-- Single container with supervisord managing the backend, printer monitors and support processes (backend, mqtt_monitor, moonraker_monitor, prusalink_monitor, octoprint_monitor, ultimaker_monitor, elegoo_monitor, anycubic_lan_monitor, go2rtc, vision_monitor, timelapse_capture, report_runner, db_guardian)
+- Single container with supervisord managing the backend, printer monitors and support processes (backend, mqtt_monitor, moonraker_monitor, prusalink_monitor, octoprint_monitor, ultimaker_monitor, raise3d_monitor, elegoo_monitor, anycubic_lan_monitor, go2rtc, vision_monitor, timelapse_capture, report_runner, db_guardian)
 - Container runs as non-root `odin` user (v1.3.59)
 - `docker compose up` deployment
 - Volume mount for persistent data (database, backups, uploads, logs, secrets, timelapses)

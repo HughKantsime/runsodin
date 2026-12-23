@@ -1,0 +1,5 @@
+{
+  "source": "constructed from hass-raise3d field names, not a capture",
+  "/v1/printer/runningstatus": {"status": 1, "data": {"running_status": "completed"}},
+  "/v1/job/currentjob": {"status": 1, "data": {"job_id": 43, "file_name": "gear.gcode", "job_status": "completed", "printed_time": 1440, "print_progress": 1}}
+}

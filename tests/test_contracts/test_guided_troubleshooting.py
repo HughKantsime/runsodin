@@ -181,6 +181,8 @@ def test_legacy_zip_filters_recent_errors_and_nested_config(monkeypatch, databas
     database.execute(text("INSERT INTO system_config(key,value) VALUES (:key,:value)"), [
         {'key': 'smtp_url', 'value': 'http://user:'+secret+'@example.test'},
         {'key': 'printer.live_values.9', 'value': 'internal snapshot'},
+        {'key': 'raise3d_login:fixture', 'value': 'internal lease'},
+        {'key': 'raise3d_test:fixture', 'value': 'internal lease'},
     ])
     monkeypatch.setattr(diagnostics,'_read_tail',lambda *_:[f'ERROR {{"Authorization": "Bearer {secret}"}}',f'WARNING PASS {secret}'])
     monkeypatch.setattr(routes_admin,'sql',SimpleNamespace(is_sqlite=False))
@@ -191,6 +193,7 @@ def test_legacy_zip_filters_recent_errors_and_nested_config(monkeypatch, databas
     settings = json.loads(archive.read('settings_safe.json'))
     assert 'smtp_url' in settings
     assert 'printer.live_values.9' not in content and 'internal snapshot' not in content
+    assert 'raise3d_login:' not in content and 'raise3d_test:' not in content and 'internal lease' not in content
     assert secret not in content and '[REDACTED]' in content
 
 

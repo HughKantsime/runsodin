@@ -122,6 +122,11 @@ def note_skipped_pause(db, printer_id, detection_id):
                .values(message=Alert.message + note).execution_options(synchronize_session=False))
 
 
+def republish_telemetry(printer_id, name, payload):
+    from modules.notifications.mqtt_republish import republish_telemetry as publish
+    publish(printer_id, name, payload)
+
+
 def monitor_events():
     """Shared camera registration and print observation handlers for printer monitors."""
     from modules.notifications import event_dispatcher

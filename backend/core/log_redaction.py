@@ -54,7 +54,7 @@ _RELAY_PATH_TOKEN = re.compile(r"(/internal/camera-source/\d{1,20}+/)[^\s/?#\"']
 # token=..., password: ..., a dict repr's 'token': '...').
 _KEY_VALUE_NAMES = ("password", "passwd", "pwd", "secret", "token", "access_token", "refresh_token", "id_token",
                     "client_secret", "private_key", "api_key", "apikey", "access_code", "session", "csrf_token",
-                    "ws_token", "oidc_code", "deviceId", "devicecrt", "devicepk")
+                    "ws_token", "oidc_code", "sign", "deviceId", "devicecrt", "devicepk")
 _KEY_VALUE_SECRET = re.compile(r"(?i)(?<![A-Za-z0-9_-])((?:" + "|".join(_KEY_VALUE_NAMES)
                                + r")[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&}]+")
 # Cookie / Set-Cookie header values: everything to the end of the value.
@@ -63,7 +63,7 @@ _COOKIE_HEADER = re.compile(r"(?i)(\b(?:set-)?cookie[\"']?\s*[:=]\s*[\"']?)[^\r\
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]++\.eyJ[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++")
 _SECRET_KEY_NAMES = ("authorization", "proxy-authorization", "x-api-key", "cookie", "set-cookie", "password", "token",
                      "api_key", "secret", "access_token", "refresh_token", "id_token", "client_secret", "private_key",
-                     "session", "deviceId", "devicecrt", "devicepk")
+                     "session", "sign", "deviceId", "devicecrt", "devicepk")
 _SECRET_KEYS = re.compile(r"(?i)^(" + "|".join(re.escape(name) for name in _SECRET_KEY_NAMES) + ")$")
 
 

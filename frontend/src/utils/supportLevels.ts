@@ -12,6 +12,7 @@ export const SUPPORT_LEVELS: Record<string, SupportLevel> = {
   anycubic_lan: 'supported',
   octoprint: 'experimental',
   ultimaker: 'experimental',
+  raise3d: 'experimental',
   elegoo_cc2: 'experimental',
 }
 
@@ -44,7 +45,7 @@ export function optInApplies(apiType?: string | null): boolean {
 }
 
 // Mirror of backend support_levels.MONITOR_ONLY: Experimental types with no job sending or controls yet.
-export const MONITOR_ONLY_TYPES: ReadonlySet<string> = new Set(['ultimaker'])
+export const MONITOR_ONLY_TYPES: ReadonlySet<string> = new Set(['ultimaker', 'raise3d'])
 
 export function isMonitorOnlyType(apiType?: string | null): boolean {
   return MONITOR_ONLY_TYPES.has((apiType ?? '').trim().toLowerCase())
@@ -53,6 +54,7 @@ export function isMonitorOnlyType(apiType?: string | null): boolean {
 export function experimentalWarning(apiType?: string | null, t = english): string {
   const key = (apiType ?? '').trim().toLowerCase()
   if (key === 'elegoo_cc2') return t('support.lan')
+  if (key === 'raise3d') return t('support.raise3d')
   if (key === 'ultimaker') return t('support.ultimaker')
   return key === 'octoprint' ? t('support.octo') : t('support.generic')
 }
@@ -82,11 +84,13 @@ export const PRINTER_TYPE_OPTIONS: PrinterTypeOption[] = [
   { value: 'octoprint', label: 'OctoPrint' },
   { value: 'elegoo_cc2', label: 'Elegoo Centauri Carbon 2' },
   { value: 'ultimaker', label: 'Ultimaker' },
+  { value: 'raise3d', label: 'Raise3D' },
 ]
 
 export function printerTypeLabel(option: PrinterTypeOption, t = english): string {
   if (option.value === 'anycubic_lan' && t.locale !== 'en') return t('setupPrinter.anycubic_lan_monitor_only')
   if (option.value === 'bambu' && t.locale !== 'en') return t('setupPrinter.bambu_lab_x1c_p1s_a1_etc')
   if (option.value === 'elegoo_cc2') return t('setupPrinter.label_experimental', { label: option.label })
-  return supportLevelOfType(option.value) === 'experimental' ? t('setupPrinter.label_experimental_2', { label: option.label }) : option.label
+  const label = option.value === 'raise3d' ? t('setupPrinter.raise3d_label') : option.label
+  return supportLevelOfType(option.value) === 'experimental' ? t('setupPrinter.label_experimental_2', { label }) : label
 }

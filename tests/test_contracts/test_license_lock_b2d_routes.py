@@ -392,7 +392,7 @@ def test_t5_adapter_boundary(policy_db, monkeypatch):
     monkeypatch.setattr('modules.printers.support_levels.command_refusal', lambda *a: None)
     printer = SimpleNamespace(api_host=HOST, api_key='', model='Test', machine_type=None, installed_nozzles=1)
     for protocol in ('bambu', 'bambu-v2', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2',
-                     'ultimaker', 'anycubic_lan'):
+                     'ultimaker', 'raise3d', 'anycubic_lan'):
         printer.api_type = protocol.split('-')[0]
         monkeypatch.setenv('ODIN_TELEMETRY_V2', '1' if protocol == 'bambu-v2' else '0')
         printer.id = 10
@@ -400,7 +400,7 @@ def test_t5_adapter_boundary(policy_db, monkeypatch):
             route_utils._send_printer_command(printer, 'pause_print')
         assert not calls
         printer.id = 9
-        supported = protocol not in ('ultimaker', 'anycubic_lan')
+        supported = protocol not in ('ultimaker', 'raise3d', 'anycubic_lan')
         assert route_utils._send_printer_command(printer, 'pause_print') is supported
         assert calls == (['pause'] if supported else [])
         calls.clear()
@@ -781,3 +781,13 @@ def test_t9_rollback_keeps_policy_and_audit_together(policy_db, tier_license):
     assert changed['revision'] != initial['revision']
     assert policy._read(db, policy.POLICY_KEY)['revision'] == initial['revision']
     assert db.query(AuditLog).filter_by(action='license.lock_changed').count() == 1
+
+
+@pytest.mark.parametrize('saved,probe', [('', ':10800'), (':10800', '')])
+def test_raise3d_lock_matches_default_port(policy_db, monkeypatch, saved, probe):
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    policy_db.execute(text("UPDATE printers SET api_type='raise3d', api_host=:host WHERE id=10"), {'host': HOST + saved})
+    policy_db.commit()
+    monkeypatch.setattr('modules.printers.adapters.raise3d.test_connection', lambda *args: calls.append('probe'))
+    refused(client.post('/printers/test-connection', json=dict(api_type='raise3d', api_host=HOST + probe)))
+    assert not calls

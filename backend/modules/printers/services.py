@@ -372,6 +372,9 @@ def create_printer_record(db, **fields):
     lock_capacity(db, "printers")
     check_printer_limit(db.query(Printer).count())
     fields = prepare_printer_create(fields)
+    if fields.get("api_type") == "raise3d" and (not fields.get("api_host") or not fields.get("api_key")):
+        from fastapi import HTTPException
+        raise HTTPException(400, "Enter the Raise3D printer address and access password.")
     if fields.get('api_type') == 'bambu':
         from modules.printers.printer_models import BAMBU_BEDS, bambu_model_name
         dims = BAMBU_BEDS.get(bambu_model_name(fields.get('model')))
@@ -671,6 +674,16 @@ def camera_address_refusal(validation_error):
     from modules.printers.camera_urls import DifferentCameraHost
 
     return "different_host" if isinstance(validation_error, DifferentCameraHost) else "invalid"
+
+
+def raise3d_connection(host, api_key):
+    from modules.printers.adapters.raise3d import test_connection
+    return test_connection(host, api_key)
+
+
+def raise3d_diagnostics(host, api_key):
+    from modules.printers.adapters.raise3d import Raise3DPrinter
+    return Raise3DPrinter(host, api_key=api_key).get_diagnostics()
 
 
 def camera_pickup_refusal(protocol, enabled, has_explicit_source, validation_error=None):

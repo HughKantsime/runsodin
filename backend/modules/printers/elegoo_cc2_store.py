@@ -23,10 +23,11 @@ def put(conn, key, value):
 
 class RequestSlot:
     LEASE_SECONDS = 4
+    KEY_PREFIX = 'cc2_wire:'
 
     def __init__(self, address):
         # The IP is already pinned. Aliases of the same broker share the slot.
-        self.key = 'cc2_wire:' + hashlib.sha256(address.encode()).hexdigest()
+        self.key = self.KEY_PREFIX + hashlib.sha256(address.encode()).hexdigest()
         self.owner = uuid.uuid4().hex
         self.until = 0
 

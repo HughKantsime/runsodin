@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from tests.support.printer_probe import probe_unsaved_printer
+from tests.support.raise3d_http import LOGIN, SYSTEM, raise_http  # noqa: F401
 
 USER = {"id": 1, "role": "admin"}
 HOST = "192.168.77.41"
@@ -468,3 +469,30 @@ def test_failure_keeps_success_and_error_and_success_has_no_reason(monkeypatch):
     monkeypatch.setattr(route_utils, "pinned_device_get", http_peer(reply(200, b'{"result": {"state": "ready"}}')))
     ok = run(api_type="moonraker")
     assert ok["success"] is True and ok["state"] == "ready" and "reason" not in ok
+
+
+@pytest.mark.parametrize('path,code,body,expected', [
+    (LOGIN, 200, {'status': 0, 'error': {'msg': KEY}}, 'auth'),
+    (LOGIN, 401, None, 'auth'), (SYSTEM, 401, None, 'auth'),
+    (LOGIN, 200, {}, 'not_this_type'), (SYSTEM, 200, {'model': 'X'}, 'not_this_type'),
+    (SYSTEM, 200, {'status': 1, 'data': {}}, 'not_this_type'),
+    (LOGIN, None, None, 'unreachable'), (SYSTEM, None, None, 'unreachable'),
+])
+def test_raise3d_reasons(raise_http, path, code, body, expected):
+    from tests.support.octoprint_http import Reply
+    raise_http.routes['GET', path] = Reply(code, body) if code else TimeoutError()
+    result = run(api_type='raise3d', api_key=KEY)
+    assert result['reason'] == expected
+    if expected == 'auth':
+        assert 'Developer > Access password' in result['error']
+    if expected == 'not_this_type':
+        assert 'Remote Access API' in result['error']
+
+
+def test_raise3d_probe_reports_the_printers_own_identity(raise_http):
+    assert not run(api_type='raise3d')['success'] and not raise_http.requests
+    result = run(api_type='raise3d', api_key=KEY)
+    assert [r.path for r in raise_http.requests] == [LOGIN, SYSTEM]
+    assert result['success'] and result['detail'] == 'Pro3, Test printer, 1.2'
+    assert (result['model'], result['machine_name'], result['firmware_version']) == ('Pro3', 'Test printer', '1.2')
+    assert KEY not in repr(result) and 'synthetic-session-value' not in repr(result)

@@ -15,6 +15,7 @@ LAYER_SUPPORT = {
     "prusalink": "no",
     "octoprint": "no",
     "ultimaker": "no",
+    "raise3d": "no",
 }
 
 

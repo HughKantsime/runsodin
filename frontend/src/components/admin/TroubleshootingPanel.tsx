@@ -60,12 +60,16 @@ function Results({ result }: { result: Result | null }) {
   if (!result) return null
   return <div className="space-y-3 mt-4">
     <p className="text-xs text-[var(--brand-text-muted)]">{t('troubleshootingPanel.checked_time_id_id', { time: parseServerDate(result.checked_at).toLocaleString(t.locale === 'en' ? undefined : t.locale), id: result.diagnostic_id })}</p>
-    {result.checks.map((item, i) => <div key={`${item.stage}-${i}`} className="border border-[var(--brand-card-border)] rounded-md p-3">
-      <p className="font-semibold">{diagnosticLabel(item.stage)}: {diagnosticLabel(item.status)}</p>
-      <p>{item.message}</p>
-      {item.next_step && <p className="text-sm mt-1">{t('troubleshootingPanel.next_step', { step: item.next_step })}</p>}
-      {Object.keys(item.details).length > 0 && <dl className="text-xs mt-2 break-words">{Object.entries(item.details).map(([key, value]) => <div key={key}><dt className="inline">{diagnosticLabel(key)}: </dt><dd className="inline">{typeof value === 'number' && key.endsWith('_bytes') ? `${(value / 1024 ** 3).toFixed(2)} GiB` : key === 'storage_state' ? diagnosticLabel(String(value)) : String(value)}</dd></div>)}</dl>}
-    </div>)}
+    {result.checks.map((item, i) => {
+      // Nested Raise3D readings are shown in full in the support report preview.
+      const details = Object.entries(item.details).filter(([key]) => key !== 'raise3d_reads')
+      return <div key={`${item.stage}-${i}`} className="border border-[var(--brand-card-border)] rounded-md p-3">
+        <p className="font-semibold">{diagnosticLabel(item.stage)}: {diagnosticLabel(item.status)}</p>
+        <p>{item.message}</p>
+        {item.next_step && <p className="text-sm mt-1">{t('troubleshootingPanel.next_step', { step: item.next_step })}</p>}
+        {details.length > 0 && <dl className="text-xs mt-2 break-words">{details.map(([key, value]) => <div key={key}><dt className="inline">{diagnosticLabel(key)}: </dt><dd className="inline">{typeof value === 'number' && key.endsWith('_bytes') ? `${(value / 1024 ** 3).toFixed(2)} GiB` : key === 'storage_state' ? diagnosticLabel(String(value)) : String(value)}</dd></div>)}</dl>}
+      </div>
+    })}
     <p className="text-sm text-[var(--brand-text-muted)]">{t('troubleshootingPanel.these_checks_do_not_verify_a_physical')}</p>
   </div>
 }

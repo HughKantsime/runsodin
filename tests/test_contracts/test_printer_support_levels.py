@@ -1,6 +1,6 @@
 """Printer support levels: the table, the superadmin opt-in, and fail-closed enforcement.
 
-OctoPrint and Ultimaker (monitoring only) are the Experimental types. Tests mark another by monkeypatching
+Ultimaker and Raise3D are monitoring-only Experimental types. Tests mark another by monkeypatching
 support_levels.SUPPORT_TABLE (TEST-ONLY; there is no production flag).
 """
 import re
@@ -39,7 +39,7 @@ def test_table_levels_sources_and_current_types():
     assert all(level in support_levels.LEVELS and source for level, source in support_levels.SUPPORT_TABLE.values())
     assert {t: v[0] for t, v in support_levels.SUPPORT_TABLE.items()} == {
         'bambu': 'supported', 'moonraker': 'supported', 'prusalink': 'supported',
-        'elegoo': 'supported', 'anycubic_lan': 'supported', 'octoprint': 'experimental', 'ultimaker': 'experimental', 'elegoo_cc2': 'experimental'}
+        'elegoo': 'supported', 'anycubic_lan': 'supported', 'octoprint': 'experimental', 'ultimaker': 'experimental', 'raise3d': 'experimental', 'elegoo_cc2': 'experimental'}
 
 
 def test_h3c_public_claim_matches_support_and_controls():
@@ -62,6 +62,7 @@ def test_h3c_public_claim_matches_support_and_controls():
     ("bambu", "H3C", True, ["pause", "stop"], ["resume"]),
     ("anycubic_lan", "Kobra S1", False, [], ["pause", "resume", "stop"]),
     ("ultimaker", "S5", False, [], ["pause", "resume", "stop"]),
+    ("raise3d", "Pro3", False, [], ["pause", "resume", "stop"]),
 ])
 def test_print_control_capabilities_in_response(api_type, model, rack, unproven, unavailable):
     from modules.printers.schemas import PrinterResponse
@@ -566,9 +567,10 @@ def test_filtered_list_shares_settings_with_waiting_job_selection(graph):
     assert printer.plate_clear['releases_job']['id'] == 802
 
 
-def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, review_db):
+@pytest.mark.parametrize('kind', sorted(support_levels.MONITOR_ONLY))
+def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, review_db, kind):
     client, headers, sent = experimental_app
-    review_db.execute(text("UPDATE printers SET api_type='ultimaker',last_error_code='FAULT' WHERE id=9"))
+    review_db.execute(text("UPDATE printers SET api_type=:kind,last_error_code='FAULT' WHERE id=9"), {'kind': kind})
     review_db.commit()
     assert review_db.get(Printer, 9).api_type in support_levels.MONITOR_ONLY
     response = client.post('/printers/9/clear-errors', headers=headers)

@@ -257,6 +257,7 @@ DAEMONS = ["modules/printers/monitors/anycubic_lan_monitor.py", "modules/archive
            "modules/printers/monitors/elegoo_cc2_monitor.py",
            "modules/printers/monitors/moonraker_monitor.py", "modules/printers/monitors/mqtt_monitor.py",
            "modules/printers/monitors/octoprint_monitor.py", "modules/printers/monitors/prusalink_monitor.py", "modules/printers/monitors/ultimaker_monitor.py",
+           "modules/printers/monitors/raise3d_monitor.py",
            "modules/reporting/report_runner.py", "modules/system/db_guardian.py", "modules/vision/monitor.py"]
 
 
@@ -358,7 +359,7 @@ def test_redacted_records_pickle_and_stay_redacted():
 
 
 @pytest.mark.parametrize("key", ["access_token", "refresh_token", "id_token", "client_secret", "private_key",
-                                 "session", "cookie"])
+                                 "session", "cookie", "token", "sign"])
 def test_credential_keys_are_redacted_in_structured_messages(redacting_logger, key):
     logger, stream = redacting_logger
     secret = "s3cr3t-" + secrets.token_hex(8)
@@ -382,6 +383,8 @@ def test_unifi_protect_path_tokens_are_redacted_in_logs(redacting_logger):
 @pytest.mark.parametrize("line,secret", [
     ("login failed password: {s} for ada", "{s}"),
     ("password={s}", "{s}"),
+    ("GET /v1/login?sign={s}&timestamp=123 HTTP/1.1", "{s}"),
+    ("sign={s}", "{s}"),
     ("Cookie: session={s}; csrftoken=abc", "{s}"),
     ("Set-Cookie: sid={s}; Path=/; HttpOnly", "{s}"),
     ("Authorization: Bearer {s}", "{s}"),

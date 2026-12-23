@@ -121,7 +121,7 @@ def test_individual_bambu_status_still_reads_the_printer(token_client, review_db
     assert (response.json()['progress'], response.json()['wifi_signal']) == (57, '-50dBm')
 
 
-@pytest.mark.parametrize('api_type', ['prusalink', 'elegoo', 'octoprint', 'ultimaker', 'elegoo_cc2'])
+@pytest.mark.parametrize('api_type', ['prusalink', 'elegoo', 'octoprint', 'ultimaker', 'raise3d', 'elegoo_cc2'])
 def test_other_protocols_return_observations_and_respect_cleared_values(token_client, review_db, api_type):
     client, issue = token_client
     client.app.include_router(routes_crud.router)
@@ -169,7 +169,7 @@ def test_new_print_uses_history_until_snapshot_catches_up(review_db):
 
 
 def test_fleet_lists_rows_selected_by_the_monitor_loaders(review_db):
-    known = ['moonraker', 'prusalink', 'elegoo', 'elegoo_cc2', 'octoprint', 'ultimaker', 'anycubic_lan']
+    known = ['moonraker', 'prusalink', 'elegoo', 'elegoo_cc2', 'octoprint', 'ultimaker', 'raise3d', 'anycubic_lan']
     host = 'printer.invalid'
     # Bambu alone accepts a NULL active flag and a NULL protocol. Its key must be nonempty.
     cases = [(kind, host, None, True, True) for kind in known]

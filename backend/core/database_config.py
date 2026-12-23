@@ -33,6 +33,7 @@ APPLICATION_NAMES = {
     "monitor-prusalink": "odin-monitor-prusalink",
     "monitor-octoprint": "odin-monitor-octoprint",
     "monitor-ultimaker": "odin-monitor-ultimaker",
+    "monitor-raise3d": "odin-monitor-raise3d",
     "monitor-elegoo-cc2": "odin-monitor-elegoo-cc2",
     "monitor-elegoo": "odin-monitor-elegoo",
     "monitor-anycubic-lan": "odin-monitor-anycubic-lan",

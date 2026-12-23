@@ -327,7 +327,7 @@ def test_quiet_hours_defer_external_only_delivery_once(notif_env, publish, monke
                                   "WHERE alert_type='print_started'")).all() == [(1, 'email')]
 
 
-@pytest.mark.parametrize('protocol', ['octoprint', 'ultimaker'])
+@pytest.mark.parametrize('protocol', ['octoprint', 'ultimaker', 'raise3d'])
 @pytest.mark.parametrize('gap', [False, True])
 def test_polling_monitor_needs_uninterrupted_idle(protocol, gap, monkeypatch):
     import time
@@ -338,19 +338,25 @@ def test_polling_monitor_needs_uninterrupted_idle(protocol, gap, monkeypatch):
     from modules.printers.monitors.octoprint_monitor import OctoPrintMonitorThread
     from modules.printers.monitors.ultimaker_monitor import UltimakerMonitorThread
     from modules.printers.monitors import live_state
-    make, status, state = ((OctoPrintMonitorThread, OctoPrintStatus, OctoPrintState) if protocol == 'octoprint'
-                           else (UltimakerMonitorThread, UltimakerStatus, UltimakerState))
+    from modules.printers.adapters.raise3d import Raise3DState, Raise3DStatus
+    from modules.printers.monitors.raise3d_monitor import Raise3DMonitorThread
+    make, status, state = {
+        'octoprint': (OctoPrintMonitorThread, OctoPrintStatus, OctoPrintState),
+        'ultimaker': (UltimakerMonitorThread, UltimakerStatus, UltimakerState),
+        'raise3d': (Raise3DMonitorThread, Raise3DStatus, Raise3DState),
+    }[protocol]
     monitor = make(59, 'Synthetic', '127.0.0.1')
     monitor._last_heartbeat = time.time()
     start = Mock()
     monkeypatch.setattr(event_dispatcher, 'on_print_start', start)
+    monkeypatch.setattr(event_dispatcher, 'reconcile_unconfirmed_end', Mock(return_value=True))
     monkeypatch.setattr(job_timeline, 'close_pause_episode', Mock())
     monkeypatch.setattr(live_state, 'observe_status', Mock())
     monkeypatch.setattr(monitor, '_persist_state', Mock(return_value=False))
     monitor._process_status(status(state=state.IDLE, internal_state='IDLE'))
     if gap:
         monitor._process_status(status(state=state.UNKNOWN, internal_state='UNKNOWN'))
-    monitor._process_status(status(state=state.PRINTING, internal_state='PRINTING', filename='gear.gcode', job_read=True))
+    monitor._process_status(status(state=state.PRINTING, internal_state='PRINTING', filename='gear.gcode', **({} if protocol == 'raise3d' else {'job_read': True})))
     assert start.call_args.kwargs['witnessed'] is not gap
 
 

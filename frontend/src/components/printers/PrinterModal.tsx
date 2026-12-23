@@ -433,11 +433,14 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   }
 
   const cc2 = formData.api_type === 'elegoo_cc2'
+  const raise3d = formData.api_type === 'raise3d'
+  const savedRaise3d = raise3d && printer?.api_type === 'raise3d' && printer.has_api_key
+  const keepRaise3dPassword = savedRaise3d && !formData.api_key_field
   const keepCc2Credential = cc2 && printer?.api_type === 'elegoo_cc2' && !formData.serial && !formData.access_code
 
   const connection = connectionKey(formData)
-  const current = useRef({ connection, p3c })
-  current.current = { connection, p3c }
+  const current = useRef({ connection, p3c, raise3d })
+  current.current = { connection, p3c, raise3d }
 
   function selectModel(selected: string) {
     const inferred = detectedBambuModel(formData.serial)
@@ -464,6 +467,11 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       setTestMessage(t('setupPrinter.please_fill_in_the_ip_address'))
       return
     }
+    if (raise3d && !formData.api_key_field?.trim()) {
+      setTestStatus('error')
+      setTestMessage(t('setupPrinter.raise3d_required'))
+      return
+    }
     if (cc2 && !formData.serial) {
       setTestStatus('error')
       setTestMessage(t('setupPrinter.enter_the_printer_serial_number_to'))
@@ -478,8 +486,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     setTestStatus('testing')
     setTestMessage(t('setupPrinter.connecting_to_printer'))
     setConfirmSave(false)
-    function discardStaleP3C(detected?: string) {
-      if (connection === current.current.connection || !(savedP3C || p3c || current.current.p3c || detected === 'P3C')) return false
+    function discardStaleResult(detected?: string) {
+      if (connection === current.current.connection || !(raise3d || current.current.raise3d || savedP3C || p3c || current.current.p3c || detected === 'P3C')) return false
       setTestStatus(null)
       setTestMessage('')
       return true
@@ -495,7 +503,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       })
 
       const detected = formData.api_type === 'bambu' ? detectedBambuModel(formData.serial, result.model) : undefined
-      if (discardStaleP3C(detected)) return
+      if (discardStaleResult(detected)) return
       const p3cTest = savedP3C || p3c || detected === 'P3C'
       if (result.success) {
         setTestStatus('success')
@@ -526,7 +534,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         setTestMessage(connectionFailureMessage(result.reason, formData.api_type || 'bambu', result.error || t('setupPrinter.connection_failed'), t))
       }
     } catch (err) {
-      if (discardStaleP3C()) return
+      if (discardStaleResult()) return
       setVerifiedConnection(null)
       setTestStatus('error')
       setTestMessage(t('setupPrinter.failed_to_test_connection'))
@@ -566,6 +574,10 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (invalidCooldown) return
+    if (raise3d && (!formData.api_host.trim() || (!keepRaise3dPassword && !formData.api_key_field?.trim()))) {
+      setSubmitError(t('setupPrinter.raise3d_required'))
+      return
+    }
     if (needsCount) {
       setSubmitError(t('setupPrinter.choose_a_slot_count_for_this'))
       return
@@ -763,7 +775,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             const api_type = e.target.value
             setFormData(prev => ({
               ...prev, api_type,
-              ...((cc2 || api_type === 'elegoo_cc2') && { serial: '', access_code: '', api_key_field: '' }),
+              ...((cc2 || api_type === 'elegoo_cc2' || raise3d || api_type === 'raise3d') && { serial: '', access_code: '', api_key_field: '' }),
               slot_count: !isEditing && api_type === 'bambu' && prev.slot_count && !bambuSlotCounts(prev.model).includes(prev.slot_count)
                 ? 4 : prev.slot_count,
             }))
@@ -782,12 +794,13 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <>
             <div>
               <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.printer_ip_address')}</label>
-              <input type="text" value={formData.api_host} onChange={(e) => setFormData(prev => ({ ...prev, api_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_192_168_1_100')} />
+              <input type="text" required={raise3d} value={formData.api_host} onChange={(e) => setFormData(prev => ({ ...prev, api_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.e_g_192_168_1_100')} />
               {formData.api_type === 'bambu' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_this_on_the_printer_network')}</p>}
               {formData.api_type === 'moonraker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_klipper_printer_running')}</p>}
               {formData.api_type === 'moonraker' && !printer && <MoonrakerDiscovery onPick={address => setFormData(prev => ({ ...prev, api_host: address }))} />}
               {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_prusa_printer_with')}</p>}
               {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.address_of_your_octoprint_server_add')}</p>}
+              {raise3d && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.raise3d_hint')}</p>}
               {formData.api_type === 'ultimaker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_ultimaker_s_series')}</p>}
               {formData.api_type === 'anycubic_lan' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.enable_lan_mode_on_the_printer')}</p>}
               {formData.api_type === 'elegoo' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.ip_of_your_elegoo_printer_sdcp')}</p>}
@@ -820,6 +833,15 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               <p className="text-xs text-[var(--brand-text-muted)] mt-1">{t('setupPrinter.find_this_on_the_printer_settings_2')}</p>
               <p className="text-xs text-[var(--brand-text-secondary)] mt-2" data-testid="bambu-lan-note">{t('setupPrinter.current_bambu_firmware_only_accepts_odin')}</p>
             </div>
+            )}
+            {raise3d && (
+              <div>
+                <label htmlFor="raise3d-access" className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('setupPrinter.raise3d_password')}</label>
+                <input id="raise3d-access" type="password" autoComplete="off" required={!savedRaise3d}
+                  value={formData.api_key_field || ''} onChange={e => setFormData(prev => ({ ...prev, api_key_field: e.target.value }))}
+                  className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
+                {savedRaise3d && <p className="text-xs mt-1">{t('setupPrinter.raise3d_keep')}</p>}
+              </div>
             )}
             {(formData.api_type === 'moonraker' || formData.api_type === 'prusalink' || formData.api_type === 'octoprint') && (
             <div>

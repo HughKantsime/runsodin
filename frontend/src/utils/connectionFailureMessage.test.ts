@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CONNECTION_FAILURE_REASONS, connectionFailureHelp, connectionFailureMessage } from './shared'
 
-const TYPES = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'ultimaker', 'anycubic_lan']
+const TYPES = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'ultimaker', 'raise3d', 'anycubic_lan']
 const SERVER = 'Server sentence.'
 
 describe('connectionFailureMessage', () => {
@@ -17,6 +17,8 @@ describe('connectionFailureMessage', () => {
   })
 
   it('names the fix that fits the printer type when credentials are rejected', () => {
+    expect(connectionFailureMessage('auth', 'raise3d')).toMatch(/Developer > Access password/)
+    expect(connectionFailureMessage('not_this_type', 'raise3d')).toMatch(/Remote Access API/)
     expect(connectionFailureMessage('auth', 'bambu')).toMatch(/access code/)
     expect(connectionFailureMessage('auth', 'moonraker')).toMatch(/trusted_clients/)
     expect(connectionFailureMessage('auth', 'prusalink')).toMatch(/PrusaLink API key/)

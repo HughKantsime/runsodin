@@ -36,3 +36,17 @@ it('exposes request failure and restores controls',async()=>{
  await screen.findByRole('alert');expect(screen.getByRole('alert')).toHaveTextContent('Server unavailable')
  await waitFor(()=>expect(screen.getByRole('button',{name:'Check server'})).toBeEnabled())
 })
+it('keeps Raise3D field names and state words in the report preview', async () => {
+ const reads = { '/printer/runningstatus': { http: 200, keys: { running_status: 'string' }, running_status: 'busy' } }
+ api.fetchAPI.mockResolvedValueOnce([{ id: 4, name: 'Raise3D', api_type: 'raise3d' }])
+   .mockResolvedValueOnce({ ...result, checks: [{ stage: 'http_status', status: 'pass', message: 'The printer answered.', next_step: '', details: { raise3d_reads: reads } }] })
+ render(<TroubleshootingPanel/>)
+ await screen.findByRole('option', { name: 'Raise3D' })
+ fireEvent.change(screen.getByLabelText('Printer'), { target: { value: '4' } })
+ fireEvent.click(screen.getByRole('button', { name: 'Check printer' }))
+ await screen.findByText('The printer answered.')
+ expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button', { name: 'Preview support report' }))
+ const preview = await screen.findByLabelText('Support report preview')
+ expect(JSON.parse(preview.textContent!).printer_checks.checks[0].details.raise3d_reads).toEqual(reads)
+})

@@ -65,7 +65,7 @@ def audit(db, action):
                                       "ORDER BY id DESC LIMIT 1"), {'action': action}).scalar_one())
 
 
-@pytest.mark.parametrize('protocol', ['ultimaker', 'elegoo_cc2', 'moonraker'])
+@pytest.mark.parametrize('protocol', ['ultimaker', 'raise3d', 'elegoo_cc2', 'moonraker'])
 def test_pending_start_and_complete_without_a_connection(manual, protocol):
     from modules.printers.plate_clear import select_plate_clear
     client, db = manual
