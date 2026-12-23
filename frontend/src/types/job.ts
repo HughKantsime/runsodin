@@ -87,6 +87,7 @@ export interface Job {
       | 'outside_available_hours' | 'longer_than_available_hours' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     until?: string | null;
+    ahead?: number | null;
     /** Present only when the caller may open the printer. */
     printer_id?: number | null;
   } | null;

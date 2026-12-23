@@ -109,6 +109,19 @@ def _instant(db, column):
     return func.strftime('%Y-%m-%d %H:%M:%S', column).concat('.').concat(fraction)
 
 
+def scheduled_jobs_ahead(db, printer_ids, job_ids):
+    """Rank the full queues on readable busy printers, returning counts only for the requested jobs."""
+    from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER
+    if not printer_ids:
+        return {}
+    start = _instant(db, Job.scheduled_start)
+    position = func.row_number().over(
+        partition_by=Job.printer_id, order_by=(start.is_(None), start, ORM_QUEUE_ORDER))
+    ranked = db.query(Job.id, (position - 1).label('ahead')).filter(
+        Job.status == JobStatus.SCHEDULED, Job.printer_id.in_(printer_ids)).subquery()
+    return dict(db.query(ranked.c.id, ranked.c.ahead).filter(ranked.c.id.in_(job_ids)).all())
+
+
 def visible_jobs_query(db, current_user, org_id=None):
     """Jobs visible to the caller before queue filters and pagination."""
     from core.controlled_parts import any_controlled_data, job_visibility

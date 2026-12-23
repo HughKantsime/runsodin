@@ -143,6 +143,55 @@ def test_printer_busy_carries_the_running_prints_estimated_end(db):
     assert reasons(db)[930] is None
 
 
+def test_busy_queue_counts_scheduled_jobs_by_start_and_keeps_the_running_eta(db):
+    online(db, 9, 'RUNNING')
+    run(db, "INSERT INTO print_jobs(printer_id,job_name,status,started_at,remaining_minutes) "
+            "VALUES(9,'other.gcode','running',:start,45)", start=stamp(utcnow()))
+    add_job(db, 931, 'printing', printer_id=9, scheduled_start='2030-01-01 08:00:00')
+    add_job(db, 932, 'pending', printer_id=9, scheduled_start='2030-01-01 09:00:00')
+    add_job(db, 933, 'scheduled', printer_id=9, scheduled_start='2030-01-01 12:00:00', priority=1)
+    add_job(db, 934, 'scheduled', printer_id=9, scheduled_start='2030-01-01T10:00:00Z')
+    add_job(db, 935, 'scheduled', printer_id=9, scheduled_start='2030-01-01 11:00:00')
+    found = reasons(db)
+    first = found[934]
+    assert set(first) == {'code', 'printer_id', 'until'} and first['code'] == 'printer_busy'
+    assert found[935] == {**first, 'ahead': 1}
+    assert found[933] == {**first, 'ahead': 2}
+    assert reasons(db, JOBS_ONLY)[933] == {'code': 'printer_busy'}
+
+
+def test_paused_and_printing_queues_rank_ties_and_missing_starts_separately(db):
+    online(db, 9, 'PAUSE')
+    online(db, 10, 'RUNNING')
+    for pid, base in [(9, 940), (10, 950)]:
+        start = '2030-01-01 10:00:00'
+        add_job(db, base, 'scheduled', printer_id=pid, priority=1)
+        add_job(db, base + 1, 'scheduled', printer_id=pid, scheduled_start=start)
+        add_job(db, base + 2, 'scheduled', printer_id=pid, scheduled_start=start, queue_position=1)
+        add_job(db, base + 3, 'scheduled', printer_id=pid, scheduled_start=start, priority=2)
+        add_job(db, base + 4, 'scheduled', printer_id=pid, priority=1, queue_position=2)
+    found = reasons(db)
+    for pid, base in [(9, 940), (10, 950)]:
+        busy = {'code': 'printer_busy', 'printer_id': pid}
+        assert found[base + 3] == busy
+        for ahead, offset in enumerate([2, 1, 4, 0], start=1):
+            assert found[base + offset] == {**busy, 'ahead': ahead}
+
+
+def test_busy_queue_counts_other_pages_on_list_and_detail(bom_client, db):  # noqa: F811
+    from modules.jobs.routes import jobs_crud
+    bom_client.app.include_router(jobs_crud.router)
+    online(db, 9, 'RUNNING')
+    for identifier in (960, 961):
+        add_job(db, identifier, 'scheduled', printer_id=9, queue_position=identifier)
+    url = '/jobs?printer_id=9&status=scheduled&limit=1'
+    first, = bom_client.get(url).json()
+    second, = bom_client.get(url + '&offset=1').json()
+    assert first['id'] == 960 and 'ahead' not in first['waiting_reason']
+    assert second['id'] == 961 and second['waiting_reason']['ahead'] == 1
+    assert bom_client.get('/jobs/961').json()['waiting_reason'] == second['waiting_reason']
+
+
 def test_last_dispatch_refusal_stays_until_the_next_attempt(db):
     add_job(db, 940, 'scheduled', printer_id=9)
     refuse(db, 940, 'MATERIAL_MISMATCH')
@@ -409,9 +458,9 @@ def test_reasons_cost_a_fixed_number_of_queries_however_many_jobs(db, monkeypatc
 
     monkeypatch.setattr(waiting_reason, 'add_waiting_reasons', counted)
 
-    def seed(start):  # one job per kind of read: material, busy printer, refusal, quiet hours, tag
+    def seed(start, busy_printer):  # one job per kind of read: material, busy printer, refusal, quiet hours, tag
         add_job(db, start, 'pending', filament_type='PETG')
-        add_job(db, start + 1, 'scheduled', printer_id=9, scheduled_start=stamp(utcnow() + timedelta(hours=1)))
+        add_job(db, start + 1, 'scheduled', printer_id=busy_printer, scheduled_start=stamp(utcnow() + timedelta(hours=1)))
         add_job(db, start + 2, 'scheduled', printer_id=10, scheduled_start=stamp(utcnow() + timedelta(hours=1)))
         add_job(db, start + 3, 'scheduled', printer_id=10, scheduled_start=stamp(utcnow() + timedelta(hours=1)))
         add_job(db, start + 4, 'pending', required_tags='["enclosed"]')
@@ -423,13 +472,16 @@ def test_reasons_cost_a_fixed_number_of_queries_however_many_jobs(db, monkeypatc
         return counts[-1]
 
     online(db, 9, 'RUNNING')
-    seed(1000)
+    seed(1000, 9)
     small = measure()
+    run(db, "INSERT INTO printers(id,name,api_type,is_active,org_id,shared,gcode_state,last_seen,slot_count,tags) "
+            "VALUES(11,'Another printer','bambu',1,1,0,'PAUSE',:seen,4,'[]')", seen=stamp(utcnow()))
+    run(db, "INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(11,1,'PLA')")
     for index in range(1, 12):
-        seed(1000 + index * 10)
+        seed(1000 + index * 10, 11)
     assert len(reasons(db)) == 60
     assert measure() == small
-    assert small <= 7  # refusals, running prints, quiet hours, printers, material mode, loaded slots, needed materials
+    assert small <= 7  # Includes one queue ranking query across all readable busy printers.
 
 
 def test_wire_shape_on_list_and_detail(bom_client, db):  # noqa: F811

@@ -119,6 +119,13 @@ it('translates the scheduler offline limit in skipped job alerts', () => {
     'Planning skips printers that have been offline for more than 1 hour, and no other printer can take this job.')
 })
 
+it('pluralizes the number of jobs ahead on a busy printer', () => {
+  const line = (ahead: number) => waitingLine({ code: 'printer_busy', ahead }, translator('es'))
+  expect(line(1)).toBe('Detrás de 1 trabajo en esta impresora')
+  expect(line(2)).toBe('Detrás de 2 trabajos en esta impresora')
+  expect(line(1000000)).toBe('Detrás de 1000000 trabajos en esta impresora')
+})
+
 it('keeps the server’s case for waiting details outside English', () => {
   const reason = { code: 'dispatch_refused', detail: 'eSun PLA required' }
   expect(waitingLine(reason)).toBe('ESun PLA required')

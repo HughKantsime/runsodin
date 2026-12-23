@@ -8,7 +8,8 @@ One reason per job, the first that applies:
     dispatch_refused        a missing print file still blocks this job, even if a later job is running
     needs_filament_mapping  the last dispatch was refused for a missing AMS mapping and none is saved yet
     printer_offline         scheduled; the assigned printer is not reporting
-    printer_busy            scheduled; the assigned printer is printing or paused (until: the print's estimated end)
+    printer_busy            scheduled; the assigned printer is printing or paused
+                            (until: the running print's estimated end; ahead: earlier scheduled jobs on this printer)
     printer_reserved        all candidates conflict with a reservation
     outside_available_hours a later opening can fit the job
     longer_than_available_hours  no candidate has a long enough window
@@ -21,7 +22,7 @@ One reason per job, the first that applies:
 
 Printing and finished jobs have none. Reasons are computed only for the jobs the caller was already
 given, in a fixed number of database reads plus a file check per distinct path. A printer the caller may not read is
-never identified: its reason carries no printer_id, no end time and no detail. Printer names are
+never identified: its reason carries no printer_id, end time, queue count or detail. Printer names are
 never included. The printers considered for no_printer_can_run_it are a superset of the scheduler's
 (it also drops claimed, held and unlicensed printers), so "no printer" stays true.
 """
@@ -243,7 +244,10 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
             reason.update(until=opening, detail=f"Printer available from {calendar.local_clock(opening, zone, now)}")
         return reason
 
+    from modules.jobs.list_query import scheduled_jobs_ahead
     from modules.printers.services import plate_waiting_jobs
+    busy = {pid for pid, state in states.items() if state[0] == "busy" and pid in readable}
+    ahead = scheduled_jobs_ahead(db, busy, [job.id for job in undecided if job.printer_id in busy])
     plate_wait = plate_waiting_jobs(db, assigned.values(), actor)
     for job in undecided:
         refused = refusals.get(job.id)
@@ -267,6 +271,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
                 reason["printer_id"] = job.printer_id
                 if state[1] is not None:
                     reason["until"] = state[1]
+                if ahead.get(job.id):
+                    reason["ahead"] = ahead[job.id]
             job.waiting_reason = reason
         elif reason := calendar_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
