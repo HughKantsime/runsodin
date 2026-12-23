@@ -188,12 +188,13 @@ def _get_client():
     """Get or create MQTT client for external broker."""
     global _client, _client_started
 
-    config = _get_config()
-    if not config:
-        return None
-
     previous = failed = None
     with _client_lock:
+        # Read the settings under the lock: a save detaches the client under this same lock, so a
+        # publisher that read them earlier could cache a client for the broker just replaced.
+        config = _get_config()
+        if not config:
+            return None
         if _client is not None:
             try:
                 if _client.is_connected() or time.monotonic() - _client_started < _CONNECT_GRACE_SECONDS:
