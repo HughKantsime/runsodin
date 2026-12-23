@@ -32,7 +32,7 @@ from modules.printers.connection_reasons import (
 )
 from modules.printers.moonraker_controls import enrich_controls
 from modules.printers.firmware import enrich_detail
-from modules.printers.services import bambu_tray_counts, apply_printer_updates, prepare_rack_slot_count, printer_write_targets
+from modules.printers.services import bambu_tray_counts, raise3d_connection, apply_printer_updates, prepare_rack_slot_count, printer_write_targets
 from modules.printers.models import Printer, FilamentSlot
 from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refuse_delete_while_flagged, slots_removable_by_count
 from modules.printers.schemas import (
@@ -202,7 +202,7 @@ def get_all_printers_live_status_early(
     bambu = and_(func.lower(func.coalesce(Printer.api_type, 'bambu')) == 'bambu',
                  Printer.is_active.is_not(False), Printer.api_key != '')
     other = and_(Printer.api_type.in_(('moonraker', 'prusalink', 'elegoo', 'elegoo_cc2',
-                                       'octoprint', 'ultimaker', 'anycubic_lan')), Printer.is_active.is_(True))
+                                       'octoprint', 'ultimaker', 'raise3d', 'anycubic_lan')), Printer.is_active.is_(True))
     monitored = and_(Printer.api_host.is_not(None), or_(bambu, other))
     query = visible_printer_list_query(db, current_user).filter(monitored).options(defer(Printer.api_key))
     return stored_fleet_status(db, query.all(), current_user)
@@ -254,7 +254,7 @@ def update_printer(
     if 'slot_count' in update_data and update_data['slot_count'] != printer.slot_count:
         ensure_local_filaments(printer_id)
 
-    prepare_update_credentials(update_data, printer.api_type)
+    prepare_update_credentials(update_data, printer.api_type, printer.api_host)
 
     if 'api_host' in update_data and update_data['api_host']:
         _check_ssrf_blocklist(update_data['api_host'])
@@ -473,8 +473,6 @@ async def bulk_update_printers(body: dict, current_user: dict = Depends(require_
         raise HTTPException(503, "Printer update could not be completed") from None
 
 
-# Test Connection
-
 @router.post("/printers/test-connection", tags=["Printers"])
 def test_printer_connection(request: TestConnectionRequest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Test connection to a printer without saving.
@@ -636,6 +634,8 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
     elif api_type == "elegoo_cc2":
         from modules.printers.adapters.elegoo_cc2 import test_connection
         return test_connection(request.api_host, request.serial, request.access_code)
+    elif api_type == "raise3d":
+        return raise3d_connection(request.api_host, request.api_key)
     elif api_type == "ultimaker":
         from modules.printers.adapters.ultimaker import UltimakerPrinter
         try:

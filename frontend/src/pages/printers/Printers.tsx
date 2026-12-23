@@ -336,7 +336,7 @@ export default function Printers() {
             <select aria-label={t('printers.by_type')} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-sm">
               <option value="all">{t('printers.all_types')}</option>
               {apiTypes.map(type => (
-                <option key={type} value={type}>{type === 'bambu' ? 'Bambu' : type === 'moonraker' ? 'Moonraker' : type === 'prusalink' ? 'PrusaLink' : type === 'elegoo' ? 'Elegoo' : type === 'anycubic_lan' ? 'Anycubic LAN' : type === 'octoprint' ? 'OctoPrint' : type === 'elegoo_cc2' ? t('printers.cc2') : type === 'ultimaker' ? 'Ultimaker' : type}</option>
+                <option key={type} value={type}>{type === 'bambu' ? 'Bambu' : type === 'moonraker' ? 'Moonraker' : type === 'prusalink' ? 'PrusaLink' : type === 'elegoo' ? 'Elegoo' : type === 'anycubic_lan' ? 'Anycubic LAN' : type === 'octoprint' ? 'OctoPrint' : type === 'elegoo_cc2' ? t('printers.cc2') : type === 'ultimaker' ? 'Ultimaker' : type === 'raise3d' ? 'Raise3D' : type}</option>
               ))}
             </select>
           )}

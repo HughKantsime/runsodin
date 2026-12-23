@@ -17,7 +17,7 @@ from core.monitor_wait import wait_for_printer
 from tests.test_contracts.test_post027_migration_040 import engine
 
 ROOT = Path(__file__).resolve().parents[2]
-TYPES = ("prusalink", "octoprint", "ultimaker", "elegoo_cc2", "elegoo", "anycubic_lan")
+TYPES = ("prusalink", "octoprint", "ultimaker", "raise3d", "elegoo_cc2", "elegoo", "anycubic_lan")
 SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 

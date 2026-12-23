@@ -81,7 +81,8 @@ def check_saved_probe(db, host, resolved, api_type='bambu'):
         name, port = split_device_host(value)
         # The MQTT and discovery clients use fixed ports even for host:port input.
         fixed = {'bambu': 8883, 'elegoo_cc2': 1883, 'anycubic_lan': 18910, 'elegoo': 3030}
-        return normalize_hostname(name), fixed.get((protocol or 'bambu').lower(), port or 80)
+        kind = (protocol or 'bambu').lower()
+        return normalize_hostname(name), fixed.get(kind, port or (10800 if kind == 'raise3d' else 80))
 
     name, port = endpoint(host, api_type)
     targets = {name, *(normalize_hostname(ip) for ip in resolved)}
@@ -703,9 +704,8 @@ def _send_printer_command(printer, action: str) -> bool:
         return False
     if license_lock.enabled():
         license_lock.require_send(printer.id, 'C')
-    from modules.printers.support_levels import command_refusal, normalize
-    # Pausing or stopping a print is always allowed (Vigil auto-pause, operator stop): refusing a
-    # safety action on an Experimental printer would leave its print uncontrollable.
+    from modules.printers.support_levels import command_refusal, is_monitor_only, normalize
+    # Safety actions bypass opt-in only for types that support them.
     api_type = getattr(printer, 'api_type', None)
     if normalize(api_type) == 'elegoo_cc2':
         from modules.printers.elegoo_cc2_controls import Refusal, send
@@ -721,10 +721,8 @@ def _send_printer_command(printer, action: str) -> bool:
     if not safety and command_refusal(printer, action):
         log.warning("Printer command %s refused: Experimental printer without opt-in", action)
         return False
-    if api_type == "anycubic_lan":
-        return False  # Monitor-only: never fall through to the Bambu command path.
-    if normalize(api_type) == "ultimaker":
-        return False  # Part 1 is monitoring only: no write of any kind (pause and stop included) is sent; never the Bambu fallback.
+    if api_type == "anycubic_lan" or is_monitor_only(api_type):
+        return False  # Even safety commands must never fall through to Bambu.
     if api_type == "moonraker":
         from modules.printers.moonraker_webcam import moonraker_for_printer
         adapter = moonraker_for_printer(printer)
@@ -749,7 +747,9 @@ def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
     if license_lock.enabled():
         license_lock.require_send(printer.id)
-    from modules.printers.support_levels import normalize
+    from modules.printers.support_levels import is_monitor_only, normalize
+    if is_monitor_only(getattr(printer, "api_type", None)):
+        return False
     if not is_print_safety_command(method_name, direct=True) and rack_printer_refusal(printer):
         return False
     if normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':

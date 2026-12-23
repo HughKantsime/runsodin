@@ -399,6 +399,11 @@ function connectionAuthFix(apiType: string, t: Translate = english): string {
  * "unknown" (or a server that sends no reason) keeps the server's sentence and the per-type checklist.
  */
 export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null, t: Translate = english): string {
+  if (apiType === 'raise3d') {
+    if (reason === 'auth') return t('setupPrinter.raise3d_rejected')
+    if (reason === 'not_this_type') return t('setupPrinter.raise3d_wrong_type')
+    if (reason === 'unknown') return t('setupPrinter.raise3d_retry')
+  }
   if (apiType === 'elegoo_cc2' && (reason === 'unknown' || reason === 'unreachable') && serverError) return serverError
   switch (reason) {
     case 'no_free_slot':

@@ -57,9 +57,10 @@ DAEMONS = _daemon_modules()
 
 
 def test_daemon_inventory_is_complete():
-    assert len(DAEMONS) == 12 and 'modules.printers.monitors.mqtt_monitor' in DAEMONS
+    assert len(DAEMONS) == 13 and 'modules.printers.monitors.mqtt_monitor' in DAEMONS
     assert 'modules.printers.monitors.elegoo_cc2_monitor' in DAEMONS
     assert 'modules.printers.monitors.ultimaker_monitor' in DAEMONS
+    assert 'modules.printers.monitors.raise3d_monitor' in DAEMONS
 
 
 @pytest.mark.parametrize('module', DAEMONS)

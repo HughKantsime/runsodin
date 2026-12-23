@@ -89,12 +89,12 @@ def test_failed_state_frame_without_attention_evidence_requires_attention(databa
     assert messages[-1]["data"]["display_state"] == "needs_attention"
 
 
-@pytest.mark.parametrize("protocol", ["moonraker", "elegoo", "anycubic_lan", "octoprint", "prusalink", "ultimaker"])
+@pytest.mark.parametrize("protocol", ["moonraker", "elegoo", "anycubic_lan", "octoprint", "prusalink", "ultimaker", "raise3d"])
 def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, protocol):
     from core import ws_hub
-    from modules.printers.adapters import anycubic_lan, elegoo, moonraker, octoprint, prusalink, ultimaker
+    from modules.printers.adapters import anycubic_lan, elegoo, moonraker, octoprint, prusalink, ultimaker, raise3d
     from modules.printers.monitors.anycubic_lan_monitor import AnycubicLANMonitorThread
-    from modules.printers.monitors import elegoo_monitor, moonraker_monitor, octoprint_monitor, prusalink_monitor, ultimaker_monitor
+    from modules.printers.monitors import elegoo_monitor, moonraker_monitor, octoprint_monitor, prusalink_monitor, ultimaker_monitor, raise3d_monitor
 
     module, monitor_type, status, wire_state, attention = {
         "moonraker": (moonraker_monitor, moonraker_monitor.MoonrakerMonitor,
@@ -107,13 +107,18 @@ def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, prot
                       octoprint.OctoPrintStatus(state=octoprint.OctoPrintState.ERROR, internal_state="ERROR"), "ERROR", True),
         "prusalink": (prusalink_monitor, prusalink_monitor.PrusaLinkMonitorThread,
                       prusalink.PrusaLinkStatus(state=prusalink.PrusaLinkState.ATTENTION, internal_state="ATTENTION"), "ATTENTION", False),
+        "raise3d": (raise3d_monitor, raise3d_monitor.Raise3DMonitorThread,
+                    raise3d.Raise3DStatus(state=raise3d.Raise3DState.ERROR, internal_state="ERROR"), "ERROR", True),
         "ultimaker": (ultimaker_monitor, ultimaker_monitor.UltimakerMonitorThread,
                       ultimaker.UltimakerStatus(state=ultimaker.UltimakerState.ERROR, internal_state="ERROR"), "ERROR", True),
     }[protocol]
     monkeypatch.setattr("modules.printers.monitors.anycubic_lan_monitor.engine", database.get_bind())
     monkeypatch.setattr(module, "engine", database.get_bind())
     monkeypatch.setattr(ws_hub, "engine", database.get_bind())
-    monkeypatch.setattr(module, "mqtt_republish" if protocol == "moonraker" else "_mqtt_republish", None)
+    if protocol == "raise3d":
+        monkeypatch.setattr(module, "republish_telemetry", lambda *args: None)
+    else:
+        monkeypatch.setattr(module, "mqtt_republish" if protocol == "moonraker" else "_mqtt_republish", None)
     monitor = monitor_type(1, "Fixture", "127.0.0.1")
     # Process a steady-state report without triggering a job transition.
     if protocol == "moonraker":
@@ -125,7 +130,7 @@ def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, prot
     assert frame["state"] == wire_state
     assert frame["state_needs_attention"] is attention
     expected = {"moonraker": "ready", "elegoo": "busy", "anycubic_lan": "printing",
-                "prusalink": "needs_attention", "octoprint": "needs_attention", "ultimaker": "needs_attention"}
+                "prusalink": "needs_attention", "octoprint": "needs_attention", "ultimaker": "needs_attention", "raise3d": "needs_attention"}
     assert frame["display_state"] == expected[protocol]
 
 

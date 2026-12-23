@@ -72,7 +72,7 @@ def maintenance_hold(value):
 WINDOW = timedelta(minutes=30)
 MAKES = {"bambu": "Bambu", "moonraker": "Moonraker", "prusalink": "PrusaLink",
          "elegoo": "Elegoo", "elegoo_cc2": "Elegoo CC2", "octoprint": "OctoPrint",
-         "ultimaker": "Ultimaker", "anycubic_lan": "Anycubic"}
+         "ultimaker": "Ultimaker", "raise3d": "Raise3D", "anycubic_lan": "Anycubic"}
 
 
 @dataclass

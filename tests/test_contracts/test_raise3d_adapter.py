@@ -1,0 +1,121 @@
+import logging
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from modules.printers.adapters import raise3d
+from tests.support.octoprint_http import Reply
+from tests.support.raise3d_http import HOST, LOGIN, STATE, SYSTEM, raise_http  # noqa: F401
+
+
+def printer(host=HOST):
+    return raise3d.Raise3DPrinter(host, api_key='abc')
+
+
+def test_signature_vector_pinning_and_get_only(raise_http, monkeypatch):
+    from core import webhook_utils
+    pinned = []
+    request = webhook_utils.device_request
+
+    def record(method, url, **kwargs):
+        assert raise_http.checked[-1] == url
+        pinned.append((method, url))
+        return request(method, url, **kwargs)
+
+    monkeypatch.setattr(webhook_utils, 'device_request', record)
+    client = printer()
+    assert client.get_system() == {'machine_name': 'Test printer', 'model': 'Pro3', 'firmware_version': '1.2'}
+    for _ in range(2):
+        status = client.get_status()
+        assert status.internal_state == 'PRINTING' and status.nozzle_temp == 214
+        assert len(status.extruders) == 2 and status.remaining_minutes == 14
+        assert 'synthetic-session-value' not in repr(status)
+    first, *reads = raise_http.requests
+    assert first.url == f'http://{HOST}:10800/v1/login'
+    assert first.kwargs['params'] == {'timestamp': 1700000000000, 'sign': 'e60d188c1d0e099b295544aaf6248211'}
+    assert len(reads) == 11 and all(r.kwargs['params'] == {'token': 'synthetic-session-value'} for r in reads)
+    assert all(r.kwargs['timeout'] == 5 and r.kwargs['stream'] for r in raise_http.requests)
+    assert pinned == [('GET', url) for url in raise_http.checked] == [(r.method, r.url) for r in raise_http.requests]
+
+
+def test_one_nozzle_and_custom_port(raise_http):
+    raise_http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {'machine_name': 'One'}})
+    client = printer(HOST + ':12345')
+    assert client.get_system()['model'] == ''
+    assert len(client.get_status().extruders) == 1
+    assert all(':12345/' in r.url and 'nozzle2' not in r.url for r in raise_http.requests)
+
+
+@pytest.mark.parametrize('again', [True, False])
+def test_one_login_retry_on_expired_session(raise_http, again):
+    client = printer()
+    assert client.get_system()
+    raise_http.now += 30
+    replies = iter([Reply(401, {}), Reply(401, {}) if again else raise_http.routes['GET', STATE]])
+    raise_http.routes['GET', STATE] = lambda request: next(replies)
+    raise_http.routes['GET', LOGIN] = Reply(200, {'status': 1, 'data': {'token': 'replacement'}})
+    assert client.get_status().state.value == ('DISCONNECTED' if again else 'PRINTING')
+    assert [r.path for r in raise_http.requests][:5] == [LOGIN, SYSTEM, STATE, LOGIN, STATE]
+    assert raise_http.requests[4].kwargs['params'] == {'token': 'replacement'}
+    if again:
+        assert client.get_system() is None
+        assert len(raise_http.requests) == 5
+
+
+def test_login_throttle_includes_failed_attempts_and_new_clients(raise_http):
+    raise_http.routes['GET', LOGIN] = Reply(200, {'status': 0, 'error': {'msg': 'rejected'}})
+    assert printer().get_status().state.value == 'DISCONNECTED'
+    raise_http.now += 29
+    assert printer(HOST + ':10800').get_system() is None
+    assert len(raise_http.requests) == 1
+    raise_http.now += 1
+    assert printer().get_system() is None
+    assert len(raise_http.requests) == 2
+
+
+@pytest.mark.parametrize('raw', [b'not json', b'{"status":1,', b'[]', b'{}', b'{"status":true,"data":{}}',
+                                 b'{"status":1,"data":{"model":"X"}}' + b' ' * 65536])
+def test_bad_or_oversized_body_is_rejected(raise_http, raw):
+    raise_http.routes['GET', SYSTEM] = Reply(200, {}, raw=raw)
+    assert printer().get_system() is None
+
+
+def test_whole_body_deadline(raise_http, monkeypatch):
+    from modules.printers.adapters import ultimaker
+    clock = iter([0, 1, 2, 3, 14])
+    monkeypatch.setattr(ultimaker, 'time', SimpleNamespace(monotonic=lambda: next(clock, 14)))
+    assert printer().get_system() is None
+    assert [r.path for r in raise_http.requests] == [LOGIN, SYSTEM]
+
+
+def test_blocked_before_transport(raise_http, monkeypatch):
+    from core.itar import ItarOutboundBlocked
+
+    def deny(url):
+        raise ItarOutboundBlocked('blocked')
+    monkeypatch.setattr('core.itar.enforce_request_destination', deny)
+    assert printer().get_system() is None
+    assert printer('user@host').get_system() is None
+    assert not raise_http.requests
+
+
+def test_transport_exception_and_peer_text_never_reach_logs(raise_http, caplog):
+    caplog.set_level(logging.DEBUG)
+    raise_http.routes['GET', SYSTEM] = requests.ConnectionError('http://example/?token=synthetic-session-value&sign=private')
+    result = raise3d.test_connection(HOST, 'fixture-password')
+    assert result['reason'] == 'unreachable'
+    assert any('ConnectionError' in r.getMessage() for r in caplog.records)
+    for word in ('http://', 'synthetic-session-value', 'sign=', 'fixture-password', 'token='):
+        assert word not in caplog.text + repr(result)
+
+
+def test_never_forward_a_session_echoed_as_identity_or_job_name(raise_http):
+    from tests.support.raise3d_http import JOB
+    client = printer()
+    raise_http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {'model': 'synthetic-session-value'}})
+    assert client.get_system() is None
+    raise_http.routes['GET', JOB] = Reply(200, {'status': 1, 'data': {
+        'job_status': 'running', 'file_name': 'job-synthetic-session-value'}})
+    status = client.get_status()
+    assert status.internal_state == 'UNKNOWN' and 'synthetic-session-value' not in repr(status)

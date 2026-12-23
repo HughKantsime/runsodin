@@ -35,6 +35,7 @@ SUPPORT_TABLE: dict[str, tuple[str, str]] = {
     'anycubic_lan': (SUPPORTED, 'Anycubic LAN mode; monitoring and ACE slots only'),
     'octoprint': (EXPERIMENTAL, "OctoPrint's public REST API documentation (docs.octoprint.org); built from the documentation, not verified on real hardware"),
     'elegoo_cc2': (EXPERIMENTAL, "Elegoo's published LAN protocol (MQTT on the printer) and community captures; not verified on real hardware"),
+    'raise3d': (EXPERIMENTAL, "Monitoring only. Built from two open-source Raise3D clients and not yet verified on real hardware."),
     'ultimaker': (EXPERIMENTAL, "Ultimaker's public local REST API documentation; monitoring only for now (no job sending, no controls); built from the documentation, not verified on hardware"),
 }
 
@@ -65,7 +66,7 @@ CC2_CONTROL_REFUSAL = 'printer_control_unsupported: This control is not availabl
 # Experimental types that only monitor: job sending and every control are not built for them yet, so
 # the per-printer opt-in means nothing and is never read for them. Pause and stop are refused too
 # (there is no way to send them); the scheduler and dispatch refuse through dispatch_unsupported_reason.
-MONITOR_ONLY = frozenset({'ultimaker'})
+MONITOR_ONLY = frozenset({'ultimaker', 'raise3d'})
 MONITOR_ONLY_NOT_AVAILABLE = 'printer_type_monitoring_only'
 MONITOR_ONLY_DETAIL = "Job sending and printer controls are not available for this printer type yet. Monitoring works."
 MONITOR_ONLY_REFUSAL = f'{MONITOR_ONLY_NOT_AVAILABLE}: {MONITOR_ONLY_DETAIL}'

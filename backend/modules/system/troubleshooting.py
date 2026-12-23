@@ -270,6 +270,15 @@ def printer_checks(printer,transfer=False):
                                 'Printer status endpoint responded.' if ok else 'Printer status endpoint rejected the request.',
                                 '' if ok else 'Check the OctoPrint address and the saved application key.',http_status=response.status_code))
         except Exception as error: checks.append(failure('http_status',error))
+    elif protocol=='raise3d':
+        from modules.printers.services import raise3d_connection
+        try:
+            result=raise3d_connection(printer.api_host,crypto.decrypt(printer.api_key))
+            ok=result['success']
+            checks.append(check('http_status','pass' if ok else 'fail',
+                                'The printer answered.' if ok else result['error'],
+                                '' if ok else 'Check the address and Remote Access API settings on the printer.'))
+        except Exception as error: checks.append(failure('http_status',error))
     elif protocol=='ultimaker':
         from modules.printers.adapters.ultimaker import UltimakerPrinter
         try:

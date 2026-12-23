@@ -52,3 +52,12 @@ it('labels CC2 Experimental and distinguishes it from Elegoo SDCP', () => {
   expect(isMonitorOnlyType(option.value)).toBe(false)
   expect(supportLevelOfType('elegoo')).toBe('supported')
 })
+
+it('offers Raise3D as Experimental and monitoring only', () => {
+  const option = PRINTER_TYPE_OPTIONS.find(o => o.value === 'raise3d')!
+  expect(option.disabled).toBeUndefined()
+  expect(printerTypeLabel(option)).toBe('Raise3D (Remote Access API) — Experimental')
+  expect(supportLevelOfType('raise3d')).toBe('experimental')
+  expect(isMonitorOnlyType(' Raise3D ')).toBe(true)
+  expect(experimentalWarning('raise3d')).toMatch(/two open-source clients.*not yet verified.*Monitoring only/)
+})

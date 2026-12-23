@@ -203,7 +203,7 @@ it.each([1000, 3000])('allows a confirmed repeat Stop after %i ms', async delay 
  await act(async () => { replies[1](receipt) })
 })
 
-it.each(['anycubic_lan', 'ultimaker'].flatMap(api_type =>
+it.each(['anycubic_lan', 'ultimaker', 'raise3d'].flatMap(api_type =>
  ['RUNNING', 'PAUSED'].map(gcode_state => ({ api_type, gcode_state }))))(
  'explains unavailable controls for a $gcode_state $api_type printer', async ({ api_type, gcode_state }) => {
  const target = { id: 199, name: 'Printer', api_type, gcode_state, last_seen: new Date().toISOString(),

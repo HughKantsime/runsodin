@@ -312,7 +312,7 @@ const exceptions = new Set([
   '/callback', '/login', '/launch', '/jwks', 'IP', 'Syslog TCP (RFC 5424)', 'https://siem.example/events', 'syslog://siem.example:6514',
   'SMTP.SendAsApp', 'Microsoft 365', 'http://192.168.1.100:7912', 'smtp.gmail.com', 'your@email.com', 'odin@yourdomain.com', 'https://odin.example.com',
   'Classic', 'Foundry', 'Fjord', 'Education', 'AMS', 'HMS', 'P', '°C', '&times;',
-  'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
+  'Bambu', 'AI', 'X mm', 'Y mm', 'Home Assistant', 'Tasmota (HTTP)', 'Moonraker / PrusaLink', 'Moonraker', 'PrusaLink', 'Elegoo', 'Anycubic LAN', 'OctoPrint', 'Ultimaker', 'Raise3D', 'g', 'mm', 'C', 'ID', 'AMS (0–3)', 'v', 'x',
   // Product names, materials, code examples, units, paper sizes and file formats.
   'Amazon, MatterHackers...', 'Bambu Lab, Polymaker, eSUN...', 'Nylon (', '(Polycarbonate)', 'FF5733', 'SPL-XXXXXXXX',
   'h @', 'm', '/g', 'g /', 'Spoolman #', '· Spoolman #', 'US Letter', 'A4', '(mm)', 'PDF', 'PNG', 'h', 'SHA-256:', 'ETSY-12345', 'YODA-001', 'SKU', 'SKU:', 'USPS', 'UPS', 'FedEx', 'DHL', 'store.myshopify.com', 'Square:'])

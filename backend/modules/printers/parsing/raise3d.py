@@ -1,0 +1,98 @@
+"""RaiseTouch readings inferred from two open-source clients, pending hardware captures."""
+from dataclasses import dataclass, field
+from enum import Enum
+import math
+
+
+class Raise3DState(Enum):
+    IDLE = "IDLE"
+    PRINTING = "PRINTING"
+    PAUSED = "PAUSED"
+    ERROR = "ERROR"
+    UNKNOWN = "UNKNOWN"
+    DISCONNECTED = "DISCONNECTED"
+
+
+@dataclass
+class Raise3DStatus:
+    state: Raise3DState = Raise3DState.DISCONNECTED
+    internal_state: str = "OFFLINE"
+    raw_data: dict = field(default_factory=dict)
+    bed_temp: float | None = None
+    bed_target: float | None = None
+    nozzle_temp: float | None = None
+    nozzle_target: float | None = None
+    extruders: list = field(default_factory=list)
+    filename: str = ""
+    progress_percent: float | None = None
+    time_printing: int = 0
+    remaining_minutes: int | None = None
+    job_id: str = ""
+    job_state: str = ""
+    finished: bool = False
+
+
+def _text(value):
+    return value if isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= 255 else ""
+
+
+def _number(value):
+    if type(value) in (int, float) and -1e9 < value < 1e9 and math.isfinite(value):
+        return float(value)
+
+
+def parse_system(data):
+    if not isinstance(data, dict):
+        return None
+    identity = {key: _text(data.get(key)) for key in ("model", "machine_name", "firmware_version")}
+    return identity if any(identity.values()) else None
+
+
+def combine_state(running, job):
+    """Only an explicit null job represents no job. A partial object is not evidence of idle."""
+    if not isinstance(running, str):
+        return "UNKNOWN"
+    if job is None:
+        return {"idle": "IDLE", "completed": "IDLE", "error": "ERROR"}.get(running, "UNKNOWN")
+    state = job.get("job_status") if isinstance(job, dict) else None
+    if running in ("running", "busy") and state == "running":
+        return "PRINTING"
+    if running in ("paused", "busy") and state == "paused":
+        return "PAUSED"
+    if running == "error" and state == "stopped":
+        return "ERROR"
+    if running == "idle" and state in ("stopped", "completed"):
+        return "IDLE"
+    if running == "completed" and state == "completed":
+        return "IDLE"
+    return "UNKNOWN"
+
+
+def parse_status(printer, job, basic, nozzle1, nozzle2=None):
+    running = printer.get("running_status") if isinstance(printer, dict) else None
+    state = combine_state(running, job)
+    if state == "UNKNOWN":
+        return Raise3DStatus(state=Raise3DState.UNKNOWN, internal_state=state)
+    job = job or {}
+    basic = basic if isinstance(basic, dict) else {}
+    extruders = []
+    for nozzle in ([nozzle1, nozzle2] if nozzle2 is not None else [nozzle1]):
+        nozzle = nozzle if isinstance(nozzle, dict) else {}
+        extruders.append({"temp": _number(nozzle.get("nozzle_cur_temp")),
+                          "target": _number(nozzle.get("nozzle_tar_temp"))})
+    identifier = job.get("job_id")
+    progress = _number(job.get("print_progress"))
+    elapsed = _number(job.get("printed_time"))
+    total = _number(job.get("total_time"))
+    return Raise3DStatus(
+        state=Raise3DState(state), internal_state=state, raw_data={"running_status": running},
+        bed_temp=_number(basic.get("heatbed_cur_temp")), bed_target=_number(basic.get("heatbed_tar_temp")),
+        extruders=extruders, nozzle_temp=extruders[0]["temp"], nozzle_target=extruders[0]["target"],
+        filename=_text(job.get("file_name")), job_state=_text(job.get("job_status")),
+        job_id=str(identifier) if type(identifier) is int and 0 <= identifier < 2**64 else _text(identifier),
+        finished=state == "IDLE" and (running == "completed" or job.get("job_status") == "completed"),
+        # A value in [0, 1] could be a ratio or a percentage.
+        progress_percent=progress if progress is not None and 1 < progress <= 100 else None,
+        time_printing=int(elapsed) if elapsed and elapsed > 0 else 0,
+        remaining_minutes=int((total - elapsed) // 60) if total and elapsed is not None and 0 <= elapsed <= total else None,
+    )

@@ -235,6 +235,7 @@ ITAR_FILES = (
     "modules/printers/adapters/elegoo_cc2.py", "modules/printers/adapters/elegoo_cc2_upload.py",
     # new in 2.2.0: enforce_request_destination before every request, then prusalink's pinned device_request
     "modules/printers/adapters/octoprint.py", "modules/printers/adapters/ultimaker.py",
+    "modules/printers/adapters/raise3d.py",
     # new in 2.2.0: a discovered address is offered and probed only after is_private_destination
     # and device_destination_ips accept it; the probe runs inside pinned_device_destination
     "modules/printers/moonraker_discovery.py",

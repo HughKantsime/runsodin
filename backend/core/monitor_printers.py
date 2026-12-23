@@ -22,6 +22,7 @@ def _monitor(name, brand, kind, columns):
 PRUSALINK = _monitor("prusalink_monitor", "PrusaLink", "prusalink", "id, name, api_host, api_key")
 OCTOPRINT = _monitor("octoprint_monitor", "OctoPrint", "octoprint", "id, name, api_host, api_key")
 ULTIMAKER = _monitor("ultimaker_monitor", "Ultimaker", "ultimaker", "id, name, api_host")
+RAISE3D = _monitor("raise3d_monitor", "Raise3D", "raise3d", "id, name, api_host, api_key")
 ELEGOO_CC2 = _monitor("elegoo_cc2_monitor", "Elegoo CC2", "elegoo_cc2", "id,api_host,api_key")
 ELEGOO = _monitor("elegoo_monitor", "Elegoo", "elegoo", "id, name, api_host, api_key")
 ANYCUBIC_LAN = _monitor("anycubic_lan_monitor", "Anycubic LAN", "anycubic_lan", "id,name,api_host")
