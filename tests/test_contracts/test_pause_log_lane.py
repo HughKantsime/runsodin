@@ -241,3 +241,25 @@ def test_bambu_start_or_first_look(manual_bambu, review_db, monkeypatch, witness
     packet(monitor, gcode_state='RUNNING', subtask_name='new.gcode')
     assert monitor._current_job_id and monitor._current_job_id != manual_bambu.identifier
     assert log(review_db) == ([(59, 'started', 0)] if witnessed else [])
+
+
+def test_observations_carry_odins_clock_and_only_the_timeline_sends_them(monkeypatch):
+    """The repeat filter relies on send order being time order: no sender may pass a printer's clock."""
+    import pathlib
+    from core import job_timeline
+    backend = pathlib.Path(job_timeline.__file__).resolve().parents[1]
+    senders = sorted(str(path.relative_to(backend)) for path in backend.rglob('*.py')
+                     if 'preserved' not in str(path) and path.name != 'job_faults.py'
+                     and 'job_faults import notify' in path.read_text())
+    assert senders == ['core/job_timeline.py']
+    fixed = datetime(2026, 11, 1, 12, tzinfo=timezone.utc)
+    seen = []
+    monkeypatch.setattr(job_timeline, 'now', lambda: fixed)
+    monkeypatch.setattr(job_faults, 'notify', lambda printer, kind, code=None, *, occurred=None, context=None:
+                        seen.append((kind, occurred)) or True)
+    monkeypatch.setattr(job_timeline, 'enqueue', lambda item: True)
+    job_timeline.for_printer(7, 'paused')
+    job_timeline.close_pause_episode(7)
+    assert [kind for kind, _ in seen] == ['paused', 'resumed']
+    assert all(utc(at) == fixed for _, at in seen)
+

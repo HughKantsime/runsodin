@@ -107,6 +107,11 @@ def notify(printer_id, kind, code=None, *, occurred=None, context=None):
 
 # Only the attention worker writes this cache. Missing means first observation,
 # None means a failed write. Both force the next observation to be recorded.
+# The repeat filter below is safe because every observation is stamped with ODIN's
+# own clock at the moment it is sent (job_timeline.for_printer, close_pause_episode)
+# and one worker takes them in the order sent: a resume cannot arrive before its
+# pause. It must stay: some monitors resend "not paused" on every reading while
+# they retry, which would otherwise write a row per reading.
 _last_logged = {}
 _LOG_KINDS = {'paused': 'paused', 'resumed': 'resumed', 'started': 'started',
               'completed': 'ended', 'cancelled': 'ended', 'failed': 'ended'}
