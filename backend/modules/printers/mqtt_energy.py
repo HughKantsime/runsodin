@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import threading
+from types import SimpleNamespace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -77,14 +78,19 @@ def _broker_id(broker):
 def meter_report(conn, printer_id):
     """Read settings and matching sample together, including printers awaiting their first report."""
     now = datetime.utcnow()
-    broker = _broker_id(recovery_power_connection(conn))
-    return conn.execute(text("""
-        SELECT p.plug_energy_source, r.total_kwh, r.power_w, r.meter_epoch
+    row = conn.execute(text("""
+        SELECT p.plug_energy_source, r.broker, r.total_kwh, r.power_w, r.meter_epoch
         FROM printers p LEFT JOIN plug_energy_reading r
-          ON r.printer_id=p.id AND r.source=p.plug_energy_source AND r.broker=:broker
+          ON r.printer_id=p.id AND r.source=p.plug_energy_source
           AND r.observed_at BETWEEN :since AND :now
         WHERE p.id=:pid AND p.plug_type='mqtt' AND p.plug_energy_source IS NOT NULL
-    """), {"pid": printer_id, "broker": broker, "since": now - MAX_AGE, "now": now}).first()
+    """), {"pid": printer_id, "since": now - MAX_AGE, "now": now}).first()
+    # Ask which broker is set only after reading the sample: a report written late for a broker that
+    # was just replaced is then either not there yet or no longer matches.
+    if row is not None and row.total_kwh is not None and row.broker != _broker_id(recovery_power_connection(conn)):
+        return SimpleNamespace(plug_energy_source=row.plug_energy_source, total_kwh=None, power_w=None,
+                               meter_epoch=None)
+    return row
 
 
 def reading(row, *, include_epoch=False):

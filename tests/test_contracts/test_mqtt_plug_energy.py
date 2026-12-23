@@ -169,6 +169,28 @@ def test_late_write_after_broker_change_cannot_start_a_print(metered, listener, 
     assert review_db.scalar(text("SELECT count(*) FROM plug_energy_open")) == 0
 
 
+def test_reader_asks_for_the_broker_after_the_sample(listener, review_db, monkeypatch):
+    # PostgreSQL, READ COMMITTED: a reader that looked the broker up first could match a report that
+    # landed late for a broker replaced in between. The sample is read first, the broker after it.
+    deliver(listener, b"8")
+    assert mqtt_energy.reading(mqtt_energy.meter_report(review_db, 9))["total_kwh"] == 8
+    order = []
+
+    class Reader:
+        def execute(self, *args, **kwargs):
+            order.append("sample")
+            return review_db.execute(*args, **kwargs)
+
+    def replaced_broker(conn):
+        order.append("broker")
+        return SimpleNamespace(host="other.invalid", port=1883)
+
+    monkeypatch.setattr(mqtt_energy, "recovery_power_connection", replaced_broker)
+    row = mqtt_energy.meter_report(Reader(), 9)
+    assert order == ["sample", "broker"]
+    assert row.plug_energy_source == "meter" and mqtt_energy.reading(row) is None
+
+
 @pytest.mark.parametrize("change", ["clock", "source", "broker"])
 def test_first_report_after_change_replaces_recent_row(listener, review_db, monkeypatch, change):
     clock = datetime.utcnow()
