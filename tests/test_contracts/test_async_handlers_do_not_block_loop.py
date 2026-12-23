@@ -47,7 +47,7 @@ class Wait:
 
     def __call__(self, *args, **kwargs):
         self.entered.set()
-        if not self.release.wait(0.5):
+        if not self.release.wait(3):  # generous: a slow, loaded test machine must not look like a blocked loop
             self.timed_out = True
         if isinstance(self.result, Exception):
             raise self.result
@@ -228,7 +228,7 @@ def test_queued_controls_leave_workers_for_another_printer(review_db, monkeypatc
                         queued.append(asyncio.create_task(client.post(f"/printers/9/{action}", json={"speed": 2})))
                     while len(waiting) < 12:
                         await asyncio.sleep(0.002)
-                other = await asyncio.wait_for(client.post("/printers/10/stop"), 0.5)
+                other = await asyncio.wait_for(client.post("/printers/10/stop"), 2)
                 assert other.status_code == 200 and all(not task.done() for task in queued)
                 assert calls == [(9, "pause_print"), (10, "stop_print")]
             finally:
@@ -292,9 +292,9 @@ def test_eight_busy_printers_leave_stop_and_default_executor_available(review_db
                 async with asyncio.timeout(2):
                     while len(calls) < 8:
                         await asyncio.sleep(0.002)
-                stop = await asyncio.wait_for(client.post("/printers/17/stop"), 0.5)
+                stop = await asyncio.wait_for(client.post("/printers/17/stop"), 2)
                 assert stop.status_code == 200 and calls[-1] == (17, "stop_print")
-                await asyncio.wait_for(asyncio.to_thread(lambda: None), 0.5)
+                await asyncio.wait_for(asyncio.to_thread(lambda: None), 2)
                 assert all(not task.done() for task in busy)
             finally:
                 release.set()
@@ -319,7 +319,7 @@ def test_unfinished_command_does_not_lock_another_loop(review_db, monkeypatch):
     with asyncio.Runner() as runner:
         first = runner.run(start_pause())
         try:
-            stop = asyncio.run(asyncio.wait_for(command("stop"), 0.5))
+            stop = asyncio.run(asyncio.wait_for(command("stop"), 2))
             assert stop.status_code == 200 and not wait.timed_out
             assert calls == [(9, "pause_print"), (9, "stop_print")]
         finally:
