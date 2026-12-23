@@ -7780,6 +7780,7 @@
   "tl.previous": "Previous edit is unresolved",
   "tl.unverified": "This recording has no verified lifetime precondition. Deletion is unavailable.",
   "tl.slow": "This recording is taking too long to check. Try again shortly.",
+  "tl.busy": "This recording is busy right now. Try again in a moment.",
   "tl.offline": "This recording is in the archive, and the archive folder is offline.",
   "tl.copy_changed": "The archive copy is missing or has changed.",
   "tl.media_error": "Media unavailable ({status}). Check your access and try again. ODIN cannot play older recordings it cannot verify.",

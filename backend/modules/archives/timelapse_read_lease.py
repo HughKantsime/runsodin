@@ -1,5 +1,5 @@
 """Ready publication admission to a single owned readonly descriptor."""
-import os,hashlib,errno,fcntl
+import os,hashlib,errno,fcntl,time
 from contextlib import ExitStack
 from sqlalchemy import select,text
 from sqlalchemy.orm import Session
@@ -50,7 +50,7 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
     budget=VerificationBudget();fd=None
     try:
         with ExitStack() as stack:
-            with acquire_media_guard(root,tid) as guard:
+            with acquire_media_guard(root,tid,wait_seconds=2) as guard:
                 root_fd,identity=stack.enter_context(_root(root))
                 with Session(engine) as db:
                     fence_authorization(db);before=snapshot(db)
@@ -96,7 +96,9 @@ def _admitted_file(engine,root,tid,snapshot,expected_nonce):
                 if not chunk:_refuse('object_changed')
                 digest.update(chunk);position+=len(chunk)
             if digest.hexdigest()!=output['digest_sha256']:_refuse('object_changed')
-            with acquire_media_guard(root,tid) as guard, Session(engine) as db:
+            remaining=budget.deadline-time.monotonic()
+            if remaining<=0:budget.check()
+            with acquire_media_guard(root,tid,wait_seconds=min(2,remaining)) as guard, Session(engine) as db:
                 fence_authorization(db)
                 if snapshot(db,lock=True)!=before:_refuse('ownership_changed')
                 budget.check();guard.assert_root_identity(identity)

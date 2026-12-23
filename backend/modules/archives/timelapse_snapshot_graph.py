@@ -31,7 +31,7 @@ class GraphFenceScope:
 
 def fence_graph_scope(db,guard,identity,*,preparation=False,retirement_proofs=False):
     """Only construction path: real live root guard, then actual DB fences."""
-    if type(guard) is not MediaGuard or type(identity) is not ObjectIdentity:_refuse('unknown_authority')
+    if type(guard) is not MediaGuard or guard.name!='media.lock' or type(identity) is not ObjectIdentity:_refuse('unknown_authority')
     guard.assert_root_identity(identity)
     from modules.archives.timelapse_action_authority import fence_authorization
     fence_authorization(db,preparation=preparation,retirement_proofs=retirement_proofs)

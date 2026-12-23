@@ -13,7 +13,9 @@ from sqlalchemy import select, text
 from core.audit import log_audit
 from core.timelapse_frame_retirement import operation
 from core.timelapse_manifest import _root, _names, _parent, _parts, MAX_OBJECTS, ManifestUnavailable, root_relative_facts
-from core.timelapse_media_lock import acquire_media_guard, MediaGuardTimeout, MediaGuardUnavailable
+from core.timelapse_media_lock import (
+    acquire_media_guard, acquire_work_guard, MediaGuardBusy, MediaGuardTimeout, MediaGuardUnavailable,
+)
 from core.timelapse_media_worker import file_facts
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_recovery import leftovers, publications
@@ -25,6 +27,7 @@ log = logging.getLogger('odin.timelapse')
 LOCK_WAIT_SECONDS = 3
 WARN_AFTER_SKIPS = 3
 _skipped_sweeps = 0
+_skipped_work_sweeps = 0
 
 
 def leftover(path, size, reason):
@@ -257,7 +260,7 @@ def _abandon(db, guard, fd, identity, identifier):
 def _recover_one(sessions, root, identifier):
     # The sweep's list is only a hint. Another writer may have finished this
     # operation since the previous release, even in a different process.
-    with _root(root) as (fd, identity), ExitStack() as locks:
+    with _root(root) as (fd, identity), ExitStack() as work_locks, ExitStack() as locks:
         def acquire():
             guard = locks.enter_context(acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS))
             guard.assert_root_identity(identity)
@@ -272,10 +275,15 @@ def _recover_one(sessions, root, identifier):
                 .where(p.operation_id == identifier, p.state.in_(('active', 'blocked')))).first()
         if row is None:
             return
+        if row.kind in ('encode', 'trim', 'speed'):
+            # Never wait for work under the folder lock. A surviving worker
+            # owns this operation even if the original parent is gone.
+            work = work_locks.enter_context(acquire_work_guard(root, row.source_timelapse_id))
+            work.assert_root_identity(identity)
         if (row.kind == 'encode' and row.state == 'active'
                 and row.phase in ('output_ready', 'publish_pending', 'published')):
             from .timelapse_encode import EncodeJournal
-            journal = EncodeJournal(sessions=sessions, root_fd=fd, root_identity=identity, guard=guard,
+            journal = EncodeJournal(sessions=sessions, root_fd=fd, root_identity=identity, guard=guard, work_guard=work,
                                     nonce=row.source_nonce, timelapse_id=row.source_timelapse_id,
                                     printer_id=row.source_printer_id, job_id=row.scheduled_job_id)
 
@@ -283,11 +291,13 @@ def _recover_one(sessions, root, identifier):
             def pause():
                 nonlocal guard
                 guard.assert_root_identity(identity)
+                work.assert_root_identity(identity)
                 locks.close()
                 try:
                     yield
                 finally:
                     guard = journal.guard = acquire()
+                    work.assert_root_identity(identity)
 
             try:
                 journal.resume(identifier, recovery_pause=pause)
@@ -302,10 +312,8 @@ def _recover_one(sessions, root, identifier):
 
 
 def recover_publications(sessions, root):
-    global _skipped_sweeps
+    skipped_work = False
     try:
-        # Capture, encode and edit retain this exclusive flock through descriptor
-        # close. A surviving worker retains its copy. Only recovery waits.
         with acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS) as guard, _root(root) as (fd, identity):
             guard.assert_root_identity(identity)
             with sessions() as db:
@@ -317,23 +325,39 @@ def recover_publications(sessions, root):
         for identifier in pending:
             try:
                 _recover_one(sessions, root, identifier)
+            except MediaGuardTimeout:
+                raise
+            except MediaGuardBusy:
+                skipped_work = True
             except MediaGuardUnavailable:
                 raise
             except Exception:
                 log.warning('Could not recover interrupted timelapse operation %s', identifier)
     except MediaGuardTimeout:
-        _skipped_sweeps += 1
-        if _skipped_sweeps == WARN_AFTER_SKIPS:
-            log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
-                        _skipped_sweeps)
-        return False
+        return _skipped(False, skipped_work)
     except MediaGuardUnavailable:
         return False
     except Exception:
         log.warning('Could not check for interrupted timelapse recordings')
         return False
-    _skipped_sweeps = 0
-    return True
+    # A busy work lock still allows the finalizer to try nonblocking admission.
+    return _skipped(True, skipped_work)
+
+
+def _skipped(swept, skipped_work):
+    global _skipped_sweeps, _skipped_work_sweeps
+    _skipped_sweeps = 0 if swept else _skipped_sweeps + 1
+    if _skipped_sweeps == WARN_AFTER_SKIPS:
+        log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
+                    _skipped_sweeps)
+    if skipped_work:
+        _skipped_work_sweeps += 1
+        if _skipped_work_sweeps == WARN_AFTER_SKIPS:
+            log.warning('Timelapse recovery left operations alone for %s checks in a row because a recording '
+                        'was still being finished or edited', _skipped_work_sweeps)
+    elif swept:
+        _skipped_work_sweeps = 0
+    return swept
 
 
 def fail_damaged_capture(journal, root):

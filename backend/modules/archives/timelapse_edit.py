@@ -1,7 +1,7 @@
 """Request-scoped immutable trim/speed publication; never edits source media."""
-from contextlib import ExitStack
+from contextlib import contextmanager,ExitStack
 from datetime import datetime,timezone
-import os,re,time,uuid,json
+import logging,os,re,time,uuid,json
 from sqlalchemy import select,update,text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -10,7 +10,7 @@ from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import operation,STABLE,FILE,EMPTY,version
 from core.timelapse_recipes import recipe_from_row
 from core.timelapse_derivative_timing import frame_plan
-from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_media_lock import acquire_media_guard, enter_work, MediaGuardUnavailable
 from core.timelapse_manifest import _root
 from core.timelapse_media_worker import file_facts,FILE_KEYS
 from core.media_probe_capability import probe_owned_media
@@ -28,6 +28,8 @@ from modules.archives.timelapse_edit_source import open_proven_media
 
 from core.timelapse_media_errors import EditUnavailable
 
+log=logging.getLogger('odin.timelapse')
+
 def refuse():raise EditUnavailable('Timelapse edit could not be confirmed') from None
 
 def fence(db,evidence):
@@ -40,8 +42,14 @@ def fence(db,evidence):
 
 class EditJournal(FrameJournal):
     _verify=EncodeJournal._verify
-    def __init__(self,*,evidence,deadline,**kwargs):
+    def __init__(self,*,evidence,deadline,work_guard,unlocked,**kwargs):
         super().__init__(authority=self._authorize,**kwargs);self.evidence=evidence;self.deadline=deadline
+        self.work_guard=work_guard;self.unlocked=unlocked
+    def probe(self,fd,actual,identifier):
+        return probe_owned_media(self.work_guard,fd,actual,self.deadline,identifier,unlocked=self.unlocked)
+    def open_media(self,**kwargs):
+        return open_proven_media(root_fd=self.root_fd,root_identity=self.root_identity,guard=self.guard,
+            guard_after=lambda:self.guard,deadline=self.deadline,**kwargs)
     def check(self):
         if time.monotonic()>=self.deadline:refuse()
         self.guard.assert_root_identity(self.root_identity)
@@ -175,8 +183,7 @@ class EditJournal(FrameJournal):
                 private=next(r for r in saved if r['role']=='private_root')
                 path=row['private_directory']+'/output.mp4';parents=[private];ctime=value['ctime_ns']
         expected={k:value[k] for k in FILE_KEYS}
-        return open_proven_media(root_fd=self.root_fd,root_identity=self.root_identity,guard=self.guard,lifetime=life,
-            path=path,expected=expected,parent_facts=parents,ctime=ctime,deadline=self.deadline)
+        return self.open_media(lifetime=life,path=path,expected=expected,parent_facts=parents,ctime=ctime)
     def work(self,row,saved,preflight):
         if row['phase']!='admitted' or row['state']!='active':refuse()
         with self.open_file(row,saved) as (source,source_facts):
@@ -192,7 +199,7 @@ class EditJournal(FrameJournal):
                 os.fsync(output);os.fsync(private);os.fsync(self.root_fd)
                 row,saved=self.advance(row,saved,'private_created',added=[dict(private_fact,role='private_root',relative_path=row['private_directory']),
                     dict(creation,role='private_creation',relative_path='output.mp4')])
-                cap=MediaDerivativeCapability.from_receipts(self.guard,source,output,source_facts,creation)
+                cap=MediaDerivativeCapability.from_receipts(self.work_guard,source,output,source_facts,creation)
                 a,b=os.pipe();c,d=os.pipe();channels=[a,b,c,d]
                 self.check()
                 group=OwnedSenderGroup(worker_command(),defer_start=True,channels={'input':a,'result':d},media=cap,startup_seconds=min(2,self.deadline-time.monotonic()))
@@ -200,7 +207,8 @@ class EditJournal(FrameJournal):
                 row,saved=self.advance(row,saved,'worker_admitted')
                 manifest={'operation_id':row['operation_id'],'kind':row['kind'],'recipe':recipe_from_row(row).columns(),
                     'source':source_facts,'deadline':self.deadline}
-                result=complete_derivative_transport(group,manifest,input_writer=b,result_reader=c,source_fd=source,output_fd=output,deadline=self.deadline)
+                result=complete_derivative_transport(group,manifest,input_writer=b,result_reader=c,source_fd=source,
+                    output_fd=output,deadline=self.deadline,unlocked=self.unlocked)
                 if result['source_frame_count']!=preflight['count']:refuse()
                 named=_file(os.stat('output.mp4',dir_fd=private,follow_symlinks=False),result['output']['digest_sha256'])
                 _same(named,result['output'],FILE)
@@ -225,11 +233,11 @@ class EditJournal(FrameJournal):
         if row['state']!='active' or row['phase'] in ('admitted','private_created','worker_admitted'):refuse()
         with self.sessions() as db:self.authority(db,row)
         with self.open_file(row,saved) as (source,source_facts):
-            source_meta=probe_owned_media(self.guard,source,source_facts,self.deadline,row['operation_id'])
+            source_meta=self.probe(source,source_facts,row['operation_id'])
         plan=frame_plan(recipe_from_row(row),source_meta['count'])
         if row['phase']=='output_ready':
             with self.open_file(row,saved,output=True) as (output,output_facts):
-                meta=probe_owned_media(self.guard,output,output_facts,self.deadline,row['operation_id'])
+                meta=self.probe(output,output_facts,row['operation_id'])
                 if meta!=dict(source_meta,count=len(plan)):refuse()
             row,saved=self.advance(row,saved,'publish_pending')
         private=self._private(row,saved)
@@ -239,7 +247,7 @@ class EditJournal(FrameJournal):
                 source_present=not self._absent(private,'output.mp4');dest_present=not self._absent(self.root_fd,row['destination_path'])
                 if source_present and not dest_present:
                     with self.open_file(row,saved,output=True) as (output,output_facts):
-                        meta=probe_owned_media(self.guard,output,output_facts,self.deadline,row['operation_id'])
+                        meta=self.probe(output,output_facts,row['operation_id'])
                         if meta!=dict(source_meta,count=len(plan)):refuse()
                     with self.sessions() as db:
                         self.authority(db,row);self.check()
@@ -255,23 +263,27 @@ class EditJournal(FrameJournal):
                 row,saved=self.advance(row,saved,'published',ctime=actual['ctime_ns'])
             if row['phase']=='published':
                 with self.open_file(row,saved,output=True,published=True) as (output,output_facts):
-                    meta=probe_owned_media(self.guard,output,output_facts,self.deadline,row['operation_id'])
+                    meta=self.probe(output,output_facts,row['operation_id'])
                     if meta!=dict(source_meta,count=len(plan)):refuse()
                 row,saved=self.advance(row,saved,'complete',metadata=meta)
             return self.receipt(row,saved)
         finally:os.close(private)
+    def _receipt_result(self,db,row):
+        source,principal=self.authority(db,row,completed=True)
+        result=db.get(Timelapse,row['result_tid'])
+        if result is None:refuse()
+        assert_timelapse_access(db,result,principal,mutation=True)
+        result_map=db.execute(select(versions).where(versions.c.version_nonce==result.ownership_operation_id)).mappings().one_or_none()
+        if result_map is None or result_map['lifetime_nonce']!=row['result_lifetime'] or result.retirement_operation_id is not None:refuse()
+        return result
     def receipt(self,row,saved):
-        with self.sessions() as db:
-            source,principal=self.authority(db,row,completed=True)
-            result=db.get(Timelapse,row['result_tid'])
-            if result is None:refuse()
-            assert_timelapse_access(db,result,principal,mutation=True)
-            result_map=db.execute(select(versions).where(versions.c.version_nonce==result.ownership_operation_id)).mappings().one_or_none()
-            if result_map is None or result_map['lifetime_nonce']!=row['result_lifetime'] or result.retirement_operation_id is not None:refuse()
-            available=result.status=='ready' and result.ownership_operation_id==row['result_nonce'] and result.filename==row['destination_path']
+        with self.sessions() as db:self._receipt_result(db,row)
         if row['phase']!='complete' or row['state']!='complete':refuse()
         with self.open_file(row,saved,output=True,published=True) as (output,output_facts):
-            meta=probe_owned_media(self.guard,output,output_facts,self.deadline,row['operation_id'])
+            meta=self.probe(output,output_facts,row['operation_id'])
+        with self.sessions() as db:
+            result=self._receipt_result(db,row)
+            available=result.status=='ready' and result.ownership_operation_id==row['result_nonce'] and result.filename==row['destination_path']
         return dict(operation_id=row['operation_id'],phase='complete',kind=row['kind'],recipe=recipe_from_row(row).columns(),
             source_nonce=row['source_nonce'],source_lifetime=row['source_lifetime'],result_nonce=row['result_nonce'],result_lifetime=row['result_lifetime'],
             result_tid=row['result_tid'],frame_count=meta['count'],duration_seconds=meta['count']/30,
@@ -282,7 +294,43 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
     if not re.fullmatch('[0-9a-f]{32}',identifier or ''):raise HTTPException(400,'Invalid edit operation ID')
     deadline=time.monotonic()+300
     sessions=lambda:Session(engine)
-    with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+    with enter_work(root,tid) as work, ExitStack() as stack:
+        locks=stack.enter_context(ExitStack())
+        guard=locks.enter_context(acquire_media_guard(root,tid))
+        started=time.monotonic()
+        child_seconds=wait_seconds=0.0
+        runs=0
+        root_fd,identity=stack.enter_context(_root(root))
+        work.assert_root_identity(identity)
+        guard.assert_root_identity(identity)
+
+        @contextmanager
+        def unlocked():
+            nonlocal child_seconds,wait_seconds,runs
+            journal.guard.assert_root_identity(identity)
+            work.assert_root_identity(identity)
+            locks.close()
+            start=time.monotonic()
+            try:
+                yield
+            finally:
+                end=time.monotonic()
+                child_seconds+=end-start
+                runs+=1
+            # Only a successful worker can continue to parent checks and publication.
+            try:
+                if end>=journal.deadline:raise MediaGuardUnavailable()
+                replacement=locks.enter_context(acquire_media_guard(root,tid,wait_seconds=journal.deadline-end))
+                replacement.assert_root_identity(identity)
+                work.assert_root_identity(identity)
+                acquired=time.monotonic()
+                if acquired>=journal.deadline:raise MediaGuardUnavailable()
+            except MediaGuardUnavailable:
+                log.warning('Timelapse %s edit refused: media_guard_lost_after_run',tid)
+                refuse()
+            wait_seconds+=acquired-end
+            journal.guard=replacement
+
         with sessions() as db:
             principal=fence(db,evidence)
             found=db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one_or_none()
@@ -303,15 +351,19 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
                 if location(db, snapshot):
                     raise HTTPException(409, 'Bring this recording back from the archive first.')
         journal=EditJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,evidence=evidence,
-            deadline=deadline,nonce=source_nonce,timelapse_id=tid,printer_id=media.printer_id)
+            work_guard=work,unlocked=unlocked,deadline=deadline,nonce=source_nonce,timelapse_id=tid,printer_id=media.printer_id)
         if found is not None:
             row,saved=journal.load(identifier)
-            if row['phase']=='complete':return journal.receipt(row,saved)
-            return journal.resume(row,saved)
-        output=snapshot['output'];parents=[r for r in snapshot['facts'] if r['role']=='output_parent' and r['relative_path']]
-        with open_proven_media(root_fd=root_fd,root_identity=identity,guard=guard,lifetime=snapshot['life'],path=snapshot['media'][3],
-            expected=output,parent_facts=parents,ctime=snapshot['op']['published_ctime_ns'],deadline=deadline) as (fd,actual):
-            meta=probe_owned_media(guard,fd,actual,deadline,identifier)
-            frame_plan(recipe,meta['count'])
-            row,saved=journal.admit(identifier,recipe,snapshot,actual)
-        return journal.work(row,saved,meta)
+            result=journal.resume(row,saved)
+        else:
+            output=snapshot['output'];parents=[r for r in snapshot['facts'] if r['role']=='output_parent' and r['relative_path']]
+            with journal.open_media(lifetime=snapshot['life'],path=snapshot['media'][3],
+                expected=output,parent_facts=parents,ctime=snapshot['op']['published_ctime_ns'],with_verify=True) as (fd,actual,verify):
+                meta=journal.probe(fd,actual,identifier)
+                actual=verify(journal.guard)
+                frame_plan(recipe,meta['count'])
+                row,saved=journal.admit(identifier,recipe,snapshot,actual)
+            result=journal.work(row,saved,meta)
+        held=time.monotonic()-started-child_seconds-wait_seconds
+    log.info('Timelapse edit seconds folder=%.3f child=%.3f wait=%.3f runs=%d',held,child_seconds,wait_seconds,runs)
+    return result

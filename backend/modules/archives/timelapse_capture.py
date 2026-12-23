@@ -18,6 +18,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from dataclasses import dataclass
+from queue import SimpleQueue
+from threading import Lock, Thread
 
 import httpx
 from sqlalchemy import text
@@ -209,6 +211,50 @@ def finalize_stale_timelapses():
         log.error('Stale timelapse finalization could not be confirmed')
 
 
+class _Finisher(Thread):
+    """Keep each job pending from admission through completion, including failures."""
+
+    def __init__(self, previous=None):
+        super().__init__(name="timelapse-finisher", daemon=True)
+        # Keep the same queue so main_loop's stop signal also reaches a replacement.
+        self._jobs = SimpleQueue() if previous is None else previous._jobs
+        self._pending = set() if previous is None else previous._pending
+        self._lock = Lock() if previous is None else previous._lock
+
+    def enqueue_encode(self, printer_id, ticket):
+        return self._enqueue(ticket.timelapse_id, ("encode", (printer_id, ticket)))
+
+    def enqueue_sweep(self):
+        return self._enqueue("sweep", ("sweep",))
+
+    def _enqueue(self, key, job):
+        with self._lock:
+            if key in self._pending:
+                return False
+            self._pending.add(key)
+            self._jobs.put((key, job))
+            return True
+
+    def stop(self):
+        self._jobs.put(None)
+
+    def run(self):
+        while (item := self._jobs.get()) is not None:
+            key, job = item
+            try:
+                if job[0] == "sweep":
+                    finalize_stale_timelapses()
+                else:
+                    printer_id, ticket = job[1]
+                    encode_timelapse(ticket.timelapse_id, printer_id=printer_id,
+                                     nonce=ticket.nonce, job_id=ticket.job_id)
+            except Exception:
+                log.warning("Could not finish a timelapse task")
+            finally:
+                with self._lock:
+                    self._pending.remove(key)
+
+
 def main_loop():
     """Main capture loop."""
     TIMELAPSE_DIR.mkdir(parents=True, exist_ok=True)
@@ -228,60 +274,68 @@ def main_loop():
         except Exception:
             log.warning('Could not start the timelapse archive worker')
 
+    finisher = _Finisher()
     try:
-        _capture_loop()
+        finisher.start()
+        _capture_loop(finisher)
     finally:
+        finisher.stop()
         if archive_stop is not None:
             archive_stop.set()
 
 
-def _capture_loop():
+def _capture_pass(active, tick, finisher):
+    with SessionLocal() as session:
+        printers = get_active_printers(session)
+
+        current_keys = set()
+        for printer in printers:
+            job = get_active_job_for_printer(session, printer["id"])
+            if not job:
+                continue
+
+            key = (printer["id"], job["id"])
+            current_keys.add(key)
+
+            ticket = active.get(key)
+            if not ticket:
+                ticket = get_or_create_timelapse(session, printer["id"], job["id"], return_ticket=True)
+                active[key] = ticket
+                tid = ticket.timelapse_id
+                log.info(f"Capturing timelapse {tid} for {printer['name']} (job {job['id']})")
+
+            session.rollback()  # No daemon reader transaction spans camera I/O.
+            capture_frame(printer['id'],ticket.timelapse_id,nonce=ticket.nonce,job_id=ticket.job_id)
+
+    # Queue only immutable tickets after closing the polling session.
+    for key in set(active) - current_keys:
+        ticket = active.pop(key)
+        log.info("Print ended for timelapse %s, requesting encode", ticket.timelapse_id)
+        finisher.enqueue_encode(key[0], ticket)
+
+    # Every 5 minutes, check for stale timelapses (e.g. daemon was restarted).
+    if tick % 10 == 0:
+        finisher.enqueue_sweep()
+
+
+def _capture_loop(finisher):
     active = {}
     tick = 0
     while True:
-        session = None
         try:
-            session = SessionLocal()
-            printers = get_active_printers(session)
-
-            current_keys = set()
-            for printer in printers:
-                job = get_active_job_for_printer(session, printer["id"])
-                if not job:
-                    continue
-
-                key = (printer["id"], job["id"])
-                current_keys.add(key)
-
-                ticket = active.get(key)
-                if not ticket:
-                    ticket = get_or_create_timelapse(session, printer["id"], job["id"], return_ticket=True)
-                    active[key] = ticket
-                    tid = ticket.timelapse_id
-                    log.info(f"Capturing timelapse {tid} for {printer['name']} (job {job['id']})")
-
-                session.rollback()  # No daemon reader transaction spans camera I/O.
-                capture_frame(printer['id'],ticket.timelapse_id,nonce=ticket.nonce,job_id=ticket.job_id)
-
-            # Check for prints that just ended
-            ended = set(active.keys()) - current_keys
-            for key in ended:
-                ticket = active.pop(key)
-                session.rollback()
-                log.info("Print ended for timelapse %s, starting encode",ticket.timelapse_id)
-                encode_timelapse(ticket.timelapse_id,printer_id=key[0],nonce=ticket.nonce,job_id=ticket.job_id)
-
-            # Every 5 minutes, check for stale timelapses (e.g. daemon was restarted)
-            if tick % 10 == 0:
-                finalize_stale_timelapses()
-
+            if not finisher.is_alive():
+                log.warning("The timelapse finisher stopped; starting it again")
+                try:
+                    replacement = _Finisher(finisher)
+                    replacement.start()
+                    finisher = replacement
+                except RuntimeError:
+                    # No thread could be started. Frames are still saved; finished prints wait in the queue.
+                    log.error("Could not start the timelapse finisher")
+            _capture_pass(active, tick, finisher)
         except Exception as e:
             log.error(f"Main loop error: {e}")
-        finally:
-            tick += 1
-            if session is not None:
-                session.close()
-
+        tick += 1
         time.sleep(CAPTURE_INTERVAL)
 
 

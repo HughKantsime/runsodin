@@ -7780,6 +7780,7 @@
   "tl.previous": "Das Ergebnis der letzten Bearbeitung ist unklar",
   "tl.unverified": "Die Identität dieser Aufnahme ist nicht bestätigt. Sie kann nicht gelöscht werden.",
   "tl.slow": "Die Prüfung dieser Aufnahme dauert zu lange. In Kürze erneut versuchen.",
+  "tl.busy": "Diese Aufnahme wird gerade verwendet. Versuchen Sie es gleich noch einmal.",
   "tl.offline": "Diese Aufnahme liegt im Archiv und der Archivordner ist offline.",
   "tl.copy_changed": "Die Archivkopie fehlt oder hat sich geändert.",
   "tl.media_error": "Video nicht verfügbar ({status}). Zugriffsrechte prüfen und erneut versuchen. ODIN kann ältere Aufnahmen ohne erfolgreiche Prüfung nicht abspielen.",

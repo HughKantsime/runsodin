@@ -1,4 +1,5 @@
 """Internal verified MP4-source capability, distinct from JPEG encode authority."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 import fcntl
 import os
@@ -82,7 +83,7 @@ def validate_envelope(record):
     if len(set(record['fds']))!=3:raise ValueError('Derivative descriptors overlap')
     return tuple(record['fds'])
 
-def complete_derivative_transport(group,manifest,*,input_writer,result_reader,source_fd,output_fd,deadline):
+def complete_derivative_transport(group,manifest,*,input_writer,result_reader,source_fd,output_fd,deadline,unlocked=None):
     import json,select,time
     from core.timelapse_derivative_worker import checked_manifest,file_facts
     from core.timelapse_derivative_timing import frame_plan
@@ -95,30 +96,32 @@ def complete_derivative_transport(group,manifest,*,input_writer,result_reader,so
         raise ValueError('Derivative transport source differs')
     encoded=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
     if len(encoded)>8192:raise ValueError('Derivative manifest limit')
-    received=bytearray();offset=0;result=None;completion=None
+    received=bytearray();offset=0;result=None
     try:
-        if not group.arm().worker_started:raise ValueError('Derivative launch unconfirmed')
-        os.set_blocking(input_writer,False);os.set_blocking(result_reader,False)
-        while result is None or offset<len(encoded):
-            remaining=deadline-time.monotonic()
-            if remaining<=0:raise ValueError('Derivative deadline')
-            if os.fstat(output_fd).st_size>32*1024**3:raise ValueError('Derivative output limit')
-            readable,writable,_=select.select([result_reader],[input_writer] if offset<len(encoded) else [],[],min(remaining,.1))
-            if writable:
-                try:offset+=os.write(input_writer,encoded[offset:offset+65536])
-                except BlockingIOError:pass
-            if readable:
-                try:block=os.read(result_reader,8193-len(received))
-                except BlockingIOError:continue
-                if not block:raise ValueError('Derivative result absent')
-                received.extend(block)
-                if len(received)>8192:raise ValueError('Derivative result limit')
-                if received.endswith(b'\n'):
-                    result=json.loads(received)
-                    if offset!=len(encoded):raise ValueError('Premature derivative result')
-        completion=group.wait_worker(deadline)
+        with unlocked() if unlocked is not None else nullcontext():
+            if not group.arm().worker_started:raise ValueError('Derivative launch unconfirmed')
+            os.set_blocking(input_writer,False);os.set_blocking(result_reader,False)
+            while result is None or offset<len(encoded):
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ValueError('Derivative deadline')
+                if os.fstat(output_fd).st_size>32*1024**3:raise ValueError('Derivative output limit')
+                readable,writable,_=select.select([result_reader],[input_writer] if offset<len(encoded) else [],[],min(remaining,.1))
+                if writable:
+                    try:offset+=os.write(input_writer,encoded[offset:offset+65536])
+                    except BlockingIOError:pass
+                if readable:
+                    try:block=os.read(result_reader,8193-len(received))
+                    except BlockingIOError:continue
+                    if not block:raise ValueError('Derivative result absent')
+                    received.extend(block)
+                    if len(received)>8192:raise ValueError('Derivative result limit')
+                    if received.endswith(b'\n'):
+                        result=json.loads(received)
+                        if offset!=len(encoded):raise ValueError('Premature derivative result')
+            completion=group.wait_worker(deadline)
+            if completion is None or not completion.worker_exited_normally:raise ValueError('Derivative completion unconfirmed')
     finally:retirement=group.retire()
-    if completion is None or not completion.worker_exited_normally or not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
+    if not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
         raise ValueError('Derivative completion unconfirmed')
     if type(result) is not dict or set(result)!={'operation_id','recipe','kind','frame_count','source_frame_count','output'}:
         raise ValueError('Derivative result shape')

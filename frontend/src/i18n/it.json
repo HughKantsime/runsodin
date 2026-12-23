@@ -7780,6 +7780,7 @@
   "tl.previous": "L’esito della modifica precedente è incerto",
   "tl.unverified": "L’identità di questa registrazione non è stata verificata. Non puoi eliminarla.",
   "tl.slow": "Il controllo della registrazione sta richiedendo troppo tempo. Riprova tra poco.",
+  "tl.busy": "Questa registrazione è occupata in questo momento. Riprova tra poco.",
   "tl.offline": "Questa registrazione è in archivio e la cartella di archivio è offline.",
   "tl.copy_changed": "La copia in archivio manca o è cambiata.",
   "tl.media_error": "Video non disponibile ({status}). Controlla i permessi e riprova. ODIN non può riprodurre le vecchie registrazioni che non riesce a verificare.",

@@ -20,6 +20,18 @@ export type TimelapseCaptureStatus = {
   will_capture_external_prints: boolean;
 }
 function mediaVersion(etag?: string) { return etag ? `?version=${encodeURIComponent(etag)}` : '' }
+function waitForMedia(seconds: number, signal?: AbortSignal) {
+  return new Promise<void>(resolve => {
+    if (signal?.aborted) return resolve()
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, Math.min(seconds, 2) * 1000)
+    signal?.addEventListener('abort', finish)
+  })
+}
 // ============== Timelapses ==============
 export const timelapses = {
   confirmFolder: async ({ timelapse_id, version }: RecordingFolder, signal: AbortSignal): Promise<void> => {
@@ -80,12 +92,23 @@ export const timelapses = {
     const response = await fetch(`/api/timelapses/${id}/restore`, { method: 'POST', credentials: 'include', signal, headers: { 'If-Match': etag } })
     if (!response.ok) throw await timelapseError(response)
   },
-  checkMedia: async (id: number, signal?: AbortSignal, etag?: string): Promise<void> => {
-    const response = await fetch(`/api/timelapses/${id}/download` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
-    if (response.headers?.get('X-Archive-Error') === 'slow') throw new RequestFallback(t => t('tl.slow'))
-    if (response.headers?.get('X-Archive-Error') === 'offline') throw new RequestFallback(t => t('tl.offline'))
-    if (response.headers?.get('X-Archive-Error') === 'changed') throw new RequestFallback(t => t('tl.copy_changed'))
-    if (!response.ok) throw new RequestFallback(t => t('tl.media_error', { status: response.status }))
+  checkMedia: async (id: number, signal?: AbortSignal, etag?: string, kind: 'download' | 'stream' = 'download'): Promise<void> => {
+    for (let attempt = 1; ; attempt++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const response = await fetch(`/api/timelapses/${id}/${kind}` + mediaVersion(etag), { method: 'HEAD', credentials: 'include', signal })
+      const archiveError = response.headers?.get('X-Archive-Error')
+      if (archiveError === 'slow') throw new RequestFallback(t => t('tl.slow'), 'slow')
+      if (archiveError === 'offline') throw new RequestFallback(t => t('tl.offline'), 'offline')
+      if (archiveError === 'changed') throw new RequestFallback(t => t('tl.copy_changed'), 'changed')
+      if (response.ok) return
+      const retryAfter = response.headers?.get('Retry-After') || ''
+      const seconds = Number(retryAfter)
+      if (response.status !== 503 || !/^\d+$/.test(retryAfter) || seconds < 1 || seconds > 30) {
+        throw new RequestFallback(t => t('tl.media_error', { status: response.status }), 'status')
+      }
+      if (attempt === 4) throw new RequestFallback(t => t('tl.busy'), 'busy')
+      await waitForMedia(seconds, signal)
+    }
   },
   leftovers: (offset = 0): Promise<{ leftovers: (NonNullable<Timelapse['leftovers']>[number] & {
     id: string; timelapse_id: number | null; actor_id: number | null; created_at: string; state: string

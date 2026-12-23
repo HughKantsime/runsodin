@@ -1,4 +1,5 @@
 """Internal typed media descriptors; no arbitrary subprocess descriptor API."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 import fcntl
 import os
@@ -118,7 +119,7 @@ def validate_envelope(record):
     return tuple(record['fds'])
 
 
-def complete_media_transport(group,manifest,*,input_writer,result_reader,namespace_fd,output_fd,private_parent_fd,private_parent_facts,deadline):
+def complete_media_transport(group,manifest,*,input_writer,result_reader,namespace_fd,output_fd,private_parent_fd,private_parent_facts,deadline,unlocked=None):
     """Synchronous transport/verification receipt; caller owns DB phase and all FDs.
 
     No receipt is authority to publish. The caller must recheck current permission.
@@ -142,31 +143,33 @@ def complete_media_transport(group,manifest,*,input_writer,result_reader,namespa
     named=os.stat('output.mp4',dir_fd=private_parent_fd,follow_symlinks=False)
     if (named.st_dev,named.st_ino)!=(capability.facts[2]['device'],capability.facts[2]['inode']):raise ValueError('Private output name differs')
     for fd,role,facts in zip(capability.descriptors,ROLES,capability.facts):validate(fd,role,facts)
-    result=None;completion=None;received=bytearray();offset=0
+    result=None;received=bytearray();offset=0
     try:
-        if not group.arm().worker_started:raise ValueError('Media launch unconfirmed')
-        os.set_blocking(input_writer,False);os.set_blocking(result_reader,False)
-        while result is None or offset<len(encoded):
-            remaining=deadline-time.monotonic()
-            if remaining<=0:raise ValueError('Media transport deadline')
-            readable,writable,_=select.select([result_reader],[input_writer] if offset<len(encoded) else [],[],remaining)
-            if writable:
-                try:offset+=os.write(input_writer,encoded[offset:offset+65536])
-                except BlockingIOError:pass
-            if readable:
-                try:block=os.read(result_reader,8193-len(received))
-                except BlockingIOError:continue
-                if not block:raise ValueError('Media result absent')
-                received.extend(block)
-                if len(received)>8192:raise ValueError('Media result limit')
-                if received.endswith(b'\n'):
-                    result=json.loads(received)
-                    if offset!=len(encoded):raise ValueError('Premature media result')
-        completion=group.wait_worker(deadline)
+        with unlocked() if unlocked is not None else nullcontext():
+            if not group.arm().worker_started:raise ValueError('Media launch unconfirmed')
+            os.set_blocking(input_writer,False);os.set_blocking(result_reader,False)
+            while result is None or offset<len(encoded):
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ValueError('Media transport deadline')
+                readable,writable,_=select.select([result_reader],[input_writer] if offset<len(encoded) else [],[],remaining)
+                if writable:
+                    try:offset+=os.write(input_writer,encoded[offset:offset+65536])
+                    except BlockingIOError:pass
+                if readable:
+                    try:block=os.read(result_reader,8193-len(received))
+                    except BlockingIOError:continue
+                    if not block:raise ValueError('Media result absent')
+                    received.extend(block)
+                    if len(received)>8192:raise ValueError('Media result limit')
+                    if received.endswith(b'\n'):
+                        result=json.loads(received)
+                        if offset!=len(encoded):raise ValueError('Premature media result')
+            completion=group.wait_worker(deadline)
+            if completion is None or not completion.worker_exited_normally:raise ValueError('Media completion unconfirmed')
     finally:
         retirement=group.retire()
-    if (completion is None or not completion.worker_exited_normally or not retirement.group_empty
-            or not retirement.channels_closed or not retirement.media_copies_closed):raise ValueError('Media completion unconfirmed')
+    if not retirement.group_empty or not retirement.channels_closed or not retirement.media_copies_closed:
+        raise ValueError('Media completion unconfirmed')
     if type(result) is not dict or set(result)!= {'operation_id','recipe_version','encode_fps','frame_count','output'}:
         raise ValueError('Media result differs')
     for key,expected in (('operation_id',manifest['operation_id']),('recipe_version',1),('encode_fps',30),('frame_count',len(manifest['frames']))):

@@ -2,15 +2,18 @@ import '../../test/preloadLocales'
 import { I18nProvider } from '../../contexts/I18nContext'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { timelapses } from '../../api/cameras'
+import { RequestFallback } from '../../i18n/requestError'
 import ClassroomManager from './ClassroomManager'
 import ClassesPanel from './ClassesPanel'
 import StudentPortfolio from './StudentPortfolio'
 import AssignmentForm from './AssignmentForm'
-const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), roster: vi.fn(), assignments: vi.fn(), save: vi.fn(), portfolio: vi.fn(), link: vi.fn(), assess: vi.fn(), printers: vi.fn(), canDo: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), roster: vi.fn(), assignments: vi.fn(), save: vi.fn(), portfolio: vi.fn(), link: vi.fn(), assess: vi.fn(), printers: vi.fn(), canDo: vi.fn(), check: vi.fn() }))
 vi.mock('../../api/educationClasses', () => ({ educationClasses: api }))
 vi.mock('../../api', () => ({
+  timelapses: { checkMedia: api.check },
   education: { listCenterPrinters: api.printers },
   classroom: { status: async () => ({ connected: false, state: 'new_state', client_id: '', allowed_domains: '' }) },
 }))
@@ -27,7 +30,7 @@ beforeEach(() => {
   api.printers.mockResolvedValue({ items: [{ printer_id: 9, name: 'Lab printer', state: 'active' }], next_cursor: null })
   api.save.mockResolvedValue(assignment); api.assess.mockResolvedValue({}); api.link.mockResolvedValue({ linked: true, auto_approval: 'manual_review' })
 })
-afterEach(() => { cleanup(); client.clear() })
+afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals() })
 function mount(element: React.ReactElement) { return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>) }
 async function choose() {
   await screen.findByRole('option', { name: 'Design · Fall' }); fireEvent.change(screen.getByLabelText('Select class'), { target: { value: 'c1' } })
@@ -48,6 +51,63 @@ it('shows private student feedback and timelapse without grading controls', asyn
   expect(screen.queryByRole('button', { name: 'Save assessment' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Watch timelapse 8' })); expect(document.querySelector('video')).toHaveAttribute('src', '/api/timelapses/8/stream')
   fireEvent.error(screen.getByAltText('Preview of My gear')); expect(screen.getByText('Thumbnail unavailable')).toBeInTheDocument()
+})
+async function watchRecording() {
+  api.portfolio.mockResolvedValueOnce({ items: [{ ...item, timelapse_ids: [8, 9] }], next_offset: null })
+  const { container } = mount(<StudentPortfolio audience="student" />)
+  fireEvent.click(await screen.findByText('Watch timelapse 8'))
+  return container.querySelector('video')!
+}
+it('retries the same portfolio stream once and keeps the student fallback', async () => {
+  api.check.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+  const first = await watchRecording()
+  await act(async () => { fireEvent.error(first) })
+  expect(api.check).toHaveBeenCalledExactlyOnceWith(8, expect.any(AbortSignal), undefined, 'stream')
+  const retry = document.querySelector('video')!
+  expect(retry).not.toBe(first)
+  expect(retry).toHaveAttribute('src', '/api/timelapses/8/stream')
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.error(retry)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Timelapse unavailable.')
+  expect(document.querySelector('video')).toBe(retry)
+})
+it.each(['403', 'network failure'])('keeps the portfolio access explanation after a %s', async failure => {
+  const fetch = vi.fn()
+  if (failure === '403') fetch.mockResolvedValue(new Response(null, { status: 403 }))
+  else fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+  vi.stubGlobal('fetch', fetch)
+  api.check.mockImplementationOnce(timelapses.checkMedia)
+  fireEvent.error(await watchRecording())
+  expect(await screen.findByRole('alert')).toHaveTextContent('Timelapse unavailable. Access and recording provenance are checked when playing.')
+  expect(screen.queryByText(/Failed to fetch|Media unavailable/)).toBeNull()
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/timelapses/8/stream', expect.objectContaining({ method: 'HEAD' }))
+})
+it.each([8, 9])('clears the busy message and starts a fresh player when choosing recording %i', async id => {
+  const busy = 'This recording is busy right now. Try again in a moment.'
+  api.check.mockRejectedValueOnce(new RequestFallback(t => t('tl.busy'), 'busy'))
+  const first = await watchRecording()
+  fireEvent.error(first)
+  expect(await screen.findByRole('alert')).toHaveTextContent(busy)
+  expect(document.querySelector('video')).toBe(first)
+  fireEvent.click(screen.getByText(`Watch timelapse ${id}`))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(document.querySelector('video')).not.toBe(first)
+  expect(document.querySelector('video')).toHaveAttribute('src', `/api/timelapses/${id}/stream`)
+})
+it.each(['Close video', 'Watch timelapse 9'])('%s aborts the pending portfolio check', async action => {
+  let finish!: () => void
+  api.check.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  fireEvent.error(await watchRecording())
+  const signal = api.check.mock.calls[0][1]
+  expect(signal.aborted).toBe(false)
+  fireEvent.click(screen.getByText(action))
+  expect(signal.aborted).toBe(true)
+  const current = document.querySelector('video')
+  if (action === 'Close video') expect(current).toBeNull()
+  else expect(current).toHaveAttribute('src', '/api/timelapses/9/stream')
+  await act(async () => finish())
+  expect(document.querySelector('video')).toBe(current)
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 it.each([false, true])('links own pending work and handles refusal: %s', async refusal => {
   api.list.mockResolvedValue({ items: [{ ...cls, can_manage: false, can_submit: true }], next_offset: null })

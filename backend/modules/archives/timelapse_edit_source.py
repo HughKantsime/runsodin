@@ -1,13 +1,14 @@
 """DB-closed opening of exact admitted current or durable journal MP4 facts."""
 from contextlib import contextmanager,ExitStack
-import os,time
+import fcntl,os,time
+from core.timelapse_media_errors import RetirementUnavailable
 from core.timelapse_manifest import root_relative_facts, _parts,_parent
 from core.timelapse_publication_validation import STABLE,FILE
 from core.timelapse_media_worker import file_facts
 from modules.archives.timelapse_frame_publication import _directory,_file,_same
 
 @contextmanager
-def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,parent_facts,ctime,deadline):
+def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,parent_facts,ctime,deadline,guard_after=None,with_verify=False):
     """No admission of raw paths: caller must hold current DB/journal authority.
 
     Current media: expected is prior complete operation output, ctime is its
@@ -35,8 +36,10 @@ def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,paren
                 _same({key:getattr(value,key) for key in STABLE},known[relative],STABLE)
             descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
             os.set_inheritable(descriptor,False)
-            def verify():
-                guard.assert_root_identity(root_identity)
+            try:fcntl.flock(descriptor,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except OSError:raise RetirementUnavailable('writer_active') from None
+            def verify(current):
+                current.assert_root_identity(root_identity)
                 actual=file_facts(descriptor,deadline)
                 _same(actual,expected,STABLE+('link_count','byte_count','mtime_ns','digest_sha256'))
                 if actual['ctime_ns']!=ctime:raise ValueError('Edit source ctime differs')
@@ -45,9 +48,11 @@ def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,paren
                     _same(_file(os.stat(leaf,dir_fd=again,follow_symlinks=False),actual['digest_sha256']),actual,FILE)
                 if time.monotonic()>=deadline:raise ValueError('Edit verification deadline')
                 return actual
-            actual=verify()
-            yield descriptor,actual
-            verify()
+            actual=verify(guard)
+            # Fresh edits also need this proof before the admission transaction commits.
+            yield (descriptor,actual,verify) if with_verify else (descriptor,actual)
+            # A child run replaces the folder guard while this file stays open.
+            verify(guard_after() if guard_after is not None else guard)
     finally:
         if descriptor is not None:
             closing,descriptor=descriptor,None

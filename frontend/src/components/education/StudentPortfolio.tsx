@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { useMediaRetry } from '../../hooks/useMediaRetry'
 import { jobStatusLabel } from '../jobs/jobUtils'
 import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
@@ -29,8 +30,8 @@ function PortfolioCard({ item, assessable }: { item: PortfolioItem; assessable: 
   const labels: Record<string, string> = { submitted: t('edu.submitted'), reviewed: t('edu.reviewed'), needs_revision: t('edu.needs_revision'), complete: t('edu.complete') }
   const assessment = !status ? t('edu.not_assessed') : t.locale === 'en' || !Object.prototype.hasOwnProperty.call(labels, status) ? status : labels[status]
   const [imageMissing, setImageMissing] = useState(false)
-  const [playing, setPlaying] = useState<number | null>(null)
-  const [mediaError, setMediaError] = useState(false)
+  const [playing, setPlaying] = useState<{ id: number; epoch: number } | null>(null)
+  const media = useMediaRetry(playing?.id ?? null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const client = useQueryClient()
@@ -41,9 +42,14 @@ function PortfolioCard({ item, assessable }: { item: PortfolioItem; assessable: 
         <p>{t('edu.portfolio_status', { student: item.student_username, print: jobStatusLabel(item.status, t), assessment })}</p></div>
     </div>
     {!assessable && <><p>{t('edu.grade')} {item.grade || t('edu.not_graded')}</p><p className="whitespace-pre-wrap">{item.feedback || t('edu.no_feedback_yet')}</p></>}
-    {item.timelapse_ids.map(id => <Button key={id} variant="secondary" onClick={() => { setPlaying(id); setMediaError(false) }}>{t('edu.watch', { id })}</Button>)}
-    {playing && <div><Button variant="secondary" onClick={() => setPlaying(null)}>{t('edu.close_video')}</Button><video key={playing} className="w-full" controls src={`/api/timelapses/${playing}/stream`} onError={() => setMediaError(true)} />
-      {mediaError && <p role="alert">{t('edu.timelapse_unavailable_access_and_recording_provenance_are')}</p>}</div>}
+    {item.timelapse_ids.map(id => <Button key={id} variant="secondary" onClick={() => {
+      if (playing?.id === id && media.failed) return media.retry()
+      media.reset()
+      setPlaying({ id, epoch: (playing?.epoch ?? 0) + 1 })
+    }}>{t('edu.watch', { id })}</Button>)}
+    {playing && <div><Button variant="secondary" onClick={() => { media.reset(); setPlaying(null) }}>{t('edu.close_video')}</Button>
+      <video key={`${playing.epoch}:${media.reloadKey}`} className="w-full" controls src={`/api/timelapses/${playing.id}/stream`} onError={media.onError} />
+      {media.failed && <p role="alert">{media.error || t('edu.timelapse_unavailable_access_and_recording_provenance_are')}</p>}</div>}
     {assessable && item.assignment_id && <form className="space-y-3" onSubmit={async e => {
       e.preventDefault(); if (pending) return
       const data = new FormData(e.currentTarget)
