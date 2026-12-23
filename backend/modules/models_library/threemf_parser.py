@@ -60,6 +60,11 @@ class FilamentInfo:
     color_stated: bool = True  # False when color is only the display fallback
 
 
+def format_print_time(seconds: int) -> str:
+    hours, minutes = divmod(seconds // 60, 60)
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
 @dataclass
 class PrintFileMetadata:
     filename: str
@@ -78,11 +83,7 @@ class PrintFileMetadata:
     
     def print_time_formatted(self) -> str:
         """Return print time as 'Xh Ym' format."""
-        hours = self.print_time_seconds // 3600
-        minutes = (self.print_time_seconds % 3600) // 60
-        if hours > 0:
-            return f"{hours}h {minutes}m"
-        return f"{minutes}m"
+        return format_print_time(self.print_time_seconds)
     
     def to_dict(self):
         d = asdict(self)

@@ -31,6 +31,7 @@ from modules.models_library.threemf_parser import MAX_FACT_PLATES, MAX_TOTAL_THU
 log = logging.getLogger("odin.api")
 
 FACTS_VERSION = 1
+GCODE_FACTS_VERSION = 2  # Earlier G-code entries lack time and layer height. Keep 3MF caches valid.
 FACTS_EXTENSIONS = frozenset({".3mf", ".gcode", ".bgcode"})
 MAX_PLATE_NUMBER = 9999
 MAX_FACTS_BYTES = 2**20
@@ -217,7 +218,8 @@ def validate_wire(parsed):
 # --------------------------------------------------------------------------- store / read
 
 def _valid_facts(document, file_hash) -> bool:
-    if type(document) is not dict or type(document.get("version")) is not int or document["version"] != FACTS_VERSION:
+    if (type(document) is not dict or type(document.get("version")) is not int
+            or document["version"] not in (FACTS_VERSION, GCODE_FACTS_VERSION)):
         return False
     if document.get("file_hash") != file_hash:
         return False
@@ -227,7 +229,7 @@ def _valid_facts(document, file_hash) -> bool:
                     for p in plates))
 
 
-def store(file_hash, facts: dict) -> dict:
+def store(file_hash, facts: dict, *, version=FACTS_VERSION) -> dict:
     """Write validated facts (the second item of validate_wire). Thumbnails first, facts.json last,
     so a readable facts.json always has its images. Raises ValueError (bad hash/plate) or OSError."""
     directory = entry_dir(file_hash)
@@ -244,7 +246,7 @@ def store(file_hash, facts: dict) -> dict:
                        "print_time_seconds": plate["print_time_seconds"], "weight_grams": plate["weight_grams"],
                        "layer_height": plate["layer_height"], "warnings": plate["warnings"]})
     document = {"status": "available" if plates else "not_available", "reason": None if plates else "not_sliced",
-                "version": FACTS_VERSION, "file_hash": file_hash, "slicer": facts["slicer"],
+                "version": version, "file_hash": file_hash, "slicer": facts["slicer"],
                 "plate_count": len(plates), "plates": plates}
     encoded = json.dumps(document, sort_keys=True, allow_nan=False).encode()
     if len(encoded) > MAX_FACTS_BYTES:
@@ -262,7 +264,8 @@ def store(file_hash, facts: dict) -> dict:
 def mark_unavailable(file_hash, reason: str) -> None:
     directory = entry_dir(file_hash)
     _prepare_directory(directory)
-    _atomic_write(directory, "unavailable.json", json.dumps({"version": FACTS_VERSION, "status": "not_available", "reason": reason}).encode())
+    version = GCODE_FACTS_VERSION if reason == "no_slicer_facts" else FACTS_VERSION
+    _atomic_write(directory, "unavailable.json", json.dumps({"version": version, "status": "not_available", "reason": reason}).encode())
 
 
 UNAVAILABLE_RETRY_SECONDS = 7 * 86400  # a refused file is looked at again after a week (limits change)
@@ -277,7 +280,10 @@ def unavailable_reason(file_hash):
         if raw is None:
             return None
         try:
-            reason = json.loads(raw).get("reason")
+            marker_data = json.loads(raw)
+            reason = marker_data.get("reason")
+            if reason == "no_slicer_facts" and marker_data.get("version") != GCODE_FACTS_VERSION:
+                return None
         except (ValueError, AttributeError):
             reason = None
         wait = FAILED_RETRY_SECONDS if reason in ("failed", "invalid") else UNAVAILABLE_RETRY_SECONDS
@@ -363,7 +369,7 @@ def facts_for_row(row, *, timeout: float = 30):
     return document
 
 
-def facts_result(row, *, timeout=30):
+def facts_result(row, *, timeout=30, refresh_gcode=False):
     """Return (document, reason). Keep project plates that have only pictures."""
     from core.print_payload_snapshot import PayloadChanged, PayloadUnavailable, stage_payload
     from modules.models_library.mesh_isolation import plate_facts_blocking
@@ -380,6 +386,8 @@ def facts_result(row, *, timeout=30):
     if not path.is_file():
         return None, "file_missing"
     cached = read_facts(row.file_hash)
+    if extension != ".3mf" and (refresh_gcode or cached and cached["version"] != GCODE_FACTS_VERSION):
+        cached = None
     if cached is None:
         reason = unavailable_reason(row.file_hash)
         if reason is None:
@@ -393,7 +401,7 @@ def facts_result(row, *, timeout=30):
                         if facts is None:
                             mark_unavailable(row.file_hash, reason)
                         else:
-                            cached = store(row.file_hash, facts)
+                            cached = store(row.file_hash, facts, version=GCODE_FACTS_VERSION)
             except PayloadChanged:
                 return None, "hash_mismatch"
             except PayloadUnavailable:
@@ -408,7 +416,8 @@ def facts_result(row, *, timeout=30):
                 return None, reason
             return None, "parse_refused" if reason in {"too_large", "too_many_members", "facts_too_large"} else "parse_failed"
     if extension != ".3mf" and cached["plates"] and not cached.get("slicer") and not any(
-        p.get("filaments") or p.get("weight_grams") is not None for p in cached["plates"]
+        p.get("filaments") or any(p.get(k) is not None for k in ("weight_grams", "print_time_seconds", "layer_height"))
+        for p in cached["plates"]
     ):
         return None, "no_slicer_facts"
     return (cached, None) if cached["plates"] else (None, "not_sliced")

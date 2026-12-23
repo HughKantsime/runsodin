@@ -18,6 +18,7 @@ from pathlib import Path
 from sqlalchemy.exc import OperationalError
 from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
+from modules.models_library import gcode_facts
 from modules.models_library.library_search import LibraryFilters
 
 from core.budgets import admission_settings, admit_budget
@@ -301,23 +302,15 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             }
 
         else:
-            # --- .gcode / .bgcode path: minimal record, no 3mf parsing ---
+            from modules.models_library.threemf_parser import FileTooLargeError, format_print_time
+
             project_name = filename_stem(file.filename)
             normalized_name = _normalize_model_name(project_name)
             file_id = execute_insert_returning_id(db, """
-                INSERT INTO print_files (
-                    filename, project_name, filaments_json, file_hash, org_id, created_by
-                ) VALUES (
-                    :filename, :project_name, :filaments_json, :file_hash, :org_id, :created_by
-                )
-            """, {
-                "filename": file.filename,
-                "project_name": project_name,
-                "filaments_json": json.dumps([]),
-                "file_hash": file_hash,
-                "org_id": current_user.get("group_id"),
-                "created_by": current_user["id"],
-            })
+                INSERT INTO print_files (filename, project_name, filaments_json, file_hash, org_id, created_by)
+                VALUES (:filename, :project_name, :filaments_json, :file_hash, :org_id, :created_by)
+            """, {"filename": file.filename, "project_name": project_name, "file_hash": file_hash,
+                  "filaments_json": json.dumps([]), "org_id": current_user.get("group_id"), "created_by": current_user["id"]})
 
             # Persist file to disk
             destination = _new_upload_path(file_id, file.filename)
@@ -326,28 +319,26 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 final_created = True
                 with open(tmp_path, "rb") as source:
                     shutil.copyfileobj(source, output)
-            db.execute(text("UPDATE print_files SET stored_path = :p, original_filename = :fn, storage_bytes = :size WHERE id = :id"),
-                       {"p": stored_path, "fn": file.filename, "size": os.path.getsize(tmp_path), "id": file_id})
-
-            # Check for existing model or create new
+            seconds = plate.get("print_time_seconds")
             existing_model = None if target_printer_id is not None else _own_upload_model(db, normalized_name, project_name, current_user.get("group_id"))
-
             if existing_model:
                 model_id = existing_model[0]
-                is_new_model = False
-                db.execute(text("UPDATE print_files SET model_id = :mid WHERE id = :fid"),
-                           {"mid": model_id, "fid": file_id})
             else:
+                material = plate["filaments"][0]["type"] if plate.get("filaments") else None
                 model_id = execute_insert_returning_id(db, """
-                    INSERT INTO models (name, default_filament_type, print_file_id, category, org_id)
-                    VALUES (:name, 'PLA', :print_file_id, 'Uploaded', :org_id)
-                """, {"name": normalized_name, "print_file_id": file_id, "org_id": current_user.get("group_id")})
-                is_new_model = True
-                db.execute(text("UPDATE print_files SET model_id = :mid WHERE id = :fid"),
-                           {"mid": model_id, "fid": file_id})
+                    INSERT INTO models (name, build_time_hours, default_filament_type, print_file_id, category, org_id)
+                    VALUES (:name, :hours, :material, :print_file_id, 'Uploaded', :org_id)
+                """, {"name": normalized_name, "hours": gcode_facts.build_time_hours(seconds), "print_file_id": file_id,
+                      "material": stored_filament_value(material if material != "Unknown" else None),
+                      "org_id": current_user.get("group_id")})
+            db.execute(text("""
+                UPDATE print_files SET stored_path=:path, original_filename=:name, storage_bytes=:size,
+                    model_id=:model, print_time_seconds=:seconds, total_weight_grams=:grams, layer_height=:height
+                WHERE id=:id
+            """), {"path": stored_path, "name": file.filename, "size": os.path.getsize(tmp_path), "model": model_id,
+                   "seconds": seconds, "grams": plate.get("weight_grams"), "height": plate.get("layer_height"), "id": file_id})
 
             # Extract bed/compatibility metadata and persist
-            from modules.models_library.threemf_parser import FileTooLargeError
             try:
                 meta = pfm.extract_print_file_meta(stored_path, ext)
             except (FileTooLargeError, MemoryError):
@@ -387,9 +378,10 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 "display_name": display_names(db, "print_file", [file_id], current_user)[file_id],
                 "filename": file.filename,
                 "project_name": project_name,
-                "print_time_seconds": 0,
-                "print_time_formatted": "0m",
-                "total_weight_grams": None,
+                "print_time_seconds": seconds or 0,
+                "print_time_formatted": format_print_time(seconds or 0),
+                "total_weight_grams": plate.get("weight_grams"),
+                "layer_height": plate.get("layer_height"),
                 "layer_count": None,
                 "filaments": [],
                 "thumbnail_b64": None,
@@ -397,7 +389,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 "quick_print_ready": True,
                 "quick_print_blocked_reason": None,
                 "model_id": model_id,
-                "is_new_model": is_new_model,
+                "is_new_model": existing_model is None,
                 "printer_model": None,
                 "objects": [],
                 "has_mesh": False,
@@ -440,6 +432,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             if mesh_data is None:
                 log.info("3MF mesh preview not produced (refused, too large or too slow)")
             mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
+        else:
+            # write_upload already hashed these bytes. Read optional facts before taking the upload lock.
+            try:
+                _, facts = await run_in_threadpool(gcode_facts.read_facts, tmp_path)
+                plate = facts["plates"][0] if facts else {}
+            except Exception:
+                plate = {}
 
         # Acquire the upload lock, recheck authority and finish the write in one worker.
         return await run_transaction(persist_upload, db, current_user, stage_job)

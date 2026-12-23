@@ -34,6 +34,7 @@
   "GET /api/print-files/plates/backfill": {
     "done": 0,
     "not_available": 0,
+    "skipped": 0,
     "started_at": null,
     "state": "idle",
     "total": 0
