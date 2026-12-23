@@ -83,6 +83,10 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     monkeypatch.delenv('ODIN_ITAR_MODE',raising=False)
     result=mqtt_republish.test_connection('127.0.0.1',port,topic_prefix='synthetic/local/')
     assert result['success'] is True
+    # The call returns once its bytes are handed to the socket; the peer's reader thread can still
+    # be behind. DISCONNECT is the last packet, so wait for it before reading what the peer saw.
+    # Seen once in 120 runs under load on 2026-12-23: PUBLISH not yet in the list (register B261).
+    assert disconnected.wait(timeout=5)
     connects=[body for header,body in packets if header>>4==1]
     assert len(connects)==1 and connects[0][:7]==b'\x00\x04MQTT\x04'
     publications=[(header,body) for header,body in packets if header>>4==3]
@@ -92,7 +96,6 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     assert header&7==0
     payload=json.loads(body[2+size:]);assert payload['source']=='odin'
     assert payload['message']=='Connection test successful'
-    assert disconnected.wait(timeout=2)
     assert any(header>>4==14 for header,body in packets)
 
 def _publish_packets(packets):
