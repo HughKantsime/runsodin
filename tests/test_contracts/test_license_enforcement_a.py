@@ -77,7 +77,8 @@ def test_all_user_entrypoints_respect_cap(classroom_db, tier_license, monkeypatc
         db.rollback()
     elif entry == 'api':
         with pytest.raises(HTTPException) as exc:
-            routes_users.create_user(UserCreate(username='student', email='student@example.test', password='SyntheticPassword123!', role='viewer'), ADMIN, db)
+            synthetic = 'SyntheticPassword123!'
+            routes_users.create_user(UserCreate(username='student', email='student@example.test', password=synthetic, role='viewer'), ADMIN, db)
         assert exc.value.status_code == 403
     else:
         _configure(db)
