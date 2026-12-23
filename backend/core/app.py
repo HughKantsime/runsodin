@@ -295,7 +295,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
                 return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
         return await call_next(request)
 
-    # Outside in: trusted proxy, security headers, CORS, body budget, IP allowlist,
+    # Outside in: in-flight limit, trusted proxy, security headers, CORS, body budget, IP allowlist,
     # audit, controlled responses, licence, auth, idempotency, dry run, trusted host.
     from core.request_body_budget import RequestBodyBudgetMiddleware
     app.add_middleware(RequestBodyBudgetMiddleware)
@@ -651,6 +651,11 @@ def create_app() -> FastAPI:
     _register_http_middleware(app, response_middleware=(ControlledResponseMiddleware, AuditActorMiddleware))
     from core.remote_access import TrustedProxySchemeMiddleware
     app.add_middleware(TrustedProxySchemeMiddleware, trusted=settings.odin_trusted_proxies)
+    from core.middleware.in_flight_limit import InFlightLimitMiddleware, in_flight_settings
+    limit, lease = in_flight_settings()
+    if limit is not None:
+        app.add_middleware(InFlightLimitMiddleware, limit=limit, lease_seconds=lease)
+    log.info("API requests in flight: limit %s, lease %g seconds", limit or "off", lease)
 
     # Static files for branding assets
     static_dir = os.path.join(os.path.dirname(__file__), "..", "static")
