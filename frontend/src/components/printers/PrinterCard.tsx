@@ -9,6 +9,7 @@ import { materialLabel } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
+import { stageLabel } from '../../utils/printStage'
 import { displayState, needsYou, stateNeedsAttention } from '../../utils/fleetCounts'
 import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
@@ -453,7 +454,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
                   </PrinterNumber>
                 )}
                 {stage && (
-                  <span className="text-[var(--brand-primary)]">{stage}</span>
+                  <span className="text-[var(--brand-primary)]">{stageLabel(stage, t)}</span>
                 )}
               </div>
             </div>

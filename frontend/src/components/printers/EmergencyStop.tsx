@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { StopCircle, X, AlertTriangle } from 'lucide-react'
 import PageState from '../ui/PageState'
 import { controlActivity } from '../../utils/printControl'
+import { stageLabel } from '../../utils/printStage'
 import { isOnline } from '../../utils/shared'
 import { PrintControls, PrintControlsProvider, mayControlPrint, usePrintControls } from './PrintControls'
 
@@ -58,7 +59,7 @@ export default function EmergencyStop() {
                     <span className={`text-xs px-2 py-0.5 rounded-md ${
                       isPaused ? 'bg-yellow-900/50 text-yellow-400' : 'bg-green-900/50 text-green-400'
                     }`}>
-                      {!isOnline(printer) ? t('printers.offline') : isPaused ? t('printers.paused') : controlActivity(printer) === 'printing' ? t('jobs.printing') : printer.print_stage || t('printers.idle')}
+                      {!isOnline(printer) ? t('printers.offline') : isPaused ? t('printers.paused') : controlActivity(printer) === 'printing' ? t('jobs.printing') : stageLabel(printer.print_stage, t) || t('printers.idle')}
                     </span>
                   </div>
 

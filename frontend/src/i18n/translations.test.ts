@@ -7,6 +7,8 @@ import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, 
 import { waitingLine } from '../components/jobs/waitingLine'
 import { displayName } from '../utils/displayName'
 import { alertMessage } from '../utils/alertMessage'
+import { stageLabel } from '../utils/printStage'
+import stages from '../utils/printStages.json'
 import type { Alert } from '../types/notification'
 import { durationLabel, getShortName, slotFullName } from '../utils/shared'
 import en from './en.json'
@@ -19,6 +21,33 @@ const catalogs = { en, de, es, it: itCatalog, ja }
 const keys = Object.keys(en)
 const plural = /_(one|other|many)$/
 const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? []
+
+// Stage keys are looked up dynamically. Capture the actual calls for the usage check below.
+const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
+const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
+
+it('keeps the sorted printer stages distinct and translated in every catalogue', () => {
+  expect(stages).toEqual([...new Set(stages)].sort())
+  expect(new Set([...stageKeys, 'stage.numbered']).size).toBe(stages.length + 1)
+  stages.forEach((stage, index) => {
+    const key = stageKeys[index]
+    expect(key).toBe('stage.' + stage.toLowerCase().match(/[a-z0-9]+/g)!.join('_'))
+    expect(en[key]).toBe(stage)
+    for (const catalog of Object.values(catalogs)) expect(catalog[key], key).toBeTruthy()
+  })
+  expect(en['stage.numbered']).toBe('Stage {n}')
+  for (const catalog of Object.values(catalogs)) expect(catalog['stage.numbered']).toContain('{n}')
+})
+
+it('translates only known printer stages and whole stage numbers', () => {
+  const t = translator('de')
+  expect(stageLabel('Auto bed leveling', translator('en'))).toBe('Auto bed leveling')
+  expect(stageLabel('Auto bed leveling', t)).toBe('Automatische Bettnivellierung')
+  expect(stageLabel('Stage 91', t)).toBe('Phase 91')
+  for (const stage of ['Paused: Filament ran out', 'New stage', 'Paused M400', 'Stage 1.5', 'Stage 91 extra', null, '']) {
+    expect(stageLabel(stage, t)).toBe(stage)
+  }
+})
 
 for (const [locale, messages] of Object.entries(catalogs)) {
   it(`${locale} has every message, placeholder and required plural form`, () => {
@@ -216,7 +245,7 @@ it('keeps translated labels out of stored values, identifiers and comparisons', 
 })
 
 it('resolves all literal translation calls and uses every new key', () => {
-  const used = new Set<string>()
+  const used = new Set(stageKeys)
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue
