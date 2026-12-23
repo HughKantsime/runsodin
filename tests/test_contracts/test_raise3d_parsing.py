@@ -63,14 +63,20 @@ def test_report_buckets_progress_without_disclosing_it(value, bucket):
 
 def test_report_limits_field_names_and_rejects_private_values():
     data = {f'field{i:02}': i for i in reversed(range(45))}
-    data.update({'!': 1, 'A' * 41: 1, 'A\n': 1, 'A_session': 1, 'A_abc': 1, 'job_status': 'private.gcode'})
+    # Secrets of eight characters or more: a name or word that CONTAINS one is refused.
+    data.update({'!': 1, 'A' * 41: 1, 'A\n': 1, 'A_sessionvalue': 1, 'A_abcdefgh': 1, 'job_status': 'private.gcode'})
     shape = read_shape('/job/currentjob', 200, {'status': True, 'error': {'code': '1234567890'}, 'data': data},
-                       'session', password='abc')
+                       'sessionvalue', password='abcdefgh')
     assert list(shape['keys']) == [f'field{i:02}' for i in range(40)]
     assert set(shape) == {'keys', 'http', 'data'}
-    for word in ('session', 'a_session', 'abc', 'abc_extra', 'a' * 21, 'bad\n', 'BAD', [], False):
-        shape = read_shape('/printer/runningstatus', 200, {'data': {'running_status': word}}, 'session', password='abc')
+    for word in ('sessionvalue', 'a_sessionvalue', 'abcdefgh', 'abcdefgh_extra', 'a' * 21, 'bad\n', 'BAD', [], False):
+        shape = read_shape('/printer/runningstatus', 200, {'data': {'running_status': word}},
+                           'sessionvalue', password='abcdefgh')
         assert 'running_status' not in shape
+    # A short secret: only a word that IS the secret is refused; an ordinary state word is kept.
+    short = lambda word: read_shape('/printer/runningstatus', 200, {'data': {'running_status': word}}, 'id', password='busy')
+    assert 'running_status' not in short('busy') and 'running_status' not in short('id')
+    assert short('idle')['running_status'] == 'idle'
 
 
 @pytest.mark.parametrize('code,data,kind', [(404, None, 'null'), ('404', [], 'other')])
@@ -83,7 +89,7 @@ def test_report_error_shape(code, data, kind):
 @pytest.mark.parametrize('status,code,allowed', [
     (-1, 0, True), (99, '0001', True), (1, 9999, True),
     (-2, -1, False), (100, 10000, False), ('0', '12345', False), (True, 1.0, False),
-    (37, '1370', False), (68, 1680, False),
+    (37, '37', False), (68, 68, False), (1, '1370', True), (6, 1680, True),
 ])
 def test_report_limits_numbers_and_omits_credentials(status, code, allowed):
     shape = read_shape('/printer/system', 200, {'status': status, 'error': {'code': code}}, '37', password='68')
@@ -91,3 +97,17 @@ def test_report_limits_numbers_and_omits_credentials(status, code, allowed):
         assert shape['envelope_status'] == status and shape['error_code'] == code
     else:
         assert 'envelope_status' not in shape and 'error_code' not in shape
+
+
+def test_a_short_password_does_not_reject_ordinary_values():
+    """An access password such as 1234 sits inside ordinary numbers; only an exact echo counts."""
+    from modules.printers.parsing.raise3d import echoes_credentials
+    reply = {"job_id": 12345, "file_name": "bracket-1234-v2.gcode", "nested": [{"layer": 41234}]}
+    assert not echoes_credentials(reply, "session-value-long", "1234")
+    assert echoes_credentials({"firmware_version": "1234"}, "session-value-long", "1234")
+    assert echoes_credentials({"job_id": 1234}, "session-value-long", "1234")
+    # From eight characters up, a value that contains the secret is an echo.
+    assert echoes_credentials({"note": "x-longpass9-y"}, "session-value-long", "longpass9")
+    assert echoes_credentials({"job_id": "id-session-value-long"}, "session-value-long", "1234")
+    assert not echoes_credentials(reply, "", "")
+

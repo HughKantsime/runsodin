@@ -242,5 +242,5 @@ def test_never_forward_a_session_echoed_as_identity_or_job_name(raise_http):
 
 def test_nested_password_echo_invalidates_identity(raise_http):
     raise_http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {
-        'model': 'Pro3', 'extra': [{'text': 'echo-abc'}]}})
+        'model': 'Pro3', 'extra': [{'text': 'abc'}]}})
     assert printer().get_system() is None

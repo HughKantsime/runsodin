@@ -264,11 +264,11 @@ def test_echoed_credentials_never_leave_the_adapter(world, monkeypatch, case):
     world.monitor.client = module.Raise3DPrinter(HOST, api_key=password)
     world.http.routes['GET', LOGIN] = Reply(200, {'status': 1, 'data': {'token': session}})
     if case == 'firmware':
-        world.http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {'firmware_version': 'v-busy'}})
+        world.http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {'firmware_version': 'busy'}})
     elif case == 'job_id':
         world.report('running', 'running', job_id=int(session))
     elif case == 'envelope':
-        world.http.routes['GET', STATE] = Reply(200, {'status': int(session), 'error': {'code': '1870'}})
+        world.http.routes['GET', STATE] = Reply(200, {'status': int(session), 'error': {'code': session}})
     else:
         world.report(password, 'running')
 

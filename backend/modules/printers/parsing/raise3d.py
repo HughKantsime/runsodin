@@ -59,6 +59,15 @@ def _progress_bucket(value):
     return "other"
 
 
+def _echoed(secret, text):
+    # A short secret (an access password such as 1234) is part of ordinary values (a job id 12345):
+    # looking for it inside every value would reject every reply. Below eight characters only a
+    # value that IS the secret counts; from eight characters up, a value that contains it.
+    if not secret:
+        return False
+    return secret in text if len(secret) >= 8 else secret == text
+
+
 def echoes_credentials(value, session, password):
     """Check even nested reply values without recursing on untrusted JSON."""
     pending = [value]
@@ -70,7 +79,7 @@ def echoes_credentials(value, session, password):
             pending.extend(item)
         elif type(item) in (str, int):
             text = str(item)
-            if (session and session in text) or (password and password in text):
+            if _echoed(session, text) or _echoed(password, text):
                 return True
     return False
 
