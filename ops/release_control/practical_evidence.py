@@ -403,7 +403,10 @@ def _api_load_host(source: Path) -> dict[str, Any]:
     }
 
 
-def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_host: bool = False) -> Path:
+def build_bundle(
+    source_run_dir: Path, expected_sha: str, *, record_api_load_host: bool = False,
+    record_python_exceptions: bool = False,
+) -> Path:
     source = _resolve_source_dir(source_run_dir)
     inventory, content = _inventory(source)
     aggregate_path = source / "result.json"
@@ -447,16 +450,27 @@ def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_hos
         elif decision.get('status') != 'pass':
             raise EvidenceError('EVIDENCE_INVALID', 'npm audit decision is not passing')
     if PIP_DECISION in content:
+        # The promotion verifier's file allowlist omits the build-only audit policy.
+        from .npm_audit_policy import AuditError, strict_json
+
         raw = content[PIP_DECISION]
         try:
-            decision = json.loads(raw)
-        except ValueError as exc:
+            decision = strict_json(raw)
+        except AuditError as exc:
             raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION) from exc
         if not isinstance(decision, dict) or decision.get("status") not in ("pass", "pass_with_exception"):
             raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION)
-        if decision["status"] == "pass_with_exception":
+        matched = decision.get("matched_exceptions")
+        if decision["status"] == "pass":
+            if "exceptions" in decision or "policy_sha256" in decision or matched != []:
+                raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION)
+        else:
+            entries = decision.get("exceptions")
+            if (not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries)
+                    or matched != [entry.get("advisory") for entry in entries]):
+                raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION)
             manifest["python_security_exceptions"] = {
-                "exceptions": decision.get("exceptions"),
+                "exceptions": entries,
                 "raw_audit_sha256": decision.get("raw_audit_sha256"),
                 "policy_sha256": decision.get("policy_sha256"),
                 "decision_sha256": digest_bytes(raw),
@@ -465,6 +479,9 @@ def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_hos
         manifest["api_load_host"] = _api_load_host(source)
     _validate_schema(manifest)
     _semantic_validate(manifest)
+    # Validate the decision and audit binding even when the workflow needs the older manifest.
+    if not record_python_exceptions:
+        manifest.pop("python_security_exceptions", None)
     manifest_bytes = canonical_json(manifest)
     digest = digest_bytes(manifest_bytes)
     html_bytes = _render(manifest, digest)
@@ -527,15 +544,17 @@ def main() -> int:
     build = subparsers.add_parser("build")
     build.add_argument("--source-run-dir", required=True, type=Path)
     build.add_argument("--expected-sha", required=True)
-    # A flag from the workflow, not always on: the workflow and the verifier come from the same
-    # main commit, so a verifier that predates this key never sees it from a newer candidate.
+    # The workflow and verifier come from the same main commit. Workflow flags keep newer
+    # candidates from sending optional keys to a verifier whose closed schema predates them.
     build.add_argument("--record-api-load-host", action="store_true")
+    build.add_argument("--record-python-exceptions", action="store_true")
     verify = subparsers.add_parser("verify")
     verify.add_argument("--evidence-dir", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
-            output = build_bundle(args.source_run_dir, args.expected_sha, record_api_load_host=args.record_api_load_host)
+            output = build_bundle(args.source_run_dir, args.expected_sha, record_api_load_host=args.record_api_load_host,
+                                  record_python_exceptions=args.record_python_exceptions)
             result = verify_bundle(output)
             print(json.dumps({"status": "eligible", "evidence_dir": str(output),
                               "evidence_sha256": result["evidence_sha256"]}, sort_keys=True))
