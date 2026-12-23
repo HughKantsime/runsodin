@@ -6298,7 +6298,6 @@
   "frame.download_failed": "Diagnosedaten konnten nicht heruntergeladen werden",
   "frame.error": "Etwas ist schiefgegangen",
   "frame.page_failed": "Diese Seite konnte nicht geladen werden. Laden Sie die Seite erneut, um es noch einmal zu versuchen.",
-  "frame.unreachable": "ODIN ist nicht erreichbar.",
   "frame.unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
   "frame.hide_trace": "Stacktrace ausblenden",
   "frame.show_trace": "Stacktrace anzeigen",

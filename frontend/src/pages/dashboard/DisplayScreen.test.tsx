@@ -79,6 +79,28 @@ it.each([
   expect(document.querySelector('img')?.getAttribute('src')).toBe(cameras ? '/api/v1/cameras/9/mjpeg?tv_display=4' : undefined)
 })
 
+it('keeps the TV polling through a failed refetch and shows the next answer without reloading', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const reload = vi.fn()
+  vi.stubGlobal('location', { host: location.host, protocol: location.protocol, reload })
+  const respond = wall(false)
+  let reads = 0
+  const fetcher = open('/tv' + fragment, async url => {
+    if (url === '/api/v1/printers?active_only=true') {
+      if (++reads === 2) return new Response(null, { status: 502 })
+      if (reads === 3) return Response.json([{ id: 9, name: 'Updated printer' }])
+    }
+    return respond(url)
+  })
+  expect(await screen.findByText('Wall printer')).toBeVisible()
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Printer data unavailable')
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+  expect(await screen.findByText('Updated printer')).toBeVisible()
+  expect(fetcher.mock.calls.every(([url]) => url.startsWith('/api/'))).toBe(true)
+  expect(reload).not.toHaveBeenCalled()
+})
+
 it('boots the real app in the browser language and keeps live updates on display routes', async () => {
   const root = document.createElement('div')
   root.id = 'root'

@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
+import { StrictMode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import ProtectedRoute from './components/auth/ProtectedRoute'
-import { reloadOnce } from './pageRecovery'
+import { PageLoadError, reloadOnce } from './pageRecovery'
 import { Boundary, Dashboard, Jobs, Visit, warmLink } from './routePages'
 
 const loads = vi.hoisted(() => ({
@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.stubGlobal('requestIdleCallback', idle)
   vi.stubGlobal('cancelIdleCallback', vi.fn())
   vi.stubGlobal('location', { origin: location.origin, reload })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response()))
 })
 afterEach(() => {
   cleanup()
@@ -45,7 +46,6 @@ afterEach(() => {
   sessionStorage.clear()
   vi.restoreAllMocks()
   vi.clearAllMocks()
-  onlineManager.setOnline(true)
 })
 
 function mount(children: React.ReactNode) {
@@ -76,6 +76,7 @@ it.each([{ saveData: true }, { effectiveType: '2g' }, { effectiveType: 'slow-2g'
 )
 
 it('keeps navigation available, waits for the first page, then warms one link at a time until unmount', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
   let finish!: () => void
   let release!: () => void
   loads.dashboard.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
@@ -109,11 +110,14 @@ it('ignores speculative failures, reloads only the mounted route once and offers
   fireEvent.focus(screen.getByText('Jobs'))
   await vi.dynamicImportSettled()
   expect(loads.jobs).toHaveBeenCalledOnce()
+  expect(fetch).not.toHaveBeenCalled()
   expect(reload).not.toHaveBeenCalled()
   view.unmount()
   const first = mount(<Jobs />)
   await waitFor(() => expect(reload).toHaveBeenCalledOnce())
-  expect(sessionStorage.getItem('odin.pageReload.one:/jobs')).toBe('1')
+  expect(fetch).toHaveBeenCalledWith('/index.html', { cache: 'no-store', redirect: 'error', signal: expect.any(AbortSignal) })
+  expect(Object.keys(sessionStorage)).toEqual(['odin.pageReload'])
+  expect(sessionStorage.getItem('odin.pageReload')).toMatch(/^\d+$/)
   first.unmount()
   mount(<Jobs />)
   expect(await screen.findByText('This page could not load. Reload the page to try again.')).toBeVisible()
@@ -123,23 +127,90 @@ it('ignores speculative failures, reloads only the mounted route once and offers
   expect(reload).toHaveBeenCalledTimes(2)
 })
 
-it('shares a reload across addresses, allows a new build and fails closed with blocked storage', () => {
-  reloadOnce('/tv')
-  reloadOnce('/overlay/:printerId')
-  expect(reload).toHaveBeenCalledOnce()
+it('shares a minute across builds and allows recovery again even on a local-only machine', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await reloadOnce()
   vi.stubGlobal('__APP_VERSION__', 'two')
-  reloadOnce('/tv')
+  vi.advanceTimersByTime(10_000)
+  await reloadOnce()
+  expect(reload).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(51_000)
+  await reloadOnce()
   expect(reload).toHaveBeenCalledTimes(2)
-  vi.stubGlobal('sessionStorage', { setItem: () => { throw new Error('Blocked') } })
-  reloadOnce('/jobs')
-  expect(reload).toHaveBeenCalledTimes(2)
+  expect(sessionStorage.getItem('odin.pageReload')).toBe(String(Date.now()))
 })
 
-it('keeps private pages out of the offline shell', () => {
-  onlineManager.setOnline(false)
-  mount(<ProtectedRoute><p>Private data</p></ProtectedRoute>)
-  expect(screen.getByRole('status')).toHaveTextContent('ODIN is not reachable.')
-  expect(screen.queryByText('Private data')).toBeNull()
+it('does not reload twice when two checks finish together', async () => {
+  await Promise.all([reloadOnce(), reloadOnce()])
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it.each(['getItem', 'setItem'] as const)('leaves reload to the user when storage blocks %s', async method => {
+  const blocked = vi.fn(() => { throw new Error('Blocked') })
+  vi.stubGlobal('sessionStorage', { getItem: () => null, [method]: blocked })
+  await reloadOnce()
+  expect(blocked).toHaveBeenCalledOnce()
+  expect(reload).not.toHaveBeenCalled()
+})
+
+function FailedPage(): never {
+  throw new PageLoadError('/jobs')
+}
+
+it.each(['rejection', '502'])('keeps the explanation and manual reload after a server %s', async failure => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  if (failure === '502') vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 502 }))
+  else vi.mocked(fetch).mockRejectedValueOnce(new Error('No answer'))
+  await act(async () => { mount(<FailedPage />) })
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(reload).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+  expect(screen.getByText('This page could not load. Reload the page to try again.')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it.each(['timeout', 'navigation'])('ignores a late server response after %s', async reason => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers()
+  let finish!: (response: Response) => void
+  vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const view = mount(<FailedPage />)
+  const signal = vi.mocked(fetch).mock.calls[0][1]!.signal!
+  vi.advanceTimersByTime(4999)
+  expect(signal.aborted).toBe(false)
+  if (reason === 'navigation') view.unmount()
+  else {
+    vi.advanceTimersByTime(1)
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible()
+  }
+  expect(signal.aborted).toBe(true)
+  await act(async () => { finish(new Response()) })
+  expect(reload).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('still recovers a failed page on initial mount in Strict Mode', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await act(async () => {
+    render(<StrictMode><MemoryRouter><Boundary><FailedPage /></Boundary></MemoryRouter></StrictMode>)
+  })
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('keeps the loading text and offers manual reload only after 15 seconds', () => {
+  vi.useFakeTimers()
+  const pending = new Promise(() => {})
+  function Stalled(): never { throw pending }
+  mount(<Stalled />)
+  act(() => { vi.advanceTimersByTime(14_999) })
+  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+  act(() => { vi.advanceTimersByTime(1) })
+  expect(screen.getByRole('status')).toHaveTextContent('Loading...')
+  expect(reload).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+  expect(reload).toHaveBeenCalledOnce()
 })
 
 it('cancels the fallback timer on leaving the signed-in shell', () => {

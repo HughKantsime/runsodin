@@ -21,6 +21,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- TV dashboards and stream overlays keep checking for updates when ODIN restarts. If a page takes more than 15 seconds to load, you can reload it.
 - TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.
 - A PCTG spool or file is now shown and matched as PCTG. It used to be treated as PC. Models and jobs saved earlier from a PCTG file keep PC until you change their material.
 - Other printers keep recording frames while one recording is being finished.

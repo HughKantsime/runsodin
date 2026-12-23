@@ -6298,7 +6298,6 @@
   "frame.download_failed": "診断データをダウンロードできませんでした",
   "frame.error": "問題が発生しました",
   "frame.page_failed": "このページを読み込めませんでした。ページを再読み込みしてください。",
-  "frame.unreachable": "ODIN に接続できません。",
   "frame.unexpected": "予期しないエラーが発生しました。",
   "frame.hide_trace": "スタックトレースを隠す",
   "frame.show_trace": "スタックトレースを表示",

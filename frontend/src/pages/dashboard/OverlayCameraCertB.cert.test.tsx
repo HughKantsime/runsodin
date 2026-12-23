@@ -37,20 +37,22 @@ test('camera=false hides the camera even with a token', async () => {
   expect(screen.queryByAltText('Camera stream')).toBeNull()
 })
 
-test('a failed refresh reloads the overlay only once without storing its query', async () => {
+test('the overlay keeps polling after a failure and shows the next answer without reloading', async () => {
   const reload = vi.fn()
   vi.stubGlobal('location', { reload })
   vi.useFakeTimers()
   try {
     await act(async () => { mount('/overlay/9?camera=false') })
-    expect(screen.getByTestId('overlay-printer-name')).toBeVisible()
+    expect(screen.getByTestId('overlay-printer-name')).toHaveTextContent('P1S-09')
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Update'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(reload).not.toHaveBeenCalled()
-    vi.mocked(fetch).mockRejectedValue(new Error('Update'))
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
-    expect(reload).toHaveBeenCalledOnce()
-    expect(Object.keys(sessionStorage)).toEqual([expect.stringMatching(/:\/overlay\/:printerId$/)])
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...wire.overlay, printer_name: 'Updated printer' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByTestId('overlay-printer-name')).toHaveTextContent('Updated printer')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(reload).not.toHaveBeenCalled()
   } finally {
-    sessionStorage.clear()
     vi.useRealTimers()
   }
 })

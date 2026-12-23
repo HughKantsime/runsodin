@@ -31,7 +31,7 @@ it.each(['de-abc123.js', 'Jobs-abc123.js'])('caches a requested chunk %s and ser
   expect(await get()).toBe(cached)
   expect(cache.match).toHaveBeenLastCalledWith(request)
 })
-it.each(['/api/jobs.js', '/?oidc_code=a', '/?oidc_code=', '/?error=x', '/login?oidc_code=a'])('bypasses cache for %s', path => {
+it.each(['/index.html', '/api/jobs.js', '/?oidc_code=a', '/?oidc_code=', '/?error=x', '/login?oidc_code=a'])('bypasses cache for %s', path => {
   const { listeners, caches } = worker()
   const respondWith = vi.fn()
   listeners.fetch({ request: { url: `https://odin.test${path}`, method: 'GET' }, respondWith })

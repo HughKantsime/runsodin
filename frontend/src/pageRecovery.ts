@@ -1,15 +1,27 @@
-// Store only route templates. Display links, camera tokens and serials never
-// belong in storage. All failures in this tab share one reload per build.
-export function reloadOnce(address: string) {
-  if (!navigator.onLine) return
-  const build = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
-  const prefix = 'odin.pageReload.' + build + ':'
+// Share the cooldown across pages and builds without storing any part of the URL.
+const reloadKey = 'odin.pageReload'
+
+function recentlyReloaded() {
+  const last = sessionStorage.getItem(reloadKey)
+  return last !== null && Date.now() - Number(last) < 60_000
+}
+
+export async function reloadOnce(controller = new AbortController()) {
+  const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
-    if (Object.keys(sessionStorage).some(key => key.startsWith(prefix))) return
-    sessionStorage.setItem(prefix + address, '1')
+    if (recentlyReloaded()) return
+    const { signal } = controller
+    // The SPA route only supports GET. Its explicit filename also bypasses
+    // the service worker's offline fallback for /.
+    const response = await fetch('/index.html', { cache: 'no-store', redirect: 'error', signal })
+    // Another failure may have recovered while this request was in flight.
+    if (!response.ok || signal.aborted || recentlyReloaded()) return
+    sessionStorage.setItem(reloadKey, String(Date.now()))
   } catch {
-    // Without a durable marker an automatic reload could loop.
+    // Leave manual reload available if the server or storage is unavailable.
     return
+  } finally {
+    window.clearTimeout(timeout)
   }
   window.location.reload()
 }

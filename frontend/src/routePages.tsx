@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, type ComponentType, type ReactNode, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode, type SyntheticEvent } from 'react'
 import { useIsFetching } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/shared/ErrorBoundary'
+import Button from './components/ui/Button'
 import { useTranslation } from './contexts/I18nContext'
 import { PageLoadError } from './pageRecovery'
 
@@ -57,7 +58,7 @@ export const SettleQueue = page('/archives/settle', () => import('./pages/archiv
 
 function canPrefetch() {
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
-  return navigator.onLine && !connection?.saveData && !['2g', 'slow-2g'].includes(connection?.effectiveType)
+  return !connection?.saveData && !['2g', 'slow-2g'].includes(connection?.effectiveType)
 }
 
 export function warmLink(event: SyntheticEvent) {
@@ -96,7 +97,15 @@ function WarmMenu() {
 
 function Loading() {
   const { t } = useTranslation()
-  return <p role="status" className="min-h-[50vh] p-4">{t('common.loading')}</p>
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return <div className="min-h-[50vh] space-y-4 p-4">
+    <p role="status">{t('common.loading')}</p>
+    {slow && <Button onClick={() => window.location.reload()}>{t('frame.reload')}</Button>}
+  </div>
 }
 
 export function Boundary({ children, warmMenu = false }: { children: ReactNode; warmMenu?: boolean }) {
