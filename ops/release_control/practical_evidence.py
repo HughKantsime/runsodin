@@ -39,6 +39,8 @@ MAX_CONTRACT_REPORT_BYTES = 32 * 1024 * 1024
 MAX_FILE_COUNT = 4096
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
 API_LOAD_RESULT = "native/edu-readiness/api_load.json"
+PIP_DECISION = "native/security/pip-audit-decision.json"
+INVALID_PIP_DECISION = "pip audit decision is not passing"
 LEGACY_ZERO_COUNT_RUNS = {"local-20260914T231641Z"}
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,39}$")
@@ -122,6 +124,8 @@ def _validate_schema(payload: dict[str, Any], schema_path: Path = SCHEMA_PATH) -
         key=lambda item: list(item.path),
     )
     if errors:
+        if errors[0].path and errors[0].path[0] == "python_security_exceptions":
+            raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION)
         raise EvidenceError("EVIDENCE_INVALID", errors[0].message)
 
 
@@ -359,6 +363,19 @@ def _semantic_validate(manifest: dict[str, Any]) -> None:
     if paths != sorted(set(paths)):
         raise EvidenceError("EVIDENCE_INVALID", "file inventory paths are not unique and sorted")
     digests = {item["path"]: item["sha256"] for item in manifest["files"]}
+    python_exceptions = manifest.get("python_security_exceptions")
+    if python_exceptions:
+        now = datetime.now(timezone.utc)
+        for entry in python_exceptions["exceptions"]:
+            try:
+                expires = datetime.fromisoformat(entry["expires_at"].upper())
+            except ValueError as exc:
+                raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION) from exc
+            if now >= expires:
+                raise EvidenceError("SECURITY_EXCEPTION_EXPIRED", "Python dependency exception expired")
+        if (digests.get(PIP_DECISION) != python_exceptions["decision_sha256"]
+                or digests.get("native/security/pip-audit.json") != python_exceptions["raw_audit_sha256"]):
+            raise EvidenceError("EVIDENCE_INVALID", "Security exception is not bound to audit evidence")
     if digests.get("result.json") != manifest["aggregate"]["result_sha256"]:
         raise EvidenceError("EVIDENCE_INVALID", "aggregate digest is not in inventory")
     for component in manifest["components"]:
@@ -388,7 +405,7 @@ def _api_load_host(source: Path) -> dict[str, Any]:
 
 def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_host: bool = False) -> Path:
     source = _resolve_source_dir(source_run_dir)
-    inventory, _ = _inventory(source)
+    inventory, content = _inventory(source)
     aggregate_path = source / "result.json"
     aggregate = _json(aggregate_path)
     try:
@@ -429,6 +446,21 @@ def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_hos
             manifest['security_exception']['decision_sha256'] = digest_bytes(_safe_read(decision_path))
         elif decision.get('status') != 'pass':
             raise EvidenceError('EVIDENCE_INVALID', 'npm audit decision is not passing')
+    if PIP_DECISION in content:
+        raw = content[PIP_DECISION]
+        try:
+            decision = json.loads(raw)
+        except ValueError as exc:
+            raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION) from exc
+        if not isinstance(decision, dict) or decision.get("status") not in ("pass", "pass_with_exception"):
+            raise EvidenceError("EVIDENCE_INVALID", INVALID_PIP_DECISION)
+        if decision["status"] == "pass_with_exception":
+            manifest["python_security_exceptions"] = {
+                "exceptions": decision.get("exceptions"),
+                "raw_audit_sha256": decision.get("raw_audit_sha256"),
+                "policy_sha256": decision.get("policy_sha256"),
+                "decision_sha256": digest_bytes(raw),
+            }
     if record_api_load_host:
         manifest["api_load_host"] = _api_load_host(source)
     _validate_schema(manifest)
@@ -446,6 +478,14 @@ def build_bundle(source_run_dir: Path, expected_sha: str, *, record_api_load_hos
         notice = ('<p><strong>Accepted build-only security exception: GHSA-vfj7-8cjw-p6xm. '
                   'Not vulnerability-free. Expires 2026-10-19T00:00:00Z.</strong></p>')
         html_bytes = html_bytes.replace(b'</body>', notice.encode() + b'</body>')
+    notices = []
+    for entry in manifest.get("python_security_exceptions", {}).get("exceptions", []):
+        notice = (f"Accepted Python dependency exception: {entry['advisory']} "
+                  f"({entry['package']} {', '.join(entry['versions'])}). Not vulnerability-free. "
+                  f"Approved by {entry['approved_by']} on {entry['approved_on']}. Expires {entry['expires_at']}.")
+        notices.append(f"<p>{html.escape(notice)}</p>")
+    if notices:
+        html_bytes = html_bytes.replace(b"</body>", "".join(notices).encode() + b"</body>")
     _privacy_check(manifest_bytes, "manifest.json")
     _privacy_check(html_bytes, "index.html")
     with tempfile.TemporaryDirectory(prefix=".evidence-", dir=source) as temporary:

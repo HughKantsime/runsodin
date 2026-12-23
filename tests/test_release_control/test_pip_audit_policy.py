@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import shlex
 import subprocess
 import sys
@@ -158,16 +159,18 @@ def test_clean_decision(monkeypatch, root):
     result, decision = run_audit(monkeypatch, root, CLEAN, 0)
     assert result == 0 and decision['status'] == 'pass'
     assert decision['matched_exceptions'] == [] and decision['raw_audit_sha256'] == policy.digest(CLEAN)
+    assert 'exceptions' not in decision and 'policy_sha256' not in decision
 
 
 def test_every_finding_needs_its_own_live_exception(monkeypatch, root, exception):
     other = dict(exception, advisory='GHSA-2222-3333-4444', aliases=[], unused_symbol='OtherSymbol')
     report = json.loads(PILLOW)
     report['dependencies'][0]['vulns'].append({'id': other['advisory'], 'fix_versions': []})
-    monkeypatch.setattr(policy, 'EXCEPTIONS', [exception, other])
+    monkeypatch.setattr(policy, 'EXCEPTIONS', [other, exception])
     result, decision = run_audit(monkeypatch, root, json.dumps(report).encode(), 1)
     assert result == 0 and decision['status'] == 'pass_with_exception'
     assert decision['matched_exceptions'] == [exception['advisory'], other['advisory']]
+    assert [entry['advisory'] for entry in decision['exceptions']] == decision['matched_exceptions']
 
 
 @pytest.mark.parametrize('approved', [False, True])
@@ -177,6 +180,12 @@ def test_decision_and_table_preserve_the_finding(monkeypatch, root, capsys, exce
     assert result == (0 if approved else 1)
     assert decision['status'] == ('pass_with_exception' if approved else 'fail')
     assert decision['matched_exceptions'] == ([exception['advisory']] if approved else [])
+    if approved:
+        assert decision['exceptions'] == [{
+            'advisory': 'GHSA-rr9w-vmjp-9cg9', 'package': 'pillow', 'versions': ['13.0.0'],
+            'expires_at': '2027-01-21T00:00:00Z', 'approved_by': 'Test owner', 'approved_on': '2026-12-22',
+        }]
+        assert decision['policy_sha256'] == policy.digest(Path(policy.__file__).read_bytes())
     assert decision['reason'] and decision['pip_exit_code'] == 1
     assert (root / 'pip-audit.json').read_bytes() == PILLOW
     assert decision['raw_audit_sha256'] == policy.digest(PILLOW)

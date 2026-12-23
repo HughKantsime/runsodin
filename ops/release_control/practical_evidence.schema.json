@@ -33,6 +33,30 @@
         "decision_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }
     },
+    "python_security_exceptions": {
+      "type": "object", "additionalProperties": false,
+      "required": ["exceptions", "raw_audit_sha256", "policy_sha256", "decision_sha256"],
+      "properties": {
+        "exceptions": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["advisory", "package", "versions", "expires_at", "approved_by", "approved_on"],
+            "properties": {
+              "advisory": {"type": "string", "pattern": "^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$", "maxLength": 19},
+              "package": {"type": "string", "pattern": "\\S"},
+              "versions": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}},
+              "expires_at": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"},
+              "approved_by": {"type": "string", "pattern": "\\S"},
+              "approved_on": {"type": "string", "format": "date"}
+            }
+          }
+        },
+        "raw_audit_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+        "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+        "decision_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64}
+      }
+    },
     "schema_version": {"const": 1},
     "status": {"const": "eligible"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{2,96}$"},
