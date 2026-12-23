@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from core.base import AlertType
 from core.schema import bootstrap
-from core.schema.migrator import MigrationError, apply_python_migration
+from core.schema.migrator import MigrationError, _recorded, apply_python_migration
 from modules.notifications.schemas import AlertTypeEnum
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
@@ -41,15 +41,58 @@ def snapshot(db):
     return preferences, webhooks, hooks, history
 
 
-@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
-def test_upgrade_and_repeat(native_engine, monkeypatch):
-    engine = native_engine
+def bootstrap_before_108(engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(migration, "prepare_enum", lambda db: None)
         patch.setattr(bootstrap, "apply_python_migration",
                       lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
         assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:107-plug-energy-source"
 
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_restart_after_enum_commit_before_108(native_engine, monkeypatch):
+    engine = native_engine
+    bootstrap_before_108(engine, monkeypatch)
+    with engine.begin() as db:
+        migration.started.validate(db)
+        assert _recorded(db, migration.started.MIGRATION_ID)
+        db.exec_driver_sql("INSERT INTO users(id,username,password_hash,role,is_active) "
+                           "VALUES(1,'admin','fixture','admin',TRUE)")
+        db.exec_driver_sql("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push,email,threshold_value) "
+                           "VALUES(1,'maintenance_overdue',FALSE,TRUE,TRUE,7)")
+        db.exec_driver_sql("""INSERT INTO webhooks(name,url,alert_types)
+                              VALUES('Hook','https://example.test','["maintenance_overdue"]')""")
+        before = snapshot(db)
+
+    # Simulate losing the process after PostgreSQL commits the label but before the data transaction.
+    with engine.begin() as db:
+        migration.prepare_enum(db)
+    with engine.connect() as db:
+        assert migration.offline.shape(db) == migration.CURRENT
+        assert _recorded(db, migration.MIGRATION_ID) is None
+        assert snapshot(db) == before
+
+    first = bootstrap.bootstrap_database(engine)
+    assert first["applied"] == [migration.MIGRATION_ID]
+    with engine.connect() as db:
+        assert _recorded(db, migration.MIGRATION_ID)
+        after = snapshot(db)
+        original, copied = after[0]
+        assert original == before[0][0]
+        assert copied[1:] == (1, "system", False, True, True, 7)
+        assert list(map(json.loads, after[1])) == [["maintenance_overdue", "system"]]
+
+    second = bootstrap.bootstrap_database(engine)
+    assert second["applied"] == [] and first["schema_fingerprint"] == second["schema_fingerprint"]
+    with engine.connect() as db:
+        assert snapshot(db) == after
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_upgrade_and_repeat(native_engine, monkeypatch):
+    engine = native_engine
+    bootstrap_before_108(engine, monkeypatch)
     unchanged = [None, "", "[]", '["all"]', '["ALL","maintenance_overdue"]', '["system","maintenance_overdue"]',
                  '["printer_error"]', "null", "broken", '"maintenance_overdue"', '["maintenance_overdue",null]']
     with engine.begin() as db:

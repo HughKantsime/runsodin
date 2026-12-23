@@ -54,6 +54,48 @@ def test_system_alert_list_and_partial_preference_defaults(wire_app, notif_env):
         assert row["alert_type"] == "system" and row["metadata_json"]["kind"] == "disk_space_low"
 
 
+def test_system_only_webhook_round_trip(wire_app):
+    client, _ = wire_app
+    created = client.post("/webhooks", json={
+        "name": "System alerts", "url": "https://example.test/hook", "webhook_type": "generic",
+        "alert_types": ["system"],
+    })
+    assert created.status_code == 200
+    response = client.get("/webhooks")
+    assert response.status_code == 200
+    hook, = response.json()
+    assert json.loads(hook["alert_types"]) == ["system"]
+
+
+def test_system_automation_event_and_hook_round_trip(wire_app):
+    from modules.notifications.routes import automation
+
+    client, _ = wire_app
+    client.app.include_router(automation.router)
+    events = client.get("/automation/events")
+    assert events.status_code == 200
+    assert "system" in [row["event"] for row in events.json()]
+    created = client.post("/automation/hooks", json={
+        "target_url": "https://example.test/automation", "events": ["system"],
+    })
+    assert created.status_code == 201
+    response = client.get(f"/automation/hooks/{created.json()['id']}")
+    assert response.status_code == 200
+    assert response.json()["events"] == ["system"]
+
+
+def test_system_preference_round_trip(wire_app):
+    client, user = wire_app
+    preference = {"alert_type": "system", "in_app": False, "browser_push": True, "email": True}
+    saved = client.put("/alert-preferences", json={"preferences": [preference]})
+    assert saved.status_code == 200
+    response = client.get("/alert-preferences")
+    assert response.status_code == 200
+    row, = [item for item in response.json() if item["alert_type"] == "system"]
+    assert row["id"] > 0 and row["user_id"] == user["id"]
+    assert {key: row[key] for key in preference} == preference
+
+
 def test_upgraded_and_system_only_webhooks(notif_env, monkeypatch):
     db = notif_env
     # Global destinations only receive events from printers outside organizations.
