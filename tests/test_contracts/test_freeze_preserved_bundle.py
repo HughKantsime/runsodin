@@ -109,6 +109,16 @@ def test_released090_controls_reproduce_four_migrations_on_the_086_base():
     assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
 
 
+def test_released104_controls_reproduce_fourteen_migrations_on_the_090_base():
+    manifest = freeze.base_manifest(104)
+    frozen = freeze.control_files(manifest, 104, 90, migration='python:104-timelapse-removal')
+    for name, raw in frozen.items():
+        assert raw == (freeze.SCHEMA / 'preserved104' / name).read_bytes()
+    additions = sorted(set(manifest['ledger_ids']) - set(freeze.base_manifest(90)['ledger_ids']))
+    assert len(additions) == 14 and additions[0] == 'python:091-timelapse-frame-retirement'
+    assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
+
+
 @pytest.mark.parametrize('anchor', ["'PYTHONDONTWRITEBYTECODE':'1'}", "prefix='preserved066-parent-')"])
 @pytest.mark.parametrize('copies', [0, 2])
 def test_future_wrapper_requires_each_anchor_once(monkeypatch, anchor, copies):

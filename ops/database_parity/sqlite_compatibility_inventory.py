@@ -561,6 +561,7 @@ PRESERVED_BUNDLES = (
     BACKEND / "core/schema/preserved066/overlay",
     BACKEND / "core/schema/preserved086/overlay",
     BACKEND / "core/schema/preserved090/overlay",
+    BACKEND / "core/schema/preserved104/overlay",
 )
 
 
