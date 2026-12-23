@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, text
 from modules.printers.kobra_s1 import parse_ace, parse_header, build_payload, S1Refusal, verify_mapping
 from modules.printers.adapters.moonraker import MoonrakerPrinter
 from modules.printers.dispatch_support import is_kobra_s1, dispatch_unsupported_reason, automatic_dispatch_unsupported_reason
+from tests.test_contracts.test_spool_rfid_identity import identity_engine, postgres_server
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'backend/tests/fixtures/kobra_s1'
 HUB = json.loads((FIXTURES / 'filament_hub.json').read_text())['result']['status']['filament_hub']
@@ -153,12 +154,13 @@ def test_ace_keeps_a_slot_edit_across_repeated_and_unrelated_reports(inventory):
     with Session(inventory) as db:
         update_filament_slot(1, 2, FilamentSlotUpdate(filament_type='PETG', color='White', color_hex='FFFFFF'), actor, db)
     with inventory.begin() as c:
-        c.execute(text("UPDATE filament_slots SET loaded_at='2026-10-01 00:00:00'"))
+        reset = text("UPDATE filament_slots SET loaded_at='2026-10-01 00:00:00'")
         rows = text('SELECT * FROM filament_slots WHERE printer_id=1 ORDER BY slot_number')
-        before = c.execute(rows).all()
         # The correction stays; loaded_at still moves, because readers use it as "confirmed by the printer at".
         kept = lambda found: [{k: v for k, v in row._mapping.items() if k != 'loaded_at'} for row in found]
         for _ in range(11):
+            c.execute(reset)
+            before = c.execute(rows).all()
             sync_ace_inventory(c, 1, ace)
             now = c.execute(rows).all()
             assert kept(now) == kept(before)
@@ -166,15 +168,54 @@ def test_ace_keeps_a_slot_edit_across_repeated_and_unrelated_reports(inventory):
         ace['temperature'] = 35
         ace['slots'][0]['color_hex'] = '112233'
         ace['slots'].reverse()
+        c.execute(reset)
         sync_ace_inventory(c, 1, ace)
         after = c.execute(rows).all()
-        assert after[0].color_hex == '112233' and after[0].loaded_at != before[0].loaded_at
+        assert after[0].color_hex == '112233'
+        assert after[0].loaded_at != before[0].loaded_at
         assert kept(after[1:]) == kept(before[1:])
         assert json.loads(c.execute(text('SELECT ace_status FROM printers WHERE id=1')).scalar_one()) == ace
     with Session(inventory) as db:
         facts = preview(db, json.dumps([dict(slot=1, type='PETG', color='#FFFFFF')]), 1, actor)
         assert facts['available'][1]['color'] == 'White'
         assert facts['suggested_mapping'] == [dict(source_slot=1, target_slot=2, confidence='exact')]
+
+
+@pytest.mark.parametrize('status', ['feeding', 'runout'])
+def test_ace_correction_survives_return_to_ready(inventory, status):
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    hub = copy.deepcopy(HUB)
+    row = text('SELECT filament_type,color_hex,color FROM filament_slots WHERE id=1')
+    with inventory.begin() as c:
+        sync_ace_inventory(c, 1, parse_ace(hub))
+        c.execute(text("UPDATE filament_slots SET filament_type='PETG',color_hex='FFFFFF',color='White' WHERE id=1"))
+        hub['filament_hubs'][0]['slots'][0]['status'] = status
+        transient = parse_ace(hub)
+        assert transient['slots'][0]['status'] == ('unknown' if status == 'feeding' else 'runout')
+        sync_ace_inventory(c, 1, transient)
+        assert c.execute(row).one() == ('PETG', 'FFFFFF', 'White')
+        sync_ace_inventory(c, 1, parse_ace(HUB))
+        assert c.execute(row).one() == ('PETG', 'FFFFFF', 'White')
+
+
+@pytest.mark.parametrize('identity_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_ace_compares_previous_report_per_slot(identity_engine):
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    ace = parse_ace(HUB)
+    with identity_engine.begin() as c:
+        c.execute(text("INSERT INTO printers(id,name,api_type,model) VALUES(1,'Fixture','moonraker','Kobra S1')"))
+        sync_ace_inventory(c, 1, ace)
+    with identity_engine.begin() as c:
+        c.execute(text("UPDATE filament_slots SET color_hex='FFFFFF' WHERE printer_id=1 AND slot_number IN (1,2)"))
+    with identity_engine.begin() as c:
+        assert json.loads(c.execute(text('SELECT ace_status FROM printers WHERE id=1')).scalar_one()) == ace
+        ace['slots'][1]['color_hex'] = '112233'
+        sync_ace_inventory(c, 1, ace)
+        colors = c.execute(text('SELECT color_hex FROM filament_slots WHERE printer_id=1 ORDER BY slot_number')).scalars().all()
+        assert colors[0] == 'FFFFFF'
+        assert colors[1] == '112233'
 
 
 def test_ace_slot_changes_and_repeated_clears(inventory):

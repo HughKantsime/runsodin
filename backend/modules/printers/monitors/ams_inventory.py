@@ -274,6 +274,12 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False, layout=None):
     return len(trays)
 
 
+def _ace_slot_reading(slot):
+    # Feeding or running out can change the status without changing the spool.
+    cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
+    return cleared, slot['type'], slot['color_hex']
+
+
 def _previous_ace_slots(report):
     slots = (display_object(report) or {}).get('slots')
     if not isinstance(slots, list):
@@ -286,7 +292,7 @@ def _previous_ace_slots(report):
         if index in previous or not {'status', 'type', 'color_hex'} <= slot.keys():
             previous[index] = None  # Ambiguous or incomplete, so take the new reading.
         else:
-            previous[index] = (slot['status'], slot['type'], slot['color_hex'])
+            previous[index] = _ace_slot_reading(slot)
     return previous
 
 
@@ -305,15 +311,15 @@ def sync_ace_inventory(conn, printer_id, ace, *, overwrite=False):
         # Keep the last load on runout, even if the hub omits the material.
         # After reload ODIN cannot tell whether the same spool came back, so it keeps the binding.
         # Clearing it or a moving slot would change the dispatch configuration key.
-        cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
+        reading = _ace_slot_reading(slot)
+        cleared = reading[0]
         settled = cleared or slot['status'] == 'ready'
         existing = conn.execute(text('SELECT filament_type,color_hex,color FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
                                 dict(pid=printer_id, sn=slot['index'] + 1)).first()
         if existing:
             if not settled:
                 continue
-            if (not cleared and not overwrite
-                    and previous.get(slot['index']) == (slot['status'], slot['type'], slot['color_hex'])):
+            if not cleared and not overwrite and previous.get(slot['index']) == reading:
                 # Compare reports, not the saved row: the operator may have corrected it.
                 # loaded_at still moves: readers use it as "the printer confirmed this slot at"
                 # (completion_summary asks for a reading newer than the print's end).
