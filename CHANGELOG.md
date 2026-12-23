@@ -25,6 +25,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The Timeline shows a print that came from the queue as one bar, at the time it really started. It was drawn twice, with two overlapping names.
 - The Jobs page shows the order number on jobs that belong to an order. It showed a dash before.
 - ODIN ignores old energy reports replayed when it reconnects to MQTT. Changing the plug type, broker or energy topic clears the previous reading.
 - ODIN now tells your MQTT broker when it disconnects after a settings change, so the broker no longer logs an unexpected disconnect.

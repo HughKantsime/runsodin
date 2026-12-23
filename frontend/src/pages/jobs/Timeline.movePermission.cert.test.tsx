@@ -58,6 +58,34 @@ it('operator (granted timeline.move by default) can drag a scheduled job', async
   expect(block.querySelector('div, p, button')).toBeNull()
 })
 
+it.each(['desktop', 'mobile'])('keeps a running retry distinct from its earlier attempt on %s and opens the queue job without Move', async surface => {
+  await signIn(wire.me_operator, wire.permissions)
+  const running = { ...wire.timeline.slots.find(s => s.job_id === 204)!, mqtt_job_id: 304,
+    start: '2026-10-12T06:15:00', end: '2026-10-12T09:45:00' }
+  // Print IDs and queue IDs come from separate tables and can coincide.
+  const earlier = { ...running, job_id: null, mqtt_job_id: 204, display_name: 'Earlier attempt', status: 'failed',
+    start: '2026-10-12T05:00:00', end: '2026-10-12T06:00:00' }
+  api.timeline.mockResolvedValue({ ...wire.timeline, slots: [running, earlier] })
+  const errors = vi.spyOn(console, 'error')
+  try {
+    const view = mount()
+    await screen.findAllByText('CertC printing')
+    const region = view.container.querySelector<HTMLElement>(surface === 'desktop' ? '.timeline-grid[data-printer-id="9"]' : '.md\\:hidden')!
+    const block = within(region).getByRole('button', { name: /CertC printing/ })
+    expect(within(region).getByRole('button', { name: /Earlier attempt/ })).toBeInTheDocument()
+    expect(errors.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(false)
+    expect(block).not.toHaveClass('cursor-grab')
+    if (surface === 'desktop') expect(block).toHaveStyle({ left: '500px', width: '278px' })
+    else expect(block).toHaveTextContent('06:15')
+    fireEvent.click(block, { detail: 1 })
+    await screen.findByText('Priority')
+    expect(api.get).toHaveBeenCalledWith(204)
+    expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+  } finally {
+    errors.mockRestore()
+  }
+})
+
 it('clips unavailable time to its printer and shades overlapping unattended time only once', async () => {
   await signIn(wire.me_viewer, wire.permissions)
   api.timeline.mockResolvedValue({ ...wire.timeline, attended_hours_enabled: true, attended_windows: [],

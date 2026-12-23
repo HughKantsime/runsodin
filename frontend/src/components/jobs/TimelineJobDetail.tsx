@@ -73,8 +73,9 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
   if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">{t('planner.job_not_found')}</p>
 
   const finishLine = attendedEnabled ? formatExpectedFinish(job, t) : null
-  const start = parseUTC(block.start)
-  const end = parseUTC(block.end)
+  // A linked bar shows the print itself. Keep the original plan under Schedule.
+  const start = parseUTC(block.mqtt_job_id != null ? job.scheduled_start : block.start)
+  const end = parseUTC(block.mqtt_job_id != null ? job.scheduled_end : block.end)
   const durationMin = start && end ? differenceInMinutes(end, start) : null
 
   return (

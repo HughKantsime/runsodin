@@ -15,6 +15,7 @@ import logging
 
 from core.display_names import name_jobs, display_names
 from core.db import get_db
+from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
 from core.dependencies import get_current_user
 from core.rbac import require_role, get_org_scope, check_org_access
 from core.base import JobStatus
@@ -133,6 +134,50 @@ def list_scheduler_runs(
 # Timeline
 # ──────────────────────────────────────────────
 
+def _timeline_prints(db, start_date, end_date, current_user, org):
+    # Monitors store both space- and T-separated timestamps. A text comparison
+    # would miss a print that finished on the first day of the window.
+    started, ended = "pj.started_at", "pj.ended_at"
+    if db.get_bind().dialect.name == "sqlite":
+        started, ended = sqlite_utc_timestamp(started), sqlite_utc_timestamp(ended)
+        start_date = as_utc_datetime(start_date).replace(tzinfo=None)
+        end_date = as_utc_datetime(end_date).replace(tzinfo=None)
+    mqtt_org_filter = ""
+    mqtt_params = {"start_date": start_date.isoformat(" ", timespec="microseconds"),
+                   "end_date": end_date.isoformat(" ", timespec="microseconds")}
+    if should_filter_org(current_user, org):
+        mqtt_org_filter = "AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
+        mqtt_params["org"] = org
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
+    mqtt_jobs_query = text(f"""
+        SELECT pj.id, pj.printer_id, pj.scheduled_job_id, pj.status,
+               pj.started_at, pj.ended_at, pj.remaining_minutes
+        FROM print_jobs pj
+        JOIN printers p ON p.id = pj.printer_id
+        WHERE p.is_active IS TRUE AND {started} < :end_date
+        AND ({ended} > :start_date OR (pj.ended_at IS NULL AND pj.status = 'running'))
+        {mqtt_org_filter}
+    """)
+    prints = {}
+    for row in db.execute(mqtt_jobs_query, mqtt_params).mappings():
+        prints[row["id"]] = dict(
+            row, started_at=as_utc_datetime(row["started_at"]),
+            ended_at=as_utc_datetime(row["ended_at"]) if row["ended_at"] else None,
+        )
+    return prints
+
+
+def _live_end(row, now):
+    if row and row["status"] == "running" and row["remaining_minutes"] is not None:
+        try:
+            minutes = float(row["remaining_minutes"])
+        except (TypeError, ValueError):
+            return None
+        if 0 <= minutes <= 60 * 24 * 30:
+            return now + timedelta(minutes=minutes)
+    return None
+
+
 @router.get("/timeline", response_model=TimelineResponse, tags=["Timeline"])
 def get_timeline(
     start_date: Optional[datetime] = None,
@@ -178,27 +223,45 @@ def get_timeline(
 
     from core.attended_hours import attended_intervals, completed_deadline, compute_finish_facts, get_attended_hours
     from core.farm_time import farm_zone_source
-    from modules.printers.services import running_job_ends
 
     attended_cfg = get_attended_hours(db)
     zone_name = farm_zone_source(db)[0]
     now_utc = datetime.now(timezone.utc)
-    printing_pairs = [(j.id, j.printer_id) for j in jobs if j.status == JobStatus.PRINTING]
-    live_ends = running_job_ends(db, printing_pairs, now=now_utc) if printing_pairs else {}
+    printers_by_id = {p.id: p for p in printers}
+    prints = _timeline_prints(db, start_date, end_date, current_user, org)
+    # Only consume a print when its queue job survives the independent visibility
+    # checks below. Older attempts remain ordinary tracked prints.
+    latest = {}
+    for row in prints.values():
+        if row["scheduled_job_id"] is None:
+            continue
+        key = (row["scheduled_job_id"], row["printer_id"])
+        prior = latest.get(key)
+        if prior is None or (row["started_at"], row["id"]) > (prior["started_at"], prior["id"]):
+            latest[key] = row
 
     print_plan = real_print_times.load(db, (p.id for p in printers))
     # Build timeline slots
     slots = []
     for job in name_jobs(db, jobs, current_user):
-        if job.printer_id is None:
-            continue
-
-        printer = next((p for p in printers if p.id == job.printer_id), None)
+        printer = printers_by_id.get(job.printer_id)
         if not printer:
             continue
 
+        start, end = job.scheduled_start, job.scheduled_end
+        tracked = latest.get((job.id, job.printer_id))
+        live_end = _live_end(tracked, now_utc)
+        if tracked:
+            del prints[tracked["id"]]
+            start = tracked["started_at"]
+            if tracked["status"] == "running":
+                end = live_end or max(now_utc, as_utc_datetime(job.scheduled_end))
+            else:
+                end = tracked["ended_at"]
+            end = max(start, end)
+
         if job.status in (JobStatus.SCHEDULED, JobStatus.PRINTING, JobStatus.PAUSED, JobStatus.PENDING):
-            expected_end = live_ends.get(job.id) if job.status == JobStatus.PRINTING else None
+            expected_end = live_end if job.status == JobStatus.PRINTING else None
             if expected_end is None:
                 expected_end = job.scheduled_end
             finish_info = compute_finish_facts(
@@ -209,8 +272,9 @@ def get_timeline(
                            "deadline_state": completed_deadline(job.status, job.actual_end, job.due_date)}
 
         slots.append(TimelineSlot(
-            start=job.scheduled_start,
-            end=job.scheduled_end,
+            start=start,
+            end=end,
+            mqtt_job_id=tracked["id"] if tracked else None,
             printer_id=job.printer_id,
             printer_name=printer.name,
             job_id=job.id,
@@ -224,32 +288,13 @@ def get_timeline(
             deadline_state=finish_info["deadline_state"],
         ))
 
-
-    # Add MQTT-tracked print jobs to timeline (org-scoped)
-    mqtt_org_filter = ""
-    mqtt_params = {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()}
-    if should_filter_org(current_user, org):
-        mqtt_org_filter = "AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
-        mqtt_params["org"] = org
-    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-    mqtt_jobs_query = text(f"""
-        SELECT pj.*
-        FROM print_jobs pj
-        JOIN printers p ON p.id = pj.printer_id
-        WHERE pj.started_at < :end_date
-        AND (pj.ended_at > :start_date OR (pj.ended_at IS NULL AND pj.status = 'running'))
-        {mqtt_org_filter}
-    """)
-    mqtt_jobs = db.execute(mqtt_jobs_query, mqtt_params).fetchall()
-
-    physical_names = display_names(db, 'print_job', [row._mapping['id'] for row in mqtt_jobs], current_user)
-    for mj in mqtt_jobs:
-        row = dict(mj._mapping)
-        printer = next((p for p in printers if p.id == row["printer_id"]), None)
+    physical_names = display_names(db, 'print_job', list(prints), current_user)
+    for row in prints.values():
+        printer = printers_by_id.get(row["printer_id"])
         if not printer:
             continue
-        start_time = datetime.fromisoformat(row["started_at"])
-        end_time = datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else datetime.now(timezone.utc)
+        start_time = row["started_at"]
+        end_time = row["ended_at"] or now_utc
         mqtt_status = row["status"]
         if mqtt_status == "running":
             job_status = JobStatus.PRINTING
@@ -260,15 +305,9 @@ def get_timeline(
         else:
             job_status = JobStatus.COMPLETED
         mqtt_finish = {"finish_attended": None, "ready_at": None, "deadline_state": None}
-        if mqtt_status == "running" and row.get("remaining_minutes") is not None:
-            try:
-                rem = float(row["remaining_minutes"])
-                if 0 <= rem <= 60 * 24 * 30:
-                    mqtt_finish = compute_finish_facts(
-                        now_utc + timedelta(minutes=rem), None, None, attended_cfg, zone_name
-                    )
-            except (TypeError, ValueError):
-                pass
+        live_end = _live_end(row, now_utc)
+        if live_end is not None:
+            mqtt_finish = compute_finish_facts(live_end, None, None, attended_cfg, zone_name)
         slots.append(TimelineSlot(
             start=start_time,
             end=end_time,
