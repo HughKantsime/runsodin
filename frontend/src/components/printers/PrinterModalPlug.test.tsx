@@ -157,3 +157,33 @@ it.each([
   expect(JSON.parse(fetchAPI.mock.calls[1][1].body)).not.toHaveProperty('auth_token')
   expect(screen.getByRole('status')).toHaveTextContent(message!)
 })
+
+it('offers an energy topic only for MQTT and saves it separately from the command', async () => {
+  const submit = await edit()
+  expect(screen.queryByLabelText('Energy topic (optional)')).toBeNull()
+  change(plugType(), 'mqtt')
+  const field = screen.getByLabelText('Energy topic (optional)')
+  expect(field).toHaveAccessibleDescription(/at least once a minute/)
+  expect(field).toHaveAttribute('maxlength', '255')
+  change(field, '  tele/printer1/SENSOR ')
+  save()
+  expect(submit.mock.calls[0][0].plug).toMatchObject({ type: 'mqtt', energy_source: 'tele/printer1/SENSOR' })
+  change(plugType(), 'homeassistant')
+  expect(screen.queryByLabelText('Energy topic (optional)')).toBeNull()
+})
+
+it('omits a topic unchanged after trimming', async () => {
+  const submit = await edit({ type: 'mqtt', entity_id: 'power', energy_source: 'meter' })
+  change(screen.getByLabelText('Energy topic (optional)'), ' meter ')
+  save()
+  expect(submit.mock.calls[0][0]).not.toHaveProperty('plug')
+})
+
+it.each(['', '   '])('loads the saved meter and clears only that field with "%s"', async value => {
+  const submit = await edit({ type: 'mqtt', entity_id: 'power', energy_source: 'meter' })
+  const field = screen.getByLabelText('Energy topic (optional)')
+  expect(field).toHaveValue('meter')
+  change(field, value)
+  save()
+  expect(submit.mock.calls[0][0].plug).toEqual({ energy_source: null })
+})

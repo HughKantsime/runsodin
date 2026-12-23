@@ -369,6 +369,7 @@ export interface PlugConfig extends PlugWarnings {
   host?: string | null;
   /** Home Assistant entity id, or the MQTT topic for MQTT plugs. */
   entity_id?: string | null;
+  energy_source?: string | null;
   /** Write-only Home Assistant token; never returned by GET. */
   auth_token?: string;
   auto_on?: boolean;
@@ -380,11 +381,10 @@ export interface PlugConfig extends PlugWarnings {
 }
 
 export interface PlugEnergyData {
-  current_power_w: number | null;
-  today_kwh: number | null;
-  month_kwh: number | null;
+  total_kwh: number;
+  power_w: number | null;
   voltage: number | null;
-  current_a: number | null;
+  current: number | null;
 }
 
 export interface PlugState extends PlugWarnings {

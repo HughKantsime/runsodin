@@ -67,6 +67,11 @@ def validate_pause_reminder_update(body, current):
     return validate_update(body, current)
 
 
+def stop_mqtt_client(client, *, wait_for_connack=True):
+    from modules.notifications.mqtt_republish import _stop_client
+    _stop_client(client, wait_for_connack=wait_for_connack)
+
+
 def recovery_power_connection(connection):
     from modules.notifications.mqtt_republish import get_power_connection_snapshot
     return get_power_connection_snapshot(connection=connection)

@@ -69,6 +69,7 @@ interface FormData {
   plug_type?: string
   plug_host?: string
   plug_topic?: string
+  plug_energy_source?: string
   plug_entity?: string
   plug_token?: string
   plug_auto_on?: boolean
@@ -156,7 +157,7 @@ function MqttPlugHint() {
   </p>
 }
 
-type PlugFields = Pick<FormData, 'plug_type' | 'plug_host' | 'plug_topic' | 'plug_entity' | 'plug_token'
+type PlugFields = Pick<FormData, 'plug_type' | 'plug_host' | 'plug_topic' | 'plug_energy_source' | 'plug_entity' | 'plug_token'
   | 'plug_auto_on' | 'plug_auto_off' | 'plug_cooldown'>
 const EMPTY_PLUG: PlugFields = { plug_type: '', plug_host: '', plug_topic: '', plug_entity: '' }
 
@@ -170,6 +171,7 @@ function plugFieldsFromConfig(config: PlugConfig): PlugFields {
     plug_cooldown: String(config.cooldown_minutes ?? 5),
     plug_host: type === 'mqtt' ? '' : config.host || '',
     plug_topic: type === 'mqtt' ? config.entity_id || '' : '',
+    plug_energy_source: type === 'mqtt' ? config.energy_source || '' : '',
     plug_entity: type === 'homeassistant' ? config.entity_id || '' : '',
   }
 }
@@ -198,6 +200,10 @@ export function plugConfigToSave(form: FormData, baseline: PlugFields): Partial<
   if (current.type !== saved.type) changes.type = current.type
   if (current.host !== saved.host) changes.host = current.host
   if (current.entity_id !== saved.entity_id) changes.entity_id = current.entity_id
+  const energySource = form.plug_energy_source?.trim() || ''
+  if (current.type === 'mqtt' && energySource !== (baseline.plug_energy_source || '')) {
+    changes.energy_source = energySource || null
+  }
   if (current.auth_token) changes.auth_token = current.auth_token
   if ((form.plug_auto_on ?? true) !== (baseline.plug_auto_on ?? true)) changes.auto_on = form.plug_auto_on ?? true
   if ((form.plug_auto_off ?? true) !== (baseline.plug_auto_off ?? true)) changes.auto_off = form.plug_auto_off ?? true
@@ -271,6 +277,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   }
   const bedClearHintId = useId()
   const plugHintId = useId()
+  const energyHintId = useId()
   const [formData, setFormData] = useState<FormData>({
     name: '',
     nickname: '',
@@ -855,7 +862,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         {formData.api_type && (
         <fieldset disabled={plugLoading} aria-busy={plugLoading} className="min-w-0 border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">{t('setupPrinter.smart_plug_optional')}</label>
-          <select value={formData.plug_type || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_type: e.target.value, plug_token: '' }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm mb-3">
+          <select value={formData.plug_type || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_type: e.target.value, plug_token: '', plug_energy_source: '' }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm mb-3">
             <option value="">{t('setupPrinter.no_smart_plug')}</option>
             <option value="tasmota">Tasmota (HTTP)</option>
             <option value="mqtt">{t('setupPrinter.mqtt_plug')}</option>
@@ -871,6 +878,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               <input type="text" value={formData.plug_topic || ''} onChange={(e) => setFormData(prev => ({ ...prev, plug_topic: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('setupPrinter.mqtt_topic_e_g_cmnd_plug1')} />
               <p className="text-xs text-[var(--brand-text-muted)]">{t('setupPrinter.publishes_on_off_to_the_configured')}</p>
               <MqttPlugHint />
+              <label className="block text-sm text-[var(--brand-text-secondary)]">
+                {t('plug.energy_topic')}
+                <input type="text" maxLength={255} aria-describedby={energyHintId}
+                  value={formData.plug_energy_source || ''}
+                  onChange={e => setFormData(prev => ({ ...prev, plug_energy_source: e.target.value }))}
+                  className="mt-1 w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
+              </label>
+              <p id={energyHintId} className="text-xs text-[var(--brand-text-muted)] [overflow-wrap:anywhere]">
+                {t('plug.energy_hint')}
+              </p>
             </div>
           )}
           {formData.plug_type === 'homeassistant' && (

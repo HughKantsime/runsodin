@@ -23,6 +23,7 @@ import AvailableHours from '../../components/printers/AvailableHours'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import PlannedMaintenance from '../../components/printers/PlannedMaintenance'
 import InstalledNozzles from '../../components/printers/InstalledNozzles'
+import PlugEnergyLine from '../../components/printers/PlugEnergyLine'
 import PowerBlockerCard from '../../components/printers/PowerBlockerCard'
 import AmsDryingControls from '../../components/printers/AmsDryingControls'
 import TraySettings from '../../components/printers/TraySettings'
@@ -186,6 +187,7 @@ export default function PrinterDetail() {
       <MaintenanceBanner printerId={Number(id)} editable />
       <PlannedMaintenance printer={printer} />
       <AvailableHours key={`hours-${id}`} printerId={Number(id)} />
+      {printer.plug_type === 'mqtt' && <PlugEnergyLine printerId={Number(id)} />}
       <PowerBlockerCard key={id} printerId={Number(id)} />
 
       {/* Current Job */}

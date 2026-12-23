@@ -258,6 +258,8 @@ export const plugPowerOn = (printerId: number, requestNonce?: string): Promise<P
 export const plugPowerOff = (printerId: number, requestNonce?: string, confirm = false): Promise<PlugPowerReceipt> => plugCommand(printerId, 'off', requestNonce, confirm)
 export const plugPowerToggle = (printerId: number, requestNonce?: string, confirm = false): Promise<PlugPowerReceipt> => plugCommand(printerId, 'toggle', requestNonce, confirm)
 export const getPlugEnergy = (printerId: number): Promise<PlugEnergyData> => fetchAPI(`/printers/${printerId}/plug/energy`)
+export const getMqttEnergyReport = (printerId: number): Promise<{ topic_set: boolean, reading: PlugEnergyData | null }> =>
+  fetchAPI(`/printers/${printerId}/plug/mqtt-energy`, { quiet: true })
 export const getPlugState = (printerId: number): Promise<PlugState> => fetchAPI(`/printers/${printerId}/plug/state?include_status=true`)
 
 // ---- AMS Environmental Monitoring ----

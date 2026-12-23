@@ -25,6 +25,7 @@ COMMANDS = {
     'ams/0/slots/0': dict(preset_id='PLA', material='PLA', color='FFFFFF',
                           nozzle_temp_min=190, nozzle_temp_max=225),
     'plug/on': None, 'plug/off': None, 'plug/toggle': None, 'plug/energy': None, 'plug/state': None,
+    'plug/mqtt-energy': None,
     '/printers/test-connection': dict(api_host=HOST, api_type='bambu', serial='test', access_code='test'),
     '/bambu/test-connection': dict(ip_address=HOST, serial_number='test', access_code='test'),
     '/system/troubleshooting/printer': {'printer_id': 10},
@@ -36,7 +37,7 @@ READS = ('live-status', '/printers/live-status', 'telemetry', 'hms-history', 'pl
 
 
 def request(client, name, **kwargs):
-    method = 'GET' if name in (*READS, 'plug/energy', 'plug/state') else 'PUT' if name == 'ams/0/slots/0' else 'POST'
+    method = 'GET' if name in (*READS, 'plug/energy', 'plug/mqtt-energy', 'plug/state') else 'PUT' if name == 'ams/0/slots/0' else 'POST'
     path = name if name.startswith('/') else '/printers/10/' + name
     return client.request(method, path, json=COMMANDS.get(name), **kwargs)
 
@@ -117,7 +118,7 @@ BASELINE = {
     '/printers/live-status': (3, 200, [{'printer_id': 10, 'printer_name': 'P1S-10', 'last_seen': 'now', 'gcode_state': 'IDLE', 'bed_temp': None, 'bed_target': None, 'nozzle_temp': None, 'nozzle_target': None, 'progress': None, 'time_remaining': None, 'layer': None, 'total_layers': None, 'job_name': None, 'wifi_signal': None}], []),
     'telemetry': (2, 200, [], []),
     'hms-history': (2, 200, {'entries': [], 'frequency': {}, 'total': 0}, []),
-    'plug': (3, 200, {'type': 'mqtt', 'host': None, 'entity_id': None, 'auto_on': True, 'auto_off': True, 'cooldown_minutes': 5, 'power_state': None, 'energy_kwh': 0, 'configured': True, 'last_skip': None, 'power_mismatch': False}, []),
+    'plug': (3, 200, {'type': 'mqtt', 'host': None, 'entity_id': None, 'auto_on': True, 'auto_off': True, 'cooldown_minutes': 5, 'power_state': None, 'energy_kwh': 0, 'energy_source': None, 'configured': True, 'last_skip': None, 'power_mismatch': False}, []),
     'ams/presets': (2, 200, [], []),
     'nozzle-status': (1, 200, {'nozzle_count': 1, 'installed_nozzles': [],
                                'nozzle_0': {'temp': None, 'target': None, 'type': None, 'diameter': 0.6},
@@ -151,6 +152,7 @@ BASELINE = {
     'plug/off': (2, 200, {'power_state': True}, ['power_off']),
     'plug/toggle': (1, 200, {'power_state': True}, ['power_toggle']),
     'plug/energy': (1, 200, {'watts': 2}, ['get_energy']),
+    'plug/mqtt-energy': (3, 200, {'topic_set': False, 'reading': None}, []),
     'plug/state': (1, 200, {'power_state': True}, ['get_power_state']),
     '/printers/test-connection': (0, 200, {'success': False, 'error': 'Offline', 'reason': 'unknown'}, ['mqtt']),
     '/bambu/test-connection': (0, 200, {'success': True}, ['probe']),
@@ -181,10 +183,11 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-2][0] == 'python:105-pctg'
-    assert POST027_MIGRATIONS[-1][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-3][0] == 'python:105-pctg'
+    assert POST027_MIGRATIONS[-2][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-1][0] == 'python:107-plug-energy-source'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'ae42b93de744b1ed3edacfe5d261b26d9b599bf32d1fc7eeb773c8418b8882c3'
+    assert fingerprint == 'd5467fc0524f70579283b748037e72fb937de66e6443d79157e8fc3d901d2635'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

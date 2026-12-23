@@ -224,7 +224,7 @@ ITAR_FILES = (
     "modules/system/troubleshooting.py", "modules/system/update_releases.py",
     # saved printers, cameras and smart plugs: the device destination functions
     "modules/system/routes_setup.py", "modules/printers/ledger_display.py",
-    "modules/printers/plug_http_protocol.py", "modules/printers/route_utils.py",
+    "modules/printers/mqtt_energy.py", "modules/printers/plug_http_protocol.py", "modules/printers/route_utils.py",
     "modules/printers/routes_crud.py", "modules/printers/camera_relay.py",
     "modules/printers/dispatch_readiness.py", "modules/printers/dispatch_bambu_readiness.py",
     "modules/printers/bambu_integration.py", "modules/printers/bambu_chamber_camera.py",

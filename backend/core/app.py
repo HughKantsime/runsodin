@@ -598,6 +598,8 @@ def create_app() -> FastAPI:
         quiet_dispatch_task = asyncio.create_task(retry_quiet_dispatch(), name="quiet dispatch")
         from modules.jobs.services import auto_plan
         planning_task = asyncio.create_task(auto_plan.run(), name="planning")
+        from modules.printers.services import start_plug_energy
+        stop_plug_energy = start_plug_energy()
         try:
             try:
                 yield
@@ -609,6 +611,7 @@ def create_app() -> FastAPI:
                 await asyncio.wait({planning_task}, timeout=_TASK_SHUTDOWN_SECONDS)
                 hook_stop.set()
                 stop_filament_sweeper()
+                await asyncio.to_thread(stop_plug_energy)
                 await asyncio.to_thread(drain, 30)
         finally:
             shutdown()

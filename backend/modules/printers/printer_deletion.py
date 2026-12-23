@@ -101,6 +101,8 @@ def delete_printer(db, printer_id, current_user):
     log_audit(db, "printer.deleted", "printer", printer_id,
               {"name": printer_name, "history_rows_kept": kept, "pinned_job_count": len(pins.marked), "queued_pinned_jobs": live_jobs[:200]})
     db.commit()
+    from modules.printers.mqtt_energy import settings_changed
+    settings_changed()
     for plan in plans:
         deliver_staged_alert(db, plan)
     headers = {'X-ODIN-Training-Warnings': json.dumps(training_warnings)} if training_warnings else {}

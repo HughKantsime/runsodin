@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- ODIN can now record the energy each print used from an MQTT smart plug: enter the plug's energy topic in the printer's smart plug settings. Tasmota, Zigbee2MQTT and Shelly (Gen2 and later) reports are understood.
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
 - Planned maintenance windows: on Pro, Education and Enterprise an admin can block a printer for a set time (up to 14 days) from the printer's page or the Timeline. The planner works around it and starts are refused while it lasts. Education and Enterprise already had this on the Timeline as part of reservations.
 - Available hours per printer: an admin can set the weekly hours in which the planner may use a printer. A print is planned only where it fits in those hours, unless the printer allows prints to run past the end. Starts by hand are never blocked. An automatic start that begins inside the hours may end up to 15 minutes after them, and a booking made before the hours were changed moves at the next planning run. Set them on the printer's page.
@@ -23,6 +24,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- ODIN ignores old energy reports replayed when it reconnects to MQTT. Changing the plug type, broker or energy topic clears the previous reading.
 - ODIN now tells your MQTT broker when it disconnects after a settings change, so the broker no longer logs an unexpected disconnect.
 - TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.
 - A PCTG spool or file is now shown and matched as PCTG. It used to be treated as PC. Models and jobs saved earlier from a PCTG file keep PC until you change their material.

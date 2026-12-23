@@ -20,7 +20,7 @@ from core.rbac import require_role, check_org_access, require_org_write, require
 import core.crypto as crypto
 import modules.printers.smart_plug as smart_plug
 from modules.printers.models import Printer
-from modules.printers import plug_safety, power_blockers
+from modules.printers import mqtt_energy, plug_safety, power_blockers
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -50,7 +50,7 @@ async def get_plug_config(printer_id: int, current_user: dict = Depends(require_
     _require_printer_org_access(printer_id, current_user, db)
     result = db.execute(text("""
         SELECT plug_type, plug_host, plug_entity_id, plug_auto_on, plug_auto_off,
-               plug_cooldown_minutes, plug_power_state, plug_energy_kwh
+               plug_cooldown_minutes, plug_power_state, plug_energy_kwh, plug_energy_source
         FROM printers WHERE id = :id
     """), {"id": printer_id}).fetchone()
 
@@ -66,6 +66,7 @@ async def get_plug_config(printer_id: int, current_user: dict = Depends(require_
         "cooldown_minutes": result[5] if result[5] is not None else 5,
         "power_state": result[6],
         "energy_kwh": result[7] or 0,
+        "energy_source": result[8] if result[0] == "mqtt" else None,
         "configured": result[0] is not None,
         **plug_safety.status(db, printer_id, *result[:3], result[6], current_user),
     }
@@ -141,9 +142,9 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
 
     current = db.execute(text(
         "SELECT plug_type, plug_host, plug_entity_id, plug_auth_token, plug_auto_on, plug_auto_off,"
-        " plug_cooldown_minutes FROM printers WHERE id = :id"
+        " plug_cooldown_minutes, plug_energy_source FROM printers WHERE id = :id"
     ), {"id": printer_id}).fetchone()
-    cur_type, cur_host, cur_entity, cur_token, cur_on, cur_off, cur_cool = current
+    cur_type, cur_host, cur_entity, cur_token, cur_on, cur_off, cur_cool, cur_source = current
 
     if "type" in data and data["type"] not in PLUG_TYPES:
         if data["type"] in (None, ""):
@@ -161,6 +162,10 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
             raise HTTPException(422, f"{key} must be a string")
 
     plug_type = data.get("type", cur_type)
+    source = data.get("energy_source", cur_source) if plug_type == "mqtt" else None
+    if source is not None and not mqtt_energy.valid_source(source):
+        raise HTTPException(422, "Enter a topic of up to 255 characters without wildcards, control characters, "
+                                 "a leading $ or spaces at either end.")
     host = data["host"] if "host" in data else cur_host
     if "type" in data or "host" in data:
         host = await run_in_threadpool(_checked_plug_host, plug_type, host)
@@ -179,6 +184,7 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
             plug_type = :plug_type,
             plug_host = :plug_host,
             plug_entity_id = :plug_entity_id,
+            plug_energy_source = :plug_energy_source,
             plug_auth_token = :plug_auth_token,
             plug_auto_on = :plug_auto_on,
             plug_auto_off = :plug_auto_off,
@@ -190,12 +196,16 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
         "plug_host": host,
         "changed": (plug_type, host, entity) != (cur_type, cur_host, cur_entity),
         "plug_entity_id": entity,
+        "plug_energy_source": source,
         "plug_auth_token": auth_token,
         "plug_auto_on": data["auto_on"] if "auto_on" in data else (cur_on if cur_on is not None else True),
         "plug_auto_off": data["auto_off"] if "auto_off" in data else (cur_off if cur_off is not None else True),
         "plug_cooldown_minutes": data["cooldown_minutes"] if "cooldown_minutes" in data else (cur_cool if cur_cool is not None else 5),
     })
+    if (plug_type, source) != (cur_type, cur_source):
+        db.execute(text("DELETE FROM plug_energy_reading WHERE printer_id=:id"), {"id": printer_id})
     db.commit()
+    mqtt_energy.settings_changed()
 
     return {"status": "ok", "message": "Smart plug configuration updated"}
 
@@ -206,12 +216,14 @@ async def remove_plug_config(printer_id: int, current_user: dict = Depends(requi
     _require_printer_org_access(printer_id, current_user, db, operate=False)
     db.execute(text("""
         UPDATE printers SET
-            plug_type = NULL, plug_host = NULL, plug_entity_id = NULL,
+            plug_type = NULL, plug_host = NULL, plug_entity_id = NULL, plug_energy_source = NULL,
             plug_auth_token = NULL, plug_auto_on = TRUE, plug_auto_off = TRUE,
             plug_cooldown_minutes = 5, plug_power_state = NULL
         WHERE id = :id
     """), {"id": printer_id})
+    db.execute(text("DELETE FROM plug_energy_reading WHERE printer_id=:id"), {"id": printer_id})
     db.commit()
+    mqtt_energy.settings_changed()
     return {"status": "ok"}
 
 
@@ -324,6 +336,16 @@ def plug_energy(printer_id: int, current_user: dict = Depends(require_role("view
     if data is None:
         raise HTTPException(400, "No energy data available")
     return data
+
+
+@router.get("/printers/{printer_id}/plug/mqtt-energy", tags=["Smart Plug"])
+def plug_mqtt_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")),
+                     db: Session = Depends(get_db)):
+    """Show whether an MQTT energy topic is set and return the latest reading from the last 10 minutes."""
+    _require_visible_plug_printer(printer_id, current_user, db)
+    require_hardware(db, printer_id)
+    report = mqtt_energy.meter_report(db, printer_id)
+    return {"topic_set": report is not None, "reading": mqtt_energy.reading(report)}
 
 
 async def _plug_test_body(request: Request):

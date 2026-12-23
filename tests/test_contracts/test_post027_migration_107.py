@@ -1,0 +1,78 @@
+"""Fresh, upgraded and restored MQTT meters."""
+from importlib import import_module
+
+import pytest
+from sqlalchemy import event, text
+
+from core.schema import bootstrap
+from core.schema.migrator import MigrationError, apply_python_migration
+from modules.system import backup_service
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+
+migration = import_module("core.schema.migrations.107_plug_energy_source")
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_meter_schema(native_engine, upgrade, monkeypatch):
+    engine = native_engine
+    if engine.dialect.name == "sqlite":
+        @event.listens_for(engine, "connect")
+        def foreign_keys(connection, _):
+            connection.execute("PRAGMA foreign_keys=ON")
+
+    def seed():
+        with engine.begin() as db:
+            db.exec_driver_sql("INSERT INTO printers(id,name,plug_type,plug_entity_id) VALUES(301,'Meter','mqtt','cmd')")
+
+    if upgrade:
+        with monkeypatch.context() as patch:
+            patch.setattr(bootstrap, "apply_python_migration",
+                          lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
+            patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
+            patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
+            patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, "printers")
+            assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:106-printer-availability"
+        seed()
+        assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
+    else:
+        assert bootstrap.bootstrap_database(engine)["applied"][-2] == migration.MIGRATION_ID
+        seed()
+    assert bootstrap.bootstrap_database(engine)["applied"] == []
+    with engine.begin() as db:
+        migration.validate(db)
+        assert db.exec_driver_sql("SELECT plug_entity_id,plug_energy_source FROM printers WHERE id=301").one() == ("cmd", None)
+        db.execute(text("INSERT INTO plug_energy_reading(printer_id,source,broker,total_kwh,observed_at) "
+                        "VALUES(301,'meter',:broker,2,CURRENT_TIMESTAMP)"), {"broker": "a" * 64})
+        db.exec_driver_sql("DELETE FROM printers WHERE id=301")
+        assert not db.exec_driver_sql("SELECT * FROM plug_energy_reading").first()
+
+
+def test_backup_requires_both_parts_after_upgrade(tmp_path):
+    from sqlalchemy import create_engine
+    path = tmp_path / "meter.db"
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        bootstrap.bootstrap_database(engine)
+        backup_service.validate_database(path)
+        with engine.begin() as db:
+            db.exec_driver_sql("ALTER TABLE plug_energy_reading DROP COLUMN broker")
+            with pytest.raises(MigrationError, match="reading table"):
+                migration.validate(db)
+        with pytest.raises(backup_service.BackupValidationError, match="energy readings"):
+            backup_service.validate_database(path)
+        with engine.begin() as db:
+            migration.readings.drop(db)
+            migration.readings.create(db)
+            db.exec_driver_sql("ALTER TABLE printers DROP COLUMN plug_energy_source")
+        with pytest.raises(backup_service.BackupValidationError, match="energy source"):
+            backup_service.validate_database(path)
+        with engine.begin() as db:
+            migration.readings.drop(db)
+        with pytest.raises(backup_service.BackupValidationError, match="energy"):
+            backup_service.validate_database(path)
+        with engine.begin() as db:
+            db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": migration.MIGRATION_ID})
+        backup_service.validate_database(path)
+    finally:
+        engine.dispose()
