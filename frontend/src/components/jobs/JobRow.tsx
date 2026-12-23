@@ -4,6 +4,7 @@ import { waitingLine } from './waitingLine'
 import StopPrintLink from './StopPrintLink'
 import ManualRun from './ManualRun'
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import OutcomeCorrection from './OutcomeCorrection'
 import JobCost from './JobCost'
 import JobNoStart from './JobNoStart'
@@ -15,7 +16,8 @@ import { CheckCircle, XCircle, Trash2, AlertTriangle, Calendar, Pencil, GripVert
 import { format } from 'date-fns'
 import clsx from 'clsx'
 import { resolveColor } from '../../utils/colorMap'
-import { canDo, getCurrentUser } from '../../permissions'
+import { canAccessPage, canDo, getCurrentUser } from '../../permissions'
+import { useLicense } from '../../LicenseContext'
 import { formatHours, formatServerDay, parseServerDate, serverDayOffset } from '../../utils/shared'
 import { formatExpectedFinish } from '../../utils/attendedHours'
 import { Button, StatusBadge } from '../ui'
@@ -75,6 +77,21 @@ function DueDateBadge({ dueDate }: { dueDate: string | null }) {
   )
 }
 
+function JobOrder({ id, label }: { id: number | null; label: string }) {
+  const { t } = useTranslation()
+  const { hasFeature, loading } = useLicense()
+  // The translated phrase already includes the order number prefix.
+  const text = t('jobs.order', { id: label.replace(/^#/, '') })
+  return (
+    <div className="text-xs text-[var(--brand-primary)] flex items-center gap-1 [overflow-wrap:anywhere]">
+      <ShoppingCart size={10} className="shrink-0" />
+      {id != null && !loading && hasFeature('orders') && canAccessPage('orders')
+        ? <Link className="underline" to={`/orders?order=${id}`}>{text}</Link>
+        : text}
+    </div>
+  )
+}
+
 // Shared by the table row and the phone card so both render the same content and rules.
 function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }: { job: any; onAction: (...args: any[]) => void; nameClassName?: string }) {
   const { t, formatLocale } = useTranslation()
@@ -96,12 +113,7 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
           {[job.quantity == null && t('jobs.quantity'), job.hold == null && t('jobs.hold_unknown'), job.is_locked == null && t('jobs.lock_unknown')].filter(Boolean).join(' · ')}
         </div>
       )}
-      {job.order_item_id && (
-        <div className="text-xs text-[var(--brand-primary)] flex items-center gap-1">
-          <ShoppingCart size={10} />
-          {t('jobs.order', { id: job.order_item?.order_id || '—' })}
-        </div>
-      )}
+      {job.order_label != null && <JobOrder id={job.order_id} label={job.order_label} />}
       {job.rejected_reason && (
         <div className="text-xs text-red-400 flex items-center gap-1 truncate max-w-xs">
           <MessageSquare size={10} />

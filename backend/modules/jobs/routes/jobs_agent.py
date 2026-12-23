@@ -46,6 +46,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from license_manager import require_feature
+from modules.jobs.display_facts import with_order_label
 from modules.jobs.models import Job
 from modules.jobs.write_access import can_write_job
 from modules.jobs.schemas import JobResponse
@@ -132,7 +133,7 @@ def cancel_job(
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    response = JobResponse.model_validate(job, from_attributes=True).model_dump(mode="json")
+    response = JobResponse.model_validate(with_order_label(db, job, current_user)).model_dump(mode="json")
     response["next_actions"] = build_next_actions(
         next_action("get_job", {"id": job_id}, "confirm cancelled state"),
         next_action("list_queue", {}, "see queue depth after cancel"),

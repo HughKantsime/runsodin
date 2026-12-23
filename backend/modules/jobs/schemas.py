@@ -246,6 +246,8 @@ class JobResponse(JobBase):
 
     # Order fulfillment
     order_item_id: Optional[int] = None
+    order_id: Optional[int] = None
+    order_label: Optional[str] = None
     quantity_on_bed: Optional[int] = 1
 
     # Queue order set by drag-and-drop reorder (None = not manually placed)

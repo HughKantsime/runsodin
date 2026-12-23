@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import Response
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -145,6 +145,51 @@ def test_printer_name_and_nickname_search(farm):
 
 def test_order_number_search(farm):
     assert ids(farm.get('/jobs', params={'q': 'ETSY-44'})) == [2181]
+
+
+def test_job_order_labels_use_one_lookup_per_page(farm, review_db):
+    engine = review_db.get_bind()
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO orders(id,order_number,status,org_id) VALUES"
+                       "(32,NULL,'pending',NULL),(33,'Private','pending',2)"))
+        c.execute(text("INSERT INTO order_items(id,order_id,product_id,quantity) VALUES"
+                       "(42,32,101,1),(43,33,102,1)"))
+        c.execute(text("UPDATE jobs SET order_item_id=42 WHERE id IN (218,2180)"))
+        c.execute(text("UPDATE jobs SET order_item_id=43 WHERE id=2182"))
+
+    reads = []
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        if 'order_items' in statement.lower():
+            reads.append(statement)
+
+    event.listen(engine, 'before_cursor_execute', count_reads)
+    try:
+        response = farm.get('/jobs', params={'limit': 500})
+    finally:
+        event.remove(engine, 'before_cursor_execute', count_reads)
+    assert response.status_code == 200, response.text
+    labels = {j['id']: (j['order_id'], j['order_label']) for j in response.json()}
+    assert labels[2181] == (31, 'ETSY-4417')
+    assert labels[218] == labels[2180] == (32, '#32')
+    assert labels[2182] == labels[2183] == (None, None)  # foreign order and no order
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize('scopes,expected', [([], (31, 'ETSY-4417')), (['read:jobs'], (None, None))])
+def test_job_detail_respects_order_read_scope(farm, scopes, expected):
+    from core.dependencies import get_current_user
+    farm.app.dependency_overrides[get_current_user] = lambda: {**OPERATOR, 'role': 'viewer', '_token_scopes': scopes}
+    response = farm.get('/jobs/2181')
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert (job['order_id'], job['order_label']) == expected
+
+
+def test_cancelled_job_keeps_visible_order_label(farm, review_db):
+    with Session(review_db.get_bind()) as db:
+        job = cancel(db, 2181)
+    assert (job['order_id'], job['order_label']) == (31, 'ETSY-4417')
 
 
 def test_like_wildcards_in_q_are_literal(farm):

@@ -4,6 +4,23 @@
 from modules.orders.owed import IN_HAND, open_components, order_piece_requirements
 
 
+def visible_order_labels(db, item_ids, actor):
+    """Resolve line items in one read, with the access rules of GET /orders/{order_id}."""
+    from core.auth import has_permission
+    from core.rbac import check_org_access, is_scoped_token, token_scope_granted
+    from modules.orders.models import Order, OrderItem
+
+    if not item_ids or not actor or not has_permission(actor.get("role"), "viewer"):
+        return {}
+    if is_scoped_token(actor) and not token_scope_granted(actor.get("_token_scopes") or [], "read"):
+        return {}
+    rows = (db.query(OrderItem.id, Order.id, Order.order_number, Order.org_id)
+            .join(Order, Order.id == OrderItem.order_id)
+            .filter(OrderItem.id.in_(item_ids)))
+    return {item_id: (order_id, number or f"#{order_id}")
+            for item_id, order_id, number, org_id in rows if check_org_access(actor, org_id)}
+
+
 def lock_tenant_for_deletion(db, owner):
     """Serialize organization removal against connector and production writers."""
     from modules.orders.square_store import lock_owner

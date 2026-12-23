@@ -24,6 +24,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The Jobs page shows the order number on jobs that belong to an order. It showed a dash before.
 - ODIN ignores old energy reports replayed when it reconnects to MQTT. Changing the plug type, broker or energy topic clears the previous reading.
 - ODIN now tells your MQTT broker when it disconnects after a settings change, so the broker no longer logs an unexpected disconnect.
 - TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.

@@ -70,6 +70,8 @@ export interface Job {
   suggested_price: number | null;
   model_revision_id: number | null;
   order_item_id: number | null;
+  order_id: number | null;
+  order_label: string | null;
   quantity_on_bed: number | null;
   queue_position: number | null;
   pinned_printer_id: number | null;
