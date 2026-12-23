@@ -20,7 +20,7 @@ async function mount(data: Awaited<ReturnType<typeof getMqttEnergyReport>>) {
 
 it('shows the last total and watts, including zero', async () => {
   await mount({ topic_set: true, reading: { total_kwh: 2.45, power_w: 0, voltage: 0, current: 0 } })
-  expect(await screen.findByText(/2.45 kWh · 0 W/)).toBeInTheDocument()
+  expect(await screen.findByText('Last energy total: 2.45 kWh, drawing 0 W now')).toBeInTheDocument()
 })
 
 it('does not invent power for a bare counter', async () => {

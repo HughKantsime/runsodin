@@ -1248,6 +1248,7 @@
   "plug.energy_topic": "Energy topic (optional)",
   "plug.energy_hint": "The topic where this plug reports its energy total, for example tele/printer1/SENSOR (Tasmota) or zigbee2mqtt/printer1. ODIN then records the energy each print used. Set the plug to report at least once a minute for close figures.",
   "plug.energy_total": "Last energy total: {total} kWh",
+  "plug.energy_total_power": "Last energy total: {total} kWh, drawing {power} W now",
   "plug.energy_missing": "No energy report from this plug in the last 10 minutes.",
   "plug.mqtt": "ODIN cannot read MQTT plugs.",
   "plug.reading": "Reading the plug…",
