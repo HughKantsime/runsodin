@@ -233,6 +233,7 @@ def test_reconnect_and_disconnect_between_checks_starts_new_grace(farm, monkeypa
     monkeypatch.setattr(moonraker_monitor, "mqtt_republish", None)
     status = MoonrakerStatus(**parse_status({"print_stats": {"state": "standby"}}))
     monitor._prev_state = status.internal_state
+    monitor._known_state_seen = True
     monitor._process_status(status)
     assert tuple(execute(farm, "SELECT last_seen,gcode_state FROM printers WHERE id=1").one()) == (stamp(10.25), "STANDBY")
     monitor._persist_offline()

@@ -344,6 +344,7 @@ def test_polling_monitor_needs_uninterrupted_idle(protocol, gap, monkeypatch):
     monitor._last_heartbeat = time.time()
     start = Mock()
     monkeypatch.setattr(event_dispatcher, 'on_print_start', start)
+    monkeypatch.setattr(event_dispatcher, 'reconcile_unconfirmed_end', Mock())
     monkeypatch.setattr(job_timeline, 'close_pause_episode', Mock())
     monkeypatch.setattr(live_state, 'observe_status', Mock())
     monkeypatch.setattr(monitor, '_persist_state', Mock(return_value=False))

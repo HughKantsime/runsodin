@@ -161,12 +161,16 @@ class PrusaLinkMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         current_state = status.internal_state
         current_file = status.filename
+        if status.state == PrusaLinkState.DISCONNECTED:
+            return
         # BUSY and UNKNOWN don't say whether it was printing, so the first look lasts until a state does.
         witnessed = getattr(self, '_start_witnessed', False)
         if status.state not in (PrusaLinkState.BUSY, PrusaLinkState.UNKNOWN):
             self._start_witnessed = status.state in (PrusaLinkState.IDLE, PrusaLinkState.FINISHED,
                                                      PrusaLinkState.STOPPED, PrusaLinkState.ERROR)
         first_look = not getattr(self, '_known_state_seen', False)
+        if first_look and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
+            printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
         self._known_state_seen = not first_look or status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY)
 
         # Map PrusaLink states to O.D.I.N. states
@@ -231,12 +235,13 @@ class PrusaLinkMonitorThread(threading.Thread):
                     status_printer = printer_info.get('status_printer', {})
                     if isinstance(status_printer, dict) and status_printer.get('message'):
                         error_msg = status_printer['message']
-                printer_events.on_print_failed(
-                    self.printer_id,
-                    current_file or self._last_filename or "Unknown",
-                    error_msg,
-                )
-                threading.Thread(target=self._try_dispatch, daemon=True).start()
+                if not first_look:
+                    printer_events.on_print_failed(
+                        self.printer_id,
+                        current_file or self._last_filename or "Unknown",
+                        error_msg,
+                    )
+                    threading.Thread(target=self._try_dispatch, daemon=True).start()
                 # Record error in hms_error_history for tracking
                 try:
                     printer_events.record_error(

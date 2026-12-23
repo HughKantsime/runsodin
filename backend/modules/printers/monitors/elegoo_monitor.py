@@ -202,6 +202,8 @@ class ElegooMonitorThread(threading.Thread):
         if current_state != 'UNKNOWN':
             self._start_witnessed = current_state in ('IDLE', 'FINISHED', 'STOPPING')
         first_look = not getattr(self, '_known_state_seen', False)
+        if first_look and current_state == 'IDLE':
+            printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
         self._known_state_seen = not first_look or current_state not in ('UNKNOWN', 'OFFLINE')
 
         # Map to O.D.I.N. states

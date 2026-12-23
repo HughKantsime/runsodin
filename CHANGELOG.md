@@ -26,6 +26,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Prints that ended while ODIN was offline no longer show as running when an Ultimaker, OctoPrint, PrusaLink, Elegoo SDCP, Anycubic LAN or Moonraker printer reports that it is idle or has an error. If ODIN cannot confirm the result, it leaves the end time and filament use unknown.
 - A job made from a plain G-code file is planned with the print time the slicer wrote in the file (PrusaSlicer, SuperSlicer, OrcaSlicer, Bambu Studio and Cura). It was planned as one hour whatever the file said. Files already in your library pick the time up when an administrator chooses **Read slice facts for older files** in Settings → System. Files with an unfinished job are skipped; run it again when those jobs are done.
 - A job queued behind other jobs on a busy printer now says how many jobs are ahead of it. It used to show the time the current print ends, as if it could start then.
 - The Timeline shows a print that came from the queue as one bar, at the time it really started. It was drawn twice, with two overlapping names.

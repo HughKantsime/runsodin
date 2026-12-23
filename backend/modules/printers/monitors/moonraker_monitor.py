@@ -106,6 +106,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._unwatched_row = None
         self._first_look = None
         self._first_look_open = True
+        self._known_state_seen = False
         self._last_telemetry_insert = 0.0
         self._last_slot_sync = 0.0
         self._last_env_telemetry = 0.0
@@ -287,6 +288,14 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             if self._retired or self._current_job_db_id != tracked:
                 return
             retry = ended_unwatched and not self._adopt_unwatched_end(status, history)
+            # Unlike terminal history recovery, this check is once per monitor, not per reconnect.
+            # Give a named error the chance to identify the print before falling back to unknown.
+            if not retry and not self._known_state_seen and status.internal_state in ('IDLE', 'FAILED', 'RUNNING', 'PAUSE'):
+                if (not self._current_job_db_id and status.internal_state in ('IDLE', 'FAILED')
+                        and raw_state not in ('complete', 'cancelled')):
+                    from modules.notifications.services import monitor_events
+                    monitor_events().reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+                self._known_state_seen = True
             self._process_status_locked(status, history=history)
             if retry:
                 self._prev_state = None
