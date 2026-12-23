@@ -541,7 +541,8 @@ async def apply_profile(
 
 
 def _apply_locked_profile(db, profile_id, target_printer_id, row, gcodes, current_user, key, initial):
-    from modules.printers.services import configured_identity
+    from core.dispatch_identity import build_identity
+    from modules.printers.dispatch import _get_printer_info
     from core.dispatch_target_lock import STORAGE_REASONS, acquire_target_lock
     from core.dispatch_target_guard import unresolved_target
     engine = db.get_bind()
@@ -554,7 +555,7 @@ def _apply_locked_profile(db, profile_id, target_printer_id, row, gcodes, curren
     try:
         current_row=db.execute(text('SELECT * FROM printer_profiles WHERE id=:id'),{'id':profile_id}).fetchone()
         current_printer=_accessible_profile_printer(db,target_printer_id,current_user)
-        current_identity=configured_identity(target_printer_id, db)
+        current_identity=build_identity(_get_printer_info(target_printer_id,connection=db),key)
         if not current_row or not check_org_access(current_user,current_row.org_id):
             raise HTTPException(404,'Profile not found')
         if (current_identity!=initial or current_printer.api_type!='moonraker'

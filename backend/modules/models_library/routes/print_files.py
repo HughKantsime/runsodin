@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, U
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from core.rate_limit import limiter
-from core.request_worker import run_serially
+from core.request_worker import run_transaction
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Optional
@@ -118,8 +118,9 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
     stored_path = file_id = None
     final_created = commit_started = False
 
-    def persist_upload(stage_job):
+    def persist_upload(db, current_user, stage_job):
         nonlocal stored_path, file_id, final_created, commit_started
+        current_user = _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
             # Take budget authority before any file or quota writes.
             stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
@@ -412,7 +413,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
     try:
         if "_slicer_plate" in current_user:
             from core.print_payload import validate_plate
-            validate_plate(tmp_path, current_user["_slicer_plate"], "bambu" if ext == ".3mf" else "")
+            await run_in_threadpool(validate_plate, tmp_path, current_user["_slicer_plate"], "bambu" if ext == ".3mf" else "")
         if ext == ".3mf":
             # A bounded child process parses the untrusted package.
             # The user's filename names the model when the 3MF has no Title (cert-fix-D F04-4.2-06).
@@ -440,11 +441,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 log.info("3MF mesh preview not produced (refused, too large or too slow)")
             mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
 
-        current_user = await _fresh_upload_actor(db, current_user, required_scope)
-        # Keep the writer through commit in one worker: staging can wait for 3MF plate analysis.
-        if stage_job is not None and ext == ".3mf":
-            return await run_serially(persist_upload, stage_job)
-        return persist_upload(stage_job)
+        # Acquire the upload lock, recheck authority and finish the write in one worker.
+        return await run_transaction(persist_upload, db, current_user, stage_job)
     except (Exception, CancelledError) as exc:
         rollback_failed = False
         try:

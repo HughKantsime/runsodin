@@ -2,7 +2,9 @@
 import ast
 import asyncio
 import io
+import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,6 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from core.db import get_db
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
@@ -85,6 +88,106 @@ def test_printer_controls(review_db, monkeypatch, action, body, message):
     assert result["success"] and result["message"] == message
 
 
+async def wait_until_entered(wait, task):
+    while not wait.entered.is_set() and not task.done():
+        await asyncio.sleep(0.002)
+    assert wait.entered.is_set() and not wait.timed_out
+
+
+@pytest.mark.parametrize("action,state", [("pause", "PAUSED"), ("resume", "RUNNING"), ("stop", "IDLE")])
+@pytest.mark.parametrize("sent", [True, False])
+def test_cancelled_command_records_outcome(review_db, monkeypatch, action, state, sent):
+    from core.audit_actor import RequestAuditScope, bind_verified_actor
+    from modules.printers import routes_controls as routes
+
+    wait = Wait(sent)
+    monkeypatch.setattr(routes, "_send_printer_command", wait)
+    review_db.execute(text("UPDATE printers SET gcode_state='BUSY' WHERE id=9"))
+    review_db.commit()
+    actor = _principal(3, "admin")
+    scope = RequestAuditScope(None)
+    scope.register(review_db)
+    bind_verified_actor(review_db, actor)
+
+    async def run():
+        app = application(routes, review_db, actor)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            task = asyncio.create_task(client.post(f"/printers/9/{action}"))
+            try:
+                await wait_until_entered(wait, task)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                scope.clear()
+            finally:
+                wait.release.set()
+
+    asyncio.run(run())  # drains the command executor even after request cancellation
+    assert not wait.timed_out
+    with Session(review_db.get_bind()) as fresh:
+        assert fresh.scalar(text("SELECT gcode_state FROM printers WHERE id=9")) == (state if sent else "BUSY")
+        row = fresh.execute(text("SELECT action, actor_user_id FROM audit_logs WHERE entity_id=9")).one()
+        assert tuple(row) == (f"printer.{action}_{'requested' if sent else 'failed'}", 3)
+
+
+@pytest.mark.parametrize("action,body", [
+    ("stop", {}), ("resume", {}), ("clear-errors", {}),
+    ("speed", {"speed": 2}), ("fan", {"fan": "chamber", "speed": 90}),
+])
+def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action, body):
+    from modules.printers import routes_controls as routes
+    wait = Wait(True)
+    calls = []
+    waiting = threading.Event()
+    control_lock = routes._control_lock
+
+    def lock(printer_id):
+        current = control_lock(printer_id)
+        if printer_id == 9 and current.locked():
+            waiting.set()
+        return current
+
+    monkeypatch.setattr(routes, "_control_lock", lock)
+
+    def send(printer, command, *args):
+        calls.append((printer.id, command))
+        if command == "pause_print":
+            return wait()
+        return True
+
+    def database():
+        with Session(review_db.get_bind()) as db:
+            yield db
+
+    monkeypatch.setattr(routes, "_send_printer_command", send)
+    monkeypatch.setattr(routes, "_bambu_command_direct", send)
+    app = application(routes, review_db)
+    app.dependency_overrides[get_db] = database
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            first = asyncio.create_task(client.post("/printers/9/pause"))
+            try:
+                await wait_until_entered(wait, first)
+                second = asyncio.create_task(client.post(f"/printers/9/{action}", json=body))
+                while not waiting.is_set() and not second.done() and not wait.timed_out:
+                    await asyncio.sleep(0.002)
+                assert waiting.is_set()
+                other = await client.post("/printers/10/stop")
+                assert other.status_code == 200 and not second.done()
+                assert calls == [(9, "pause_print"), (10, "stop_print")]
+            finally:
+                wait.release.set()
+            assert (await first).status_code == (await second).status_code == 200
+
+    asyncio.run(run())
+    assert not wait.timed_out and len(calls) == 3
+    if action == "stop":
+        assert review_db.scalar(text("SELECT gcode_state FROM printers WHERE id=9")) == "IDLE"
+        assert review_db.scalars(text("SELECT action FROM audit_logs WHERE entity_id=9 ORDER BY id")).all() == [
+            "printer.pause_requested", "printer.stop_requested"]
+
+
 def test_bambu_probe(review_db, monkeypatch):
     from modules.printers import route_utils, routes_bambu
     wait = Wait({"success": False, "message": "Connection failed"})
@@ -119,11 +222,27 @@ def test_plug(review_db, monkeypatch, suffix, helper, value, expected):
     assert response.json() == expected
 
 
+def test_profile_recheck_uses_the_captured_key(profile_client, monkeypatch):
+    from core import auth
+    from modules.system import profile_routes
+    client, issue, calls, _ = profile_client
+    dispatch = profile_routes.run_in_threadpool
+
+    async def dispatch_after_change(function):
+        monkeypatch.setattr(auth, "SECRET_KEY", None)
+        return await dispatch(function)
+
+    monkeypatch.setattr(profile_routes, "run_in_threadpool", dispatch_after_change)
+    response = client.post("/profiles/101/apply", json={"printer_id": 9},
+                           headers=issue(["read:models", "write:printers"]))
+    assert response.status_code == 200
+    assert [kind for kind, _ in calls].count("command") == 2
+
+
 def test_apply_profile(profile_client, review_db, monkeypatch):
     from core.audit_actor import register_request_session
     from core.middleware.audit_actor import AuditActorMiddleware
     from modules.printers import services
-    from sqlalchemy.orm import Session
 
     client, issue, _, _ = profile_client
     client.app.add_middleware(AuditActorMiddleware)
@@ -353,14 +472,115 @@ def test_education_command_replay(review_db, monkeypatch, method, path, fields):
     assert response.json() == wait.result
 
 
-def test_slicer_plate_analysis(receiver, monkeypatch):
+@pytest.fixture
+def writer_checks(review_db, monkeypatch):
+    """Probe before the waiting handler can do any cleanup on the event loop."""
+    from core import request_worker
+
+    checked = []
+    dispatch = request_worker.run_in_threadpool
+    path = review_db.get_bind().url.database
+
+    async def probe(*args, **kwargs):
+        try:
+            return await dispatch(*args, **kwargs)
+        finally:
+            with closing(sqlite3.connect(path, timeout=0)) as other:
+                other.execute("BEGIN IMMEDIATE")
+                other.rollback()
+            checked.append(True)
+
+    monkeypatch.setattr(request_worker, "run_in_threadpool", probe)
+    return checked
+
+
+def test_classroom_import_releases_writer_before_handoff(review_db, monkeypatch, writer_checks):
+    from core import license_lock
+    from modules.organizations import routes_classroom as routes
+
+    def authorize(db, user_id, *, issuance=False):
+        if issuance:
+            db.execute(text("BEGIN IMMEDIATE"))  # SQLite issuance holds the writer before the claim.
+
+    monkeypatch.setattr(license_lock, "authorize_user", authorize)
+    monkeypatch.setattr(routes, "_connection", lambda *args: SimpleNamespace(allowed_domains=""))
+    roster = {"course": {"id": "example", "name": "Example"}, "teachers": [], "students": []}
+    monkeypatch.setattr(routes, "get_roster", AsyncMock(return_value=roster))
+    body = routes.ClassroomImportInput(command_id=uuid4(), cost_center_id=7)
+    result = asyncio.run(routes.import_classroom_course("example", body, _principal(3, "admin"), review_db))
+    assert result["cost_center_id"] == 7 and writer_checks == [True]
+    assert review_db.scalar(text("SELECT state FROM education_commands")) == "complete"
+
+
+def test_approval_releases_writer_on_early_error(review_db, monkeypatch, writer_checks):
+    from modules.organizations import education_review_service, routes_education_reviews as routes
+
+    def fail_after_lock(*args):
+        raise ValueError("membership unavailable")
+
+    monkeypatch.setattr(education_review_service, "retain_membership", fail_after_lock)
+    body = routes.SubmissionApproval(command_id=uuid4(), revision=1, printer_id=9)
+    with pytest.raises(ValueError, match="membership unavailable"):
+        asyncio.run(routes.approve_education_submission(14, body, None, _principal(2), review_db))
+    assert writer_checks == [True]
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_explicit_ams_approval(review_db, monkeypatch, replay, writer_checks):
+    from modules.organizations import education_ams_approval_service as service, routes_education_reviews
+    actor = _principal(3, "admin")
+    command = str(uuid4())
+    if replay:
+        review_db.execute(text("INSERT INTO education_commands (org_id, actor_kind, actor_id, action, "
+                               "command_id, request_hash, state) VALUES "
+                               "(1, 'user', '3', 'submission.approve', :command, 'digest', 'pending')"),
+                          {"command": command})
+        review_db.commit()
+    graph = SimpleNamespace(stored_path="example", sha256="digest", storage_bytes=123)
+    monkeypatch.setattr(service, "capture_payload_graph", lambda *args, **kwargs: graph)
+    monkeypatch.setattr(service, "inspect_ams_payload", lambda *args, **kwargs: {})
+    monkeypatch.setattr(service, "reauthenticate_teacher_request", AsyncMock(return_value=actor))
+    wait = Wait({"status": "pending"})
+    monkeypatch.setattr(service, "approve_submission", wait)
+    result = wait.request(application(routes_education_reviews, review_db, actor),
+                          "POST", "/education/submissions/14/approve",
+                          json=dict(command_id=command, revision=1, printer_id=9, plate_index=0,
+                                    ams_generation_id="a" * 32, ams_mapping=[dict(source_slot=0, target_slot=1)]))
+    assert result.json() == wait.result and writer_checks == [True]
+
+
+def test_slicer_staging_error_releases_writer(receiver, monkeypatch, writer_checks):
+    from modules.models_library.routes import slicer
+    key = mint(receiver, arrival="queue")
+
+    def cancel(*args):
+        raise asyncio.CancelledError("staging cancelled")
+
+    monkeypatch.setattr(slicer, "queue_upload", cancel)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=receiver.app), base_url="http://testserver") as client:
+            await client.post(UPLOAD, headers=key, files={"file": ("part.gcode.3mf", multi_plate())})
+
+    with pytest.raises(asyncio.CancelledError, match="staging cancelled"):
+        asyncio.run(run())
+    assert writer_checks == [True]
+
+
+@pytest.mark.parametrize("arrival", ["queue", "library"])
+def test_slicer_plate_analysis(receiver, monkeypatch, arrival, writer_checks):
+    from core import print_payload
     from modules.models_library.routes import models_crud
     wait = Wait([])
-    monkeypatch.setattr(models_crud, "_plate_summaries", wait)
+    if arrival == "library":
+        monkeypatch.setattr(print_payload, "validate_plate", wait)
+    else:
+        monkeypatch.setattr(models_crud, "_plate_summaries", wait)
     name = "part.gcode.3mf"
-    response = wait.request(receiver.app, "POST", UPLOAD, status=201, headers=mint(receiver, arrival="queue"),
+    response = wait.request(receiver.app, "POST", UPLOAD, status=201, headers=mint(receiver, arrival=arrival),
                             files={"file": (name, multi_plate())}, data={"plateindex": "2"})
     assert response.json() == {"done": True, "files": {"local": {"name": name}}}
+    assert writer_checks == [True]
 
 
 # Extend with the final function/method name of each new synchronous I/O helper.
@@ -369,10 +589,16 @@ BLOCKING = {
     "_send_printer_command", "_bambu_command_direct", "test_bambu_connection", "sync_ams_state",
     "get_energy", "get_power_state", "_checked_plug_host", "sync_go2rtc_config", "go2rtc_target",
     "_get_lan_ip", "send_gcode", "_apply_profile_commands", "safe_post", "gotify_post", "trusted_post",
-    "_validate_webhook_destination",
+    "_validate_webhook_destination", "validate_plate", "inspect_ams_payload", "_send_and_record",
     "_send_odin_email", "send_reset_link", "run_report", "send_push_result", "export_frames",
     "claim_command", "mutation_context", "approve_submission", "reject_submission", "archive_submission",
     "save_training", "assess", "_plate_summaries", "plate_summaries_blocking",
+    "persist_upload", "_fresh_upload_actor", "_import_roster", "route_control", "send_control",
+}
+HELPERS = {
+    "core/request_worker.py", "modules/printers/mjpeg_relay.py", "modules/printers/elegoo_cc2_controls.py",
+    "modules/organizations/education_ams_approval_service.py", "modules/organizations/user_creation.py",
+    "modules/models_library/upload_storage.py",
 }
 ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "api_route", "websocket"}
 
@@ -394,6 +620,13 @@ class DirectCalls(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def is_route_module(path, tree):
+    if "route" in path.stem or "routes" in path.parts:
+        return True
+    return any(isinstance(d, ast.Call) and getattr(d.func, "attr", None) in ROUTE_METHODS
+               for node in ast.walk(tree) for d in getattr(node, "decorator_list", ()))
+
+
 def test_no_direct_blocking_calls_in_async_routes():
     backend = Path(__file__).resolve().parents[2] / "backend"
     violations = []
@@ -403,11 +636,11 @@ def test_no_direct_blocking_calls_in_async_routes():
         source = path.read_bytes()
         if b"async def" not in source:
             continue
-        for node in ast.walk(ast.parse(source, filename=str(path))):
+        tree = ast.parse(source, filename=str(path))
+        if path.relative_to(backend).as_posix() not in HELPERS and not is_route_module(path, tree):
+            continue
+        for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
-                continue
-            if not any(isinstance(d, ast.Call) and getattr(d.func, "attr", None) in ROUTE_METHODS
-                       for d in node.decorator_list):
                 continue
             visitor = DirectCalls()
             for statement in node.body:
@@ -424,9 +657,7 @@ def test_cancelled_request_waits_for_transaction_worker():
         wait = Wait()
         task = asyncio.create_task(run_serially(wait))
         try:
-            while not wait.entered.is_set() and not task.done():
-                await asyncio.sleep(0.002)
-            assert wait.entered.is_set()
+            await wait_until_entered(wait, task)
             task.cancel()
             await asyncio.sleep(0)
             assert not task.done()
@@ -437,3 +668,74 @@ def test_cancelled_request_waits_for_transaction_worker():
         assert not wait.timed_out
 
     asyncio.run(run())
+
+
+def test_shutdown_cancels_both_tasks_before_session_cleanup():
+    from core.request_worker import run_serially
+
+    wait = Wait()
+    events = []
+
+    def write():
+        wait()
+        events.append("returned")
+
+    async def request():
+        try:
+            await run_serially(write)
+        finally:
+            events.append("cleanup")
+
+    async def run():
+        before = asyncio.all_tasks()
+        outer = asyncio.create_task(request())
+        try:
+            await wait_until_entered(wait, outer)
+            inner, = asyncio.all_tasks() - before - {outer}
+            outer.cancel()
+            inner.cancel()
+            await asyncio.sleep(0.02)
+            assert not events
+        finally:
+            wait.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
+        assert events == ["returned", "cleanup"] and not wait.timed_out
+
+    asyncio.run(run())
+
+
+def test_concurrent_user_requests_share_one_remaining_seat(review_db, monkeypatch, tier_license):
+    from modules.organizations import routes_users, user_creation
+    from sqlalchemy import event
+
+    tier_license("pro", max_users=6)  # Five existing users.
+    app = application(routes_users, review_db)
+    arrived = threading.Barrier(2)
+    commits = []
+    lock_capacity = user_creation.lock_capacity
+
+    def simultaneous(db, resource):
+        arrived.wait(timeout=5)
+        lock_capacity(db, resource)
+
+    def database():
+        with Session(review_db.get_bind()) as db:
+            event.listen(db, "before_commit", lambda session: commits.append(user_creation._seat_lock.locked()))
+            yield db
+
+    monkeypatch.setattr(user_creation, "lock_capacity", simultaneous)
+    monkeypatch.setattr(routes_users, "hash_password", lambda value: "fixture")
+    app.dependency_overrides[get_db] = database
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            return await asyncio.gather(*(client.post("/users", json=dict(
+                username=name, email=f"{name}@example.test", password=uuid4().hex + "Aa1!"))
+                for name in ("first", "second")))
+
+    success, refused = sorted(asyncio.run(run()), key=lambda response: response.status_code)
+    assert success.status_code == 200 and success.json() == {"status": "created"}
+    assert refused.status_code == 403 and "User limit reached (6)" in refused.json()["detail"]
+    assert review_db.scalar(text("SELECT COUNT(*) FROM users")) == 6
+    assert commits == [True] and not user_creation._seat_lock.locked()

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.request_worker import run_serially
+from core.request_worker import run_transaction
 from modules.organizations.education_access import require_education_principal
 from modules.organizations.education_review_service import (
     approve_submission,
@@ -84,7 +84,7 @@ async def approve_education_submission(
         from modules.organizations.education_ams_approval_service import approve_with_explicit_ams
         return await approve_with_explicit_ams(request, db=db, principal=principal,
                                               submission_id=submission_id, body=body)
-    return await run_serially(
+    return await run_transaction(
         approve_submission, db,
         submission_id=submission_id,
         body=body,

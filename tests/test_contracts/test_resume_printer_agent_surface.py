@@ -50,16 +50,13 @@ class TestResumePrinterSourceContract:
     def test_checks_dry_run_before_any_side_effect(self, fn_src: str):
         assert "is_dry_run(request)" in fn_src
         dry_run_pos = fn_src.index("is_dry_run(request)")
-        send_cmd_match = re.search(r"\b(?:_send_printer_command|_printer_command)\(", fn_src)
-        commit_match = re.search(r"db\.commit\(", fn_src)
-        assert send_cmd_match and commit_match
-        assert dry_run_pos < send_cmd_match.start(), (
-            "is_dry_run check must precede _send_printer_command so dry-run "
-            "does not emit MQTT."
-        )
-        assert dry_run_pos < commit_match.start(), (
-            "is_dry_run check must precede db.commit so dry-run does not mutate DB."
-        )
+        send_pos = fn_src.index('_printer_command(db, printer, "resume", current_user)')
+        assert dry_run_pos < send_pos
+        assert "db.commit(" not in fn_src[:dry_run_pos]
+        source = ROUTES_CONTROLS.read_text()
+        assert "_send_and_record(" in _get_function_source(source, "_printer_command")
+        worker = _get_function_source(source, "_send_and_record")
+        assert worker.index("_send_printer_command(") < worker.index("db.commit(")
 
     def test_dry_run_branch_returns_preview_envelope(self, fn_src: str):
         assert "dry_run_preview(" in fn_src
@@ -80,8 +77,9 @@ class TestResumePrinterSourceContract:
         assert "build_next_actions(" in fn_src
 
     def test_upstream_failure_is_retriable(self, fn_src: str):
-        has_upstream = "ErrorCode.upstream_unavailable" in fn_src
-        has_explicit = re.search(r"retriable\s*=\s*True", fn_src)
+        worker = _get_function_source(ROUTES_CONTROLS.read_text(), "_send_and_record")
+        has_upstream = "ErrorCode.upstream_unavailable" in worker
+        has_explicit = re.search(r"retriable\s*=\s*True", worker)
         assert has_upstream or has_explicit
 
 

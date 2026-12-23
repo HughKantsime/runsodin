@@ -183,16 +183,14 @@ def deliver(pid, session, fingerprint):
             put(conn, f'cc2_refusal:{pid}', {'message': error})
 
 
-async def route_control(db, printer, action, actor):
-    import asyncio
+def route_control(db, printer, action, actor):
     from fastapi import HTTPException
     from core.audit import log_audit
 
     pid, host, key = printer.id, printer.api_host, printer.api_key
-    db.commit()  # Release the request transaction before waiting for the monitor.
     error = None
     try:
-        await asyncio.to_thread(send, pid, host, key, action)
+        send(pid, host, key, action)
     except Refusal as exc:
         error = str(exc)
         put(db, f'cc2_refusal:{pid}', {'message': error})

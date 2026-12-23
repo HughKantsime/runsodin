@@ -29,7 +29,7 @@ def _lock_upload_workflow(db):
         db.execute(text("UPDATE groups SET id=id WHERE id=-1"))
 
 
-async def _fresh_upload_actor(db, principal, required_scope="write:models"):
+def _fresh_upload_actor(db, principal, required_scope="write:models"):
     _lock_upload_workflow(db)
     row = db.execute(text("SELECT id,role,group_id,is_active FROM users WHERE id=:id"),
                      {"id": principal["id"]}).fetchone()
@@ -57,10 +57,6 @@ async def _fresh_upload_actor(db, principal, required_scope="write:models"):
             raise HTTPException(status_code=403, detail="Upload authorization is no longer available")
     # Re-check the upload.upload permission against the fresh account row (the
     # role matrix is read again, so a change since the request began applies).
-    return await _recheck_upload_permission(db, fresh, required_scope)
-
-
-async def _recheck_upload_permission(db, fresh, required_scope):
     from core.rbac import _check_token_scope, _is_platform_superadmin
     from core.rbac_policy import action_roles
     if not _is_platform_superadmin(fresh) and fresh.get("role") not in action_roles(db, "upload.upload"):

@@ -81,20 +81,13 @@ class TestPausePrinterSourceContract:
         )
 
         dry_run_pos = fn_src.index("is_dry_run(request)")
-        send_cmd_match = re.search(r"\b(?:_send_printer_command|_printer_command)\(", fn_src)
-        commit_match = re.search(r"db\.commit\(", fn_src)
-
-        assert send_cmd_match, "pause_printer must still send the command on the real path."
-        assert commit_match, "pause_printer must still commit the DB update on the real path."
-
-        assert dry_run_pos < send_cmd_match.start(), (
-            "is_dry_run() check must appear BEFORE _send_printer_command() — "
-            "otherwise a dry-run request sends the real MQTT pause."
-        )
-        assert dry_run_pos < commit_match.start(), (
-            "is_dry_run() check must appear BEFORE db.commit() — "
-            "otherwise a dry-run request mutates the printers table."
-        )
+        send_pos = fn_src.index('_printer_command(db, printer, "pause", current_user)')
+        assert dry_run_pos < send_pos
+        assert "db.commit(" not in fn_src[:dry_run_pos]
+        source = ROUTES_CONTROLS.read_text()
+        assert "_send_and_record(" in _get_function_source(source, "_printer_command")
+        worker = _get_function_source(source, "_send_and_record")
+        assert worker.index("_send_printer_command(") < worker.index("db.commit(")
 
     def test_dry_run_branch_returns_preview_envelope(self, fn_src: str):
         """The dry_run branch must return dry_run_preview(would_execute=...)."""
@@ -140,8 +133,9 @@ class TestPausePrinterSourceContract:
         """503 on MQTT send failure must be marked retriable=True so agents back off and retry."""
         # Either ErrorCode.upstream_unavailable (in _RETRIABLE_CODES by default)
         # or an explicit retriable=True flag.
-        has_upstream = "ErrorCode.upstream_unavailable" in fn_src
-        has_explicit = re.search(r"retriable\s*=\s*True", fn_src)
+        worker = _get_function_source(ROUTES_CONTROLS.read_text(), "_send_and_record")
+        has_upstream = "ErrorCode.upstream_unavailable" in worker
+        has_explicit = re.search(r"retriable\s*=\s*True", worker)
         assert has_upstream or has_explicit, (
             "Printer-unreachable path must be retriable — either raise "
             "OdinError(ErrorCode.upstream_unavailable, ...) or set "
