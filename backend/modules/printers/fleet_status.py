@@ -14,6 +14,26 @@ from modules.printers.printer_models import printer_rack
 from modules.printers.schemas import FilamentSlotResponse
 
 
+def printer_list_settings(db, printers):
+    """Read only the settings for the filtered fleet and its job selection."""
+    from core.attended_hours import attendance_setting_keys
+    from core.printer_display_facts import cache_key, plate_clear_key
+    from core.printer_live_values import cache_key as live_key
+    from core.printer_maintenance import maintenance_key
+    from core.request_settings import read_settings
+    from modules.jobs.services import JOB_ORDER_KEY, real_print_times
+    from modules.printers.moonraker_controls import control_keys
+    from modules.printers.support_levels import CONFIG_KEY
+
+    if not printers:
+        return {}
+    keys = [CONFIG_KEY, JOB_ORDER_KEY, real_print_times.KEY, *attendance_setting_keys()]
+    for p in printers:
+        keys.extend((live_key(p.id), cache_key(p.id), maintenance_key(p.id), plate_clear_key(p.id)))
+    keys.extend(control_keys(printers))
+    return read_settings(db, keys)
+
+
 def _protocol(printer):
     return normalize('bambu' if printer.api_type is None else printer.api_type)
 

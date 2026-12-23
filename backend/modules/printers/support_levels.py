@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import text
+from core.request_settings import stored_json
 from modules.printers.printer_models import PRINT_SAFETY_METHODS, identified_h3c, is_h3c_printer, rack_printer_refusal
 
 SUPPORTED = 'supported'
@@ -173,9 +174,12 @@ def _coerce(raw) -> dict:
     return value
 
 
-def _read_store(db) -> dict:
-    """``db`` is a Session or a Connection."""
-    raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
+def _read_store(db, settings=None) -> dict:
+    """Read the opt-in store. Optional settings map keys to raw stored text."""
+    if settings is None:
+        raw = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': CONFIG_KEY}).scalar_one_or_none()
+    else:
+        raw = stored_json(settings.get(CONFIG_KEY))
     return {} if raw is None else _coerce(raw)
 
 
@@ -185,10 +189,10 @@ def _entry_enabled(store, printer_id, api_type, name, flag='enabled'):
             and name is not None and entry.get('name') == name)
 
 
-def enrich_response_opt_ins(db, printers):
-    """Read the opt-in flags from one snapshot for this response."""
+def enrich_response_opt_ins(db, printers, settings=None):
+    """Attach opt-in flags for this response. Optional settings map keys to raw stored text."""
     try:
-        store = _read_store(db) if any(opt_in_applies(p.api_type) for p in printers) else {}
+        store = _read_store(db, settings) if any(opt_in_applies(p.api_type) for p in printers) else {}
     except Exception:
         store = {}  # Fail closed on an unreadable store.
     for p in printers:

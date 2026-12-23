@@ -493,12 +493,26 @@ def _decode_row(raw_value: Any) -> dict[str, Any]:
     return raw_value
 
 
-def get_attended_hours(db: Session, *, now: datetime | None = None) -> dict[str, Any]:
-    """Read the saved attended-hours setting (defaults when unset; prunes past one-off windows)."""
-    row = db.query(SystemConfig).filter(SystemConfig.key == ATTENDED_HOURS_KEY).first()
-    if not row:
-        return default_attended_hours()
-    raw = _decode_row(row.value)
+def attendance_setting_keys():
+    """Settings for interpreting attended windows, including the quiet-hours zone fallback."""
+    from core.farm_time import FARM_TIMEZONE_KEY
+    from core.scheduler_settings import BLACKOUT_KEY
+    return ATTENDED_HOURS_KEY, FARM_TIMEZONE_KEY, BLACKOUT_KEY
+
+
+def get_attended_hours(db: Session, *, now: datetime | None = None, settings=None) -> dict[str, Any]:
+    """Read and prune attended hours. Optional settings map keys to raw stored text."""
+    if settings is None:
+        row = db.query(SystemConfig).filter(SystemConfig.key == ATTENDED_HOURS_KEY).first()
+        if not row:
+            return default_attended_hours()
+        value = row.value
+    else:
+        if ATTENDED_HOURS_KEY not in settings:
+            return default_attended_hours()
+        # Match the JSON column's decoding before handling legacy string values.
+        value = json.loads(settings[ATTENDED_HOURS_KEY])
+    raw = _decode_row(value)
     try:
         return validate_attended_hours(raw, now=now)
     except ValueError:

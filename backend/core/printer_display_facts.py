@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from datetime import timedelta
 from sqlalchemy import bindparam, text
 
+from core.request_settings import stored_json
+
 MAX_AGE_SECONDS = 300
 
 
@@ -20,22 +22,25 @@ def plate_clear_key(printer_id):
     return f'plate_clear:{printer_id}'
 
 
-def stored_plate_clear_times(db, printer_ids, actor):
-    """Printer-owned confirmations; job predicates do not apply to unlinked prints."""
+def stored_plate_clear_times(db, printer_ids, actor, settings=None):
+    """Read printer-owned confirmations. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_access
     if not printer_ids:
         return {}
     printers = db.execute(text('SELECT id,created_at FROM printers WHERE id IN :ids')
                           .bindparams(bindparam('ids', expanding=True)), {'ids': printer_ids}).all()
-    rows = db.execute(text('SELECT key,value FROM system_config WHERE key IN :keys')
-                      .bindparams(bindparam('keys', expanding=True)),
-                      {'keys': [plate_clear_key(p) for p in printer_ids]})
-    stored = dict(rows.all())
+    mapped = settings is not None
+    if not mapped:
+        query = text('SELECT key,value FROM system_config WHERE key IN :keys').bindparams(bindparam('keys', expanding=True))
+        keys = [plate_clear_key(p) for p in printer_ids]
+        settings = dict(db.execute(query, {'keys': keys}).all())
     from modules.printers.plate_clear import as_utc
     result = {}
     for printer_id, created_at in printers:
         try:
-            entry = stored.get(plate_clear_key(printer_id), {})
+            entry = settings.get(plate_clear_key(printer_id), {})
+            if mapped:
+                entry = stored_json(entry)
             entry = json.loads(entry) if isinstance(entry, str) else entry
             if str(created_at) != entry.get('printer_created_at') or 'org_id' not in entry:
                 continue
@@ -236,17 +241,21 @@ def reported_ht_slots(db, printer_id):
     return {}
 
 
-def read_facts(db, printers, *, protocol=None):
+def read_facts(db, printers, *, protocol=None, settings=None):
+    """Read recent display facts. Optional settings map keys to raw stored text."""
     if not printers:
         return {}
-    rows = db.execute(text('SELECT key,value FROM system_config WHERE key IN :keys')
-                      .bindparams(bindparam('keys', expanding=True)), {'keys': [cache_key(p.id) for p in printers]})
-    stored = {key: value for key, value in rows}
+    mapped = settings is not None
+    if not mapped:
+        query = text('SELECT key,value FROM system_config WHERE key IN :keys').bindparams(bindparam('keys', expanding=True))
+        settings = dict(db.execute(query, {'keys': [cache_key(p.id) for p in printers]}).all())
     now = datetime.now(timezone.utc).timestamp()
     result = {}
     for printer in printers:
         try:
-            entry = stored.get(cache_key(printer.id), {})
+            entry = settings.get(cache_key(printer.id), {})
+            if mapped:
+                entry = stored_json(entry)
             entry = json.loads(entry) if isinstance(entry, str) else entry
             # Protect against deleted/recreated printer ids and stale/offline caches.
             kind = protocol if protocol is not None else printer.api_type
@@ -265,7 +274,7 @@ def read_facts(db, printers, *, protocol=None):
     return result
 
 
-def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None):
+def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None, *, stored=None):
     """Visible job and printer-owned confirmations; no actor/job details leak.
 
     ``job_clauses`` are further source-owned predicates on the job (alias ``j``) with their
@@ -291,7 +300,9 @@ def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None):
         moment = as_utc(at)
         if printer_id not in result or (moment is not None and (newest[printer_id] is None or moment > newest[printer_id])):
             result[printer_id], newest[printer_id] = at, moment
-    for printer_id, at in stored_plate_clear_times(db, printer_ids, actor).items():
+    if stored is None:
+        stored = stored_plate_clear_times(db, printer_ids, actor)
+    for printer_id, at in stored.items():
         moment = as_utc(at)
         if newest.get(printer_id) is None or moment > newest[printer_id]:
             result[printer_id], newest[printer_id] = at, moment
@@ -341,16 +352,19 @@ def slot_nozzles(observed):
             if (side := nozzle_side(bindings.get(str(number)))) is not None}
 
 
-def enrich_printer_facts(db, printers, actor, *, print_plan=None):
+def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None):
+    """Attach visible printer facts. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_write
     from modules.printers.ams_humidity import active_drying
     drying = active_drying(db, printers)
-    facts = read_facts(db, printers)
-    cleared = plate_clear_times(db, [p.id for p in printers], actor)
+    facts = read_facts(db, printers, settings=settings)
+    ids = [p.id for p in printers]
+    stored = stored_plate_clear_times(db, ids, actor, settings) if settings is not None else None
+    cleared = plate_clear_times(db, ids, actor, stored=stored)
     from modules.printers.plate_clear import plate_clear_states
     from modules.jobs.services import last_print_outcomes
     outcomes = last_print_outcomes(db, printers, actor)
-    plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan)
+    plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings)
     for printer in printers:
         printer.org_write_allowed = check_org_write(actor, printer.org_id)
         printer.last_print_outcome = outcomes.get(printer.id)

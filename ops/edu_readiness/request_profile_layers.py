@@ -10,9 +10,10 @@ only the partitioned database row is additive.
 from __future__ import annotations
 
 import inspect
+import re
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -23,6 +24,10 @@ from types import coroutine
 _request = ContextVar("request_profile", default=None)
 _depth = ContextVar("request_profile_depth", default=0)
 _layer = ContextVar("request_profile_layer", default="framework_wait")
+
+
+def current_layer():
+    return _layer.get()
 
 
 def source_name(function):
@@ -308,6 +313,17 @@ def distribution(values):
         return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
 
     return {"median": percentile(.5), "p10": percentile(.1), "p90": percentile(.9)}
+
+
+def statement_groups(trace):
+    """Count statements by first table and product caller without printing SQL or values."""
+    groups = Counter()
+    for row in trace:
+        sql = row["statement"]
+        match = re.search(r'\b(?:FROM|INTO|UPDATE)\s+"?(\w+)', sql, re.I)
+        table = match.group(1) if match else sql.split()[0]
+        groups[f"{table} | {row['source']}"] += 1
+    return groups
 
 
 def statement_source():

@@ -105,7 +105,7 @@ def select_plate_clear(db, printer_ids, *, order=None, now=None, strict=False, o
     return waiting, latest, busy
 
 
-def current_plate_confirmations(db, printers, actor, *, strict=False):
+def current_plate_confirmations(db, printers, actor, *, strict=False, stored=None):
     """Current confirmations for the writer and physical state, without exposing job details."""
     from core.controlled_parts import any_read_restrictions
     from core.rbac import get_org_scope
@@ -115,7 +115,9 @@ def current_plate_confirmations(db, printers, actor, *, strict=False):
     if not ids:
         return {}
     clauses, params = visible_clauses(actor, get_org_scope(actor), any_read_restrictions(db), 'j')
-    known = {pid: as_utc(at) for pid, at in stored_plate_clear_times(db, ids, actor).items()}
+    if stored is None:
+        stored = stored_plate_clear_times(db, ids, actor)
+    known = {pid: as_utc(at) for pid, at in stored.items()}
     # A confirmation can become hidden on archive. Its time still counts for an opted-in bed.
     physical = [p.id for p in printers if getattr(p, "wait_for_plate_clear", False)]
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility clauses; every value is bound
@@ -147,8 +149,9 @@ def current_plate_confirmations(db, printers, actor, *, strict=False):
     return known
 
 
-def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None, print_plan=None):
-    """Reader-owned job visibility and names; physical plate state needs no job name."""
+def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None,
+                       print_plan=None, stored=None, settings=None):
+    """Apply reader visibility to job names. Optional settings map keys to raw stored text."""
     from core.controlled_parts import any_read_restrictions
     from core.display_names import display_names
     from core.printer_display_facts import may_read
@@ -167,12 +170,14 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
         # Most fleet reads have neither waiting jobs nor a dispatch preview.
         nonlocal order
         if order is None:
-            order = load_job_order(db, now, printer_ids=printer_ids, print_plan=print_plan)
+            order = load_job_order(db, now, printer_ids=printer_ids, print_plan=print_plan, settings=settings)
         return order
 
     legacy, latest, busy = selection or select_plate_clear(db, printer_ids, order_factory=current_order, now=now)
     waiting = dict(legacy)
-    cleared = current_plate_confirmations(db, printers, actor)
+    if stored is None and settings is not None:
+        stored = stored_plate_clear_times(db, printer_ids, actor, settings)
+    cleared = current_plate_confirmations(db, printers, actor, stored=stored)
     needed = {}
     preview = []
     for printer in printers:
@@ -187,9 +192,10 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
                 and printer.is_active and auto_dispatch_enabled()
                 and not automatic_dispatch_unsupported_reason(printer)):
             preview.append(printer)
-    if preview and not is_in_quiet_hours(db):
+    if preview and not is_in_quiet_hours(db, None, settings):
         from core.printer_maintenance import enrich_maintenance
-        ids = {p.id for p in enrich_maintenance(db, preview) if p.maintenance['state'] != 'hold'}
+        enrich_maintenance(db, preview, settings)
+        ids = {p.id for p in preview if p.maintenance['state'] != 'hold'}
         if ids:
             waiting.update(preview_jobs(db.connection(), ids, order=current_order(), now=now))
 

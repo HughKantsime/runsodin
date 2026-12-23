@@ -20,18 +20,20 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from collections import Counter
 from contextlib import redirect_stdout
+from functools import wraps
 from pathlib import Path
 from statistics import mean
 
 try:
-    from .request_profile_layers import Profile, source_name
+    from .request_profile_layers import Profile, current_layer, source_name, span
 except ImportError:
-    from request_profile_layers import Profile, source_name
+    from request_profile_layers import Profile, current_layer, source_name, span
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +54,6 @@ def load_workload(tree):
 
 def install(profile, app):
     """Patch existing call sites, including FastAPI's captured dependency objects."""
-    import jwt
     import core.dependencies as dependencies
 
     aliases = {}
@@ -64,8 +65,8 @@ def install(profile, app):
         "validate_perimeter_access_token": "auth.token_session",
         "resolve_user_api_token": "auth.user_resolution",
         "resolve_legacy_api_key": "auth.user_resolution",
-        "_principal": "auth.user_resolution",
-        "decode_token": "auth.token_session",
+        "_principal": "auth.user_resolution.principal",
+        "decode_token": "auth.user_resolution.jwt_token",
         "token_predates_account": "auth.token_session",
         "_should_write_last_seen": "auth.token_session",
         "_touch_session_last_seen": "auth.token_session",
@@ -74,8 +75,9 @@ def install(profile, app):
         if hasattr(dependencies, name):
             original, replacement = profile.wrap(dependencies, name, label)
             aliases[original] = replacement
-    profile.wrap(jwt, "decode", "auth.token_session")
+    install_resolution_lookups(profile)
     for module_name, names, label in (
+        ("core.audit_actor", ("clear_actor", "bind_verified_actor"), "auth.user_resolution.audit_actor"),
         ("core.controlled_parts", ("any_read_restrictions",), "auth.read_restrictions"),
         ("core.controlled_request", ("authorize_request", "authorize_references", "guard_source_changes"), "auth.controlled_authorization"),
         ("core.license_lock", ("authorize_user",), "auth.license_policy"),
@@ -106,11 +108,77 @@ def install(profile, app):
     install_framework(profile, app, aliases)
 
 
+def install_resolution_lookups(profile):
+    """The resolver issues inline SQL and decodes the JWT again for session claims."""
+    import jwt
+    from sqlalchemy.engine import CursorResult
+    from sqlalchemy.orm import Session
+
+    decode = jwt.decode
+    execute = Session.execute
+    fetchone = CursorResult.fetchone
+    parent = "auth.user_resolution"
+    profile.sources[parent + ".jwt_payload"] = source_name(decode)
+    for name, table in (("blacklist_lookup", "token_blacklist"), ("user_lookup", "users")):
+        profile.sources[f"{parent}.{name}"] = f"core.dependencies: {table} execute and fetchone"
+
+    @wraps(decode)
+    def decode_payload(*args, **kwargs):
+        # The first decode is already inside decode_token. Keep unrelated JWT
+        # work (e.g. logout) out of the second decode.
+        if current_layer() == parent + ".jwt_token":
+            return decode(*args, **kwargs)
+        with span(parent + ".jwt_payload" if current_layer() == parent else "auth.token_session"):
+            return decode(*args, **kwargs)
+
+    @wraps(execute)
+    def lookup(session, statement, *args, **kwargs):
+        if current_layer() == parent:
+            sql = getattr(statement, "text", "")
+            # The account SELECT also has a nested FROM groups subquery.
+            match = re.search(r"\bFROM\s+(token_blacklist|users)\b", sql, re.I)
+            if match:
+                name = "blacklist_lookup" if match[1].lower() == "token_blacklist" else "user_lookup"
+                with span(f"{parent}.{name}"):
+                    result = execute(session, statement, *args, **kwargs)
+                    result.context._profile_lookup = current_layer()
+                    return result
+        return execute(session, statement, *args, **kwargs)
+
+    @wraps(fetchone)
+    def fetch(result, *args, **kwargs):
+        label = getattr(result.context, "_profile_lookup", None)
+        if label:
+            with span(label):
+                return fetchone(result, *args, **kwargs)
+        return fetchone(result, *args, **kwargs)
+
+    profile.patch(jwt, "decode", decode_payload)
+    profile.patch(Session, "execute", lookup)
+    profile.patch(CursorResult, "fetchone", fetch)
+
+
 def install_framework(profile, app, aliases=None):
+    import fastapi.dependencies.utils as dependencies
     import fastapi.routing
     from starlette.responses import JSONResponse
 
     aliases = aliases or {}
+    run_in_threadpool = dependencies.run_in_threadpool
+    handoff = "auth.user_resolution.thread_handoff"
+    profile.sources[handoff] = source_name(run_in_threadpool)
+
+    @wraps(run_in_threadpool)
+    async def dispatch(call, *args, **kwargs):
+        if call in auth_calls:
+            # Span suspension too: the nested worker span owns the actual work.
+            with span(handoff):
+                return await run_in_threadpool(call, *args, **kwargs)
+        return await run_in_threadpool(call, *args, **kwargs)
+
+    auth_calls = {replacement for original, replacement in aliases.items()
+                  if original.__name__ in {"get_current_user", "_resolve_current_user", "resolve_current_user_sync"}}
+    profile.patch(dependencies, "run_in_threadpool", dispatch)
 
     def dependency(node):
         replacement = aliases.get(node.call)
@@ -238,9 +306,9 @@ async def run(tree, sequential=False, statements=False, smoke=False):
             result = {"schema_version": 2, "tree": str(tree), "python": sys.version.split()[0],
                     "fastapi": __import__("fastapi").__version__, "concurrency": concurrency, "smoke": smoke,
                     "warmup": warmup, "runs": runs, "mean": summarize(runs), "sources": profile.sources,
-                    "notes": ["Exclusive active wall and process CPU time; async suspension belongs to framework_wait."
+                    "notes": ["Exclusive active wall and process CPU time; async suspension outside user-resolution handoffs belongs to framework_wait."
                               if sequential else "Exclusive elapsed-time partition; suspension is included, not CPU time.",
-                              "Framework wait includes routing, dependency scheduling, transport and profiling overhead.",
+                              "Framework wait includes routing, transport and scheduling outside synchronous user-resolution handoffs.",
                               "Database events time cursor execution, not fetching, commit, pool wait or ORM conversion.",
                               "Inclusive SQL is diagnostic: do not add it to layers_ms.",
                               "Repetitions share one fixture, like api_load; no WebSocket or lifespan work.",

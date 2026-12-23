@@ -19,8 +19,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from core.config import settings
+from core.config import settings as defaults
 from core.models import SystemConfig
+from core.request_settings import stored_json
 
 log = logging.getLogger("odin.scheduler")
 
@@ -97,16 +98,21 @@ def is_blackout_time(
     return blackout_start <= minutes < blackout_end
 
 
-def read_blackout_config(db_or_conn) -> tuple[str, str, str | None]:
-    """Read (start, end, timezone) using either an ORM Session or a SQLAlchemy Connection."""
-    row = db_or_conn.execute(
-        text("SELECT value FROM system_config WHERE key = :key"),
-        {"key": BLACKOUT_KEY},
-    ).fetchone()
-    if row is None:
-        start, end, tz_name = settings.blackout_start, settings.blackout_end, None
+def read_blackout_config(db_or_conn, *, settings=None) -> tuple[str, str, str | None]:
+    """Read start, end and timezone. Optional settings map keys to raw stored text."""
+    mapped = settings is not None
+    if not mapped:
+        row = db_or_conn.execute(
+            text("SELECT value FROM system_config WHERE key = :key"),
+            {"key": BLACKOUT_KEY},
+        ).fetchone()
+        settings = {} if row is None else {BLACKOUT_KEY: row[0]}
+    if BLACKOUT_KEY not in settings:
+        start, end, tz_name = defaults.blackout_start, defaults.blackout_end, None
     else:
-        raw = row[0]
+        raw = settings[BLACKOUT_KEY]
+        if mapped:
+            raw = stored_json(raw)
         value = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(value, dict):
             raise ValueError("Invalid quiet-hours window")
@@ -115,9 +121,9 @@ def read_blackout_config(db_or_conn) -> tuple[str, str, str | None]:
     return check_blackout_clock(start), check_blackout_clock(end), tz_name
 
 
-def is_in_quiet_hours(db_or_conn, now: datetime | None = None) -> bool:
-    """True when ``now`` (UTC) falls inside the saved scheduler quiet hours."""
-    start, end, tz_name = read_blackout_config(db_or_conn)
+def is_in_quiet_hours(db_or_conn, now: datetime | None = None, settings=None) -> bool:
+    """Check quiet hours at UTC now. Optional settings map keys to raw stored text."""
+    start, end, tz_name = read_blackout_config(db_or_conn, settings=settings)
     ref = datetime.now(timezone.utc) if now is None else now
     return is_blackout_time(ref, start, end, tz_name)
 
@@ -148,7 +154,7 @@ def get_blackout(db: Session) -> tuple[str, str]:
     """Effective (start, end) blackout window as HH:MM strings, in get_blackout_timezone (UTC when None)."""
     row = db.query(SystemConfig).filter(SystemConfig.key == BLACKOUT_KEY).first()
     value = row.value if row and isinstance(row.value, dict) else {}
-    return (value.get("start") or settings.blackout_start, value.get("end") or settings.blackout_end)
+    return (value.get("start") or defaults.blackout_start, value.get("end") or defaults.blackout_end)
 
 
 def set_blackout(db: Session, start: str | None, end: str | None, timezone: str | None = None) -> None:
