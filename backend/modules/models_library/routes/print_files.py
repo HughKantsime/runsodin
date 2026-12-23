@@ -18,6 +18,7 @@ from pathlib import Path
 from sqlalchemy.exc import OperationalError
 from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
+from modules.models_library import gcode_facts
 from modules.models_library.library_search import LibraryFilters
 
 from core.budgets import admission_settings, admit_budget
@@ -301,7 +302,6 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             }
 
         else:
-            from modules.models_library.gcode_facts import upload_plate
             from modules.models_library.threemf_parser import FileTooLargeError, format_print_time
 
             project_name = filename_stem(file.filename)
@@ -319,21 +319,16 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 final_created = True
                 with open(tmp_path, "rb") as source:
                     shutil.copyfileobj(source, output)
-            plate = upload_plate(stored_path, file_hash)
             seconds = plate.get("print_time_seconds")
-            hours = round(seconds / 3600.0, 2) if seconds else None
             existing_model = None if target_printer_id is not None else _own_upload_model(db, normalized_name, project_name, current_user.get("group_id"))
             if existing_model:
                 model_id = existing_model[0]
-                if hours is not None:
-                    db.execute(text("UPDATE models SET build_time_hours=:hours WHERE id=:id AND build_time_hours IS NULL"),
-                               {"hours": hours, "id": model_id})
             else:
                 material = plate["filaments"][0]["type"] if plate.get("filaments") else None
                 model_id = execute_insert_returning_id(db, """
                     INSERT INTO models (name, build_time_hours, default_filament_type, print_file_id, category, org_id)
                     VALUES (:name, :hours, :material, :print_file_id, 'Uploaded', :org_id)
-                """, {"name": normalized_name, "hours": hours, "print_file_id": file_id,
+                """, {"name": normalized_name, "hours": gcode_facts.build_time_hours(seconds), "print_file_id": file_id,
                       "material": stored_filament_value(material if material != "Unknown" else None),
                       "org_id": current_user.get("group_id")})
             db.execute(text("""
@@ -437,6 +432,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             if mesh_data is None:
                 log.info("3MF mesh preview not produced (refused, too large or too slow)")
             mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
+        else:
+            # write_upload already hashed these bytes. Read optional facts before taking the upload lock.
+            try:
+                _, facts = await run_in_threadpool(gcode_facts.read_facts, tmp_path)
+                plate = facts["plates"][0] if facts else {}
+            except Exception:
+                plate = {}
 
         # Acquire the upload lock, recheck authority and finish the write in one worker.
         return await run_transaction(persist_upload, db, current_user, stage_job)

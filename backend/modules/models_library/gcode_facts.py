@@ -22,6 +22,10 @@ def _duration(value):
     return None
 
 
+def build_time_hours(seconds):
+    return max(0.01, round(seconds / 3600, 2)) if seconds else None
+
+
 def _grams(value):
     try:
         number = float(value)
@@ -50,6 +54,7 @@ def read_facts(path):
     else:
         sample = head.rpartition(b"\n")[0] + b"\n" + tail.partition(b"\n")[2]
     fields = {}
+    weights_truncated = False
     slicer = None
     seconds = height = None
     total = None
@@ -63,7 +68,9 @@ def read_facts(path):
         elif slicer is None and (match := _CURA.match(line)):
             slicer = {"name": "Cura", "version": match[1]}
         elif match := _TOTAL.match(line):
-            total = match[1]
+            value = _duration(match[1])
+            if value is not None and 0 < value <= 30 * 86400:
+                total = value
         elif match := _NORMAL.match(line):
             seconds = _duration(match[1])
         elif match := _SECONDS.match(line):
@@ -73,7 +80,11 @@ def read_facts(path):
             height = value if 0.01 <= value <= 2 else None
         match = _SUMMARY.match(line)
         if match:
-            fields[match[1].lower()] = [v.strip() for v in re.split("[;,]", match[2], maxsplit=64)][:64]
+            key = match[1].lower()
+            values = re.split("[;,]", match[2], maxsplit=64)
+            if key in ("filament used [g]", "total filament weight [g]") and len(values) > 64:
+                weights_truncated = True
+            fields[key] = [v.strip() for v in values[:64]]
     materials = fields.get("filament_type", [])
     colors = fields.get("filament_colour", fields.get("filament_color", []))
     weights = [_grams(v) for v in fields.get("filament used [g]", [])]
@@ -85,25 +96,16 @@ def read_facts(path):
                           "grams": weights[i] if i < len(weights) else None})
     # Bambu Studio can list a weight per filament even on the "total" line.
     totals = [_grams(v) for v in fields.get("total filament weight [g]", [])]
-    weight = _grams(sum(totals)) if totals and None not in totals else None
-    if weight is None and weights and None not in weights:
-        weight = _grams(sum(weights))
+    weight = None
+    if not weights_truncated:
+        weight = _grams(sum(totals)) if totals and None not in totals else None
+        if weight is None and weights and None not in weights:
+            weight = _grams(sum(weights))
     if total is not None:
-        seconds = _duration(total)
+        seconds = total
     if seconds is None or not 0 < seconds <= 30 * 86400:
         seconds = None
     if slicer is None and not filaments and weight is None and seconds is None and height is None:
         return "no_slicer_facts", None
     return "ok", {"slicer": slicer, "plates": [{"index": 1, "warnings": None, "thumbnail": None,
                   "layer_height": height, "print_time_seconds": seconds, "weight_grams": weight, "filaments": filaments}]}
-
-
-def upload_plate(stored_path, file_hash):
-    """Optional estimates must come from the verified copy, even for a duplicate upload."""
-    from core.print_payload_snapshot import stage_payload
-    try:
-        with stage_payload(stored_path, file_hash) as snapshot:
-            _, facts = read_facts(snapshot.path)
-            return facts["plates"][0] if facts else {}
-    except Exception:
-        return {}

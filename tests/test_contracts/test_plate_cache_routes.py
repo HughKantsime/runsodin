@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
@@ -97,6 +98,7 @@ def mark_controlled(env, file_id, members=(1,)):
      b'; filament_type = PETG;PLA\n; filament used [g] = 5,7\n; layer_height = 0.16\n', 7384, '2h 3m', 12, 0.16, 'PETG'),
     (b';Generated with Cura_SteamEngine 5.6.0\n;TIME:4567\n;Filament used: 1.23m\n;Layer height: 0.2\n',
      4567, '1h 16m', None, 0.2, 'PLA'),
+    (b';TIME:10\n', 10, '0m', None, None, 'PLA'),
     (b'', None, '0m', None, None, 'PLA'),
 ])
 def test_gcode_upload_and_job_duration(library, review_db, header, seconds, formatted, grams, height, material):
@@ -111,7 +113,7 @@ def test_gcode_upload_and_job_duration(library, review_db, header, seconds, form
                m.build_time_hours,m.default_filament_type FROM print_files f JOIN models m ON m.id=f.model_id
         WHERE f.id=:id
     """), {'id': body['id']}).one()
-    hours = round(seconds / 3600, 2) if seconds else None
+    hours = max(0.01, round(seconds / 3600, 2)) if seconds else None
     assert tuple(row) == (seconds, grams, height, '[]', None, hours, material)
     for url, expected in [(f"/print-files/{body['id']}/schedule", seconds / 3600 if seconds else 1),
                           (f"/models/{body['model_id']}/schedule", hours or 1)]:
@@ -121,37 +123,52 @@ def test_gcode_upload_and_job_duration(library, review_db, header, seconds, form
         assert job.print_file_id == body['id'] and job.effective_duration == pytest.approx(expected)
 
 
-def test_gcode_variant_only_fills_missing_model_time(library, review_db):
+@pytest.mark.parametrize('header,hours', [(b'', None), (b';TIME:3600\n', 1)])
+def test_gcode_variant_preserves_model_time(library, review_db, header, hours):
     client, issue = library
     headers = issue(['write:models'])
-    first = _upload(client, headers, b'; filament_type = ABS\nG28\n', 'Bracket.gcode')
+    first = _upload(client, headers, header + b'; filament_type = ABS\nG28\n', 'Bracket.gcode')
     for seconds in (9000, 5400):
         variant = _upload(client, headers, f';TIME:{seconds}\n; filament_type = PETG\nG28\n'.encode(), 'Bracket.bgcode')
         assert not variant['is_new_model'] and variant['model_id'] == first['model_id']
         assert variant['print_time_seconds'] == seconds
         assert review_db.execute(text("SELECT build_time_hours,default_filament_type FROM models WHERE id=:id"),
-                                 {'id': first['model_id']}).one() == (2.5, 'ABS')
+                                 {'id': first['model_id']}).one() == (hours, 'ABS')
 
 
-@pytest.mark.parametrize('error', ['reader', 'hash'])
-def test_optional_gcode_read_failure_preserves_upload(library, review_db, monkeypatch, error):
+@pytest.mark.parametrize('reader_fails', [False, True])
+def test_gcode_upload_reads_temp_file_without_staging(library, review_db, monkeypatch, reader_fails):
     from core import print_payload_snapshot
-    from modules.models_library import gcode_facts
+    from modules.models_library import gcode_facts, upload_stream
+    from modules.models_library.routes import print_files
     client, issue = library
-    seen = []
-    def refuse(path, *args):
-        seen.append(path)
-        if error == 'hash':
-            raise print_payload_snapshot.PayloadChanged('changed')
-        raise RuntimeError('reader failed')
-    if error == 'hash':
-        monkeypatch.setattr(print_payload_snapshot, 'stage_payload', refuse)
-    else:
-        monkeypatch.setattr(gcode_facts, 'read_facts', refuse)
+    stage = Mock(side_effect=AssertionError('unexpected snapshot'))
+    monkeypatch.setattr(print_payload_snapshot, 'stage_payload', stage)
+    write, read = upload_stream.write_upload, gcode_facts.read_facts
+    events = []
+    async def record_upload(*args, **kwargs):
+        path, digest = await write(*args, **kwargs)
+        events.append(('uploaded', path))
+        return path, digest
+    def record_read(path):
+        events.append(('read', path))
+        if reader_fails:
+            raise RuntimeError('reader failed')
+        return read(path)
+    actor = print_files._fresh_upload_actor
+    def record_lock(*args):
+        events.append(('lock', None))
+        return actor(*args)
+    monkeypatch.setattr(upload_stream, 'write_upload', record_upload)
+    monkeypatch.setattr(gcode_facts, 'read_facts', record_read)
+    monkeypatch.setattr(print_files, '_fresh_upload_actor', record_lock)
     body = _upload(client, issue(['write:models']), b';TIME:9000\nG28\n', 'Bracket.gcode')
-    stored = review_db.execute(text("SELECT stored_path FROM print_files WHERE id=:id"), {'id': body['id']}).scalar_one()
-    assert body['print_time_seconds'] == 0 and body['total_weight_grams'] is None
-    assert len(seen) == 1 and (seen[0] == stored) == (error == 'hash')
+    stage.assert_not_called()
+    path = events[0][1]
+    assert events == [('uploaded', path), ('read', path), ('lock', None)]
+    assert body['print_time_seconds'] == (0 if reader_fails else 9000)
+    assert review_db.execute(text("SELECT print_time_seconds FROM print_files WHERE id=:id"),
+                             {'id': body['id']}).scalar_one() == (None if reader_fails else 9000)
 
 
 @pytest.mark.parametrize('content,seconds,height', [(b';TIME:896\n', 896, None), (b'; layer_height = 0.1\n', None, 0.1)])

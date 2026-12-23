@@ -18,10 +18,13 @@ it('starts a pass and shows progress without starting a second pass', async () =
   expect(button).toBeDisabled()
   expect(fetchAPI).toHaveBeenCalledWith('/print-files/plates/backfill', {method:'POST'})
 })
-it('shows skipped files separately from unavailable files', async () => {
-  vi.mocked(fetchAPI).mockResolvedValue({state:'complete',total:4,done:4,not_available:1,skipped:2})
+it.each([
+  [1, '1 G-code file skipped because it has an unfinished job. Run this again when the job is done.'],
+  [2, '2 G-code files skipped because they have unfinished jobs. Run this again when those jobs are done.'],
+])('explains why %i files were skipped and when to retry', async (skipped, message) => {
+  vi.mocked(fetchAPI).mockResolvedValue({state:'complete',total:4,done:4,not_available:1,skipped})
   mount()
-  expect(await screen.findByRole('status')).toHaveTextContent('4 of 4 files checked, 1 unavailable. Skipped 2')
+  expect(await screen.findByRole('status')).toHaveTextContent(`4 of 4 files checked, 1 unavailable. ${message}`)
 })
 it('explains an empty pass', async () => {
   vi.mocked(fetchAPI).mockResolvedValue({state:'complete',total:0,done:0,not_available:0})

@@ -34,7 +34,7 @@ export default function SliceFactsBackfill() {
     <Button onClick={() => start.mutate()} disabled={start.isPending || state?.state === 'running'}>{t('sliceFactsBackfill.read_slice_facts_for_older_files')}</Button>
     {state && state.state !== 'idle' && <p role="status">{state.state === 'complete' && !state.total
       ? t('sliceFactsBackfill.every_supported_file_has_already_been_checked') : t('sliceFactsBackfill.state_done_of_count_files_checked_unavailable', { state: stateLabel(state.state), done: state.done, count: state.total, unavailable: state.not_available })}
-      {state.skipped > 0 && <> {t('upload.skipped')} {state.skipped}</>}</p>}
+      {state.skipped > 0 && <> {t('sliceFactsBackfill.skipped', { count: state.skipped })}</>}</p>}
     {(start.error || progress.error) && <p role="alert">{(start.error || progress.error)?.message}</p>}
   </Card>
 }

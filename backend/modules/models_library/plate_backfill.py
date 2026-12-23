@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from core.audit import log_audit
 from . import plate_cache
+from .gcode_facts import build_time_hours
 from .library_search import _NOT_EDUCATION
 from .mesh_isolation import Busy
 
@@ -21,6 +22,14 @@ _CANDIDATES = f"FROM print_files f WHERE f.blob_state='present' AND {_NOT_EDUCAT
 # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; the id is bound
 _FILE = text("SELECT f.id,f.file_hash,f.stored_path,f.blob_state,f.model_id,f.job_id,f.print_time_seconds "
              + _CANDIDATES + " AND f.id=:id")
+_MODEL_ELIGIBLE = """
+    models.id=f.model_id AND models.print_file_id=f.id AND models.build_time_hours IS NULL
+    AND (f.org_id=models.org_id OR (f.org_id IS NULL AND models.org_id IS NULL))
+    AND NOT EXISTS (SELECT 1 FROM education_submissions s
+                    WHERE s.model_id=models.id OR s.print_file_id=models.print_file_id)
+    AND NOT EXISTS (SELECT 1 FROM print_files p JOIN education_upload_operations o ON o.final_path=p.stored_path
+                    WHERE p.model_id=models.id OR p.id=models.print_file_id)
+"""
 
 
 def _lock():
@@ -96,7 +105,7 @@ def _needs_pass(row):
     return ((row.print_time_seconds is None and plate.get("print_time_seconds") is not None)
             or (row.total_weight_grams is None and plate.get("weight_grams") is not None)
             or (row.layer_height is None and plate.get("layer_height") is not None)
-            or (row.model_id is not None and row.build_time_hours is None
+            or (row.model_eligible
                 and (row.print_time_seconds is not None or plate.get("print_time_seconds") is not None)))
 
 
@@ -126,15 +135,11 @@ def _fill_gcode(engine, row, plate):
                "height": plate["layer_height"], "id": row.id})
         seconds = current.print_time_seconds if current.print_time_seconds is not None else plate["print_time_seconds"]
         if seconds and current.model_id is not None:
-            db.execute(text("""
-                UPDATE models SET build_time_hours=:hours WHERE id=:model AND build_time_hours IS NULL
-                AND NOT EXISTS (SELECT 1 FROM education_submissions s
-                                WHERE s.model_id=models.id OR s.print_file_id=models.print_file_id)
-                AND NOT EXISTS (SELECT 1 FROM print_files p JOIN education_upload_operations o ON o.final_path=p.stored_path
-                                WHERE p.model_id=models.id OR p.id=models.print_file_id)
-                AND EXISTS (SELECT 1 FROM print_files f WHERE f.id=:id
-                            AND (f.org_id=models.org_id OR (f.org_id IS NULL AND models.org_id IS NULL)))
-            """), {"hours": round(seconds / 3600.0, 2), "model": current.model_id, "id": row.id})
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed predicate, bound values
+            db.execute(text(
+                "UPDATE models SET build_time_hours=:hours WHERE id=:model "
+                "AND EXISTS (SELECT 1 FROM print_files f WHERE f.id=:id AND " + _MODEL_ELIGIBLE + ")"
+            ), {"hours": build_time_hours(seconds), "model": current.model_id, "id": row.id})
         db.commit()
         return True
 
@@ -182,8 +187,8 @@ def start(db, user):
     try:
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; no request value reaches the statement
         ids = [r.id for r in db.execute(text(
-            "SELECT f.id,f.file_hash,f.stored_path,f.model_id,f.print_time_seconds,f.total_weight_grams,f.layer_height,"
-            "(SELECT m.build_time_hours FROM models m WHERE m.id=f.model_id) AS build_time_hours "
+            "SELECT f.id,f.file_hash,f.stored_path,f.print_time_seconds,f.total_weight_grams,f.layer_height,"
+            "EXISTS (SELECT 1 FROM models WHERE " + _MODEL_ELIGIBLE + ") AS model_eligible "
             + _CANDIDATES + " ORDER BY f.id")) if _needs_pass(r)]
         state = dict(_IDLE, state="running", total=len(ids), started_at=datetime.now(timezone.utc).isoformat())
         log_audit(db, "print_file.plates_backfill_started", "print_file", details={"user_id": user["id"], "count": len(ids)})
