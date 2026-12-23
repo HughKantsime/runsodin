@@ -152,7 +152,8 @@ BASELINE = {
     'plug/off': (2, 200, {'power_state': True}, ['power_off']),
     'plug/toggle': (1, 200, {'power_state': True}, ['power_toggle']),
     'plug/energy': (1, 200, {'watts': 2}, ['get_energy']),
-    'plug/mqtt-energy': (3, 200, {'topic_set': False, 'reading': None}, []),
+    # Two reads: the printer, then its stored reading. The broker is asked only when a reading exists.
+    'plug/mqtt-energy': (2, 200, {'topic_set': False, 'reading': None}, []),
     'plug/state': (1, 200, {'power_state': True}, ['get_power_state']),
     '/printers/test-connection': (0, 200, {'success': False, 'error': 'Offline', 'reason': 'unknown'}, ['mqtt']),
     '/bambu/test-connection': (0, 200, {'success': True}, ['probe']),
