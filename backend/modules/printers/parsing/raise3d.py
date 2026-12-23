@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from enum import Enum
 import math
+import re
 
 
 class Raise3DState(Enum):
@@ -41,6 +42,53 @@ def _number(value):
         return float(value)
 
 
+_JSON_TYPES = {str: "string", int: "number", float: "number", bool: "boolean",
+               type(None): "null", dict: "object", list: "array"}
+
+
+def _progress_bucket(value):
+    number = _number(value)
+    if number == 0:
+        return "0"
+    if number == 1:
+        return "1"
+    if number is not None and 0 < number < 1:
+        return "between 0 and 1"
+    if number is not None and 1 < number <= 100:
+        return "above 1 to 100"
+    return "other"
+
+
+def read_shape(path, http, body, session):
+    """Build shareable evidence from scratch. Never copy raw fields or nested content."""
+    shape = {"http": http, "data": "other", "keys": {}}
+    if not isinstance(body, dict):
+        return shape
+    if type(body.get("status")) is int:
+        shape["envelope_status"] = body["status"]
+    error = body.get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    if type(code) is int or (isinstance(code, str) and re.fullmatch(r"[0-9]{1,6}", code)):
+        if session not in str(code):
+            shape["error_code"] = code
+    if "data" in body and body["data"] is None:
+        shape["data"] = "null"
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return shape
+    shape["data"] = "object"
+    names = sorted(k for k in data if re.fullmatch(r"[A-Za-z0-9_]{1,40}", k) and session not in k)
+    shape["keys"] = {k: _JSON_TYPES[type(data[k])] for k in names[:40]}
+    field = {"/printer/runningstatus": "running_status", "/job/currentjob": "job_status"}.get(path)
+    if field:
+        word = data.get(field)
+        if isinstance(word, str) and re.fullmatch(r"[a-z_]{1,20}", word) and session not in word:
+            shape[field] = word
+    if path == "/job/currentjob" and "print_progress" in data:
+        shape["print_progress"] = _progress_bucket(data["print_progress"])
+    return shape
+
+
 def parse_system(data):
     if not isinstance(data, dict):
         return None
@@ -49,11 +97,13 @@ def parse_system(data):
 
 
 def combine_state(running, job):
-    """Only an explicit null job represents no job. A partial object is not evidence of idle."""
+    """An absent job status can agree with idle, but never proves an active print."""
     if not isinstance(running, str):
         return "UNKNOWN"
     if job is None:
         return {"idle": "IDLE", "completed": "IDLE", "error": "ERROR"}.get(running, "UNKNOWN")
+    if running == "idle" and isinstance(job, dict) and "job_status" not in job:
+        return "IDLE"
     state = job.get("job_status") if isinstance(job, dict) else None
     if running in ("running", "busy") and state == "running":
         return "PRINTING"

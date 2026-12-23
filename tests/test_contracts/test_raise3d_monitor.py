@@ -1,4 +1,5 @@
 """RaiseTouch replays through the real print lifecycle, SQLite and fleet loop."""
+import json
 import threading
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ from sqlalchemy import text
 from core import crypto
 from modules.printers.monitors import raise3d_monitor as module
 from tests.support.octoprint_http import Reply
-from tests.support.raise3d_http import HOST, JOB, STATE, SYSTEM, raise_http, replay
+from tests.support.raise3d_http import HOST, JOB, LOGIN, STATE, SYSTEM, raise_http, replay
 from tests.test_contracts.test_cert_A_harness import bind_engine, fernet_env, review_db  # noqa: F401
 
 
@@ -125,6 +126,21 @@ def test_three_failed_polls_then_recovery(world):
     assert world.row().last_seen and len(world.jobs()) == 1
 
 
+def test_partial_polls_clear_stale_temperatures_without_going_offline(world):
+    world.run(1)
+    assert (world.row().bed_temp, world.row().nozzle_temp) == (59, 214)
+    world.http.routes['GET', '/v1/printer/basic'] = Reply(404, {})
+    world.http.routes['GET', '/v1/printer/nozzle1'] = Reply(200, {'status': 0})
+    world.run(3)
+    assert world.row().gcode_state == 'PRINTING'
+    assert world.row().bed_temp is world.row().nozzle_temp is None
+    assert world.events[-1]['bed_target'] is world.events[-1]['nozzle_target'] is None
+    world.http.routes['GET', JOB] = TimeoutError()
+    world.run(3)
+    assert world.row().gcode_state == 'UNKNOWN'
+    assert world.jobs()[0].status == 'running'
+
+
 @pytest.mark.parametrize('first', ['paused', 'running', 'completed', 'stopped'])
 def test_restart_reconciles_the_same_physical_job(world, first):
     world.run(1)
@@ -170,26 +186,69 @@ def test_license_loop_only_starts_allowed_printers(world, monkeypatch, allowed):
     assert not world.http.requests
 
 
-def test_guided_diagnostic_only_reads_identity(world, monkeypatch):
+def diagnostic(world, monkeypatch):
     from modules.system import troubleshooting
     from modules.printers.models import Printer
     monkeypatch.setattr(troubleshooting, 'safe_destination', lambda host: (HOST, None))
-    result = troubleshooting.printer_checks(world.db.get(Printer, 501))
-    assert result['checks'][-1]['status'] == 'pass'
-    assert [r.path for r in world.http.requests] == ['/v1/login', SYSTEM]
-    assert 'synthetic-session-value' not in repr(result)
+    return troubleshooting.printer_checks(world.db.get(Printer, 501))
 
 
-def test_recovery_after_connection_test_retries_identity_and_dual_nozzle(world):
+@pytest.mark.parametrize('echo', [False, True])
+def test_guided_diagnostic_includes_only_safe_read_shapes(world, monkeypatch, echo):
+    world.http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {
+        'machine_name': 'Private machine', 'machine_ip': HOST, 'Serial_number': 'PrivateSerial',
+        'firmware_version': 'PrivateVersion', 'token': 'synthetic-session-value' if echo else 'PrivateSession', 'nozzies_num': 2,
+        'flag': True, 'extra': {'address': HOST}, 'empty': None, 'items': ['Private item']}})
+    world.report('busy', 'running', print_progress=63.5, job_id='PrivateJob')
+    result = diagnostic(world, monkeypatch)
+    last = result['checks'][-1]
+    assert last['status'] == ('fail' if echo else 'pass')
+    reads = last['details']['raise3d_reads']
+    assert [r.path for r in world.http.requests] == [LOGIN, SYSTEM, STATE, JOB, '/v1/printer/basic', '/v1/printer/nozzle1']
+    assert all(r.method == 'GET' for r in world.http.requests)
+    assert reads['/printer/system'] == {'http': 200, 'envelope_status': 1, 'data': 'object', 'keys': {
+        'Serial_number': 'string', 'empty': 'null', 'extra': 'object', 'firmware_version': 'string',
+        'flag': 'boolean', 'items': 'array', 'machine_ip': 'string', 'machine_name': 'string',
+        'nozzies_num': 'number', 'token': 'string'}}
+    assert reads['/printer/runningstatus']['running_status'] == 'busy'
+    job = reads['/job/currentjob']
+    assert job['keys']['file_name'] == 'string' and job['job_status'] == 'running'
+    assert job['print_progress'] == 'above 1 to 100'
+    for private in ('Private', HOST, 'synthetic-session-value', 'gear.gcode', '63.5'):
+        assert private not in json.dumps(result)
+
+
+def test_guided_diagnostic_keeps_reading_after_missing_job(world, monkeypatch):
+    world.http.routes['GET', JOB] = Reply(404, {'status': 0, 'error': {'code': '404'}, 'data': None})
+    last = diagnostic(world, monkeypatch)['checks'][-1]
+    assert last['status'] == 'pass'
+    reads = last['details']['raise3d_reads']
+    assert reads['/job/currentjob'] == {'http': 404, 'envelope_status': 0, 'error_code': '404', 'data': 'null', 'keys': {}}
+    assert reads['/printer/nozzle1']['keys']['nozzle_cur_temp'] == 'number'
+
+
+@pytest.mark.parametrize('path,count', [(LOGIN, 1), (SYSTEM, 2), (STATE, 3), (JOB, 4)])
+def test_guided_diagnostic_stops_at_first_silent_read(world, monkeypatch, path, count):
+    world.http.routes['GET', path] = TimeoutError('private reply')
+    last = diagnostic(world, monkeypatch)['checks'][-1]
+    assert last['status'] == 'fail' and 'private reply' not in repr(last)
+    assert len(world.http.requests) == count
+    reads = last['details']['raise3d_reads']
+    assert len(reads) == 5
+    answered = max(0, count - 2)
+    assert [r['http'] for r in reads.values()] == [200] * answered + ['no answer'] * (5 - answered)
+
+
+def test_first_poll_after_connection_test_reads_identity_and_dual_nozzle(world):
     from modules.printers.adapters.raise3d import test_connection
     assert test_connection(HOST, 'abc')['success']
-    world.http.now += 15
-    world.run(3)
+    world.run(1)
     assert world.row().gcode_state == 'PRINTING'
     assert world.http.requests[-1].path == '/v1/printer/nozzle2'
     assert world.db.scalar(text('SELECT version FROM printer_firmware WHERE printer_id=501')) == '1.2'
-    slots = world.db.scalars(text("SELECT value FROM system_config WHERE key LIKE 'cc2_wire:%'")).all()
+    slots = world.db.scalars(text("SELECT value FROM system_config WHERE key LIKE 'raise3d_login:%'")).all()
     assert len(slots) == 1 and 'synthetic-session-value' not in repr(slots)
+    assert not world.db.scalar(text("SELECT COUNT(*) FROM system_config WHERE key LIKE 'cc2_wire:%'"))
 
 
 def test_error_fails_active_print_and_records_history(world):

@@ -681,6 +681,11 @@ def raise3d_connection(host, api_key):
     return test_connection(host, api_key)
 
 
+def raise3d_diagnostics(host, api_key):
+    from modules.printers.adapters.raise3d import Raise3DPrinter
+    return Raise3DPrinter(host, api_key=api_key).get_diagnostics()
+
+
 def camera_pickup_refusal(protocol, enabled, has_explicit_source, validation_error=None):
     """Classify the printer state and the result of the existing URL policy check."""
     if not enabled:

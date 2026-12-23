@@ -241,8 +241,8 @@ class Raise3DMonitorThread(threading.Thread):
 
                     conn.execute(
                         text(f"UPDATE printers SET last_seen={sql.now()},"  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-                        " bed_temp=COALESCE(:bed_t,bed_temp),bed_target_temp=COALESCE(:bed_tt,bed_target_temp),"
-                        " nozzle_temp=COALESCE(:noz_t,nozzle_temp),nozzle_target_temp=COALESCE(:noz_tt,nozzle_target_temp),"
+                        " bed_temp=:bed_t,bed_target_temp=:bed_tt,"
+                        " nozzle_temp=:noz_t,nozzle_target_temp=:noz_tt,"
                         " gcode_state=COALESCE(:gstate,gcode_state),print_stage=COALESCE(:stage,print_stage),"
                         " fan_speed=COALESCE(:fan_speed,fan_speed) WHERE id=:pid"),
                         {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
