@@ -18,6 +18,11 @@ it('starts a pass and shows progress without starting a second pass', async () =
   expect(button).toBeDisabled()
   expect(fetchAPI).toHaveBeenCalledWith('/print-files/plates/backfill', {method:'POST'})
 })
+it('shows skipped files separately from unavailable files', async () => {
+  vi.mocked(fetchAPI).mockResolvedValue({state:'complete',total:4,done:4,not_available:1,skipped:2})
+  mount()
+  expect(await screen.findByRole('status')).toHaveTextContent('4 of 4 files checked, 1 unavailable. Skipped 2')
+})
 it('explains an empty pass', async () => {
   vi.mocked(fetchAPI).mockResolvedValue({state:'complete',total:0,done:0,not_available:0})
   mount()

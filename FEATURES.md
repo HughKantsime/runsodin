@@ -317,7 +317,8 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ### 5.1 Upload & Metadata
 
 - Connect a slicer from Account and send sliced files to the library, print queue, or teacher review using a personal slicer key.
-- Plates shows slice facts for sliced 3MF and plain G-code, including text-header BGCODE. G-code summaries use the first and last 64 KiB of the verified file. Platform administrators can read older files in Settings → System. The progress counts cover supported file types only.
+- Plates shows slice facts for sliced 3MF and plain G-code, including BGCODE with a readable header. ODIN checks the first and last 64 KiB of verified G-code for the slicer, print time, layer height, filament type, color and weight in grams. It uses the total estimated time when available and leaves weight unknown when Cura gives only a length.
+- New G-code models use the slicer's print time for planning and the first filament's material when available. For older files, a platform administrator can choose **Read slice facts for older files** in Settings → System. This fills missing estimates and skips G-code files with unfinished jobs. Run it again after those jobs finish.
 - The Plates view lists the latest 20 visible completed jobs explicitly linked to a file. Print again uses the original job’s file, printer, plate and filament mapping. It checks the file against its recorded fingerprint when one exists.
 - .3mf file upload with automatic metadata extraction: print time estimate, filament usage (grams per material), target printer model, thumbnail
 - Object checklist — individual objects in the build plate with checkboxes
@@ -337,7 +338,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Browse revision history with version numbers, dates, and uploader
 
 ### 5.4 File Duplicate Detection
-- SHA-256 hash computed on file upload for all .3mf and .gcode files
+- SHA-256 hash computed on file upload for all .3mf, .gcode and .bgcode files
 - Duplicate warning returned in upload response when hash matches existing file
 - API response includes existing file ID and name for reference
 
