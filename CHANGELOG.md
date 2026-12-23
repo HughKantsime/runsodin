@@ -27,6 +27,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- On a Kobra S1 connected through Moonraker, a filament colour or type you correct in ODIN for an Anycubic ACE slot now stays until the printer reports a change for that slot.
 - A job made from a plain G-code file is planned with the print time the slicer wrote in the file (PrusaSlicer, SuperSlicer, OrcaSlicer, Bambu Studio and Cura). It was planned as one hour whatever the file said. Files already in your library pick the time up when an administrator chooses **Read slice facts for older files** in Settings → System. Files with an unfinished job are skipped; run it again when those jobs are done.
 - A job queued behind other jobs on a busy printer now says how many jobs are ahead of it. It used to show the time the current print ends, as if it could start then.
 - The Timeline shows a print that came from the queue as one bar, at the time it really started. It was drawn twice, with two overlapping names.

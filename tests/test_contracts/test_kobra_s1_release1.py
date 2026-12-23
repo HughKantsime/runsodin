@@ -139,6 +139,87 @@ def test_ace_sync_keeps_assignments_flags_and_unknown_material(inventory):
         assert c.execute(text('SELECT slot_number FROM filament_slots ORDER BY slot_number')).scalars().all()==[1,2,3,4]
 
 
+def test_ace_keeps_a_slot_edit_across_repeated_and_unrelated_reports(inventory):
+    from sqlalchemy.orm import Session
+    from core.ams_mapping import preview
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+    from modules.printers.routes_crud import update_filament_slot
+    from modules.printers.schemas import FilamentSlotUpdate
+
+    ace = parse_ace(HUB)
+    actor = dict(id=1, role='admin', group_id=None)
+    with inventory.begin() as c:
+        sync_ace_inventory(c, 1, ace)
+    with Session(inventory) as db:
+        update_filament_slot(1, 2, FilamentSlotUpdate(filament_type='PETG', color='White', color_hex='FFFFFF'), actor, db)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE filament_slots SET loaded_at='2026-10-01 00:00:00'"))
+        rows = text('SELECT * FROM filament_slots WHERE printer_id=1 ORDER BY slot_number')
+        before = c.execute(rows).all()
+        # The correction stays; loaded_at still moves, because readers use it as "confirmed by the printer at".
+        kept = lambda found: [{k: v for k, v in row._mapping.items() if k != 'loaded_at'} for row in found]
+        for _ in range(11):
+            sync_ace_inventory(c, 1, ace)
+            now = c.execute(rows).all()
+            assert kept(now) == kept(before)
+            assert all(new.loaded_at != old.loaded_at for new, old in zip(now, before))
+        ace['temperature'] = 35
+        ace['slots'][0]['color_hex'] = '112233'
+        ace['slots'].reverse()
+        sync_ace_inventory(c, 1, ace)
+        after = c.execute(rows).all()
+        assert after[0].color_hex == '112233' and after[0].loaded_at != before[0].loaded_at
+        assert kept(after[1:]) == kept(before[1:])
+        assert json.loads(c.execute(text('SELECT ace_status FROM printers WHERE id=1')).scalar_one()) == ace
+    with Session(inventory) as db:
+        facts = preview(db, json.dumps([dict(slot=1, type='PETG', color='#FFFFFF')]), 1, actor)
+        assert facts['available'][1]['color'] == 'White'
+        assert facts['suggested_mapping'] == [dict(source_slot=1, target_slot=2, confidence='exact')]
+
+
+def test_ace_slot_changes_and_repeated_clears(inventory):
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    ace = parse_ace(HUB)
+    slot = ace['slots'][0]
+    row = text('SELECT filament_type,color_hex,color,loaded_at,assigned_spool_id,do_not_feed FROM filament_slots WHERE id=1')
+    with inventory.begin() as c:
+        sync_ace_inventory(c, 1, ace)
+        slot['type'] = 'PETG'
+        sync_ace_inventory(c, 1, ace)
+        assert c.execute(row).one()[:3] == ('PETG', slot['color_hex'], 'PETG')
+        slot['status'] = 'empty'
+        sync_ace_inventory(c, 1, ace)
+        assert c.execute(row).one()[:3] == ('empty', None, None)
+        c.execute(text("UPDATE filament_slots SET loaded_at='2026-10-01 00:00:00' WHERE id=1"))
+        empty = c.execute(row).one()
+        sync_ace_inventory(c, 1, ace)
+        again = c.execute(row).one()
+        assert again[:3] == empty[:3] and again[4:] == empty[4:] and again[3] != empty[3]
+        c.execute(text("UPDATE filament_slots SET filament_type='PLA',color_hex='FFFFFF',color='White' WHERE id=1"))
+        sync_ace_inventory(c, 1, ace)
+        assert c.execute(row).one()[:3] == ('empty', None, None)
+        slot['status'] = 'ready'
+        sync_ace_inventory(c, 1, ace)
+        restored = c.execute(row).one()
+        assert restored[:3] == ('PETG', slot['color_hex'], 'PETG')
+        assert restored.assigned_spool_id == 1 and restored.do_not_feed
+        c.execute(text('DELETE FROM filament_slots WHERE slot_number=2'))
+        sync_ace_inventory(c, 1, ace)
+        assert c.execute(text('SELECT color_hex FROM filament_slots WHERE slot_number=2')).scalar_one() == ace['slots'][1]['color_hex']
+
+
+@pytest.mark.parametrize('previous', [None, '{', '[]', '{"slots":{}}', '{"slots":[null]}', '{"slots":[]}'])
+def test_ace_missing_or_unreadable_previous_slot(inventory, previous):
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    ace = parse_ace(HUB)
+    with inventory.begin() as c:
+        c.execute(text('UPDATE printers SET ace_status=:previous WHERE id=1'), dict(previous=previous))
+        sync_ace_inventory(c, 1, ace)
+        assert c.execute(text('SELECT color_hex FROM filament_slots WHERE id=1')).scalar_one() == ace['slots'][0]['color_hex']
+
+
 def test_flags_all_protocols_and_admin_audit(inventory):
     from sqlalchemy.orm import Session
     from modules.printers.models import FilamentSlot
@@ -972,10 +1053,13 @@ def test_manual_ace_sync_is_audited(review_db, tmp_path, monkeypatch):
     from sqlalchemy.orm import Session
     from modules.printers import routes_ams
     from modules.printers.adapters import moonraker
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
     engine, _ = configure_dispatch(review_db, tmp_path, monkeypatch)
+    ace = parse_ace(HUB)
     with engine.begin() as c:
         c.execute(text("UPDATE printers SET model='Kobra S1',slot_count=4 WHERE id=59"))
-    ace = parse_ace(HUB)
+        sync_ace_inventory(c, 59, ace)
+        c.execute(text("UPDATE filament_slots SET color_hex='FFFFFF',color='White' WHERE printer_id=59 AND slot_number=1"))
     monkeypatch.setattr(moonraker.MoonrakerPrinter, 'connect', lambda self: True)
     monkeypatch.setattr(moonraker.MoonrakerPrinter, 'get_status', lambda self: SimpleNamespace(
         filament_slots=[moonraker.MoonrakerFilamentSlot(gate=0, material='PLA', color_hex='00AE42', loaded=True, gate_status=1)], ace_status=ace))
@@ -983,6 +1067,7 @@ def test_manual_ace_sync_is_audited(review_db, tmp_path, monkeypatch):
     with Session(engine) as db:
         routes_ams.sync_ams_state(59, current_user={'id': 1, 'role': 'admin'}, db=db)
     with engine.connect() as c:
+        assert c.execute(text('SELECT color_hex,color FROM filament_slots WHERE printer_id=59 AND slot_number=1')).one() == (ace['slots'][0]['color_hex'], 'PLA')
         audit = c.execute(text("SELECT entity_id,details FROM audit_logs WHERE action='sync' AND entity_type='printer'")).one()
     details = audit[1] if isinstance(audit[1], dict) else json.loads(audit[1])
     assert audit[0] == 59 and details == {'slots_synced': 4, 'source': 'moonraker_ace'}
