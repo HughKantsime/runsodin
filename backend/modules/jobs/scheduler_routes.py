@@ -313,7 +313,8 @@ def get_timeline(
         if not printer:
             continue
         start_time = row["started_at"]
-        end_time = row["ended_at"] or now_utc
+        # A print can start after this request read the clock. Its bar never ends before it starts.
+        end_time = max(start_time, row["ended_at"] or now_utc)
         mqtt_status = row["status"]
         if mqtt_status == "running":
             job_status = JobStatus.PRINTING

@@ -581,6 +581,14 @@ def test_timeline_sqlite_standalone_print_finished_on_first_day(timeline_print):
     assert (finished['start'], finished['end']) == ('2026-10-12T01:00:00', '2026-10-12T02:00:00')
 
 
+def test_timeline_print_started_after_the_clock_was_read_does_not_end_before_it_starts(timeline_print):
+    db, slots = timeline_print
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) "
+                    "VALUES(305,9,'late.gcode','running','2026-10-12 08:00:01')"))
+    tracked, = [s for s in slots() if s['mqtt_job_id'] == 305]
+    assert (tracked['start'], tracked['end']) == ('2026-10-12T08:00:01', '2026-10-12T08:00:01')
+
+
 @pytest.mark.parametrize('link,printer', [(None, 9), (204, 10), (204, 11)])
 def test_timeline_unlinked_other_printer_or_hidden_print(timeline_print, link, printer):
     db, slots = timeline_print
