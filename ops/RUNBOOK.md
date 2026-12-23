@@ -574,7 +574,7 @@ Environment variables the backend reads at startup (set in
 | `DATABASE_URL` | `sqlite:////data/odin.db` | Only SQLite supported currently |
 | `ODIN_SQLITE_POOL` | Unset | The API keeps up to 20 SQLite file connections open between requests. Set to `off` (any capitalization) to close each connection after use. Other nonempty values prevent startup. |
 | `ODIN_API_IN_FLIGHT` | `4` | Each API worker starts this many requests at a time and queues the rest in arrival order. Choose a whole number from 1 to 64 or `off` to disable the queue. Health checks at `/health` and `/health/ready` and WebSocket connections bypass it. |
-| `ODIN_API_IN_FLIGHT_LEASE_SECONDS` | `2` | After this many seconds (0.5 to 30), another request can start while the first keeps running. Streaming responses free their place as soon as they start sending data. Leaving either setting empty uses its default. Invalid values prevent startup. |
+| `ODIN_API_IN_FLIGHT_LEASE_SECONDS` | `2` | After this many seconds (0.5 to 30), another request can start while the first keeps running. Responses with no declared length (camera streams, live logs) free their place as soon as they start sending data; a download with a declared length keeps its place until it is done or the lease runs out. Leaving either setting empty uses its default. Invalid values prevent startup. |
 | `CORS_ORIGINS` | `localhost:8000,localhost:3000` | Add your real host |
 | `ODIN_HOST_IP` | "" | Host LAN IP for WebRTC ICE — required for camera streaming |
 | `TZ` | `America/New_York` | Log timestamps + scheduler |

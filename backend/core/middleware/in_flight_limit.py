@@ -86,8 +86,13 @@ class InFlightLimitMiddleware:
                 release()
             return message
 
+        sized = False
+
         async def observe_send(message: Message) -> None:
-            if message["type"] == "http.response.body" and message.get("more_body"):
+            nonlocal sized
+            if message["type"] == "http.response.start":
+                sized = any(name.lower() == b"content-length" for name, _ in message.get("headers", ()))
+            elif message["type"] == "http.response.body" and message.get("more_body") and not sized:
                 release(streaming=True)
             await send(message)
 

@@ -175,6 +175,37 @@ async def test_first_stream_chunk_releases_once_even_on_failure(fails):
 
 
 @pytest.mark.anyio
+async def test_sized_response_sent_in_pieces_keeps_its_slot_to_the_end():
+    # Starlette's HTTP middleware re-sends every ordinary response in pieces marked more_body.
+    # A response with a Content-Length is not a stream: it keeps its slot until it is complete.
+    first_piece_sent = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def app(scope, receive, send):
+        if scope["path"] != "/sized":
+            return await ready(scope, receive, send)
+        await send({"type": "http.response.start", "status": 200,
+                    "headers": [(b"Content-Length", b"9"), (b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"first", "more_body": True})
+        first_piece_sent.set()
+        await finish.wait()
+        await send({"type": "http.response.body", "body": b"last", "more_body": False})
+
+    gate = InFlightLimitMiddleware(app, limit=1, lease_seconds=5)
+    async with client(gate) as http, asyncio.timeout(2):
+        sized = asyncio.create_task(http.get("/sized"))
+        await first_piece_sent.wait()
+        assert gate.streaming_releases == 0 and gate.in_flight == 1
+        waiting = asyncio.create_task(http.get("/"))
+        await asyncio.sleep(0.05)
+        assert not waiting.done() and gate.waiting == 1
+        finish.set()
+        assert (await sized).content == b"firstlast"
+        assert (await waiting).text == "ready"
+        assert gate.streaming_releases == gate.in_flight == gate.lease_expiries == 0
+
+
+@pytest.mark.anyio
 async def test_leases_let_short_work_through_and_late_finishes_do_not_add_slots():
     finish = asyncio.Event()
     entered = []
