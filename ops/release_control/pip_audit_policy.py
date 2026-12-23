@@ -20,7 +20,7 @@ EXCEPTIONS = [
     {'advisory': 'GHSA-rr9w-vmjp-9cg9', 'aliases': ['CVE-2026-137940'], 'package': 'pillow',
      'versions': ['13.0.0'], 'approved_by': 'Shane', 'approved_on': '2026-12-22',
      'expires_at': '2027-01-21T00:00:00Z',
-     'reason': 'ODIN never calls ImageMath, the only affected function; no fixed Pillow version exists.',
+     'reason': 'ODIN never uses ImageMath, the only affected module; no fixed Pillow version exists.',
      'unused_symbol': 'ImageMath'},
 ]
 
@@ -102,7 +102,8 @@ def _print_table(findings: list[tuple[dict, dict]]) -> None:
 
 
 def assess(report: dict, exit_code: int, exceptions: list[dict], *, now: datetime | None = None,
-           root: Path = ROOT, matched: list[str] | None = None, table: bool = False) -> str:
+           root: Path = ROOT, matched: list[str] | None = None, table: bool = False,
+           matched_entries: list[dict] | None = None) -> str:
     findings = _findings(report, exit_code)
     if table:
         _print_table(findings)
@@ -123,6 +124,8 @@ def assess(report: dict, exit_code: int, exceptions: list[dict], *, now: datetim
         _check_unused(root, entry['unused_symbol'])
         if matched is not None and entry['advisory'] not in matched:
             matched.append(entry['advisory'])
+        if matched_entries is not None and entry not in matched_entries:
+            matched_entries.append(entry)
     return 'pass_with_exception' if findings else 'pass'
 
 
@@ -143,8 +146,14 @@ def audit(output: Path, decision_path: Path, root: Path = ROOT, *, table: bool =
         decision['pip_exit_code'] = completed.returncode
         raw = output.read_bytes()
         decision['raw_audit_sha256'] = digest(raw)
-        decision['status'] = assess(strict_json(raw), completed.returncode, EXCEPTIONS, root=root,
-                                    matched=decision['matched_exceptions'], table=table)
+        entries = []
+        status = assess(strict_json(raw), completed.returncode, EXCEPTIONS, root=root,
+                        matched=decision['matched_exceptions'], table=table, matched_entries=entries)
+        if status == 'pass_with_exception':
+            fields = ('advisory', 'package', 'versions', 'expires_at', 'approved_by', 'approved_on')
+            decision['policy_sha256'] = digest(Path(__file__).read_bytes())
+            decision['exceptions'] = [{key: entry[key] for key in fields} for entry in entries]
+        decision['status'] = status
         decision['reason'] = ('All vulnerabilities have approved exceptions' if decision['matched_exceptions']
                               else 'No known vulnerabilities found')
     except (AuditError, OSError, subprocess.SubprocessError) as exc:
