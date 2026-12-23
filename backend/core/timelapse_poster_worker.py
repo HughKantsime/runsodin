@@ -8,6 +8,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.media_poster_capability import MAX_BYTES, TIMEOUT, validate
 from core.media_process_capability import identity
+from core.timelapse_derivative_worker import stop
 from core.timelapse_media_worker import read_message
 
 
@@ -25,6 +26,12 @@ def command(source):
             '-c:v', 'mjpeg', '-q:v', '4', '-flags:v', '+bitexact', '-f', 'image2pipe', 'pipe:1']
 
 
+def launch(argv, *, source, result):
+    # Inherit the poster worker's tighter file size and CPU limits.
+    return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=result, stderr=subprocess.DEVNULL,
+                            pass_fds=(source,))
+
+
 def run(request, result, source):
     if sys.platform != 'linux':
         raise ValueError('Unsupported poster platform')
@@ -34,8 +41,12 @@ def run(request, result, source):
     remaining = deadline - time.monotonic()
     if not 0 < remaining <= TIMEOUT:
         raise ValueError('Poster deadline')
-    subprocess.run(command(source), stdin=subprocess.DEVNULL, stdout=result, stderr=subprocess.DEVNULL,
-                   pass_fds=(source,), timeout=remaining, check=True)
+    process = launch(command(source), source=source, result=result)
+    try:
+        if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+            raise ValueError('Poster codec failed')
+    finally:
+        stop(process)
 
 
 if __name__ == '__main__':

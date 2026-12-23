@@ -78,9 +78,16 @@ def timelapse_poster_fields(items):
     return {item.id: poster_fields(item, versions) for item in items}
 
 
-def admitted_timelapse_poster(engine, tid, evidence, expected):
-    from .timelapse_posters import admitted_poster
-    return admitted_poster(engine, tid, evidence, expected)
+def read_timelapse_poster(db, tid, current_user, expected):
+    from fastapi import HTTPException
+    from core.timelapse_access import assert_timelapse_access
+    from .models import Timelapse
+    from .timelapse_posters import read_poster
+    row = db.get(Timelapse, tid)
+    if row is None:
+        raise HTTPException(404, 'Timelapse not found')
+    assert_timelapse_access(db, row, current_user)
+    return read_poster(row, expected)
 
 
 def timelapse_archive_badges(db, items):

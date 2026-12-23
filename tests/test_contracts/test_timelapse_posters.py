@@ -2,10 +2,12 @@
 import os
 import resource
 import secrets
+import subprocess
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from core import media_poster_capability as capability, timelapse_poster_worker as worker
@@ -50,6 +52,40 @@ def test_fixed_codec_arguments_limits_and_deadline(monkeypatch):
         assert args[args.index(key) + 1] == value
     assert args[-1] == 'pipe:1'
     assert capability.TIMEOUT == 30
+
+
+@pytest.mark.parametrize('outcome', ['success', 'failed', 'timeout'])
+def test_codec_launch_keeps_descriptor_and_reaps_on_timeout(tmp_path, monkeypatch, outcome):
+    path = tmp_path / 'video'
+    path.write_bytes(b'owned source')
+    monkeypatch.setattr(worker, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(worker, 'limits', Mock())
+    monkeypatch.setattr(worker, 'time', SimpleNamespace(monotonic=lambda: 100))
+    monkeypatch.setattr(worker, 'read_message', lambda *args: 125)
+    process = Mock(stdin=None, stdout=None)
+    if outcome == 'timeout':
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired('ffmpeg', 25), -9]
+    else:
+        process.poll.return_value = process.wait.return_value = 1 if outcome == 'failed' else 0
+    popen = Mock(return_value=process)
+    monkeypatch.setattr(worker.subprocess, 'Popen', popen)
+    with path.open('rb') as stream:
+        fd = stream.fileno()
+        if outcome == 'success':
+            worker.run(10, 11, fd)
+        else:
+            with pytest.raises(subprocess.TimeoutExpired if outcome == 'timeout' else ValueError):
+                worker.run(10, 11, fd)
+        popen.assert_called_once_with(worker.command(fd), stdin=subprocess.DEVNULL, stdout=11,
+                                      stderr=subprocess.DEVNULL, pass_fds=(fd,))
+    worker.limits.assert_called_once()
+    assert process.wait.call_args_list[0].kwargs == {'timeout': 25}
+    if outcome == 'timeout':
+        process.kill.assert_called_once()
+        assert process.wait.call_count == 2
+    else:
+        process.kill.assert_not_called()
 
 
 def test_only_fixed_readonly_descriptor_can_cross_the_anchor(tmp_path):
@@ -225,6 +261,21 @@ def test_sweep_plain_orphans_only_and_refuse_directory_symlink(prepared_source, 
     assert extra.exists() and current.exists() and not posters.poster_versions()
 
 
+@pytest.mark.parametrize('nonce', [None, 123, b'picture', '../picture', ''])
+def test_remove_ignores_missing_or_invalid_nonce(monkeypatch, nonce):
+    monkeypatch.setattr(posters, '_directory', lambda: pytest.fail('invalid nonce reached the cache'))
+    posters.remove_poster(nonce)
+
+
+@pytest.mark.parametrize('nonce,retired', [('current', 'retired'), (None, None), ('../other', None), (b'current', None)])
+def test_retired_or_invalid_version_is_missing_before_file_access(monkeypatch, nonce, retired):
+    row = SimpleNamespace(status='ready', ownership_operation_id=nonce, retirement_operation_id=retired)
+    monkeypatch.setattr(posters, '_directory', lambda: pytest.fail('invalid recording reached the cache'))
+    with pytest.raises(HTTPException) as error:
+        posters.read_poster(row, None)
+    assert error.value.status_code == 404
+
+
 def test_list_detail_conditional_head_no_audit_and_delete(activated, cache, monkeypatch):
     client, engine, root, tid, nonce, token = activated
     client.cookies.set('session', token)
@@ -266,17 +317,45 @@ def test_list_detail_conditional_head_no_audit_and_delete(activated, cache, monk
 
 def test_not_ready_or_symlink_never_served(activated, cache):
     client, engine, root, tid, nonce, token = activated
+    client.cookies.set('session', token)
     url = f'/timelapses/{tid}/poster'
     (cache / (nonce + '.jpg')).symlink_to(put(cache, 'other'))
-    assert client.get(url, params={'token': token}).status_code == 404
+    assert client.get(url).status_code == 404
     (cache / (nonce + '.jpg')).unlink()
     put(cache, nonce)
     with engine.begin() as db:
         db.execute(text("UPDATE timelapses SET status='deleting' WHERE id=:id"), {'id': tid})
-    assert client.get(url, params={'token': token}).status_code == 404
+    assert client.get(url).status_code == 404
 
 
-def test_query_and_scoped_token_match_video(activated, cache):
+def test_picture_reads_never_fence_authorization(activated, cache, monkeypatch):
+    from core.registry import registry
+    from modules.archives import timelapse_action_authority, timelapse_read_lease
+    client, _, _, tid, nonce, token = activated
+    client.cookies.set('session', token)
+    put(cache, nonce)
+    def forbidden(*args, **kwargs):
+        pytest.fail('picture request took the authorization fence')
+    for module in (posters, timelapse_action_authority, timelapse_read_lease):
+        monkeypatch.setattr(module, 'fence_authorization', forbidden)
+    url = f'/timelapses/{tid}/poster'
+    for method in ('GET', 'HEAD'):
+        assert client.request(method, url).status_code == 200
+        assert client.request(method, url, headers={'If-None-Match': f'"{nonce}"'}).status_code == 304
+    monkeypatch.delitem(registry._providers, 'TimelapseMediaProvider')
+    assert client.get(url).content == JPEG
+
+
+def test_query_token_cannot_authenticate_picture_or_details(activated, cache):
+    client, _, _, tid, nonce, token = activated
+    put(cache, nonce)
+    url = f'/timelapses/{tid}'
+    assert client.get(url, params={'token': token}).status_code == 401
+    for method in ('GET', 'HEAD'):
+        assert client.request(method, url + '/poster', params={'token': token}).status_code == 401
+
+
+def test_scoped_token_matches_details(activated, cache):
     from core.auth import hash_password
     client, engine, root, tid, nonce, token = activated
     put(cache, nonce)
@@ -285,10 +364,9 @@ def test_query_and_scoped_token_match_video(activated, cache):
         db.execute(text("INSERT INTO api_tokens(name,user_id,token_prefix,token_hash,scopes) VALUES('test',3,:prefix,:hash,:scopes)"),
                    {'prefix': key[:10], 'hash': hash_password(key), 'scopes': '["read:printers"]'})
     def check(status, **kwargs):
-        for path in ('video', 'poster'):
-            assert client.get(f'/timelapses/{tid}/{path}', **kwargs).status_code == status
+        for path in ('', '/poster'):
+            assert client.get(f'/timelapses/{tid}{path}', **kwargs).status_code == status
     check(401)
-    check(200, params={'token': token})
     check(200, headers={'X-API-Key': key})
     with engine.begin() as db:
         db.execute(text("UPDATE api_tokens SET scopes=:scopes WHERE token_prefix=:prefix"),
@@ -300,15 +378,15 @@ def test_query_and_scoped_token_match_video(activated, cache):
     (False, 1, False, 1, 200), (False, 2, False, 1, 404), (False, None, True, 1, 200),
     (True, 1, False, 1, 200), (True, 1, False, 2, 200), (True, 1, False, 4, 404),
 ])
-def test_viewer_audience_matches_video(media_app, review_db, monkeypatch, tmp_path, cache, education, org, shared, uid, status):
+def test_viewer_audience_matches_details(media_app, review_db, monkeypatch, tmp_path, cache, education, org, shared, uid, status):
     client, current, *_ = media_app
     tid = _managed_media(media_app, review_db, monkeypatch, tmp_path, education=education, org=org, shared=shared)
     current['principal'].update(id=uid, role='viewer')
     nonce = review_db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one()
     review_db.rollback()
     put(cache, nonce)
-    for path in ('video', 'poster'):
-        assert client.get(f'/timelapses/{tid}/{path}').status_code == status
+    for path in ('', '/poster'):
+        assert client.get(f'/timelapses/{tid}{path}').status_code == status
     if status == 404:
         assert client.get(f'/timelapses/{tid}/poster', headers={'If-None-Match': f'"{nonce}"'}).status_code == 404
 

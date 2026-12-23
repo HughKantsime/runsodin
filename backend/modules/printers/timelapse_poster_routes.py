@@ -1,34 +1,22 @@
 """Read a cached timelapse picture with the recording's current audience."""
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.dependencies import get_current_user
-from core.interfaces.timelapse_media import require_timelapse_media_provider
-from core.rbac import handler_enforces_token_scope
-from core.timelapse_media_errors import RetirementUnavailable
-from modules.archives.services import admitted_timelapse_poster
-from .timelapse_request_authority import recording_version, selected_evidence
+from core.rbac import require_role
+from modules.archives.services import read_timelapse_poster
+from .timelapse_request_authority import recording_version
 
-router = APIRouter(tags=['Timelapses'], dependencies=[Depends(handler_enforces_token_scope('read:printers'))])
+router = APIRouter(tags=['Timelapses'])
 
 
 @router.head('/timelapses/{timelapse_id}/poster', response_class=Response)
 @router.get('/timelapses/{timelapse_id}/poster', response_class=Response,
             responses={200: {'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}}},
                        304: {'description': 'The picture has not changed.'}})
-def get_timelapse_poster(timelapse_id: int, request: Request, token: str | None = None,
-                         db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
-    expected = recording_version(request)
-    try:
-        evidence = selected_evidence(request, db, current_user, provider=require_timelapse_media_provider(),
-                                     purpose='read', query_allowed=True)
-        engine = db.get_bind()
-        db.rollback()
-        db.close()
-        nonce, data = admitted_timelapse_poster(engine, timelapse_id, evidence, expected)
-    except RetirementUnavailable:
-        raise HTTPException(503, 'Could not confirm access to this recording.') from None
+def get_timelapse_poster(timelapse_id: int, request: Request, db: Session = Depends(get_db),
+                         current_user: dict = Depends(require_role('viewer', scope='read:printers'))):
+    nonce, data = read_timelapse_poster(db, timelapse_id, current_user, recording_version(request))
 
     # Loading pictures in the list is not playback. Do not audit it as a recording view.
     etag = f'"{nonce}"'

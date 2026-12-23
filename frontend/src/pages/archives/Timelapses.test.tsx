@@ -37,12 +37,59 @@ test('an unavailable picture leaves the recording usable and a new version can l
   const card = await screen.findByRole('article')
   const image = card.querySelector('img')!
   fireEvent.error(image)
-  expect(image).not.toBeVisible()
+  expect(card.querySelector('.aspect-video')).toBeNull()
   expect(screen.getByRole('button', { name: 'Play recording 17' })).toBeEnabled()
+  await act(async () => { await client.invalidateQueries({ queryKey: ['timelapses'] }) })
+  expect(card.querySelector('img')).toBeNull()
   api.list.mockResolvedValue({ timelapses: [{ ...item, poster_version: 'second' }], total: 1 })
   await act(async () => { await client.invalidateQueries({ queryKey: ['timelapses'] }) })
   await waitFor(() => expect(card.querySelector('img')).toHaveAttribute('src', '/api/timelapses/17/poster?version=%22second%22'))
   expect(card.querySelector('img')).toBeVisible()
+})
+test('reopening the list retries a failed picture with the same version', async () => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, has_poster: true, poster_version: 'first' }], total: 1 })
+  const { unmount } = mount()
+  const card = await screen.findByRole('article')
+  fireEvent.error(card.querySelector('img')!)
+  expect(card.querySelector('.aspect-video')).toBeNull()
+  unmount()
+  mount()
+  expect((await screen.findByRole('article')).querySelector('.aspect-video img')).toBeVisible()
+})
+test('only a recent ready recording missing its picture keeps the list polling', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-12-01T12:15:00Z'))
+    const recent = { ...row, has_poster: false, completed_at: '2026-12-01T12:14:00' }
+    const items = [
+      { ...recent, status: 'capturing' }, { ...recent, status: 'encoding' },
+      { ...recent, has_poster: true }, { ...recent, has_poster: undefined },
+      { ...recent, completed_at: null }, { ...recent, completed_at: 'invalid' },
+      { ...recent, completed_at: '2026-12-01T12:00:00Z' },
+    ].map((item, id) => ({ ...item, id }))
+    api.list.mockResolvedValue({ timelapses: items, total: items.length })
+    const { client } = mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(api.list).toHaveBeenCalledTimes(1)
+    api.list.mockResolvedValue({ timelapses: [...items, recent], total: items.length + 1 })
+    await act(async () => { await client.invalidateQueries({ queryKey: ['timelapses'] }) })
+    expect(api.list).toHaveBeenCalledTimes(2)
+    api.list.mockResolvedValue({ timelapses: items, total: items.length })
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    expect(api.list).toHaveBeenCalledTimes(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(api.list).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+test.each(['removing', 'restoring'])('%s still refreshes every five seconds', async original => {
+  vi.useFakeTimers()
+  try {
+    const item = { ...row, original, has_poster: false, completed_at: new Date().toISOString() }
+    api.list.mockResolvedValue({ timelapses: [item], total: 1 })
+    mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(api.list).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
 })
 test.each(['classic', 'foundry'])('%s card shows the full print name with a secondary job number', async theme => {
   document.documentElement.dataset.theme = theme

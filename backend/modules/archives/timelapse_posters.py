@@ -14,11 +14,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.license_lock import authorize_user
 from core.media_poster_capability import MAX_BYTES, render_poster
-from core.timelapse_access import assert_timelapse_access
 from .models import Timelapse
-from .timelapse_action_authority import fence_authorization, fresh_action_principal
+from .timelapse_action_authority import fence_authorization
 from .timelapse_read_lease import admitted_poster_source
 
 DIRECTORY = Path('/data/timelapse_posters')
@@ -37,6 +35,7 @@ def _directory(*, create=False):
     fd = os.open(DIRECTORY, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         if create and stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- owner-only directory, the owner needs the search bit to reach the pictures
             os.fchmod(fd, 0o700)
         yield fd
     finally:
@@ -71,8 +70,12 @@ def _remove(directory, name):
         pass
 
 
+def _valid_nonce(nonce):
+    return isinstance(nonce, str) and NONCE.fullmatch(nonce) is not None
+
+
 def remove_poster(nonce):
-    if not NONCE.fullmatch(nonce):
+    if not _valid_nonce(nonce):
         return
     try:
         with _directory() as directory:
@@ -83,32 +86,24 @@ def remove_poster(nonce):
         log.warning('Could not remove a timelapse picture')
 
 
-def admitted_poster(engine, tid, evidence, expected):
-    with Session(engine) as db:
-        fence_authorization(db)
-        principal = fresh_action_principal(db, evidence)
-        row = db.get(Timelapse, tid)
-        if row is None or evidence.purpose != 'read':
-            raise HTTPException(404, 'Timelapse not found')
-        assert_timelapse_access(db, row, principal)
-        nonce = row.ownership_operation_id
-        if row.status != 'ready' or row.retirement_operation_id is not None or not NONCE.fullmatch(nonce or ''):
-            raise HTTPException(404, 'Timelapse not found')
-        authorize_user(db, evidence.user_id)
-        if expected is not None and expected != nonce:
-            raise HTTPException(412, 'Recording version changed')
-        try:
-            with _directory() as directory:
-                fd = os.open(nonce + '.jpg', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-                with os.fdopen(fd, 'rb') as stream:
-                    info = os.fstat(fd)
-                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= MAX_BYTES:
-                        data = stream.read(MAX_BYTES + 1)
-                        if len(data) == info.st_size:
-                            return nonce, data
-        except OSError:
-            pass
+def read_poster(row, expected):
+    nonce = row.ownership_operation_id
+    if row.status != 'ready' or row.retirement_operation_id is not None or not _valid_nonce(nonce):
         raise HTTPException(404, 'Timelapse not found')
+    if expected is not None and expected != nonce:
+        raise HTTPException(412, 'Recording version changed')
+    try:
+        with _directory() as directory:
+            fd = os.open(nonce + '.jpg', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(fd)
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= MAX_BYTES:
+                    data = stream.read(MAX_BYTES + 1)
+                    if len(data) == info.st_size:
+                        return nonce, data
+    except OSError:
+        pass
+    raise HTTPException(404, 'Timelapse not found')
 
 
 _READY = select(Timelapse.id, Timelapse.ownership_operation_id).where(
