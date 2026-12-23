@@ -33,6 +33,7 @@ from core.responses import build_next_actions, next_action
 from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.base import JobStatus, AlertType, AlertSeverity
+from modules.jobs.display_facts import enrich_job_facts, with_order_label
 from modules.jobs.models import Job
 from modules.jobs.scheduler_materials import filament_compatibility_warning
 from modules.jobs.write_access import bulk_job_writable, require_job_write
@@ -207,7 +208,6 @@ def list_jobs(
     if response is not None:
         response.headers["X-Total-Count"] = str(total)
     from core.display_names import name_jobs
-    from modules.jobs.display_facts import enrich_job_facts
     # list_job_rows applies the controlled job predicate before paging, including on the floor.
     jobs = name_jobs(db, rows, current_user, visibility_checked=True)
     from core.attended_hours import attendance_setting_keys
@@ -523,7 +523,7 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     db.refresh(job)
     if adjustment:
         push_event("job_schedule_changed", {"job_id": job_id}, audience=audience)
-    return job
+    return with_order_label(db, job, current_user)
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Jobs"])

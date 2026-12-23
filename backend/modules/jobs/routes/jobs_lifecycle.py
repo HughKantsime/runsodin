@@ -24,6 +24,7 @@ from modules.jobs.manual_run import (
 )
 from modules.jobs.occupancy import booking_conflict, lock_booking_job, lock_booking_printer, sqlite_writer
 from modules.jobs.pinning import can_operate_move_printer
+from modules.jobs.display_facts import with_order_label
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
 from modules.printers.models import Printer
@@ -141,7 +142,7 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    return job
+    return with_order_label(db, job, current_user)
 
 
 @router.post("/{job_id}/complete", response_model=JobResponse, tags=["Jobs"])
@@ -210,7 +211,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
         reconcile_job_write(db, production_orders)
         db.commit()
         db.refresh(job)
-        return job
+        return with_order_label(db, job, current_user)
 
     # We won the transition. Refresh so downstream sees the new state.
     db.refresh(job)
@@ -321,7 +322,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
             daemon=True,
         ).start()
 
-    return job
+    return with_order_label(db, job, current_user)
 
 
 @router.post("/{job_id}/fail", response_model=JobResponse, tags=["Jobs"])
@@ -351,7 +352,7 @@ def fail_job(job_id: int, notes: Optional[str] = None, current_user: dict = Depe
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    return job
+    return with_order_label(db, job, current_user)
 
 
 # cancel_job moved to jobs_agent.py in v1.9.0 Phase 2 (architecture cap).
@@ -387,6 +388,7 @@ def reset_job(job_id: int, current_user: dict = Depends(require_action("jobs.edi
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
+    with_order_label(db, job, current_user)
     if warning:
         from fastapi.responses import JSONResponse
         return JSONResponse({**JobResponse.model_validate(job).model_dump(mode="json"), **warning})

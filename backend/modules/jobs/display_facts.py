@@ -42,6 +42,19 @@ def _recovery_printers(db, printers, actor):
     return result
 
 
+def add_order_labels(db, jobs, actor):
+    from modules.orders.services import visible_order_labels
+    labels = visible_order_labels(db, {j.order_item_id for j in jobs if j.order_item_id is not None}, actor)
+    for job in jobs:
+        job.order_id, job.order_label = labels.get(job.order_item_id, (None, None))
+
+
+def with_order_label(db, job, actor):
+    """Job writes return the updated row without the queue's other display facts."""
+    add_order_labels(db, [job], actor)
+    return job
+
+
 def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
     """Enrich visible jobs with display facts. Optional settings map keys to raw stored text."""
     from sqlalchemy import or_
@@ -49,6 +62,7 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
     from modules.jobs.pinning import job_pin, preload_pin_printer_states
     from modules.printers.printer_models import bambu_nozzle_count
     from modules.jobs.waiting_reason import add_waiting_reasons, may_lack_a_printer
+    add_order_labels(db, jobs, actor)
     # Pins may differ from the current assignment. Load both before filtering
     # display visibility so pin issues retain inactive/inaccessible/missing states.
     ids = {pid for j in jobs for pid in (j.printer_id, job_pin(j))} - {None}
