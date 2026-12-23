@@ -144,7 +144,14 @@ def _log_observation(printer_id, kind, occurred):
 
 
 def _notify(printer_id, kind, code, *, occurred=None, context=None):
-    _log_observation(printer_id, kind, occurred)
+    # The pause log is written once per observation, on every path out of here, but never
+    # ahead of the alert claim: a held database lock must not make a pause alert wait twice.
+    pending = [True]
+
+    def log():
+        if pending:
+            pending.clear()
+            _log_observation(printer_id, kind, occurred)
     try:
         from core.db import current_engine
         from sqlalchemy.orm import Session
@@ -164,10 +171,13 @@ def _notify(printer_id, kind, code, *, occurred=None, context=None):
             plan = stage(db, dict(job=row[0] if row else None, attempt=pause_identity(row[1], row[3]) if row else None,
                                   printer=printer_id, kind=kind, code=code, occurred=occurred, context=context or {}))
             db.commit()
+            log()  # after the claim is durable, before a delivery that can take seconds
             if plan is not None:
                 _deliver_staged_alert(db, plan)
     except Exception as exc:
         logging.getLogger('odin.job_faults').warning('Attention delivery deferred to durable history (%s)', type(exc).__name__)
+    finally:
+        log()
 
 
 from concurrent.futures import ThreadPoolExecutor
