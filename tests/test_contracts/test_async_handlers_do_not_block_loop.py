@@ -123,8 +123,12 @@ def test_cancelled_command_records_outcome(review_db, monkeypatch, action, state
                 scope.clear()
             finally:
                 wait.release.set()
+            # The dedicated executor can outlive asyncio.run(). Wait for the
+            # completion callback before checking the cancelled command's writes.
+            async with asyncio.timeout(2), routes._control_lock(9):
+                pass
 
-    asyncio.run(run())  # drains the command executor even after request cancellation
+    asyncio.run(run())
     assert not wait.timed_out
     with Session(review_db.get_bind()) as fresh:
         assert fresh.scalar(text("SELECT gcode_state FROM printers WHERE id=9")) == (state if sent else "BUSY")
@@ -132,7 +136,7 @@ def test_cancelled_command_records_outcome(review_db, monkeypatch, action, state
         assert tuple(row) == (f"printer.{action}_{'requested' if sent else 'failed'}", 3)
 
 
-def control_queue(review_db, monkeypatch, pause):
+def control_queue(review_db, monkeypatch, block, blocked_command="pause_print"):
     from modules.printers import routes_controls as routes
     calls = []
     waiting = []
@@ -148,8 +152,8 @@ def control_queue(review_db, monkeypatch, pause):
 
     def send(printer, command, *args):
         calls.append((printer.id, command))
-        if command == "pause_print":
-            return pause()
+        if command == blocked_command:
+            return block()
         return True
 
     def database():
@@ -231,9 +235,96 @@ def test_queued_controls_leave_workers_for_another_printer(review_db, monkeypatc
                 release.set()
             assert all(response.status_code == 200 for response in await asyncio.gather(*queued))
 
-    asyncio.run(run())
+        locks = routes._control_locks[asyncio.get_running_loop()]
+        assert 9 not in locks and 10 not in locks
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        monkeypatch.setattr(routes, "_control_executor", executor)
+        asyncio.run(run())
     assert len(calls) == 14
-    assert 9 not in routes._control_locks and 10 not in routes._control_locks
+
+
+@pytest.mark.parametrize("action,body,detail", [
+    ("speed", {"speed": 5}, "speed must be 1 (Silent), 2 (Standard), 3 (Sport), or 4 (Ludicrous)"),
+    ("fan", {"fan": "unknown", "speed": 90}, "fan must be 'part_cooling', 'auxiliary', or 'chamber'"),
+    ("fan", {"fan": "chamber", "speed": 256}, "speed must be integer 0-255"),
+])
+def test_invalid_controls_do_not_queue(review_db, monkeypatch, action, body, detail):
+    wait = Wait(True)
+    app, calls, waiting = control_queue(review_db, monkeypatch, wait)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            first = asyncio.create_task(client.post("/printers/9/pause"))
+            try:
+                await wait_until_entered(wait, first)
+                response = await client.post(f"/printers/9/{action}", json=body)
+                assert response.status_code == 422 and response.json() == {"detail": detail}
+                assert not waiting and not wait.timed_out and not first.done()
+            finally:
+                wait.release.set()
+                assert (await first).status_code == 200
+
+    asyncio.run(run())
+    assert calls == [(9, "pause_print")]
+
+
+def test_eight_busy_printers_leave_stop_and_default_executor_available(review_db, monkeypatch):
+    review_db.execute(text(
+        "INSERT INTO printers(id,name,model,machine_type,is_active,api_type,org_id) "
+        "VALUES(:id,:name,'Bambu Lab P1S','P1S',TRUE,'bambu',1)"
+    ), [{"id": i, "name": f"P1S-{i}"} for i in range(11, 18)])
+    review_db.commit()
+    release = threading.Event()
+
+    def block():
+        assert release.wait(5)
+        return True
+
+    app, calls, _ = control_queue(review_db, monkeypatch, block, "set_print_speed")
+
+    async def run():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=8))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            busy = [asyncio.create_task(client.post(f"/printers/{i}/speed", json={"speed": 2}))
+                    for i in range(9, 17)]
+            try:
+                async with asyncio.timeout(2):
+                    while len(calls) < 8:
+                        await asyncio.sleep(0.002)
+                stop = await asyncio.wait_for(client.post("/printers/17/stop"), 0.5)
+                assert stop.status_code == 200 and calls[-1] == (17, "stop_print")
+                await asyncio.wait_for(asyncio.to_thread(lambda: None), 0.5)
+                assert all(not task.done() for task in busy)
+            finally:
+                release.set()
+                assert all(response.status_code == 200 for response in await asyncio.gather(*busy))
+
+    asyncio.run(run())
+
+
+def test_unfinished_command_does_not_lock_another_loop(review_db, monkeypatch):
+    wait = Wait(True)
+    app, calls, _ = control_queue(review_db, monkeypatch, wait)
+
+    async def command(action):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            return await client.post(f"/printers/9/{action}")
+
+    async def start_pause():
+        first = asyncio.create_task(command("pause"))
+        await wait_until_entered(wait, first)
+        return first
+
+    with asyncio.Runner() as runner:
+        first = runner.run(start_pause())
+        try:
+            stop = asyncio.run(asyncio.wait_for(command("stop"), 0.5))
+            assert stop.status_code == 200 and not wait.timed_out
+            assert calls == [(9, "pause_print"), (9, "stop_print")]
+        finally:
+            wait.release.set()
+            assert runner.run(asyncio.wait_for(first, 2)).status_code == 200
 
 
 def test_bambu_probe(review_db, monkeypatch):

@@ -3,9 +3,10 @@
 import asyncio
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import copy_context
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from fastapi import BackgroundTasks, Body, APIRouter, Depends, HTTPException, Request
 from sqlalchemy import String, cast, text
@@ -41,13 +42,15 @@ router = APIRouter()
 # Printer Commands (Stop / Pause / Resume)
 # ====================================================================
 
-# Only the event loop touches these locks. Waiters and the completion
-# callback keep the entry alive until the printer is idle.
-_control_locks = WeakValueDictionary()
+_control_executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="printer-control")
+# Each loop owns its locks. Waiters and the completion callback keep a
+# printer's entry alive until it is idle.
+_control_locks = WeakKeyDictionary()
 
 
 def _control_lock(printer_id):
-    return _control_locks.setdefault(printer_id, asyncio.Lock())
+    locks = _control_locks.setdefault(asyncio.get_running_loop(), WeakValueDictionary())
+    return locks.setdefault(printer_id, asyncio.Lock())
 
 
 async def _run_control(db, printer_id, command, *args):
@@ -62,7 +65,7 @@ async def _run_control(db, printer_id, command, *args):
     lock = _control_lock(printer_id)
     await lock.acquire()
     try:
-        work = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+        work = asyncio.get_running_loop().run_in_executor(_control_executor, copy_context().run, run)
     except BaseException:
         lock.release()
         raise
@@ -410,10 +413,6 @@ async def set_printer_speed(
     db: Session = Depends(get_db),
 ):
     """Set print speed on a Bambu printer. Body: {"speed": 2} (1=Silent, 2=Standard, 3=Sport, 4=Ludicrous)"""
-    return await _run_control(db, printer_id, _set_printer_speed, printer_id, body, current_user)
-
-
-def _set_printer_speed(db, printer_id, body, current_user):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -425,6 +424,11 @@ def _set_printer_speed(db, printer_id, body, current_user):
     speed = body.get("speed")
     if type(speed) is not int or speed not in (1, 2, 3, 4):
         raise HTTPException(status_code=422, detail="speed must be 1 (Silent), 2 (Standard), 3 (Sport), or 4 (Ludicrous)")
+    db.expunge(printer)
+    return await _run_control(db, printer_id, _set_printer_speed, printer, speed)
+
+
+def _set_printer_speed(db, printer, speed):
     if _bambu_command_direct(printer, "set_print_speed", speed):
         speed_names = {1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous"}
         return {"success": True, "message": f"Speed set to {speed_names[speed]}"}
@@ -446,10 +450,6 @@ async def set_fan_speed(
 
     Body: {"fan": "part_cooling"|"auxiliary"|"chamber", "speed": 0-255}
     """
-    return await _run_control(db, printer_id, _set_fan_speed, printer_id, body, current_user)
-
-
-def _set_fan_speed(db, printer_id, body, current_user):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -464,6 +464,11 @@ def _set_fan_speed(db, printer_id, body, current_user):
     speed = body.get("speed")
     if type(speed) is not int or speed < 0 or speed > 255:
         raise HTTPException(status_code=422, detail="speed must be integer 0-255")
+    db.expunge(printer)
+    return await _run_control(db, printer_id, _set_fan_speed, printer, fan, speed)
+
+
+def _set_fan_speed(db, printer, fan, speed):
     if _bambu_command_direct(printer, "set_fan_speed", fan, speed):
         return {"success": True, "message": f"{fan} fan set to {speed}/255"}
     raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
