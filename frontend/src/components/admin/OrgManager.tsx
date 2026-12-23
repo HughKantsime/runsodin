@@ -10,7 +10,7 @@ import { orgs } from '../../api'
 import { canDo } from '../../permissions'
 import { Button, Input } from '../ui'
 
-const FILAMENT_TYPES = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC']
+const FILAMENT_TYPES = ['PLA', 'PETG', 'PCTG', 'ABS', 'ASA', 'TPU', 'PA', 'PC']
 const WEBHOOK_TYPES = ['generic', 'discord', 'slack', 'ntfy', 'telegram']
 
 export default function OrgManager() {

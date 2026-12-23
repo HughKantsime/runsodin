@@ -468,6 +468,7 @@ def main(root, timings, unit=None):
     import importlib
     _m034 = importlib.import_module('core.schema.migrations.034_alert_outbox')
     OUTBOX, validate_034 = _m034.TABLE, _m034.validate
+    validate_filament_enum = importlib.import_module('core.schema.migrations.105_pctg').validate
 
     def fresh(name):
         with admin.connect() as c:
@@ -671,8 +672,7 @@ def main(root, timings, unit=None):
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger060)|set(post_ids)
-            if any(module == 'core.schema.migrations.059_six_materials' for _, module in POST027_MIGRATIONS):
-                importlib.import_module('core.schema.migrations.059_six_materials').validate(c)
+            validate_filament_enum(c)
             if current_era >= 60:
                 importlib.import_module('core.schema.migrations.060_print_files_stored_path_index').validate(c)
             assert c.execute(text('SELECT printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990600')).one()==(990600,2,'{"id":"released060"}',True,'Reserved material')
@@ -1028,8 +1028,7 @@ def main(root, timings, unit=None):
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger057)|set(post_ids)
-            if any(module == 'core.schema.migrations.059_six_materials' for _, module in POST027_MIGRATIONS):
-                importlib.import_module('core.schema.migrations.059_six_materials').validate(c)
+            validate_filament_enum(c)
             if current_era >= 60:
                 importlib.import_module('core.schema.migrations.060_print_files_stored_path_index').validate(c)
             assert c.execute(text('SELECT printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990570')).one()==(990570,2,'{"id":"released057"}',True,'Reserved material')
@@ -1097,8 +1096,7 @@ def main(root, timings, unit=None):
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger056)|set(post_ids)  # 057 and every later migration
-            if any(module == 'core.schema.migrations.059_six_materials' for _, module in POST027_MIGRATIONS):
-                importlib.import_module('core.schema.migrations.059_six_materials').validate(c)
+            validate_filament_enum(c)
             if current_era >= 60:
                 importlib.import_module('core.schema.migrations.060_print_files_stored_path_index').validate(c)
             assert c.execute(text('SELECT printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990560')).one()==(990560,2,'{"id":"released056"}',False,None)

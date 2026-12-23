@@ -7,16 +7,17 @@ import { previewCsv } from './receivingCsv'
 
 vi.mock('../../api', () => ({ printers: { assignSlotSpool: vi.fn(), confirmTrayIdentity: vi.fn() }, spools: { create: vi.fn() } }))
 vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'operator' }) }))
-const six = [
+const materials = [
+  ['PCTG', 'PCTG'],
   ['ASA-AERO', 'ASA Aero'], ['ASA-CF', 'ASA-CF'], ['PET-CF', 'PET-CF'],
   ['PPA-CF', 'PPA-CF'], ['PPS-CF', 'PPS-CF'], ['TPU-AMS', 'TPU for AMS'],
 ]
-// PPS-CF was already a library choice and keeps storing PPS_CF; the five new ones store their exact label.
+// PPS-CF was already a library choice and keeps storing PPS_CF; the others store their exact label.
 const stored = (material: string) => material === 'PPS-CF' ? 'PPS_CF' : material
 afterEach(() => { cleanup(); document.documentElement.dataset.themeFamily = 'classic'; vi.unstubAllGlobals() })
 
 for (const theme of ['classic', 'foundry']) {
-  it.each(six)(`${theme}: library select saves %s with its display name`, (material, label) => {
+  it.each(materials)(`${theme}: library select saves %s with its display name`, (material, label) => {
     document.documentElement.dataset.themeFamily = theme
     const onSave = vi.fn()
     renderWithQueryClient(<EditFilamentModal filament={{ id: 'lib_5', brand: 'Fixture', name: 'Blue', material: 'PLA' }} onClose={() => {}} onSave={onSave} />)
@@ -27,7 +28,7 @@ for (const theme of ['classic', 'foundry']) {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ material: stored(material) }))
   })
 
-  it.each(six)(`${theme}: slot editor selects %s at phone width`, (material, label) => {
+  it.each(materials)(`${theme}: slot editor selects %s at phone width`, (material, label) => {
     document.documentElement.dataset.themeFamily = theme
     vi.stubGlobal('innerWidth', 390)
     const onSave = vi.fn()
@@ -43,7 +44,7 @@ for (const theme of ['classic', 'foundry']) {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it.each(six)(`${theme}: spool picker retains exact %s catalogue choices`, (material, label) => {
+  it.each(materials)(`${theme}: spool picker retains exact %s catalogue choices`, (material, label) => {
     document.documentElement.dataset.themeFamily = theme
     renderWithQueryClient(<EditSpoolModal spool={{ id:1, filament_id:2, filament_material:material, filament_name:label }}
       filaments={[{ id:2,name:label,brand:'Fixture',material },
@@ -55,19 +56,19 @@ for (const theme of ['classic', 'foundry']) {
   })
 }
 
-it.each(six)('CSV receiving accepts %s and preserves exact identity', (material, label) => {
+it.each(materials)('CSV receiving accepts %s and preserves exact identity', (material, label) => {
   const [preview] = previewCsv(`brand,product_line,material,color_name,storage_location\nFixture,${label},${material},Blue,Shelf`, [])
   expect(preview.errors).toEqual([])
   expect(preview.row.material).toBe(material)
 })
 
-it.each(six)('existing %s enum spelling selects the correct library option', (material) => {
+it.each(materials)('existing %s enum spelling selects the correct library option', (material) => {
   renderWithQueryClient(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:material.replace(/-/g,'_') }} onClose={() => {}} onSave={vi.fn()} />)
   expect(screen.getByRole('combobox')).toHaveValue(stored(material))
 })
 
 for (const spelling of ['label', 'enum']) {
-  it.each(six)(`editing an unrelated field preserves existing %s ${spelling} spelling`, (material) => {
+  it.each(materials)(`editing an unrelated field preserves existing %s ${spelling} spelling`, (material) => {
     const stored = spelling === 'enum' ? material.replace(/-/g, '_') : material
     const onSave = vi.fn()
     renderWithQueryClient(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:stored }} onClose={() => {}} onSave={onSave} />)

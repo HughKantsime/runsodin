@@ -40,6 +40,7 @@ BAMBU_FILAMENT_TYPE_MAP = {
     # PETG variants
     "PETG": "PETG",
     "PETG-CF": "PETG_CF",
+    "PCTG": "PCTG",
     
     # ABS variants
     "ABS": "ABS",
@@ -61,6 +62,8 @@ BAMBU_FILAMENT_TYPE_MAP = {
     "PA-CF": "NYLON_CF",
     "PA-GF": "NYLON_GF",
     "PA6": "PA",
+    "PAHT": "PA",  # Preserve the previous family match.
+    "PAHT-CF": "PA",
     "PA6-CF": "NYLON_CF",
     "PA6-GF": "NYLON_GF",
     "PA12-CF": "NYLON_CF",
@@ -110,8 +113,14 @@ def map_bambu_filament_type(bambu_type: str) -> str:
     if cleaned in BAMBU_FILAMENT_TYPE_MAP:
         return BAMBU_FILAMENT_TYPE_MAP[cleaned]
     
-    for base in ["PLA", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "PP"]:
+    # Long family names keep plain prefix matching, so a glued label such as
+    # "PLAwood" or "PETGHF" stays in its family. The two-letter names match only
+    # as a whole word: "PCTG" and "PCL" are not PC, "PPS" and "PPA" are not PP.
+    for base in ["PLA", "PETG", "ABS", "ASA", "TPU"]:
         if normalized.startswith(base):
+            return BAMBU_FILAMENT_TYPE_MAP.get(base, "OTHER")
+    for base in ["PA", "PC", "PP"]:
+        if normalized.startswith(base) and not normalized[len(base):len(base) + 1].isalpha():
             return BAMBU_FILAMENT_TYPE_MAP.get(base, "OTHER")
     
     return "OTHER"

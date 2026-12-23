@@ -3,7 +3,7 @@
 # their different print requirements into a generic family.
 _MATERIALS = frozenset({
     'PLA', 'PLA-S', 'PLA-CF', 'PLA-SILK', 'PLA-MATTE', 'PLA-AERO',
-    'PETG', 'PETG-CF', 'ABS', 'ABS-GF', 'ASA', 'TPU', 'TPU-95A',
+    'PETG', 'PETG-CF', 'PCTG', 'ABS', 'ABS-GF', 'ASA', 'TPU', 'TPU-95A',
     'TPU-83A', 'PA', 'PA-CF', 'PA-GF', 'PA6', 'PA6-CF', 'PA6-GF',
     'PA12-CF', 'PC', 'PC-ABS', 'PC-CF', 'PVA', 'HIPS', 'SUPPORT',
     'SUPPORT-W', 'SUPPORT-G',

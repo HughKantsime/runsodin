@@ -16,7 +16,7 @@ from tests.test_contracts.test_cert_C_models import library, review_db, sliced_3
 
 SCOPES = ['write:models', 'read:models']
 MAPPED = [
-    ('PLA', 'PLA'), ('PETG', 'PETG'), ('PLA-CF', 'PLA_CF'), ('PLA-S', 'PLA_SUPPORT'), ('PETG-CF', 'PETG_CF'), ('PA-CF', 'NYLON_CF'),
+    ('PLA', 'PLA'), ('PETG', 'PETG'), ('PCTG', 'PCTG'), ('PLA-CF', 'PLA_CF'), ('PLA-S', 'PLA_SUPPORT'), ('PETG-CF', 'PETG_CF'), ('PA-CF', 'NYLON_CF'),
     ('ABS-GF', 'OTHER'), ('PC-ABS', 'PC_ABS'), ('PLA+', 'PLA'), ('pla-cf', 'PLA_CF'), (' PLA-CF ', 'PLA_CF'), ('PLA-SILK', 'PLA'),
     ('Unknown', 'Unknown'), ('PLA Silk', 'PLA'), ('PETG HF', 'PETG'), ('Some brand new polymer', 'OTHER'), ('', 'PLA'),
 ]

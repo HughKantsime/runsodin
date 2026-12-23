@@ -255,7 +255,11 @@ def scan_body(uid=UID, main=SAMPLE, aux=cbor({0: 312}), phone=False):
             'format': 'openprinttag-ndef' if phone else 'openprinttag'}
 
 
-@pytest.mark.parametrize('material', ['PCTG', 42])
+def test_pctg_tag_keeps_its_material():
+    assert decode_payload(payload({8: 0, 9: 6}), UID)['material'] == 'PCTG'
+
+
+@pytest.mark.parametrize('material', ['PCL', 42])
 def test_unknown_typed_material_refused(tag_env, material):
     response = tag_env['client'].post('/api/tags/create-from-scan', headers=tag_env['session']('op1', 'operator'),
                                       json={**scan_body(main={8: 0}), 'create_filament': True, 'material': material})

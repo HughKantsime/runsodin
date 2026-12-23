@@ -16,6 +16,7 @@ TYPE_GROUPS = {
             'PLA Translucent', 'PLA Wood', 'Support for PLA', 'Support for PLA/PETG'),
     'PLA-AERO': ('PLA Aero',), 'PLA-CF': ('PLA-CF',),
     'PETG': ('PETG Basic', 'PETG HF', 'PETG Matte', 'PETG Translucent'),
+    'PCTG': ('PCTG',),
     'PETG-CF': ('PETG-CF',), 'ABS': ('ABS', 'Support for ABS'),
     'ABS-GF': ('ABS-GF',), 'ASA': ('ASA',), 'PA': ('Support for PA/PET',),
     'PA-CF': ('PAHT-CF',), 'PA-GF': ('PA6-GF',), 'PA6-CF': ('PA6-CF',),
@@ -146,7 +147,7 @@ def backfill_catalogue_materials(connection):
     Custom rows and deliberate material choices remain untouched. The conditional
     update makes repeated startup and concurrent starters harmless.
     """
-    materials = {'ASA-AERO', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF', 'TPU-AMS'}
+    materials = {'ASA-AERO', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF', 'TPU-AMS', 'PCTG'}
     rows = connection.execute(text(
         "SELECT id,catalogue_type FROM filament_library WHERE catalogue_code IS NOT NULL "
         "AND is_custom=FALSE AND material='OTHER'"

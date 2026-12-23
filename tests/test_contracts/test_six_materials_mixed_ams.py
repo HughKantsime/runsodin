@@ -11,7 +11,7 @@ from tests.test_contracts.test_api_token_delegation_behavior import token_client
 from tests.test_contracts.test_six_materials import SIX
 
 
-@pytest.mark.parametrize('material', SIX)
+@pytest.mark.parametrize('material', SIX + ('PCTG',))
 @pytest.mark.parametrize('baseline', [True, False], ids=['trial230-vocabulary', 'stage1'])
 @pytest.mark.parametrize('selected', [[1], [2], [1, 2]], ids=['PLA', 'six', 'both'])
 def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, material, baseline, selected):

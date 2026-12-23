@@ -35,7 +35,8 @@ export type FilamentType =
   | 'ASA_CF'
   | 'PET_CF'
   | 'PPA_CF'
-  | 'TPU_AMS';
+  | 'TPU_AMS'
+  | 'PCTG';
 
 // ---- Filament Slots ----
 

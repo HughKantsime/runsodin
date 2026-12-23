@@ -10,6 +10,7 @@ from core.schema.migrator import MigrationError
 from tests.test_contracts.test_post027_migration_040 import pg_engine
 
 M = importlib.import_module('core.schema.migrations.059_six_materials')
+PCTG = importlib.import_module('core.schema.migrations.105_pctg')
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def engine(tmp_path):
 
 def test_fresh_repeat_checksum_and_enum_pin(engine):
     from core.base import FilamentType
-    assert M.CURRENT == tuple(item.value for item in FilamentType)
+    assert M.CURRENT + ('PCTG',) == tuple(item.value for item in FilamentType)
     first = bootstrap_database(engine)
     second = bootstrap_database(engine)
     assert M.MIGRATION_ID in first['applied']
@@ -71,6 +72,8 @@ def test_published_1924_entrypoint_upgrade(tmp_path):
     try:
         with engine.connect() as c:
             M.validate(c)
+            PCTG.validate(c)
+            assert c.execute(text('SELECT count(*) FROM odin_schema_migrations WHERE migration_id=:id'), {'id':PCTG.MIGRATION_ID}).scalar_one() == 1
             assert c.execute(text('SELECT count(*) FROM odin_schema_migrations WHERE migration_id=:id'), {'id':M.MIGRATION_ID}).scalar_one() == 1
     finally: engine.dispose()
 
@@ -83,13 +86,14 @@ def test_native_postgres_upgrade_preserves_rows_and_accepts_new_values(pg_engine
         for table, column in M.COLUMNS:
             c.exec_driver_sql(f'ALTER TABLE {table} ALTER COLUMN {column} TYPE public.filamenttype USING {column}::text::public.filamenttype')
         c.exec_driver_sql('DROP TYPE public.filamenttype_current_test')
+        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id':PCTG.MIGRATION_ID})
         c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id':M.MIGRATION_ID})
         c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(901,'Fixture')")
         c.exec_driver_sql("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(901,1,'ASA')")
-    assert bootstrap_database(pg_engine)['applied'] == [M.MIGRATION_ID]
+    assert bootstrap_database(pg_engine)['applied'] == [M.MIGRATION_ID, PCTG.MIGRATION_ID]
     assert bootstrap_database(pg_engine)['applied'] == []
     with pg_engine.begin() as c:
-        M.validate(c)
+        PCTG.validate(c)
         assert c.exec_driver_sql('SELECT filament_type::text FROM filament_slots WHERE printer_id=901').scalar_one() == 'ASA'
         for n, label in enumerate(M.ADDED, 2):
             c.execute(text('INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(901,:n,:label)'), dict(n=n,label=label))

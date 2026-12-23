@@ -165,6 +165,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.102_timelapse_original",
         "core.schema.migrations.103_printer_firmware",
         "core.schema.migrations.104_timelapse_removal",
+        "core.schema.migrations.105_pctg",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -580,6 +581,11 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         schema = inspect(connection)
         if schema.has_table("filament_delivery_outbox") and any(c["name"] == "usage_id" for c in schema.get_columns("filament_delivery_outbox")):
             table_successor = importlib.import_module("core.schema.migrations.090_spoolman_delivery")
+    if dialect == 'postgresql' and migration_id == 'python:059-six-materials':
+        # Fresh ORM tables and restored databases may already have the expanded enum.
+        pctg = importlib.import_module('core.schema.migrations.105_pctg')
+        if module._shape(connection) == pctg.CURRENT:
+            table_successor = pctg
     if migration_id == "python:077-label-designs":
         schema = inspect(connection)
         if schema.has_table("label_designs") and any(c["name"] == "subject" for c in schema.get_columns("label_designs")):

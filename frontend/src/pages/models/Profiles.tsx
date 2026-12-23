@@ -205,7 +205,7 @@ export default function Profiles({ filterPrinterId, filterSlicer }: { filterPrin
           <input role="combobox" aria-expanded="false" aria-autocomplete="list" list="profile-materials" value={material}
             onChange={e => { setMaterial(e.target.value); setPage(1) }} placeholder={t('library.all_materials')}
             className="ml-2 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2" />
-          <datalist id="profile-materials">{['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC'].map(value => <option key={value} value={value} />)}</datalist>
+          <datalist id="profile-materials">{['PLA', 'PETG', 'PCTG', 'ABS', 'ASA', 'TPU', 'PA', 'PC'].map(value => <option key={value} value={value} />)}</datalist>
         </label>
       </div>
 

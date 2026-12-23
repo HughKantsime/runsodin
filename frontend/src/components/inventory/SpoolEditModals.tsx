@@ -18,7 +18,7 @@ import {
 } from './CustomFieldsInputs'
 
 // Match the existing exact material labels used by catalogue relabelling.
-const catalogueMaterials = new Set('PLA PLA-S PLA-CF PLA-SILK PLA-MATTE PLA-AERO PETG PETG-CF ABS ABS-GF ASA TPU TPU-95A TPU-83A PA PA-CF PA-GF PA6 PA6-CF PA6-GF PA12-CF PC PC-ABS PC-CF PVA HIPS SUPPORT SUPPORT-W SUPPORT-G ASA-AERO ASA-CF PET-CF PPA-CF PPS-CF TPU-AMS'.split(' '))
+const catalogueMaterials = new Set('PLA PLA-S PLA-CF PLA-SILK PLA-MATTE PLA-AERO PETG PETG-CF PCTG ABS ABS-GF ASA TPU TPU-95A TPU-83A PA PA-CF PA-GF PA6 PA6-CF PA6-GF PA12-CF PC PC-ABS PC-CF PVA HIPS SUPPORT SUPPORT-W SUPPORT-G ASA-AERO ASA-CF PET-CF PPA-CF PPS-CF TPU-AMS'.split(' '))
 function catalogueMaterial(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 32 || /[\x00-\x1f]/.test(value)) return null
   const material = value.trim().toUpperCase().replace(/_/g, '-')
@@ -439,6 +439,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
               <option value="PLA-S">{materialLabel('PLA-S')} {t('filamentForm.support')}</option>
               <option value="PLA-CF">{materialLabel('PLA-CF')}</option>
               <option value="PETG">{materialLabel('PETG')}</option>
+              <option value="PCTG">{materialLabel('PCTG')}</option>
               <option value="PETG_CF">{materialLabel('PETG_CF')}</option>
               <option value="ABS">{materialLabel('ABS')}</option>
               <option value="ASA">{materialLabel('ASA')}</option>

@@ -181,7 +181,7 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-1][0] == 'python:104-timelapse-removal'
+    assert POST027_MIGRATIONS[-1][0] == 'python:105-pctg'
     fingerprint = schema_fingerprint(db.connection())
     assert fingerprint == 'e42906fd593aad5ed73c578270a2a3de42f59251134d634ee742d5b3b6788f7b'
     db.rollback()

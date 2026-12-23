@@ -27,12 +27,27 @@ def daemon_ams(sync_client, review_db, monkeypatch):
     monitor._camera_discovered=True
     for method in ['_on_state_change','_update_progress']:
         monkeypatch.setattr(monitor,method,lambda *args,**kwargs:None)
-    def send(remaining=0, trays=None, units=None):
-        packet={'gcode_state':'IDLE','bed_temper':60,'nozzle_temper':210,'ams':{'ams':[{'id':'0','tray':[{'id':'0','tray_type':'PLA','tray_color':'123ABCFF','tag_uid':'synthetic-own-tag','remain':remaining}]}]}}
+    def send(remaining=0, trays=None, units=None, state='IDLE'):
+        packet={'gcode_state':state,'bed_temper':60,'nozzle_temper':210,'ams':{'ams':[{'id':'0','tray':[{'id':'0','tray_type':'PLA','tray_color':'123ABCFF','tag_uid':'synthetic-own-tag','remain':remaining}]}]}}
         if trays is not None:packet['ams']['ams'][0]['tray']=trays
         if units is not None:packet['ams']['ams']=units
         monitor._on_status(SimpleNamespace(raw_data={'print':packet}))
     return send,monitor,events
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_daemon_reports_pctg_during_a_print(daemon_ams, review_db, existing):
+    send, _, _ = daemon_ams
+    if existing:
+        review_db.execute(text("UPDATE filament_slots SET filament_type='PC' WHERE id=199"))
+    else:
+        review_db.execute(text("DELETE FROM filament_slots WHERE id=199"))
+    review_db.commit()
+    send(trays=[{'id': '0', 'tray_type': 'PCTG', 'tray_color': '123ABCFF'}], state='RUNNING')
+    slot = review_db.execute(text('SELECT id,filament_type FROM filament_slots WHERE printer_id=199 AND slot_number=1')).one()
+    assert slot.filament_type == 'PCTG'
+    if existing:
+        assert slot.id == 199
 
 
 def test_daemon_existing_rfid_measured_zero_updates_weight(daemon_ams, review_db):
