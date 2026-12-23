@@ -1,3 +1,4 @@
+import { reloadOnce } from '../../pageRecovery'
 import type { DisplayClient, DisplayRead } from '../../api/display'
 import { useTranslation } from '../../contexts/I18nContext'
 import ActiveHms from '../../components/printers/ActiveHms'
@@ -154,19 +155,23 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
   const autoPageTimerRef = useRef(null)
 
   // Data
-  const { data: printerList, isLoading: printersLoading, isError: printersError, refetch: retryPrinters } = useQuery({
+  const { data: printerList, isLoading: printersLoading, isError: printersError, isRefetchError: printerRefreshFailed, refetch: retryPrinters } = useQuery({
     queryKey: ['printers'],
     queryFn: (): ReturnType<typeof printersApi.list> => display
       ? displayData(display, '/printers?active_only=true') : printersApi.list(true),
     refetchInterval: 15000,
   })
 
-  const { data: alertSummary, isError: alertsError, isLoading: alertsLoading } = useQuery({
+  const { data: alertSummary, isError: alertsError, isRefetchError: alertRefreshFailed, isLoading: alertsLoading } = useQuery({
     queryKey: ['alert-summary-tv'],
     queryFn: (): ReturnType<typeof alertsApi.summary> => display
       ? displayData(display, '/alerts/summary') : alertsApi.summary(),
     refetchInterval: 60000,
   })
+
+  useEffect(() => {
+    if (printerRefreshFailed || alertRefreshFailed) reloadOnce('/tv')
+  }, [printerRefreshFailed, alertRefreshFailed])
 
   const allPrinters = printerList || []
   const totalPages = Math.max(1, Math.ceil(allPrinters.length / CARDS_PER_PAGE))

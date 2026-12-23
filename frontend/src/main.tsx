@@ -1,6 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import { sharePrinterData } from './utils/printerLiveValues'
 import { DisplayEntry } from './pages/dashboard/DisplayScreen'
@@ -16,6 +16,9 @@ import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
 import './fjord-tokens.css'
 import './fjord.css'
+
+// A cached shell can start offline, before the first connectivity event.
+if (!navigator.onLine) onlineManager.setOnline(false)
 
 const queryClient = new QueryClient({
   defaultOptions: {

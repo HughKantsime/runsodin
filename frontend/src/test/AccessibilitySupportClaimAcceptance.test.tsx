@@ -21,7 +21,7 @@ vi.mock('../components/notifications/AlertBell',()=>({default:()=>null}))
 vi.mock('../components/printers/EmergencyStop',()=>({default:()=>null}))
 vi.mock('../components/shared/UpgradeBanner',()=>({default:()=>null}))
 vi.mock('../components/shared/GlobalSearch',()=>({default:()=>null}))
-vi.mock('../pages/dashboard/Dashboard',()=>({default:()=>null}))
+vi.mock('../pages/dashboard/Dashboard',()=>({default:()=><h1>Dashboard page</h1>}))
 vi.mock('../pages/jobs/Timeline',()=>({default:()=>null}))
 vi.mock('../pages/jobs/Jobs',()=>({default:()=>null}))
 vi.mock('../pages/printers/Printers',()=>({default:()=>null}))
@@ -73,13 +73,13 @@ vi.mock('../components/admin/ChargebackReport',()=>({default:()=>null}))
 beforeEach(()=>{state.access=true;vi.stubGlobal('__APP_VERSION__','synthetic');vi.stubGlobal('matchMedia',vi.fn().mockReturnValue({matches:false}))})
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals()})
 function client(children:React.ReactNode,path='/'){const c=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={c}><MemoryRouter initialEntries={[path]}>{children}</MemoryRouter></QueryClientProvider>)}
-test('F12-12.7-01 actual shell skip link targets focusable main content',()=>{
- client(<App/>);const link=screen.getByRole('link',{name:'Skip to content'})
+test('F12-12.7-01 actual shell skip link targets focusable main content',async()=>{
+ client(<App/>);await screen.findByRole('heading',{name:'Dashboard page'});const link=screen.getByRole('link',{name:'Skip to content'})
  expect(link).toHaveAttribute('href','#main-content');const main=screen.getByRole('main');expect(main).toHaveAttribute('id','main-content');expect(main).toHaveAttribute('tabindex','-1')
  main.focus();expect(main).toHaveFocus()
 })
-test('F12-12.7-02 actual shell exposes navigation, main, named global-actions toolbar and live status',()=>{
- client(<App/>);expect(screen.getAllByRole('navigation').some(element=>element.tagName==='ASIDE')).toBe(true);expect(screen.getByRole('main')).toBeInTheDocument();expect(screen.getByRole('toolbar',{name:'Global actions'})).toBeInTheDocument();expect(document.getElementById('sr-status')).toHaveAttribute('aria-live','polite')
+test('F12-12.7-02 actual shell exposes navigation, main, named global-actions toolbar and live status',async()=>{
+ client(<App/>);await screen.findByRole('heading',{name:'Dashboard page'});expect(screen.getAllByRole('navigation').some(element=>element.tagName==='ASIDE')).toBe(true);expect(screen.getByRole('main')).toBeInTheDocument();expect(screen.getByRole('toolbar',{name:'Global actions'})).toBeInTheDocument();expect(document.getElementById('sr-status')).toHaveAttribute('aria-live','polite')
 })
 test('F12-12.7-04 Modal exposes named modal dialog semantics',()=>{
  render(<Modal isOpen onClose={vi.fn()} title='Synthetic semantic dialog'><button>Inside</button></Modal>)
@@ -118,12 +118,13 @@ test('support bundle refuses duplicate requests while pending and reports a retr
  await waitFor(()=>expect(screen.queryByRole('alert')).not.toBeInTheDocument())
 })
 
-test('the enrolled user lands on the first shell control after a full-document handoff', () => {
+test('the enrolled user lands on the first shell control after a full-document handoff', async () => {
   const previous = window.history.state
   window.history.replaceState({mfaCompletion: 'enrolled'}, '')
   try {
     const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
     render(<QueryClientProvider client={queryClient}><BrowserRouter><App /></BrowserRouter></QueryClientProvider>)
+    await screen.findByRole('heading', {name: 'Dashboard page'})
     expect(screen.getByRole('link', {name: 'Skip to content'})).toHaveFocus()
     expect(window.history.state?.mfaCompletion).toBeUndefined()
   } finally {

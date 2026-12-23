@@ -1,3 +1,4 @@
+import { reloadOnce } from '../../pageRecovery'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import PrinterNumber from '../../components/ui/PrinterNumber'
@@ -69,15 +70,18 @@ export default function Overlay() {
 
   useEffect(() => {
     let active = true
+    let loaded = false
 
     const poll = async () => {
       try {
         const res = await fetch(`/api/overlay/${printerId}`)
         if (!res.ok) throw new Error(`${res.status}`)
         const json = await res.json()
-        if (active) { setData(json); setError(null) }
+        if (active) { loaded = true; setData(json); setError(null) }
       } catch (err: any) {
-        if (active) setError(err.message)
+        if (!active) return
+        setError(err.message)
+        if (loaded) reloadOnce('/overlay/:printerId')
       }
     }
 

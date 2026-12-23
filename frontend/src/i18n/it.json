@@ -6297,6 +6297,8 @@
   "frame.include_logs": "Includere i log dell’applicazione? Possono contenere nomi e dettagli di parti controllate. Seleziona «Annulla» per scaricare la diagnostica senza i log controllati.",
   "frame.download_failed": "Impossibile scaricare i dati diagnostici",
   "frame.error": "Qualcosa è andato storto",
+  "frame.page_failed": "Impossibile caricare questa pagina. Ricarica la pagina per riprovare.",
+  "frame.unreachable": "ODIN non è raggiungibile.",
   "frame.unexpected": "Si è verificato un errore imprevisto.",
   "frame.hide_trace": "Nascondi traccia dello stack",
   "frame.show_trace": "Mostra traccia dello stack",
