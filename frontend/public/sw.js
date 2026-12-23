@@ -156,6 +156,9 @@ self.addEventListener('fetch', (event) => {
   // Never read or persist one-time authentication callback URLs.
   if (isAuthCallback(url)) return;
 
+  // A reload check needs the server's answer, even at the cached root.
+  if (event.request.cache === 'no-store' && event.request.redirect === 'error') return;
+
   // API calls: always network, never cache
   if (url.pathname.startsWith('/api/')) {
     return;

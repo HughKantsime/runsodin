@@ -37,7 +37,7 @@
     "frontend/src/components/printers/PrinterPanels.tsx": "a1d11727b1a3cd8d67834b2486321af6a85d2546504fed73ce8a0726aa014768",
     "frontend/src/components/printers/PrinterTelemetryChart.tsx": "2eafae6b3f4d130332b533b233688faa7d7d0a15b801e9ed2d67cc8cd7a1a3c2",
     "frontend/src/components/reporting/EnergyWidget.tsx": "689beeeeb1f8edfbed5612c7489114caf7ba0d6bc4f7b903d041ffb71d59781a",
-    "frontend/src/components/shared/ErrorBoundary.tsx": "e02d23616d151a6ef5daba417e515ab935e5daebfde971de442e7ee2b063868c",
+    "frontend/src/components/shared/ErrorBoundary.tsx": "5bfcbdde514988b2012407a8739c38ec3eea8a119450dfe976d858f356bab7a9",
     "frontend/src/components/ui/Button.tsx": "b0f6c97c44022a61a34631ecb5d1def31d9df7dc44b19532e16d6f7f96ae1277",
     "frontend/src/components/ui/Card.tsx": "bec772aa7dafe50c7eac1438e62e2f415ddfe0b76515a95ef9b3226cd592319b",
     "frontend/src/components/ui/DialogSurface.tsx": "aa398c148b20a404c1881d27ee67e36faac262f71b2d023fd6067b8cdc2809e1",

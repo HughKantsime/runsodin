@@ -38,6 +38,13 @@ it.each(['/index.html', '/api/jobs.js', '/?oidc_code=a', '/?oidc_code=', '/?erro
   expect(respondWith).not.toHaveBeenCalled()
   expect(caches.open).not.toHaveBeenCalled()
 })
+it('keeps the reload check out of the offline shell cache', () => {
+  const { listeners, caches } = worker()
+  const respondWith = vi.fn()
+  listeners.fetch({ request: { url: 'https://odin.test/', method: 'GET', cache: 'no-store', redirect: 'error' }, respondWith })
+  expect(respondWith).not.toHaveBeenCalled()
+  expect(caches.open).not.toHaveBeenCalled()
+})
 it('purges legacy callback keys before claiming clients, retaining ordinary assets', async () => {
   const { listeners, cache, caches, claim } = worker()
   caches.keys.mockResolvedValue(['odin-old'])

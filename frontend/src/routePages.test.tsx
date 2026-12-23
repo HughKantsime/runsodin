@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.stubGlobal('__APP_VERSION__', 'one')
   vi.stubGlobal('requestIdleCallback', idle)
   vi.stubGlobal('cancelIdleCallback', vi.fn())
-  vi.stubGlobal('location', { origin: location.origin, reload })
+  vi.stubGlobal('location', { origin: location.origin, href: location.origin + '/jobs?view=queue#active', reload })
   vi.stubGlobal('fetch', vi.fn(async () => new Response()))
 })
 afterEach(() => {
@@ -81,14 +81,18 @@ it('keeps navigation available, waits for the first page, then warms one link at
   let release!: () => void
   loads.dashboard.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
   loads.education.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve }))
+  sessionStorage.setItem('odin.pageReload', '1')
   const view = mount(<Dashboard />)
   expect(screen.getByRole('status')).toHaveTextContent('Loading...')
+  expect(sessionStorage.getItem('odin.pageReload')).toBe('1')
   expect(screen.getByRole('navigation')).toBeVisible()
   expect(idle).not.toHaveBeenCalled()
   await act(async () => { finish() })
   await screen.findByRole('heading', { name: 'Dashboard' })
+  expect(sessionStorage.getItem('odin.pageReload')).toBeNull()
   expect(screen.queryByRole('status')).toBeNull()
   expect(loads.education).not.toHaveBeenCalled()
+  sessionStorage.setItem('odin.pageReload', '1')
   const done = idle.mock.calls[0][0]()
   await waitFor(() => expect(loads.education).toHaveBeenCalledOnce())
   expect(loads.jobs).not.toHaveBeenCalled()
@@ -101,10 +105,12 @@ it('keeps navigation available, waits for the first page, then warms one link at
   view.unmount()
   release()
   await done
+  await vi.dynamicImportSettled()
+  expect(sessionStorage.getItem('odin.pageReload')).toBe('1')
   expect(loads.jobs).not.toHaveBeenCalled()
 })
 
-it('ignores speculative failures, reloads only the mounted route once and offers manual reload', async () => {
+it('ignores speculative failures and offers manual reload if the same page fails again two minutes later', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const view = mount(<p>Working</p>)
   fireEvent.focus(screen.getByText('Jobs'))
@@ -115,30 +121,35 @@ it('ignores speculative failures, reloads only the mounted route once and offers
   view.unmount()
   const first = mount(<Jobs />)
   await waitFor(() => expect(reload).toHaveBeenCalledOnce())
-  expect(fetch).toHaveBeenCalledWith('/index.html', { cache: 'no-store', redirect: 'error', signal: expect.any(AbortSignal) })
+  expect(fetch).toHaveBeenCalledWith(location.href, { cache: 'no-store', redirect: 'error', signal: expect.any(AbortSignal) })
   expect(Object.keys(sessionStorage)).toEqual(['odin.pageReload'])
-  expect(sessionStorage.getItem('odin.pageReload')).toMatch(/^\d+$/)
+  expect(sessionStorage.getItem('odin.pageReload')).toBe('1')
   first.unmount()
-  mount(<Jobs />)
-  expect(await screen.findByText('This page could not load. Reload the page to try again.')).toBeVisible()
+  vi.useFakeTimers()
+  vi.advanceTimersByTime(120_000)
+  vi.stubGlobal('__APP_VERSION__', 'two')
+  await act(async () => { mount(<Jobs />) })
+  expect(screen.getByText('This page could not load. Reload the page to try again.')).toBeVisible()
   expect(screen.queryByText('Old chunk')).toBeNull()
+  expect(fetch).toHaveBeenCalledOnce()
   expect(reload).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
   expect(reload).toHaveBeenCalledTimes(2)
 })
 
-it('shares a minute across builds and allows recovery again even on a local-only machine', async () => {
-  vi.useFakeTimers()
+it('allows a later recovery as soon as a lazy page is shown, even on a local-only machine', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-  await reloadOnce()
-  vi.stubGlobal('__APP_VERSION__', 'two')
-  vi.advanceTimersByTime(10_000)
-  await reloadOnce()
-  expect(reload).toHaveBeenCalledOnce()
-  vi.advanceTimersByTime(51_000)
-  await reloadOnce()
+  const first = mount(<FailedPage />)
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  first.unmount()
+  const page = mount(<Dashboard />)
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  expect(sessionStorage.getItem('odin.pageReload')).toBeNull()
+  page.unmount()
+  await act(async () => { mount(<FailedPage />) })
   expect(reload).toHaveBeenCalledTimes(2)
-  expect(sessionStorage.getItem('odin.pageReload')).toBe(String(Date.now()))
+  expect(sessionStorage.getItem('odin.pageReload')).toBe('1')
 })
 
 it('does not reload twice when two checks finish together', async () => {
@@ -154,8 +165,17 @@ it.each(['getItem', 'setItem'] as const)('leaves reload to the user when storage
   expect(reload).not.toHaveBeenCalled()
 })
 
+it('still displays a loaded page when storage blocks clearing the flag', async () => {
+  const removeItem = vi.fn(() => { throw new Error('Blocked') })
+  vi.stubGlobal('sessionStorage', { removeItem })
+  mount(<Dashboard />)
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  expect(removeItem).toHaveBeenCalledWith('odin.pageReload')
+  expect(reload).not.toHaveBeenCalled()
+})
+
 function FailedPage(): never {
-  throw new PageLoadError('/jobs')
+  throw new PageLoadError()
 }
 
 it.each(['rejection', '502'])('keeps the explanation and manual reload after a server %s', async failure => {
@@ -185,7 +205,7 @@ it.each(['timeout', 'navigation'])('ignores a late server response after %s', as
     vi.advanceTimersByTime(1)
     expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible()
   }
-  expect(signal.aborted).toBe(true)
+  expect(signal.aborted).toBe(reason === 'timeout')
   await act(async () => { finish(new Response()) })
   expect(reload).not.toHaveBeenCalled()
   expect(sessionStorage.length).toBe(0)
@@ -196,6 +216,8 @@ it('still recovers a failed page on initial mount in Strict Mode', async () => {
   await act(async () => {
     render(<StrictMode><MemoryRouter><Boundary><FailedPage /></Boundary></MemoryRouter></StrictMode>)
   })
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(vi.mocked(fetch).mock.calls[0][1]!.signal!.aborted).toBe(false)
   expect(reload).toHaveBeenCalledOnce()
 })
 

@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentProps, type ComponentType, type ReactNode, type SyntheticEvent } from 'react'
 import { useIsFetching } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/shared/ErrorBoundary'
 import Button from './components/ui/Button'
 import { useTranslation } from './contexts/I18nContext'
-import { PageLoadError } from './pageRecovery'
+import { clearPageReload, PageLoadError } from './pageRecovery'
 
 const navigation = new Map<string, () => Promise<unknown>>()
 
@@ -12,12 +12,17 @@ function page<T extends ComponentType<any>>(path: string, load: () => Promise<{ 
   let request: ReturnType<typeof load> | undefined
   const fetchPage = () => request ??= load().catch(() => {
     request = undefined
-    throw new PageLoadError(path)
+    throw new PageLoadError()
   })
   navigation.set(path, fetchPage)
   // Vite rethrows the payload of vite:preloadError into import(). Leave the
   // event uncancelled so only a mounted route can trigger recovery.
-  return lazy(fetchPage)
+  const Page = lazy(fetchPage)
+  return function RoutePage(props: ComponentProps<typeof Page>) {
+    // Suspense commits this effect only when the page is shown, never on prefetch.
+    useEffect(clearPageReload, [])
+    return <Page {...props} />
+  }
 }
 
 export const Dashboard = page('/', () => import('./pages/dashboard/Dashboard'))

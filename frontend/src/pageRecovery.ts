@@ -1,22 +1,24 @@
-// Share the cooldown across pages and builds without storing any part of the URL.
+// Share one attempt across pages and builds until a lazy page is shown.
 const reloadKey = 'odin.pageReload'
 
-function recentlyReloaded() {
-  const last = sessionStorage.getItem(reloadKey)
-  return last !== null && Date.now() - Number(last) < 60_000
+export function clearPageReload() {
+  try {
+    sessionStorage.removeItem(reloadKey)
+  } catch {
+    // Blocked storage must not prevent a loaded page from rendering.
+  }
 }
 
-export async function reloadOnce(controller = new AbortController()) {
+export async function reloadOnce(stillMounted = () => true) {
+  const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
-    if (recentlyReloaded()) return
+    if (sessionStorage.getItem(reloadKey) !== null) return
     const { signal } = controller
-    // The SPA route only supports GET. Its explicit filename also bypasses
-    // the service worker's offline fallback for /.
-    const response = await fetch('/index.html', { cache: 'no-store', redirect: 'error', signal })
+    const response = await fetch(location.href, { cache: 'no-store', redirect: 'error', signal })
     // Another failure may have recovered while this request was in flight.
-    if (!response.ok || signal.aborted || recentlyReloaded()) return
-    sessionStorage.setItem(reloadKey, String(Date.now()))
+    if (!response.ok || signal.aborted || !stillMounted() || sessionStorage.getItem(reloadKey) !== null) return
+    sessionStorage.setItem(reloadKey, '1')
   } catch {
     // Leave manual reload available if the server or storage is unavailable.
     return
@@ -26,8 +28,4 @@ export async function reloadOnce(controller = new AbortController()) {
   window.location.reload()
 }
 
-export class PageLoadError extends Error {
-  constructor(readonly address: string) {
-    super(address)
-  }
-}
+export class PageLoadError extends Error {}

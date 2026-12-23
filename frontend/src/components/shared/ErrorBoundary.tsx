@@ -40,19 +40,22 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     return { hasError: true, error }
   }
 
-  private recovery?: AbortController
+  private mounted = false
+
+  componentDidMount() {
+    this.mounted = true
+  }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     if (error instanceof PageLoadError) {
-      this.recovery = new AbortController()
-      void reloadOnce(this.recovery)
+      void reloadOnce(() => this.mounted)
       return
     }
     console.error('ErrorBoundary caught:', error, errorInfo)
   }
 
   componentWillUnmount() {
-    this.recovery?.abort()
+    this.mounted = false
   }
 
   handleDownloadDiagnostics = async () => {
