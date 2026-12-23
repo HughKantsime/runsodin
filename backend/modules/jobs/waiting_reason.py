@@ -25,6 +25,11 @@ given, in a fixed number of database reads plus a file check per distinct path. 
 never identified: its reason carries no printer_id, end time, queue count or detail. Printer names are
 never included. The printers considered for no_printer_can_run_it are a superset of the scheduler's
 (it also drops claimed, held and unlicensed printers), so "no printer" stays true.
+
+`ahead` is the queue position for the caller's own waiting job in the response, only on a busy
+printer the caller may read. It counts every earlier scheduled job on that printer, even another
+organization's job on a shared printer, a classmate's job or a controlled part outside the caller's
+audience. Only the number is shown, with no IDs, names, owners or times from those jobs.
 """
 from datetime import datetime, timedelta, timezone
 

@@ -110,7 +110,14 @@ def _instant(db, column):
 
 
 def scheduled_jobs_ahead(db, printer_ids, job_ids):
-    """Rank the full queues on readable busy printers, returning counts only for the requested jobs."""
+    """Return numeric queue positions only for the caller's own waiting jobs in the response.
+
+    The caller supplies already-visible job IDs and readable busy printers. Each count includes
+    every earlier scheduled job on that printer, even jobs the caller cannot see, such as another
+    organization's job on a shared printer, a classmate's job or a controlled part outside the
+    caller's audience. Only the count is attached to each requested job, with no IDs, names,
+    owners or times from the jobs ahead.
+    """
     from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER
     if not printer_ids:
         return {}

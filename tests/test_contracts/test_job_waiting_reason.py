@@ -10,7 +10,9 @@ import pytest
 from fastapi import Response
 from sqlalchemy import event, text
 
-from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_education_classes_migration import native_engine  # noqa: F401
+from tests.test_contracts.test_education_review_workflow import review_db, review_session  # noqa: F401
+from tests.test_contracts.test_idempotency_postgres import pg_engine  # noqa: F401
 from tests.test_contracts.test_product_bom_integrity import bom_client  # noqa: F401
 
 OPERATOR = {'id': 3, 'role': 'operator', 'group_id': 1, 'is_active': True}
@@ -178,6 +180,17 @@ def test_paused_and_printing_queues_rank_ties_and_missing_starts_separately(db):
             assert found[base + offset] == {**busy, 'ahead': ahead}
 
 
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_scheduled_jobs_ahead_breaks_ties_by_queue_order_and_ranks_missing_starts_last(native_engine):  # noqa: F811
+    from modules.jobs.list_query import scheduled_jobs_ahead
+    with review_session(native_engine) as db:
+        db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,priority,queue_position,scheduled_start) "
+                        "VALUES(931,'No start','scheduled',9,3,1,NULL),"
+                        "(932,'Second','scheduled',9,3,3,:start),(933,'First','scheduled',9,3,2,:start)"),
+                   {'start': datetime(2030, 1, 1, 10)})
+        assert scheduled_jobs_ahead(db, [9], [931, 932, 933]) == {933: 0, 932: 1, 931: 2}
+
+
 def test_busy_queue_counts_other_pages_on_list_and_detail(bom_client, db):  # noqa: F811
     from modules.jobs.routes import jobs_crud
     bom_client.app.include_router(jobs_crud.router)
@@ -313,6 +326,75 @@ def test_an_unusable_pin_is_left_to_pinned_printer_issue(db):
 
 
 # ---- visibility ----
+
+def waiting_responses(client, job_id):
+    listed = client.get('/jobs?status=scheduled')
+    detail = client.get(f'/jobs/{job_id}')
+    assert listed.status_code == detail.status_code == 200
+    assert listed.headers['X-Total-Count'] == '1'
+    job, = listed.json()
+    body = detail.json()
+    assert job['id'] == body['id'] == job_id
+    return job, body
+
+
+def expected_with_one_ahead(client, job_id):
+    # The count must be the only change anywhere in either response.
+    expected = waiting_responses(client, job_id)
+    for job in expected:
+        reason = job['waiting_reason']
+        assert reason['code'] == 'printer_busy' and reason['printer_id'] == 9 and 'ahead' not in reason
+        reason['ahead'] = 1
+    return expected
+
+
+def test_shared_printer_counts_another_organizations_job_without_disclosing_it(bom_client, db):  # noqa: F811
+    from core.dependencies import get_current_user
+    from modules.jobs.routes import jobs_crud
+    bom_client.app.include_router(jobs_crud.router)
+    bom_client.app.dependency_overrides[get_current_user] = lambda: OTHER_ORG
+    online(db, 9, 'RUNNING')
+    run(db, 'UPDATE printers SET shared=1 WHERE id=9')
+    add_job(db, 971, 'scheduled', printer_id=9, charged_to_org_id=2, submitted_by=5,
+            scheduled_start='2030-01-01 12:00:00')
+    expected = expected_with_one_ahead(bom_client, 971)
+    add_job(db, 970, 'scheduled', printer_id=9, item_name='Private gear', submitted_by=3, charged_to_user_id=3,
+            scheduled_start='2030-01-01 09:15:00', scheduled_end='2030-01-01 10:45:00')
+    assert waiting_responses(bom_client, 971) == expected
+
+    run(db, 'UPDATE printers SET shared=0 WHERE id=9')
+    for job in waiting_responses(bom_client, 971):
+        assert job['waiting_reason']['code'] == 'printer_busy'
+        assert 'ahead' not in job['waiting_reason']
+
+
+def test_student_sees_only_the_count_for_a_classmate_ahead(bom_client, db):  # noqa: F811
+    from core.dependencies import get_current_user
+    from modules.jobs.routes import jobs_crud
+    from tests.test_contracts.test_education_classes_edges import another_submission
+    bom_client.app.include_router(jobs_crud.router)
+    bom_client.app.dependency_overrides[get_current_user] = lambda: {**VIEWER, 'id': 1}
+    online(db, 9, 'RUNNING')
+    run(db, "UPDATE jobs SET status='scheduled',printer_id=9,scheduled_start='2030-01-01 12:00:00' WHERE id=13")
+    run(db, "UPDATE education_submissions SET status='scheduled',approved_printer_id=9 WHERE job_id=13")
+    expected = expected_with_one_ahead(bom_client, 13)
+
+    run(db, "INSERT INTO education_cost_center_grants(org_id,cost_center_id,user_id,role,state,granted_by) "
+            "VALUES(1,7,4,'student','active',3)")
+    another_submission(db, 20)
+    run(db, "UPDATE education_upload_operations SET user_id=4 WHERE operation_id='20'")
+    run(db, "UPDATE print_files SET created_by=4 WHERE id=20")
+    run(db, "UPDATE education_submissions SET submitted_by=4,status='scheduled',approved_printer_id=9 WHERE job_id=20")
+    run(db, "UPDATE jobs SET submitted_by=4,charged_to_user_id=4,status='scheduled',printer_id=9,"
+            "scheduled_start='2030-01-01 08:30:00',scheduled_end='2030-01-01 09:30:00' WHERE id=20")
+    assert bom_client.get('/jobs/13').json() == expected[1]
+
+    # Same-organization jobs can appear in GET /jobs. Restrict the classmate's job to a separate audience.
+    run(db, "INSERT INTO controlled_audiences(id,name) VALUES(88,'Restricted')")
+    run(db, "INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+            "VALUES(20,'CUI',88,'Secure',7,'test',CURRENT_TIMESTAMP)")
+    assert waiting_responses(bom_client, 13) == expected
+
 
 def test_a_caller_gets_reasons_only_for_jobs_they_may_see(db):
     add_job(db, 970, 'submitted')                       # organization 1
@@ -481,7 +563,8 @@ def test_reasons_cost_a_fixed_number_of_queries_however_many_jobs(db, monkeypatc
         seed(1000 + index * 10, 11)
     assert len(reasons(db)) == 60
     assert measure() == small
-    assert small <= 7  # Includes one queue ranking query across all readable busy printers.
+    # Refusals, running prints, queue ranking, quiet hours, material mode, loaded slots, needed materials.
+    assert small == 7
 
 
 def test_wire_shape_on_list_and_detail(bom_client, db):  # noqa: F811
