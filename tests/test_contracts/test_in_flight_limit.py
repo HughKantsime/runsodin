@@ -1,5 +1,6 @@
 """One event loop drives both the ASGI client and the request queue."""
 import asyncio
+import os
 import threading
 
 import httpx
@@ -132,19 +133,125 @@ async def test_disconnect_before_or_after_admission(queued):
             unblock.set()
             await holder
         await disconnected.wait()
-        assert (await http.get("/")).text == "ready"
+        waiting = asyncio.create_task(http.get("/"))
+        await asyncio.sleep(0)
+        assert gate.in_flight == gate.waiting == 1 and not waiting.done()
         finish.set()
+        await upload
+        assert (await waiting).text == "ready"
+        assert gate.idle_releases == 0
+        assert gate.in_flight == gate.waiting == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stalled", [False, True])
+async def test_only_a_body_wait_past_the_grace_frees_the_slot(stalled):
+    grace = 0.02
+    reading = asyncio.Event()
+    deliver = asyncio.Event()
+    received = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def body():
+        reading.set()
+        await deliver.wait()
+        yield b"data"
+
+    async def app(scope, receive, send):
+        if scope["path"] == "/upload":
+            assert (await receive())["body"] == b"data"
+            received.set()
+            await finish.wait()
+        await ready(scope, receive, send)
+
+    gate = InFlightLimitMiddleware(app, limit=1, lease_seconds=5, receive_grace_seconds=grace)
+    async with client(gate) as http, asyncio.timeout(1):
+        upload = asyncio.create_task(http.post("/upload", content=body()))
+        await reading.wait()
+        waiting = asyncio.create_task(http.get("/"))
+        await asyncio.sleep(0)
+        assert gate.in_flight == gate.waiting == 1
+        if stalled:
+            assert (await waiting).text == "ready"
+            assert not received.is_set() and not upload.done()
+            assert gate.in_flight == gate.waiting == 0
+            deliver.set()
+        else:
+            deliver.set()
+            await received.wait()
+            await asyncio.sleep(2 * grace)
+            assert gate.in_flight == gate.waiting == 1 and not waiting.done()
+        finish.set()
+        assert (await upload).text == "ready"
+        assert (await waiting).text == "ready"
+        assert gate.snapshot()["idle_releases"] == int(stalled)
+        assert gate.in_flight == gate.waiting == gate.lease_expiries == 0
+
+
+@pytest.mark.anyio
+async def test_stalled_uploads_let_live_requests_through_before_the_lease():
+    grace = 0.02
+    events = asyncio.Queue()
+
+    async def app(scope, receive, send):
+        if scope["path"] == "/upload":
+            await receive()
+        else:
+            await ready(scope, receive, send)
+
+    gate = InFlightLimitMiddleware(app, limit=2, lease_seconds=5, receive_grace_seconds=grace)
+    async with client(gate) as http, asyncio.TaskGroup() as group:
+        uploads = [group.create_task(gate({"type": "http", "path": "/upload"}, events.get, None))
+                   for _ in range(10)]
+        await asyncio.sleep(0)
+        assert gate.in_flight == 2 and gate.waiting == 8
+        assert (await asyncio.wait_for(http.get("/"), 12 * grace)).text == "ready"
+        assert gate.idle_releases >= 9 and gate.lease_expiries == 0
+        assert all(not upload.done() for upload in uploads)
+        for upload in uploads:
+            upload.cancel()
+    assert gate.in_flight == gate.waiting == 0
+
+
+@pytest.mark.anyio
+async def test_finishing_one_receive_does_not_cancel_an_overlapping_read_timer():
+    events = asyncio.Queue()
+    reading = asyncio.Event()
+
+    async def app(scope, receive, send):
+        if scope["path"] == "/upload":
+            async with asyncio.TaskGroup() as group:
+                first = group.create_task(receive())
+                group.create_task(receive())
+                reading.set()
+                await first
+        else:
+            await ready(scope, receive, send)
+
+    gate = InFlightLimitMiddleware(app, limit=1, lease_seconds=5, receive_grace_seconds=0.02)
+    async with client(gate) as http, asyncio.timeout(1):
+        upload = asyncio.create_task(gate({"type": "http", "path": "/upload"}, events.get, None))
+        await reading.wait()
+        events.put_nowait({"type": "http.request", "more_body": True})
+        assert (await http.get("/")).text == "ready"
+        assert not upload.done() and gate.idle_releases == 1
+        events.put_nowait({"type": "http.request"})
         await upload
         assert gate.in_flight == gate.waiting == 0
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("fails", [False, True])
-async def test_first_stream_chunk_releases_once_even_on_failure(fails):
+@pytest.mark.parametrize("fails,idle_first", [(False, False), (True, False), (False, True)])
+async def test_stream_releases_once_even_on_failure_or_idle_receive(fails, idle_first):
+    started = asyncio.Event()
+    start_sending = asyncio.Event()
     chunk_sent = asyncio.Event()
     finish = asyncio.Event()
 
     async def chunks():
+        started.set()
+        if idle_first:
+            await start_sending.wait()
         yield b"first"
         chunk_sent.set()
         await finish.wait()
@@ -158,11 +265,16 @@ async def test_first_stream_chunk_releases_once_even_on_failure(fails):
         else:
             await ready(scope, receive, send)
 
-    gate = InFlightLimitMiddleware(app, limit=1, lease_seconds=5)
+    gate = InFlightLimitMiddleware(app, limit=1, lease_seconds=5, receive_grace_seconds=0.02)
     async with client(gate) as http, asyncio.timeout(2):
         stream = asyncio.create_task(http.get("/stream"))
+        if idle_first:
+            await started.wait()
+            assert (await http.get("/")).text == "ready"
+            assert gate.idle_releases == 1
+            start_sending.set()
         await chunk_sent.wait()
-        assert gate.streaming_releases == 1 and gate.in_flight == 0
+        assert gate.streaming_releases == int(not idle_first) and gate.in_flight == 0
         assert (await http.get("/")).text == "ready"
         assert not stream.done()
         finish.set()
@@ -171,7 +283,8 @@ async def test_first_stream_chunk_releases_once_even_on_failure(fails):
                 await stream
         else:
             assert (await stream).content == b"firstlast"
-        assert gate.streaming_releases == 1 and gate.in_flight == gate.lease_expiries == 0
+        assert gate.streaming_releases + gate.idle_releases == 1
+        assert gate.in_flight == gate.lease_expiries == 0
 
 
 @pytest.mark.anyio
@@ -312,7 +425,8 @@ async def test_admin_diagnostics_show_a_snapshot_on_both_routes(database, monkey
             user["role"] = "admin"
             response = await request("/system/diagnostics")
             assert response.json()["api_in_flight"] == {
+                "worker_pid": os.getpid(), "limit": 1, "lease_seconds": 5,
                 "in_flight": 1, "waiting": 0, "peak_waiting": 0,
-                "lease_expiries": 0, "streaming_releases": 0,
+                "lease_expiries": 0, "streaming_releases": 0, "idle_releases": 0,
             }
             assert gate.in_flight == 0

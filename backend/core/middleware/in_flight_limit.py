@@ -29,21 +29,26 @@ def in_flight_settings() -> tuple[int | None, float]:
 
 
 class InFlightLimitMiddleware:
-    def __init__(self, app: ASGIApp, *, limit: int, lease_seconds: float):
+    def __init__(self, app: ASGIApp, *, limit: int, lease_seconds: float, receive_grace_seconds: float = 0.1):
         self.app = app
         self.limit = limit
         self.lease_seconds = lease_seconds
+        self.receive_grace_seconds = receive_grace_seconds
         self._slots = None
         self.in_flight = self.waiting = self.peak_waiting = 0
-        self.lease_expiries = self.streaming_releases = 0
+        self.lease_expiries = self.streaming_releases = self.idle_releases = 0
 
-    def snapshot(self) -> dict[str, int]:
+    def snapshot(self) -> dict[str, int | float]:
         return {
+            "worker_pid": os.getpid(),
+            "limit": self.limit,
+            "lease_seconds": self.lease_seconds,
             "in_flight": self.in_flight,
             "waiting": self.waiting,
             "peak_waiting": self.peak_waiting,
             "lease_expiries": self.lease_expiries,
             "streaming_releases": self.streaming_releases,
+            "idle_releases": self.idle_releases,
         }
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -67,7 +72,7 @@ class InFlightLimitMiddleware:
         self.in_flight += 1
         released = False
 
-        def release(*, expired=False, streaming=False):
+        def release(*, expired=False, streaming=False, idle=False):
             nonlocal released
             if released:
                 return
@@ -78,13 +83,19 @@ class InFlightLimitMiddleware:
                 self.lease_expiries += 1
             if streaming:
                 self.streaming_releases += 1
+            if idle:
+                self.idle_releases += 1
             self._slots.release()
 
         async def observe_receive() -> Message:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                release()
-            return message
+            if released:
+                return await receive()
+            # Overlapping reads must not cancel each other's grace timers.
+            idle_timer = loop.call_later(self.receive_grace_seconds, lambda: release(idle=True))
+            try:
+                return await receive()
+            finally:
+                idle_timer.cancel()
 
         sized = False
 
