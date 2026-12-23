@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import StaticPool
 
 from core.schema import bootstrap, bootstrap_database, migrator
-from tests.test_contracts._bootstrap_template import template
+from tests.test_contracts._bootstrap_template import _constant_snapshot, template
 
 
 @pytest.fixture(scope='module')
@@ -189,6 +189,91 @@ def test_mutated_validation_inventory_uses_real(real, memory, monkeypatch):
     with pytest.raises(RuntimeError, match='missing_probe_column'):
         bootstrap_database(memory)
     real.assert_called_once_with(memory, None)
+
+
+def _assert_restored_uses_copy(real, memory):
+    real.assert_called_once_with(memory, None)
+    real.reset_mock()
+    memory.dispose()  # The next checkout must be an empty database.
+    assert bootstrap_database(memory) == template.result
+    real.assert_not_called()
+
+
+def test_restored_dictionary_order_uses_copy(real, memory):
+    columns = bootstrap.RAW_REQUIRED_COLUMNS
+    original = columns.copy()
+    first, second = list(columns)[:2]
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.delitem(columns, first)
+            patch.setitem(columns, second, frozenset())
+            bootstrap_database(memory)
+        assert columns == original and list(columns) != list(original)
+        _assert_restored_uses_copy(real, memory)
+    finally:
+        columns.clear()
+        columns.update(original)
+
+
+def test_changed_dictionary_value_uses_real_until_restored(real, memory):
+    columns = bootstrap.RAW_REQUIRED_COLUMNS
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(columns, 'timelapse_leftovers', columns['timelapse_leftovers'] - {'id'})
+        bootstrap_database(memory)
+    _assert_restored_uses_copy(real, memory)
+
+
+def test_added_set_member_uses_real_until_restored(real, memory):
+    nullable = importlib.import_module('core.schema.migrations.053_term_retention').NULLABLE
+    nullable.add('extra_probe_column')
+    try:
+        bootstrap_database(memory)
+    finally:
+        nullable.remove('extra_probe_column')
+    _assert_restored_uses_copy(real, memory)
+
+
+def test_swapped_list_items_use_real_until_restored(real, memory):
+    migration = importlib.import_module('core.schema.migrations.053_term_retention')
+    keys = migration.KEYS['education_term_cleanup']
+    keys[0], keys[1] = keys[1], keys[0]
+    try:
+        with pytest.raises(migrator.MigrationError, match='primary key differs'):
+            bootstrap_database(memory)
+    finally:
+        keys[0], keys[1] = keys[1], keys[0]
+    _assert_restored_uses_copy(real, memory)
+
+
+def test_snapshot_keeps_unequal_members_that_print_alike():
+    class Alike(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            return self is other
+
+        def __repr__(self):
+            return "'id'"
+
+    one = {'id'}
+    assert _constant_snapshot(one) != _constant_snapshot(one | {Alike('extra')})
+    assert _constant_snapshot({'t': 'id'}) != _constant_snapshot({'t': 'id', Alike('u'): 'id'})
+
+
+def test_snapshot_of_a_cycle_or_unhashable_type_falls_back_to_text():
+    cycle = {'a': frozenset({'id'})}
+    before = _constant_snapshot(cycle)
+    cycle['self'] = cycle
+    assert _constant_snapshot(cycle) == repr(cycle) != before
+
+    class Meta(type):
+        __hash__ = None
+
+    class Columns(frozenset, metaclass=Meta):
+        pass
+
+    value = {'t': Columns({'id'})}
+    assert _constant_snapshot(value) == repr(value)
 
 
 def test_engine_listener_sees_migrations(real, memory):

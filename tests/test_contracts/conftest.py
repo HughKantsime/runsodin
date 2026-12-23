@@ -25,6 +25,7 @@ os.environ.setdefault("COOKIE_SECURE", "false")
 
 import pytest
 
+from tests.test_contracts import _bootstrap_postgres
 from tests.test_contracts._bootstrap_template import template as _bootstrap_template
 
 
@@ -61,6 +62,19 @@ def _build_bootstrap_template(tmp_path_factory):
         _bootstrap_template.build(tmp_path_factory.mktemp("bootstrap"))
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef):
+    # Only these module fixtures own a private server with room for both
+    # the template and verification database. A URL alone never authorizes DROP.
+    outcome = yield
+    if (not outcome.excinfo and getattr(fixturedef.func, "__name__", None) == "pg_engine"
+            and fixturedef.func.__module__ in {
+                "tests.test_contracts.test_education_classes_migration",
+                "tests.test_contracts.test_file_print_record",
+            }):
+        _bootstrap_postgres.register(outcome.get_result())
+
+
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_protocol(item, nextitem):
     _bootstrap_template.item = item
@@ -72,8 +86,13 @@ def pytest_runtest_protocol(item, nextitem):
 
 def pytest_terminal_summary(terminalreporter):
     if os.getenv("ODIN_TEST_BOOTSTRAP_DEBUG"):
-        terminalreporter.write_line(f"Bootstrap copies: {sum(_bootstrap_template.copies.values())}")
-        terminalreporter.write_line(f"Bootstrap real calls by file: {_bootstrap_template.bypasses.most_common()}")
+        for dialect, copies, bypasses in (
+            ("SQLite", _bootstrap_template.copies, _bootstrap_template.bypasses),
+            ("PostgreSQL", _bootstrap_template.pg_copies, _bootstrap_template.pg_bypasses),
+        ):
+            terminalreporter.write_line(f"{dialect} bootstrap copies: {sum(copies.values())}")
+            terminalreporter.write_line(f"{dialect} bootstrap real calls by file: {bypasses.most_common()}")
+        terminalreporter.write_line(f"PostgreSQL bootstrap failures by reason: {_bootstrap_postgres.failures.most_common()}")
 
 
 def pytest_collection_modifyitems(config, items):
