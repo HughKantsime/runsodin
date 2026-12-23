@@ -46,8 +46,8 @@ def test_shipped_exceptions_are_only_the_owner_approved_pillow_entry(exception, 
     # Shane approved this one advisory for 30 days on 2026-12-22. Any other entry, version or a later
     # expiry needs a new approval, so the shipped list is pinned here field by field.
     shipped = policy.EXCEPTIONS
-    assert [dict(entry, reason='') for entry in shipped] == [dict(exception, approved_by='Shane', reason='')]
-    assert 'ImageMath' in shipped[0]['reason']
+    assert shipped == [dict(exception, approved_by='Shane',
+                            reason='ODIN never uses ImageMath, the only affected module; no fixed Pillow version exists.')]
     assert policy.assess(json.loads(PILLOW), 1, shipped, root=root, now=NOW) == 'pass_with_exception'
     # The real backend must not use the affected function.
     policy._check_unused(policy.ROOT, shipped[0]['unused_symbol'])

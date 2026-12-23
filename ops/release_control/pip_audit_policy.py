@@ -20,7 +20,7 @@ EXCEPTIONS = [
     {'advisory': 'GHSA-rr9w-vmjp-9cg9', 'aliases': ['CVE-2026-137940'], 'package': 'pillow',
      'versions': ['13.0.0'], 'approved_by': 'Shane', 'approved_on': '2026-12-22',
      'expires_at': '2027-01-21T00:00:00Z',
-     'reason': 'ODIN never calls ImageMath, the only affected function; no fixed Pillow version exists.',
+     'reason': 'ODIN never uses ImageMath, the only affected module; no fixed Pillow version exists.',
      'unused_symbol': 'ImageMath'},
 ]
 
