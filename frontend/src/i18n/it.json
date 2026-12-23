@@ -4712,7 +4712,7 @@
   "general.attended_hours_are_off_odin_will_use": "Gli orari di presenza sono disattivati. ODIN userà l’ordine della coda.",
   "general.set_attended_hours": "Imposta orari di presenza",
   "general.plan_with_real_print_times": "Pianifica con tempi di stampa reali",
-  "general.odin_compares_each_printer_s_last_prints": "ODIN confronta le ultime stampe di ogni stampante con le stime e adegua gli orari di fine previsti. Servono prima 8 stampe completate per stampante.",
+  "general.odin_compares_each_printer_s_last_prints": "ODIN confronta le ultime stampe di ogni stampante con le stime e adegua gli orari di fine previsti. Ogni stampante deve prima completare 8 stampe in copia singola con una durata stimata di almeno 10 minuti ciascuna.",
   "general.upgrade_real_times": "{link} per pianificare con tempi di stampa reali.",
   "general.odin_is_using_the_original_estimates": " ODIN usa le stime originali.",
   "general.skip_offline": "Salta le stampanti offline da molto tempo",

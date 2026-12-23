@@ -4712,7 +4712,7 @@
   "general.attended_hours_are_off_odin_will_use": "在席時間は無効です。ODIN は待機列順を使います。",
   "general.set_attended_hours": "在席時間を設定",
   "general.plan_with_real_print_times": "実際の印刷時間で計画",
-  "general.odin_compares_each_printer_s_last_prints": "ODIN は各プリンターの最近の印刷と見積もりを比較して終了予定時刻を調整します。まずプリンターごとに 8 回の印刷完了が必要です。",
+  "general.odin_compares_each_printer_s_last_prints": "ODIN は各プリンターの最近の印刷と見積もりを比較して終了予定時刻を調整します。各プリンターで、印刷部数が 1 部で見積もり時間が 10 分以上の印刷を 8 回完了する必要があります。",
   "general.upgrade_real_times": "実際の印刷時間で計画するには、{link}してください。",
   "general.odin_is_using_the_original_estimates": " ODIN は元の見積もりを使っています。",
   "general.skip_offline": "長時間オフラインのプリンターをスキップする",

@@ -22,6 +22,7 @@ import time
 import logging
 import threading
 from typing import Optional, Dict, Any
+from uuid import uuid4
 
 from sqlalchemy import text
 
@@ -37,6 +38,7 @@ _client_lock = threading.Lock()
 # A new client is not connected until the broker's CONNACK arrives; retiring it
 # during that window would drop whatever was just published.
 _CONNECT_GRACE_SECONDS = 5
+_STOP_CONNACK_WAIT_SECONDS = 1
 # How long Test connection waits for a broker's CONNACK.
 _CONNACK_WAIT_SECONDS = 5
 _config_cache = None
@@ -72,8 +74,8 @@ def _get_config() -> Optional[Dict[str, Any]]:
             try:
                 import core.crypto as crypto
                 raw_password = crypto.decrypt(raw_password)
-            except Exception as e:
-                log.debug(f"Failed to decrypt mqtt password (using raw): {e}")
+            except Exception:
+                log.debug("MQTT credentials could not be decoded")
 
         _config_cache = {
             "host": rows.get("mqtt_republish_host", ""),
@@ -161,11 +163,21 @@ def get_power_connection_snapshot(*, connection=None):
         return None
 
 
-def _stop_client(client):
-    """Retire a client even if either cleanup operation fails."""
+def _stop_client(client, *, wait_for_connack=True):
+    """Let the network loop read CONNACK and send DISCONNECT before stopping it."""
     if client is None:
         return
-    for operation in ("loop_stop", "disconnect"):
+    if wait_for_connack:
+        try:
+            deadline = time.monotonic() + _STOP_CONNACK_WAIT_SECONDS
+            while not client.is_connected():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.01, remaining))
+        except Exception:
+            log.debug("MQTT client connection check failed during cleanup")
+    for operation in ("disconnect", "loop_stop"):
         try:
             getattr(client, operation)()
         except Exception:
@@ -176,21 +188,21 @@ def _get_client():
     """Get or create MQTT client for external broker."""
     global _client, _client_started
 
-    config = _get_config()
-    if not config:
-        return None
-
+    previous = failed = None
     with _client_lock:
+        # Read the settings under the lock: a save detaches the client under this same lock, so a
+        # publisher that read them earlier could cache a client for the broker just replaced.
+        config = _get_config()
+        if not config:
+            return None
         if _client is not None:
             try:
                 if _client.is_connected() or time.monotonic() - _client_started < _CONNECT_GRACE_SECONDS:
                     return _client
-            except Exception as e:
+            except Exception:
                 log.debug("MQTT client connection check failed")
-            # Retire under the publisher lock before selecting a replacement.
             previous = _client
             _client = None
-            _stop_client(previous)
 
         client = None
         try:
@@ -202,7 +214,8 @@ def _get_client():
             client = mqtt_client(
                 config["host"], config["port"],
                 mqtt.CallbackAPIVersion.VERSION2,
-                client_id=f"odin-republish-{int(time.time())}",
+                # A replacement can overlap the retiring client on the same broker.
+                client_id=f"odin-republish-{uuid4().hex[:8]}",
                 protocol=mqtt.MQTTv311
             )
 
@@ -220,12 +233,16 @@ def _get_client():
             _client = client
             _client_started = time.monotonic()
             log.info(f"Connected to external MQTT broker: {config['host']}:{config['port']}")
-            return _client
-
-        except Exception as e:
-            _stop_client(client)
+        except Exception:
+            failed = client
+            client = None
             log.warning("Failed to connect to external MQTT broker")
-            return None
+
+    # A failed setup has no running loop to receive CONNACK, and a client retired here has
+    # already had its whole connect grace: neither is worth holding a publisher for.
+    _stop_client(failed, wait_for_connack=False)
+    _stop_client(previous, wait_for_connack=False)
+    return client
 
 
 def _publish(topic_suffix: str, payload: dict, *, job_id: int = None):
@@ -351,7 +368,7 @@ def disconnect():
     with _client_lock:
         previous = _client
         _client = None
-        _stop_client(previous)
+    _stop_client(previous)
 
 
 def test_connection(host: str, port: int, username: str = "", password: str = "",
@@ -409,19 +426,17 @@ def test_connection(host: str, port: int, username: str = "", password: str = ""
     except Exception:
         return {"success": False, "message": "MQTT connection test failed. Check broker settings and connectivity."}
     finally:
-        _stop_client(client)
+        # The diagnostic already waited for the broker, or setup failed.
+        _stop_client(client, wait_for_connack=False)
 
 
 def invalidate_cache():
     """Force config reload on next publish."""
-    global _config_cache, _config_ts, _client
+    global _config_cache, _config_ts
     _config_cache = None
     _config_ts = 0
     # Also disconnect so next publish reconnects with new settings
-    with _client_lock:
-        previous = _client
-        _client = None
-        _stop_client(previous)
+    disconnect()
 
 
 # ---------------------------------------------------------------------------

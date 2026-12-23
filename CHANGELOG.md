@@ -12,6 +12,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- The Plan with real print times setting now says which prints count: single-copy prints with an estimate of 10 minutes or more.
 - ODIN uses less memory when you have no PrusaLink, OctoPrint, Ultimaker, Elegoo or Anycubic printers: the monitor for each of those brands now waits lightly until the first printer of that brand is added.
 - Printer stage names such as Auto bed leveling or Heating nozzle now appear in German, Spanish, Italian and Japanese. The API still sends them in English.
 - The printers list reads its settings once per request instead of five times.
@@ -20,6 +21,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- ODIN now tells your MQTT broker when it disconnects after a settings change, so the broker no longer logs an unexpected disconnect.
 - TV display links now work when ODIN requires an API key and when the TV address ends in a slash. When you create a link over HTTP, ODIN warns you that it travels unencrypted.
 - A PCTG spool or file is now shown and matched as PCTG. It used to be treated as PC. Models and jobs saved earlier from a PCTG file keep PC until you change their material.
 - Other printers keep recording frames while one recording is being finished.

@@ -4712,7 +4712,7 @@
   "general.attended_hours_are_off_odin_will_use": "Anwesenheitszeiten sind deaktiviert. ODIN verwendet die Reihenfolge der Warteschlange.",
   "general.set_attended_hours": "Anwesenheitszeiten festlegen",
   "general.plan_with_real_print_times": "Mit tatsächlichen Druckzeiten planen",
-  "general.odin_compares_each_printer_s_last_prints": "ODIN vergleicht die letzten Drucke jedes Druckers mit den Schätzungen und passt die geplanten Endzeiten an. Dafür sind zunächst 8 abgeschlossene Drucke pro Drucker nötig.",
+  "general.odin_compares_each_printer_s_last_prints": "ODIN vergleicht die letzten Drucke jedes Druckers mit den Schätzungen und passt die geplanten Endzeiten an. Dafür muss jeder Drucker zuerst 8 Druckaufträge mit jeweils nur einem Exemplar und einer geschätzten Druckzeit von mindestens 10 Minuten abschließen.",
   "general.upgrade_real_times": "{link}, um mit tatsächlichen Druckzeiten zu planen.",
   "general.odin_is_using_the_original_estimates": " ODIN verwendet die ursprünglichen Schätzungen.",
   "general.skip_offline": "Drucker überspringen, die schon lange offline sind",

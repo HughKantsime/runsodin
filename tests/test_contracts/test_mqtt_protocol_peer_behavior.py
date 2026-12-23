@@ -38,6 +38,8 @@ def mqtt_peer(request,tmp_path):
                     if header>>4==1:
                         connected.set()
                         if config=='mute':continue
+                        if config=='accept_on_release':
+                            if not released.wait(timeout=10):return
                         if config=='refuse_on_release':
                             released.wait(timeout=30);self.request.sendall(b'\x20\x02\x00\x05');continue
                         self.request.sendall(b'\x20\x02\x00\x05' if config is True else b'\x20\x02\x00\x00')
@@ -72,7 +74,7 @@ def mqtt_peer(request,tmp_path):
     server=server_class(('127.0.0.1',0),Handler)
     worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
     try:yield server.server_address[1],packets,disconnected,published,cert_path
-    finally:server.shutdown();server.server_close();worker.join(timeout=2)
+    finally:released.set();server.shutdown();server.server_close();worker.join(timeout=2)
 
 
 def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,monkeypatch):
@@ -81,6 +83,10 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     monkeypatch.delenv('ODIN_ITAR_MODE',raising=False)
     result=mqtt_republish.test_connection('127.0.0.1',port,topic_prefix='synthetic/local/')
     assert result['success'] is True
+    # The call returns once its bytes are handed to the socket; the peer's reader thread can still
+    # be behind. DISCONNECT is the last packet, so wait for it before reading what the peer saw.
+    # Seen once in 120 runs under load on 2026-12-23: PUBLISH not yet in the list (register B261).
+    assert disconnected.wait(timeout=5)
     connects=[body for header,body in packets if header>>4==1]
     assert len(connects)==1 and connects[0][:7]==b'\x00\x04MQTT\x04'
     publications=[(header,body) for header,body in packets if header>>4==3]
@@ -90,7 +96,6 @@ def test_diagnostic_real_connect_publish_disconnect_and_wire_payload(mqtt_peer,m
     assert header&7==0
     payload=json.loads(body[2+size:]);assert payload['source']=='odin'
     assert payload['message']=='Connection test successful'
-    assert disconnected.wait(timeout=2)
     assert any(header>>4==14 for header,body in packets)
 
 def _publish_packets(packets):
@@ -110,7 +115,7 @@ def test_real_broker_refusal_cannot_be_reported_as_success(mqtt_peer,monkeypatch
     worker.start()
     try:
         assert connected.wait(timeout=10)
-        worker.join(timeout=0.5)
+        worker.join(timeout=2)
         assert worker.is_alive() and results==[]  # still waiting for the broker's answer
         assert _publish_packets(packets)==[]
     finally:
@@ -146,6 +151,8 @@ def test_configured_publisher_real_wire_and_synthetic_auth_fields(mqtt_peer,revi
     monkeypatch.setattr(mqtt_republish,'_client',None)
     monkeypatch.setattr(mqtt_republish,'_config_cache',None)
     monkeypatch.setattr(mqtt_republish,'_config_ts',0)
+    # The stop below waits for CONNACK; give a loaded machine more than the product's one second.
+    monkeypatch.setattr(mqtt_republish,'_STOP_CONNACK_WAIT_SECONDS',10)
     values={'mqtt_republish_use_tls':'true' if certificate else 'false','mqtt_republish_enabled':'true','mqtt_republish_host':'127.0.0.1','mqtt_republish_port':str(port),'mqtt_republish_topic_prefix':'synthetic/publisher','mqtt_republish_username':'synthetic-user' if authenticated else '','mqtt_republish_password':'synthetic-noncredential' if authenticated else ''}
     for key,value in values.items():review_db.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value)'),{'key':key,'value':value})
     review_db.commit()
@@ -166,16 +173,160 @@ def test_configured_publisher_real_wire_and_synthetic_auth_fields(mqtt_peer,revi
         assert body[2:2+size]==b'synthetic/publisher/synthetic_printer/status'
         payload=json.loads(body[2+size:]);assert payload['progress']==0 and payload['temperature']==21 and payload['printer_id']==9
         assert header&7==0
-        # Stop only after the client has read the broker's CONNACK. A client closed with that answer
-        # still unread resets the connection, and a DISCONNECT waiting behind the unacknowledged
-        # PUBLISH is thrown away with it: the peer then never sees DISCONNECT. Reproduced 20 of 20 on
-        # odin-ci on 2026-12-22 after the whole suite hit it once on 78424edb4 (register B261).
-        deadline=time.monotonic()+3
-        while not mqtt_republish._client.is_connected() and time.monotonic()<deadline:time.sleep(0.01)
-        assert mqtt_republish._client.is_connected()
     finally:mqtt_republish.disconnect()
     assert disconnected.wait(timeout=2)
     assert mqtt_republish._client is None
+
+
+@pytest.fixture
+def publisher(review_db, monkeypatch):
+    from modules.notifications import mqtt_republish
+    monkeypatch.delenv('ODIN_ITAR_MODE', raising=False)
+    monkeypatch.setattr(mqtt_republish, 'engine', review_db.get_bind())
+    monkeypatch.setattr(mqtt_republish, '_client', None)
+    monkeypatch.setattr(mqtt_republish, '_client_started', 0.0)
+    config = dict(host='127.0.0.1', port=1883, username='', password='', topic_prefix='test', use_tls=False)
+    monkeypatch.setattr(mqtt_republish, '_get_config', lambda: config)
+    yield mqtt_republish
+    mqtt_republish.disconnect()
+
+
+@pytest.mark.parametrize('mqtt_peer', ['accept_on_release'], indirect=True)
+def test_stop_after_first_publish_reads_connack_before_disconnect(mqtt_peer, publisher, monkeypatch, request):
+    port, packets, disconnected, published, _ = mqtt_peer
+    connected, released = request.node.peer_events
+    publisher._get_config()['port'] = port
+    publisher.republish_fleet(1, 1, 0, 1)
+    assert connected.wait(5)
+    client = publisher._client
+    is_connected = client.is_connected
+    checks = []
+
+    def check_connection():
+        checks.append(is_connected())
+        released.set()  # Only answer CONNECT once retirement has begun.
+        return checks[-1]
+
+    monkeypatch.setattr(client, 'is_connected', check_connection)
+    # A loaded machine can leave the peer or the client thread unscheduled for over a second.
+    monkeypatch.setattr(publisher, '_STOP_CONNACK_WAIT_SECONDS', 10)
+    publisher.invalidate_cache()
+    assert checks[0] is False and checks[-1] is True
+    assert disconnected.wait(5) and published.is_set()
+    assert [header >> 4 for header, _ in packets] == [1, 3, 14]
+
+
+@pytest.mark.parametrize('mqtt_peer', ['mute'], indirect=True)
+def test_stop_is_bounded_when_broker_never_answers(mqtt_peer, publisher, request):
+    publisher._get_config()['port'] = mqtt_peer[0]
+    publisher.republish_fleet(1, 1, 0, 1)
+    assert request.node.peer_events[0].wait(5)
+    start = time.monotonic()
+    publisher.disconnect()
+    # The wait itself is one second; the rest is room for a loaded machine.
+    assert time.monotonic() - start < 5
+    assert publisher._client is None
+
+
+@pytest.mark.parametrize('retire', ['disconnect', 'invalidate_cache'])
+def test_other_thread_can_publish_while_retirement_waits(publisher, monkeypatch, retire):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from core import itar_connect
+
+    waiting, release, published = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def check_connection():
+        waiting.set()
+        return release.is_set()
+
+    old = SimpleNamespace(is_connected=check_connection, disconnect=lambda: calls.append('disconnect'),
+                          loop_stop=lambda: calls.append('loop_stop'))
+    new = SimpleNamespace(connect=lambda *a, **k: 0, loop_start=lambda: 0, is_connected=lambda: True,
+                          publish=lambda *a, **k: published.set(), disconnect=lambda: None, loop_stop=lambda: None)
+    monkeypatch.setattr(itar_connect, 'mqtt_client', lambda *a, **k: new)
+    monkeypatch.setattr(publisher, '_client', old)
+    monkeypatch.setattr(publisher, '_STOP_CONNACK_WAIT_SECONDS', 10)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        stopping = pool.submit(getattr(publisher, retire))
+        try:
+            assert waiting.wait(5)
+            pool.submit(publisher.republish_fleet, 1, 1, 0, 1).result(timeout=5)
+            assert published.is_set() and not stopping.done()
+        finally:
+            release.set()
+        stopping.result(timeout=5)
+    assert calls == ['disconnect', 'loop_stop']
+
+
+def test_publisher_waiting_on_a_settings_save_uses_the_saved_broker(publisher, monkeypatch):
+    """A publish that meets a settings save must not cache a client for the broker just replaced."""
+    from types import SimpleNamespace
+    from core import itar_connect
+
+    settings = {'now': dict(publisher._get_config(), host='old.invalid')}
+    dialled = []
+
+    def client_for(host, *a, **k):
+        dialled.append(host)
+        return SimpleNamespace(connect=lambda *a, **k: 0, loop_start=lambda: 0, is_connected=lambda: True,
+                               disconnect=lambda: None, loop_stop=lambda: None)
+
+    monkeypatch.setattr(publisher, '_get_config', lambda: settings['now'])
+    monkeypatch.setattr(itar_connect, 'mqtt_client', client_for)
+    results = []
+    with publisher._client_lock:  # the save holds the lock while it detaches the old client
+        worker = threading.Thread(target=lambda: results.append(publisher._get_client()), daemon=True)
+        worker.start()
+        time.sleep(0.3)  # let the publisher reach the lock; reading the settings before it is the fault
+        settings['now'] = dict(settings['now'], host='new.invalid')
+    worker.join(timeout=5)
+    assert results and results[0] is publisher._client
+    assert dialled == ['new.invalid']
+
+
+def test_replacing_a_stale_client_does_not_wait_for_its_connack(publisher, monkeypatch):
+    from types import SimpleNamespace
+    from core import itar_connect
+
+    calls = []
+
+    def check_connection():
+        calls.append('check')
+        return False
+
+    old = SimpleNamespace(is_connected=check_connection, disconnect=lambda: calls.append('disconnect'),
+                          loop_stop=lambda: calls.append('loop_stop'))
+    new = SimpleNamespace(connect=lambda *a, **k: 0, loop_start=lambda: 0, is_connected=lambda: True,
+                          disconnect=lambda: None, loop_stop=lambda: None)
+    monkeypatch.setattr(itar_connect, 'mqtt_client', lambda *a, **k: new)
+    monkeypatch.setattr(publisher, '_client', old)
+    monkeypatch.setattr(publisher, '_STOP_CONNACK_WAIT_SECONDS', 10)
+    start = time.monotonic()
+    assert publisher._get_client() is new
+    # One check decides the client is stale; its connect grace is over, so retirement asks no more.
+    assert calls == ['check', 'disconnect', 'loop_stop'] and time.monotonic() - start < 2
+
+
+def test_cleanup_attempts_both_steps_when_connection_check_and_disconnect_fail(publisher):
+    calls = []
+
+    class Client:
+        def is_connected(self):
+            raise RuntimeError
+
+        def disconnect(self):
+            calls.append('disconnect')
+            raise RuntimeError
+
+        def loop_stop(self):
+            calls.append('loop_stop')
+            raise RuntimeError
+
+    publisher._stop_client(Client())
+    assert calls == ['disconnect', 'loop_stop']
+
 
 @pytest.mark.parametrize('mqtt_peer,trusted,expected',[
     ({'tls':True},True,True),({'tls':True},False,False),

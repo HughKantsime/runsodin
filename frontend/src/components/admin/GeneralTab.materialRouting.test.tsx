@@ -237,7 +237,7 @@ it('defaults real print times to off and saves the choice independently', async 
   const field = await screen.findByRole('switch', { name: 'Plan with real print times' })
   await waitFor(() => expect(field).toBeEnabled())
   expect(field).not.toBeChecked()
-  expect(field).toHaveAccessibleDescription("ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished prints first.")
+  expect(field).toHaveAccessibleDescription("ODIN compares each printer's last prints with their estimates and adjusts planned end times. A printer needs 8 finished single-copy prints with an estimate of 10 minutes or more first.")
   fireEvent.click(field)
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_real_print_times: true })))

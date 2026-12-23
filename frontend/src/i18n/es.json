@@ -4712,7 +4712,7 @@
   "general.attended_hours_are_off_odin_will_use": "Las horas con personal están desactivadas. ODIN usará el orden de la cola.",
   "general.set_attended_hours": "Definir horas con personal",
   "general.plan_with_real_print_times": "Planificar con tiempos de impresión reales",
-  "general.odin_compares_each_printer_s_last_prints": "ODIN compara las últimas impresiones de cada impresora con sus estimaciones y ajusta las horas de fin previstas. Cada impresora necesita primero 8 impresiones terminadas.",
+  "general.odin_compares_each_printer_s_last_prints": "ODIN compara las últimas impresiones de cada impresora con sus estimaciones y ajusta las horas de fin previstas. Primero, cada impresora debe completar 8 impresiones de una sola copia con una duración estimada de al menos 10 minutos cada una.",
   "general.upgrade_real_times": "{link} para planificar con tiempos de impresión reales.",
   "general.odin_is_using_the_original_estimates": " ODIN usa las estimaciones originales.",
   "general.skip_offline": "Omitir las impresoras que llevan mucho tiempo sin conexión",

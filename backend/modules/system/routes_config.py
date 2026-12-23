@@ -278,7 +278,7 @@ async def update_mqtt_republish_config(request: Request, current_user: dict = De
     log_audit(db, "mqtt_republish_config.updated", "settings", details={"fields": sorted(fields)})
     db.commit()
     if mqtt_republish:
-        mqtt_republish.invalidate_cache()
+        await asyncio.to_thread(mqtt_republish.invalidate_cache)
     return {"status": "ok"}
 
 
