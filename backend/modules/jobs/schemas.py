@@ -157,6 +157,14 @@ class WaitingReason(BaseModel):
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.
     printer_id: Optional[int] = None
+    ahead: Optional[int] = None
+
+    @model_serializer(mode='wrap')
+    def serialize_waiting_reason(self, handler):
+        result = handler(self)
+        if not self.ahead:
+            result.pop('ahead', None)
+        return result
 
 
 class JobResponse(JobBase):

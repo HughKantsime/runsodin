@@ -1,9 +1,13 @@
 import { english } from '../../i18n/translate'
 import { format } from 'date-fns'
+import type { Job } from '../../types/job'
 import { parseServerDate } from '../../utils/shared'
 
 /** One plain line saying what the job is waiting for (server-computed waiting_reason). */
-export function waitingLine(reason: { code: string; detail?: string | null; until?: string | null }, t = english, locale?: string): string {
+export function waitingLine(reason: NonNullable<Job['waiting_reason']>, t = english, locale?: string): string {
+  if (reason.code === 'printer_busy' && reason.ahead != null && reason.ahead >= 1) {
+    return t('waiting.behind', { count: reason.ahead })
+  }
   const labels: Record<string, string> = {
     outside_available_hours: t('waiting.hours'), longer_than_available_hours: t('waiting.hours_long'),
     awaiting_approval: t('waiting.approval'), scheduled_later: t('waiting.later'),

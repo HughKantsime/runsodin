@@ -25,6 +25,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A job queued behind other jobs on a busy printer now says how many jobs are ahead of it. It used to show the time the current print ends, as if it could start then.
 - The Jobs page shows the order number on jobs that belong to an order. It showed a dash before.
 - ODIN ignores old energy reports replayed when it reconnects to MQTT. Changing the plug type, broker or energy topic clears the previous reading.
 - ODIN now tells your MQTT broker when it disconnects after a settings change, so the broker no longer logs an unexpected disconnect.

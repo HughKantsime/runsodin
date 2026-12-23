@@ -79,6 +79,13 @@ it('cards and rows name only the server choice and explain a waiting job', () =>
   expect(screen.queryByText(/Earlier|Next:/)).toBeNull()
 })
 
+it('shows the queue count on both Floor views when the selected job has others ahead', () => {
+  const queue = [{ id: 2, printer_id: 1, status: 'scheduled', display_name: 'Lid', next_on_printer: 'waiting',
+    waiting_reason: { code: 'printer_busy', ahead: 2, until: '2030-01-01T12:00:00Z' } }] as Job[]
+  mount(<Fleet printers={[printer()]} queue={queue} />)
+  expect(screen.getAllByText('Behind 2 jobs on this printer')).toHaveLength(2)
+})
+
 it('card uses reported progress/layers/temperatures, next mapping and HT tiles', async () => {
   mount(<PrinterCard printer={printer({ model: 'H2D', machine_type: 'H2D', filament_slots: [{ id: 1, slot_number: 17, filament_type: 'SUPPORT' }] })} job={print()} now={now} next={{ display_name: 'Fixture plate', ams_mapping: [4], hold: true } as Job} />)
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42')

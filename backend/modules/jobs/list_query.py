@@ -109,6 +109,26 @@ def _instant(db, column):
     return func.strftime('%Y-%m-%d %H:%M:%S', column).concat('.').concat(fraction)
 
 
+def scheduled_jobs_ahead(db, printer_ids, job_ids):
+    """Return numeric queue positions only for the caller's own waiting jobs in the response.
+
+    The caller supplies already-visible job IDs and readable busy printers. Each count includes
+    every earlier scheduled job on that printer, even jobs the caller cannot see, such as another
+    organization's job on a shared printer, a classmate's job or a controlled part outside the
+    caller's audience. Only the count is attached to each requested job, with no IDs, names,
+    owners or times from the jobs ahead.
+    """
+    from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER
+    if not printer_ids:
+        return {}
+    start = _instant(db, Job.scheduled_start)
+    position = func.row_number().over(
+        partition_by=Job.printer_id, order_by=(start.is_(None), start, ORM_QUEUE_ORDER))
+    ranked = db.query(Job.id, (position - 1).label('ahead')).filter(
+        Job.status == JobStatus.SCHEDULED, Job.printer_id.in_(printer_ids)).subquery()
+    return dict(db.query(ranked.c.id, ranked.c.ahead).filter(ranked.c.id.in_(job_ids)).all())
+
+
 def visible_jobs_query(db, current_user, org_id=None):
     """Jobs visible to the caller before queue filters and pagination."""
     from core.controlled_parts import any_controlled_data, job_visibility
