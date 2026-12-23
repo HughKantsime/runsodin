@@ -59,32 +59,52 @@ def _progress_bucket(value):
     return "other"
 
 
-def read_shape(path, http, body, session):
+def echoes_credentials(value, session, password):
+    """Check even nested reply values without recursing on untrusted JSON."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif type(item) in (str, int):
+            text = str(item)
+            if (session and session in text) or (password and password in text):
+                return True
+    return False
+
+
+def read_shape(path, http, body, session, *, password):
     """Build shareable evidence from scratch. Never copy raw fields or nested content."""
     shape = {"http": http, "data": "other", "keys": {}}
     if not isinstance(body, dict):
         return shape
-    if type(body.get("status")) is int:
-        shape["envelope_status"] = body["status"]
+    status = body.get("status")
+    if type(status) is int and -1 <= status <= 99 and not echoes_credentials(status, session, password):
+        shape["envelope_status"] = status
     error = body.get("error")
     code = error.get("code") if isinstance(error, dict) else None
-    if type(code) is int or (isinstance(code, str) and re.fullmatch(r"[0-9]{1,6}", code)):
-        if session not in str(code):
-            shape["error_code"] = code
+    if (type(code) in (str, int) and re.fullmatch(r"[0-9]{1,4}", str(code))
+            and not echoes_credentials(code, session, password)):
+        shape["error_code"] = code
     if "data" in body and body["data"] is None:
         shape["data"] = "null"
     data = body.get("data")
     if not isinstance(data, dict):
         return shape
     shape["data"] = "object"
-    names = sorted(k for k in data if re.fullmatch(r"[A-Za-z0-9_]{1,40}", k) and session not in k)
+    names = sorted(k for k in data if re.fullmatch(r"[A-Za-z0-9_]{1,40}", k)
+                   and not echoes_credentials(k, session, password))
     shape["keys"] = {k: _JSON_TYPES[type(data[k])] for k in names[:40]}
     field = {"/printer/runningstatus": "running_status", "/job/currentjob": "job_status"}.get(path)
     if field:
         word = data.get(field)
-        if isinstance(word, str) and re.fullmatch(r"[a-z_]{1,20}", word) and session not in word:
+        if (isinstance(word, str) and re.fullmatch(r"[a-z_]{1,20}", word)
+                and not echoes_credentials(word, session, password)):
             shape[field] = word
-    if path == "/job/currentjob" and "print_progress" in data:
+    if (path == "/job/currentjob" and "print_progress" in data
+            and not echoes_credentials(data["print_progress"], session, password)):
         shape["print_progress"] = _progress_bucket(data["print_progress"])
     return shape
 

@@ -65,11 +65,47 @@ def test_one_login_retry_on_expired_session(raise_http, again, expired):
     assert raise_http.requests[4].kwargs['params'] == {'token': 'replacement'}
     if again:
         assert len(raise_http.requests) == 5
+        assert client.get_status().state.value == 'DISCONNECTED'
+        assert len(raise_http.requests) == 5
 
 
 def test_successful_login_releases_slot_for_next_client(raise_http):
     assert printer().get_system() and printer(HOST + ':10800').get_system()
     assert [r.path for r in raise_http.requests] == [LOGIN, SYSTEM, LOGIN, SYSTEM]
+
+
+def test_interactive_sign_in_is_independent_of_monitor_failures(raise_http):
+    accepted = raise_http.routes['GET', LOGIN]
+
+    def sign_in(request):
+        params = request.kwargs['params']
+        return accepted if params['sign'] == raise3d.login_signature('new', params['timestamp']) else Reply(401, {})
+
+    raise_http.routes['GET', LOGIN] = sign_in
+    assert printer().get_system() is None
+    assert raise3d.test_connection(HOST, 'new')['success']
+    assert raise3d.Raise3DPrinter(HOST, api_key='new').get_diagnostics()['success']
+    assert printer().get_system() is None
+    assert [r.path for r in raise_http.requests].count(LOGIN) == 3
+
+    result = raise3d.test_connection(HOST, 'wrong')
+    assert result['reason'] == 'auth' and 'rejected the access password' in result['error']
+    count = len(raise_http.requests)
+    raise_http.now += 29
+    assert 'Wait 30 seconds' in raise3d.test_connection(HOST, 'wrong')['error']
+    assert printer().get_diagnostics()['reason'] == 'unknown'
+    assert len(raise_http.requests) == count
+    raise_http.now += 1
+    assert raise3d.test_connection(HOST, 'wrong')['reason'] == 'auth'
+    assert len(raise_http.requests) == count + 1
+
+
+def test_refused_fresh_session_delays_tests_but_not_the_monitor(raise_http):
+    raise_http.routes['GET', SYSTEM] = Reply(200, {'status': 0, 'error': {'code': '401'}})
+    assert raise3d.test_connection(HOST, 'abc')['reason'] == 'auth'
+    assert printer().get_diagnostics()['reason'] == 'unknown'
+    assert [r.path for r in raise_http.requests] == [LOGIN, SYSTEM]
+    assert printer().get_status().internal_state == 'PRINTING'
 
 
 @pytest.mark.parametrize('failure', [Reply(200, {'status': 0, 'error': {'msg': 'rejected'}}),
@@ -88,7 +124,7 @@ def test_login_throttle_includes_failed_attempts_and_new_clients(raise_http, fai
 @pytest.mark.parametrize('running,expected', [('idle', 'IDLE'), ('completed', 'IDLE'), ('error', 'ERROR'),
                                                ('busy', 'UNKNOWN'), ('running', 'UNKNOWN'), ('paused', 'UNKNOWN')])
 @pytest.mark.parametrize('missing', [Reply(404, {}), Reply(200, {'status': 0, 'error': {'code': 404}}),
-                                     Reply(200, {'status': -1, 'error': {'code': '500'}})])
+                                     Reply(200, {'status': -1, 'error': {'code': '404'}})])
 def test_unavailable_job_is_no_job(raise_http, running, expected, missing):
     raise_http.routes['GET', STATE] = Reply(200, {'status': 1, 'data': {'running_status': running}})
     raise_http.routes['GET', JOB] = missing
@@ -104,7 +140,10 @@ def test_idle_with_partial_job(raise_http, job, expected):
     assert printer().get_status().state.value == expected
 
 
-@pytest.mark.parametrize('failure', [Reply(500, {}), Reply(200, {}), Reply(200, {'status': 1, 'data': []})])
+@pytest.mark.parametrize('failure', [
+    Reply(500, {}), Reply(200, {}), Reply(200, {'status': 1, 'data': []}), Reply(200, {'status': 0}),
+    Reply(200, {'status': -1, 'error': {'code': '500'}}), Reply(200, {'status': 0, 'error': {'code': 404.0}}),
+])
 def test_invalid_job_reply_is_not_evidence_of_idle(raise_http, failure):
     raise_http.routes['GET', STATE] = Reply(200, {'status': 1, 'data': {'running_status': 'idle'}})
     raise_http.routes['GET', JOB] = failure
@@ -199,3 +238,9 @@ def test_never_forward_a_session_echoed_as_identity_or_job_name(raise_http):
         'job_status': 'running', 'file_name': 'job-synthetic-session-value'}})
     status = client.get_status()
     assert status.internal_state == 'UNKNOWN' and 'synthetic-session-value' not in repr(status)
+
+
+def test_nested_password_echo_invalidates_identity(raise_http):
+    raise_http.routes['GET', SYSTEM] = Reply(200, {'status': 1, 'data': {
+        'model': 'Pro3', 'extra': [{'text': 'echo-abc'}]}})
+    assert printer().get_system() is None

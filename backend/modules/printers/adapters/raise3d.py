@@ -10,17 +10,23 @@ from modules.printers.adapters.prusalink import _PinnedRequests
 from modules.printers.adapters.ultimaker import _BodyReadError, _close, _json_object
 from modules.printers.elegoo_cc2_store import RequestSlot
 from modules.printers.connection_reasons import AUTH, NOT_THIS_TYPE, UNKNOWN, UNREACHABLE, failed
-from modules.printers.parsing.raise3d import Raise3DState, Raise3DStatus, parse_status, parse_system, read_shape
+from modules.printers.parsing.raise3d import (
+    Raise3DState, Raise3DStatus, echoes_credentials, parse_status, parse_system, read_shape,
+)
 
 log = logging.getLogger(__name__)
 _http = _PinnedRequests()
 
 
 class _LoginSlot(RequestSlot):
-    # Share the existing database-backed device request spacing across the API
-    # and monitor. Only a lease id and expiry are stored, even on a failed login.
+    # Only a lease id and expiry are stored, even on a failed login.
     LEASE_SECONDS = 30
     KEY_PREFIX = "raise3d_login:"
+
+
+class _TestSlot(_LoginSlot):
+    # Let an owner try a new password while the monitor still has the old one.
+    KEY_PREFIX = "raise3d_test:"
 
 
 def login_signature(password, timestamp):
@@ -62,7 +68,7 @@ class Raise3DPrinter:
             log.warning("Raise3D request failed (%s)", type(exc).__name__)
             raise _Failure(UNKNOWN) from None
         if reads is not None:
-            reads[path] = read_shape(path, reply.status_code, body, self._token)
+            reads[path] = read_shape(path, reply.status_code, body, self._token, password=self._password)
         if reply.status_code == 401:
             raise _Failure(AUTH)
         if reply.status_code == 404 and path == "/job/currentjob":
@@ -76,7 +82,7 @@ class Raise3DPrinter:
             code = error.get("code") if isinstance(error, dict) else None
             if path == "/login" or code == "401" or (type(code) is int and code == 401):
                 raise _Failure(AUTH)
-            if path == "/job/currentjob":
+            if path == "/job/currentjob" and (code == "404" or (type(code) is int and code == 404)):
                 return None
             raise _Failure(UNKNOWN)
         if "data" not in body or not (isinstance(body["data"], dict)
@@ -84,11 +90,11 @@ class Raise3DPrinter:
             raise _Failure(NOT_THIS_TYPE)
         return body["data"]
 
-    def _login(self, *, retry=False):
+    def _login(self, slot_type, *, retry=False):
         if not self.base_url or not self._password:
             raise _Failure(UNREACHABLE)
         try:
-            slot = _LoginSlot(self.base_url)
+            slot = slot_type(self.base_url)
             allowed = slot.acquire()
         except Exception as exc:
             log.warning("Raise3D login check failed (%s)", type(exc).__name__)
@@ -105,29 +111,35 @@ class Raise3DPrinter:
             slot.release(0)
         except Exception as exc:
             log.warning("Raise3D login release failed (%s)", type(exc).__name__)
+        return slot
 
-    def _read(self, path, reads=None):
+    def _read(self, path, reads=None, *, slot_type=_LoginSlot):
         for attempt in range(2):
+            fresh = None
             if self._token is None:
-                self._login(retry=bool(attempt))
+                fresh = self._login(slot_type, retry=bool(attempt))
             try:
                 if reads is not None and attempt:
-                    reads[path] = read_shape(path, "no answer", None, self._token)
+                    reads[path] = read_shape(path, "no answer", None, self._token, password=self._password)
                 data = self._get(path, {"token": self._token}, reads)
-                # Even a peer echoing its query in an identity or job field must
-                # not put the session into a response, firmware history or print row.
-                if data and any(self._token in value for value in data.values() if isinstance(value, str)):
+                if echoes_credentials(data, self._token, self._password):
                     raise _Failure(NOT_THIS_TYPE)
                 return data
             except _Failure as exc:
                 if exc.reason != AUTH:
                     raise
                 self._token = None
-                if attempt:
+                # Retry a cached session once. A newly issued session that is
+                # refused on its first read counts as a failed sign-in.
+                if fresh is not None:
+                    try:
+                        fresh.acquire()
+                    except Exception as error:
+                        log.warning("Raise3D login check failed (%s)", type(error).__name__)
                     raise
 
-    def _system(self):
-        data = self._read("/printer/system")
+    def _system(self, *, slot_type=_LoginSlot):
+        data = self._read("/printer/system", slot_type=slot_type)
         info = parse_system(data)
         if not info:
             raise _Failure(NOT_THIS_TYPE)
@@ -144,11 +156,11 @@ class Raise3DPrinter:
     def get_diagnostics(self):
         paths = ("/printer/system", "/printer/runningstatus", "/job/currentjob",
                  "/printer/basic", "/printer/nozzle1")
-        reads = {path: read_shape(path, "no answer", None, self._token) for path in paths}
+        reads = {path: read_shape(path, "no answer", None, self._token, password=self._password) for path in paths}
         result = {"success": True, "reads": reads}
         for path in paths:
             try:
-                data = self._read(path, reads)
+                data = self._read(path, reads, slot_type=_TestSlot)
                 if path == "/printer/system" and not parse_system(data):
                     raise _Failure(NOT_THIS_TYPE)
             except _Failure as exc:
@@ -201,7 +213,7 @@ def test_connection(host, api_key):
     if not api_key:
         return failed(AUTH, "Enter the access password from the printer.")
     try:
-        info = Raise3DPrinter(host, api_key=api_key)._system()
+        info = Raise3DPrinter(host, api_key=api_key)._system(slot_type=_TestSlot)
     except _Failure as exc:
         return _connection_failure(exc.reason)
     return {"success": True, "state": "connected", **info, "detail": ", ".join(filter(None, info.values()))}

@@ -26,6 +26,15 @@ const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? [
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
 
+it('uses the same Raise3D menu name in the label, setup hint and connection error', () => {
+  expect(de['setupPrinter.raise3d_label']).toBe('Raise3D (Remote Access API)')
+  for (const catalog of Object.values(catalogs)) {
+    const menu = catalog['setupPrinter.raise3d_label'].slice('Raise3D ('.length, -1)
+    expect(catalog['setupPrinter.raise3d_hint']).toContain(menu)
+    expect(catalog['setupPrinter.raise3d_wrong_type']).toContain(menu)
+  }
+})
+
 it('keeps the sorted printer stages distinct and translated in every catalogue', () => {
   expect(stages).toEqual([...new Set(stages)].sort())
   expect(new Set([...stageKeys, 'stage.numbered']).size).toBe(stages.length + 1)

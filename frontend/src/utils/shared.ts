@@ -397,6 +397,7 @@ function connectionAuthFix(apiType: string, t: Translate = english): string {
  * One plain sentence and one thing to do for a failed connection test.
  * Built only from the reason and printer type: never from the address, serial or credential.
  * "unknown" (or a server that sends no reason) keeps the server's sentence and the per-type checklist.
+ * Raise3D always sends the same fixed retry message for "unknown", so we translate that text directly.
  */
 export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null, t: Translate = english): string {
   if (apiType === 'raise3d') {

@@ -1206,7 +1206,7 @@
   "support.octo": "Auf Basis der öffentlichen OctoPrint-API entwickelt und noch nicht an echter Hardware geprüft. Das Senden von Jobs und die Steuerung funktionieren möglicherweise nicht wie erwartet. Bei Problemen Druckerdiagnosedaten senden.",
   "support.generic": "Auf Basis öffentlicher Dokumentation entwickelt und noch nicht an echter Hardware geprüft. Das Senden von Jobs und die Steuerung funktionieren möglicherweise nicht wie erwartet. Bei Problemen Druckerdiagnosedaten senden.",
   "support.raise3d": "Diese Funktion basiert auf zwei Open-Source-Clients für die Remote Access API von Raise3D und wurde noch nicht an einem echten Drucker getestet. Derzeit ist nur die Überwachung möglich. Aufträge können nicht gesendet und Drucker nicht gesteuert werden.",
-  "setupPrinter.raise3d_label": "Raise3D (API für den Fernzugriff)",
+  "setupPrinter.raise3d_label": "Raise3D (Remote Access API)",
   "setupPrinter.raise3d_hint": "Aktivieren Sie am Drucker unter Einstellungen > Weitere Einstellungen > Entwickler die Remote Access API. Der Standardport ist 10800. Derzeit ist nur die Überwachung möglich.",
   "setupPrinter.raise3d_password": "Zugangspasswort",
   "setupPrinter.raise3d_required": "Geben Sie die Druckeradresse und das Zugangspasswort ein.",

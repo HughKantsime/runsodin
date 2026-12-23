@@ -170,11 +170,17 @@ class Raise3DMonitorThread(threading.Thread):
                 printer_events.on_print_paused(self.printer_id, status.filename)
             elif state == "PRINTING" and previous == "PAUSED":
                 for_printer(self.printer_id, "resumed")
-            elif state == "IDLE" and (previous in _ACTIVE or (first_look and uid and status.job_state)):
+            elif state == "IDLE" and (previous in _ACTIVE or first_look):
                 # Never apply another job's terminal result to our running row.
                 name = self._last_filename or status.filename or "Unknown"
-                confirmed = status.job_state in ("completed", "stopped") and (same_job or first_look)
-                if not printer_events.reconcile_unconfirmed_end(self.printer_id, uid, unknown=not confirmed):
+                terminal = status.job_state in ("completed", "stopped")
+                if first_look and terminal and uid:
+                    # The shared reconciler rejects conflicting IDs, but allows a missing stored ID.
+                    with engine.connect() as conn:
+                        same_job = conn.execute(text(
+                            "SELECT job_id FROM print_jobs WHERE printer_id=:pid AND status='running' LIMIT 2"
+                        ), {"pid": self.printer_id}).scalars().all() == [uid]
+                if not printer_events.reconcile_unconfirmed_end(self.printer_id, uid, unknown=not (terminal and same_job)):
                     if status.job_state == "completed":
                         printer_events.on_print_complete(self.printer_id, name, status.time_printing, None)
                     else:
@@ -184,6 +190,8 @@ class Raise3DMonitorThread(threading.Thread):
                 message = "The printer reported an error."
                 if previous in _ACTIVE:
                     printer_events.on_print_failed(self.printer_id, self._last_filename or "Unknown", message)
+                elif first_look:
+                    printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
                 self._job_id = None
                 printer_events.record_error(self.printer_id, error_code="RAISE3D_ERROR", error_message=message,
                                             source="raise3d", severity="error", history=True)

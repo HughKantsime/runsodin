@@ -17,7 +17,7 @@ The monitor waits for the first active Raise3D printer. With the license fleet l
 
 ## What you’ll see
 
-ODIN checks the printer every 10 seconds using only HTTP GET. If three polls in a row fail to reach the printer, it shows Offline until the printer answers again. We haven’t confirmed whether ODIN signing in ends another app’s session, so watch for ideaMaker, RaiseCloud or Home Assistant to disconnect or ask you to sign in again.
+ODIN checks the printer every 10 seconds using only HTTP GET. If three checks in a row fail because ODIN can’t reach the printer or sign in, it shows Offline until ODIN gets a reading again. We haven’t confirmed whether ODIN signing in ends another app’s session, so watch for ideaMaker, RaiseCloud or Home Assistant to disconnect or ask you to sign in again.
 
 - Unknown means the printer and job readings disagree or there is too little information. A busy printer without a running or paused job also appears as Unknown.
 - Progress is blank for values from 0 through 1 because the API’s scale is unconfirmed. Values above 1 through 100 are treated as percentages. Time estimates assume the printer reports seconds.

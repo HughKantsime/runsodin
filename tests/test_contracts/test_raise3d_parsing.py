@@ -57,22 +57,37 @@ def test_two_nozzles_and_completed_job():
     (101, 'other'), (-1, 'other'), (True, 'other'), ('1', 'other'), (None, 'other'),
 ])
 def test_report_buckets_progress_without_disclosing_it(value, bucket):
-    shape = read_shape('/job/currentjob', 200, {'data': {'print_progress': value}}, 'session')
+    shape = read_shape('/job/currentjob', 200, {'data': {'print_progress': value}}, 'session', password='abc')
     assert shape['print_progress'] == bucket
 
 
 def test_report_limits_field_names_and_rejects_private_values():
     data = {f'field{i:02}': i for i in reversed(range(45))}
-    data.update({'!': 1, 'A' * 41: 1, 'A\n': 1, 'A_session': 1, 'job_status': 'private.gcode'})
-    shape = read_shape('/job/currentjob', 200, {'status': True, 'error': {'code': '1234567890'}, 'data': data}, 'session')
+    data.update({'!': 1, 'A' * 41: 1, 'A\n': 1, 'A_session': 1, 'A_abc': 1, 'job_status': 'private.gcode'})
+    shape = read_shape('/job/currentjob', 200, {'status': True, 'error': {'code': '1234567890'}, 'data': data},
+                       'session', password='abc')
     assert list(shape['keys']) == [f'field{i:02}' for i in range(40)]
     assert set(shape) == {'keys', 'http', 'data'}
-    for word in ('session', 'a' * 21, 'bad\n', 'BAD', [], False):
-        shape = read_shape('/printer/runningstatus', 200, {'data': {'running_status': word}}, 'session')
+    for word in ('session', 'a_session', 'abc', 'abc_extra', 'a' * 21, 'bad\n', 'BAD', [], False):
+        shape = read_shape('/printer/runningstatus', 200, {'data': {'running_status': word}}, 'session', password='abc')
         assert 'running_status' not in shape
 
 
 @pytest.mark.parametrize('code,data,kind', [(404, None, 'null'), ('404', [], 'other')])
 def test_report_error_shape(code, data, kind):
-    shape = read_shape('/job/currentjob', 404, {'status': 0, 'error': {'code': code}, 'data': data}, 'session')
+    shape = read_shape('/job/currentjob', 404, {'status': 0, 'error': {'code': code}, 'data': data},
+                       'session', password='abc')
     assert shape == {'http': 404, 'envelope_status': 0, 'error_code': code, 'data': kind, 'keys': {}}
+
+
+@pytest.mark.parametrize('status,code,allowed', [
+    (-1, 0, True), (99, '0001', True), (1, 9999, True),
+    (-2, -1, False), (100, 10000, False), ('0', '12345', False), (True, 1.0, False),
+    (37, '1370', False), (68, 1680, False),
+])
+def test_report_limits_numbers_and_omits_credentials(status, code, allowed):
+    shape = read_shape('/printer/system', 200, {'status': status, 'error': {'code': code}}, '37', password='68')
+    if allowed:
+        assert shape['envelope_status'] == status and shape['error_code'] == code
+    else:
+        assert 'envelope_status' not in shape and 'error_code' not in shape
