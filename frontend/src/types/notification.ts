@@ -22,6 +22,7 @@ export const alertTypeLabels = {
   queue_skipped: 'Job skipped',
   queue_failed_start: 'Job failed to start',
   audit_integrity: 'Audit integrity',
+  system: 'System alerts',
 } as const
 
 export type AlertType = keyof typeof alertTypeLabels

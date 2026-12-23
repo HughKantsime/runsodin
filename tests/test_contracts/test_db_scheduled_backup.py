@@ -651,7 +651,7 @@ def test_a_muted_preference_still_gets_the_backup_alerts_inbox_row(alert_engine,
     with factory() as db:
         alert_dispatcher.seed_alert_preferences(db, 2)
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fixture SQL
-        db.execute(text("UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND lower(alert_type)='maintenance_overdue'"))
+        db.execute(text("UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND lower(alert_type)='system'"))
         db.commit()
     backup_failure_alerts.publish_backup_failure(BackupValidationError("Insufficient free disk space"), session_factory=factory, now=NOW)
     assert [row[0] for row in _alert_rows(engine)] == [1, 2]

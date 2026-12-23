@@ -14,6 +14,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Low disk space, failed backup and database alerts are now their own alert type, System alerts, with their own row in Settings > Notifications and their own choice in webhooks. They were sent as Maintenance Due. Your settings carry over: the new row starts with the same channels as your Maintenance Due row, and webhooks that selected Maintenance Due also select System alerts. Webhook and MQTT payloads for these alerts now say `system` instead of `maintenance_overdue`: update any automation that matched on that. To go back to an earlier version after this update, restore the database backup taken before it.
 - PostgreSQL backups made with ODIN 2.13.0 can be restored after a later update changes the database schema.
 - The Plan with real print times setting now says which prints count: single-copy prints with an estimate of 10 minutes or more.
 - ODIN's web app now loads each page's code when you open that page, so the sign-in page and the first page appear sooner, most of all on a phone or a slow connection. The sign-in page downloads 319 KiB instead of 882 KiB (compressed, English). If a page cannot load right after an update, ODIN reloads once by itself, and a page that takes more than 15 seconds to load offers a Reload button.

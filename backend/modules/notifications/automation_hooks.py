@@ -29,6 +29,7 @@ EVENTS = {
     "queue_added": "Job added to queue", "queue_skipped": "Queued job skipped",
     "queue_failed_start": "Queued job failed to start", "printer_offline": "Printer offline",
     "first_layer_done": "First layer finished", "print_started": "Print started",
+    "system": "System alert",
 }
 
 

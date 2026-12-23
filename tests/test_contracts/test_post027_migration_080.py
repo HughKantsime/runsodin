@@ -50,7 +50,7 @@ def test_sqlite_preserves_schema_and_rows():
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_ledger_restart_and_previous_migration_adoption(native_engine):
-    assert POST027_MIGRATIONS[-29:] == (
+    assert POST027_MIGRATIONS[-30:] == (
         ("python:079-slicer-arrival", "core.schema.migrations.079_slicer_arrival"),
         (migration.MIGRATION_ID, migration.__name__),
         ("python:081-serial-sequences", "core.schema.migrations.081_serial_sequences"),
@@ -80,11 +80,12 @@ def test_ledger_restart_and_previous_migration_adoption(native_engine):
         ("python:105-pctg", "core.schema.migrations.105_pctg"),
         ("python:106-printer-availability", "core.schema.migrations.106_printer_availability"),
         ("python:107-plug-energy-source", "core.schema.migrations.107_plug_energy_source"),
+        ("python:108-system-alert-type", "core.schema.migrations.108_system_alert_type"),
     )
     assert migration.MIGRATION_ID in bootstrap_database(native_engine)["applied"]
     assert bootstrap_database(native_engine)["applied"] == []
     with native_engine.begin() as conn:
-        import_module("core.schema.migrations.093_print_started_alert").validate(conn)
+        import_module("core.schema.migrations.108_system_alert_type").validate(conn)
         for mid in (migration.MIGRATION_ID, migration.offline.MIGRATION_ID):
             conn.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": mid})
     assert bootstrap_database(native_engine)["applied"] == [migration.offline.MIGRATION_ID, migration.MIGRATION_ID]
@@ -97,17 +98,19 @@ def test_recorded_offline_migration_defers_enum_validation_to_successor(monkeypa
     monkeypatch.setattr(migrator, "ensure_ledger", Mock())
     monkeypatch.setattr(migrator, "_checksum", lambda path: "recorded")
     monkeypatch.setattr(migrator, "_recorded", lambda *args: ("recorded", "postgresql"))
-    shape = Mock(return_value=import_module("core.schema.migrations.093_print_started_alert").CURRENT)
+    shape = Mock(return_value=import_module("core.schema.migrations.108_system_alert_type").CURRENT)
     monkeypatch.setattr(migration.offline, "shape", shape)
     assert migrator.apply_python_migration(db, migration.offline.__name__) is False
     shape.assert_not_called()
     assert migrator.apply_python_migration(db, migration.__name__) is False
     shape.assert_not_called()
     assert migrator.apply_python_migration(db, "core.schema.migrations.093_print_started_alert") is False
+    shape.assert_not_called()
+    assert migrator.apply_python_migration(db, "core.schema.migrations.108_system_alert_type") is False
     shape.assert_called_once_with(db)
     shape.return_value = missing_shape
     with pytest.raises(MigrationError):
-        migrator.apply_python_migration(db, "core.schema.migrations.093_print_started_alert")
+        migrator.apply_python_migration(db, "core.schema.migrations.108_system_alert_type")
 
     # A restore with only 067 ledgered still needs its schema checked.
     monkeypatch.setattr(migrator, "_recorded", lambda conn, mid:

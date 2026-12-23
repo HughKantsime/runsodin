@@ -128,7 +128,7 @@ def test_daemon_same_title_different_tenants_not_deduplicated(review_db,monkeypa
 
 @pytest.mark.parametrize('event',[
     'print_started','print_complete','print_failed','printer_error','spool_low','maintenance_overdue',
-    'job_submitted','job_approved','job_rejected','bed_cooled','queue_added','queue_skipped','queue_failed_start',
+    'job_submitted','job_approved','job_rejected','bed_cooled','queue_added','queue_skipped','queue_failed_start','system',
 ])
 def test_each_advertised_alert_type_is_persisted_by_production_dispatcher(quiet_dispatch,review_db,event):
     from core.base import AlertType,AlertSeverity

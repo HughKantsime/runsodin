@@ -17,7 +17,7 @@ def dashboard_query(query):
     from modules.notifications.models import Alert, stored_classification_matches
     query = query.filter(Alert.is_read.is_(False), Alert.is_dismissed.is_not(True),
                          stored_classification_matches(Alert.alert_type, *DASHBOARD_TYPES))
-    # Database and disk warnings share the maintenance enum.
+    # Older database and disk warnings used the maintenance type.
     maintenance = query.filter(stored_classification_matches(Alert.alert_type, "maintenance_overdue"))
     excluded = [aid for aid, meta in maintenance.with_entities(Alert.id, Alert.metadata_json)
                 if is_admin_database_alert(meta)]

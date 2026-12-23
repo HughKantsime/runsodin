@@ -40,6 +40,18 @@ test.each([
 })
 
 test.each([
+ ['backup_failed', 'Database Backups', '/settings?tab=system#backups'],
+ ['database_integrity', 'Database Backups', '/settings?tab=system#backups'],
+ ['disk_space_low', 'View Timelapses', '/timelapses'],
+])('labels system alerts and opens the right page for %s', async (kind, label, href) => {
+ vi.mocked(api.list).mockResolvedValue([{...row, alert_type:'system', metadata_json:{kind}}] as any)
+ show()
+ expect(await screen.findByRole('link', {name:label})).toHaveAttribute('href', href)
+ expect(screen.getByRole('option', {name:'System alerts'})).toHaveValue('system')
+ expect(screen.queryByRole('link', {name:'View Maintenance'})).toBeNull()
+})
+
+test.each([
  ['demand_short', null, 'View Demand', '/spools?view=demand'],
  [undefined, 17, 'View Spool', '/spools'],
 ])('links a spool alert to its source (%s)', async (kind, spool_id, label, path) => {

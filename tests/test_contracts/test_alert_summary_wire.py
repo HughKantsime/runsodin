@@ -43,6 +43,9 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
             db.execute(Alert.__table__.insert().values(
                 user_id=admin['id'], alert_type='maintenance_overdue', severity='warning',
                 title='Synthetic alert', metadata_json=metadata))
+        db.execute(Alert.__table__.insert().values(
+            user_id=admin['id'], alert_type='system', severity='critical',
+            title='Low disk space', metadata_json={'kind': 'disk_space_low'}))
         if database == 'sqlite':
             # PostgreSQL enforces lowercase labels on the native public.alerttype enum;
             # legacy upper-case rows exist only in upgraded SQLite databases.
@@ -52,7 +55,7 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
             ), dict(user=admin['id'], read=False, dismissed=False))
         summary = asyncio.run(get_alert_summary(admin, db))
         expected_maint = 3 if database == 'sqlite' else 2
-        expected_unread = 6 if database == 'sqlite' else 5
+        expected_unread = 7 if database == 'sqlite' else 6
         assert summary.model_dump() == {
             'print_failed': 0, 'spool_low': 0,
             'maintenance_overdue': expected_maint, 'total': expected_maint,

@@ -34,6 +34,7 @@ function eventLabel(code: string, fallback: string, t: Translate) {
     case 'printer_offline': return t('alert_type.printer_offline')
     case 'first_layer_done': return t('automationHooks.first_layer_finished')
     case 'print_started': return t('alert_type.print_started')
+    case 'system': return t('automationHooks.system')
     default: return fallback
   }
 }

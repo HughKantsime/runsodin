@@ -184,9 +184,10 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-3][0] == 'python:105-pctg'
-    assert POST027_MIGRATIONS[-2][0] == 'python:106-printer-availability'
-    assert POST027_MIGRATIONS[-1][0] == 'python:107-plug-energy-source'
+    assert POST027_MIGRATIONS[-4][0] == 'python:105-pctg'
+    assert POST027_MIGRATIONS[-3][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-2][0] == 'python:107-plug-energy-source'
+    assert POST027_MIGRATIONS[-1][0] == 'python:108-system-alert-type'
     fingerprint = schema_fingerprint(db.connection())
     assert fingerprint == 'd5467fc0524f70579283b748037e72fb937de66e6443d79157e8fc3d901d2635'
     db.rollback()

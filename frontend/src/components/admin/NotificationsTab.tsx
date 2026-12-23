@@ -2,7 +2,7 @@ import { useTranslation } from '../../contexts/I18nContext'
 import { english, type Translate } from '../../i18n/translate'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useId } from 'react'
-import { WifiOff, Play, Bell, Mail, Save, CheckCircle, AlertTriangle, RefreshCw, XCircle, Wrench, FileText, XOctagon, Thermometer, ListPlus, SkipForward } from 'lucide-react'
+import { ServerCrash, WifiOff, Play, Bell, Mail, Save, CheckCircle, AlertTriangle, RefreshCw, XCircle, Wrench, FileText, XOctagon, Thermometer, ListPlus, SkipForward } from 'lucide-react'
 import usePushNotifications from '../../hooks/usePushNotifications'
 import { alertPreferences, smtpConfig, pushKeys, pushTest, describePushTestDevice } from '../../api'
 import { getCurrentUser } from '../../permissions'
@@ -97,7 +97,7 @@ export default function NotificationsTab() {
       try {
         const data = await alertPreferences.get()
         // Backfill newly supported alert types when older servers omit them.
-        const types = ['print_started', 'print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start']
+        const types = ['print_started', 'print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start', 'system']
         const prefs = types.map(type => {
           const existing = data.find(p => p.alert_type.toLowerCase() === type)
           return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: !['print_started', 'first_layer_done'].includes(type), browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
@@ -121,6 +121,7 @@ export default function NotificationsTab() {
           { alert_type: 'queue_added', in_app: false, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'queue_skipped', in_app: true, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'queue_failed_start', in_app: true, browser_push: true, email: false, threshold_value: null },
+          { alert_type: 'system', in_app: true, browser_push: false, email: false, threshold_value: null },
         ])
       } finally {
         setAlertPrefsLoading(false)
@@ -175,6 +176,7 @@ export default function NotificationsTab() {
     'queue_added':         { label: t('notify.job_queued'),           desc: t('notify.when_a_job_enters_the_print_queue'),               icon: ListPlus,       color: 'var(--brand-text-muted)' },
     'queue_skipped':       { label: t('notify.job_skipped'),          desc: t('notify.when_a_job_is_skipped_filament_printer'), icon: SkipForward,   color: 'var(--brand-text-muted)' },
     'queue_failed_start':  { label: t('notify.job_failed_to_start'),  desc: t('notify.when_a_job_fails_to_dispatch_to'),         icon: AlertTriangle,  color: 'var(--status-failed)' },
+    'system': { label: t('alert_type.system'), desc: t('notify.system_alerts'), icon: ServerCrash, color: 'var(--status-warning)' },
   }
 
   const normalizeType = (type) => type.toLowerCase()
