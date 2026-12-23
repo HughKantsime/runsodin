@@ -299,6 +299,90 @@ def verify_released090_data(connection):
         None, 990090, 42, -1.5, 'set_aside', 3, 120.5, 'fixture-spool', 'fixture-server', False)
 
 
+RELEASED104_MIGRATIONS = (
+    'python:091-timelapse-frame-retirement', 'python:092-timelapse-publication-recovery',
+    'python:093-print-started-alert', 'python:094-plug-energy-open', 'python:095-ams-reported-units',
+    'python:096-power-unsent', 'python:097-store-orders', 'python:098-power-attested',
+    'python:099-timelapse-archive', 'python:100-library-folders', 'python:101-ams-drying',
+    'python:102-timelapse-original', 'python:103-printer-firmware', 'python:104-timelapse-removal',
+)
+# 102 validates the expanded version of the 099 archive table.
+RELEASED104_CHECKS = (
+    '094_plug_energy_open', '097_store_orders', '100_library_folders', '101_ams_drying',
+    '102_timelapse_original', '103_printer_firmware', '104_timelapse_removal',
+)
+
+
+RELEASED104_ARCHIVE_SOURCE = '''
+import importlib,json,os,sys
+import core
+from sqlalchemy import text
+from core.database_config import create_database_engine
+from core.schema import bootstrap_database
+from core.schema.bootstrap import POST027_MIGRATIONS
+
+assert core.__file__.startswith(sys.argv[1]) and '/preserved' not in core.__file__,core.__file__
+assert POST027_MIGRATIONS[-15][0] == 'python:090-spoolman-delivery'
+assert tuple(mid for mid,_ in POST027_MIGRATIONS[-14:]) == RELEASED104_MIGRATIONS
+engine = create_database_engine(os.environ['DATABASE_URL'],role='restore',password_file=os.environ['DATABASE_PASSWORD_FILE'])
+bootstrap_database(engine)
+with engine.begin() as c:
+    c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker',:v)"), {'v':json.dumps('source104')})
+    c.execute(text("INSERT INTO printers(id,name) VALUES(990104,'Released 104')"))
+    c.execute(text("INSERT INTO plug_energy_open(printer_id,print_job_id,plug_fingerprint,meter_epoch,start_kwh) "
+                   "VALUES(990104,990094,:fingerprint,'meter094',12.25)"), {'fingerprint':'a'*64})
+    c.execute(text("INSERT INTO store_order_lines(owner,channel,external_order_id,external_line_id,"
+                   "order_name,ordered_at,fulfilment_status,quantity,state) "
+                   "VALUES(1,'shopify','order097','line097','#97',CURRENT_TIMESTAMP,'UNFULFILLED',2,'waiting')"))
+    c.execute(text("INSERT INTO store_sync_state(owner,channel,failures) VALUES(1,'shopify',3)"))
+    c.execute(text("INSERT INTO timelapse_archive_copies(nonce,timelapse_id,digest,byte_count,relative_name,"
+                   "phase,verified_at,original,original_changed_at) VALUES('released099',990099,:digest,123,"
+                   "'2026/released.mp4','verified',CURRENT_TIMESTAMP,'removed',CURRENT_TIMESTAMP)"), {'digest':'b'*64})
+    c.execute(text("INSERT INTO print_files(id,filename) VALUES(990100,'tool.gcode')"))
+    c.execute(text("INSERT INTO library_folders(id,name,relpath,excludes) VALUES(990100,'Tools','parts','[]')"))
+    c.execute(text("INSERT INTO library_folder_files(folder_id,relpath,print_file_id,size,mtime_ns) "
+                   "VALUES(990100,'tool.gcode',990100,32,1799999999999999999)"))
+    c.execute(text("INSERT INTO ams_telemetry(printer_id,ams_unit,humidity,dry_status,dry_minutes_left,"
+                   "dry_target_temp,dry_filament) VALUES(990104,0,3,'drying',200,65,'PETG')"))
+    c.execute(text("INSERT INTO printer_firmware(printer_id,first_seen_at,version,last_seen_at,new_version) "
+                   "VALUES(990104,CURRENT_TIMESTAMP,'1.2.3',CURRENT_TIMESTAMP,'1.2.4')"))
+    c.execute(text("INSERT INTO timelapse_removal_confirmations(id,root_device,root_inode,live_inode,live_uid,"
+                   "live_gid,live_mode,locks_inode,actor_id,confirmed_at,pending) "
+                   "VALUES(:id,1,2,3,10001,10001,448,4,5,CURRENT_TIMESTAMP,'{}')"), {'id':'c'*32})
+    for name in RELEASED104_CHECKS:
+        importlib.import_module('core.schema.migrations.' + name).validate(c)
+    print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
+engine.dispose()
+'''.replace('RELEASED104_MIGRATIONS', repr(RELEASED104_MIGRATIONS)).replace('RELEASED104_CHECKS', repr(RELEASED104_CHECKS))
+
+
+def verify_released104_data(connection):
+    from sqlalchemy import text
+
+    assert connection.execute(text("SELECT print_job_id,plug_fingerprint,meter_epoch,start_kwh,end_kwh "
+                                   "FROM plug_energy_open WHERE printer_id=990104")).one() == (
+        990094, 'a'*64, 'meter094', 12.25, None)
+    assert connection.execute(text("SELECT external_order_id,quantity,state FROM store_order_lines "
+                                   "WHERE owner=1 AND channel='shopify' AND external_line_id='line097'")).one() == (
+        'order097', 2, 'waiting')
+    assert connection.scalar(text("SELECT failures FROM store_sync_state WHERE owner=1 AND channel='shopify'")) == 3
+    # A verified copy must be checked again on the restored mount.
+    assert connection.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at IS NOT NULL,"
+                                   "original,original_changed_at IS NOT NULL FROM timelapse_archive_copies "
+                                   "WHERE nonce='released099'")).one() == (
+        990099, 'b'*64, 123, '2026/released.mp4', 'claimed', True, 'removed', True)
+    assert connection.execute(text("SELECT f.name,f.relpath,l.relpath,l.print_file_id,l.size,l.mtime_ns "
+                                   "FROM library_folders f JOIN library_folder_files l ON l.folder_id=f.id "
+                                   "WHERE f.id=990100")).one() == ('Tools', 'parts', 'tool.gcode', 990100, 32, 1799999999999999999)
+    assert connection.execute(text("SELECT dry_status,dry_minutes_left,dry_target_temp,dry_filament "
+                                   "FROM ams_telemetry WHERE printer_id=990104 AND ams_unit=0")).one() == (
+        'drying', 200, 65, 'PETG')
+    assert connection.execute(text("SELECT version,new_version FROM printer_firmware WHERE printer_id=990104")).one() == (
+        '1.2.3', '1.2.4')
+    assert connection.execute(text("SELECT root_device,root_inode,actor_id,pending FROM timelapse_removal_confirmations "
+                                   "WHERE id=:id"), {'id':'c'*32}).one() == (1, 2, 5, '{}')
+
+
 def restore_pre098_power_guard(c):
     """Recreate the empty predecessor for in-place upgrade tests."""
     from importlib import import_module
@@ -985,6 +1069,64 @@ def main(root, timings, unit=None):
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved090-*'))
         timings.finish()
         print('post027-native-released090-independent-archive-frozen-stage-validated-staged-applied-handoffs-attempt-evidence-and-spoolman-preserved-no-leftovers-pass', flush=True)
+
+    if unit == 'released104':
+        # Build the 2.13.0 archive independently of the bundle that must read it.
+        from core.schema import preserved104
+        released104 = os.environ['POST027_RELEASED104_SOURCE']
+        block = 'released104'
+        timings.start(block, 'create source database')
+        fresh('post027_released104').dispose()
+        db104 = server + '/post027_released104'
+        env104 = {**os.environ, 'DATABASE_URL': db104, 'PYTHONPATH': released104, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
+        made104 = subprocess.run([sys.executable, '-c', RELEASED104_ARCHIVE_SOURCE, released104],
+                                 cwd=root, env=env104, capture_output=True, text=True, timeout=600)
+        assert made104.returncode == 0, made104.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
+        ledger104 = set(json.loads(made104.stdout.strip().splitlines()[-1]))
+        assert ledger104 == preserved104.ledger_ids()
+        archive104 = root / 'released104.dump'
+        timings.start(block, 'pg_dump')
+        b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
+                        '--no-comments', '--file', str(archive104), '--dbname', db104], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
+        sha104 = b._sha256(archive104)
+        timings.start(block, 'identify archive')
+        routing = patch.object(stage, 'identify_contract', identify_future) if ledger104 >= set(post_ids) else nullcontext()
+        with routing:
+            assert stage.identify_contract(archive104, target, str(credential), root) is stage.PRESERVED104
+            before = marker()
+            timings.start(block, 'validate')
+            metadata = b.validate_postgres_restore(archive104, target, maintenance, **args)
+            assert metadata['sha256'] == sha104 and metadata['source_schema_version'] == 104
+            assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
+            staged = b.stage_postgres_restore(archive104, target, maintenance, **args)
+            assert staged['candidate_sha256'] == sha104
+            timings.start(block, 'release sessions')
+            release_sessions(engine)
+            timings.start(block, 'apply')
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha104, **args)
+            assert result['status'] == 'restored' and marker() == 'source104'
+        timings.start(block, 'verify restored data')
+        with engine.connect() as c:
+            assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger104 | set(post_ids)
+            verify_released104_data(c)
+            for name in RELEASED104_CHECKS:
+                importlib.import_module('core.schema.migrations.'+name).validate(c)
+            validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
+        again104 = bootstrap_database(engine)
+        assert again104['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again104['schema_fingerprint']
+        timings.start(block, 'check leftovers')
+        assert b._sha256(archive104) == sha104 and leftover() == 0
+        assert not list(backups.glob('.odin-preserved104-*')) and not list(backups.glob('.odin-upgraded029-*'))
+        assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved104-*'))
+        timings.finish()
+        print('post027-native-released104-independent-archive-frozen-stage-validated-staged-applied-energy-orders-timelapse-library-drying-and-firmware-preserved-no-leftovers-pass', flush=True)
 
     if unit == 'released057':
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.

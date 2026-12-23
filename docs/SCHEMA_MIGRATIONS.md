@@ -70,11 +70,11 @@ This document explains how to add a database schema migration numbered 030 or hi
    - a database written by the published v1.9.24 image's own bootstrap, upgraded, backed up and restored;
    - a row in every new table surviving the current backup→restore round trip;
    - a killed preserved029 child leaving nothing behind;
-   - real archives for eras 056, 057, 060, 062, 065, 066, 086 and 090 written by the released Git sources, then validated, staged and applied. The 056 proof also exercises ledger and schema refusals and a killed child;
+   - real archives for eras 056, 057, 060, 062, 065, 066, 086, 090 and 104 written by the released Git sources, then validated, staged and applied. The 056 proof also exercises ledger and schema refusals and a killed child;
    - a staged historical restore applied by the coordinator under enterprise-compose secret ownership (uid 10001, mode 0400); a root-run coordinator keeps the restore staged and fails; a deterministic archive refusal is quarantined;
    - a maintenance URL that carries `?sslmode=`.
 
-   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 39 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
+   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 40 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
 8. **Run the full contract batch.**
    `ops/run_contract_batches.sh <out-dir>`
    It must exit with status 0.
@@ -395,3 +395,26 @@ The native proof exports the release commit to `POST027_RELEASED090_SOURCE`
 and builds an independent archive. After validation, staging and restore,
 it checks an external alert handoff, print attempt evidence and a signed
 Spoolman delivery with its retry count and spool identity.
+
+## Release 2.13.0 restore bundle (104)
+
+`preserved104` freezes the released 2.13.0 sources on top of preserved090.
+Its ledger adds all fourteen migrations from
+`python:091-timelapse-frame-retirement` through `python:104-timelapse-removal`.
+
+```sh
+python3.11 -m ops.database_parity.freeze_preserved_bundle --commit f4e33a4b02633a4613cd3e3932da22b8c9f5b693 --release 2.13.0 --era 104 --base-era 90 --migration python:104-timelapse-removal --write
+python3.11 -m ops.database_parity.freeze_preserved_bundle --commit f4e33a4b02633a4613cd3e3932da22b8c9f5b693 --release 2.13.0 --era 104 --base-era 90 --migration python:104-timelapse-removal --check
+```
+
+Once the registry advances past 104, the exact 2.13.0 ledger selects
+preserved104. The 2.11.0 ledger still selects preserved090. With the
+registry at 106, restore refuses intermediate builds at 091–103 and 105.
+
+The native proof exports the release commit to `POST027_RELEASED104_SOURCE`
+and builds an independent PostgreSQL archive. After validation, staging
+and application, it checks open plug readings, store orders and sync state,
+library folder links, AMS drying readings, printer firmware and recording
+removal confirmations. It also checks that the timelapse archive receipt
+keeps the original file's removal status while the copy awaits verification
+on the restored system.

@@ -12,6 +12,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- PostgreSQL backups made with ODIN 2.13.0 can be restored after a later update changes the database schema.
 - The Plan with real print times setting now says which prints count: single-copy prints with an estimate of 10 minutes or more.
 - ODIN uses less memory when you have no PrusaLink, OctoPrint, Ultimaker, Elegoo or Anycubic printers: the monitor for each of those brands now waits lightly until the first printer of that brand is added.
 - Printer stage names such as Auto bed leveling or Heating nozzle now appear in German, Spanish, Italian and Japanese. The API still sends them in English.
