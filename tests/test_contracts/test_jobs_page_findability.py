@@ -192,6 +192,13 @@ def test_cancelled_job_keeps_visible_order_label(farm, review_db):
     assert (job['order_id'], job['order_label']) == (31, 'ETSY-4417')
 
 
+def test_updated_job_keeps_visible_order_label(farm):
+    response = farm.patch('/jobs/2181', json={'notes': 'B265 update route'})
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert (job['order_id'], job['order_label']) == (31, 'ETSY-4417')
+
+
 def test_like_wildcards_in_q_are_literal(farm):
     for q in ('%', '_', '100%', 'PLA_'):
         found = ids(farm.get('/jobs', params={'q': q, 'limit': 500}))
