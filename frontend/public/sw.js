@@ -7,10 +7,26 @@ function isAuthCallback(url) {
     (url.searchParams.has('oidc_code') || url.searchParams.has('error'));
 }
 
-// Install event
+// The first document and its imports have already loaded by registration.
+// Seed just the public entry files. Page chunks join the cache as requested.
+async function cacheShell() {
+  const response = await fetch('/', { redirect: 'error' });
+  if (!response.ok) return;
+  const html = await response.clone().text();
+  const assets = new Set();
+  for (const [, path] of html.matchAll(/(?:src|href)="(\/assets\/[\w.-]+\.(?:js|css))"/g)) {
+    assets.add(path);
+  }
+  if (!assets.size) return;
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll(['/theme-init.js', ...assets]);
+  await cache.put('/', response);
+}
+
 self.addEventListener('install', (event) => {
   console.log('[SW] Installing service worker');
   self.skipWaiting();
+  event.waitUntil(cacheShell().catch(() => {}));
 });
 
 // Activate event — clean up old caches before claiming clients
@@ -140,8 +156,28 @@ self.addEventListener('fetch', (event) => {
   // Never read or persist one-time authentication callback URLs.
   if (isAuthCallback(url)) return;
 
+  // A reload check needs the server's answer, even at the cached root.
+  if (event.request.cache === 'no-store' && event.request.redirect === 'error') return;
+
   // API calls: always network, never cache
   if (url.pathname.startsWith('/api/')) {
+    return;
+  }
+
+  // On release recovery a reload must get current chunk names, even if
+  // the previous worker is still controlling the tab.
+  if (event.request.method === 'GET' && url.pathname === '/') {
+    event.respondWith(caches.open(CACHE_NAME).then(async cache => {
+      try {
+        const response = await fetch(event.request);
+        if (response.ok && !response.redirected) await cache.put(event.request, response.clone()).catch(() => {});
+        return response;
+      } catch (error) {
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        throw error;
+      }
+    }));
     return;
   }
 
@@ -150,8 +186,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('.js') ||
     url.pathname.endsWith('.css') ||
     url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.woff2') ||
-    url.pathname === '/'
+    url.pathname.endsWith('.woff2')
   )) {
     event.respondWith(
       caches.open(CACHE_NAME).then(cache =>

@@ -6,7 +6,7 @@ import FoundryPage from '../../components/foundry/Page'
 import { I18nProvider, useTranslation } from '../../contexts/I18nContext'
 import useWebSocket from '../../hooks/useWebSocket'
 import type { Locale } from '../../i18n/translate'
-import TVDashboard from './TVDashboard'
+import { Boundary, TVDashboard } from '../../routePages'
 
 export function DisplayEntry({ children, pendingLocale }: { children: ReactNode; pendingLocale?: Promise<Locale> }) {
   const { pathname, hash, key } = useLocation()
@@ -35,5 +35,5 @@ function DisplayCache({ session }: { session: DisplayClient }) {
 
 function LiveDisplay({ session }: { session: DisplayClient }) {
   useWebSocket(session.request)
-  return <TVDashboard display={session} />
+  return <Boundary><TVDashboard display={session} /></Boundary>
 }

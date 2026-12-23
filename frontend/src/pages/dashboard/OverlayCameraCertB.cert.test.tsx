@@ -1,7 +1,7 @@
 // Cert B: the OBS overlay camera uses the token-guarded MJPEG relay (F02-2.8-02).
 // /api/overlay/{id} response is the producer wire fixture written by
 // tests/test_contracts/test_cert_B_camera_fixes.py::test_overlay_points_at_token_guarded_mjpeg_relay.
-import { render, screen, cleanup } from '@testing-library/react'
+import { act, render, screen, cleanup } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import wire from '../../test-fixtures/cert-B-wire.json'
@@ -35,4 +35,24 @@ test('camera=false hides the camera even with a token', async () => {
   mount('/overlay/9?token=odin_synthetic&camera=false')
   expect(await screen.findByTestId('overlay-printer-name')).toBeInTheDocument()
   expect(screen.queryByAltText('Camera stream')).toBeNull()
+})
+
+test('the overlay keeps polling after a failure and shows the next answer without reloading', async () => {
+  const reload = vi.fn()
+  vi.stubGlobal('location', { reload })
+  vi.useFakeTimers()
+  try {
+    await act(async () => { mount('/overlay/9?camera=false') })
+    expect(screen.getByTestId('overlay-printer-name')).toHaveTextContent('P1S-09')
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Update'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(reload).not.toHaveBeenCalled()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...wire.overlay, printer_name: 'Updated printer' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByTestId('overlay-printer-name')).toHaveTextContent('Updated printer')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(reload).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

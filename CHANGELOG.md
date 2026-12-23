@@ -14,6 +14,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - PostgreSQL backups made with ODIN 2.13.0 can be restored after a later update changes the database schema.
 - The Plan with real print times setting now says which prints count: single-copy prints with an estimate of 10 minutes or more.
+- ODIN's web app now loads each page's code when you open that page, so the sign-in page and the first page appear sooner, most of all on a phone or a slow connection. The sign-in page downloads 319 KiB instead of 882 KiB (compressed, English). If a page cannot load right after an update, ODIN reloads once by itself, and a page that takes more than 15 seconds to load offers a Reload button.
 - ODIN uses less memory when you have no PrusaLink, OctoPrint, Ultimaker, Elegoo or Anycubic printers: the monitor for each of those brands now waits lightly until the first printer of that brand is added.
 - Printer stage names such as Auto bed leveling or Heating nozzle now appear in German, Spanish, Italian and Japanese. The API still sends them in English.
 - The printers list reads its settings once per request instead of five times.

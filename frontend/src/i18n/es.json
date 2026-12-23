@@ -6297,6 +6297,7 @@
   "frame.include_logs": "¿Incluir los registros de la aplicación? Pueden contener nombres y detalles de piezas controladas. Pulsa «Cancelar» para descargar el diagnóstico sin los registros controlados.",
   "frame.download_failed": "No se pudieron descargar los datos de diagnóstico",
   "frame.error": "Algo salió mal",
+  "frame.page_failed": "No se pudo cargar esta página. Vuelve a cargarla para intentarlo de nuevo.",
   "frame.unexpected": "Se produjo un error inesperado.",
   "frame.hide_trace": "Ocultar traza de la pila",
   "frame.show_trace": "Mostrar traza de la pila",

@@ -175,6 +175,7 @@ async function renderEmergencyLayout(family: string) {
   const view = render(<App />, { wrapper: ({ children }) =>
     <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider> })
   const name = 'Emergency controls, 2 active prints'
+  await screen.findByText('Last row')
   const toggle = await screen.findByRole('button', { name })
   return { view, name, toggle }
 }

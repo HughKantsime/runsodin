@@ -1,6 +1,6 @@
 import { useTranslation } from './contexts/I18nContext'
 import { CurrencyProvider } from './contexts/DisplayCurrency'
-import { FleetSummary } from './components/foundry/Floor'
+import { FleetSummary } from './components/foundry/FleetSummary'
 // Self-hosted fonts (GDPR — no Google Fonts CDN)
 // Default theme fonts — always loaded
 import '@fontsource/ibm-plex-mono/400.css'
@@ -16,11 +16,11 @@ import '@fontsource/ibm-plex-sans/700.css'
 // Branding-selectable fonts (Inter, JetBrains Mono, Space Grotesk) are
 // lazy-loaded by BrandingContext when selected — see loadBrandingFonts()
 
-import { lazy, Suspense, useState, useEffect } from "react"
+import { useState, useEffect } from 'react'
+import * as Page from './routePages'
 import { Routes, Route, Navigate, useLocation, createRoutesFromElements, matchRoutes, renderMatches } from 'react-router-dom'
 import { useCloseOnNavigate } from './hooks/useCloseOnNavigate'
 import Toast from './components/ui/Toast'
-import SerialLookup from './pages/jobs/SerialLookup'
 import FoundryPage from './components/foundry/Page'
 import ProGate from './components/shared/ProGate'
 import AlertBell from './components/notifications/AlertBell'
@@ -29,44 +29,10 @@ import EmergencyStop from './components/printers/EmergencyStop'
 import UpgradeBanner from './components/shared/UpgradeBanner'
 import LiveUpdatesNotice from './components/shared/LiveUpdatesNotice'
 import GlobalSearch from './components/shared/GlobalSearch'
-import ErrorBoundary from './components/shared/ErrorBoundary'
-import Dashboard from './pages/dashboard/Dashboard'
-import Timeline from './pages/jobs/Timeline'
-import Jobs from './pages/jobs/Jobs'
-import Visit from './pages/printers/Visit'
-import Printers from './pages/printers/Printers'
-import PrinterDetail from './pages/printers/PrinterDetail'
-import Models from './pages/models/Models'
-import CalculatorPage from './pages/orders/Calculator'
-import Analytics from './pages/analytics/Analytics'
-import Utilization from './pages/analytics/Utilization'
 import MfaSignInNotice from './components/auth/MfaSignInNotice'
-import Account from './pages/auth/Account'
-import SettingsPage from './pages/admin/Settings'
-import Spools from './pages/inventory/Spools'
-import Consumables from './pages/inventory/Consumables'
-import Upload from './pages/jobs/Upload'
 import Login from './pages/auth/Login'
 import Setup from './pages/auth/Setup'
-import Maintenance from './pages/printers/Maintenance'
-import Cameras from "./pages/printers/Cameras"
-import CameraDetail from "./pages/printers/CameraDetail"
-import TVDashboard from "./pages/dashboard/TVDashboard"
-import Products from './pages/orders/Products'
-import Orders from './pages/orders/Orders'
-import Alerts from './pages/notifications/Alerts'
-import Detections from './pages/vision/Detections'
-import EducationReports from './pages/analytics/EducationReports'
-import AuditLogs from './pages/admin/AuditLogs'
-import Timelapses from './pages/archives/Timelapses'
-import Overlay from './pages/dashboard/Overlay'
 import ResetPassword from './pages/auth/ResetPassword'
-import ArchivesPage from './pages/archives/Archives'
-const SettleQueue = lazy(() => import('./pages/archives/SettleQueue'))
-import PrintLog from './pages/analytics/PrintLog'
-import ProjectsPage from './pages/models/Projects'
-import Profiles from './pages/models/Profiles'
-import EducationWorkbench from './pages/education/EducationWorkbench'
 import { setup } from './api'
 import useWebSocket from './hooks/useWebSocket'
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts'
@@ -87,8 +53,8 @@ const standaloneRoutes = createRoutesFromElements(<>
   <Route path="/setup" element={<FoundryPage name="/setup"><Setup /></FoundryPage>} />
   <Route path="/login" element={<FoundryPage name="/login"><Login /></FoundryPage>} />
   <Route path="/reset-password" element={<FoundryPage name="/reset-password"><ResetPassword /></FoundryPage>} />
-  <Route path="/overlay/:printerId" element={<FoundryPage name="/overlay/:printerId"><Overlay /></FoundryPage>} />
-  <Route path="/tv" element={<FoundryPage name="/tv"><ProtectedRoute><TVDashboard /></ProtectedRoute></FoundryPage>} />
+  <Route path="/overlay/:printerId" element={<FoundryPage name="/overlay/:printerId"><Page.Overlay /></FoundryPage>} />
+  <Route path="/tv" element={<FoundryPage name="/tv"><ProtectedRoute><Page.TVDashboard /></ProtectedRoute></FoundryPage>} />
 </>)
 
 export function matchStandalonePage(pathname: string) {
@@ -120,14 +86,14 @@ export default function App() {
       .catch(() => {})
   }, [])
 
-  if (standalone) return renderMatches(standalone)
+  if (standalone) return <Page.Boundary>{renderMatches(standalone)}</Page.Boundary>
 
   return (
     <ProtectedRoute>
       <CurrencyProvider>
       <PrintControlsProvider>
       <CameraPipProvider>
-      <div className="h-screen flex flex-col md:flex-row overflow-hidden">
+      <div className="h-screen flex flex-col md:flex-row overflow-hidden" onMouseOver={Page.warmLink} onFocus={Page.warmLink}>
         {/* Skip to content — WCAG 2.4.1 */}
         <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:bg-[var(--brand-primary)] focus:text-[var(--brand-on-primary)] focus:rounded-lg focus:text-sm">
           {t('frame.skip')}
@@ -156,46 +122,46 @@ export default function App() {
           <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto" style={{ backgroundColor: 'var(--brand-content-bg)' }}>
           {/* Screen reader live region for async status announcements */}
           <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" id="sr-status" />
-          <ErrorBoundary>
+          <Page.Boundary warmMenu>
           <Routes>
-            <Route path="/" element={<FoundryPage name="/"><MfaSignInNotice /><RoleGate page="dashboard"><Dashboard /></RoleGate></FoundryPage>} />
-            <Route path="/timeline" element={<FoundryPage name="/timeline"><RoleGate page="timeline"><Timeline /></RoleGate></FoundryPage>} />
-            <Route path="/serials/:serial" element={<FoundryPage name="/serials/:serial"><SerialLookup /></FoundryPage>} />
-            <Route path="/jobs" element={<FoundryPage name="/jobs"><RoleGate page="jobs"><Jobs /></RoleGate></FoundryPage>} />
-            <Route path="/visit" element={<FoundryPage name="/visit"><RoleGate page="printers"><ProGate feature="visit_list"><Visit /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/printers" element={<FoundryPage name="/printers"><RoleGate page="printers"><Printers /></RoleGate></FoundryPage>} />
-            <Route path="/printers/:id" element={<FoundryPage name="/printers/:id"><RoleGate page="printers"><PrinterDetail /></RoleGate></FoundryPage>} />
-            <Route path="/models" element={<FoundryPage name="/models"><RoleGate page="models"><Models /></RoleGate></FoundryPage>} />
-            <Route path="/profiles" element={<FoundryPage name="/profiles"><Profiles /></FoundryPage>} />
-            <Route path="/calculator" element={<FoundryPage name="/calculator"><RoleGate page="calculator"><CalculatorPage /></RoleGate></FoundryPage>} />
-            <Route path="/analytics" element={<FoundryPage name="/analytics"><RoleGate page="analytics"><ProGate feature="analytics"><Analytics /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/utilization" element={<FoundryPage name="/utilization"><RoleGate page="analytics"><ProGate feature="analytics"><Utilization /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/upload" element={<FoundryPage name="/upload"><RoleGate page="upload"><Upload /></RoleGate></FoundryPage>} />
-            <Route path="/spools" element={<FoundryPage name="/spools"><RoleGate page="spools"><Spools /></RoleGate></FoundryPage>} />
-            <Route path="/consumables" element={<FoundryPage name="/consumables"><RoleGate page="products"><ProGate feature="products"><Consumables /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/account" element={<FoundryPage name="/account"><Account /></FoundryPage>} />
-            <Route path="/settings" element={<FoundryPage name="/settings"><RoleGate page="settings"><SettingsPage /></RoleGate></FoundryPage>} />
+            <Route path="/" element={<FoundryPage name="/"><MfaSignInNotice /><RoleGate page="dashboard"><Page.Dashboard /></RoleGate></FoundryPage>} />
+            <Route path="/timeline" element={<FoundryPage name="/timeline"><RoleGate page="timeline"><Page.Timeline /></RoleGate></FoundryPage>} />
+            <Route path="/serials/:serial" element={<FoundryPage name="/serials/:serial"><Page.SerialLookup /></FoundryPage>} />
+            <Route path="/jobs" element={<FoundryPage name="/jobs"><RoleGate page="jobs"><Page.Jobs /></RoleGate></FoundryPage>} />
+            <Route path="/visit" element={<FoundryPage name="/visit"><RoleGate page="printers"><ProGate feature="visit_list"><Page.Visit /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/printers" element={<FoundryPage name="/printers"><RoleGate page="printers"><Page.Printers /></RoleGate></FoundryPage>} />
+            <Route path="/printers/:id" element={<FoundryPage name="/printers/:id"><RoleGate page="printers"><Page.PrinterDetail /></RoleGate></FoundryPage>} />
+            <Route path="/models" element={<FoundryPage name="/models"><RoleGate page="models"><Page.Models /></RoleGate></FoundryPage>} />
+            <Route path="/profiles" element={<FoundryPage name="/profiles"><Page.Profiles /></FoundryPage>} />
+            <Route path="/calculator" element={<FoundryPage name="/calculator"><RoleGate page="calculator"><Page.CalculatorPage /></RoleGate></FoundryPage>} />
+            <Route path="/analytics" element={<FoundryPage name="/analytics"><RoleGate page="analytics"><ProGate feature="analytics"><Page.Analytics /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/utilization" element={<FoundryPage name="/utilization"><RoleGate page="analytics"><ProGate feature="analytics"><Page.Utilization /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/upload" element={<FoundryPage name="/upload"><RoleGate page="upload"><Page.Upload /></RoleGate></FoundryPage>} />
+            <Route path="/spools" element={<FoundryPage name="/spools"><RoleGate page="spools"><Page.Spools /></RoleGate></FoundryPage>} />
+            <Route path="/consumables" element={<FoundryPage name="/consumables"><RoleGate page="products"><ProGate feature="products"><Page.Consumables /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/account" element={<FoundryPage name="/account"><Page.Account /></FoundryPage>} />
+            <Route path="/settings" element={<FoundryPage name="/settings"><RoleGate page="settings"><Page.SettingsPage /></RoleGate></FoundryPage>} />
             <Route path="/admin" element={<FoundryPage name="/admin"><RoleGate page="admin"><Navigate to="/settings" replace /></RoleGate></FoundryPage>} />
             <Route path="/permissions" element={<FoundryPage name="/permissions"><RoleGate page="admin"><ProGate feature="permissions"><Navigate to="/settings" replace /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/maintenance" element={<FoundryPage name="/maintenance"><RoleGate page="maintenance"><ProGate feature="maintenance"><Maintenance /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/cameras" element={<FoundryPage name="/cameras"><RoleGate page="cameras"><Cameras /></RoleGate></FoundryPage>} />
-            <Route path="/cameras/:id" element={<FoundryPage name="/cameras/:id"><RoleGate page="cameras"><CameraDetail /></RoleGate></FoundryPage>} />
+            <Route path="/maintenance" element={<FoundryPage name="/maintenance"><RoleGate page="maintenance"><ProGate feature="maintenance"><Page.Maintenance /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/cameras" element={<FoundryPage name="/cameras"><RoleGate page="cameras"><Page.Cameras /></RoleGate></FoundryPage>} />
+            <Route path="/cameras/:id" element={<FoundryPage name="/cameras/:id"><RoleGate page="cameras"><Page.CameraDetail /></RoleGate></FoundryPage>} />
             <Route path="/branding" element={<FoundryPage name="/branding"><RoleGate page="branding"><ProGate feature="branding"><Navigate to="/settings" replace /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/products" element={<FoundryPage name="/products"><RoleGate page="products"><ProGate feature="products"><Products /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/orders" element={<FoundryPage name="/orders"><RoleGate page="orders"><ProGate feature="orders"><Orders /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/alerts" element={<FoundryPage name="/alerts"><RoleGate page="alerts"><Alerts /></RoleGate></FoundryPage>} />
-            <Route path="/detections" element={<FoundryPage name="/detections"><Detections /></FoundryPage>} />
-            <Route path="/education-reports" element={<FoundryPage name="/education-reports"><RoleGate page="education_reports"><ProGate feature="usage_reports" tier="Pro"><EducationReports /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/education" element={<FoundryPage name="/education"><RoleGate page="education"><ProGate feature="education_workflows" tier="Education"><EducationWorkbench /></ProGate></RoleGate></FoundryPage>} />
-            <Route path="/timelapses" element={<FoundryPage name="/timelapses"><Timelapses /></FoundryPage>} />
-            <Route path="/archives/settle" element={<FoundryPage name="/archives/settle"><Suspense fallback={<p role="status">{t('common.loading')}</p>}><SettleQueue /></Suspense></FoundryPage>} />
-            <Route path="/archives" element={<FoundryPage name="/archives"><ArchivesPage /></FoundryPage>} />
-            <Route path="/projects" element={<FoundryPage name="/projects"><ProjectsPage /></FoundryPage>} />
-            <Route path="/print-log" element={<FoundryPage name="/print-log"><PrintLog /></FoundryPage>} />
-            <Route path="/audit" element={<FoundryPage name="/audit"><RoleGate page="audit"><AuditLogs /></RoleGate></FoundryPage>} />
+            <Route path="/products" element={<FoundryPage name="/products"><RoleGate page="products"><ProGate feature="products"><Page.Products /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/orders" element={<FoundryPage name="/orders"><RoleGate page="orders"><ProGate feature="orders"><Page.Orders /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/alerts" element={<FoundryPage name="/alerts"><RoleGate page="alerts"><Page.Alerts /></RoleGate></FoundryPage>} />
+            <Route path="/detections" element={<FoundryPage name="/detections"><Page.Detections /></FoundryPage>} />
+            <Route path="/education-reports" element={<FoundryPage name="/education-reports"><RoleGate page="education_reports"><ProGate feature="usage_reports" tier="Pro"><Page.EducationReports /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/education" element={<FoundryPage name="/education"><RoleGate page="education"><ProGate feature="education_workflows" tier="Education"><Page.EducationWorkbench /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/timelapses" element={<FoundryPage name="/timelapses"><Page.Timelapses /></FoundryPage>} />
+            <Route path="/archives/settle" element={<FoundryPage name="/archives/settle"><Page.SettleQueue /></FoundryPage>} />
+            <Route path="/archives" element={<FoundryPage name="/archives"><Page.ArchivesPage /></FoundryPage>} />
+            <Route path="/projects" element={<FoundryPage name="/projects"><Page.ProjectsPage /></FoundryPage>} />
+            <Route path="/print-log" element={<FoundryPage name="/print-log"><Page.PrintLog /></FoundryPage>} />
+            <Route path="/audit" element={<FoundryPage name="/audit"><RoleGate page="audit"><Page.AuditLogs /></RoleGate></FoundryPage>} />
             <Route path="*" element={<FoundryPage name="*"><NotFound /></FoundryPage>} />
           </Routes>
-          </ErrorBoundary>
+          </Page.Boundary>
           <Toast />
       {showHelp && <KeyboardShortcutsModal onClose={() => setShowHelp(false)} />}
             <EmergencyStop />

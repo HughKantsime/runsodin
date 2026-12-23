@@ -6297,6 +6297,7 @@
   "frame.include_logs": "Anwendungsprotokolle einschließen? Sie können Namen und Details kontrollierter Teile enthalten. Mit „Abbrechen“ die Diagnosedaten ohne kontrollierte Protokolle herunterladen.",
   "frame.download_failed": "Diagnosedaten konnten nicht heruntergeladen werden",
   "frame.error": "Etwas ist schiefgegangen",
+  "frame.page_failed": "Diese Seite konnte nicht geladen werden. Laden Sie die Seite erneut, um es noch einmal zu versuchen.",
   "frame.unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
   "frame.hide_trace": "Stacktrace ausblenden",
   "frame.show_trace": "Stacktrace anzeigen",

@@ -1,3 +1,4 @@
+import { PageLoadError, reloadOnce } from '../../pageRecovery'
 import I18nContext from '../../contexts/I18nContext'
 import { english } from '../../i18n/translate'
 import type { ContextType } from 'react'
@@ -39,8 +40,22 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     return { hasError: true, error }
   }
 
+  private mounted = false
+
+  componentDidMount() {
+    this.mounted = true
+  }
+
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    if (error instanceof PageLoadError) {
+      void reloadOnce(() => this.mounted)
+      return
+    }
     console.error('ErrorBoundary caught:', error, errorInfo)
+  }
+
+  componentWillUnmount() {
+    this.mounted = false
   }
 
   handleDownloadDiagnostics = async () => {
@@ -84,7 +99,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
           </h2>
 
           <p style={{ fontSize: '0.875rem', color: 'var(--brand-text-muted, #888)', marginBottom: '0.5rem', maxWidth: '32rem' }}>
-            {error?.message || t('frame.unexpected')}
+            {error instanceof PageLoadError ? t('frame.page_failed') : error?.message || t('frame.unexpected')}
           </p>
 
           {/* Collapsible stack trace */}

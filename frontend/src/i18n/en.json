@@ -6297,6 +6297,7 @@
   "frame.include_logs": "Include application logs? They may contain controlled part names and details. Cancel to download diagnostics without controlled logs.",
   "frame.download_failed": "Failed to download diagnostics",
   "frame.error": "Something went wrong",
+  "frame.page_failed": "This page could not load. Reload the page to try again.",
   "frame.unexpected": "An unexpected error occurred.",
   "frame.hide_trace": "Hide stack trace",
   "frame.show_trace": "Show stack trace",

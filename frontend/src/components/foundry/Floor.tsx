@@ -6,7 +6,6 @@ import useCameraList from '../../hooks/useCameraList'
 import SystemNoticesBanner from '../admin/SystemNoticesBanner'
 import GettingStartedChecklist from '../shared/GettingStartedChecklist'
 import PrintNextCard from '../orders/PrintNextCard'
-import { useFoundry } from '../../hooks/themePreferences'
 import DensityToggle from './DensityToggle'
 import { Fleet } from './PrinterRows'
 import UnaccountedFilament from './UnaccountedFilament'
@@ -14,20 +13,8 @@ import NeedsYouBanner from './NeedsYouBanner'
 import DoneBeforeWindowCard from './DoneBeforeWindowCard'
 import CameraView from './CameraView'
 import { Schedule } from './ScheduleLane'
-import { useFloorData, useFleet, useNow } from './data'
-import { fleetCounts } from '../../utils/fleetCounts'
+import { useFloorData, useNow } from './data'
 
-export function FleetSummary() {
-  return useFoundry() ? <Summary /> : null
-}
-function Summary() {
-  const { t } = useTranslation()
-  const fleet = useFleet()
-  useNow()
-  if (!fleet.data || fleet.isError) return null
-  const { printing, ready, attention } = fleetCounts(fleet.data.filter(p => p.is_active))
-  return <div className="f-fleet-summary f-mono"><span>{t('floor.counts', { count: printing, printing, ready: t('floor.ready', { count: ready }) })}</span>{attention > 0 && canAccessPage('dashboard') && <Link to="/#needs-you">{t('floor.attention', { count: attention })}</Link>}</div>
-}
 export default function Floor() {
   const { t } = useTranslation()
   const { fleet, prints, queue, notices } = useFloorData()
