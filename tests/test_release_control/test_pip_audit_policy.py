@@ -36,10 +36,26 @@ def root(tmp_path):
 
 
 def test_clean_audit_and_unapproved_pillow():
-    assert policy.EXCEPTIONS == []
     assert policy.assess(json.loads(CLEAN), 0, policy.EXCEPTIONS) == 'pass'
     with pytest.raises(policy.AuditError, match='Unapproved'):
-        policy.assess(json.loads(PILLOW), 1, policy.EXCEPTIONS)
+        policy.assess(json.loads(PILLOW), 1, [])
+
+
+def test_shipped_exceptions_are_only_the_owner_approved_pillow_entry(exception, root):
+    # Shane approved this one advisory for 30 days on 2026-12-22. Any other entry, version or a later
+    # expiry needs a new approval, so the shipped list is pinned here field by field.
+    shipped = policy.EXCEPTIONS
+    assert [dict(entry, reason='') for entry in shipped] == [dict(exception, approved_by='Shane', reason='')]
+    assert 'ImageMath' in shipped[0]['reason']
+    assert policy.assess(json.loads(PILLOW), 1, shipped, root=root, now=NOW) == 'pass_with_exception'
+    # The real backend must not use the affected function.
+    policy._check_unused(policy.ROOT, shipped[0]['unused_symbol'])
+    with pytest.raises(policy.AuditError, match='expired'):
+        policy.assess(json.loads(PILLOW), 1, shipped, root=root, now=datetime(2027, 1, 21, tzinfo=timezone.utc))
+    other = json.loads(PILLOW)
+    other['dependencies'][0]['version'] = '13.0.1'
+    with pytest.raises(policy.AuditError, match='Unapproved'):
+        policy.assess(other, 1, shipped, root=root, now=NOW)
 
 
 @pytest.mark.parametrize('identifier,aliases', [
@@ -156,8 +172,7 @@ def test_every_finding_needs_its_own_live_exception(monkeypatch, root, exception
 
 @pytest.mark.parametrize('approved', [False, True])
 def test_decision_and_table_preserve_the_finding(monkeypatch, root, capsys, exception, approved):
-    if approved:
-        monkeypatch.setattr(policy, 'EXCEPTIONS', [exception])
+    monkeypatch.setattr(policy, 'EXCEPTIONS', [exception] if approved else [])
     result, decision = run_audit(monkeypatch, root, PILLOW, 1)
     assert result == (0 if approved else 1)
     assert decision['status'] == ('pass_with_exception' if approved else 'fail')

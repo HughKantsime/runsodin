@@ -104,6 +104,7 @@ All notable changes to O.D.I.N. are documented here.
 - The Docker image is now built on an updated official Python 3.11 base image, which brings in the operating-system security fixes published since the old one.
 - The tools that build and test the web app are updated for two security advisories (Vite 8.3.7, parse5 8.1.1). Neither tool runs in an installed ODIN.
 - A helper library used by the charts (es-toolkit) is updated to 1.54.0 for a security advisory published on December 22, 2026 in a function ODIN does not use.
+- ODIN ships the Pillow image library 13.0.0, which has an open advisory in a function ODIN does not use (ImageMath); no fixed version exists yet. ODIN moves to the fixed version when it is published.
 
 ## [2.11.0] - 2026-12-15
 

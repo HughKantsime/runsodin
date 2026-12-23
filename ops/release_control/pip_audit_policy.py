@@ -13,7 +13,16 @@ import sys
 from .npm_audit_policy import AuditError, digest, strict_json
 
 ROOT = Path(__file__).parents[2]
-EXCEPTIONS = []
+# Owner approval: Shane, 2026-12-22, ODIN Dev chat ("Yes allow?" in answer to "allow the 30-day Pillow
+# exception, or hold the release until Pillow publishes a fix?"). Never extend the expiry or widen the
+# versions without a new approval. Remove the entry as soon as Pillow publishes a fixed version.
+EXCEPTIONS = [
+    {'advisory': 'GHSA-rr9w-vmjp-9cg9', 'aliases': ['CVE-2026-137940'], 'package': 'pillow',
+     'versions': ['13.0.0'], 'approved_by': 'Shane', 'approved_on': '2026-12-22',
+     'expires_at': '2027-01-21T00:00:00Z',
+     'reason': 'ODIN never calls ImageMath, the only affected function; no fixed Pillow version exists.',
+     'unused_symbol': 'ImageMath'},
+]
 
 
 def _text(value) -> bool:
