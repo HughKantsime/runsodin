@@ -3,13 +3,15 @@
 import asyncio
 import logging
 import time
-from threading import Lock
+from contextlib import nullcontext
+from contextvars import copy_context
 from weakref import WeakValueDictionary
 
 from fastapi import BackgroundTasks, Body, APIRouter, Depends, HTTPException, Request
 from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
 
+from core.audit_actor_handoff import capture_request_actor
 from core.license_lock import require_hardware
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
@@ -39,15 +41,41 @@ router = APIRouter()
 # Printer Commands (Stop / Pause / Resume)
 # ====================================================================
 
-# Shared by the asyncio executor and FastAPI's synchronous route workers.
-# Waiters hold a strong reference, so an idle printer needs no permanent entry.
+# Only the event loop touches these locks. Waiters and the completion
+# callback keep the entry alive until the printer is idle.
 _control_locks = WeakValueDictionary()
-_control_guard = Lock()
 
 
 def _control_lock(printer_id):
-    with _control_guard:
-        return _control_locks.setdefault(printer_id, Lock())
+    return _control_locks.setdefault(printer_id, asyncio.Lock())
+
+
+async def _run_control(db, printer_id, command, *args):
+    bind = db.get_bind().engine
+    bind_actor = capture_request_actor(db)
+    db.rollback()  # Don't hold a request connection while waiting for this printer.
+
+    def run():
+        with Session(bind) as worker, bind_actor(worker) if bind_actor else nullcontext():
+            return command(worker, *args)
+
+    lock = _control_lock(printer_id)
+    await lock.acquire()
+    try:
+        work = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+    except BaseException:
+        lock.release()
+        raise
+
+    # A cancelled request can leave immediately. Only the worker finishing
+    # its command and writes may let the next command start.
+    def finished(future):
+        lock.release()
+        if not future.cancelled():
+            future.exception()  # Retrieve failures even if the request went away.
+
+    work.add_done_callback(finished)
+    return await asyncio.shield(work)
 
 
 def _send_and_record(db, printer, action, actor):
@@ -78,29 +106,22 @@ def _send_and_record(db, printer, action, actor):
 
 
 async def _printer_command(db, printer, action, actor):
-    from contextlib import nullcontext
-    from core.audit_actor_handoff import capture_request_actor
-    bind = db.get_bind().engine
-    bind_actor = capture_request_actor(db)
     db.expunge(printer)
     if printer.api_type == "elegoo_cc2":
         db.commit()
-    else:
-        db.rollback()
 
-    def send():
-        with _control_lock(printer.id), Session(bind) as worker, bind_actor(worker) if bind_actor else nullcontext():
-            if printer.api_type == "elegoo_cc2":
-                from modules.printers.elegoo_cc2_controls import route_control
-                return route_control(worker, printer, action, actor)
-            if printer.api_type == "moonraker":
-                receipt = send_control(worker, printer, action, actor)
-                if receipt["outcome"] == "confirmed" and action != "stop":
-                    receipt["state"] = "PAUSED" if action == "pause" else "RUNNING"
-                return receipt
-            return _send_and_record(worker, printer, action, actor)
+    def send(worker):
+        if printer.api_type == "elegoo_cc2":
+            from modules.printers.elegoo_cc2_controls import route_control
+            return route_control(worker, printer, action, actor)
+        if printer.api_type == "moonraker":
+            receipt = send_control(worker, printer, action, actor)
+            if receipt["outcome"] == "confirmed" and action != "stop":
+                receipt["state"] = "PAUSED" if action == "pause" else "RUNNING"
+            return receipt
+        return _send_and_record(worker, printer, action, actor)
 
-    return await asyncio.to_thread(send)
+    return await _run_control(db, printer.id, send)
 
 
 @router.post("/printers/{printer_id}/stop", tags=["Printers"])
@@ -273,13 +294,12 @@ async def resume_printer(
 # ====================================================================
 
 @router.post("/printers/{printer_id}/clear-errors", tags=["Printers"])
-def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
+async def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Clear the stored error and send the clear command to Bambu printers."""
-    with _control_lock(printer_id):
-        return _clear_printer_errors(printer_id, current_user, db)
+    return await _run_control(db, printer_id, _clear_printer_errors, printer_id, current_user)
 
 
-def _clear_printer_errors(printer_id, current_user, db):
+def _clear_printer_errors(db, printer_id, current_user):
     from core.audit import log_audit
     from modules.printers.support_levels import normalize
     # Compare the database's timestamp representation exactly, including older
@@ -383,13 +403,17 @@ def skip_printer_objects(
 
 
 @router.post("/printers/{printer_id}/speed", tags=["Printers"])
-def set_printer_speed(
+async def set_printer_speed(
     printer_id: int,
     body: dict,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
     db: Session = Depends(get_db),
 ):
     """Set print speed on a Bambu printer. Body: {"speed": 2} (1=Silent, 2=Standard, 3=Sport, 4=Ludicrous)"""
+    return await _run_control(db, printer_id, _set_printer_speed, printer_id, body, current_user)
+
+
+def _set_printer_speed(db, printer_id, body, current_user):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -401,10 +425,9 @@ def set_printer_speed(
     speed = body.get("speed")
     if type(speed) is not int or speed not in (1, 2, 3, 4):
         raise HTTPException(status_code=422, detail="speed must be 1 (Silent), 2 (Standard), 3 (Sport), or 4 (Ludicrous)")
-    with _control_lock(printer_id):
-        if _bambu_command_direct(printer, "set_print_speed", speed):
-            speed_names = {1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous"}
-            return {"success": True, "message": f"Speed set to {speed_names[speed]}"}
+    if _bambu_command_direct(printer, "set_print_speed", speed):
+        speed_names = {1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous"}
+        return {"success": True, "message": f"Speed set to {speed_names[speed]}"}
     raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
 
 
@@ -413,7 +436,7 @@ def set_printer_speed(
 # ====================================================================
 
 @router.post("/printers/{printer_id}/fan", tags=["Printers"])
-def set_fan_speed(
+async def set_fan_speed(
     printer_id: int,
     body: dict,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
@@ -423,6 +446,10 @@ def set_fan_speed(
 
     Body: {"fan": "part_cooling"|"auxiliary"|"chamber", "speed": 0-255}
     """
+    return await _run_control(db, printer_id, _set_fan_speed, printer_id, body, current_user)
+
+
+def _set_fan_speed(db, printer_id, body, current_user):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -437,9 +464,8 @@ def set_fan_speed(
     speed = body.get("speed")
     if type(speed) is not int or speed < 0 or speed > 255:
         raise HTTPException(status_code=422, detail="speed must be integer 0-255")
-    with _control_lock(printer_id):
-        if _bambu_command_direct(printer, "set_fan_speed", fan, speed):
-            return {"success": True, "message": f"{fan} fan set to {speed}/255"}
+    if _bambu_command_direct(printer, "set_fan_speed", fan, speed):
+        return {"success": True, "message": f"{fan} fan set to {speed}/255"}
     raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
 
 

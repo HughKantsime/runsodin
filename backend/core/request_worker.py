@@ -1,9 +1,13 @@
 """Serial handoff for blocking work using the request session."""
 import asyncio
+import logging
+import sys
 from concurrent.futures import Future
 
 from anyio import CancelScope
 from fastapi.concurrency import run_in_threadpool
+
+log = logging.getLogger("odin.api")
 
 
 async def run_serially(function, *args, **kwargs):
@@ -51,6 +55,12 @@ async def run_transaction(function, db, *args, **kwargs):
             return function(db, *args, **kwargs)
         finally:
             if db.in_transaction():
-                db.rollback()
+                pending = sys.exception()
+                try:
+                    db.rollback()
+                except Exception as exc:
+                    if pending is None:
+                        raise
+                    log.warning("Request rollback failed (%s)", type(exc).__name__)
 
     return await run_serially(mutate)

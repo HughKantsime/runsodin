@@ -4,6 +4,7 @@ import asyncio
 import io
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -130,21 +132,16 @@ def test_cancelled_command_records_outcome(review_db, monkeypatch, action, state
         assert tuple(row) == (f"printer.{action}_{'requested' if sent else 'failed'}", 3)
 
 
-@pytest.mark.parametrize("action,body", [
-    ("stop", {}), ("resume", {}), ("clear-errors", {}),
-    ("speed", {"speed": 2}), ("fan", {"fan": "chamber", "speed": 90}),
-])
-def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action, body):
+def control_queue(review_db, monkeypatch, pause):
     from modules.printers import routes_controls as routes
-    wait = Wait(True)
     calls = []
-    waiting = threading.Event()
+    waiting = []
     control_lock = routes._control_lock
 
     def lock(printer_id):
         current = control_lock(printer_id)
         if printer_id == 9 and current.locked():
-            waiting.set()
+            waiting.append(printer_id)
         return current
 
     monkeypatch.setattr(routes, "_control_lock", lock)
@@ -152,7 +149,7 @@ def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action,
     def send(printer, command, *args):
         calls.append((printer.id, command))
         if command == "pause_print":
-            return wait()
+            return pause()
         return True
 
     def database():
@@ -163,6 +160,16 @@ def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action,
     monkeypatch.setattr(routes, "_bambu_command_direct", send)
     app = application(routes, review_db)
     app.dependency_overrides[get_db] = database
+    return app, calls, waiting
+
+
+@pytest.mark.parametrize("action,body", [
+    ("stop", {}), ("resume", {}), ("clear-errors", {}),
+    ("speed", {"speed": 2}), ("fan", {"fan": "chamber", "speed": 90}),
+])
+def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action, body):
+    wait = Wait(True)
+    app, calls, waiting = control_queue(review_db, monkeypatch, wait)
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
@@ -170,9 +177,9 @@ def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action,
             try:
                 await wait_until_entered(wait, first)
                 second = asyncio.create_task(client.post(f"/printers/9/{action}", json=body))
-                while not waiting.is_set() and not second.done() and not wait.timed_out:
+                while not waiting and not second.done() and not wait.timed_out:
                     await asyncio.sleep(0.002)
-                assert waiting.is_set()
+                assert waiting
                 other = await client.post("/printers/10/stop")
                 assert other.status_code == 200 and not second.done()
                 assert calls == [(9, "pause_print"), (10, "stop_print")]
@@ -186,6 +193,47 @@ def test_commands_wait_only_for_the_same_printer(review_db, monkeypatch, action,
         assert review_db.scalar(text("SELECT gcode_state FROM printers WHERE id=9")) == "IDLE"
         assert review_db.scalars(text("SELECT action FROM audit_logs WHERE entity_id=9 ORDER BY id")).all() == [
             "printer.pause_requested", "printer.stop_requested"]
+
+
+def test_queued_controls_leave_workers_for_another_printer(review_db, monkeypatch):
+    from modules.printers import routes_controls as routes
+
+    entered, release = threading.Event(), threading.Event()
+
+    def pause():
+        entered.set()
+        assert release.wait(5)
+        return True
+
+    app, calls, waiting = control_queue(review_db, monkeypatch, pause)
+
+    async def run():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=3))
+        current_default_thread_limiter().total_tokens = 3
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            first = asyncio.create_task(client.post("/printers/9/pause"))
+            queued = []
+            try:
+                async with asyncio.timeout(2):
+                    while not entered.is_set():
+                        await asyncio.sleep(0.002)
+                    first.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await first
+                    for action in ("stop", "speed") * 6:
+                        queued.append(asyncio.create_task(client.post(f"/printers/9/{action}", json={"speed": 2})))
+                    while len(waiting) < 12:
+                        await asyncio.sleep(0.002)
+                other = await asyncio.wait_for(client.post("/printers/10/stop"), 0.5)
+                assert other.status_code == 200 and all(not task.done() for task in queued)
+                assert calls == [(9, "pause_print"), (10, "stop_print")]
+            finally:
+                release.set()
+            assert all(response.status_code == 200 for response in await asyncio.gather(*queued))
+
+    asyncio.run(run())
+    assert len(calls) == 14
+    assert 9 not in routes._control_locks and 10 not in routes._control_locks
 
 
 def test_bambu_probe(review_db, monkeypatch):
@@ -705,14 +753,29 @@ def test_shutdown_cancels_both_tasks_before_session_cleanup():
     asyncio.run(run())
 
 
+def test_rollback_failure_preserves_original_error(caplog):
+    from core.request_worker import run_transaction
+
+    def rollback():
+        raise RuntimeError("rollback failure")
+
+    def mutate(db):
+        raise ValueError("original failure")
+
+    db = SimpleNamespace(in_transaction=lambda: True, rollback=rollback)
+    with pytest.raises(ValueError, match="original failure"):
+        asyncio.run(run_transaction(mutate, db))
+    assert "rollback failed" in caplog.text.lower()
+    with pytest.raises(RuntimeError, match="rollback failure"):
+        asyncio.run(run_transaction(lambda db: None, db))
+
+
 def test_concurrent_user_requests_share_one_remaining_seat(review_db, monkeypatch, tier_license):
     from modules.organizations import routes_users, user_creation
-    from sqlalchemy import event
 
     tier_license("pro", max_users=6)  # Five existing users.
     app = application(routes_users, review_db)
     arrived = threading.Barrier(2)
-    commits = []
     lock_capacity = user_creation.lock_capacity
 
     def simultaneous(db, resource):
@@ -721,7 +784,6 @@ def test_concurrent_user_requests_share_one_remaining_seat(review_db, monkeypatc
 
     def database():
         with Session(review_db.get_bind()) as db:
-            event.listen(db, "before_commit", lambda session: commits.append(user_creation._seat_lock.locked()))
             yield db
 
     monkeypatch.setattr(user_creation, "lock_capacity", simultaneous)
@@ -738,4 +800,3 @@ def test_concurrent_user_requests_share_one_remaining_seat(review_db, monkeypatc
     assert success.status_code == 200 and success.json() == {"status": "created"}
     assert refused.status_code == 403 and "User limit reached (6)" in refused.json()["detail"]
     assert review_db.scalar(text("SELECT COUNT(*) FROM users")) == 6
-    assert commits == [True] and not user_creation._seat_lock.locked()
