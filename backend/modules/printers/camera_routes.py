@@ -28,6 +28,7 @@ from core.audit import audit_download
 from core.audit_views import audit_view, view_recorder
 from fastapi.concurrency import run_in_threadpool
 from core.db import get_db
+from core.request_worker import run_serially
 from core.controlled_parts import allowed
 from core.display_names import display_names
 from core.dependencies import get_current_user, log_audit, validate_access_token
@@ -453,7 +454,7 @@ async def camera_webrtc(printer_id: int, request: Request, db: Session = Depends
     # Ensure go2rtc has this stream configured before proxying.
     # Only sync if the stream is genuinely missing — never restart just
     # because go2rtc is temporarily unreachable (e.g. mid-restart).
-    go2rtc = go2rtc_target()  # one address check for both requests; refused under ITAR mode if not local
+    go2rtc = await run_in_threadpool(lambda: go2rtc_target())  # one address check for both requests; refused under ITAR mode if not local
     try:
         async with httpx.AsyncClient(**go2rtc.client_kwargs) as client:
             streams_resp = await client.get(
@@ -462,11 +463,11 @@ async def camera_webrtc(printer_id: int, request: Request, db: Session = Depends
             if streams_resp.status_code == 200:
                 streams = streams_resp.json()
                 if stream_name not in streams:
-                    sync_go2rtc_config(db)
+                    await run_serially(sync_go2rtc_config, db)
     except Exception:
         # go2rtc not reachable — write config but don't force a restart
         # (it may already be restarting). The client will retry.
-        sync_go2rtc_config(db)
+        await run_serially(sync_go2rtc_config, db)
 
     try:
         async with httpx.AsyncClient(**go2rtc.client_kwargs) as client:
@@ -630,7 +631,7 @@ async def _overlay_frame(printer_id: int) -> bytes:
             del _snapshot_frames[stale]
         frame, missing = bytearray(), False
         try:
-            go2rtc = go2rtc_target()  # one address check; trust_env stays off in both modes, as before
+            go2rtc = await run_in_threadpool(lambda: go2rtc_target())  # one address check; trust_env stays off in both modes, as before
             async with httpx.AsyncClient(**{**go2rtc.client_kwargs, "trust_env": False}) as client:
                 async with client.stream("GET", f"{go2rtc.url}/api/frame.jpeg",
                                          params={"src": mjpeg_stream_name(printer_id)}, timeout=15,
@@ -679,7 +680,7 @@ async def overlay_camera_snapshot(printer_id: int, token: Optional[str] = Query(
         if last is not None and time.monotonic() - last < OVERLAY_SNAPSHOT_SYNC_SECONDS:
             raise HTTPException(status_code=502, detail="Camera snapshot unavailable") from None
         _snapshot_synced[printer_id] = time.monotonic()
-        await run_in_threadpool(sync_go2rtc_config, db)
+        await run_serially(sync_go2rtc_config, db)
         _snapshot_failures.pop(printer_id, None)
         try:
             frame = await _overlay_frame(printer_id)

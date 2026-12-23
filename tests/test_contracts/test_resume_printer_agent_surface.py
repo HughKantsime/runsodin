@@ -50,7 +50,7 @@ class TestResumePrinterSourceContract:
     def test_checks_dry_run_before_any_side_effect(self, fn_src: str):
         assert "is_dry_run(request)" in fn_src
         dry_run_pos = fn_src.index("is_dry_run(request)")
-        send_cmd_match = re.search(r"_send_printer_command\(", fn_src)
+        send_cmd_match = re.search(r"\b(?:_send_printer_command|_printer_command)\(", fn_src)
         commit_match = re.search(r"db\.commit\(", fn_src)
         assert send_cmd_match and commit_match
         assert dry_run_pos < send_cmd_match.start(), (

@@ -148,14 +148,14 @@ def test_cost_center_replay_grants_printers_and_reload_contract(
         description="Fixture",
         command_id=command_id,
     )
-    created = _run(create_cost_center(create_body, _principal(), education_db))
-    replayed = _run(create_cost_center(create_body, _principal(), education_db))
+    created = create_cost_center(create_body, _principal(), education_db)
+    replayed = create_cost_center(create_body, _principal(), education_db)
     assert replayed == created
     assert education_db.execute(
         text("SELECT COUNT(*) FROM education_cost_centers")
     ).scalar_one() == 1
 
-    grants = _run(replace_cost_center_grants(
+    grants = replace_cost_center_grants(
         created["id"],
         GrantReplacement(
             revision=1,
@@ -167,7 +167,7 @@ def test_cost_center_replay_grants_printers_and_reload_contract(
         ),
         _principal(),
         education_db,
-    ))
+    )
     assert grants == {
         "id": created["id"],
         "revision": 2,
@@ -195,7 +195,7 @@ def test_cost_center_replay_grants_printers_and_reload_contract(
     assert len(second_page["items"]) == 1
     assert second_page["next_cursor"] is None
 
-    printers = _run(replace_cost_center_printers(
+    printers = replace_cost_center_printers(
         created["id"],
         PrinterReplacement(
             revision=2,
@@ -204,7 +204,7 @@ def test_cost_center_replay_grants_printers_and_reload_contract(
         ),
         _principal(),
         education_db,
-    ))
+    )
     assert printers == {"id": created["id"], "revision": 3, "printer_ids": [1]}
     printer_page = _run(list_cost_center_printers(
         created["id"], "active", 50, None, None, _principal(), education_db
@@ -237,13 +237,13 @@ def test_replacement_rejects_stale_revision_and_cross_tenant_members(
         replace_cost_center_grants,
     )
 
-    created = _run(create_cost_center(
+    created = create_cost_center(
         CostCenterCreate(name="Class A", code="A", command_id=uuid4()),
         _principal(),
         education_db,
-    ))
+    )
     with pytest.raises(OdinError, match="cross-tenant"):
-        _run(replace_cost_center_grants(
+        replace_cost_center_grants(
             created["id"],
             GrantReplacement(
                 revision=1,
@@ -252,14 +252,14 @@ def test_replacement_rejects_stale_revision_and_cross_tenant_members(
             ),
             _principal(),
             education_db,
-        ))
+        )
     with pytest.raises(OdinError) as exc:
-        _run(replace_cost_center_grants(
+        replace_cost_center_grants(
             created["id"],
             GrantReplacement(revision=999, grants=[], command_id=uuid4()),
             _principal(),
             education_db,
-        ))
+        )
     assert exc.value.status == 409
     assert exc.value.detail == "reload_required"
 
@@ -388,14 +388,14 @@ def test_center_list_detail_archive_and_reopen_are_reloadable(
         reopen_cost_center,
     )
 
-    alpha = _run(create_cost_center(
+    alpha = create_cost_center(
         CostCenterCreate(name="Alpha Class", code="A", command_id=uuid4()),
         _principal(), education_db,
-    ))
-    _run(create_cost_center(
+    )
+    create_cost_center(
         CostCenterCreate(name="zeta club", code="Z", command_id=uuid4()),
         _principal(), education_db,
-    ))
+    )
     page_one = _run(list_cost_centers(None, False, 1, None, _principal(), education_db))
     assert page_one["items"][0]["name"] == "Alpha Class"
     assert page_one["next_cursor"]
@@ -407,28 +407,28 @@ def test_center_list_detail_archive_and_reopen_are_reloadable(
     archive_body = CostCenterLifecycle(
         revision=1, reason="Class ended", command_id=uuid4()
     )
-    archived = _run(archive_cost_center(
+    archived = archive_cost_center(
         alpha["id"],
         archive_body,
         _principal(), education_db,
-    ))
-    assert _run(archive_cost_center(
+    )
+    assert archive_cost_center(
         alpha["id"], archive_body, _principal(), education_db
-    )) == archived
+    ) == archived
     assert archived["active"] is False
     detail = _run(get_cost_center(alpha["id"], None, _principal(), education_db))
     assert detail == archived
     reopen_body = CostCenterLifecycle(
         revision=2, reason="New semester", command_id=uuid4()
     )
-    reopened = _run(reopen_cost_center(
+    reopened = reopen_cost_center(
         alpha["id"],
         reopen_body,
         _principal(), education_db,
-    ))
-    assert _run(reopen_cost_center(
+    )
+    assert reopen_cost_center(
         alpha["id"], reopen_body, _principal(), education_db
-    )) == reopened
+    ) == reopened
     assert reopened["active"] is True
     assert reopened["revision"] == 3
 
@@ -461,11 +461,11 @@ def test_replacement_history_keeps_canonical_before_and_after_snapshots(
         replace_cost_center_grants,
     )
 
-    center = _run(create_cost_center(
+    center = create_cost_center(
         CostCenterCreate(name="History", code="H", command_id=uuid4()),
         _principal(), education_db,
-    ))
-    _run(replace_cost_center_grants(
+    )
+    replace_cost_center_grants(
         center["id"],
         GrantReplacement(
             revision=1,
@@ -473,12 +473,12 @@ def test_replacement_history_keeps_canonical_before_and_after_snapshots(
             command_id=uuid4(),
         ),
         _principal(), education_db,
-    ))
-    _run(replace_cost_center_grants(
+    )
+    replace_cost_center_grants(
         center["id"],
         GrantReplacement(revision=2, grants=[], command_id=uuid4()),
         _principal(), education_db,
-    ))
+    )
     snapshots = [
         json.loads(row.details_json)
         for row in education_db.execute(
@@ -511,16 +511,16 @@ def test_concurrent_identical_command_returns_one_stored_result(
         replace_cost_center_grants,
     )
 
-    center = _run(create_cost_center(
+    center = create_cost_center(
         CostCenterCreate(name="Race", code="RACE", command_id=uuid4()),
         _principal(), education_db,
-    ))
+    )
     command_id = uuid4()
 
     def execute() -> dict:
         session = Session(education_db.get_bind())
         try:
-            return _run(replace_cost_center_grants(
+            return replace_cost_center_grants(
                 center["id"],
                 GrantReplacement(
                     revision=1,
@@ -529,7 +529,7 @@ def test_concurrent_identical_command_returns_one_stored_result(
                 ),
                 _principal(),
                 session,
-            ))
+            )
         finally:
             session.close()
 
@@ -560,35 +560,35 @@ def test_exact_replacement_replay_precedes_changed_target_validation(
         replace_cost_center_printers,
     )
 
-    center = _run(create_cost_center(
+    center = create_cost_center(
         CostCenterCreate(name="Replay", code="REPLAY", command_id=uuid4()),
         _principal(), education_db,
-    ))
+    )
     grant_body = GrantReplacement(
         revision=1,
         grants=[GrantInput(user_id=2, roles=["student"])],
         command_id=uuid4(),
     )
-    first_grants = _run(replace_cost_center_grants(
+    first_grants = replace_cost_center_grants(
         center["id"], grant_body, _principal(), education_db
-    ))
+    )
     education_db.execute(text("UPDATE users SET is_active=0 WHERE id=2"))
     education_db.commit()
-    assert _run(replace_cost_center_grants(
+    assert replace_cost_center_grants(
         center["id"], grant_body, _principal(), education_db
-    )) == first_grants
+    ) == first_grants
 
     printer_body = PrinterReplacement(
         revision=2, printer_ids=[1], command_id=uuid4()
     )
-    first_printers = _run(replace_cost_center_printers(
+    first_printers = replace_cost_center_printers(
         center["id"], printer_body, _principal(), education_db
-    ))
+    )
     education_db.execute(text("UPDATE printers SET is_active=0 WHERE id=1"))
     education_db.commit()
-    assert _run(replace_cost_center_printers(
+    assert replace_cost_center_printers(
         center["id"], printer_body, _principal(), education_db
-    )) == first_printers
+    ) == first_printers
 
 
 def test_education_admin_http_workflow_and_validation_contract(

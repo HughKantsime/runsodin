@@ -204,7 +204,7 @@ async def get_cost_center(
 
 
 @router.post("/cost-centers", status_code=201)
-async def create_cost_center(
+def create_cost_center(
     body: CostCenterCreate,
     principal: dict = Depends(require_education_principal(write=True)),
     db: Session = Depends(get_db),
@@ -250,7 +250,7 @@ async def create_cost_center(
 
 
 @router.patch("/cost-centers/{center_id}")
-async def update_cost_center(
+def update_cost_center(
     center_id: int,
     body: CostCenterUpdate,
     principal: dict = Depends(require_education_principal(write=True)),
@@ -301,7 +301,7 @@ async def update_cost_center(
         ) from exc
 
 
-async def _change_center_lifecycle(
+def _change_center_lifecycle(
     center_id: int, body: CostCenterLifecycle, principal: dict, db: Session,
     *, target_state: str,
 ):
@@ -351,23 +351,23 @@ async def _change_center_lifecycle(
 
 
 @router.post("/cost-centers/{center_id}/archive")
-async def archive_cost_center(
+def archive_cost_center(
     center_id: int,
     body: CostCenterLifecycle,
     principal: dict = Depends(require_education_principal(write=True)),
     db: Session = Depends(get_db),
 ):
-    return await _change_center_lifecycle(center_id, body, principal, db, target_state="archived")
+    return _change_center_lifecycle(center_id, body, principal, db, target_state="archived")
 
 
 @router.post("/cost-centers/{center_id}/reopen")
-async def reopen_cost_center(
+def reopen_cost_center(
     center_id: int,
     body: CostCenterLifecycle,
     principal: dict = Depends(require_education_principal(write=True)),
     db: Session = Depends(get_db),
 ):
-    return await _change_center_lifecycle(center_id, body, principal, db, target_state="active")
+    return _change_center_lifecycle(center_id, body, principal, db, target_state="active")
 
 
 @router.get("/cost-centers/{center_id}/grants")
@@ -428,7 +428,7 @@ async def list_cost_center_grants(
 
 
 @router.put("/cost-centers/{center_id}/grants")
-async def replace_cost_center_grants(
+def replace_cost_center_grants(
     center_id: int,
     body: GrantReplacement,
     principal: dict = Depends(require_education_principal(write=True)),
@@ -586,7 +586,7 @@ async def list_cost_center_printers(
 
 
 @router.put("/cost-centers/{center_id}/printers")
-async def replace_cost_center_printers(
+def replace_cost_center_printers(
     center_id: int,
     body: PrinterReplacement,
     principal: dict = Depends(require_education_principal(write=True)),

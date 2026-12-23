@@ -26,12 +26,12 @@ async def list_trainings(center_id: int, principal: dict = Depends(require_educa
 
 
 @router.post('/cost-centers/{center_id}/trainings', dependencies=[Depends(require_action('education.training_manage'))])
-async def create_training(center_id: int, body: TrainingDefinition, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
+def create_training(center_id: int, body: TrainingDefinition, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     return _write(db, service.save_training, principal, body, center_id=center_id)
 
 
 @router.put('/trainings/{training_id}', dependencies=[Depends(require_action('education.training_manage'))])
-async def update_training(training_id: UUID, body: TrainingUpdate, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
+def update_training(training_id: UUID, body: TrainingUpdate, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     return _write(db, service.save_training, principal, body, training_id=str(training_id))
 
 
@@ -41,15 +41,15 @@ async def training_roster(training_id: UUID, principal: dict = Depends(require_e
 
 
 @router.post('/trainings/{training_id}/quiz', dependencies=[Depends(require_action('education.training_take'))])
-async def take_quiz(training_id: UUID, body: QuizAttempt, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
+def take_quiz(training_id: UUID, body: QuizAttempt, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     return _write(db, service.assess, principal, str(training_id), body, kind='quiz')
 
 
 @router.post('/trainings/{training_id}/students/{user_id}/signoff', dependencies=[Depends(require_action('education.training_manage'))])
-async def signoff(training_id: UUID, user_id: int, body: SignoffCommand, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
+def signoff(training_id: UUID, user_id: int, body: SignoffCommand, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     return _write(db, service.assess, principal, str(training_id), body, kind='signoff', user_id=user_id)
 
 
 @router.post('/trainings/{training_id}/students/{user_id}/revoke', dependencies=[Depends(require_action('education.training_manage'))])
-async def revoke(training_id: UUID, user_id: int, body: SignoffCommand, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
+def revoke(training_id: UUID, user_id: int, body: SignoffCommand, principal: dict = Depends(require_education_principal(write=True)), db: Session = Depends(get_db)):
     return _write(db, service.assess, principal, str(training_id), body, kind='revoke', user_id=user_id)

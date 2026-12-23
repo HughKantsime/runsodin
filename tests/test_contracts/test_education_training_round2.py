@@ -1,5 +1,4 @@
 """Second-review regressions for training authority, edits, locking and scale."""
-import asyncio
 from uuid import uuid4
 from unittest.mock import MagicMock
 import pytest
@@ -109,10 +108,10 @@ def test_class_printer_removal_warns_only_when_last_match_disappears(db):
     from modules.organizations.routes_education import replace_cost_center_printers
     from modules.organizations.education_schemas import PrinterReplacement
     create(db)
-    async def replace(ids, revision):
-        return await replace_cost_center_printers(7, PrinterReplacement(command_id=uuid4(), revision=revision, printer_ids=ids), _principal(3, 'admin'), db)
-    assert not asyncio.run(replace([9], 1)).get('training_warnings')
-    result = asyncio.run(replace([], 2))
+    def replace(ids, revision):
+        return replace_cost_center_printers(7, PrinterReplacement(command_id=uuid4(), revision=revision, printer_ids=ids), _principal(3, 'admin'), db)
+    assert not replace([9], 1).get('training_warnings')
+    result = replace([], 2)
     assert 'P1S safety' in result['training_warnings'][0]
     assert 'no longer matches any printer' in result['training_warnings'][0]
 

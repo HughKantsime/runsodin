@@ -249,7 +249,7 @@ async def update_report_schedule(schedule_id: int, body: dict, current_user: dic
 
 
 @router.post("/report-schedules/{schedule_id}/run", dependencies=[Depends(feature_gate("email_notifications"))])
-async def run_report_now(schedule_id: int, current_user: dict = Depends(require_superadmin(scope="admin")), db: Session = Depends(get_db)):
+def run_report_now(schedule_id: int, current_user: dict = Depends(require_superadmin(scope="admin")), db: Session = Depends(get_db)):
     """Immediately generate and email a scheduled report. Superadmin only."""
     require_feature("email_notifications")
     row = db.execute(text("SELECT * FROM report_schedules WHERE id = :id"), {"id": schedule_id}).fetchone()

@@ -64,7 +64,7 @@ def test_admission_census():
         "queue_creation_provider.stage_values": "provider delegates to queue_creation",
         "queue_creation_provider.stage_job": "provider delegates to queue_creation",
         "job_identity.insert_job": "allocates an identity for its raw SQL caller",
-        "print_files.store_print_file": "stage_job callback runs the slicer model schedule",
+        "print_files.persist_upload": "stage_job callback runs the slicer model schedule",
     }
     observed_exceptions = set()
     quota_sites = set()

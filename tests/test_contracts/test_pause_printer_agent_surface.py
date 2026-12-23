@@ -81,10 +81,10 @@ class TestPausePrinterSourceContract:
         )
 
         dry_run_pos = fn_src.index("is_dry_run(request)")
-        send_cmd_match = re.search(r"_send_printer_command\(", fn_src)
+        send_cmd_match = re.search(r"\b(?:_send_printer_command|_printer_command)\(", fn_src)
         commit_match = re.search(r"db\.commit\(", fn_src)
 
-        assert send_cmd_match, "pause_printer must still call _send_printer_command on the real path."
+        assert send_cmd_match, "pause_printer must still send the command on the real path."
         assert commit_match, "pause_printer must still commit the DB update on the real path."
 
         assert dry_run_pos < send_cmd_match.start(), (

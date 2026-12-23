@@ -71,7 +71,7 @@ async def open_mjpeg(printer_id, *, check, sync, claim, release, revalidate_seco
     try:
         # Same rule as the WebRTC route: sync only when go2rtc answers and lacks the
         # stream; an unreachable go2rtc is reported, never "fixed" by a restart.
-        go2rtc = go2rtc_target()  # one address check for the probe and the stream
+        go2rtc = await run_in_threadpool(lambda: go2rtc_target())  # one address check for the probe and the stream
         go2rtc_client = {**go2rtc.client_kwargs, "trust_env": False}
         try:
             async with httpx.AsyncClient(**go2rtc_client) as probe:

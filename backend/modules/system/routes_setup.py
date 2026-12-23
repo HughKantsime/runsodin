@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.request_worker import run_serially
 from core.dependencies import get_current_user
 from core.rbac import require_role, require_superadmin, require_interactive_session, require_action
 from core.auth_helpers import _validate_password
@@ -503,7 +504,7 @@ def setup_mark_complete(current_user: dict = Depends(require_superadmin()), db: 
 
 
 @router.get("/setup/network", tags=["Setup"])
-async def setup_network_info(
+def setup_network_info(
     request: Request,
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -545,5 +546,5 @@ async def setup_save_network(request: Request, db: Session = Depends(get_db), cu
         db.execute(text("INSERT INTO system_config (key, value) VALUES ('host_ip', :v)"), {"v": host_ip})
     db.commit()
     from modules.printers.route_utils import sync_go2rtc_config
-    sync_go2rtc_config(db)
+    await run_serially(sync_go2rtc_config, db)
     return {"success": True, "host_ip": host_ip}

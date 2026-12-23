@@ -3,7 +3,9 @@
 from asyncio import CancelledError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, UploadFile, File, Form
 from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from core.rate_limit import limiter
+from core.request_worker import run_serially
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Optional
@@ -103,57 +105,21 @@ async def upload_3mf(
 
 async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, stage_link=None, disk_checked_bytes=0):
     from modules.models_library import print_file_meta as pfm
-
     from core.print_file_binding import bind_file, clear_binding
     if target_printer_id is not None:
         _get_accessible_printer(db, target_printer_id, current_user, allow_shared=True)
 
-    fname = file.filename or ""
-    ext = os.path.splitext(fname)[1].lower()
-
+    ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in ALLOWED_PRINT_FILE_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Only .3mf, .gcode, and .bgcode files are supported")
 
     from modules.models_library.upload_stream import write_upload
     tmp_path, file_hash = await write_upload(file, ext, disk_checked_bytes=disk_checked_bytes)
-    stored_path = None
-    file_id = None
-    final_created = False
-    commit_started = False
-    try:
-        if "_slicer_plate" in current_user:
-            from core.print_payload import validate_plate
-            validate_plate(tmp_path, current_user["_slicer_plate"], "bambu" if ext == ".3mf" else "")
-        if ext == ".3mf":
-            # --- .3mf path: full metadata parse ---
-            # The API process never parses the untrusted package: the zip directory,
-            # XML, plate JSON and preview mesh are read by a bounded child process.
-            # The user's filename names the model when the 3MF has no Title (cert-fix-D F04-4.2-06).
-            analysis = await _analyze_3mf_upload(tmp_path, name=os.path.basename(file.filename or "") or None)
-            if analysis.status in UPLOAD_EXPANSION_REFUSALS:
-                raise HTTPException(status_code=400, detail=UPLOAD_EXPANSION_REFUSALS[analysis.status])
-            if analysis.status == "too_many_members":
-                raise HTTPException(status_code=400, detail="File rejected: the .3mf has too many archive members.")
-            if analysis.status == "plate_json_too_large":
-                raise HTTPException(status_code=400, detail=f"File rejected: a plate description (Metadata/plate_N.json) exceeds {MAX_PLATE_JSON_BYTES // MIB} MiB.")
-            if analysis.status == "safety_member_too_large":
-                raise HTTPException(status_code=400, detail="File rejected: metadata in this .3mf file is too large to check.")
-            if analysis.status == "bad_zip":
-                raise HTTPException(status_code=400, detail="Invalid .3mf file (bad zip structure).")
-            if analysis.status != "ok" or not analysis.metadata:
-                raise HTTPException(status_code=400, detail="Failed to parse .3mf file")
-            from modules.models_library.threemf_parser import metadata_from_dict
-            metadata = metadata_from_dict(analysis.metadata)
-            plate_objects = analysis.plate_objects
-            plate_count = analysis.plate_count
-            # Default sellable pieces = objects checked by default (wipe towers excluded).
-            default_quantity = sum(1 for obj in plate_objects if isinstance(obj, dict) and obj.get("checked")) or 1
-            mesh_data = analysis.mesh
-            if mesh_data is None:
-                log.info("3MF mesh preview not produced (refused, too large or too slow)")
-            mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
+    stored_path = file_id = None
+    final_created = commit_started = False
 
-        current_user = await _fresh_upload_actor(db, current_user, required_scope)
+    def persist_upload(stage_job):
+        nonlocal stored_path, file_id, final_created, commit_started
         if stage_job is not None:
             # Take budget authority before any file or quota writes.
             stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
@@ -442,6 +408,43 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 "target_printer_id": target_printer_id,
                 **uploaded_file_fit(db, current_user, file_id),
             }
+
+    try:
+        if "_slicer_plate" in current_user:
+            from core.print_payload import validate_plate
+            validate_plate(tmp_path, current_user["_slicer_plate"], "bambu" if ext == ".3mf" else "")
+        if ext == ".3mf":
+            # A bounded child process parses the untrusted package.
+            # The user's filename names the model when the 3MF has no Title (cert-fix-D F04-4.2-06).
+            analysis = await _analyze_3mf_upload(tmp_path, name=os.path.basename(file.filename or "") or None)
+            if analysis.status in UPLOAD_EXPANSION_REFUSALS:
+                raise HTTPException(status_code=400, detail=UPLOAD_EXPANSION_REFUSALS[analysis.status])
+            if analysis.status == "too_many_members":
+                raise HTTPException(status_code=400, detail="File rejected: the .3mf has too many archive members.")
+            if analysis.status == "plate_json_too_large":
+                raise HTTPException(status_code=400, detail=f"File rejected: a plate description (Metadata/plate_N.json) exceeds {MAX_PLATE_JSON_BYTES // MIB} MiB.")
+            if analysis.status == "safety_member_too_large":
+                raise HTTPException(status_code=400, detail="File rejected: metadata in this .3mf file is too large to check.")
+            if analysis.status == "bad_zip":
+                raise HTTPException(status_code=400, detail="Invalid .3mf file (bad zip structure).")
+            if analysis.status != "ok" or not analysis.metadata:
+                raise HTTPException(status_code=400, detail="Failed to parse .3mf file")
+            from modules.models_library.threemf_parser import metadata_from_dict
+            metadata = metadata_from_dict(analysis.metadata)
+            plate_objects = analysis.plate_objects
+            plate_count = analysis.plate_count
+            # Default sellable pieces = objects checked by default (wipe towers excluded).
+            default_quantity = sum(1 for obj in plate_objects if isinstance(obj, dict) and obj.get("checked")) or 1
+            mesh_data = analysis.mesh
+            if mesh_data is None:
+                log.info("3MF mesh preview not produced (refused, too large or too slow)")
+            mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
+
+        current_user = await _fresh_upload_actor(db, current_user, required_scope)
+        # Keep the writer through commit in one worker: staging can wait for 3MF plate analysis.
+        if stage_job is not None and ext == ".3mf":
+            return await run_serially(persist_upload, stage_job)
+        return persist_upload(stage_job)
     except (Exception, CancelledError) as exc:
         rollback_failed = False
         try:
@@ -618,7 +621,6 @@ async def submit_studio_print(
             log.warning('Studio queue failed for file %s (%s)', file_id, type(exc).__name__)
             raise HTTPException(500, 'Unable to queue uploaded print file. Refresh before retrying.') from None
 
-    from starlette.concurrency import run_in_threadpool
     job_id = await run_in_threadpool(_queue_uploaded)
     queued_position = db.execute(
         text("SELECT COUNT(*) FROM jobs WHERE status IN ('pending', 'scheduled') AND id <= :id"),

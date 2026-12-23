@@ -52,6 +52,12 @@ async def _moonraker_control(db, printer, action, actor):
     return await asyncio.to_thread(send)
 
 
+async def _printer_command(db, printer, action):
+    # All command inputs are loaded columns. Prevent lazy loads in the worker.
+    db.expunge(printer)
+    return await asyncio.to_thread(_send_printer_command, printer, action)
+
+
 @router.post("/printers/{printer_id}/stop", tags=["Printers"])
 async def stop_printer(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Emergency stop - cancel current print."""
@@ -69,7 +75,7 @@ async def stop_printer(printer_id: int, current_user: dict = Depends(require_act
         return await route_control(db, printer, "stop", current_user)
     elif printer.api_type == "moonraker":
         return await _moonraker_control(db, printer, "stop", current_user)
-    if _send_printer_command(printer, "stop_print"):
+    if await _printer_command(db, printer, "stop_print"):
         db.execute(text("UPDATE printers SET gcode_state = 'IDLE', print_stage = 'Idle' WHERE id = :id"), {"id": printer_id})
         log_audit(db, "printer.stop_requested", "printer", printer_id, audit_details)
         db.commit()
@@ -143,7 +149,7 @@ async def pause_printer(
         if receipt["outcome"] == "confirmed":
             receipt["state"] = "PAUSED"
     else:
-        if not _send_printer_command(printer, "pause_print"):
+        if not await _printer_command(db, printer, "pause_print"):
             log_audit(db, "printer.pause_failed", "printer", printer_id, audit_details)
             db.commit()
             raise OdinError(
@@ -247,7 +253,7 @@ async def resume_printer(
         if receipt["outcome"] == "confirmed":
             receipt["state"] = "RUNNING"
     else:
-        if not _send_printer_command(printer, "resume_print"):
+        if not await _printer_command(db, printer, "resume_print"):
             # A failed send may still have reached the printer, so it leaves a trace.
             log_audit(db, "printer.resume_failed", "printer", printer_id, audit_details)
             db.commit()
@@ -288,7 +294,7 @@ async def resume_printer(
 # ====================================================================
 
 @router.post("/printers/{printer_id}/clear-errors", tags=["Printers"])
-async def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
+def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Clear the stored error and send the clear command to Bambu printers."""
     from core.audit import log_audit
     from modules.printers.support_levels import normalize
@@ -393,7 +399,7 @@ def skip_printer_objects(
 
 
 @router.post("/printers/{printer_id}/speed", tags=["Printers"])
-async def set_printer_speed(
+def set_printer_speed(
     printer_id: int,
     body: dict,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
@@ -422,7 +428,7 @@ async def set_printer_speed(
 # ====================================================================
 
 @router.post("/printers/{printer_id}/fan", tags=["Printers"])
-async def set_fan_speed(
+def set_fan_speed(
     printer_id: int,
     body: dict,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),

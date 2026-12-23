@@ -110,7 +110,7 @@ async def list_users(current_user: dict = Depends(require_role("admin")), db: Se
 
 
 @router.post("/users", tags=["Users"], dependencies=[Depends(require_interactive_session())])
-async def create_user(user: UserCreate, current_user: dict = Depends(require_role("admin")), db: Session = Depends(get_db)):
+def create_user(user: UserCreate, current_user: dict = Depends(require_role("admin")), db: Session = Depends(get_db)):
     # Org-scoped admin: enforce group assignment
     if not _is_superadmin(current_user):
         admin_gid = current_user["group_id"]
@@ -188,7 +188,7 @@ async def create_user(user: UserCreate, current_user: dict = Depends(require_rol
 
 
 @router.post("/users/{user_id}/reset-password-email", tags=["Users"], dependencies=[Depends(require_interactive_session())])
-async def reset_password_email(user_id: int, current_user: dict = Depends(require_role("admin")), db: Session = Depends(get_db)):
+def reset_password_email(user_id: int, current_user: dict = Depends(require_role("admin")), db: Session = Depends(get_db)):
     """Admin action: email a reset link without changing the user's password."""
     from modules.organizations.password_reset import reset_mail_base_url, send_reset_link
 

@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.request_worker import run_serially
 from core.db_compat import execute_insert_returning_id
 from core.dependencies import log_audit
 from core.rbac import require_interactive_session
@@ -404,7 +405,8 @@ async def import_classroom_course(
         # savepoint, so a validation failure rolls the idempotency claim back.
         if not _connection(db, org_id):
             raise ClassroomError("classroom_not_configured", "Google Classroom is not configured", 409)
-        command_id, digest, replay = mutation_context(db, body, principal, org_id, "classroom.roster.import")
+        command_id, digest, replay = await run_serially(
+            mutation_context, db, body, principal, org_id, "classroom.roster.import")
         if replay is not None:
             return replay
         claimed_command = (command_id, digest)

@@ -108,7 +108,7 @@ async def _owned_export(db, root, user):
     previous=training_service.VISION_FRAMES_DIR
     training_service.VISION_FRAMES_DIR=str(root)
     try:
-        response=await export_training_data(current_user=user,db=db)
+        response=export_training_data(current_user=user,db=db)
         body=b''.join([chunk async for chunk in response.body_iterator])
     finally:training_service.VISION_FRAMES_DIR=previous
     with zipfile.ZipFile(io.BytesIO(body)) as archive:

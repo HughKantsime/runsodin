@@ -1,6 +1,7 @@
 """O.D.I.N. — Webhook CRUD and Test-Fire."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 import json
@@ -153,7 +154,7 @@ async def create_webhook(
     elif not url:
         raise HTTPException(status_code=400, detail="URL is required")
 
-    _validate_webhook_destination(url, webhook_type, network.allow_private(db, webhook_type))
+    await run_in_threadpool(_validate_webhook_destination, url, webhook_type, network.allow_private(db, webhook_type))
     url = _encrypt_webhook_url(url.strip() if webhook_type in _CREDENTIAL_FORMATS else url)
 
     insert_sql = """
@@ -207,7 +208,8 @@ async def update_webhook(
         elif current.webhook_type == "gotify" and not data.get("url"):
             raise HTTPException(400, "Enter a destination for the new webhook type.")
         if data.get("url") or "webhook_type" in data:
-            _validate_webhook_destination(target_url or previous, target_type, network.allow_private(db, target_type))
+            await run_in_threadpool(_validate_webhook_destination, target_url or previous, target_type,
+                                    network.allow_private(db, target_type))
 
     for field in ["name", "url", "webhook_type", "is_enabled", "alert_types"]:
         if field in data:
@@ -241,7 +243,7 @@ async def delete_webhook(
 
 
 @router.post("/{webhook_id}/test", dependencies=[Depends(require_scope("write"))])
-async def test_webhook(
+def test_webhook(
     webhook_id: int,
     current_user: dict = Depends(require_superadmin()),
     db: Session = Depends(get_db)
