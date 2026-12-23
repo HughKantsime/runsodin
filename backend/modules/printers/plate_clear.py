@@ -150,8 +150,10 @@ def current_plate_confirmations(db, printers, actor, *, strict=False, stored=Non
 
 
 def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None,
-                       print_plan=None, stored=None, settings=None):
-    """Apply reader visibility to job names. Optional settings map keys to raw stored text."""
+                       print_plan=None, stored=None, settings=None, schedules=None):
+    """Reader-owned job visibility and names; physical plate state needs no job name.
+
+    Optional settings map keys to raw stored text."""
     from core.controlled_parts import any_read_restrictions
     from core.display_names import display_names
     from core.printer_display_facts import may_read
@@ -197,7 +199,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
         enrich_maintenance(db, preview, settings)
         ids = {p.id for p in preview if p.maintenance['state'] != 'hold'}
         if ids:
-            waiting.update(preview_jobs(db.connection(), ids, order=current_order(), now=now))
+            waiting.update(preview_jobs(db.connection(), ids, order=current_order(), now=now, schedules=schedules))
 
     visible = set()
     names = {}

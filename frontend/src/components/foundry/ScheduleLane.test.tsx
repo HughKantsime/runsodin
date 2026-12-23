@@ -343,6 +343,17 @@ it.each([undefined, false, true])('shows deadline marks and gates shading on att
   }
 })
 
+it('shades the affected printer in Foundry even without farm attendance', async () => {
+  api.timeline.mockResolvedValue({ slots: [], unavailable: [
+    { printer_id: 1, starts_at: new Date(now + 3 * hour).toISOString(), ends_at: new Date(now + 6 * hour).toISOString() },
+  ] })
+  mount(<Schedule printers={[printer, { ...printer, id: 2, name: 'Other' }]} now={now} />)
+  const band = await screen.findByTestId('unavailable-band')
+  expect(band).toHaveStyle({ left: '25%', width: '25%' })
+  expect(band.closest('.f-lane')).toHaveTextContent('Press')
+  expect(screen.getByText(/Outside available hours/)).toBeVisible()
+})
+
 it('uses the linked job slot for a live deadline when the queue is empty', () => {
   const slots = [{ printer_id: 1, job_id: 8, status: 'printing', deadline_state: 'late' }] as TimelineSlot[]
   const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 }

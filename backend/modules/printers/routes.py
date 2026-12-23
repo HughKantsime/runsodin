@@ -39,6 +39,7 @@ from modules.printers import (  # noqa: E402
     routes_visit,
     routes_reservations,
     routes_maintenance_state,
+    routes_availability,
     routes_filament_check,
     routes_integrations,
     routes_discovery,
@@ -61,6 +62,7 @@ router.include_router(routes_dispatch_recovery.router)
 router.include_router(routes_start_next.router)
 router.include_router(routes_visit.router)
 router.include_router(routes_maintenance_state.router)
+router.include_router(routes_availability.router)
 router.include_router(routes_filament_check.router)
 router.include_router(routes_integrations.router)
 router.include_router(routes_discovery.router)

@@ -15,6 +15,7 @@ import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotLabel from './SlotLabel'
+import { waitingTime } from '../jobs/waitingLine'
 import MaintenanceBanner from './MaintenanceBanner'
 import { SupportLevelBadge, ExperimentalOptIn } from './SupportLevel'
 import { useState, useEffect, useRef, type DragEvent } from 'react'
@@ -154,9 +155,11 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
 }
 
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
-  const { t } = useTranslation()
+  const { t, formatLocale } = useTranslation()
   const foundry = useFoundry()
   const rack = isRackPrinter(printer)
+  const outsideHours = printer.availability?.available === false
+  const availableFrom = outsideHours && printer.availability.until && waitingTime(printer.availability.until, formatLocale)
   const inlineControls = !foundry && (needsYou(printer)
     ? <FaultActions printer={printer} />
     : controlActivity(printer) && <PrintControls printer={printer} inline />)
@@ -262,6 +265,9 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           </div>
           <div className="min-w-0">
             <MaintenanceBanner printerId={printer.id} maintenance={printer.maintenance ?? null} />
+            {outsideHours && <p className="text-xs text-[var(--brand-text-secondary)]">
+              {availableFrom ? t('availability.from', { time: availableFrom }) : t('availability.outside')}
+            </p>}
             <h3 className="font-display font-semibold text-base md:text-lg truncate">{printer.nickname || printer.name}</h3>
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs md:text-sm text-[var(--brand-text-muted)] [overflow-wrap:anywhere]">{printer.model || t('card.model')}</span>

@@ -104,12 +104,14 @@ def start(db, printer, user, data, *, background=False):
             conflict = calendar.start_conflict(db, printer_id, requested, now, hours)
             if conflict:
                 raise HTTPException(409, calendar.manual_message(db, conflict, now))
-    suggestion = next_suggestion(db, printer, visible=visible, actor=user, order=order)
+    suggestion = next_suggestion(db, printer, visible=visible, actor=user, order=order, at=now.replace(tzinfo=timezone.utc))
     if suggestion['job_id'] != data.suggested_job_id or suggestion['fingerprint'] != data.suggestion_fingerprint:
         raise HTTPException(409, {'message': 'Suggestion changed. Review the new suggestion.', 'suggestion': suggestion})
     record = {'actor': principal(user), 'printer_id': printer_id, 'job_id': data.suggested_job_id,
               'fingerprint': data.suggestion_fingerprint, 'attestation': data.attestation or 'owner_in_app',
               'result': {'success': False, 'state': 'preparing', 'job_id': data.suggested_job_id, 'request_id': str(data.request_id)}}
+    if suggestion.get('availability_notice'):
+        record['result']['availability_notice'] = suggestion['availability_notice']
     from core.audit_actor_handoff import capture_request_actor
     actor = capture_request_actor(db) if background else None
     facts = admission_facts(db, data.suggested_job_id, printer_id)
@@ -199,6 +201,8 @@ def _finish(db, printer_id, user, data, key, record, guard):
             success, message = dispatch_job(printer_id, data.suggested_job_id)
         result = {'success': success, 'message': message, 'job_id': data.suggested_job_id,
                   'request_id': str(data.request_id), 'state': 'dispatched' if success else 'refused'}
+        if success and record['result'].get('availability_notice'):
+            result['availability_notice'] = record['result']['availability_notice']
         if not success and refusal.get('code'):
             result['code'] = refusal['code']
     except Exception:

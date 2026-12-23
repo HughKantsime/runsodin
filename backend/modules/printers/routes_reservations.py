@@ -32,11 +32,18 @@ class ReservationInput(BaseModel):
         return self
 
 
+def require_calendar():
+    access = bookings.mode()
+    if access is None:
+        require_feature("maintenance")
+    return access
+
+
 @router.get("/printers/reservations", response_model=list[bookings.ReservationView])
 def list_reservations(start: datetime = Query(alias="from"), end: datetime = Query(alias="to"),
                       db: Session = Depends(get_db),
                       current_user=Depends(require_role("viewer", scope="read:printers"))):
-    require_feature("print_quotas")
+    require_calendar()
     if bookings.utc(start) >= bookings.utc(end):
         raise HTTPException(422, "Choose an end after the start.")
     query = select(Printer.id)
@@ -76,11 +83,14 @@ def check_holder(db, body, actor):
 @router.post("/printers/{printer_id}/reservations", status_code=201, response_model=bookings.ReservationView)
 def create_reservation(printer_id: int, body: ReservationInput, db: Session = Depends(get_db),
                        current_user=Depends(require_role("operator", scope="write:printers"))):
-    require_feature("print_quotas")
+    if body.reserved_for_user_id is not None or body.org_id is not None:
+        require_feature("print_quotas")
+    else:
+        require_calendar()
     lock_printer(db, printer_id, current_user)
     check_holder(db, body, current_user)
     start, end = bookings.utc(body.starts_at), bookings.utc(body.ends_at)
-    if bookings.read_windows(db, [printer_id], start, end):
+    if bookings.windows(db, [printer_id], start, end):
         raise HTTPException(409, "This printer already has a reservation during that time.")
     row = PrinterReservation(**body.model_dump(exclude={"starts_at", "ends_at"}), printer_id=printer_id,
                              starts_at=start, ends_at=end, created_at=datetime.now(timezone.utc).replace(tzinfo=None),
@@ -96,13 +106,15 @@ def create_reservation(printer_id: int, body: ReservationInput, db: Session = De
 @router.delete("/printers/reservations/{reservation_id}")
 def cancel_reservation(reservation_id: int, db: Session = Depends(get_db),
                        current_user=Depends(require_role("viewer", scope="write:printers"))):
-    require_feature("print_quotas")
+    access = require_calendar()
     r = PrinterReservation
-    printer_id = db.scalar(select(r.printer_id).where(r.id == reservation_id))
+    table = bookings.reservations
+    query = bookings.reservation_query(access).where(table.c.id == reservation_id)
+    printer_id = db.scalar(query.with_only_columns(table.c.printer_id))
     if printer_id is None:
         raise HTTPException(404, "Reservation not found.")
     lock_printer(db, printer_id, current_user, "Reservation not found.")
-    row = db.execute(bookings.reservation_query().where(bookings.reservations.c.id == reservation_id)).first()
+    row = db.execute(query).first()
     if row is None:
         raise HTTPException(404, "Reservation not found.")
     if not bookings.can_cancel(row, current_user):

@@ -1,16 +1,15 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Plus, Trash2, Save, CheckCircle, Copy } from 'lucide-react'
+import { CalendarClock, Plus, Trash2, Save, CheckCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { config as configApi } from '../../api'
-import type { AppConfig, AttendedHoursConfig, AttendedHoursDay, AttendedHoursPatch } from '../../api/system'
+import type { AppConfig, AttendedHoursConfig, AttendedHoursPatch } from '../../api/system'
 import { getCurrentUser } from '../../permissions'
 import { Button } from '../ui'
-import { ATTENDED_DAYS, WEEKDAY_KEYS, normalizeAttendedHours } from '../../utils/attendedHours'
+import { localizedDays, MAX_WINDOWS_PER_DAY, normalizeAttendedHours } from '../../utils/attendedHours'
 import { farmWindow } from '../../utils/farmTime'
-
-const MAX_WINDOWS_PER_DAY = 4
+import WeeklyHoursEditor from '../common/WeeklyHoursEditor'
 
 function formatOneOffRange(start: string, end: string, zone: string, locale?: string) {
   const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short',
@@ -32,11 +31,7 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
       document.getElementById('settings-attended-hours')?.scrollIntoView()
     }
   }, [])
-  const weekday = new Intl.DateTimeFormat(t.locale, { weekday: 'long', timeZone: 'UTC' })
-  // ATTENDED_DAYS starts on Monday, as did January 2024.
-  const days = ATTENDED_DAYS.map(({ key }, index) => ({
-    key, label: weekday.format(Date.UTC(2024, 0, 1 + index)),
-  }))
+  const days = localizedDays(t.locale)
   const queryClient = useQueryClient()
   const principal = getCurrentUser()
   const canEdit = principal?.role === 'admin' && principal?.group_id == null
@@ -79,30 +74,6 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
 
   const setWeekly = (days: Partial<AttendedHoursConfig['weekly']>) =>
     setDraft(prev => ({ ...prev, weekly: { ...prev.weekly, ...days } }))
-  const updateWindow = (day: AttendedHoursDay, index: number, endIdx: 0 | 1, value: string) => {
-    const windows = form.weekly[day].map(([start, end], i): [string, string] =>
-      i !== index ? [start, end] : endIdx === 0 ? [value, end] : [start, value])
-    setWeekly({ [day]: windows })
-  }
-
-  const addWindow = (day: AttendedHoursDay) => {
-    const existing = form.weekly[day]
-    if (existing.length >= MAX_WINDOWS_PER_DAY) return
-    const next: [string, string] = existing.length ? ['18:00', '20:00'] : ['09:00', '17:00']
-    setWeekly({ [day]: [...existing, next] })
-  }
-
-  const removeWindow = (day: AttendedHoursDay, index: number) =>
-    setWeekly({ [day]: form.weekly[day].filter((_, i) => i !== index) })
-
-  const copyToWeekdays = () => {
-    const source = WEEKDAY_KEYS.map(day => form.weekly[day]).find(windows => windows.length) || []
-    const weekly: Partial<AttendedHoursConfig['weekly']> = {}
-    for (const day of WEEKDAY_KEYS) {
-      if (JSON.stringify(form.weekly[day]) !== JSON.stringify(source)) weekly[day] = source
-    }
-    setWeekly(weekly)
-  }
 
   const exceptionMutation = useMutation({
     mutationFn: ({ kind, entry, remove }: { kind: 'visits' | 'away'; entry: { start: string; end: string }; remove: boolean }) =>
@@ -207,86 +178,7 @@ export default function AttendedHoursSetting({ config }: { config?: AppConfig })
         {t('attendance.weekly_hours_use_the_farm_time_zone', { zone: effectiveZone || '', limit: MAX_WINDOWS_PER_DAY })}
       </p>
 
-      {/* Weekly grid */}
-      <div className="mb-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <h3 className="text-sm font-semibold text-[var(--brand-text-primary)]">{t('attendance.weekly_hours')}</h3>
-          {canEdit && (
-            <button
-              type="button"
-              onClick={copyToWeekdays}
-              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] hover:border-[var(--brand-primary)] text-[var(--brand-text-secondary)]"
-            >
-              <Copy size={12} /> {t('attendance.copy_to_weekdays')}
-            </button>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          {days.map(({ key, label }) => {
-            const windows = form.weekly[key]
-            return (
-              <div
-                key={key}
-                data-testid={`attended-day-${key}`}
-                className="flex flex-col sm:flex-row sm:items-start gap-2 p-2.5 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-content-bg)]/50"
-              >
-                <div className="w-24 shrink-0 text-sm font-medium pt-1">{label}</div>
-                <div className="flex-1 flex flex-wrap items-center gap-2">
-                  {windows.length === 0 && (
-                    <span className="text-xs text-[var(--brand-text-muted)] py-1">{t('attendance.unattended_all_day')}</span>
-                  )}
-                  {windows.map(([start, end], idx) => (
-                    <div key={`${key}-${idx}`} className="flex flex-wrap items-center gap-1.5 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1">
-                      <input
-                        type="time"
-                        aria-label={t('attendance.label_window_index_start', { label, index: idx + 1 })}
-                        disabled={!canEdit}
-                        value={start}
-                        onChange={e => updateWindow(key, idx, 0, e.target.value)}
-                        className="bg-transparent text-sm text-[var(--brand-text-primary)]"
-                      />
-                      <span className="text-xs text-[var(--brand-text-muted)]">{t('service.to')}</span>
-                      <input
-                        type="time"
-                        aria-label={t('attendance.label_window_index_end', { label, index: idx + 1 })}
-                        disabled={!canEdit || end === '24:00'}
-                        value={end === '24:00' ? '00:00' : end}
-                        onChange={e => updateWindow(key, idx, 1, e.target.value)}
-                        className="bg-transparent text-sm text-[var(--brand-text-primary)]"
-                      />
-                      <label className="text-xs">
-                        <input type="checkbox" checked={end === '24:00'} disabled={!canEdit}
-                          onChange={e => updateWindow(key, idx, 1, e.target.checked ? '24:00' : '23:59')} /> {t('attendance.until_midnight')}
-                      </label>
-                      {canEdit && (
-                        <button
-                          type="button"
-                          aria-label={t('attendance.remove_label_window_index', { label, index: idx + 1 })}
-                          onClick={() => removeWindow(key, idx)}
-                          className="p-1 text-[var(--brand-text-muted)] hover:text-red-400"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {canEdit && windows.length < MAX_WINDOWS_PER_DAY && (
-                    <button
-                      type="button"
-                      onClick={() => addWindow(key)}
-                      aria-label={t('attendance.add_window_for_label', { label })}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md border border-dashed border-[var(--brand-card-border)] text-[var(--brand-text-secondary)] hover:border-[var(--brand-primary)]"
-                    >
-                      <Plus size={12} /> {t('attendance.add_window')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
+      <WeeklyHoursEditor idPrefix="attended" value={form.weekly} onChange={setWeekly} disabled={!canEdit} />
 
       {/* One-off visits and absences */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">

@@ -235,11 +235,11 @@ def _ordered_groups(conn, groups, now, order):
                                 printer_id=pid, bed_clear_minutes=clear_times.get(pid))
 
 
-def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False, order=None):
+def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, display=False, order=None, schedules=None):
     """Order eligible work separately per printer. Reservations affect starts, not the floor."""
     from collections import defaultdict
     from sqlalchemy import bindparam, text
-    from core import printer_reservations as calendar
+    from core import printer_availability, printer_reservations as calendar
     from core.controlled_parts import refused_dispatch_jobs
     from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
     from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_waiting_for_printers, row_duration
@@ -247,6 +247,8 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
 
     now = now or not_before.now_utc()
     reservations = {} if display else calendar.windows(conn, printer_ids, now)
+    if schedules is None:
+        schedules = {} if display else printer_availability.load(conn, printer_ids, now, now)
     rows = conn.execute(
         text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant order and selected file fragments; values are bound
             f"""
@@ -271,7 +273,7 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
         ORDER BY {QUEUE_ORDER_SQL}
         """).bindparams(bindparam('pids', expanding=True), bindparam('reserved', expanding=True)),
         {"pids": list(printer_ids), "deferred": deferred, "now": not_before.sql_cutoff(now, conn.dialect.name),
-         "reserved": list(reservations)},
+         "reserved": list(reservations.keys() | schedules.keys())},
     ).all()
     members = calendar.memberships(conn, rows) if reservations else {}
     refused = refused_dispatch_jobs(conn, rows)
@@ -283,10 +285,13 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
         if gate not in (None, "not_before") or row.id in refused:
             continue
         windows = reservations.get(row.printer_id)
-        reserved = windows and calendar.job_conflict(
-            windows, row, members, now, order.print_plan.hours(row.printer_id, row_duration(row)))
+        schedule = schedules.get(row.printer_id)
+        hours = order.print_plan.hours(row.printer_id, row_duration(row)) if windows or schedule else None
+        reserved = windows and calendar.job_conflict(windows, row, members, now, hours)
+        outside = schedule and printer_availability.refusal(
+            schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
         # Deferred picks only retain the idle retry marker. Replay makes a fresh normal pick.
-        if bool(gate or reserved) == deferred:
+        if bool(gate or reserved or outside) == deferred:
             eligible[row.printer_id].append(row)
 
     heads = {}
@@ -313,8 +318,8 @@ def _preview_ids(groups):
     return picks
 
 
-def preview_jobs(conn, printer_ids, *, order=None, now=None):
-    candidates, _ = _candidates_by_printer(conn, printer_ids, order=order, now=now)
+def preview_jobs(conn, printer_ids, *, order=None, now=None, schedules=None):
+    candidates, _ = _candidates_by_printer(conn, printer_ids, order=order, now=now, schedules=schedules)
     return _preview_ids(candidates)
 
 

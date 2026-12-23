@@ -19,7 +19,7 @@ export function useTimelineMove(onError?: (error: Error) => void) {
   return useMutation({
     mutationFn: ({ jobId, printerId, scheduledStart }: Move) => jobActions.move(jobId, printerId, scheduledStart),
     onError,
-    onSuccess: async (_, { jobId, scheduledStart }) => {
+    onSuccess: async (result, { jobId, scheduledStart }) => {
       const refreshed = client.invalidateQueries({ queryKey: ['timeline'] })
       client.invalidateQueries({ queryKey: ['jobs'] })
       client.invalidateQueries({ queryKey: ['job', jobId] })
@@ -27,6 +27,7 @@ export function useTimelineMove(onError?: (error: Error) => void) {
       const zone = farm?.farm_timezone_effective?.zone
       const start = new Date(scheduledStart)
       toast.success(zone ? t('planner.moved_job_to', { value: farmWallMinute(start, zone).replace('T', ' '), other: zoneShortName(zone, start) }) : t('planner.moved_job'))
+      if (result.availability_notice) toast(t('availability.notice'), { icon: '⚠️' })
       await refreshed
     },
   })

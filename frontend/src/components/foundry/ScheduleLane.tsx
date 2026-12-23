@@ -15,7 +15,7 @@ import DetailDrawer from '../shared/DetailDrawer'
 import { useTimelineDetail } from '../jobs/useTimelineDetail'
 import BlockDetail from '../jobs/TimelineJobDetail'
 import AddVisitControl from '../jobs/AddVisitControl'
-import { unattendedRanges } from '../../utils/attendedHours'
+import { timelineBands, type TimelineBand } from '../../utils/attendedHours'
 
 export type LaneBlock = { key: string; name: string; start?: number; end?: number; kind: 'printing' | 'queued' | 'waiting'; slot?: TimelineSlot; deadlineState?: 'late' | 'tight' | null }
 export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: PrintJob[], queue: Job[], now: number, unnamed?: string): LaneBlock[] {
@@ -77,7 +77,7 @@ export function jobsWithinReach(groups: ReturnType<typeof layoutLane>, x: number
     .flatMap(({ group }) => group.blocks)
 }
 
-export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBands = [], calendar, onSelect }: { calendar?: TimelineResponse; unattendedBands?: { left: number; width: number }[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
+export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], calendar, onSelect }: { calendar?: TimelineResponse; bands?: TimelineBand[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
   const { t, formatLocale } = useTranslation()
   function blockDescription(block: LaneBlock) {
     const timing = hasTime(block)
@@ -133,7 +133,7 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
         onClick={event => open(atPointer(event.clientX))}
         onPointerMove={event => setReachable(atPointer(event.clientX).length > 0)}
         onPointerLeave={() => setReachable(false)}>
-        {unattendedBands.map((band, idx) => <div key={`unattended-${idx}`} data-testid="unattended-band" className="f-unattended-band" style={{ left: `${band.left}%`, width: `${band.width}%` }} />)}
+        {bands.map((band, idx) => <div key={`${band.kind}-${idx}`} data-testid={`${band.kind}-band`} className="f-unattended-band" style={{ left: `${band.left}%`, width: `${band.width}%` }} />)}
         {groups.filter(g => !g.unknown).map(renderTarget)}
         {calendar?.reservations_enabled && <ReservationLane data={calendar} printer={printer} start={start} end={start + hours * 3600000} />}
       </div>
@@ -217,12 +217,7 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
   const query = useQuery({ queryKey: ['timeline', 'foundry', start, hours], queryFn: () => timeline.get(new Date(start).toISOString(), hours / 24), refetchInterval: 30000 })
   const zone = rangeControl && query.data?.reservations_enabled ? query.data.farm_timezone : undefined
   const attendedEnabled = query.data?.attended_hours_enabled === true
-  const unattendedBands = attendedEnabled
-    ? unattendedRanges(start, start + hours * 3600000, query.data.attended_windows || []).map(({ startMs, endMs }) => ({
-        left: ((startMs - start) / (hours * 3600000)) * 100,
-        width: ((endMs - startMs) / (hours * 3600000)) * 100,
-      }))
-    : []
+  const bandsFor = timelineBands(query.data, start, start + hours * 3600000, 100)
   const lanes = printers.map(printer => ({ printer, blocks: laneBlocks(printer, query.data?.slots || [], prints, queue, now, t('common.unnamed_print')) }))
   const unknownCount = Math.max(0, ...lanes.map(lane => lane.blocks.filter(block => !hasTime(block)).length))
   const unknownWidth = unknownCount ? `min(${pocketWidth}px, var(--unknown-cap, 148px))` : '0px'
@@ -254,11 +249,11 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
             {hours > 24 && midnightTicks(start, hours, zone).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}
             <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>{t('lane.now')}</span></div>
           </div>
-          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} calendar={rangeControl ? query.data : undefined} start={start} hours={hours} unattendedBands={unattendedBands} onSelect={block => detail.open(block, chart.current)} />)}
+          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} calendar={rangeControl ? query.data : undefined} start={start} hours={hours} bands={bandsFor(printer.id)} onSelect={block => detail.open(block, chart.current)} />)}
         </div>
       </div></div>{!printers.length && <p>{t('floor.empty')}</p>}
     </>}
-    <p className="f-legend"><span>{t('lane.legend')}{attendedEnabled ? ` · ${t('lane.unattended')}` : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">{t('lane.unset')}</span></>}</p>
+    <p className="f-legend"><span>{t('lane.legend')}{attendedEnabled ? ` · ${t('lane.unattended')}` : ''}{query.data?.unavailable?.length ? ` · ${t('availability.outside')}` : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">{t('lane.unset')}</span></>}</p>
     <DetailDrawer open={!!selected} onClose={detail.close} title={selected ? displayName(selected, t('common.unnamed_print')) : t('lane.details')}>{selected && <BlockDetail block={selected} printers={printers} onMoved={detail.onMoved} attendedEnabled={attendedEnabled} />}</DetailDrawer>
   </section>
 }

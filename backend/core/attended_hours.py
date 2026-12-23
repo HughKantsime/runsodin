@@ -20,27 +20,25 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 from core.models import SystemConfig
+from core.weekly_windows import (
+    DAYS, MAX_WINDOWS_PER_DAY, as_utc as _as_utc, local_wall_to_utc,
+    merge_intervals as _merge_intervals, validate_weekly, weekly_intervals,
+)
 
 log = logging.getLogger("odin.scheduler")
 
 ATTENDED_HOURS_KEY = "attended_hours"
-DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_BED_CLEAR_MINUTES = 5
 MAX_BED_CLEAR_MINUTES = 120
-MAX_WINDOWS_PER_DAY = 4
 MAX_ONE_OFF_ENTRIES = 200
 NEXT_ATTENDED_HORIZON_DAYS = 14
-
-_TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
-
 
 def default_attended_hours() -> dict[str, Any]:
     """Default disabled attended-hours payload."""
@@ -51,28 +49,6 @@ def default_attended_hours() -> dict[str, Any]:
         "away": [],
         "bed_clear_minutes": DEFAULT_BED_CLEAR_MINUTES,
     }
-
-
-def _as_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _parse_hhmm(value: Any, *, allow_24: bool = False) -> tuple[int, int]:
-    if not isinstance(value, str):
-        raise ValueError("Time must be HH:MM (for example 09:00).")
-    raw = value.strip()
-    if allow_24 and raw == "24:00":
-        return 24, 0
-    m = _TIME_RE.match(raw)
-    if not m:
-        raise ValueError("Invalid time format. Use HH:MM in 24-hour time (for example 09:00).")
-    return int(m.group(1)), int(m.group(2))
-
-
-def _format_hhmm(h: int, m: int) -> str:
-    return f"{h:02d}:{m:02d}"
 
 
 class MissingTimeOffset(ValueError):
@@ -110,55 +86,6 @@ def _resolve_zone(zone_name: str | None) -> timezone | ZoneInfo:
     except Exception:
         log.warning("Attended hours: unknown time zone %r; falling back to UTC", zone_name)
         return timezone.utc
-
-
-def local_wall_to_utc(day: date, hour: int, minute: int, tz: timezone | ZoneInfo) -> datetime:
-    """Convert a local wall time on ``day`` in ``tz`` to an aware UTC instant, DST-safely.
-
-    - Normal times map to their exact UTC instant.
-    - Fall-back ambiguous times map to their first occurrence (fold=0).
-    - Spring-forward non-existent times (e.g. 02:30 when 02:00 jumps to 03:00) map to the
-      exact transition instant when the local clock first reaches or passes that time.
-    """
-    if hour == 24 and minute == 0:
-        day = day + timedelta(days=1)
-        hour, minute = 0, 0
-    if tz is timezone.utc:
-        return datetime(day.year, day.month, day.day, hour, minute, tzinfo=timezone.utc)
-
-    dt0 = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz, fold=0)
-    u0 = dt0.astimezone(timezone.utc)
-    rt0 = u0.astimezone(tz)
-    if (rt0.year, rt0.month, rt0.day, rt0.hour, rt0.minute) == (day.year, day.month, day.day, hour, minute):
-        return u0
-
-    # Spring-forward gap: dt0 uses the pre-transition offset (later UTC), dt1 uses the
-    # post-transition offset (earlier UTC). Binary-search the transition instant in [u1, u0].
-    u1 = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz, fold=1).astimezone(timezone.utc)
-    lo, hi = (u1, u0) if u1 < u0 else (u0, u1)
-    lo_offset = lo.astimezone(tz).utcoffset()
-    while (hi - lo).total_seconds() > 1:
-        mid = lo + (hi - lo) / 2
-        if mid.astimezone(tz).utcoffset() == lo_offset:
-            lo = mid
-        else:
-            hi = mid
-    return hi.replace(microsecond=0)
-
-
-def _merge_intervals(intervals: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
-    cleaned = [(s, e) for s, e in intervals if s < e]
-    if not cleaned:
-        return []
-    cleaned.sort(key=lambda pair: (pair[0], pair[1]))
-    merged = [cleaned[0]]
-    for start, end in cleaned[1:]:
-        prev_start, prev_end = merged[-1]
-        if start <= prev_end:
-            merged[-1] = (prev_start, max(prev_end, end))
-        else:
-            merged.append((start, end))
-    return merged
 
 
 def _subtract_intervals(
@@ -207,43 +134,7 @@ def validate_attended_hours(raw: Any, *, now: datetime | None = None) -> dict[st
     if isinstance(bed_clear, bool) or not isinstance(bed_clear, int) or not (0 <= bed_clear <= MAX_BED_CLEAR_MINUTES):
         raise ValueError(f"bed_clear_minutes must be a whole number from 0 to {MAX_BED_CLEAR_MINUTES}.")
 
-    raw_weekly = raw.get("weekly")
-    if raw_weekly is None:
-        raw_weekly = {}
-    if not isinstance(raw_weekly, dict):
-        raise ValueError("weekly must be an object keyed by mon..sun.")
-    bad_days = set(raw_weekly) - set(DAYS)
-    if bad_days:
-        raise ValueError(f"Unknown weekday keys: {', '.join(sorted(bad_days))}")
-
-    weekly: dict[str, list[list[str]]] = {}
-    for day in DAYS:
-        day_windows = raw_weekly.get(day, [])
-        if day_windows is None:
-            day_windows = []
-        if not isinstance(day_windows, list):
-            raise ValueError(f"weekly.{day} must be a list of [start, end] windows.")
-        if len(day_windows) > MAX_WINDOWS_PER_DAY:
-            raise ValueError(f"At most {MAX_WINDOWS_PER_DAY} windows are allowed per day ({day}).")
-        normalized_day: list[list[str]] = []
-        for win in day_windows:
-            if not isinstance(win, (list, tuple)) or len(win) != 2:
-                raise ValueError(f"Each window in weekly.{day} must be [start, end].")
-            sh, sm = _parse_hhmm(win[0], allow_24=False)
-            eh, em = _parse_hhmm(win[1], allow_24=True)
-            if (sh, sm) >= (eh, em):
-                raise ValueError(
-                    f"Window {win[0]}–{win[1]} on {day} must end after it starts (split overnight windows across two days)."
-                )
-            normalized_day.append([_format_hhmm(sh, sm), _format_hhmm(eh, em)])
-        normalized_day.sort(key=lambda pair: (pair[0], pair[1]))
-        merged = []
-        for start, end in normalized_day:
-            if merged and start <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end])
-        weekly[day] = merged
+    weekly = validate_weekly(raw.get("weekly"))
 
     cutoff = _as_utc(now) if now is not None else datetime.now(timezone.utc)
 
@@ -312,30 +203,7 @@ def attended_intervals(
     tz = _resolve_zone(zone_name)
     weekly = config.get("weekly") if isinstance(config.get("weekly"), dict) else {}
 
-    first_day = (start_utc.astimezone(tz).date()) - timedelta(days=1)
-    last_day = (end_utc.astimezone(tz).date()) + timedelta(days=1)
-
-    weekly_spans: list[tuple[datetime, datetime]] = []
-    day = first_day
-    while day <= last_day:
-        day_key = DAYS[day.weekday()]
-        for win in weekly.get(day_key, ()) or ():
-            if not isinstance(win, (list, tuple)) or len(win) != 2:
-                continue
-            try:
-                sh, sm = _parse_hhmm(win[0], allow_24=False)
-                eh, em = _parse_hhmm(win[1], allow_24=True)
-            except ValueError:
-                continue
-            if (sh, sm) >= (eh, em):
-                continue
-            s_utc = local_wall_to_utc(day, sh, sm, tz)
-            e_utc = local_wall_to_utc(day, eh, em, tz)
-            if s_utc < e_utc and e_utc > start_utc and s_utc < end_utc:
-                weekly_spans.append((s_utc, e_utc))
-        day += timedelta(days=1)
-
-    weekly_merged = _merge_intervals(weekly_spans)
+    weekly_merged = weekly_intervals(weekly, start_utc, end_utc, tz)
     away_spans = _one_off_intervals(config.get("away"))
     after_away = _subtract_intervals(weekly_merged, away_spans)
     visit_spans = [

@@ -179,6 +179,9 @@ POST027_RAW_TABLES = {
         "timelapse_removal_confirmations": frozenset("id root_device root_inode live_inode live_uid live_gid live_mode locks_inode actor_id confirmed_at superseded_at pending".split()),
     },
     "python:105-pctg": {},  # Enum label only.
+    "python:106-printer-availability": {
+        "printer_availability": frozenset("printer_id enabled runs_past_end weekly updated_at updated_by".split()),
+    },
     "python:100-library-folders": {
         "library_folders": frozenset("id name relpath org_id excludes created_at updated_at".split()),
         "library_folder_files": frozenset("id folder_id relpath print_file_id size mtime_ns added_at".split()),

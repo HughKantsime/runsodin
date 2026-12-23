@@ -31,7 +31,8 @@ export default function StartNextPanel({ printerId, active = true, children, vis
       }
       const status = Object.prototype.hasOwnProperty.call(labels, result.state) ? labels[result.state] : result.state
       if (result.success) {
-        setNotice(withColorWarnings(status, result.color_warnings))
+        const message = withColorWarnings(status, result.color_warnings)
+        setNotice(result.availability_notice ? `${message} ${t('availability.notice')}` : message)
         setConfirmed(null)
       } else {
         setError(result.message ? dispatchFailure(result.message, t) : status || t('start.error'))
@@ -54,6 +55,7 @@ export default function StartNextPanel({ printerId, active = true, children, vis
   const rackPreview = next?.inputs?.rack_preview
   return <>
       {visitJobId === undefined && next&&<p>{next.job_id ? t('start.next', { id: next.job_id, reason: next.reason }) : t('floor.next', { name: next.reason })} · {filament}</p>}
+      {next?.availability_notice && <p>{t('availability.notice')}</p>}
       {rackPreview && <RackSlotPreview preview={rackPreview} />}
       {visitJobId === undefined && next?.load?.map((v,i)=><p key={i}>{t('start.load', { material: materialLabel(v.material), color: v.color, slot: v.slot })}</p>)}
     {children}

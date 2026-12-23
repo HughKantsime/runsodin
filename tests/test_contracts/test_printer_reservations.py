@@ -191,6 +191,86 @@ def test_routes_scope_tier_audit_and_cancellation(review_db, signed_license):
 
 
 @both
+def test_maintenance_access_and_license_changes(review_db, signed_license):
+    from modules.jobs.scheduler_routes import get_timeline
+
+    db = review_db
+    signed_license(tier="education", features=["print_quotas"])
+    person = routes.create_reservation(9, body(reserved_for_user_id=1), db, ADMIN)
+    org = routes.create_reservation(9, body(NOW+HOUR, NOW+2*HOUR, org_id=1), db, ADMIN)
+    assert get_timeline(NOW, 1, ADMIN, db).reservations_mode == "all"
+
+    signed_license(tier="pro", features=["maintenance"])
+    with pytest.raises(HTTPException) as error:
+        routes.create_reservation(9, body(), db, {"id": 1, "role": "operator", "group_id": 1})
+    assert error.value.status_code == 403
+    db.rollback()
+    for holder in ({"reserved_for_user_id": 1}, {"org_id": 1}):
+        with pytest.raises(HTTPException) as error:
+            routes.create_reservation(9, body(**holder), db, ADMIN)
+        assert error.value.status_code == 403
+        assert error.value.headers["X-ODIN-License-Feature"] == "print_quotas"
+    assert calendar.windows(db, [9], NOW) == {}
+    for hidden in (person, org):
+        with pytest.raises(HTTPException) as error:
+            routes.cancel_reservation(hidden["id"], db, ADMIN)
+        assert error.value.status_code == 404
+
+    saved = routes.create_reservation(9, body(note="Service"), db, ADMIN)
+    assert saved["holder"] == "maintenance"
+    assert routes.list_reservations(NOW, NOW+2*HOUR, db, ADMIN) == [saved]
+    timeline = get_timeline(NOW, 1, ADMIN, db)
+    assert timeline.reservations_enabled and timeline.reservations_mode == "maintenance"
+    assert [row.id for row in timeline.reservations] == [saved["id"]]
+
+    signed_license(tier="community", features=[])
+    assert not calendar.enabled()
+    assert calendar.windows(db, [9], NOW) == {}
+    assert calendar.calendar(db, [9], NOW, NOW+2*HOUR, ADMIN) == []
+    timeline = get_timeline(NOW, 1, ADMIN, db)
+    assert not timeline.reservations_enabled and timeline.reservations_mode is None and not timeline.reservations
+    with pytest.raises(HTTPException) as error:
+        routes.cancel_reservation(saved["id"], db, ADMIN)
+    assert error.value.status_code == 403
+    with pytest.raises(HTTPException) as error:
+        routes.create_reservation(9, body(), db, ADMIN)
+    assert error.value.status_code == 403
+    signed_license(tier="pro", features=["maintenance"])
+    assert routes.list_reservations(NOW, NOW+2*HOUR, db, ADMIN) == [saved]
+    assert routes.cancel_reservation(saved["id"], db, ADMIN) == {"status": "cancelled"}
+    assert not calendar.windows(db, [9], NOW)
+    signed_license(tier="enterprise", features=[])
+    assert [row.id for row in calendar.windows(db, [9], NOW)[9]] == [person["id"], org["id"]]
+
+
+@both
+def test_maintenance_blocks_planning_automatic_and_person_starts(review_db, queue, signed_license, monkeypatch):
+    db = review_db
+    signed_license(tier="pro", features=["maintenance"])
+    set_farm_timezone(db, "UTC")
+    monkeypatch.setattr(not_before, "now_utc", lambda: calendar.utc(NOW))
+    queue.gcode_state = "IDLE"
+    queue.last_seen = calendar.utc(NOW)
+    db.execute(text("UPDATE jobs SET target_type='specific',target_filter='201' WHERE printer_id=201"))
+    db.commit()
+    routes.create_reservation(201, body(), db, ADMIN)
+    request = SimpleNamespace(request_id=uuid4(), bed_clear_confirmed=True, suggested_job_id=202)
+    with pytest.raises(HTTPException) as error:
+        start(db, queue, ADMIN, request)
+    assert (error.value.status_code, error.value.detail) == (409, "This printer is reserved for maintenance until 16:00.")
+    result = Scheduler().run(db, start_date=NOW)
+    assert {a.job_id for a in result.assignments} >= {201, 202, 203}, result.errors
+    assert all(calendar.utc(db.get(Job, i).scheduled_start) >= calendar.utc(NOW+HOUR) for i in (201, 202, 203))
+    assert add_waiting_reasons(db, [db.get(Job, 202)], ADMIN, now=NOW)[0].waiting_reason["code"] == "printer_reserved"
+    with db.get_bind().connect() as conn:
+        assert _get_next_scheduled_job(201, now=NOW, connection=conn) is None
+        assert _get_next_scheduled_job(201, now=NOW, connection=conn, deferred=True)
+        assert _get_next_scheduled_job(201, now=NOW+HOUR, connection=conn)
+        signed_license(tier="community", features=[])
+        assert _get_next_scheduled_job(201, now=NOW, connection=conn)
+
+
+@both
 def test_concurrent_overlap_and_adjacent_windows(review_db):
     engine = review_db.get_bind()
     barrier = Barrier(2)
@@ -293,7 +373,9 @@ def test_housekeeping_preserves_ended_and_cancelled_reservations(review_db, monk
 
 
 @both
-def test_dispatch_admission_refuses_overnight_booking(review_db, queue, monkeypatch):
+@pytest.mark.parametrize("holder", ["student", "maintenance"])
+def test_dispatch_admission_refuses_overnight_booking(review_db, queue, monkeypatch, signed_license, holder):
+    from modules.printers import dispatch
     from modules.printers.dispatch_admission import _check_attempt
     from modules.printers.dispatch_loading import _load_job
     db = review_db
@@ -301,14 +383,20 @@ def test_dispatch_admission_refuses_overnight_booking(review_db, queue, monkeypa
     # 23:30 and 01:30 on different local dates, both on Tuesday in UTC.
     at = NOW + 13.5*HOUR
     monkeypatch.setattr(not_before, "now_utc", lambda: calendar.utc(at))
-    routes.create_reservation(201, body(at, at+2*HOUR, reserved_for_user_id=1), db, ADMIN)
+    if holder == "maintenance":
+        signed_license(tier="pro", features=["maintenance"])
+    routes.create_reservation(201, body(at, at+2*HOUR, reserved_for_user_id=1 if holder == "student" else None), db, ADMIN)
     with db.get_bind().connect() as conn:
         job = _load_job(202, connection=conn)
-    result = _check_attempt(db.get_bind(), token="a"*32, job=job,
-        creds={"api_type": "moonraker", "ip": "127.0.0.1", "is_active": True}, key=b"x"*32,
-        payload_sha256="a"*64, transport_filename="queue.gcode", power_accepted=True, already_admitted=False)
+    marker = dispatch._automatic.set("idle" if holder == "maintenance" else None)
+    try:
+        result = _check_attempt(db.get_bind(), token="a"*32, job=job,
+            creds={"api_type": "moonraker", "ip": "127.0.0.1", "is_active": True}, key=b"x"*32,
+            payload_sha256="a"*64, transport_filename="queue.gcode", power_accepted=True, already_admitted=False)
+    finally:
+        dispatch._automatic.reset(marker)
     assert not result.admitted
-    assert result.reason == "This printer is reserved for student until Tue Feb 9, 01:30."
+    assert result.reason == f"This printer is reserved for {holder} until Tue Feb 9, 01:30."
     assert add_waiting_reasons(db, [db.get(Job, 202)], ADMIN, now=at)[0].waiting_reason["detail"] == "Printer reserved until Tue Feb 9, 01:30"
 
 

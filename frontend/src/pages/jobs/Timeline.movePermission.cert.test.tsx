@@ -21,7 +21,7 @@ vi.mock('../../api', async () => ({
   config: { get: api.config }, timeline: { get: api.timeline }, printers: { list: vi.fn(async () => wire.printers) },
   jobActions: (await import('../../api/jobs')).jobActions, jobs: { get: api.get }, printJobs: { get: vi.fn(), list: vi.fn(async () => []) }, alerts: { list: vi.fn(async () => []) },
 }))
-vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
 async function signIn(me: unknown, permissions: unknown) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -58,9 +58,40 @@ it('operator (granted timeline.move by default) can drag a scheduled job', async
   expect(block.querySelector('div, p, button')).toBeNull()
 })
 
+it('clips unavailable time to its printer and shades overlapping unattended time only once', async () => {
+  await signIn(wire.me_viewer, wire.permissions)
+  api.timeline.mockResolvedValue({ ...wire.timeline, attended_hours_enabled: true, attended_windows: [],
+    unavailable: [
+      { printer_id: 10, starts_at: '2026-10-11T23:00:00Z', ends_at: '2026-10-12T02:00:00Z' },
+      { printer_id: 10, starts_at: '2026-10-18T23:00:00Z', ends_at: '2026-10-20T01:00:00Z' },
+      { printer_id: 9, starts_at: '2026-10-10T01:00:00Z', ends_at: '2026-10-11T01:00:00Z' },
+    ] })
+  const view = mount()
+  await scheduledBlock(view)
+  const row = within(view.container.querySelector<HTMLElement>('.timeline-grid[data-printer-id="10"]')!)
+  const [first, last] = row.getAllByTestId('unavailable-band')
+  expect(first).toHaveStyle({ left: '0px', width: '160px' })
+  expect(last).toHaveStyle({ left: '13360px', width: '80px' })
+  expect(row.getByTestId('unattended-band')).toHaveStyle({ left: '160px', width: '13200px' })
+  expect(screen.getAllByTestId('unavailable-band')).toHaveLength(2)
+  expect(screen.getByText('Outside available hours')).toBeInTheDocument()
+})
+
+it('shows a move warning alongside success without using the server wording', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, availability_notice: 'Server text' })))
+  mount(<TimelineMove jobId={203} printerId={10} start="2026-10-12T12:00:00Z"
+    printers={wire.printers as Printer[]} onMoved={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+  const submit = screen.getByRole('button', { name: 'Move job' })
+  await waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("Outside this printer's available hours.", { icon: '⚠️' }))
+  expect(toast.success).toHaveBeenCalledTimes(1)
+})
+
 it('stacks the Reserve text above the current-time line and keeps bookings below it', async () => {
   await signIn(wire.me_operator, wire.permissions)
-  api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: true, farm_timezone: 'UTC',
+  api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: true, reservations_mode: 'all', farm_timezone: 'UTC',
     reservations: [{ id: 1, printer_id: 10, holder: 'Workshop',
       starts_at: '2026-10-12T12:00:00Z', ends_at: '2026-10-12T13:00:00Z' }] })
   const view = mount()
@@ -349,7 +380,7 @@ it('shows each Classic calendar day once across the fall DST change with reserva
   try {
     vi.setSystemTime(new Date('2026-11-01T05:30:00Z'))
     await signIn(wire.me_viewer, wire.permissions)
-    api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: false, farm_timezone: 'UTC', slots: [] })
+    api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: false, reservations_mode: null, farm_timezone: 'UTC', slots: [] })
     mount()
     const first = await screen.findByText('Nov 1', { selector: 'span.ml-2' })
     expect(first.previousElementSibling).toHaveTextContent('Sun')

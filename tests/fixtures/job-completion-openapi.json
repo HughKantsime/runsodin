@@ -167,6 +167,17 @@
     },
     "Suggestion": {
       "properties": {
+        "availability_notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Availability Notice"
+        },
         "job_id": {
           "anyOf": [
             {
@@ -236,6 +247,17 @@
     },
     "StartResult": {
       "properties": {
+        "availability_notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Availability Notice"
+        },
         "success": {
           "type": "boolean",
           "title": "Success"

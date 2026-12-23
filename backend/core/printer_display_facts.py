@@ -362,13 +362,18 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
     stored = stored_plate_clear_times(db, ids, actor, settings) if settings is not None else None
     cleared = plate_clear_times(db, ids, actor, stored=stored)
     from modules.printers.plate_clear import plate_clear_states
-    from modules.jobs.services import last_print_outcomes
+    from modules.jobs.services import last_print_outcomes, not_before
+    from core import printer_availability
+    now = not_before.now_utc()
+    schedules = printer_availability.load(db, [p.id for p in printers], now, now)
     outcomes = last_print_outcomes(db, printers, actor)
-    plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings)
+    plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings,
+                                      now=now, schedules=schedules)
     for printer in printers:
         printer.org_write_allowed = check_org_write(actor, printer.org_id)
         printer.last_print_outcome = outcomes.get(printer.id)
         printer.plate_clear = plate_states[printer.id]
+        printer.availability = printer_availability.state(schedules.get(printer.id), now)
         observed = facts.get(printer.id, {})
         printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
         printer.feeding_slot = observed.get('feeding_slot')

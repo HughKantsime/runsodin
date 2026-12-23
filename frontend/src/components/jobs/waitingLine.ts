@@ -5,6 +5,7 @@ import { parseServerDate } from '../../utils/shared'
 /** One plain line saying what the job is waiting for (server-computed waiting_reason). */
 export function waitingLine(reason: { code: string; detail?: string | null; until?: string | null }, t = english, locale?: string): string {
   const labels: Record<string, string> = {
+    outside_available_hours: t('waiting.hours'), longer_than_available_hours: t('waiting.hours_long'),
     awaiting_approval: t('waiting.approval'), scheduled_later: t('waiting.later'),
     on_hold: t('waiting.hold'), needs_filament_mapping: t('waiting.mapping'),
     printer_offline: t('waiting.offline'), printer_busy: t('waiting.busy'), quiet_hours: t('waiting.quiet'),
@@ -17,19 +18,23 @@ export function waitingLine(reason: { code: string; detail?: string | null; unti
     if ((locale ?? t.locale) !== 'en') return detail
     return detail.charAt(0).toUpperCase() + detail.slice(1)
   }
-  if (reason.until) {
-    const until = parseServerDate(reason.until)
-    if (!Number.isNaN(until.getTime())) {
-      const today = until.toDateString() === new Date().toDateString()
-      const time = locale && !today ? until.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-        : format(until, today ? 'HH:mm' : 'MMM d HH:mm')
-      if (reason.code === 'scheduled_later') return t('waiting.after', { time })
-      if (reason.code === 'printer_busy') return t('waiting.busy_until', { time })
-      if (reason.code === 'quiet_hours') return t('waiting.quiet_until', { time })
-    }
+  const time = reason.until && waitingTime(reason.until, locale)
+  if (time) {
+    if (reason.code === 'scheduled_later') return t('waiting.after', { time })
+    if (reason.code === 'printer_busy') return t('waiting.busy_until', { time })
+    if (reason.code === 'quiet_hours') return t('waiting.quiet_until', { time })
+    if (reason.code === 'outside_available_hours') return t('waiting.hours_until', { time })
   }
   if (known) return labels[reason.code]
   if (reason.code === 'printer_reserved') return t('waiting.reserved')
   if (reason.code === 'plate_clear') return t('waiting.plate_clear')
   return t.locale === 'en' ? reason.code.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()) : reason.code
+}
+
+export function waitingTime(value: string, locale?: string): string {
+  const until = parseServerDate(value)
+  if (Number.isNaN(until.getTime())) return ''
+  const today = until.toDateString() === new Date().toDateString()
+  return locale && !today ? until.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : format(until, today ? 'HH:mm' : 'MMM d HH:mm')
 }

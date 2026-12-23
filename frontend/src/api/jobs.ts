@@ -86,6 +86,8 @@ export const scheduler = {
 }
 
 export const timeline = {
+  reservations: (from: Date, to: Date) =>
+    fetchAPI<PrinterReservation[]>('/printers/reservations?' + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })),
   reserve: (id: number, body: { starts_at: string; ends_at: string; reserved_for_user_id?: number; org_id?: number; note: string }) =>
     fetchAPI<PrinterReservation>(`/printers/${id}/reservations`, { method: 'POST', body: JSON.stringify(body) }),
   cancelReservation: (id: number) => fetchAPI(`/printers/reservations/${id}`, { method: 'DELETE' }),
@@ -93,7 +95,10 @@ export const timeline = {
 }
 
 export const jobActions = {
-  move: (jobId: number, printerId: number, scheduledStart?: string): Promise<Job> =>
+  move: (jobId: number, printerId: number, scheduledStart?: string): Promise<{
+    success: boolean; job_id: number; printer_id: number; scheduled_start: string; scheduled_end: string
+    availability_notice?: string | null
+  }> =>
     fetchAPI('/jobs/' + jobId + '/move', {
       method: 'PATCH',
       body: JSON.stringify({ printer_id: printerId, scheduled_start: scheduledStart })
