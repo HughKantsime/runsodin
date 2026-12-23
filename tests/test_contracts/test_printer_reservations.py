@@ -450,3 +450,28 @@ def test_concurrent_authenticated_http_overlap(review_db, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(reserve, range(2))) == [201, 409]
     assert review_db.scalars(text("SELECT created_by FROM printer_reservations")).all() == [3]
+
+
+@both
+def test_timeline_joins_a_queue_job_to_its_latest_print_on_both_databases(review_db, queue, monkeypatch):
+    from modules.jobs.scheduler_routes import get_timeline
+
+    db = review_db
+    set_farm_timezone(db, "UTC")
+    monkeypatch.setattr(not_before, "now_utc", lambda: calendar.utc(NOW - 24*HOUR))
+    db.execute(text("UPDATE jobs SET target_type='specific',target_filter='201' WHERE printer_id=201"))
+    db.commit()
+    Scheduler().run(db, start_date=NOW)
+    db.execute(text("UPDATE jobs SET status='printing' WHERE id=203"))
+    for name, start, end, status, remaining in (("first try", NOW, NOW + HOUR / 2, "failed", None),
+                                                 ("second try", NOW + HOUR, None, "running", 30)):
+        db.execute(text("INSERT INTO print_jobs (printer_id, job_name, started_at, ended_at, status, remaining_minutes,"
+                        " scheduled_job_id) VALUES (201, :name, :start, :end, :status, :remaining, 203)"),
+                   {"name": name, "start": calendar.utc(start), "end": end and calendar.utc(end),
+                    "status": status, "remaining": remaining})
+    db.commit()
+    failed, running = db.execute(text("SELECT id FROM print_jobs WHERE scheduled_job_id=203 ORDER BY id")).scalars()
+    slots = [s for s in get_timeline(NOW, 1, ADMIN, db).slots if s.printer_id == 201 and not s.is_setup]
+    joined = [s for s in slots if s.job_id == 203]
+    assert [(s.mqtt_job_id, calendar.utc(s.start)) for s in joined] == [(running, calendar.utc(NOW + HOUR))]
+    assert [s.mqtt_job_id for s in slots if s.job_id is None] == [failed]
