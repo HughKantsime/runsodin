@@ -30,9 +30,12 @@ class _TestSlot(_LoginSlot):
 
 
 def login_signature(password, timestamp):
-    # The printer specifies the digest of the lowercase hexadecimal SHA-1 string.
+    # Raise3D mandates this sign-in signature: MD5 of the lowercase hexadecimal SHA-1 string.
+    # ODIN cannot choose the algorithms; they protect nothing ODIN stores.
     message = f"password={password}&timestamp={timestamp}".encode()
-    return hashlib.md5(hashlib.sha1(message).hexdigest().encode("ascii")).hexdigest()
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1 -- the Raise3D printer API mandates SHA-1 inside its sign-in signature; no other algorithm is accepted by the printer; the weakness is stated in docs/printers/raise3d.md
+    inner = hashlib.sha1(message, usedforsecurity=False).hexdigest()
+    return hashlib.md5(inner.encode("ascii"), usedforsecurity=False).hexdigest()
 
 
 class _Failure(Exception):
