@@ -23,7 +23,7 @@ import { groupAlerts } from './alertGroups'
 
 import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
 
-const ADMIN_DATABASE_ALERT_KINDS = new Set(['backup_failed', 'database_integrity'])
+const BACKUP_SETTINGS_KINDS = new Set(['backup_failed', 'database_integrity'])
 
 const VISION_ALERT_TYPES = new Set([
   'spaghetti_detected', 'first_layer_issue', 'detachment_detected',
@@ -117,6 +117,7 @@ export default function Alerts() {
     queue_skipped: t('alert_type.queue_skipped'),
     queue_failed_start: t('alert_type.queue_failed_start'),
     audit_integrity: t('alert_type.audit_integrity'),
+    system: t('alert_type.system'),
   }
   const foundry = useFoundry()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -291,7 +292,7 @@ export default function Alerts() {
 
   const getActionLink = (alert) => {
     if (alert.metadata_json?.kind === 'disk_space_low') return { label: t('alerts.timelapses'), path: '/timelapses' }
-    if (ADMIN_DATABASE_ALERT_KINDS.has(alert.metadata_json?.kind)) {
+    if (BACKUP_SETTINGS_KINDS.has(alert.metadata_json?.kind)) {
       return { label: t('alerts.backups'), path: '/settings?tab=system#backups' }
     }
     if (alert.metadata_json?.restart_question_id && alert.printer_id) return { label: t('alerts.confirm'), path: `/printers/${alert.printer_id}#dispatch-recovery` }

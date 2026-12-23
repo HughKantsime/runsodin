@@ -1,0 +1,97 @@
+"""System alerts preserve delivery choices and history on upgrade."""
+import json
+from importlib import import_module
+from unittest.mock import Mock
+
+import pytest
+from sqlalchemy import text
+
+from core.base import AlertType
+from core.schema import bootstrap
+from core.schema.migrator import MigrationError, apply_python_migration
+from modules.notifications.schemas import AlertTypeEnum
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+
+migration = import_module("core.schema.migrations.108_system_alert_type")
+
+
+def test_postgres_appends_exactly_one_label(monkeypatch):
+    assert migration.CURRENT == tuple(kind.value for kind in AlertType) == tuple(kind.value for kind in AlertTypeEnum)
+    labels = list(migration.PRIOR)
+    db = Mock()
+    db.dialect.name = "postgresql"
+    monkeypatch.setattr(migration, "_recorded", lambda *args: None)
+    monkeypatch.setattr(migration.offline, "shape", lambda conn: tuple(labels))
+    db.exec_driver_sql.side_effect = lambda ddl: labels.append("system")
+    migration.prepare_enum(db)
+    migration.prepare_enum(db)
+    migration.validate(db)
+    db.exec_driver_sql.assert_called_once_with("ALTER TYPE public.alerttype ADD VALUE 'system'")
+    labels.append("unexpected")
+    with pytest.raises(MigrationError):
+        migration.validate(db)
+
+
+def snapshot(db):
+    preferences = db.exec_driver_sql(
+        "SELECT id,user_id,alert_type,in_app,browser_push,email,threshold_value FROM alert_preferences ORDER BY id").all()
+    webhooks = db.exec_driver_sql("SELECT alert_types FROM webhooks ORDER BY id").scalars().all()
+    hooks = db.exec_driver_sql("SELECT CAST(events AS TEXT) FROM automation_hooks ORDER BY id").scalars().all()
+    history = db.exec_driver_sql("SELECT alert_type,title FROM alerts ORDER BY id").all()
+    return preferences, webhooks, hooks, history
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_upgrade_and_repeat(native_engine, monkeypatch):
+    engine = native_engine
+    with monkeypatch.context() as patch:
+        patch.setattr(migration, "prepare_enum", lambda db: None)
+        patch.setattr(bootstrap, "apply_python_migration",
+                      lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
+        assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:107-plug-energy-source"
+
+    unchanged = [None, "", "[]", '["all"]', '["ALL","maintenance_overdue"]', '["system","maintenance_overdue"]',
+                 '["printer_error"]', "null", "broken", '"maintenance_overdue"', '["maintenance_overdue",null]']
+    with engine.begin() as db:
+        migration.started.validate(db)
+        db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) "
+                           "VALUES(1,'maintenance_overdue','critical','Low disk space')")
+        db.exec_driver_sql("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push,email,threshold_value) "
+                           "VALUES(1,'maintenance_overdue',TRUE,FALSE,FALSE,NULL),"
+                           "(1,'maintenance_overdue',FALSE,TRUE,TRUE,7),(2,'maintenance_overdue',TRUE,NULL,FALSE,NULL),"
+                           "(3,'spool_low',TRUE,FALSE,TRUE,25)")
+        if engine.dialect.name == "sqlite":
+            db.exec_driver_sql("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push,email) "
+                               "VALUES(1,'MAINTENANCE_OVERDUE',TRUE,FALSE,FALSE),(4,'MAINTENANCE_OVERDUE',FALSE,FALSE,TRUE)")
+        for selection in ['["maintenance_overdue"]', '["HMS_ERROR"," MAINTENANCE_OVERDUE "]', *unchanged]:
+            db.execute(text("INSERT INTO webhooks(name,url,alert_types) VALUES('Hook','https://example.test',:events)"),
+                       {"events": selection})
+        for events in ('["printer_error","maintenance_overdue"]', '["printer_error"]'):
+            db.execute(text("INSERT INTO automation_hooks(name,target_url,secret,events) "
+                            "VALUES('Hook','https://example.test','unused',:events)"), {"events": events})
+        before = snapshot(db)
+
+    first = bootstrap.bootstrap_database(engine)
+    assert first["applied"] == [migration.MIGRATION_ID]
+    with engine.begin() as db:
+        migration.validate(db)
+        after = snapshot(db)
+        prefs, webhooks, hooks, history = after
+        assert history == before[3] and prefs[:len(before[0])] == before[0]
+        expected = [(1, 'system', False, True, True, 7), (2, 'system', True, None, False, None)]
+        if engine.dialect.name == "sqlite":
+            expected.append((4, 'system', False, False, True, None))
+        assert sorted(row[1:] for row in prefs[len(before[0]):]) == expected
+        assert list(map(json.loads, webhooks[:2])) == [
+            ["maintenance_overdue", "system"], ["HMS_ERROR", " MAINTENANCE_OVERDUE ", "system"]]
+        assert webhooks[2:] == unchanged
+        assert list(map(json.loads, hooks)) == [["printer_error", "maintenance_overdue", "system"], ["printer_error"]]
+        migration.apply(db)
+        assert snapshot(db) == after
+        db.exec_driver_sql("UPDATE alert_preferences SET email=FALSE WHERE alert_type='system'")
+        db.exec_driver_sql("""UPDATE webhooks SET alert_types='["maintenance_overdue"]'""")
+        edited = snapshot(db)
+    second = bootstrap.bootstrap_database(engine)
+    assert second["applied"] == [] and first["schema_fingerprint"] == second["schema_fingerprint"]
+    with engine.connect() as db:
+        assert snapshot(db) == edited

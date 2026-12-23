@@ -1802,7 +1802,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 319,
+      "line": 320,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1810,7 +1810,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 715,
+      "line": 721,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1818,7 +1818,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 741,
+      "line": 747,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1826,7 +1826,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 743,
+      "line": 749,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1834,7 +1834,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 753,
+      "line": 759,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1842,7 +1842,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 768,
+      "line": 774,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1850,7 +1850,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 770,
+      "line": 776,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",

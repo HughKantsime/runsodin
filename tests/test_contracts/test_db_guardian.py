@@ -284,7 +284,7 @@ def test_a_muted_preference_does_not_hide_this_alert(alert_db, monkeypatch):
     with factory() as db:
         alert_dispatcher.seed_alert_preferences(db, 2)
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fixture SQL
-        db.execute(text("UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND lower(alert_type)='maintenance_overdue'"))
+        db.execute(text("UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND lower(alert_type)='system'"))
         db.commit()
     db_guardian.publish_integrity_alert(DAMAGED, session_factory=factory)
     assert [row[0] for row in _alert_rows(engine)] == [1, 2]

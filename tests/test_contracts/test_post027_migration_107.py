@@ -28,15 +28,15 @@ def test_meter_schema(native_engine, upgrade, monkeypatch):
     if upgrade:
         with monkeypatch.context() as patch:
             patch.setattr(bootstrap, "apply_python_migration",
-                          lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
+                          lambda db, name: name not in (migration.__name__, "core.schema.migrations.108_system_alert_type") and apply_python_migration(db, name))
             patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
             patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
             patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, "printers")
             assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:106-printer-availability"
         seed()
-        assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
+        assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:108-system-alert-type"]
     else:
-        assert bootstrap.bootstrap_database(engine)["applied"][-2] == migration.MIGRATION_ID
+        assert bootstrap.bootstrap_database(engine)["applied"][-3:-1] == [migration.MIGRATION_ID, "python:108-system-alert-type"]
         seed()
     assert bootstrap.bootstrap_database(engine)["applied"] == []
     with engine.begin() as db:

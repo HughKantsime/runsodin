@@ -84,6 +84,24 @@ it('keeps print starts off until selected and explains the bed temperature requi
   })
 })
 
+it('saves system channels independently of printer maintenance', async () => {
+  render(<NotificationsTab />)
+  expect(await screen.findByText('Low disk space, failed backups and database problems. Sent to administrators.')).toBeVisible()
+  expect(screen.getByText('When printer maintenance is overdue')).toBeVisible()
+  for (const [channel, checked] of [['In-app', 'true'], ['Push', 'false'], ['Email', 'false']]) {
+    const control = screen.getByRole('switch', { name: channel + ' alerts for System alerts' })
+    expect(control).toHaveAttribute('aria-checked', checked)
+    fireEvent.click(control)
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await screen.findByText('Preferences saved!')
+  const saved = vi.mocked(fetch).mock.calls.find(([url, init]) => url === '/api/alert-preferences' && init?.method === 'PUT')
+  expect(JSON.parse(String(saved?.[1]?.body)).preferences).toEqual(expect.arrayContaining([
+    { alert_type: 'system', in_app: false, browser_push: true, email: true, threshold_value: null },
+    { alert_type: 'maintenance_overdue', in_app: true, browser_push: false, email: false, threshold_value: null },
+  ]))
+})
+
 it('leaves first-layer alerts off and lists the visible printers by layer support', async () => {
   render(<NotificationsTab />)
   expect(await screen.findByText('Works on: North, South.')).toBeVisible()
@@ -114,7 +132,7 @@ it('gives every rendered switch an accessible name, including temperature alerts
   render(<NotificationsTab />)
   await screen.findByRole('switch', { name: 'In-app alerts for Print Failed' })
   await screen.findByRole('switch', { name: 'Temperature anomaly alerts' })
-  await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(45))
+  await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(48))
   for (const control of screen.getAllByRole('switch')) expect(control).toHaveAccessibleName()
 })
 

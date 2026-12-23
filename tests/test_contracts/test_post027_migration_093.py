@@ -18,7 +18,7 @@ migration = import_module("core.schema.migrations.093_print_started_alert")
 
 
 def test_postgres_appends_exactly_one_label(monkeypatch):
-    assert migration.CURRENT == tuple(kind.value for kind in AlertType)
+    assert migration.CURRENT == tuple(kind.value for kind in AlertType)[:len(migration.CURRENT)]
     labels = list(migration.PRIOR)
     db = Mock(dialect=SimpleNamespace(name="postgresql"))
     inspector = Mock()
@@ -56,7 +56,7 @@ def test_ledger_restart_and_previous_migration_adoption(native_engine):
     assert bootstrap_database(native_engine)["applied"] == []
     ids = [migration.offline.MIGRATION_ID, migration.first_layer.MIGRATION_ID, migration.MIGRATION_ID]
     with native_engine.begin() as conn:
-        migration.validate(conn)
+        import_module("core.schema.migrations.108_system_alert_type").validate(conn)
         for mid in ids:
             conn.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": mid})
     assert bootstrap_database(native_engine)["applied"] == ids

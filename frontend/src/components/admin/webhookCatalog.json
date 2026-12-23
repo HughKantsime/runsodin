@@ -29,6 +29,7 @@
     "queue_failed_start",
     "printer_offline",
     "first_layer_done",
-    "print_started"
+    "print_started",
+    "system"
   ]
 }

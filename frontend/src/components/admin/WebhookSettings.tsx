@@ -94,6 +94,7 @@ export default function WebhookSettings() {
       case 'printer_offline': return t('alert_type.printer_offline')
       case 'first_layer_done': return t('alert_type.first_layer_done')
       case 'print_started': return t('alert_type.print_started')
+      case 'system': return t('alert_type.system')
       default: return t.locale === 'en' ? titleCase(code) : code
     }
   }

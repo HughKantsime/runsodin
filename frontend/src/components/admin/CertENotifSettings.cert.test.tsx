@@ -143,7 +143,7 @@ test('CertENotif: Add Webhook creates a Discord webhook via POST /webhooks', asy
 })
 
 // Fixed (was: uppercase event ids that the case-sensitive backend selection never matched).
-test.each([['Print Failed', 'print_failed'], ['Printer offline', 'printer_offline'], ['First layer done', 'first_layer_done'], ['Print started', 'print_started']])(
+test.each([['Print Failed', 'print_failed'], ['Printer offline', 'printer_offline'], ['First layer done', 'first_layer_done'], ['Print started', 'print_started'], ['System alerts', 'system']])(
   'CertENotif: selecting %s submits the canonical dispatched event id', async (label, event) => {
   webhookWire()
   render(<WebhookSettings />)
@@ -167,7 +167,7 @@ test('CertENotif: webhook type selector offers every advertised channel', async 
     expect(subtitle).toHaveTextContent(option.textContent!)
   }
   for (const id of catalog.alertTypes) {
-    const label = { spool_low: 'Spool Low', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? id.split('_').join(' ')
+    const label = { spool_low: 'Spool Low', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors', system: 'System alerts' }[id] ?? id.split('_').join(' ')
     expect(screen.getByRole('button', { name: new RegExp('^' + label + '$', 'i') })).toBeVisible()
   }
 })

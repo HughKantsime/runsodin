@@ -168,6 +168,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.105_pctg",
         "core.schema.migrations.106_printer_availability",
         "core.schema.migrations.107_plug_energy_source",
+        "core.schema.migrations.108_system_alert_type",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -602,9 +603,12 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         if archive.expanded(connection):
             table_successor = archive
     alert_successors = ()
-    if dialect == 'postgresql' and migration_id in ('python:067-printer-offline-alert', 'python:080-first-layer-done-alert'):
-        started = importlib.import_module('core.schema.migrations.093_print_started_alert')
-        successors = (started.first_layer, started) if module is started.offline else (started,)
+    if dialect == 'postgresql' and migration_id in (
+            'python:067-printer-offline-alert', 'python:080-first-layer-done-alert', 'python:093-print-started-alert'):
+        system = importlib.import_module('core.schema.migrations.108_system_alert_type')
+        started = system.started
+        chain = (started.offline, started.first_layer, started, system)
+        successors = chain[chain.index(module) + 1:]
         if prior and any(_recorded(connection, successor.MIGRATION_ID) for successor in successors):
             # The recorded successor validates the live enum later in this bootstrap.
             return False
@@ -638,7 +642,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             audit = module if migration_id == AUDIT_MIGRATION_ID else importlib.import_module(AUDIT_MIGRATION_MODULE)
             labels = audit.alert_labels(connection) if dialect == 'postgresql' else ()
             if 'printer_offline' in labels:
-                if 'print_started' in labels:
+                if 'system' in labels:
+                    importlib.import_module('core.schema.migrations.108_system_alert_type').validate(connection)
+                elif 'print_started' in labels:
                     importlib.import_module('core.schema.migrations.093_print_started_alert').validate(connection)
                 elif 'first_layer_done' in labels:
                     importlib.import_module('core.schema.migrations.080_first_layer_done_alert').validate(connection)
