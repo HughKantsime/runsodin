@@ -1,6 +1,7 @@
 """Durable pause episodes and immediate filament-runout attention alerts."""
 import hashlib
 import json
+import logging
 from sqlalchemy import text
 from core.base import AlertType, AlertSeverity
 
@@ -104,7 +105,37 @@ def notify(printer_id, kind, code=None, *, occurred=None, context=None):
     return True
 
 
+# Only the single attention worker writes this cache. Absence means the
+# next observation must be recorded, even an otherwise redundant resume.
+_last_logged = {}
+_LOG_KINDS = {'paused': 'paused', 'resumed': 'resumed', 'started': 'started',
+              'completed': 'ended', 'cancelled': 'ended', 'failed': 'ended'}
+
+
+def _log_observation(printer_id, kind, occurred):
+    kind = _LOG_KINDS.get(kind)
+    if kind is None:
+        return
+    last = _last_logged.get(printer_id)
+    if last is not None and ((kind == 'paused' and last == 'paused')
+                             or (kind == 'resumed' and last != 'paused')):
+        return
+    try:
+        from core.db import current_engine
+        from core.job_timeline import now, utc
+        at = now() if occurred is None else utc(occurred)
+        with current_engine().begin() as conn:
+            conn.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before) "
+                              "VALUES(:printer,:kind,:at,:gap)"),
+                         dict(printer=printer_id, kind=kind, at=at.replace(tzinfo=None), gap=int(last is None)))
+        _last_logged[printer_id] = kind
+    except Exception as exc:
+        _last_logged.pop(printer_id, None)
+        logging.getLogger('odin.job_faults').warning('Pause observation failed (%s)', type(exc).__name__)
+
+
 def _notify(printer_id, kind, code, *, occurred=None, context=None):
+    _log_observation(printer_id, kind, occurred)
     try:
         from core.db import current_engine
         from sqlalchemy.orm import Session
@@ -127,7 +158,6 @@ def _notify(printer_id, kind, code, *, occurred=None, context=None):
             if plan is not None:
                 _deliver_staged_alert(db, plan)
     except Exception as exc:
-        import logging
         logging.getLogger('odin.job_faults').warning('Attention delivery deferred to durable history (%s)', type(exc).__name__)
 
 

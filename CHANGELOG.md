@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints and for prints ODIN first saw partway through.
 - The timelapse list shows a picture of each finished recording. Recordings made before this update get their picture within a few hours.
 - ODIN can now record the energy each print used from an MQTT smart plug: enter the plug's energy topic in the printer's smart plug settings. Tasmota, Zigbee2MQTT and Shelly (Gen2 and later) reports are understood.
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.

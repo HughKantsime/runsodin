@@ -114,6 +114,8 @@ def test_org_shared_printer_and_controlled_visibility(history_client, review_db)
     review_db.execute(text("INSERT INTO printers(id,name,org_id,shared) VALUES(91,'Foreign',2,0),(92,'Shared',2,1),(93,'Global',NULL,0)"))
     for identifier in (91,92,93):
         review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) VALUES(:id,:printer,'completed','2026-11-02')"), {'id':identifier+900,'printer':identifier})
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
+                           "VALUES(91,'started','2026-11-02 00:00:00'),(91,'paused','2026-11-02 00:00:05')"))
     review_db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id) VALUES(901,'Restricted','completed',1)"))
     review_db.execute(text('UPDATE print_jobs SET scheduled_job_id=901 WHERE id=905'))
     review_db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(901,'Restricted audience')"))
@@ -123,6 +125,9 @@ def test_org_shared_printer_and_controlled_visibility(history_client, review_db)
     assert response.headers['X-Total-Count'] == '6'
     assert [row['id'] for row in response.json()] == [993,992,904]
     assert [row['id'] for row in read(history_client, offset=3).json()] == [903,902,901]
+    unlinked = history_client.get('/print-jobs/unlinked', headers=interactive_headers())
+    assert unlinked.status_code == 200
+    assert all(row['id'] != 991 and row['paused_seconds'] is None for row in unlinked.json())
     for hidden in (991,905):
         assert history_client.get(f'/print-jobs/{hidden}', headers=interactive_headers()).status_code == 404
     review_db.execute(text('INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(901,3)'));review_db.commit()
@@ -212,11 +217,14 @@ def test_controlled_full_page_query_count_does_not_grow_with_history(controlled_
         review_db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) "
                                "VALUES(:id,9,901,'completed','2026-10-01')"),
                           [{'id': identifier} for identifier in range(1000, 1150)])
+        review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
+                               "VALUES(9,'paused','2026-11-01 02:45:00')"), [{} for _ in range(2000)])
         review_db.commit()
         queries.clear()
         second = read(controlled_history, limit=2)
         assert [row['id'] for row in first.json()] == [row['id'] for row in second.json()] == [905,904]
         assert first.headers['X-Total-Count'] == second.headers['X-Total-Count'] == '2'
+        assert sum('FROM printer_pause_log' in sql for sql in queries) == 1
         assert len(queries) == initial_count
         assert len(queries) < 150  # Includes authentication, naming and failure annotations.
     finally:
@@ -260,3 +268,86 @@ def test_postgres_date_bind_values_are_aware_utc():
     for parameters in bindings:
         assert all(parameters[name] == datetime(2026, 11, 1, tzinfo=timezone.utc)
                    and parameters[name].utcoffset().total_seconds() == 0 for name in dates)
+
+
+@pytest.mark.parametrize('verified', [True, False])
+def test_pause_fields_on_list_detail_and_unlinked(history_client, review_db, verified):
+    from core.restart_questions import save
+    # Record 903 has a +03:00 start. Insert the resume before the pause.
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
+                           "(9,'started','2026-11-01 02:00:00'),(9,'resumed','2026-11-01 02:00:22'),"
+                           "(9,'paused','2026-11-01 02:00:10'),(9,'paused','2026-11-01 02:00:11'),"
+                           "(10,'paused','2026-11-01 02:00:23')"))
+    if not verified:
+        save(review_db, 'restart_print:903', {'duration_verified': False})
+    review_db.commit()
+    for path in ('/print-jobs', '/print-jobs/903', '/print-jobs/unlinked'):
+        response = history_client.get(path, headers=interactive_headers())
+        assert response.status_code == 200
+        body = response.json()
+        rows = body if isinstance(body, list) else [body]
+        assert all('paused_seconds' in row and 'paused_since' in row for row in rows)
+        row = next(row for row in rows if row['id'] == 903)
+        assert row['paused_seconds'] == (12 if verified else None)
+        assert row['paused_since'] is None
+        assert 'history_printer_id' not in row and 'restart_record' not in row
+        if path != '/print-jobs/unlinked':
+            assert row['duration_minutes'] == (60 if verified else None)
+
+
+def test_running_pause_and_gap_after_end(history_client, review_db, monkeypatch):
+    from datetime import datetime, timezone
+    from modules.jobs.routes import presets
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 1, 3, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(presets, 'dt', FixedClock)
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before) VALUES "
+                           "(9,'started','2026-11-01 00:00:00',0),(9,'resumed','2026-11-01 01:02:00',1),"
+                           "(9,'started','2026-11-01 03:00:00',0),(9,'paused','2026-11-01 03:10:00',0)"))
+    review_db.commit()
+    rows = {row['id']: row for row in read(history_client).json()}
+    assert rows[901]['paused_seconds'] is None
+    assert rows[905]['paused_seconds'] == 0
+    assert rows[905]['paused_since'] == '2026-11-01T03:10:00+00:00'
+
+
+def test_deleted_printer_keeps_observed_time_without_exposing_id(history_client, review_db):
+    review_db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(91,'Former',1)"))
+    review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at,deleted_printer_org_id) "
+                           "VALUES(991,91,'completed','2026-11-01','2026-11-01 00:01:00',1)"))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
+                           "(91,'started','2026-11-01 00:00:00'),(91,'paused','2026-11-01 00:00:55')"))
+    review_db.execute(text('DELETE FROM printers WHERE id=91'))
+    review_db.commit()
+    row = read(history_client, job_id=991).json()[0]
+    assert row['printer_id'] is None and 'history_printer_id' not in row
+    assert row['paused_seconds'] == 5
+
+
+def test_pause_log_queries_split_large_fleets_and_bound_each_printer(review_db):
+    from sqlalchemy import event
+    from modules.jobs.routes.presets import _add_paused_time
+    jobs = [dict(history_printer_id=i, started_at='2026-11-01', ended_at='2026-11-01 00:01:00',
+                 status='completed') for i in range(1, 252)]
+    jobs.append(dict(history_printer_id=1, started_at='2026-12-01', ended_at='2026-12-01 01:00:00',
+                     status='completed'))
+    review_db.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
+                           "(1,'started','2026-12-01 00:00:00'),(251,'started','2026-11-01 00:00:00')"))
+    calls = []
+
+    def capture(conn, cursor, statement, parameters, *args):
+        calls.append(parameters)
+
+    engine = review_db.get_bind()
+    event.listen(engine, 'before_cursor_execute', capture)
+    try:
+        _add_paused_time(review_db, jobs)
+    finally:
+        event.remove(engine, 'before_cursor_execute', capture)
+    assert len(calls) == 2
+    assert str(calls[0][2]) == '2026-12-01 01:02:00'
+    assert str(calls[0][5]) == '2026-11-01 00:03:00'
+    assert jobs[0]['paused_seconds'] is None
+    assert jobs[-2]['paused_seconds'] == jobs[-1]['paused_seconds'] == 0

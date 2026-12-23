@@ -22,6 +22,10 @@ def test_print_history_dates_order_and_count_ignore_session_timezone(pg_engine):
             "(903,901,'completed','2026-11-01 01:00:00','2026-11-01 02:00:00'),"
             "(904,901,'completed','2026-11-01 03:00:00','2026-11-01 04:00:00'),"
             "(905,901,'completed','2026-11-02 00:00:00','2026-11-02 01:00:00')"))
+        connection.execute(text(
+            "INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES "
+            "(901,'started','2026-11-01 01:00:00'),(901,'paused','2026-11-01 01:00:05'),"
+            "(901,'resumed','2026-11-01 01:00:17')"))
     app = FastAPI()
     app.include_router(presets.router)
     app.dependency_overrides[get_current_user] = lambda: {'id': 1, 'role': 'viewer', 'group_id': 1}
@@ -42,3 +46,6 @@ def test_print_history_dates_order_and_count_ignore_session_timezone(pg_engine):
                 assert response.status_code == 200, response.text
                 assert [row['id'] for row in response.json()] == expected
                 assert response.headers['X-Total-Count'] == '3'
+                for row in response.json():
+                    assert row['paused_seconds'] == (None if row['id'] == 901 else 12)
+                    assert row['paused_since'] is None

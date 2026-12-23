@@ -304,12 +304,14 @@ def validate_printer_tables(connection, columns):
     from modules.system.backup_service import BackupValidationError
     from sqlalchemy import MetaData
     from sqlalchemy.dialects.sqlite import dialect
-    from sqlalchemy.schema import CreateTable
+    from sqlalchemy.schema import CreateIndex, CreateTable
     firmware = importlib.import_module('core.schema.migrations.103_printer_firmware')
     availability = importlib.import_module('core.schema.migrations.106_printer_availability')
     energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
+    pauses = importlib.import_module('core.schema.migrations.109_printer_pause_log')
     for migration, table, description in (
         (energy, energy.readings, 'plug energy readings'),
+        (pauses, pauses.observations, 'printer pause log'),
         (firmware, firmware.history, 'printer firmware history'),
         (availability, availability.table(MetaData()), 'printer available hours'),
     ):
@@ -323,6 +325,11 @@ def validate_printer_tables(connection, columns):
                                         (table.name,)).fetchone()
             if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
                 raise BackupValidationError(f'Backup has incomplete {description}')
+            if migration is pauses:
+                index = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                                           (pauses.window.name,)).fetchone()
+                if not index or _normalized_schema_sql(index[0]) != _normalized_schema_sql(CreateIndex(pauses.window).compile(dialect=dialect())):
+                    raise BackupValidationError('Backup has incomplete printer pause log index')
 
 
 def validate_removal_confirmations(connection, columns):

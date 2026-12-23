@@ -163,6 +163,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - API: `GET /api/archives` (paginated, filterable), `GET /api/archives/{id}`, `PATCH /api/archives/{id}`, `DELETE /api/archives/{id}`
 
 ### 2b.3 Print Log
+- The print records API reports how many seconds ODIN saw a print paused and when a current pause began. Incomplete records show no value.
 - Chronological table view of all archived prints with pagination and filters
 - CSV export of filtered print log data
 - API: `GET /api/archives/log` (paginated, filterable), `GET /api/archives/log/export` (CSV download)

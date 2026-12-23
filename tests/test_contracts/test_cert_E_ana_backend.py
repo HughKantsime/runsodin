@@ -284,6 +284,10 @@ def test_print_jobs_energy_wire_capture(ana, monkeypatch):
     rows = sorted(rows, key=lambda r: r["id"])
     for r in rows:
         r.pop("created_at", None)  # DB default wall-clock; not consumed by the widget
+        # These historical prints have no observations. Pin the two API fields
+        # separately from the energy widget's existing fixture.
+        assert r.pop("paused_seconds") is None
+        assert r.pop("paused_since") is None
     _wire("print-jobs-energy", {"rows": rows, "rate": rate})
 
 

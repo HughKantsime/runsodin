@@ -1,0 +1,96 @@
+"""Pause observations survive upgrades, restarts and printer deletion."""
+from importlib import import_module
+
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+
+from core.schema import bootstrap
+from core.schema.migrator import MigrationError, _recorded, apply_python_migration
+from modules.system import backup_service
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+
+migration = import_module("core.schema.migrations.109_printer_pause_log")
+
+
+def through_108(engine, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, "apply_python_migration",
+                      lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
+        patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
+        patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
+        assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:108-system-alert-type"
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_pause_schema(native_engine, monkeypatch, upgrade):
+    engine = native_engine
+    if upgrade:
+        through_108(engine, monkeypatch)
+        with engine.begin() as db:
+            db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(301,'Kept')")
+            db.exec_driver_sql("INSERT INTO print_jobs(printer_id,status,started_at) VALUES(301,'running',CURRENT_TIMESTAMP)")
+    first = bootstrap.bootstrap_database(engine)
+    if upgrade:
+        assert first["applied"] == [migration.MIGRATION_ID]
+    else:
+        assert first["applied"][-2:] == [migration.MIGRATION_ID, "orm-baseline:1"]
+    with engine.begin() as db:
+        migration.validate(db)
+        assert not db.exec_driver_sql("SELECT * FROM printer_pause_log").first()
+        if not upgrade:
+            db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(301,'New')")
+        db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES(301,'started',CURRENT_TIMESTAMP)")
+        db.exec_driver_sql("DELETE FROM printers WHERE id=301")
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.exec_driver_sql("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) VALUES(301,'runout',CURRENT_TIMESTAMP)")
+    again = bootstrap.bootstrap_database(engine)
+    assert again["applied"] == [] and again["schema_fingerprint"] == first["schema_fingerprint"]
+    with engine.connect() as db:
+        assert db.exec_driver_sql("SELECT printer_id,kind,gap_before FROM printer_pause_log").one() == (301, "started", 0)
+        if upgrade:
+            assert db.scalar(text("SELECT count(*) FROM print_jobs WHERE printer_id=301")) == 1
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_restart_before_ledger_write(native_engine, monkeypatch):
+    engine = native_engine
+    through_108(engine, monkeypatch)
+    with monkeypatch.context() as patch:
+        apply = migration.apply
+
+        def interrupted(db):
+            apply(db)
+            raise RuntimeError("power lost")
+
+        patch.setattr(migration, "apply", interrupted)
+        with pytest.raises(RuntimeError, match="power lost"):
+            bootstrap.bootstrap_database(engine)
+    with engine.connect() as db:
+        assert not _recorded(db, migration.MIGRATION_ID)
+        assert not inspect(db).has_table(migration.TABLE)
+    assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
+    assert not bootstrap.bootstrap_database(engine)["applied"]
+
+
+def test_backup_checks_table_and_index_after_upgrade(tmp_path, monkeypatch):
+    path = tmp_path / "pauses.db"
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        through_108(engine, monkeypatch)
+        backup_service.validate_database(path)
+        bootstrap.bootstrap_database(engine)
+        backup_service.validate_database(path)
+        with engine.begin() as db:
+            migration.window.drop(db)
+            with pytest.raises(MigrationError, match="index"):
+                migration.validate(db)
+        with pytest.raises(backup_service.BackupValidationError, match="pause log index"):
+            backup_service.validate_database(path)
+        with engine.begin() as db:
+            migration.observations.drop(db)
+        with pytest.raises(backup_service.BackupValidationError, match="pause log"):
+            backup_service.validate_database(path)
+    finally:
+        engine.dispose()

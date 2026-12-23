@@ -24,6 +24,9 @@ def test_policy_inventory_is_complete_and_matches_registered_surfaces() -> None:
         REGISTERED_EXECUTION_SURFACES
     )
     by_surface = {entry["surface"]: entry for entry in POLICY_INVENTORY}
+    for surface in ("core.attempt_start_observation", "notifications.job_faults"):
+        assert by_surface[surface]["focused_test"] == "test_pause_log_lane.py"
+    assert by_surface["notifications.job_faults"]["disposition"] == "guarded"
     for surface in (
         "jobs.routes.jobs_bulk_creation", "jobs.routes.jobs_crud", "jobs.routes.jobs_agent", "jobs.routes.jobs_lifecycle",
         "jobs.bulk_actions", "models_library.routes.models_crud", "models_library.routes._models_helpers",

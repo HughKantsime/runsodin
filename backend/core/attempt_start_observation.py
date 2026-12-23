@@ -1,5 +1,6 @@
 """Observed-start callback transaction work; never commits or emits events."""
 from dataclasses import dataclass
+import logging
 from sqlalchemy import text
 from core.attempt_start_transaction import start_transaction
 from core.attempt_start_plan import prepare_start,create_start,finalize_start
@@ -25,7 +26,22 @@ class ObservedStart:
     production_orders:tuple=()
 
 
-def observe_start(executor,*,printer_id,filename,job_name,physical_values,source,
+def _record_witnessed_start(view, printer_id, started_at):
+    """Keep the marker atomic with the print, even on daemon DBAPI connections."""
+    from core.job_timeline import utc
+    view.execute(text('SAVEPOINT pause_start'))
+    try:
+        view.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at) "
+                          "VALUES(:printer,'started',:at)"),
+                     {'printer': printer_id, 'at': utc(started_at).replace(tzinfo=None)})
+    except Exception as exc:
+        view.execute(text('ROLLBACK TO SAVEPOINT pause_start'))
+        logging.getLogger('odin.job_faults').warning('Pause start observation failed (%s)', type(exc).__name__)
+    finally:
+        view.execute(text('RELEASE SAVEPOINT pause_start'))
+
+
+def observe_start(executor,*,printer_id,filename,job_name,physical_values,source,witnessed=False,
                   protocol=None,prepare_operational=False,allow_physical_resume=False,observed_elapsed=None,observed_job_id=None):
     """Prepare/create/capture/finalize in caller's existing outer transaction.
 
@@ -95,4 +111,6 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
             linked_job_id = bind_reprint(view, identifier, printer_id, protocol,
                                         (job_name, filename), auth.SECRET_KEY.encode())
             reserved = reserved or linked_job_id is not None
+        if witnessed:
+            _record_witnessed_start(view, printer_id, physical_values['started_at'])
         return ObservedStart(identifier,linked_job_id,True,education_sensitive,reserved,candidates,parents)
