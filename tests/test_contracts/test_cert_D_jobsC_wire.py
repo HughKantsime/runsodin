@@ -450,15 +450,18 @@ def timeline_print(wire_client, monkeypatch):
     from modules.jobs import scheduler_routes
 
     class Clock(datetime):
+        current = datetime(2026, 10, 12, 8, tzinfo=timezone.utc)
+
         @classmethod
         def now(cls, tz=None):
-            return datetime(2026, 10, 12, 8, tzinfo=timezone.utc)
+            return cls.current
 
     monkeypatch.setattr(scheduler_routes, 'datetime', Clock)
     client, _, db = wire_client
     db.execute(text("UPDATE jobs SET colors_required='red,blue',due_date='2026-10-12 10:00:00' WHERE id=204"))
 
-    def slots():
+    def slots(now=Clock.current):
+        Clock.current = now
         db.commit()
         data = ok(client.get('/timeline', params={'start_date': '2026-10-12T00:00:00Z', 'days': 1}))
         return [s for s in data['slots'] if s['job_id'] != 203]
@@ -513,6 +516,69 @@ def test_timeline_attempts_outside_window_leave_job_unchanged(timeline_print):
                     "(9,204,'failed','2026-10-11 23:00:00','2026-10-12T00:00:00Z'),"
                     "(9,204,'completed','2026-10-13 00:00:00','2026-10-13 01:00:00')"))
     assert slots() == original
+
+
+def test_timeline_retry_after_window_keeps_live_deadline_and_failed_print(timeline_print):
+    db, slots = timeline_print
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,ended_at,remaining_minutes) VALUES "
+                    "(304,9,204,'failed','2026-10-12 06:15:00','2026-10-12 07:00:00',NULL),"
+                    "(305,9,204,'running','2026-10-13 00:15:00',NULL,90)"))
+    rows = slots(now=datetime(2026, 10, 13, 1, tzinfo=timezone.utc))
+    assert len(rows) == 2
+    job, = [s for s in rows if s['job_id'] == 204]
+    assert (job['mqtt_job_id'], job['start'], job['end']) == (None, '2026-10-12T06:00:00', '2026-10-12T09:00:00')
+    assert (job['ready_at'], job['deadline_state']) == ('2026-10-13T02:30:00', 'late')
+    failed, = [s for s in rows if s['job_id'] is None]
+    assert (failed['mqtt_job_id'], failed['status'], failed['colors']) == (304, 'failed', [])
+
+
+def test_timeline_completed_retry_after_window_never_merges_older_ended_print(timeline_print):
+    db, slots = timeline_print
+    db.execute(text("UPDATE jobs SET status='completed',actual_end='2026-10-13 01:00:00' WHERE id=204"))
+    planned, = slots()
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,ended_at) VALUES "
+                    "(304,9,204,'failed','2026-10-12 06:15:00','2026-10-12 07:00:00'),"
+                    "(305,9,204,'completed','2026-10-13 00:15:00','2026-10-13 01:00:00')"))
+    rows = slots()
+    assert len(rows) == 2 and planned in rows
+    failed, = [s for s in rows if s['job_id'] is None]
+    assert (failed['mqtt_job_id'], failed['status']) == (304, 'failed')
+
+
+def test_timeline_requeued_job_keeps_its_plan_and_can_move(timeline_print, wire_client):
+    db, slots = timeline_print
+    client, _, _ = wire_client
+    db.execute(text("UPDATE jobs SET status='scheduled',actual_start=NULL WHERE id=204"))
+    planned, = slots()
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,ended_at) VALUES "
+                    "(304,9,204,'failed','2026-10-12 03:00:00','2026-10-12 04:00:00')"))
+    rows = slots()
+    assert len(rows) == 2 and planned in rows
+    failed, = [s for s in rows if s['job_id'] is None]
+    assert (failed['mqtt_job_id'], failed['status'], failed['start']) == (304, 'failed', '2026-10-12T03:00:00')
+    ok(client.patch('/jobs/204/move', json={'printer_id': 9, 'scheduled_start': '2026-10-12T12:00:00Z'}))
+    moved, = [s for s in slots() if s['job_id'] == 204]
+    assert (moved['start'], moved['mqtt_job_id']) == ('2026-10-12T12:00:00', None)
+
+
+def test_timeline_printing_job_stays_separate_from_ended_attempt(timeline_print):
+    db, slots = timeline_print
+    planned, = slots()
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,ended_at) VALUES "
+                    "(304,9,204,'completed','2026-10-12 06:15:00','2026-10-12 07:00:00')"))
+    rows = slots()
+    assert len(rows) == 2 and planned in rows
+    ended, = [s for s in rows if s['job_id'] is None]
+    assert (ended['mqtt_job_id'], ended['status']) == (304, 'completed')
+
+
+def test_timeline_sqlite_standalone_print_finished_on_first_day(timeline_print):
+    db, slots = timeline_print
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at) VALUES "
+                    "(304,9,'completed','2026-10-12 01:00:00','2026-10-12 02:00:00')"))
+    finished, = [s for s in slots() if s['job_id'] is None]
+    assert (finished['mqtt_job_id'], finished['status']) == (304, 'completed')
+    assert (finished['start'], finished['end']) == ('2026-10-12T01:00:00', '2026-10-12T02:00:00')
 
 
 @pytest.mark.parametrize('link,printer', [(None, 9), (204, 10), (204, 11)])

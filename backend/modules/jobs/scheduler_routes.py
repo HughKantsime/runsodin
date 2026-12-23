@@ -8,7 +8,7 @@ from core.rbac import should_filter_org, require_page
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from typing import Optional
 from datetime import datetime, timedelta, timezone
 import logging
@@ -140,11 +140,10 @@ def _timeline_prints(db, start_date, end_date, current_user, org):
     started, ended = "pj.started_at", "pj.ended_at"
     if db.get_bind().dialect.name == "sqlite":
         started, ended = sqlite_utc_timestamp(started), sqlite_utc_timestamp(ended)
-        start_date = as_utc_datetime(start_date).replace(tzinfo=None)
-        end_date = as_utc_datetime(end_date).replace(tzinfo=None)
+        start_date = as_utc_datetime(start_date).replace(tzinfo=None).isoformat(" ", timespec="microseconds")
+        end_date = as_utc_datetime(end_date).replace(tzinfo=None).isoformat(" ", timespec="microseconds")
     mqtt_org_filter = ""
-    mqtt_params = {"start_date": start_date.isoformat(" ", timespec="microseconds"),
-                   "end_date": end_date.isoformat(" ", timespec="microseconds")}
+    mqtt_params = {"start_date": start_date, "end_date": end_date}
     if should_filter_org(current_user, org):
         mqtt_org_filter = "AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
         mqtt_params["org"] = org
@@ -165,6 +164,31 @@ def _timeline_prints(db, start_date, end_date, current_user, org):
             ended_at=as_utc_datetime(row["ended_at"]) if row["ended_at"] else None,
         )
     return prints
+
+
+def _latest_attempts(db, jobs, printers_by_id):
+    # Only look up visible jobs on their own active, visible printer. A retry
+    # outside the window still supersedes every earlier attempt inside it.
+    pairs = [
+        (job.id, job.printer_id) for job in jobs
+        if job.printer_id in printers_by_id and job.status in (JobStatus.PRINTING, JobStatus.COMPLETED)
+    ]
+    if not pairs:
+        return {}
+    started = "pj.started_at"
+    if db.get_bind().dialect.name == "sqlite":
+        started = sqlite_utc_timestamp(started)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- internal timestamp expression, bound job and printer pairs
+    query = text(f"""
+        SELECT id, scheduled_job_id, status, ended_at, remaining_minutes
+        FROM (
+            SELECT pj.id, pj.scheduled_job_id, pj.status, pj.ended_at, pj.remaining_minutes,
+                   ROW_NUMBER() OVER (PARTITION BY pj.scheduled_job_id ORDER BY {started} DESC, pj.id DESC) AS attempt
+            FROM print_jobs pj
+            WHERE (pj.scheduled_job_id, pj.printer_id) IN :pairs
+        ) ranked WHERE attempt = 1
+    """).bindparams(bindparam("pairs", expanding=True))
+    return {row["scheduled_job_id"]: row for row in db.execute(query, {"pairs": pairs}).mappings()}
 
 
 def _live_end(row, now):
@@ -219,7 +243,7 @@ def get_timeline(
     )
     if should_filter_org(current_user, org):
         jq = jq.filter((Job.charged_to_org_id == org) | (Job.charged_to_org_id == None))
-    jobs = jq.all()
+    jobs = name_jobs(db, jq.all(), current_user)
 
     from core.attended_hours import attended_intervals, completed_deadline, compute_finish_facts, get_attended_hours
     from core.farm_time import farm_zone_source
@@ -229,41 +253,36 @@ def get_timeline(
     now_utc = datetime.now(timezone.utc)
     printers_by_id = {p.id: p for p in printers}
     prints = _timeline_prints(db, start_date, end_date, current_user, org)
-    # Only consume a print when its queue job survives the independent visibility
-    # checks below. Older attempts remain ordinary tracked prints.
-    latest = {}
-    for row in prints.values():
-        if row["scheduled_job_id"] is None:
-            continue
-        key = (row["scheduled_job_id"], row["printer_id"])
-        prior = latest.get(key)
-        if prior is None or (row["started_at"], row["id"]) > (prior["started_at"], prior["id"]):
-            latest[key] = row
+    latest = _latest_attempts(db, jobs, printers_by_id)
 
     print_plan = real_print_times.load(db, (p.id for p in printers))
     # Build timeline slots
     slots = []
-    for job in name_jobs(db, jobs, current_user):
+    for job in jobs:
         printer = printers_by_id.get(job.printer_id)
         if not printer:
             continue
 
         start, end = job.scheduled_start, job.scheduled_end
-        tracked = latest.get((job.id, job.printer_id))
-        live_end = _live_end(tracked, now_utc)
+        attempt = latest.get(job.id)
+        live_end = None
+        tracked = None
+        if attempt:
+            if job.status == JobStatus.PRINTING and attempt["status"] == "running" and attempt["ended_at"] is None:
+                live_end = _live_end(attempt, now_utc)
+                tracked = prints.pop(attempt["id"], None)
+            elif job.status == JobStatus.COMPLETED and attempt["status"] != "running" and attempt["ended_at"] is not None:
+                tracked = prints.pop(attempt["id"], None)
         if tracked:
-            del prints[tracked["id"]]
             start = tracked["started_at"]
-            if tracked["status"] == "running":
+            if job.status == JobStatus.PRINTING:
                 end = live_end or max(now_utc, as_utc_datetime(job.scheduled_end))
             else:
-                end = tracked["ended_at"]
+                end = as_utc_datetime(attempt["ended_at"])
             end = max(start, end)
 
         if job.status in (JobStatus.SCHEDULED, JobStatus.PRINTING, JobStatus.PAUSED, JobStatus.PENDING):
-            expected_end = live_end if job.status == JobStatus.PRINTING else None
-            if expected_end is None:
-                expected_end = job.scheduled_end
+            expected_end = live_end or job.scheduled_end
             finish_info = compute_finish_facts(
                 expected_end, job.due_date, print_plan.hours(job.printer_id, job.effective_duration), attended_cfg, zone_name
             )
