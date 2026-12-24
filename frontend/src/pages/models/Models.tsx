@@ -161,9 +161,10 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
 export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling, submitForApproval = false }) {
   const { t } = useTranslation()
   const canChooseControls = canDo('jobs.create') || submitForApproval
-  const { data: printersData } = useQuery({
+  const { data: printersData, isFetching: checkingPrinters, error: printerError } = useQuery({
     queryKey: ['printers'],
     queryFn: () => printers.list(true),
+    ...(model?.fileId && { staleTime: 0 }),
     enabled: isOpen && canChooseControls
   })
   const { data: variantsData } = useQuery({
@@ -248,11 +249,26 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
 
   if (!model) return null
 
+  const filePrinterBlocked = model.fileId && (checkingPrinters || !printersData || !!printerError ||
+    (selectedPrinter === null ? !printerChosen : !activePrinters.some(p => p.id === selectedPrinter)))
+  let printerNotice = ''
+  if (model.fileId && printersData) {
+    const planned = printersData.find(p => p.id === model.initialPrinterId)
+    if (!planned?.is_active) {
+      printerNotice = t('plans.printerUnavailable', { printer: planned?.name || t('jobs.printer_id', { id: model.initialPrinterId }) })
+    } else if (selectedPrinter !== planned.id && (selectedPrinter !== null || printerChosen)) {
+      const selection = selectedPrinter === null ? t('jobForm.auto_assign')
+        : printersData.find(p => p.id === selectedPrinter)?.name || t('jobs.printer_id', { id: selectedPrinter })
+      printerNotice = t('plans.differentPrinter', { printer: planned.name, selection })
+    }
+  }
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t('library.schedule_print')} size="md">
-      {(payloadError || plateError) && <p role="alert">{t('library.unable_to_load_scheduling_details_refresh')}</p>}
+      {(payloadError || plateError || (model.fileId && printerError)) && <p role="alert">{t('library.unable_to_load_scheduling_details_refresh')}</p>}
       <p className="text-sm break-all text-[var(--brand-muted)] mb-2">{model.name}</p>
       {model.fileId && <p className="text-sm mb-2">{t('plans.firstPlate')}</p>}
+      {printerNotice && <p role="alert" className="text-sm mb-2 font-medium break-words">{printerNotice}</p>}
       {boundPrinter && <p className="text-sm mb-2">{t('library.bound_to_printer_number', { number: boundPrinter })}</p>}
 
         {variants.length > 0 && (
@@ -404,7 +420,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
       {canMapFilaments && payloadOptions?.print_file_id && <AmsMappingEditor planned={scheduleOpts.hold} preview={mappingFile?.ams_preview} loading={mappingLoading} error={mappingError} {...mapping} />}
       <div data-modal-footer className="flex justify-end gap-3">
         <button onClick={onClose} disabled={isScheduling} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm transition-colors">{t('common.cancel')}</button>
-        <button onClick={confirm} disabled={isScheduling || (model.fileId && selectedPrinter !== null && !activePrinters.some(p => p.id === selectedPrinter)) || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
+        <button onClick={confirm} disabled={isScheduling || filePrinterBlocked || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
           {isScheduling ? t('library.scheduling') : t('jobForm.create_job')}
         </button>
       </div>

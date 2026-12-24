@@ -39,7 +39,8 @@ export function LibraryPicker({ onPick, disabled }: { onPick: (file: PrintFile) 
     queryFn: () => platePlans.files(query, orgId), gcTime: 0, refetchInterval: false,
   })
   return <div className="grid gap-2 sm:grid-cols-2">
-    <SearchInput value={search} onChange={e => setSearch(e.target.value)} maxLength={100} placeholder={t('plans.search')} className="min-w-0" />
+    <SearchInput value={search} onChange={e => setSearch(e.target.value)} maxLength={100} placeholder={t('plans.search')} className="min-w-0"
+      onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }} />
     <select aria-label={t('folder.file')} value="" className={field} disabled={disabled || query !== search.trim() || !files.data?.length}
       onChange={e => onPick(files.data.find(f => f.id === Number(e.target.value)))}>
       <option value="" disabled>{files.isLoading ? t('common.loading') : files.data?.length ? t('folder.file') : t('plans.noFiles')}</option>
@@ -62,6 +63,7 @@ export default function PlatePlanForm({ plan, saved, cancel, reload }: FormProps
   const [margin, setMargin] = useState(String(plan?.margin_mm ?? 5))
   const [rows, setRows] = useState<Row[]>(() => plan?.items.filter(i => i.available).map(i => ({ ...i, copies: String(i.count) })) ?? [])
   const target = fleet.data?.find(p => p.id === Number(printerId))
+  const otherOrg = orgId != null && plan?.printer_id != null && fleet.isSuccess && !fleet.data.some(p => p.id === plan.printer_id)
   const needsBed = target && ![target.bed_x_mm, target.bed_y_mm].every(mm => Number.isFinite(mm) && mm > 0)
   const sizes = new Intl.NumberFormat(formatLocale, { maximumFractionDigits: 1 })
   const load = useMutation({
@@ -82,7 +84,7 @@ export default function PlatePlanForm({ plan, saved, cancel, reload }: FormProps
     mutationFn: () => platePlans.save({ name: name.trim(), printer_id: Number(printerId), spacing_mm: Number(spacing), margin_mm: Number(margin), items }, plan),
     onSuccess: saved,
   })
-  const valid = !!name.trim() && !!target && !needsBed && items.length > 0 &&
+  const valid = !!name.trim() && !!target && !otherOrg && !needsBed && items.length > 0 &&
     [spacing, margin].every(value => value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) &&
     items.every(i => Number.isSafeInteger(i.count) && i.count > 0)
   return <form className={panel + ' max-w-3xl'} onSubmit={e => {
@@ -94,7 +96,7 @@ export default function PlatePlanForm({ plan, saved, cancel, reload }: FormProps
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="min-w-0">{t('common.name')}<input required maxLength={200} className={field} value={name} onChange={e => setName(e.target.value)} /></label>
         <label className="min-w-0">{t('common.printer')}
-          <select required className={field} value={printerId} onChange={e => setPrinterId(e.target.value ? Number(e.target.value) : '')}>
+          <select required disabled={otherOrg} className={field} value={printerId} onChange={e => setPrinterId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">{t('jobRun.choose_a_printer')}</option>
             {fleet.data?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -103,6 +105,7 @@ export default function PlatePlanForm({ plan, saved, cancel, reload }: FormProps
         <label>{t('plans.margin')}<input type="number" required min="0" step="any" className={field} value={margin} onChange={e => setMargin(e.target.value)} /></label>
       </div>
       {fleet.error && <Refusal error={fleet.error} retry={fleet.refetch} />}
+      {otherOrg && <p role="alert">{t('plans.otherOrg')}</p>}
       {needsBed && <p role="alert">{t('plans.bed')}{' '}
         {canAccessPage('printers') && canDo('printers.edit') && <Link className="underline" target="_blank" rel="noopener" to={`/printers?edit=${target.id}`}>{t('setupPrinter.edit_printer')}</Link>}
         <Button type="button" variant="ghost" onClick={() => fleet.refetch()}>{t('common.refresh')}</Button>

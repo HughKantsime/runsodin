@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Download, Layers, Plus } from 'lucide-react'
 import { printers, printFiles } from '../../api'
@@ -99,6 +99,7 @@ function PlateActions({ plan, plate, missing, saved, reload }: ActionsProps) {
   const file = useQuery({ queryKey: ['print-file', id], queryFn: () => printFiles.get(id), enabled: !!id, refetchInterval: false })
   const download = useMutation({ mutationFn: () => platePlans.download(plan, n) })
   const tie = useMutation({
+    mutationKey: ['plate-plan', plan.id, 'tie'],
     mutationFn: (fileId: number | null) => platePlans.tie(plan, n, fileId),
     onSuccess: updated => { setPicking(false); saved(updated) },
   })
@@ -125,12 +126,12 @@ function PlanDetail({ id }: { id: string }) {
   const { t, formatLocale } = useTranslation()
   const client = useQueryClient()
   const [editing, setEditing] = useState<PlatePlan>()
+  const pendingTies = useIsMutating({ mutationKey: ['plate-plan', id, 'tie'] })
   const detail = useQuery({ queryKey: ['plate-plan', id], queryFn: () => platePlans.get(id), staleTime: 0, enabled: !editing })
   const plan = detail.data
   const saved = (updated: PlatePlan) => {
     client.setQueryData(['plate-plan', id], updated)
     client.invalidateQueries({ queryKey: ['plate-plans'] })
-    setEditing(undefined)
   }
   const reload = async () => {
     const result = await detail.refetch()
@@ -138,7 +139,7 @@ function PlanDetail({ id }: { id: string }) {
   }
   if (editing) return <>
     {detail.error && <Refusal error={detail.error} retry={reload} />}
-    <PlatePlanForm plan={editing} saved={saved} cancel={() => setEditing(undefined)} reload={reload} />
+    <PlatePlanForm plan={editing} saved={updated => { saved(updated); setEditing(undefined) }} cancel={() => setEditing(undefined)} reload={reload} />
   </>
   if (detail.error) return <Refusal error={detail.error} retry={reload} />
   if (!plan) return <p role="status">{t('common.loading')}</p>
@@ -152,7 +153,7 @@ function PlanDetail({ id }: { id: string }) {
         <p>{plan.printer_model} · {t('plans.size', { size: [plan.bed_x_mm, plan.bed_y_mm].map(sizes.format).join(' × ') })}</p>
       </div>
       <Button variant="secondary" onClick={() => reload()} disabled={detail.isFetching}>{t('common.refresh')}</Button>
-      <Button onClick={() => setEditing(plan)}>{missing ? t('plans.rebuild') : t('plans.edit')}</Button>
+      <Button disabled={pendingTies > 0} onClick={() => setEditing(plan)}>{missing ? t('plans.rebuild') : t('plans.edit')}</Button>
     </div>
     {plan.layout.map(plate => <section key={plate.plate} className={panel + ' space-y-4'}>
       <h3 className="font-semibold">{t('library.plate_number', { number: plate.plate })}</h3>

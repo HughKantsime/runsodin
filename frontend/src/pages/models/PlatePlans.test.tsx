@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as client from '../../api/client'
-import type { PlatePlan } from '../../api/platePlans'
+import { platePlans, type PlatePlan } from '../../api/platePlans'
+import OrgContext from '../../contexts/OrgContext'
 import ProGate from '../../components/shared/ProGate'
 import Models from './Models'
 import PlatePlans from './PlatePlans'
@@ -33,6 +35,7 @@ let plan: PlatePlan
 let list: PlatePlan[]
 let refusal: string
 let busy: boolean
+let boundPrinter: number | undefined
 const writes: { path: string; method: string; body: unknown }[] = []
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status })
 const network = vi.fn(async (url: string, options: RequestInit) => {
@@ -52,12 +55,15 @@ const network = vi.fn(async (url: string, options: RequestInit) => {
   }
   if (path === '/plate-plans') return json(list)
   if (path === detail) return json(plan)
-  if (path === '/printers') return json([
-    { id: 7, name: 'West', bed_x_mm: 250, bed_y_mm: 180, is_active: true, api_type: 'moonraker' },
-    { id: 8, name: 'East', is_active: true, api_type: 'moonraker' },
-  ])
+  if (path === '/printers') {
+    const org = new URL(url, 'http://localhost').searchParams.get('org_id')
+    return json([
+      { id: 7, name: 'West', bed_x_mm: 250, bed_y_mm: 180, is_active: true, api_type: 'moonraker', org_id: 1 },
+      { id: 8, name: 'East', is_active: true, api_type: 'moonraker', org_id: 2 },
+    ].filter(p => !org || p.org_id === Number(org)))
+  }
   if (path === '/print-files') return json(files)
-  if (path === '/print-files/12') return json(files[1])
+  if (path === '/print-files/12') return json({ ...files[1], target_printer_id: boundPrinter })
   if (path === '/print-files/12/footprints') return json({ footprints: [], reason: 'This file has no model geometry.' })
   if (path === '/print-files/13/footprints') return json({ footprints: [{ ...box, name: 'Bracket' }], reason: null })
   if (path === '/print-files/11/footprints') return busy ? json({ detail: 'Busy' }, 429)
@@ -65,18 +71,20 @@ const network = vi.fn(async (url: string, options: RequestInit) => {
   return json([])
 })
 
-function mount(path = '/plate-plans') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function mount(path = '/plate-plans', orgId: number | null = null, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   qc.setQueryDefaults(['auth', 'me'], { queryFn: async () => ({ role: 'operator' }) })
   const planner = <ProGate feature="plate_planner"><PlatePlans /></ProGate>
-  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[path]}>
+  const app = <QueryClientProvider client={qc}><MemoryRouter initialEntries={[path]}>
     <Routes>
       <Route path="/" element={<p>Home</p>} />
       <Route path="/models" element={<Models />} />
       <Route path="/plate-plans" element={planner} />
       <Route path="/plate-plans/:id" element={planner} />
     </Routes>
-  </MemoryRouter></QueryClientProvider>)
+  </MemoryRouter></QueryClientProvider>
+  const inOrg = (id: number | null) => <OrgContext.Provider value={{ orgId: id, orgName: null, isAdmin: true, orgs: [], loading: false, switchOrg: vi.fn() }}>{app}</OrgContext.Provider>
+  const view = render(inOrg(orgId))
+  return (id: number) => view.rerender(inOrg(id))
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
@@ -92,6 +100,7 @@ beforeEach(() => {
   writes.length = 0
   refusal = ''
   busy = false
+  boundPrinter = undefined
   vi.stubGlobal('fetch', network)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
@@ -155,6 +164,32 @@ it('loads footprints, retries a busy file, skips blanks and sends integer copies
   refusal = ''
   click('Save')
   expect(await screen.findByRole('img', { name: 'Plate 1' })).toBeVisible()
+})
+
+it('searches the library without submitting a valid plan on Enter', async () => {
+  const user = userEvent.setup()
+  mount(detail)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit plan' }))
+  await screen.findByRole('option', { name: 'West' })
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  await user.type(screen.getByLabelText('Search library files'), 'clips')
+  await waitFor(() => expect(network).toHaveBeenCalledWith('/api/print-files?limit=100&include_scheduled=true&q=clips', expect.anything()))
+  network.mockClear()
+  await user.keyboard('{Enter}')
+  expect(network).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Search library files')).toHaveValue('clips')
+})
+
+it('explains why saving is blocked until the plan printer’s organization is selected', async () => {
+  const switchOrg = mount(detail, 2)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit plan' }))
+  await screen.findByRole('option', { name: 'East' })
+  expect(screen.getByRole('alert')).toHaveTextContent("This plan uses another organization's printer, so select that organization to save changes.")
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  switchOrg(1)
+  await screen.findByRole('option', { name: 'West' })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
 it('sends the original version on edit, keeps the draft on conflict and reloads explicitly', async () => {
@@ -227,6 +262,37 @@ it('shows a rejected tie and versions both tie and untie', async () => {
   expect(writes[2]).toEqual({ method: 'DELETE', path: tie, body: { expected_updated_at: version } })
 })
 
+it.each(['tie', 'untie'])('disables editing while a %s is pending and refreshes the plan afterward', async action => {
+  if (action === 'untie') plan.layout[0].sliced_print_file_id = 12
+  let finish: (updated: PlatePlan) => void
+  vi.spyOn(platePlans, 'tie').mockReturnValue(new Promise(resolve => { finish = resolve }))
+  mount(detail)
+  const edit = await screen.findByRole('button', { name: 'Edit plan' })
+  if (action === 'tie') {
+    click('Tie a sliced file')
+    await pick(12)
+  } else click('Untie')
+  await waitFor(() => expect(edit).toBeDisabled())
+  const updated = structuredClone(plan)
+  updated.layout[0].sliced_print_file_id = action === 'tie' ? 12 : null
+  finish(updated)
+  await screen.findByText(action === 'tie' ? 'Untie' : 'Tie a sliced file')
+  expect(edit).toBeEnabled()
+})
+
+it('keeps a draft opened before the pending untie reached the edit button', async () => {
+  plan.layout[0].sliced_print_file_id = 12
+  mount(detail)
+  fireEvent.click(await screen.findByRole('button', { name: 'Untie' }))
+  click('Edit plan')
+  change('Name', 'Draft')
+  await screen.findByRole('option', { name: 'West' })
+  expect(writes[0]).toMatchObject({ method: 'DELETE', path: tie })
+  expect(screen.getByLabelText('Name')).toHaveValue('Draft')
+  click('Cancel')
+  expect(screen.getByText('Tie a sliced file')).toBeVisible()
+})
+
 it('queues the exact tied file in the library dialog only after confirmation, with the plan printer selected', async () => {
   plan.layout[0].sliced_print_file_id = 12
   mount(detail)
@@ -234,9 +300,42 @@ it('queues the exact tied file in the library dialog only after confirmation, wi
   const dialog = within(await screen.findByRole('dialog', { name: 'Schedule Print' }))
   expect(dialog.getByText('return.gcode')).toBeVisible()
   expect(await dialog.findByRole('button', { name: 'West' })).toHaveClass('text-[var(--brand-primary)]')
+  expect(dialog.queryByText(/This plan was made for/)).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: 'Auto-assign' }))
+  expect(dialog.getByText('This plan was made for West, but Auto-assign is selected.')).toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: 'West' }))
+  expect(dialog.queryByText(/This plan was made for/)).toBeNull()
   expect(writes).toHaveLength(0)
   fireEvent.click(dialog.getByRole('button', { name: 'Create Job' }))
   await waitFor(() => expect(network).toHaveBeenCalledWith('/api/print-files/12/schedule?printer_id=7', expect.objectContaining({ method: 'POST', body: '{"hold":false}' })))
+})
+
+it('names the plan printer and the different printer required by the tied file before confirmation', async () => {
+  plan.layout[0].sliced_print_file_id = 12
+  boundPrinter = 8
+  mount(detail)
+  fireEvent.click(await screen.findByRole('link', { name: 'Queue this file' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Schedule Print' }))
+  expect(await dialog.findByText('This plan was made for West, but East is selected.')).toBeVisible()
+  expect(dialog.getByRole('button', { name: 'East' })).toHaveClass('text-[var(--brand-primary)]')
+  expect(writes).toHaveLength(0)
+  fireEvent.click(dialog.getByRole('button', { name: 'Create Job' }))
+  await waitFor(() => expect(network).toHaveBeenCalledWith('/api/print-files/12/schedule?printer_id=8', expect.objectContaining({ method: 'POST' })))
+})
+
+it('rechecks a cached plan printer missing from the active list and waits for a new choice', async () => {
+  plan.layout[0].sliced_print_file_id = 12
+  plan.printer_id = 9
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30000 } } })
+  qc.setQueryData(['printers'], [{ id: 9, name: 'North', is_active: true }])
+  mount(detail, null, qc)
+  fireEvent.click(await screen.findByRole('link', { name: 'Queue this file' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Schedule Print' }))
+  expect(await dialog.findByText('This plan was made for printer #9, which is unavailable.')).toBeVisible()
+  expect(dialog.getByRole('button', { name: 'Create Job' })).toBeDisabled()
+  fireEvent.click(dialog.getByRole('button', { name: 'West' }))
+  expect(dialog.getByRole('button', { name: 'Create Job' })).toBeEnabled()
+  expect(writes).toHaveLength(0)
 })
 
 it('replaces downloads with a rebuild action and omits deleted items from the new draft', async () => {
