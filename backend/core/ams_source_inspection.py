@@ -422,8 +422,9 @@ def _real_filament_count(settings, total, is_h3c):
                 raise _SourceRefusal('colour-mix slices are verified for the H3C only')
             raise ValueError
         return total
-    if (not isinstance(flags, list) or not flags
-            or any(type(v) not in (str, int) or v not in ('0', '1', 0, 1) for v in flags)):
+    if flags is None or flags == []:
+        flags = ['0']  # nothing declared: judged as before mixed colours existed
+    if not isinstance(flags, list) or any(type(v) not in (str, int) or v not in ('0', '1', 0, 1) for v in flags):
         raise ValueError
     has_mix = '1' in flags or 1 in flags
     # Ordinary Studio projects can have a single default "0" for many filaments.

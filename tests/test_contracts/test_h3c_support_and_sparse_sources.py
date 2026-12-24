@@ -81,7 +81,7 @@ def _build_h3c_support_slice(
                         nozzle_diameter='0.40', volume_type='Standard',
                         used_for_object='true', used_for_support='true' if idx == 5 else 'false',
                     )
-                for idx, flag in enumerate((project_fields or {}).get('filament_is_mixed', [])):
+                for idx, flag in enumerate((project_fields or {}).get('filament_is_mixed') or []):
                     if flag in ('1', 1):
                         ElementTree.SubElement(plate, 'mixed_filament', id=str(idx + 1))
                 for group in sorted(groups.values()):
@@ -161,6 +161,9 @@ def test_h3c_mixed_colours_keep_only_the_real_plate_sources():
     assert inspect_ams_sources(_mixed_slice()) == plain
     assert inspect_ams_sources(_mixed_slice(overrides={
         'printer_model': 'H3C', 'filament_is_mixed': [0] * 9 + [1] * 17})) == plain
+    # A project that declares no mix is judged as in 2.13.0, however the empty field is written.
+    for nothing in (None, [], ['0'], ['0'] * 9):
+        assert inspect_ams_sources(_mixed_slice(mixes=0, overrides={'filament_is_mixed': nothing})) == plain
 
 
 @pytest.mark.parametrize('overrides', [
