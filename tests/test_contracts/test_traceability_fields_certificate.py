@@ -90,6 +90,29 @@ def test_custom_lines_stay_indented_after_wrapping_newlines_and_page_breaks(worl
     assert drawn[end][1] == fixed
 
 
+def test_evidence_after_a_short_custom_block_returns_to_the_fixed_margin(world, monkeypatch):
+    client, *_ = world
+    lot, = define(client, [LOT])
+    enter(client, {lot['key']:'A1'})
+    drawn = []
+    render = CertificatePDF._render_styled_text_line
+
+    def capture(pdf, line, *args, **kwargs):
+        if not pdf.in_footer:
+            drawn.append((''.join(f.string for f in line.fragments), pdf.get_x(), pdf.page_no()))
+        return render(pdf, line, *args, **kwargs)
+
+    monkeypatch.setattr(CertificatePDF, '_render_styled_text_line', capture)
+    assert client.get('/api/jobs/1/certificate').status_code == 200
+    lines = [line for line, *_ in drawn]
+    fixed = drawn[lines.index('Not inspected. Conformance is not established.')][1]
+    value = lines.index('A1')
+    assert drawn[value][1] >= fixed + 8
+    # No page break in between: the heading that follows is ODIN's and sits at ODIN's margin.
+    assert drawn[value+1][2] == drawn[value][2]
+    assert drawn[value+1][1] == fixed
+
+
 def test_default_layout_preserves_original_evidence_and_key_order(world):
     client, *_ = world
     record = client.get(RECORD).json()

@@ -39,6 +39,8 @@ class CertificatePDF(FPDF):
             self.set_font('Noto', '', 10)
             self.multi_cell(0, 5, field['value'], new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
         self.set_left_margin(self.fixed_margin)
+        # Do not rely on the library moving the cursor: the next ODIN heading must not inherit the indent.
+        self.set_x(self.fixed_margin)
         self.fixed_margin = None
 
     def normalize_text(self, text):
