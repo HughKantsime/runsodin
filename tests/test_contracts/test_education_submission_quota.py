@@ -25,7 +25,7 @@ from tests.test_contracts.test_api_token_delegation_behavior import token_client
 from tests.test_contracts.test_education_classes import attach, setup
 from tests.test_contracts.test_education_classes_edges import another_submission
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
-from tests.test_contracts.test_education_mapped_approval_endpoint import mapped_case
+from tests.test_contracts.test_education_mapped_approval_endpoint import mapped_case, mapped_material  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import _principal, review_session
 from tests.test_contracts.test_education_submission_upload import _ample_disk, _sliced_3mf
 
