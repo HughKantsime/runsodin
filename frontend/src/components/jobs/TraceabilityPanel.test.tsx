@@ -5,12 +5,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import TraceabilityPanel from './TraceabilityPanel'
 import { traceability } from '../../api/traceability'
-const access = vi.hoisted(() => ({ licensed: true, allowed: true }))
+const access = vi.hoisted(() => ({ licensed: true, allowed: true, admin: true }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature: () => access.licensed }) }))
-vi.mock('../../permissions', () => ({ canDo: () => access.allowed, getCurrentUser: () => ({ role: "admin", group_id: 1 }) }))
-vi.mock('../../api/traceability', () => ({ traceability: { get: vi.fn(), inspect: vi.fn(), deliver: vi.fn(), certificate: vi.fn(), batch: vi.fn(), policies: vi.fn(), policy: vi.fn() } }))
+vi.mock('../../permissions', () => ({ canDo: (action: string) => access.allowed && (access.admin || action !== 'jobs.traceability_fields'), getCurrentUser: () => ({ role: "admin", group_id: 1 }) }))
+vi.mock('../../api/traceability', () => ({ traceability: { fields: vi.fn(), saveFields: vi.fn(), saveValues: vi.fn(), get: vi.fn(), inspect: vi.fn(), deliver: vi.fn(), certificate: vi.fn(), batch: vi.fn(), policies: vi.fn(), policy: vi.fn() } }))
 const record = { job_id: 12, attempt: 0, captured_at: '2026-11-05', inspection_required: true, inspection: { inspection_result: null, inspection_notes: null, inspected_by: null, inspected_at: null }, delivery: { delivered_at: null, delivered_by: null }, file: { name: 'part.gcode', sha256: 'a'.repeat(64) } }
-beforeEach(() => { access.licensed = true; access.allowed = true; vi.mocked(traceability.get).mockResolvedValue(record) })
+beforeEach(() => { access.licensed = true; access.allowed = true; access.admin = true; vi.mocked(traceability.get).mockResolvedValue(record) })
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem('odin-locale') })
 it.each(['pass', 'fail', 'review_pending'])('only translates known inspection results: %s', async result => {
   localStorage.setItem('odin-locale', 'ja')
@@ -63,4 +63,84 @@ it('submits a tenant policy and reloads the policy list', async () => {
   fireEvent.click(screen.getByText('Save policy'))
   await waitFor(() => expect(traceability.policy).toHaveBeenCalledWith({ org_id: 1, target_kind: 'printer_tag', target_key: 'QA', required: true }))
   expect(await screen.findByText('Printer tag QA: required')).toBeInTheDocument()
+})
+
+const lot = { key: 'a', label: 'Lot', kind: 'text' as const, required: true, retired: false }
+const finish = { key: 'b', label: 'Finish', kind: 'choice' as const, choices: ['Gloss', 'Matte'], required: false, retired: false }
+const custom = { ...record, inspection_required: false, custom_field_definitions: [lot, finish], custom_fields_missing: ['Lot'] }
+const filled = { ...custom, custom_fields_missing: [], custom_fields: [
+  { key: 'a', label: 'Lot', type: 'text' as const, value: 'L1', entered_by: 1, entered_at: 'now' },
+] }
+
+async function openRecord() {
+  render(<TraceabilityPanel />)
+  fireEvent.click(screen.getByText('Part traceability & certificates'))
+  fireEvent.change(screen.getByLabelText('Traceability job ID'), { target: { value: '12' } })
+  fireEvent.click(screen.getByText('Load record'))
+  await screen.findByText('File: part.gcode')
+}
+
+it('allows inspectors to fill required values without loading admin settings', async () => {
+  access.admin = false
+  vi.mocked(traceability.get).mockResolvedValueOnce(custom)
+  vi.mocked(traceability.saveValues).mockResolvedValueOnce(filled)
+  await openRecord()
+  expect(traceability.fields).not.toHaveBeenCalled()
+  expect(screen.queryByText('Custom fields and certificate layout')).toBeNull()
+  expect(screen.getByText('Mark delivered')).toBeDisabled()
+  expect(screen.getByText('Fill in Lot before delivery.')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Lot (required)'), { target: { value: 'L1' } })
+  fireEvent.click(screen.getByText('Save field values'))
+  await waitFor(() => expect(screen.getByText('Mark delivered')).toBeEnabled())
+  expect(traceability.saveValues).toHaveBeenCalledWith(12, 0, { a: 'L1' })
+  vi.mocked(traceability.saveValues).mockRejectedValueOnce(new Error('This field is no longer in use'))
+  fireEvent.change(screen.getByLabelText('Lot (required)'), { target: { value: '' } })
+  fireEvent.click(screen.getByText('Save field values'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('This field is no longer in use')
+  expect(traceability.saveValues).toHaveBeenLastCalledWith(12, 0, { a: null })
+  expect(screen.getByText('Mark delivered')).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Lot (required)'), { target: { value: 'L1' } })
+  expect(screen.getByText('Mark delivered')).toBeEnabled()
+})
+
+it('displays delivered values without editable controls', async () => {
+  vi.mocked(traceability.get).mockResolvedValueOnce({ ...filled, delivery: { delivered_at: 'now', delivered_by: 1 } })
+  await openRecord()
+  expect(screen.getByText('Locked: delivered')).toBeVisible()
+  expect(screen.getByText('L1')).toBeInTheDocument()
+  expect(screen.queryByText('Save field values')).toBeNull()
+  expect(screen.getByText('Mark delivered')).toBeDisabled()
+})
+
+it('shows how to add fields on an empty record', async () => {
+  await openRecord()
+  expect(screen.getByText('No custom fields. An administrator can add them below.')).toBeVisible()
+})
+
+it('loads on request, edits, reorders and retires fields and selects certificate sections', async () => {
+  const settings = { org_id: 1, fields: [lot, finish], layout: ['file', 'printer', 'nozzle'] }
+  vi.mocked(traceability.fields).mockResolvedValueOnce(settings)
+  vi.mocked(traceability.saveFields).mockImplementationOnce(async s => s)
+  render(<TraceabilityPanel />)
+  expect(traceability.fields).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Part traceability & certificates'))
+  fireEvent.click(screen.getByText('Custom fields and certificate layout'))
+  fireEvent.click(screen.getByText('Load field settings'))
+  await screen.findByText('Certificate sections')
+  expect(traceability.fields).toHaveBeenCalledWith(1)
+  fireEvent.click(screen.getByLabelText('Move Finish up'))
+  fireEvent.change(screen.getByDisplayValue('Lot'), { target: { value: 'Batch' } })
+  fireEvent.click(screen.getAllByLabelText('Retired')[1])
+  fireEvent.click(screen.getByText('Add field'))
+  fireEvent.change(screen.getAllByLabelText('Label')[2], { target: { value: 'Weight' } })
+  fireEvent.change(screen.getAllByLabelText('Type')[2], { target: { value: 'number' } })
+  fireEvent.click(screen.getAllByLabelText('required')[2])
+  fireEvent.click(screen.getByLabelText('Move Printer up'))
+  fireEvent.click(screen.getByLabelText('Nozzle'))
+  fireEvent.click(screen.getByText('Save fields and layout'))
+  await screen.findByText('Settings saved')
+  expect(traceability.saveFields).toHaveBeenCalledWith({ org_id: 1, fields: [
+    finish, { ...lot, retired: true, label: 'Batch' },
+    { label: 'Weight', kind: 'number', choices: null, required: true, retired: false },
+  ], layout: ['printer', 'file'] })
 })

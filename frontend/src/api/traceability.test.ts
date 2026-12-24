@@ -29,3 +29,13 @@ it('uses local calendar boundaries across the daylight-saving change', async () 
     else process.env.TZ = previous
   }
 })
+it('reads and saves ordered settings and updates only the selected attempt and keys', async () => {
+  await traceability.fields(3)
+  expect(fetchAPI).toHaveBeenLastCalledWith('/jobs/traceability/fields?org_id=3')
+  const settings = { org_id: 3, fields: [], layout: ['printer', 'file'] }
+  await traceability.saveFields(settings)
+  expect(fetchAPI).toHaveBeenLastCalledWith('/jobs/traceability/fields', { method: 'PUT', body: JSON.stringify(settings) })
+  const values = { a: 'Batch 42', b: null }
+  await traceability.saveValues(12, 0, values)
+  expect(fetchAPI).toHaveBeenLastCalledWith('/jobs/12/traceability/fields', { method: 'PUT', body: JSON.stringify({ attempt: 0, values }) })
+})

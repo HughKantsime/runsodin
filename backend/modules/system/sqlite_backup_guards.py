@@ -300,6 +300,18 @@ def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=Fals
 
 
 
+def validate_traceability_fields(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module('core.schema.migrations.111_traceability_fields')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or columns.keys() & migration.DDL.keys():
+        for table, expected in migration.DDL.items():
+            actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+            if not actual or actual[0] != expected:
+                raise BackupValidationError('Backup has incomplete traceability fields')
+
+
 def validate_printer_tables(connection, columns):
     from modules.system.backup_service import BackupValidationError
     from sqlalchemy import MetaData

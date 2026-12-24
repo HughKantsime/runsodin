@@ -24,6 +24,8 @@ import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
 import LicenseTab from '../components/admin/LicenseTab'
 import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
+import TraceabilityPanel from '../components/jobs/TraceabilityPanel'
+import { traceability } from '../api/traceability'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
 import PackByScan from '../components/orders/PackByScan'
 import type { OrderItem } from '../types/order'
@@ -1567,6 +1569,32 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(box!.x + box!.width).toBeLessThanOrEqual(390)
       }
       expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
+  it('fits long traceability labels, values and certificate controls at 390 px', async () => {
+    const field = { key: 'a', label: 'L'.repeat(80), kind: 'choice' as const, choices: ['A'.repeat(80), 'B'], required: true, retired: false }
+    vi.spyOn(traceability, 'fields').mockResolvedValue({ org_id: 0, fields: [field] })
+    vi.spyOn(traceability, 'get').mockResolvedValue({
+      job_id: 1, attempt: 0, captured_at: '2026-12-01', inspection_required: false,
+      inspection: { inspection_result: null, inspection_notes: null, inspected_by: null, inspected_at: null },
+      delivery: { delivered_at: null, delivered_by: null }, file: { name: 'part', sha256: null },
+      custom_field_definitions: [field], custom_fields_missing: [field.label],
+    })
+    mount(<TraceabilityPanel />)
+    fireEvent.click(screen.getByText('Part traceability & certificates'))
+    fireEvent.change(screen.getByLabelText('Traceability job ID'), { target: { value: '1' } })
+    fireEvent.click(screen.getByText('Load record'))
+    await screen.findByText('Save field values')
+    fireEvent.click(screen.getByText('Custom fields and certificate layout'))
+    fireEvent.click(screen.getByText('Load field settings'))
+    await screen.findByText('Certificate sections')
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByText('Save field values').isVisible()).toBe(true)
+      expect(await page.getByText('Certificate sections').isVisible()).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
   })

@@ -4,6 +4,7 @@ import { useLicense } from '../../LicenseContext'
 import { canDo } from '../../permissions'
 import { traceability, type TraceabilityRecord, type InspectionPolicy } from '../../api/traceability'
 
+import { FieldSetup, FieldValues } from './TraceabilityFields'
 import PieceSerials from './PieceSerials'
 import SerialNumberSettings from './SerialNumberSettings'
 
@@ -12,6 +13,7 @@ export default function TraceabilityPanel() {
   const { hasFeature } = useLicense()
   const [jobId, setJobId] = useState('')
   const [record, setRecord] = useState<TraceabilityRecord | null>(null)
+  const [fieldsChanged, setFieldsChanged] = useState(false)
   const [notes, setNotes] = useState('')
   const [result, setResult] = useState<'pass' | 'fail'>('pass')
   const [start, setStart] = useState('')
@@ -28,19 +30,20 @@ export default function TraceabilityPanel() {
     try { await action() } catch (e) { setError(e instanceof Error ? e.message : t('piece.request_failed')) }
     finally { setBusy(false) }
   }
+  const missing = record?.custom_fields_missing ?? []
   const resultCode = record?.inspection.inspection_result
   const inspection = resultCode == null ? t('piece.not_inspected')
     : t.locale === 'en' ? resultCode
     : resultCode === 'pass' ? t('piece.pass') : resultCode === 'fail' ? t('piece.fail') : resultCode
   if (!hasFeature('traceability') || !canDo('jobs.traceability')) return null
-  const input = 'rounded border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2'
+  const input = 'max-w-full min-w-0 rounded border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2'
   const button = 'rounded border border-[var(--brand-card-border)] px-3 py-2 disabled:opacity-50'
-  return <details className="my-4 rounded border border-[var(--brand-card-border)] p-4">
+  return <details className="my-4 min-w-0 [overflow-wrap:anywhere] [&_label]:min-w-0 [&_label]:max-w-full rounded border border-[var(--brand-card-border)] p-4">
     <summary className="cursor-pointer font-semibold">{t('piece.part_traceability_certificates')}</summary>
     <div className="mt-3 space-y-4">
       <p className="text-sm">{t('piece.intro')}</p>
-      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); setRecord(null); void run(async () => { const r = await traceability.get(Number(jobId)); setRecord(r); setNotes(r.inspection.inspection_notes || ''); setResult(r.inspection.inspection_result || 'pass') }) }}>
-        <label>{t('piece.job_id')} <input aria-label={t('piece.traceability_job_id')} type="number" min="1" required className={input} value={jobId} onChange={e => { setJobId(e.target.value); setRecord(null) }} /></label>
+      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); setRecord(null); setFieldsChanged(false); void run(async () => { const r = await traceability.get(Number(jobId)); setRecord(r); setNotes(r.inspection.inspection_notes || ''); setResult(r.inspection.inspection_result || 'pass') }) }}>
+        <label>{t('piece.job_id')} <input aria-label={t('piece.traceability_job_id')} type="number" min="1" required disabled={busy} className={input} value={jobId} onChange={e => { setJobId(e.target.value); setRecord(null) }} /></label>
         <button className={button} disabled={busy}>{t('piece.load_record')}</button>
       </form>
       {error && <p role="alert" className="text-red-400">{error}</p>}
@@ -53,15 +56,17 @@ export default function TraceabilityPanel() {
         <p className="break-all">SHA-256: {record.file.sha256 || t('piece.not_recorded')}</p>
         <p>{t('piece.inspection', { value: inspection, other: record.inspection_required ? t('piece.mandatory') : t('piece.elective') })}</p>
         <p>{t('piece.delivery', { value: record.delivery.delivered_at || t('piece.not_delivered') })}</p>
+        {missing.length > 0 && <p>{t('trace.missing', { labels: missing.join(', ') })}</p>}
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={busy} onClick={() => void run(() => traceability.certificate(record.job_id))}>{t('piece.download_signed_certificate')}</button>
-          {canDo('jobs.deliver') && <button className={button} disabled={busy || !!record.delivery.delivered_at || record.inspection.inspection_result === 'fail' || (record.inspection_required && record.inspection.inspection_result !== 'pass')} onClick={() => void run(async () => setRecord(await traceability.deliver(record.job_id)))}>{t('piece.mark_delivered')}</button>}
+          {canDo('jobs.deliver') && <button className={button} disabled={busy || fieldsChanged || missing.length > 0 || !!record.delivery.delivered_at || record.inspection.inspection_result === 'fail' || (record.inspection_required && record.inspection.inspection_result !== 'pass')} onClick={() => void run(async () => setRecord(await traceability.deliver(record.job_id)))}>{t('piece.mark_delivered')}</button>}
         </div>
         {canDo('jobs.inspect') && !record.delivery.delivered_at && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void run(async () => setRecord(await traceability.inspect(record.job_id, result, notes))) }}>
           <label>{t('piece.inspection_result')} <select className={input} value={result} onChange={e => setResult(e.target.value as 'pass' | 'fail')}><option value="pass">{t('piece.pass')}</option><option value="fail">{t('piece.fail')}</option></select></label>
           <label className="block">{t('piece.inspection_notes')}<textarea className={`${input} block w-full`} maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)} /></label>
           <button className={button} disabled={busy}>{t('piece.save_inspection')}</button>
         </form>}
+        <FieldValues key={record.job_id + '-' + record.attempt} record={record} busy={busy} run={run} onSaved={setRecord} onDirty={setFieldsChanged} />
         <details><summary>{t('piece.full_evidence_and_audit_trail')}</summary><pre className="whitespace-pre-wrap break-all text-xs max-h-96 overflow-auto">{JSON.stringify(record, null, 2)}</pre></details>
       </section>}
       <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); void run(() => traceability.batch(start, end)) }}>
@@ -70,6 +75,9 @@ export default function TraceabilityPanel() {
         <button className={button} disabled={busy || !start || !end || start >= end}>{t('piece.export_date_range')}</button>
       </form>
       {canDo('jobs.inspection_policy') && <SerialNumberSettings />}
+      {canDo('jobs.traceability_fields') && <FieldSetup busy={busy} run={run} refresh={async () => {
+        if (record) setRecord(await traceability.get(record.job_id))
+      }} />}
       {canDo('jobs.inspection_policy') && <details><summary>{t('piece.inspection_policies')}</summary>
         <p className="text-sm">{t('piece.policy_help')}</p>
         <form className="flex flex-wrap items-end gap-2 mt-2" onSubmit={e => { e.preventDefault(); void run(async () => { await traceability.policy({ org_id: Number(orgId), target_kind: kind, target_key: target, required }); setPolicies(await traceability.policies(Number(orgId))) }) }}>

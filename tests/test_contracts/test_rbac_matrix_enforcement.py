@@ -220,6 +220,7 @@ CASES = {
     "jobs.traceability": lambda u: ("get", f"/api/jobs/{job('completed', printer())}/traceability", {}),
     "jobs.inspect": lambda u: ("put", f"/api/jobs/{job('completed', printer())}/inspection", {"json": {"result": "pass"}}),
     "jobs.deliver": lambda u: ("post", f"/api/jobs/{job('completed', printer())}/deliver", {}),
+    "jobs.traceability_fields": lambda u: ("put", "/api/jobs/traceability/fields", {"json": {"org_id": 1, "fields": []}}),
     "jobs.inspection_policy": lambda u: ("put", "/api/jobs/traceability/policies", {"json": {"org_id": 1, "target_kind": "printer_tag", "target_key": "MX", "required": False}}),
     "jobs.complete": lambda u: ("post", f"/api/jobs/{job('printing', printer())}/complete", {}),
     "jobs.approve": lambda u: ("post", f"/api/jobs/{job('submitted', submitted_by=USERS['viewer'], user='viewer')}/approve", {}),

@@ -58,6 +58,16 @@ from core.rbac_routes import ACTION_FALLBACKS, ACTION_ROUTES, PAGE_ROUTES, PAGE_
 WRITE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
+@pytest.mark.parametrize('method,path,scope', [
+    ('GET', '/jobs/traceability/fields', 'read:jobs'),
+    ('PUT', '/jobs/traceability/fields', 'write:jobs'),
+    ('PUT', '/jobs/{job_id}/traceability/fields', 'write:jobs'),
+])
+def test_traceability_field_routes_require_job_scopes(table, method, path, scope):
+    for prefix in ('/api', '/api/v1'):
+        assert ['__odin_token_scope__', scope] in table[method, prefix + path]
+
+
 def test_every_action_key_is_mapped_to_routes():
     assert sorted(ACTION_ROUTES) == sorted(RBAC_DEFAULT_ACTION_ACCESS)
     assert all(ACTION_ROUTES[key] for key in ACTION_ROUTES)

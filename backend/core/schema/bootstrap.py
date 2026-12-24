@@ -26,6 +26,7 @@ from core.schema.migrator import (
 RAW_REQUIRED_TABLES = frozenset(
     {
         "traceability_records", "traceability_policies",
+        "traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts",
         "audit_actor_erasures",
         "spool_purchase_evidence",
         "cost_global_order_origins",
@@ -128,6 +129,9 @@ RAW_REQUIRED_TABLES = RAW_REQUIRED_TABLES | frozenset({'education_memberships', 
 
 RAW_REQUIRED_COLUMNS = {
     "traceability_records": frozenset("job_id attempt snapshot snapshot_sha256 captured_at inspection_result inspection_notes inspected_by inspected_at delivered_by delivered_at".split()),
+    "traceability_field_definitions": frozenset("owner_id org_id field_key label kind choices required position retired".split()),
+    "traceability_field_values": frozenset("job_id attempt owner_id field_key label kind value entered_by entered_at".split()),
+    "traceability_certificate_layouts": frozenset("owner_id org_id sections".split()),
     "traceability_policies": frozenset("owner_id org_id target_kind target_key required".split()),
     "job_id_high_water": frozenset({"singleton", "high_water"}), "controlled_job_tombstones": frozenset({"job_id", "audience_id", "label", "printer_tag", "retention_days", "marked_at", "created_at", "audit_max_id", "rule_index", "purge_previewed_at", "retention_initial_days", "retention_changes"}), "controlled_retention_clocks": frozenset({"resource_type", "resource_id", "marked_at", "initial_days", "changes", "released_at"}),
     "controlled_audiences": frozenset({"id", "name", "created_by"}), "controlled_audience_members": frozenset({"audience_id", "user_id"}), "controlled_files": frozenset({"file_id", "label", "audience_id", "printer_tag", "retention_days", "reason", "changed_by", "marked_at", "purge_previewed_at"}),
@@ -465,6 +469,7 @@ POST027_MIGRATIONS = (
     ("python:108-system-alert-type", "core.schema.migrations.108_system_alert_type"),
     ("python:109-printer-pause-log", "core.schema.migrations.109_printer_pause_log"),
     ("python:110-slot-reports", "core.schema.migrations.110_slot_reports"),
+    ("python:111-traceability-fields", "core.schema.migrations.111_traceability_fields"),
 )
 
 
@@ -731,7 +736,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement", "python:092-timelapse-publication-recovery", "python:093-print-started-alert", "python:094-plug-energy-open", "python:095-ams-reported-units", "python:096-power-unsent", "python:097-store-orders", "python:098-power-attested", "python:099-timelapse-archive", "python:100-library-folders", "python:101-ams-drying", "python:102-timelapse-original", "python:103-printer-firmware", "python:104-timelapse-removal", "python:105-pctg", "python:106-printer-availability", "python:107-plug-energy-source", "python:108-system-alert-type", "python:109-printer-pause-log", "python:110-slot-reports"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement", "python:092-timelapse-publication-recovery", "python:093-print-started-alert", "python:094-plug-energy-open", "python:095-ams-reported-units", "python:096-power-unsent", "python:097-store-orders", "python:098-power-attested", "python:099-timelapse-archive", "python:100-library-folders", "python:101-ams-drying", "python:102-timelapse-original", "python:103-printer-firmware", "python:104-timelapse-removal", "python:105-pctg", "python:106-printer-availability", "python:107-plug-energy-source", "python:108-system-alert-type", "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -876,6 +881,8 @@ def _bootstrap_database_contract(
             applied.append("python:109-printer-pause-log")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.110_slot_reports"):
             applied.append("python:110-slot-reports")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.111_traceability_fields"):
+            applied.append("python:111-traceability-fields")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

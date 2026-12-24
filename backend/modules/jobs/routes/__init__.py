@@ -10,10 +10,12 @@ from .presets import router as presets_router
 
 from .serial_sequences import router as serial_sequences_router
 from .traceability import router as traceability_router
+from .traceability_fields import router as traceability_fields_router
 
 router = APIRouter()
 router.include_router(serial_sequences_router)
 router.include_router(traceability_router)
+router.include_router(traceability_fields_router)
 router.include_router(recent_terminal_router)
 # Register static bulk creation paths before the /jobs/{job_id} routes.
 router.include_router(jobs_bulk_creation_router)

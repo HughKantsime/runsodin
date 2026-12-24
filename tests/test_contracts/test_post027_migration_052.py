@@ -45,6 +45,10 @@ def test_pre052_upgrade_preserves_job(engine):
 ])
 def test_wrong_shape_refused_without_ledger(engine,ddl):
     with engine.begin() as c:
+        # The deliberately malformed 052 parent must be validated before 111
+        # adds its composite FK, otherwise SQLite fails the earlier FK check.
+        c.exec_driver_sql('DROP TABLE traceability_field_values')
+        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:111-traceability-fields'"))
         c.exec_driver_sql('DROP TABLE traceability_records')
         c.exec_driver_sql(ddl if ddl.startswith('CREATE') else 'CREATE TABLE traceability_records '+ddl)
         c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'),{'id':M.MIGRATION_ID})
