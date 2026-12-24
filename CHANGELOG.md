@@ -30,7 +30,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Print Archive now shows more precise limits for filament corrections, keeps grams recorded without a spool in the total, and lets you review other spools when one reading is unclear.
 - On a Kobra S1 with an ACE, other Moonraker multi-colour units and Anycubic LAN printers, ODIN keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says it’s empty. You can also mark a slot empty by hand. On a Kobra S1 connected through Moonraker, catalogue names and sealed-roll suggestions follow what you save, even when you choose plain PLA for a slot that reports PLA-Silk.
 - Prints that ended while ODIN was offline no longer show as running when an Ultimaker, OctoPrint, PrusaLink, Elegoo SDCP, Anycubic LAN or Moonraker printer reports that it is idle or has an error. If ODIN cannot confirm the result, it leaves the end time and filament use unknown.
 - A job made from a plain G-code file is planned with the print time the slicer wrote in the file (PrusaSlicer, SuperSlicer, OrcaSlicer, Bambu Studio and Cura). It was planned as one hour whatever the file said. Files already in your library pick the time up when an administrator chooses **Read slice facts for older files** in Settings → System. Files with an unfinished job are skipped; run it again when those jobs are done.
