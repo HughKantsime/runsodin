@@ -7,6 +7,7 @@ import uuid
 from core.interfaces.rfid_identity import rfid_identity
 
 from core.base import slot_filament_value
+from core.display_json import display_object
 from core.material_identity import canonical_reported_material
 from modules.printers.telemetry.validators import coerce_int_or_raise
 
@@ -273,25 +274,59 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False, layout=None):
     return len(trays)
 
 
-def sync_ace_inventory(conn, printer_id, ace):
+def _ace_slot_reading(slot):
+    # Feeding or running out can change the status without changing the spool.
+    cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
+    return cleared, slot['type'], slot['color_hex']
+
+
+def _previous_ace_slots(report):
+    slots = (display_object(report) or {}).get('slots')
+    if not isinstance(slots, list):
+        return {}
+    previous = {}
+    for slot in slots:
+        if not isinstance(slot, dict) or type(slot.get('index')) is not int:
+            continue
+        index = slot['index']
+        if index in previous or not {'status', 'type', 'color_hex'} <= slot.keys():
+            previous[index] = None  # Ambiguous or incomplete, so take the new reading.
+        else:
+            previous[index] = _ace_slot_reading(slot)
+    return previous
+
+
+def sync_ace_inventory(conn, printer_id, ace, *, overwrite=False):
     """Caller-owned transaction; ACE telemetry never changes spool assignments or flags."""
     from sqlalchemy import text
     if conn.dialect.name == 'postgresql':
-        conn.execute(text('SELECT id FROM printers WHERE id=:id FOR UPDATE'), {'id': printer_id}).one()
+        report = conn.execute(text('SELECT ace_status FROM printers WHERE id=:id FOR UPDATE'), {'id': printer_id}).scalar_one()
     else:
         conn.execute(text('UPDATE printers SET name=name WHERE id=:id'), {'id': printer_id})
+        report = conn.execute(text('SELECT ace_status FROM printers WHERE id=:id'), {'id': printer_id}).scalar_one()
+    previous = _previous_ace_slots(report)
     conn.execute(text('UPDATE printers SET ace_status=:status WHERE id=:id'),
                  {'id': printer_id, 'status': json.dumps(ace)})
     for slot in ace['slots']:
         # Keep the last load on runout, even if the hub omits the material.
         # After reload ODIN cannot tell whether the same spool came back, so it keeps the binding.
         # Clearing it or a moving slot would change the dispatch configuration key.
-        cleared = slot['status'] == 'empty' or (not slot['type'] and slot['status'] not in ('unreported', 'runout'))
+        reading = _ace_slot_reading(slot)
+        cleared = reading[0]
         settled = cleared or slot['status'] == 'ready'
-        existing = conn.execute(text('SELECT id FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
+        existing = conn.execute(text('SELECT filament_type,color_hex,color FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
                                 dict(pid=printer_id, sn=slot['index'] + 1)).first()
-        if existing and not settled:
-            continue
+        if existing:
+            if not settled:
+                continue
+            if not cleared and not overwrite and previous.get(slot['index']) == reading:
+                # Compare reports, not the saved row: the operator may have corrected it.
+                # loaded_at still moves: readers use it as "the printer confirmed this slot at"
+                # (completion_summary asks for a reading newer than the print's end).
+                conn.execute(text('UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP '
+                                  'WHERE printer_id=:pid AND slot_number=:sn'),
+                             dict(pid=printer_id, sn=slot['index'] + 1))
+                continue
         # A new row records the type even in motion: it does not change while the slot
         # moves, and inserting the row later would itself change the configuration key.
         reported = 'empty' if cleared or not slot['type'] else slot['type'] if canonical_reported_material(slot['type']) else 'unknown'

@@ -8,6 +8,10 @@
 - [Moonraker discovery](moonraker-discovery.md)
 - [Confirming a clear build plate](plate-cleared.md)
 
+## Anycubic Kobra S1 with Moonraker
+
+For spools without a tag, the ACE reports the colour last set for that slot on the printer’s screen. If you correct a colour or type in ODIN, a manual sync through the API (`POST /api/printers/{id}/sync-ams`) restores the printer’s values.
+
 ## AMS drying (Experimental)
 
 You can start and stop drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. We have not tried this on a real printer yet.
