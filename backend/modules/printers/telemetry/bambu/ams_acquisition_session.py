@@ -29,7 +29,8 @@ def _code(value):
 
 class AMSSessionController:
     """Paho callbacks bound to one subscription and one completed acquisition."""
-    def __init__(self,config,configuration_key,owner_org_id,selected_slots,incarnation,*,allow_unreported=False,nozzle_dual=None):
+    def __init__(self,config,configuration_key,owner_org_id,selected_slots,incarnation,*,allow_unreported=False,nozzle_dual=None,education=False):
+        self.education=education
         self.nozzle_dual=nozzle_dual
         self.allow_unreported=allow_unreported
         self.config=config;self.key=configuration_key;self.owner=owner_org_id
@@ -53,7 +54,7 @@ class AMSSessionController:
                 if len(result)!=2 or _code(result[0])!=0:raise ValueError()
                 self.collector=RawAMSAcquisitionCollector(topic=self.config.topic_report,
                     configuration_key=self.key,owner_org_id=self.owner,
-                    selected_slots=self.selected,subscribe_mid=result[1],incarnation=self.incarnation,allow_unreported=self.allow_unreported,nozzle_dual=self.nozzle_dual, h3c=self.config.h3c)
+                    selected_slots=self.selected,subscribe_mid=result[1],incarnation=self.incarnation,allow_unreported=self.allow_unreported,nozzle_dual=self.nozzle_dual, h3c=self.config.h3c,education=self.education)
                 pending=self._pending_ack.pop(result[1],None)
                 if pending is not None:self.on_subscribe(client,userdata,result[1],pending)
             except Exception:self._refuse()
@@ -111,7 +112,7 @@ class AMSSessionController:
             return snapshot
 
 
-def _network_worker(channel,config,key,owner,slots,incarnation,deadline,*,allow_unreported=False,nozzle_dual=None):
+def _network_worker(channel,config,key,owner,slots,incarnation,deadline,*,allow_unreported=False,nozzle_dual=None,education=False):
     import logging
     from core.log_redaction import install_log_redaction
     install_log_redaction()
@@ -125,7 +126,7 @@ def _network_worker(channel,config,key,owner,slots,incarnation,deadline,*,allow_
         enforce_host_destination(config.host, scheme="mqtt")
         policy=resolve_bambu_broker_config(config.host,printer_id='ams-read-acquisition')
         if config.port!=policy.port or config.use_tls is not policy.use_tls:raise ValueError()
-        controller=AMSSessionController(config,key,owner,slots,incarnation,allow_unreported=allow_unreported,nozzle_dual=nozzle_dual)
+        controller=AMSSessionController(config,key,owner,slots,incarnation,allow_unreported=allow_unreported,nozzle_dual=nozzle_dual,education=education)
         adapter=BambuTelemetryAdapter(config,lambda event:None)
         def factory():
             client=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,

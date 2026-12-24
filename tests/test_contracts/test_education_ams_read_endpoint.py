@@ -115,7 +115,7 @@ def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_d
         unconfirmed = change in ('commit_unconfirmed', 'begin_unconfirmed')
         assert response.status_code == (503 if unconfirmed else 409)
         detail = ('AMS read result is unconfirmed. Refresh before using it.' if unconfirmed else
-                  'Selected AMS trays could not be verified. Refresh and try again.')
+                  'ODIN could not verify AMS slot 1. Refresh and try again.')
         assert response.json() == {'detail': detail, 'error': {'code': 'resource_conflict', 'detail': detail,
             'retriable': False, 'reason': 'ams_read_unconfirmed' if unconfirmed else 'ams_read_unavailable'}}
     with Session(review_db.get_bind()) as fresh:

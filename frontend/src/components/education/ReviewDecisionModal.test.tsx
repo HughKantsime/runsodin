@@ -49,6 +49,40 @@ it('requires a fresh tray report and sends its exact mapping', async () => {
   await waitFor(() => expect(close).toHaveBeenCalled())
   expect(api.approveSubmission).toHaveBeenCalledWith(5, expect.objectContaining({ revision: 1, printer_id: 9, ams_mapping: [{ source_slot: 0, target_slot: 1 }], ams_generation_id: report.generation_id, plate_index: 0 }))
 })
+it.each([
+  ['ASA-AERO', 'ASA Aero'], ['ASA-CF', 'ASA-CF'], ['PET-CF', 'PET-CF'],
+  ['PPA-CF', 'PPA-CF'], ['PPS-CF', 'PPS-CF'], ['TPU-AMS', 'TPU for AMS'],
+])('shows the display name for %s in the selected tray', async (material, name) => {
+  api.readAMS.mockResolvedValueOnce({ ...report, trays: [{ ...report.trays[0], material }] })
+  mount(); await selectAMS()
+  fireEvent.click(screen.getByRole('button', { name: 'Read selected tray' }))
+  expect(await screen.findByText(`Tray 1: ${name}.`, { exact: false })).toBeVisible()
+  expect(api.readAMS).toHaveBeenCalledOnce()
+})
+it('shows the slot and safe material detail when the read fails', async () => {
+  const detail = 'Slot 1 reports a material ODIN cannot verify for Education (reported: PCTG). Load a supported material or pick another slot.'
+  const fetch = vi.fn(async (url: string) => {
+    if (url === '/api/education/submissions/5/ams-read') {
+      return Response.json({ detail, error: { code: 'resource_conflict', detail, reason: 'ams_read_unavailable' } }, { status: 409 })
+    }
+    if (url.startsWith('/api/education/submissions/5/slice-info')) {
+      return Response.json({ plates: [], selected_plate_index: 0, slots: [], freshness: '' })
+    }
+    throw new Error(`Unexpected request to ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  api.readAMS.mockImplementationOnce(education.readAMS)
+  const log = vi.spyOn(console, 'error')
+  try {
+    mount(); await selectAMS()
+    fireEvent.click(screen.getByRole('button', { name: 'Read selected tray' }))
+    expect(await screen.findByText(detail)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Approve and queue' })).toBeDisabled()
+    expect(log.mock.calls.flat()).not.toContain(detail)
+  } finally {
+    log.mockRestore()
+  }
+})
 it('invalidates evidence when the selected tray changes', async () => {
   mount(); await selectAMS()
   fireEvent.click(screen.getByRole('button', { name: 'Read selected tray' }))

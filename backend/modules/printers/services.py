@@ -7,6 +7,7 @@ import json
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from modules.printers.telemetry.bambu.ams_evidence_transactions import AMSMaterialUnavailable
 from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used by core AMS mapping.
 from modules.printers.firmware import recent_firmware_changes
 from modules.printers.mqtt_energy import settings_changed as refresh_plug_energy, start_listener as start_plug_energy
@@ -138,7 +139,7 @@ def acquire_ams_report(operation,*,selected_slots):
     configuration=operation._configuration
     return read_current_selected_ams(configuration.transport,configuration_key=configuration.configuration_key,
         owner_org_id=configuration.owner_org_id,selected_slots=selected_slots,timeout=10.0,
-        operation_id=operation._started.generation_id)
+        operation_id=operation._started.generation_id,education=True)
 
 
 def persist_ams_report(db,*,operation,result,selected_slots):

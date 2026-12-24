@@ -5,7 +5,7 @@ from core.db import SessionLocal
 from core.errors import ErrorCode,OdinError
 from modules.organizations.education_ams_request_auth import reauthenticate_teacher_request
 from modules.organizations.education_ams_teacher_authority import lock_teacher_ams_context
-from modules.printers.services import begin_ams_read,acquire_ams_report,persist_ams_report,retire_ams_read
+from modules.printers.services import AMSMaterialUnavailable,begin_ams_read,acquire_ams_report,persist_ams_report,retire_ams_read
 
 
 logger = logging.getLogger(__name__)
@@ -85,5 +85,14 @@ async def acquire_teacher_ams_report(request,*,principal,submission_id,body):
         if commit_attempted:
             raise OdinError(ErrorCode.resource_conflict,'AMS read result is unconfirmed. Refresh before using it.',
                 status=503,extra={'reason':'ams_read_unconfirmed'}) from None
-        raise OdinError(ErrorCode.resource_conflict,'Selected AMS trays could not be verified. Refresh and try again.',
+        if step == 'persist' and error_type is AMSMaterialUnavailable:
+            message = ' '.join(
+                f"Slot {slot} reports a material ODIN cannot verify for Education (reported: {label or 'unreadable'})."
+                for slot, label in error.slots
+            ) + ' Load a supported material or pick another slot.'
+        else:
+            slots = ', '.join(map(str, body.selected_slots))
+            noun = 'slot' if len(body.selected_slots) == 1 else 'slots'
+            message = f'ODIN could not verify AMS {noun} {slots}. Refresh and try again.'
+        raise OdinError(ErrorCode.resource_conflict,message,
                         status=409,extra={'reason':'ams_read_unavailable'}) from None

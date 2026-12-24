@@ -20,7 +20,12 @@ def review_db(submission_db):
 
 
 @pytest.fixture
-def mapped_case(token_client,review_db,monkeypatch,tmp_path,request):
+def mapped_material():
+    return 'PLA'
+
+
+@pytest.fixture
+def mapped_case(token_client,review_db,monkeypatch,tmp_path,request,mapped_material):
     import io,zipfile
     from datetime import datetime,timedelta,timezone
     from functools import wraps
@@ -46,7 +51,10 @@ def mapped_case(token_client,review_db,monkeypatch,tmp_path,request):
                 else:plate['filament_ids']=filament_ids
                 data=json.dumps(plate).encode()
             if item.filename=='Metadata/plate_1.gcode':data=b'; filament_type = PLA\nM620 M\nM620 S0A\nM621 S0A\nT0\n'
-            target.writestr(item.filename,data)
+            target.writestr(item.filename,data.replace(b'PLA', mapped_material.encode()))
+    review_db.execute(text("UPDATE filament_slots SET filament_type=:material WHERE printer_id=9"),
+                      {'material': mapped_material.replace('-', '_')})
+    review_db.commit()
     payload=output.getvalue();path=tmp_path/'slice.3mf';path.write_bytes(payload)
     digest=hashlib.sha256(payload).hexdigest()
     key=Fernet.generate_key();monkeypatch.setenv('ENCRYPTION_KEY',key.decode())
@@ -79,7 +87,7 @@ def mapped_case(token_client,review_db,monkeypatch,tmp_path,request):
     monkeypatch.setattr(transactions,'sample_database_clock',sample_clock)
     # validate_current_ams_selection imports the source sampler at call time.
     def read(config,**kwargs):
-        report=RawAMSSnapshot(kwargs['operation_id'],uuid.uuid4().hex,1,advance(),kwargs['configuration_key'],kwargs['owner_org_id'],(RawTrayFact(1,0,0,'PLA','reported'),))
+        report=RawAMSSnapshot(kwargs['operation_id'],uuid.uuid4().hex,1,advance(),kwargs['configuration_key'],kwargs['owner_org_id'],(RawTrayFact(1,0,0,mapped_material,'reported'),))
         return RuntimeBoundAMSResult(True,report,runtime.incarnation,runtime.clock_domain,True,None)
     monkeypatch.setattr(trusted_ams_acquisition,'read_current_selected_ams',read)
     client,issue=token_client;client.app.include_router(routes_education_reviews.router)
@@ -124,6 +132,23 @@ def mapped_case(token_client,review_db,monkeypatch,tmp_path,request):
     body={'revision':1,'printer_id':9,'command_id':str(uuid.uuid4()),'ams_generation_id':response.json()['generation_id'],
           'plate_index':0,'ams_mapping':[{'source_slot':0,'target_slot':1}]}
     return client,headers,body,digest,path,uploaded
+
+
+@pytest.mark.parametrize('mapped_material', ['ASA', 'TPU', 'ASA-AERO', 'TPU-AMS', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF'])
+def test_material_approval_after_successful_read(mapped_case, mapped_material, review_db):
+    client, headers, body, _, _, uploaded = mapped_case
+    assert review_db.execute(text('SELECT material FROM ams_report_trays')).scalar_one() == mapped_material
+    review_db.rollback()
+    response = client.post(f"/education/submissions/{uploaded['id']}/approve", headers=headers, json=body)
+    if mapped_material.endswith('-CF'):
+        assert response.status_code == 409, response.text
+        reasons = response.json()['error']['compatibility_reasons']
+        assert any('Abrasive material' in reason['detail'] for reason in reasons)
+        assert review_db.execute(text('SELECT status FROM jobs WHERE id=:id'),
+                                 {'id': uploaded['job_id']}).scalar_one() == 'submitted'
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()['ams_mapping'] == [0]
 
 
 def test_explicit_teacher_ams_selection_survives_approval(mapped_case,review_db):

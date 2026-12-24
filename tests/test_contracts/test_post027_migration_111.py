@@ -9,6 +9,7 @@ from core.schema.migrator import MigrationError, _recorded, apply_python_migrati
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 plans = import_module('core.schema.migrations.113_plate_plans')
+evidence = import_module('core.schema.migrations.114_ams_evidence_v2')
 migration = import_module('core.schema.migrations.111_traceability_fields')
 following = import_module('core.schema.migrations.112_filament_corrections')
 previous = import_module('core.schema.migrations.052_traceability')
@@ -19,7 +20,7 @@ both = pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgre
 def through_110(engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (migration.__name__, following.__name__, plans.__name__) and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, following.__name__, plans.__name__, evidence.__name__) and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - migration.DDL.keys() - {following.TABLE, plans.TABLE})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, plans.TABLE)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, following.TABLE)
@@ -40,9 +41,9 @@ def test_fresh_and_upgrade(native_engine, monkeypatch, upgrade):
             shapes = [previous._shape(db, name) for name in previous.DDL]
     first = bootstrap.bootstrap_database(native_engine)
     if upgrade:
-        assert first['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID]
+        assert first['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID]
     else:
-        assert first['applied'][-4:] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, 'orm-baseline:1']
+        assert first['applied'][-5:] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'orm-baseline:1']
     with native_engine.begin() as db:
         previous.validate(db)
         migration.apply(db)
@@ -71,7 +72,7 @@ def test_interrupted_upgrade(native_engine, monkeypatch):
     with native_engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not migration.DDL.keys() & set(inspect(db).get_table_names())
-    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID]
+    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID]
 
 
 @both

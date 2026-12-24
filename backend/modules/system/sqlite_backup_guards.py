@@ -309,6 +309,20 @@ def validate_filament_corrections(connection, columns):
         raise BackupValidationError('Backup has incomplete filament corrections')
 
 
+def validate_ams_trays(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module('core.schema.migrations.114_ams_evidence_v2')
+    recorded = set()
+    if 'migration_id' in columns.get('odin_schema_migrations', ()):
+        recorded = {r[0] for r in connection.execute(
+            'SELECT migration_id FROM odin_schema_migrations WHERE migration_id IN (?, ?)',
+            (migration.legacy.MIGRATION_ID, migration.MIGRATION_ID))}
+    if recorded or migration.TABLE in columns:
+        table = migration.sqlite_shape(connection.execute)
+        if table is None or (migration.MIGRATION_ID in recorded and table is not migration.current.trays):
+            raise BackupValidationError(migration.DRIFT)
+
+
 def validate_plate_plans(connection, columns):
     from modules.system.backup_service import BackupValidationError
     migration = importlib.import_module('core.schema.migrations.113_plate_plans')

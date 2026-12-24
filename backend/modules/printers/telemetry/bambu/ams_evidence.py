@@ -1,5 +1,5 @@
 """Raw-only AMS facts. These facts do not prove mechanical feed readiness."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Literal
 
@@ -28,6 +28,14 @@ class RawTrayFact:
     external_color_hex: str | None = None
     # The id the printer gave that reading (vir_slot[].id); the start command carries it.
     external_id: int | None = None
+    # Ephemeral Education error detail only. Never use as evidence or log it.
+    unknown_label: str | None = field(default=None, repr=False, compare=False)
+
+
+def display_reported_label(value):
+    if type(value) is str and len(value) <= 32 and value.isprintable() and value.strip():
+        return value.strip()
+    return None
 
 
 def _real_id(value) -> bool:
@@ -37,7 +45,7 @@ def _real_id(value) -> bool:
     return isinstance(value, str) and value.strip().isdigit()
 
 
-def parse_raw_ams_facts(print_packet, *, h3c=False, layout=None) -> tuple[RawTrayFact, ...]:
+def parse_raw_ams_facts(print_packet, *, h3c=False, layout=None, education=False) -> tuple[RawTrayFact, ...]:
     """Parse only explicitly reported tray fields; no cache or snapshot claims.
 
     Missing AMS data produces no facts. Invalid batch identity is refused as a
@@ -106,9 +114,14 @@ def parse_raw_ams_facts(print_packet, *, h3c=False, layout=None) -> tuple[RawTra
             state = 'unknown'
         else:
             state = 'invalid'
+        # An invalid label still refuses the whole Education read. Carry the
+        # addressed slot as unknown so the teacher can identify it safely.
+        if education and state == 'invalid':
+            state = 'unknown'
         raw_id = rack_slot_id(slot) if layout and state == 'explicit_empty' else None
         reading = external.get(str(raw_id)) if _real_id(raw_id) else None
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
+                                  unknown_label=display_reported_label(value) if education and state == 'unknown' else None,
                                   color_hex=hex_color(tray.get('tray_color')) if layout else None,
                                   externally_fed=reading is not None,
                                   external_material=named_filament(reading.get('tray_type')) if reading else None,

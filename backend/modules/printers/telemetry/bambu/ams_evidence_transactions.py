@@ -16,6 +16,12 @@ class AMSTransitionUnavailable(ValueError):
     pass
 
 
+class AMSMaterialUnavailable(AMSTransitionUnavailable):
+    def __init__(self, slots):
+        super().__init__('AMS report persistence unavailable; rollback required')
+        self.slots = slots
+
+
 @dataclass(frozen=True)
 class StartedAMSRead:
     generation_id: str
@@ -168,8 +174,8 @@ def _persist_report(db, *, pending, runtime):
     Retry the identical pending object after rollback; no read or renewed receipt.
     """
     import re
-    from core.ams_evidence_schema import packets,trays,SCHEMA_MATERIALS
-    from modules.printers.telemetry.bambu.ams_evidence import RawTrayFact
+    from core.ams_evidence_schema_v2 import packets, trays, installed_materials
+    from modules.printers.telemetry.bambu.ams_evidence import RawTrayFact, display_reported_label
     try:
         revalidate_runtime_identity(runtime)
         if type(pending) is not _PendingAMSReport or type(pending.started) is not StartedAMSRead:raise ValueError()
@@ -184,7 +190,6 @@ def _persist_report(db, *, pending, runtime):
                     or any(type(v) is not int for v in (fact.slot_number,fact.unit_id,fact.tray_id))
                     or not 0<=fact.unit_id<=3 or not 0<=fact.tray_id<=3
                     or fact.slot_number!=fact.unit_id*4+fact.tray_id+1
-                    or fact.material_state!='reported' or fact.material not in SCHEMA_MATERIALS
                     or fact.mechanically_ready is not None):raise ValueError()
             expected.append((fact.slot_number,fact.unit_id,fact.tray_id,fact.material,fact.material_state,None))
         if len({f[0] for f in expected})!=len(expected):raise ValueError()
@@ -205,6 +210,12 @@ def _persist_report(db, *, pending, runtime):
         received=_instant(pending.received_at)
         now=sample_database_clock(db).database_now
         if received < _instant(generation['started_at']) or not 0<=(now-received).total_seconds()<120:raise ValueError()
+        materials = installed_materials(db.connection())
+        unavailable = [(fact.slot_number, display_reported_label(fact.material or fact.unknown_label))
+                       for fact in pending.facts
+                       if fact.material_state != 'reported' or fact.material not in materials]
+        if unavailable:
+            raise AMSMaterialUnavailable(unavailable)
         existing=db.execute(packets.select().where(packets.c.packet_id==pending.packet_id)).mappings().one_or_none()
         if existing is not None:
             facts=db.execute(trays.select().where(trays.c.packet_sequence==existing['packet_sequence'])).mappings().all()
@@ -226,5 +237,7 @@ def _persist_report(db, *, pending, runtime):
             if changed.rowcount!=1:raise ValueError()
         revalidate_runtime_identity(runtime)
         return sequence
+    except AMSMaterialUnavailable:
+        raise
     except Exception:
         raise AMSTransitionUnavailable('AMS report persistence unavailable; rollback required') from None

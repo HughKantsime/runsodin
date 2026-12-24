@@ -267,10 +267,10 @@ aliases. Each conditional update is audited in the same transaction; repeat
 startup is a no-op. Existing slot family values are left intact.
 
 The `020` durable AMS evidence schema and its pins remain frozen. Ordinary Bambu
-AMS dispatch uses the fresh in-memory report and succeeds on an exact match;
-the Education AMS-read workflow fails persistence and returns 409 for these six.
-Stage 2 is not included. Released 056/057 native restore assertions retain
-`current_era` and `post_ids`; both now also validate enum 059 after upgrade.
+AMS dispatch uses the fresh in-memory report and succeeds on an exact match.
+Before migration 114, Education AMS reads returned 409 for these six.
+Released 056/057 native restore assertions retain `current_era` and `post_ids`.
+Both also validate enum 059 after upgrade.
 
 
 ## Release 2.3.0 restore bundle (060)
@@ -418,3 +418,23 @@ library folder links, AMS drying readings, printer firmware and recording
 removal confirmations. It also checks that the timelapse archive receipt
 keeps the original file's removal status while the copy awaits verification
 on the restored system.
+
+## Education AMS evidence (114)
+
+`python:114-ams-evidence-v2` widens only `ck_ams_tray_material`. The two accepted
+definitions are migration 020's original 29 labels and those same labels followed
+by ASA-AERO, ASA-CF, PET-CF, PPA-CF, PPS-CF and TPU-AMS. Both require a reported
+label or a null material for an empty, unknown or invalid reading. Mechanical
+readiness stays null. PCTG remains outside this evidence vocabulary.
+
+Bootstrap checks the frozen 020 source and accepts either definition during
+adoption. Once 114 is recorded, only the expanded definition is valid. PostgreSQL
+replaces the check under the 020 locks. SQLite copies the rows and row IDs into
+a replacement table and restores its indexes and triggers in the same transaction.
+The writer uses the installed vocabulary. Education approval still refuses
+abrasive materials.
+
+SQLite backup validation recognizes both versions. Released PostgreSQL archives
+use their own frozen contracts, including preserved060 for 2.3.0, before live
+bootstrap upgrades the restored database. If ODIN reports a different
+`ck_ams_tray_material`, restore a verified backup before restarting.

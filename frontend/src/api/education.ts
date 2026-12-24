@@ -140,7 +140,8 @@ export const education = {
     id: number,
     data: { revision: number; printer_id: number; selected_slots: number[] },
   ): Promise<EducationAMSReport> => fetchAPI(`/education/submissions/${id}/ams-read`, {
-    method: 'POST', body: JSON.stringify(data),
+    // The teacher sees the printer's label in the dialog. Keep it out of the console.
+    method: 'POST', body: JSON.stringify(data), quiet: true,
   }),
   approveSubmission: (
     id: number,

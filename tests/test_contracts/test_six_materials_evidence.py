@@ -1,5 +1,6 @@
-"""The Education read endpoint cannot persist the six in the frozen 020 schema."""
+"""Education persists all six materials on revision 114 and respects a frozen database."""
 import time
+from importlib import import_module
 import pytest
 from types import SimpleNamespace
 from cryptography.fernet import Fernet
@@ -7,9 +8,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_api_token_delegation_behavior import token_client,review_db
 from tests.test_contracts.test_six_materials import SIX
+from tests.test_contracts.test_ams_evidence_transactions import db, pending, RUNTIME
+from tests.test_contracts.test_ams_evidence_schema import connection, generation, packet
+
+migration = import_module('core.schema.migrations.114_ams_evidence_v2')
+
 
 @pytest.mark.parametrize('material', SIX)
-def test_six_teacher_read_refuses_durable_evidence(token_client,review_db,monkeypatch,material):
+def test_six_teacher_read_stores_durable_evidence(token_client,review_db,monkeypatch,material):
     from modules.organizations import education_access,routes_education_reviews
     from modules.organizations import education_ams_read_service as service
     from modules.printers.telemetry.bambu import ams_evidence_transactions as transactions,ams_database_clock
@@ -48,44 +54,47 @@ def test_six_teacher_read_refuses_durable_evidence(token_client,review_db,monkey
         json={'revision':1,'printer_id':9,'selected_slots':[1]})
     assert not active
     assert len(observed) == 1
-    assert response.status_code == 409, response.text
-    assert 'Selected AMS trays could not be verified' in response.text
+    assert response.status_code == 200, response.text
+    assert response.json()['trays'] == [dict(slot_number=1, material=material,
+                                             material_state='reported', mechanically_ready=None)]
     with Session(review_db.get_bind()) as fresh:
-        row=fresh.execute(text('SELECT state FROM ams_read_generations')).scalar_one()
-        assert row == 'failed'
-        assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one()==0
-        assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one()==0
-
-
-
-from tests.test_contracts.test_ams_evidence_transactions import db, pending, RUNTIME
+        assert fresh.execute(text('SELECT state FROM ams_read_generations')).scalar_one() == 'ready'
+        assert fresh.execute(text('SELECT material, material_state, mechanically_ready FROM ams_report_trays')).one() == (material, 'reported', None)
+        assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one() == 1
+        assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one() == 1
 
 
 @pytest.mark.parametrize('material', SIX)
-def test_durable_writer_rejects_six_before_inserting_packet(db, pending, material):
+def test_writer_respects_installed_schema(db, pending, material):
     from dataclasses import replace
     from modules.printers.telemetry.bambu import ams_evidence_transactions as transactions
     from modules.printers.telemetry.bambu.ams_evidence import RawTrayFact
-    from core.ams_evidence_schema import SCHEMA_MATERIALS, packets, trays
-    assert material not in SCHEMA_MATERIALS
+    from core.ams_evidence_schema import packets, trays
     changed = replace(pending, facts=(RawTrayFact(1,0,0,material,'reported'),))
-    with pytest.raises(transactions.AMSTransitionUnavailable, match='AMS report persistence unavailable'):
+    with pytest.raises(transactions.AMSMaterialUnavailable):
         transactions._persist_report(db, pending=changed, runtime=RUNTIME)
-    db.rollback()
     assert db.execute(packets.select()).first() is None
     assert db.execute(trays.select()).first() is None
-
-
-from tests.test_contracts.test_ams_evidence_schema import connection, generation, packet
+    migration.apply(db.connection())
+    sequence = transactions._persist_report(db, pending=changed, runtime=RUNTIME)
+    assert db.execute(packets.select()).one().packet_sequence == sequence
+    assert db.execute(text('SELECT material, material_state, mechanically_ready FROM ams_report_trays')).one() == (material, 'reported', None)
 
 
 @pytest.mark.parametrize('material', SIX)
-def test_frozen_database_check_also_refuses_six(connection, material):
-    from sqlalchemy.exc import IntegrityError
+def test_expanded_database_check_accepts_six(connection, material):
     from core.ams_evidence_schema import trays
+    migration.apply(connection)
     generation(connection)
     sequence = packet(connection)
-    with pytest.raises(IntegrityError):
-        connection.execute(trays.insert().values(packet_sequence=sequence,slot_number=1,
-            unit_id=0,tray_id=0,material=material,material_state='reported'))
-    assert connection.execute(trays.select()).first() is None
+    connection.execute(trays.insert().values(packet_sequence=sequence, slot_number=1,
+        unit_id=0, tray_id=0, material=material, material_state='reported'))
+    assert connection.execute(trays.select()).one().material == material
+
+
+def test_only_the_six_are_added_to_frozen_vocabulary():
+    from core.ams_evidence_schema import SCHEMA_MATERIALS
+    from core.ams_evidence_schema_v2 import SCHEMA_MATERIALS_V2
+    assert len(SCHEMA_MATERIALS) == 29
+    assert SCHEMA_MATERIALS_V2 == SCHEMA_MATERIALS + SIX
+    assert len(set(SCHEMA_MATERIALS_V2)) == 35

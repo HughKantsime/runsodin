@@ -191,6 +191,7 @@ POST027_RAW_TABLES = {
     "python:113-plate-plans": {
         "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json revision created_by_user_id created_at updated_at".split()),
     },
+    "python:114-ams-evidence-v2": {},  # Widens the existing tray check.
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },
