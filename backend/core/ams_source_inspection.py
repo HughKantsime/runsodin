@@ -414,12 +414,18 @@ def inspect_single_source_ams(payload: bytes, plate_index: int = 0) -> VerifiedS
 def _real_filament_count(settings, total, is_h3c):
     """Studio appends virtual colours to the project and header, never to the tools."""
     flags = settings.get('filament_is_mixed', ['0'])
+    if not is_h3c:
+        # Other models are judged exactly as before mixed colours existed: at most 16 project
+        # entries, and the command scan verifies every tool. Only the reason is new.
+        if total > 16:
+            if isinstance(flags, list) and any(type(v) in (str, int) and v in ('1', 1) for v in flags):
+                raise _SourceRefusal('colour-mix slices are verified for the H3C only')
+            raise ValueError
+        return total
     if (not isinstance(flags, list) or not flags
             or any(type(v) not in (str, int) or v not in ('0', '1', 0, 1) for v in flags)):
         raise ValueError
     has_mix = '1' in flags or 1 in flags
-    if not is_h3c and (total > 16 or has_mix):
-        raise _SourceRefusal('colour-mix slices are verified for the H3C only')
     # Ordinary Studio projects can have a single default "0" for many filaments.
     if not has_mix:
         if total > 16:

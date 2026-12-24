@@ -200,10 +200,24 @@ def test_h3c_mixed_project_and_header_limits():
             inspect_ams_sources(invalid)
 
 
-@pytest.mark.parametrize('real,mixes', [(9, 4), (9, 17), (17, 0)])
-def test_colour_mix_refusal_names_h3c_on_other_models(real, mixes):
+def test_other_models_keep_the_released_verdict_for_mixed_colours():
+    # More than 16 project entries were refused before; with mixes the refusal now says why.
     with pytest.raises(_SourceRefusal, match='^colour-mix slices are verified for the H3C only$'):
-        inspect_ams_sources(_mixed_slice(real, mixes, overrides={'printer_model': 'Bambu Lab H2D'}))
+        inspect_ams_sources(_mixed_slice(9, 17, overrides={'printer_model': 'Bambu Lab H2D'}))
+    refused = pytest.raises(ValueError, match='^Unverifiable source mapping$')
+    with refused:
+        inspect_ams_sources(_mixed_slice(17, 0, overrides={'printer_model': 'Bambu Lab H2D'}))
+    # Up to 16 entries: accepted or refused exactly as in 2.13.0, whatever the mix fields hold.
+    plain = inspect_ams_sources(_build_x1c_support_slice())
+    for fields in (
+        dict(filament_is_mixed=['0', '1', '1'], filament_mixed_components=['', '1,1', '1,1']),
+        dict(filament_is_mixed=['0', '1', '1']),
+        dict(filament_is_mixed='1'),
+        dict(filament_is_mixed=[]),
+    ):
+        mixed = _build_x1c_support_slice(header_type='PLA;PLA;PLA', project_fields=dict(
+            fields, filament_type=['PLA'] * 3, filament_is_support=['1', '0', '0']))
+        assert inspect_ams_sources(mixed) == plain
 
 
 def test_schedule_h3c_mixed_colours(library, review_db):
@@ -232,7 +246,7 @@ def test_schedule_h3c_mixed_colours(library, review_db):
     assert [s['source_index'] + 1 for s in facts['sources']] == list(positions)
 
 
-def _build_x1c_support_slice(*, summary_type='PLA-S', support_flag='1', header_type='PLA'):
+def _build_x1c_support_slice(*, summary_type='PLA-S', support_flag='1', header_type='PLA', project_fields=None):
     """Copy committed x1c-pla-source-sanitized.3mf and label filament 1 as a support filament."""
     out = io.BytesIO()
     with ZipFile(X1C) as src, ZipFile(out, 'w') as dst:
@@ -248,6 +262,7 @@ def _build_x1c_support_slice(*, summary_type='PLA-S', support_flag='1', header_t
                     settings.pop('filament_is_support', None)
                 else:
                     settings['filament_is_support'] = [support_flag]
+                settings.update(project_fields or {})
                 data = json.dumps(settings).encode('utf-8')
             elif member == 'Metadata/plate_1.gcode':
                 assert b'; filament_type = PLA' in data
