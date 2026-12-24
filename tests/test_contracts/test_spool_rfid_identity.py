@@ -677,7 +677,7 @@ def test_merge_moves_identity_basis_and_checklist(inventory, sync):
     assert rows(inventory, 'SELECT remaining_measured_at FROM spools WHERE id=56') == [(before,)]
     assert rows(inventory, "SELECT status,tray_uuid,rfid_tag,location_printer_id,remaining_measured_at FROM spools WHERE status='archived'") == [('archived',None,None,None,None)]
     assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
-    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.57',)]
+    assert sorted(rows(inventory, 'SELECT key FROM system_config')) == [('filament_balance_rfid:56',), ('inventory.sealed.57',)]
     assert rows(inventory, "SELECT entity_id FROM audit_logs WHERE action='inventory.rfid_merged'") == [(56,)]
     with Session(inventory) as db:
         checklist = rfid_onboarding(current_user=dict(role='operator',group_id=1), db=db)
@@ -1022,7 +1022,7 @@ def test_opened_or_unmeasured_roll_preserves_sealed_stock(inventory, sync, print
     assert rows(inventory, f'SELECT remaining_weight_g FROM spools WHERE id={source}') == [(grams,)]
     assert merge(inventory, source)['spool_id'] == 56
     assert rows(inventory, 'SELECT remaining_weight_g,rfid_tag FROM spools WHERE id=56') == [(grams if grams is not None else 1000, report()['tag_uid'])]
-    assert rows(inventory, 'SELECT key FROM system_config') == []
+    assert sorted(rows(inventory, 'SELECT key FROM system_config')) == ([('filament_balance_rfid:56',)] if grams is not None else [])
 
 
 @pytest.mark.parametrize('percent', [90, 100])
@@ -1047,7 +1047,7 @@ def test_undo_binding_restores_shelf_and_moves_measured_identity(inventory, sync
             undo_binding(56, body, user, db)
         assert stale.value.status_code == 409
     assert rows(inventory, 'SELECT storage_location,color_hex,remaining_weight_g,remaining_measured_g,rfid_tag,tray_uuid,location_slot FROM spools WHERE id=56') == [('Shelf A','999999',1000,None,None,None,None)]
-    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
+    assert sorted(rows(inventory, 'SELECT key FROM system_config')) == sorted([('filament_balance_rfid:56',), (f'filament_balance_rfid:{new}',), ('inventory.sealed.56',)])
     assert rows(inventory, f'SELECT rfid_tag,tray_uuid,remaining_weight_g,remaining_measured_g,location_slot FROM spools WHERE id={new}') == [(report()['tag_uid'],'a'*32,600,600,1)]
     sync(report(remain=55))
     assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(new,)]
@@ -1190,8 +1190,9 @@ def test_undo_binding_failure_after_audits_staged_leaves_no_audit_or_change(inve
     assert rows(inventory, 'SELECT id,rfid_tag,location_slot FROM spools') == [(56, report()['tag_uid'], 1)]
     monkeypatch.setattr(route, 'log_audit', original)
     with Session(inventory) as db:
-        assert route.undo_binding(56, body, user, db)['restored_spool_id'] == 56
-    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
+        undone = route.undo_binding(56, body, user, db)
+        assert undone['restored_spool_id'] == 56
+    assert sorted(rows(inventory, 'SELECT key FROM system_config')) == sorted([('filament_balance_rfid:56',), (f"filament_balance_rfid:{undone['spool_id']}",), ('inventory.sealed.56',)])
 
 
 @pytest.mark.parametrize('capacity,source_weight,expected', [(500, 600, 300), (1000, 1100, 1000)])
