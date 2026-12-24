@@ -17,7 +17,7 @@ from core.printer_presence import last_online_key, record_online_heartbeat
 from modules.notifications import alert_dispatcher, offline_alerts, quiet_hours
 from modules.notifications.routes.offline import router
 from tests.test_contracts.test_education_classes_migration import pg_engine
-from tests.test_contracts.test_temperature_alerts import BASE, add_printer, alerts, execute, farm, stamp
+from tests.test_contracts.test_temperature_alerts import BASE, add_print, add_printer, alerts, execute, farm, stamp
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +33,175 @@ def seen(farm, printer=1, minute=0, state="idle"):
 
 def check(farm, seconds, uptime=86400):
     return offline_alerts.check(farm.factory, now=BASE + timedelta(seconds=seconds), uptime_seconds=uptime)
+
+
+def pause_log(farm):
+    return execute(farm, "SELECT printer_id,kind,occurred_at,gap_before,print_job_id,process "
+                         "FROM printer_pause_log ORDER BY printer_id,occurred_at,id").all()
+
+
+@pytest.mark.parametrize("state,delay", [("running", 120), ("OFFLINE", 5)])
+def test_one_pause_gap_per_outage(farm, state, delay):
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm, state=state)
+    assert check(farm, delay) == 0
+    first = (1, "resumed", stamp(delay / 60), 1, 10, "offline-check")
+    assert pause_log(farm) == [first]
+    assert check(farm, delay + 30) == 0
+    assert pause_log(farm) == [first]
+    seen(farm, minute=3, state="running")
+    assert check(farm, 180) == 0
+    seen(farm, minute=3, state=state)
+    assert check(farm, 180 + delay) == 0
+    assert pause_log(farm) == [first, (1, "resumed", stamp(3 + delay / 60), 1, 10, "offline-check")]
+
+
+def test_recovery_marker_distinguishes_outages_with_the_same_expiry(farm):
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm, state="OFFLINE")
+    assert check(farm, 90) == 0
+    # A recovery between checks changes last_online but the stored last_seen
+    # still has the same timestamp, so both outages have since = BASE + 90s.
+    seen(farm, state="running")
+    with farm.factory.begin() as db:
+        record_online_heartbeat(db, 1)
+    seen(farm, state="OFFLINE")
+    assert check(farm, 120) == check(farm, 150) == 0
+    assert [row.occurred_at for row in pause_log(farm)] == [stamp(1.5), stamp(2)]
+
+
+def test_pause_gaps_only_for_printers_with_an_open_print(farm):
+    add_printer(farm, 1, "Idle")
+    add_printer(farm, 2, "Ended", print_id=20)
+    execute(farm, "UPDATE print_jobs SET ended_at=:at WHERE id=20", at=stamp(1))
+    add_printer(farm, 3, "Completed", print_id=30, status="completed")
+    add_printer(farm, 4, "Paused", print_id=40, status="paused")
+    add_printer(farm, 5, "Printing", print_id=50, status="printing")
+    add_print(farm, 5, 51, status="printing")
+    add_printer(farm, 6, "Online", print_id=60)
+    for printer in range(1, 6):
+        seen(farm, printer)
+    seen(farm, 6, minute=2)
+    assert check(farm, 120) == 0
+    assert sorted((row.printer_id, row.print_job_id) for row in pause_log(farm)) == [(4, 40), (5, 50), (5, 51)]
+
+
+def test_pause_gaps_ignore_alert_suppression_and_grace_resets(farm):
+    for printer in (1, 2, 3):
+        add_printer(farm, printer, str(printer), print_id=printer)
+        seen(farm, printer)
+    execute(farm, "UPDATE printers SET is_active=false WHERE id=1")
+    execute(farm, """INSERT INTO system_config(key,value) VALUES('printer.maintenance.2','{"state":"hold"}')""")
+    assert check(farm, 600, uptime=0) == 0
+    assert [row.printer_id for row in pause_log(farm)] == [1, 2, 3]
+    execute(farm, "UPDATE printers SET is_active=true WHERE id=1")
+    execute(farm, "DELETE FROM system_config WHERE key='printer.maintenance.2'")
+    assert check(farm, 630, uptime=30) == 0
+    assert len(pause_log(farm)) == 3
+    assert not alerts(farm)
+
+
+def test_pause_gap_rolls_back_with_outage_state(farm, monkeypatch):
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm)
+    write = offline_alerts.write_config_text
+
+    def fail(db, key, value):
+        write(db, key, value)
+        raise RuntimeError("test rollback")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(offline_alerts, "write_config_text", fail)
+        with pytest.raises(RuntimeError, match="test rollback"):
+            check(farm, 120)
+    assert not pause_log(farm)
+    assert check(farm, 150) == 0
+    assert pause_log(farm) == [(1, "resumed", stamp(2.5), 1, 10, "offline-check")]
+
+
+def test_failed_gap_insert_preserves_alerts_and_retries_only_open_prints(farm, caplog):
+    for printer in (1, 2):
+        add_printer(farm, printer, str(printer), print_id=printer * 10)
+        seen(farm, printer)
+
+    def state():
+        with farm.factory() as db:
+            return offline_alerts.read_json(db, offline_alerts.STATE_KEY)
+
+    # FAIL leaves the inserted row in place unless the savepoint rolls it back.
+    execute(farm, """CREATE TRIGGER fail_gap AFTER INSERT ON printer_pause_log
+                     BEGIN SELECT RAISE(FAIL, 'private failure detail'); END""")
+    assert check(farm, 600) == 2
+    assert sorted(row["printer_id"] for row in alerts(farm)) == [1, 1, 2, 2]  # Two recipients each.
+    assert sorted(plan.printer_id for plan in farm.delivered) == [1, 2]
+    assert not pause_log(farm)
+    failed = state()
+    for key in ("1", "2"):
+        assert failed[key]["alerted"] and failed[key]["gap_pending"] is True
+    warning, = [r for r in caplog.records if r.name == offline_alerts.log.name and r.levelname == "WARNING"]
+    assert "IntegrityError" in warning.getMessage() and not warning.exc_info
+    assert "private failure detail" not in caplog.text and "INSERT INTO" not in caplog.text
+
+    execute(farm, "DROP TRIGGER fail_gap")
+    execute(farm, "UPDATE print_jobs SET ended_at=:at WHERE id=20", at=stamp(10.25))
+    assert check(farm, 630) == 0
+    for key in ("1", "2"):
+        del failed[key]["gap_pending"]
+    assert state() == failed
+    assert pause_log(farm) == [(1, "resumed", stamp(10.5), 1, 10, "offline-check")]
+    assert check(farm, 660) == 0
+    assert len(pause_log(farm)) == 1 and len(farm.delivered) == 2
+
+
+def test_gap_insert_that_ends_the_whole_transaction_fails_the_check(farm):
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm)
+    # ROLLBACK ends the outer transaction, as a full disk or an I/O error can.
+    execute(farm, """CREATE TRIGGER end_all AFTER INSERT ON printer_pause_log
+                     BEGIN SELECT RAISE(ROLLBACK, 'gone'); END""")
+    with pytest.raises(Exception):
+        check(farm, 600)
+    with farm.factory() as db:
+        assert not offline_alerts.read_json(db, offline_alerts.STATE_KEY)
+    assert not alerts(farm) and not farm.delivered and not pause_log(farm)
+    execute(farm, "DROP TRIGGER end_all")
+    assert check(farm, 630) == 1
+    assert [row[4] for row in pause_log(farm)] == [10]
+
+
+def test_next_print_outage_inside_lookahead_keeps_finished_pause_total(farm):
+    from modules.jobs.paused_time import paused_time
+
+    add_printer(farm, 1, "North", print_id=10, status="completed")
+    execute(farm, "UPDATE print_jobs SET ended_at=:at WHERE id=10", at=stamp(3))
+    add_print(farm, 1, 11, started=3.5)
+    seen(farm, minute=3.5, state="OFFLINE")
+    execute(farm, "INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                  "(1,'started',:start,10,'monitor'),(1,'paused',:pause,NULL,'monitor'),"
+                  "(1,'resumed',:resume,NULL,'monitor'),(1,'started',:next_start,11,'monitor')",
+            start=stamp(0), pause=stamp(1), resume=stamp(2), next_start=stamp(3.5))
+    assert check(farm, 240) == 0
+    rows = [row[1:] for row in pause_log(farm)]
+    now = BASE + timedelta(minutes=4)
+    assert paused_time(rows, 10, BASE, stamp(3), now, False) == (60, None)
+    assert paused_time(rows, 11, stamp(3.5), None, now, True) == (None, None)
+
+
+def test_pause_gap_makes_an_observed_pause_total_unknown(farm):
+    from modules.jobs.paused_time import paused_time
+
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm, minute=2)
+    execute(farm, "INSERT INTO printer_pause_log(printer_id,kind,occurred_at,print_job_id,process) VALUES "
+                  "(1,'started',:start,10,'monitor'),(1,'paused',:pause,NULL,'monitor'),"
+                  "(1,'resumed',:resume,NULL,'monitor')", start=stamp(0), pause=stamp(1), resume=stamp(2))
+
+    def read():
+        return paused_time([row[1:] for row in pause_log(farm)], 10, BASE, None, BASE + timedelta(minutes=4), True)
+
+    assert read() == (60, None)
+    assert check(farm, 240) == 0
+    assert read() == (None, None)
 
 
 def test_silence_grace_recovery_and_repeat(farm):

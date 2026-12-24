@@ -7,10 +7,12 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - Experimental: On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project, link the sliced file when it comes back and queue it. Open Plate plans from Models. We have not yet confirmed in each slicer that the positions are kept when the project is opened.
+- The printer card now marks the slot feeding filament on the Anycubic Kobra S1 with ACE and on Klipper printers whose multi-colour unit reports it.
+- Open **Maintenance history** on a printer’s page to see its five most recent service entries. Operators and admins can export the full log as a CSV from **Maintenance → History**, filtered by printer and date.
 - If a finished print used less filament than recorded, operators and admins can correct the grams in Print Archive and undo the change. ODIN updates the material cost and returns unused filament to the spool unless its balance is unknown or has since been reset.
 - Enterprise admins can add custom fields to job records and signed certificates, require values before delivery, and choose which evidence sections print and in what order.
 - You can now monitor Raise3D printer status, temperatures and print progress. This is Experimental and monitoring only. We built it from two open-source clients and have not tried it on a real printer yet. On the printer, open Settings > More Settings > Developer and turn on Remote Access API. Then add the printer in ODIN with its address and access password.
-- Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints and for prints ODIN first saw partway through.
+- Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints, for prints ODIN first saw partway through and for prints where ODIN found the printer offline while it was printing.
 - The timelapse list shows a picture of each finished recording. Recordings made before this update get their picture within a few hours.
 - ODIN can now record the energy each print used from an MQTT smart plug: enter the plug's energy topic in the printer's smart plug settings. Tasmota, Zigbee2MQTT and Shelly (Gen2 and later) reports are understood.
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.
@@ -31,7 +33,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- If ODIN misses the end of a print on a PrusaLink printer, it now marks the print as ended with an unknown result once the printer reports that it is idle.
 - On a Kobra S1 with an ACE, other Moonraker multi-colour units and Anycubic LAN printers, ODIN keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says it’s empty. You can also mark a slot empty by hand. On a Kobra S1 connected through Moonraker, catalogue names and sealed-roll suggestions follow what you save, even when you choose plain PLA for a slot that reports PLA-Silk.
+- When choosing a printer automatically, ODIN now skips printers whose installed nozzles are known to be the wrong size for the file. If no matching printer has the right size, the job waits and shows why.
+- On older browsers (before Safari 17, Chrome 113 or Firefox 112), the filament preview for printing again from the archive ignored the printer and plate you chose, and the slice details on an Education submission ignored the chosen printer or organization. Both now use your choice.
 - Prints that ended while ODIN was offline no longer show as running when an Ultimaker, OctoPrint, PrusaLink, Elegoo SDCP, Anycubic LAN or Moonraker printer reports that it is idle or has an error. If ODIN cannot confirm the result, it leaves the end time and filament use unknown.
 - A job made from a plain G-code file is planned with the print time the slicer wrote in the file (PrusaSlicer, SuperSlicer, OrcaSlicer, Bambu Studio and Cura). It was planned as one hour whatever the file said. Files already in your library pick the time up when an administrator chooses **Read slice facts for older files** in Settings → System. Files with an unfinished job are skipped; run it again when those jobs are done.
 - A job queued behind other jobs on a busy printer now says how many jobs are ahead of it. It used to show the time the current print ends, as if it could start then.

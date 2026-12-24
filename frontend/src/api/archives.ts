@@ -59,7 +59,7 @@ export const archives = {
     const q = new URLSearchParams()
     if (printerId) q.set('printer_id', String(printerId))
     if (plateIndex != null) q.set('plate_index', String(plateIndex))
-    return fetchAPI(`/archives/${id}/ams-preview${q.size ? `?${q}` : ''}`)
+    return fetchAPI(`/archives/${id}/ams-preview${q.toString() ? `?${q}` : ''}`)
   },
   reprint: (id: number, data: ArchiveReprintRequest): Promise<{ message: string }> => fetchAPI(`/archives/${id}/reprint`, { method: 'POST', body: JSON.stringify(data) }),
   log: (params: ArchiveLogParams = {}): Promise<PaginatedResponse<Archive>> => {

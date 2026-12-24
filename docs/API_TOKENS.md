@@ -9,7 +9,9 @@ With `read:jobs`, you can read `GET /api/print-jobs`, `GET /api/print-jobs/{job_
 
 Both fields are `null` for older prints, unverified times, or when ODIN did not see the print start. They are also `null` if ODIN detects that the printer monitor restarted or a log write failed during the print. ODIN checks observations up to two minutes after the print ends for signs of either problem. A failed log write is detected when the next observation is logged, so a running print can show a value that later becomes `null`.
 
-If the monitor keeps running but cannot reach the printer, a pause that begins and ends during that outage is not counted. ODIN applies observations as they arrive, so the last pause can still change the total in the first moments after a print ends.
+Both fields are also `null` if ODIN's offline check found the printer offline while the print was in progress. ODIN checks every 30 seconds and treats a printer as offline if it reports a disconnect or sends no reading for about 90 seconds. ODIN can miss a loss of contact that lasts less than about two minutes or begins and ends while the ODIN web service is down. A pause that starts and ends during a missed outage is not counted.
+
+ODIN applies observations as they arrive, so the last pause can still change the total in the first moments after a print ends.
 
 ## Printer controls
 

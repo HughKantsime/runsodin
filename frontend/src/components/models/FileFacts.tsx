@@ -12,10 +12,14 @@ export function PrinterFitLine({ fit, className = '' }: { fit?: PrinterFit | nul
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   if (!fit || typeof fit.count !== 'number') return null
+  const nozzleReasons = fit.nozzle_mismatches?.map(({ id, name, required, installed }) => (
+    <span key={id} className="block break-words">{t('fit.nozzle_mismatch', { name, required, installed })}</span>
+  ))
   if (fit.count === 0) {
     return (
       <p className={clsx('text-xs text-[var(--brand-muted)] break-words', className)}>
         {fit.sliced_for ? t('fit.sliced', { model: fit.sliced_for }) : t('fit.none')}
+        {nozzleReasons}
       </p>
     )
   }
@@ -37,6 +41,7 @@ export function PrinterFitLine({ fit, className = '' }: { fit?: PrinterFit | nul
           ))}
         </ul>
       )}
+      {open && nozzleReasons}
     </div>
   )
 }

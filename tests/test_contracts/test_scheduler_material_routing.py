@@ -228,6 +228,31 @@ def test_require_is_the_default_and_excludes_a_known_mismatch(fleet):
     assert placed(fleet, 901) == ('scheduled', 12)
 
 
+@pytest.mark.parametrize('routing,first_material,first_size,subject', [
+    ('require', 'PLA', 0.4, 'The matching printers that have the filament loaded'),
+    ('require', 'PETG', 0.6, 'Matching printers'),
+    ('off', 'PLA', 0.6, 'Matching printers'),
+])
+def test_nozzle_skip_explains_which_printers_were_checked(fleet, routing, first_material, first_size, subject):
+    only_active(fleet, [11, 12])
+    mode(fleet, routing)
+    load(fleet, 11, [first_material])
+    load(fleet, 12, ['PETG'])
+    add_job(fleet, 901)
+    file_needs(fleet, 901, ['PETG'])
+    fleet.execute(text("UPDATE print_files SET nozzle_diameter=0.4 WHERE model_id=(SELECT model_id FROM jobs WHERE id=901)"))
+    for printer, size in [(11, first_size), (12, 0.6)]:
+        fleet.execute(text("UPDATE printers SET installed_nozzles=:rows WHERE id=:id"),
+                      {'rows': json.dumps([{'diameter': size}]), 'id': printer})
+    fleet.commit()
+    result = run(fleet)
+    assert placed(fleet, 901) == ('pending', None)
+    message = f'This file was sliced for a 0.4 mm nozzle. {subject} have 0.6 mm installed.'
+    assert any(error.endswith(message) for error in result.errors)
+    meta = fleet.execute(text("SELECT metadata_json FROM alerts WHERE job_id=901 AND alert_type='queue_skipped'")).scalar_one()
+    assert json.loads(meta)['reason'] == 'nozzle_mismatch'
+
+
 def test_unknown_never_excludes(fleet):
     only_active(fleet, [11, 12])
     load(fleet, 11, [])            # nothing recorded: unknown

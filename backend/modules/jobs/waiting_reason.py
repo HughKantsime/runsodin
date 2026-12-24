@@ -17,8 +17,8 @@ One reason per job, the first that applies:
     dispatch_refused        the last dispatch attempt was refused (detail: the refusal in plain words)
     quiet_hours             scheduled to start after the quiet hours that are in force now (until: their end)
     staggered_start         automatic dispatch deferred this job (until: next start time in the farm zone)
-    no_printer_can_run_it   pending; no active printer the job may use passes its pin, target, tags and material
-                            (detail: the missing tag or material, from the scheduler's own material plan)
+    no_printer_can_run_it   pending; no active printer passes the job's pin, target, tags, material and nozzle checks
+                            (detail: the missing tag, material or nozzle size)
 
 Printing and finished jobs have none. Reasons are computed only for the jobs the caller was already
 given, in a fixed number of database reads plus a file check per distinct path. A printer the caller may not read is
@@ -96,10 +96,11 @@ def _tag_text(tags, printers, pinned):
     return f"no printer has the {word} {quoted(tags)} together"
 
 
-def _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason):
+def _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason, file):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
-    from modules.printers.services import matches_protocol_target
+    from modules.printers.services import known_nozzle_misfit, matches_protocol_target
+    from modules.jobs.scheduler_planning import nozzle_wait
     from modules.jobs.pinning import job_pin
     from modules.jobs.scheduler import _printer_identity, _same_printer_model
     owner = {"charged_to_org_id": job.charged_to_org_id}
@@ -134,12 +135,21 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible, calend
     tagged = [p for p in usable if all(t in (p.tags or []) for t in tags)]
     if not tagged:
         return {"code": "no_printer_can_run_it", **({"detail": _tag_text(tags, usable, pin is not None)} if describe else {})}
-    eligible = [p.id for p in tagged if not plan.excludes(job.id, p.id)]
+    eligible = [p for p in tagged if not plan.excludes(job.id, p.id)]
     material = plan.reason(job.id, "pinned to this job" if pin is not None else None)
     if material is not None:
         return {"code": "no_printer_can_run_it", **({"detail": material} if describe else {})}
+    if pin is None and file:
+        candidates = eligible
+        if file.printer_model:
+            candidates = [p for p in eligible if (identity := _printer_identity(p))
+                          and _same_printer_model(identity, file.printer_model)]
+        checks = {p.id: known_nozzle_misfit(file.nozzle_diameter, p) for p in candidates}
+        if wait := nozzle_wait(file.nozzle_diameter, checks, loaded_only=len(eligible) < len(tagged)):
+            return {"code": "no_printer_can_run_it", **(wait if describe else {})}
+        eligible = [p for p in eligible if checks.get(p.id) is None]
     if pin is None and job.printer_id is None and job.quantity is not None:
-        return calendar_reason(job, eligible)
+        return calendar_reason(job, [p.id for p in eligible])
     return None
 
 
@@ -317,10 +327,12 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
                                               "detail": f"Waiting for a staggered start (about {label})"}
 
     if pending:
+        from core.print_file_binding import target_printers
         from sqlalchemy.orm import object_session
         from modules.jobs.pinning import BLOCKING, cached_job_issue
         from modules.jobs.scheduler import _printer_authority
         from modules.jobs.scheduler_materials import MaterialPlan
+        from modules.jobs.scheduler_planning import file_requirements
         from modules.printers.models import Printer
         from modules.printers.services import dispatch_refusal, dispatch_type_refusal
         printers = active_printers
@@ -330,8 +342,15 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
         type_refusals = {p.id: dispatch_type_refusal(p.api_type) or dispatch_refusal(db, p.id, p.api_type)
                          for p in printers}
         plan = MaterialPlan.load(db, [p.id for p in printers], job_ids=[job.id for job in pending])
+        files = file_requirements(db, [j.id for j in pending if j.model_id is not None and job_pin(j) is None])
+        bound = target_printers(db, [f.file_id for f in files.values() if f.nozzle_diameter is not None])
         for job in pending:
             if cached_job_issue(object_session(job), job) in BLOCKING:
                 continue
-            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason)
+            file = files.get(job.id)
+            if file and (file.submission_id is not None or file.nozzle_diameter is None or file.file_id in bound
+                         or file.file_org not in (None, job.charged_to_org_id)
+                         or file.model_org not in (None, job.charged_to_org_id)):
+                file = None
+            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason, file)
     return jobs

@@ -143,9 +143,14 @@ def get_print_jobs(
     print, add the time since paused_since (UTC) if a pause is still open.
     Both fields are null for older prints, unverified times, a missed start,
     or a detected monitor restart or failed log write during the print.
-    If the monitor keeps running but cannot reach the printer, a pause that
-    starts and ends during that outage is not counted. Observations arrive
-    over time, so the last pause can change the total just after the print ends.
+    Both fields are also null if ODIN's offline check found the printer offline
+    while the print was in progress. ODIN checks every 30 seconds and treats a
+    printer as offline if it reports a disconnect or sends no reading for about
+    90 seconds. ODIN can miss a loss of contact that lasts less than about two
+    minutes or begins and ends while the ODIN web service is down. A pause that
+    starts and ends during a missed outage is not counted.
+    ODIN applies observations as they arrive, so the last pause can change the
+    total just after the print ends.
     """
     if days is not None:
         raise HTTPException(422, "The days parameter is unsupported. Use started_after or ended_after to choose the date range.")
@@ -391,9 +396,14 @@ def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db
 
     paused_seconds and paused_since are null for unverified times, a missed
     start, or a detected monitor restart or failed log write during the print.
-    If the monitor keeps running but cannot reach the printer, a pause that
-    starts and ends during that outage is not counted. Observations arrive
-    over time, so the last pause can change the total just after the print ends.
+    Both fields are also null if ODIN's offline check found the printer offline
+    while the print was in progress. ODIN checks every 30 seconds and treats a
+    printer as offline if it reports a disconnect or sends no reading for about
+    90 seconds. ODIN can miss a loss of contact that lasts less than about two
+    minutes or begins and ends while the ODIN web service is down. A pause that
+    starts and ends during a missed outage is not counted.
+    ODIN applies observations as they arrive, so the last pause can change the
+    total just after the print ends.
     """
     org = get_org_scope(current_user)
     sql = f"""
@@ -568,9 +578,14 @@ def get_print_job(
 
     paused_seconds and paused_since are null for unverified times, a missed
     start, or a detected monitor restart or failed log write during the print.
-    If the monitor keeps running but cannot reach the printer, a pause that
-    starts and ends during that outage is not counted. Observations arrive
-    over time, so the last pause can change the total just after the print ends.
+    Both fields are also null if ODIN's offline check found the printer offline
+    while the print was in progress. ODIN checks every 30 seconds and treats a
+    printer as offline if it reports a disconnect or sends no reading for about
+    90 seconds. ODIN can miss a loss of contact that lasts less than about two
+    minutes or begins and ends while the ODIN web service is down. A pause that
+    starts and ends during a missed outage is not counted.
+    ODIN applies observations as they arrive, so the last pause can change the
+    total just after the print ends.
     """
     jobs, _ = _print_jobs(db, current_user, limit=1, job_id=job_id)
     if not jobs:

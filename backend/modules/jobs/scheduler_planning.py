@@ -16,6 +16,41 @@ from modules.jobs import real_print_times
 from modules.jobs.occupancy import booking_conflict, lock_booking_printer, sqlite_writer
 
 
+def file_requirements(db, job_ids):
+    """Use dispatch's selected file for both placement and pending-job explanations."""
+    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
+    from sqlalchemy import bindparam
+    if not job_ids:
+        return {}
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only the canonical constant join is interpolated; job IDs are bound
+    rows = db.execute(text(f"""
+        SELECT j.id, pf.printer_model, pf.nozzle_diameter, pf.id AS file_id, s.id AS submission_id,
+               pf.org_id AS file_org, m.org_id AS model_org
+        FROM jobs j
+        LEFT JOIN models m ON m.id=j.model_id
+        LEFT JOIN education_submissions s ON s.job_id=j.id
+        LEFT JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
+        WHERE j.id IN :ids
+    """).bindparams(bindparam("ids", expanding=True)), {"ids": job_ids})
+    return {row.id: row for row in rows}
+
+
+def nozzle_wait(required, checks, *, loaded_only=False):
+    """A printer passing this check but lacking a free slot means capacity is the issue."""
+    if not checks or None in checks.values():
+        return None
+    sizes = {size for report in checks.values() for size in report.split(', ')}
+    installed = ', '.join(sorted(sizes, key=float))
+    required = f'{float(required):g}'
+    nozzle = {"required": required, "installed": installed}
+    printers = "Matching printers"
+    if loaded_only:
+        nozzle["scope"] = "loaded"
+        printers = "The matching printers that have the filament loaded"
+    return {"detail": f"This file was sliced for a {required} mm nozzle. {printers} have {installed} mm installed.",
+            "nozzle": nozzle}
+
+
 def _long_offline(printer, now, hours):
     if not hours or printer.last_seen is None:
         return False
@@ -36,6 +71,7 @@ class _Candidate:
     fit: Optional[dict] = None
     blocked_windows: dict = field(default_factory=dict)
     hours_refusals: dict = field(default_factory=dict)
+    nozzle_checks: dict = field(default_factory=dict)
     cache: dict = field(default_factory=dict)
 
 
@@ -292,23 +328,7 @@ class SchedulerPlanning:
         # Attended finishes depend on the actual slot. Preserve native queue ties until the fit search.
         pending_jobs = ordered_jobs(db, pending_jobs, education_ids, mode="queue" if order.standing else order.mode)
 
-        # Use the same selected payload as dispatch: an explicit job file, the
-        # model's primary file, then its latest variant. A newer variant must not
-        # change the machine requirement of a job using an older file.
-        from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
-        from sqlalchemy import bindparam
-        job_model_requirements = {}
-        if pending_jobs:
-            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only the canonical constant join is interpolated; job IDs are bound
-            rows = db.execute(text(f"""
-                SELECT j.id, pf.printer_model FROM jobs j
-                LEFT JOIN models m ON m.id=j.model_id
-                LEFT JOIN education_submissions s ON s.job_id=j.id
-                LEFT JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
-                WHERE j.id IN :ids
-            """).bindparams(bindparam("ids", expanding=True)),
-                {"ids": [job.id for job in pending_jobs]})
-            job_model_requirements = dict(rows.all())
+        requirements = file_requirements(db, [job.id for job in pending_jobs])
 
         # Record outcomes only for jobs ultimately left pending and not held.
         skipped = []
@@ -430,6 +450,7 @@ class SchedulerPlanning:
 
         def search(candidate, states, materials, *, blocked_windows=None, fit_cache=None):
             job = candidate.job
+            file = requirements.get(job.id) if candidate.education_context is None else None
             return self._find_best_fit(
                 job=job,
                 printer_states=states,
@@ -439,10 +460,9 @@ class SchedulerPlanning:
                 # Education already passed the provenance-aware compatibility
                 # evaluator above. Its canonical aliases must not be rejected
                 # by the legacy display-model string comparison; keep the pin.
-                required_printer_model=(
-                    None if candidate.education_context is not None
-                    else job_model_requirements.get(job.id)
-                ),
+                required_printer_model=file.printer_model if file else None,
+                required_nozzle=file.nozzle_diameter if file else None,
+                nozzle_checks=candidate.nozzle_checks if blocked_windows is not None else None,
                 required_printer_id=candidate.approved_printer_id,
                 material_plan=materials, reservations=reservations, members=members, blocked_windows=blocked_windows,
                 attended_mask=attended_mask, fit_cache=fit_cache, schedules=schedules,
@@ -631,8 +651,14 @@ class SchedulerPlanning:
                     result.skip_details[job.id] = {"reason": reason}
                     result.errors.append(f"Could not schedule job {job.id}: {SKIP_MESSAGES[reason]}")
                     continue
+                file = requirements.get(job.id)
+                if file and (wait := nozzle_wait(file.nozzle_diameter, candidate.nozzle_checks,
+                                                loaded_only=material_plan.refused_any(job.id))):
+                    skipped.append((job.id, "nozzle_mismatch"))
+                    result.errors.append(f"Could not schedule job {job.id} ({job.item_name}): {wait['detail']}")
+                    continue
                 skipped.append((job.id, "material_mismatch" if material_reason else "no_fit"))
-                req = job_model_requirements.get(job.id)
+                req = file.printer_model if file else None
                 if material_reason:
                     result.errors.append(f"Could not schedule job {job.id} ({job.item_name}): {material_reason}")
                 elif req:

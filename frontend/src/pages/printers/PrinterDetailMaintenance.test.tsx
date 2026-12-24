@@ -4,15 +4,16 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import PrinterDetail from './PrinterDetail'
 
-const { actor, hasFeature, fetchAPI } = vi.hoisted(() => ({
-  actor: { id: 3, role: 'admin' }, hasFeature: vi.fn(), fetchAPI: vi.fn(),
+const { actor, hasFeature, canAccessPage, fetchAPI } = vi.hoisted(() => ({
+  actor: { id: 3, role: 'admin' }, hasFeature: vi.fn(), canAccessPage: vi.fn(), fetchAPI: vi.fn(),
 }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature }) }))
-vi.mock('../../permissions', async original => ({ ...await original(), getCurrentUser: () => actor }))
+vi.mock('../../permissions', async original => ({ ...await original(), canAccessPage, getCurrentUser: () => actor }))
 vi.mock('../../api/client', async original => ({ ...await original(), fetchAPI }))
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers() })
 
-function mount(role = 'admin', licensed = true) {
+function mount(role = 'admin', licensed = true, allowed = true) {
+  canAccessPage.mockImplementation(page => allowed && page === 'maintenance')
   actor.role = role
   hasFeature.mockImplementation(feature => licensed && feature === 'maintenance')
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -70,4 +71,35 @@ it.each([['operator', true], ['admin', false]] as const)('hides planning for rol
   mount(role, licensed)
   expect(screen.queryByRole('button', { name: 'Plan maintenance' })).toBeNull()
   expect(fetchAPI).not.toHaveBeenCalledWith(expect.stringMatching(/^\/printers\/reservations\?/))
+})
+
+it('requests the latest five entries only when opened and links to this printer’s history', async () => {
+  fetchAPI.mockImplementation(async url => url.startsWith('/maintenance/logs') ? [
+    { id: 2, task_name: 'Change nozzle', performed_at: '2026-03-02T12:00:00Z', performed_by: 'Alex', notes: 'Replaced seal' },
+    { id: 1, task_name: 'Align bed', performed_at: '2026-03-01T12:00:00Z' },
+  ] : [])
+  mount('operator')
+  const section = screen.getByText('Maintenance history')
+  expect(section.closest('details')).not.toHaveAttribute('open')
+  expect(fetchAPI).not.toHaveBeenCalledWith(expect.stringMatching(/^\/maintenance\/logs/))
+  fireEvent.click(section)
+  expect(await screen.findByText('Change nozzle')).toBeVisible()
+  expect(fetchAPI).toHaveBeenCalledWith('/maintenance/logs?printer_id=4&limit=5')
+  expect(screen.getByText(/Alex/)).toHaveTextContent(new Date('2026-03-02T12:00:00Z').toLocaleDateString())
+  expect(screen.getByText('Replaced seal')).toBeVisible()
+  expect(screen.getByText('Align bed')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'All maintenance history' })).toHaveAttribute('href', '/maintenance?tab=history&printer=4')
+})
+
+it('shows an empty history for a viewer given page access', async () => {
+  fetchAPI.mockResolvedValue([])
+  mount('viewer')
+  fireEvent.click(screen.getByText('Maintenance history'))
+  expect(await screen.findByText('No maintenance recorded yet.')).toBeVisible()
+})
+
+it.each([[true, false], [false, true]])('gates history on maintenance feature %s and page permission %s', (licensed, allowed) => {
+  fetchAPI.mockResolvedValue([])
+  mount('operator', licensed, allowed)
+  expect(screen.queryByText('Maintenance history')).toBeNull()
 })

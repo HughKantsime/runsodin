@@ -99,6 +99,31 @@ def test_rack_preserves_slot_details_and_observed_feeding_position(token_client,
     assert row['feeding_slot'] == 3
 
 
+def test_moonraker_feeding_slot_from_monitor_on_fleet_and_individual_routes(token_client, review_db, monkeypatch):
+    from modules.printers.monitors import moonraker_monitor as mm
+    client, issue = token_client
+    client.app.include_router(routes_crud.router)
+    client.app.include_router(routes_status.router)
+    monkeypatch.setattr(mm, 'engine', review_db.get_bind())
+    monkeypatch.setattr(routes_status, '_fetch_live_status_legacy', unexpected_read)
+    monkeypatch.setattr(routes_status, '_fetch_live_status_v2', unexpected_read)
+    now = datetime.now(timezone.utc)
+    review_db.execute(text("UPDATE printers SET slot_count=4"))
+    review_db.execute(text("UPDATE printers SET api_type='moonraker', model='Kobra S1', machine_type=NULL, "
+                           "api_host='printer.invalid', gcode_state='PRINTING', last_seen=:now WHERE id=9"), {'now': now})
+    review_db.commit()
+    monitor = mm.MoonrakerMonitor(9, 'Fixture', '192.0.2.1')
+    monitor._store_feeding_slot(1, now.timestamp())
+    headers = issue(['read:printers'])
+    for path in ('/printers/live-status', '/printers/9/live-status', '/printers', '/printers/9'):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200, path
+        data = response.json()
+        if isinstance(data, list):
+            data = next(p for p in data if p.get('printer_id', p.get('id')) == 9)
+        assert data['feeding_slot'] == 1, path
+
+
 def test_individual_bambu_status_still_reads_the_printer(token_client, review_db, monkeypatch):
     from modules.printers.telemetry.bambu.raw import BambuPrintSection
 

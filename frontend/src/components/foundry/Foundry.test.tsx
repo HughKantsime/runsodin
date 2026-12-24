@@ -290,6 +290,15 @@ it('density remains usable when browser storage is unavailable', () => {
   } finally { storage.mockRestore() }
 })
 
+it('marks only the feeding slot on a Moonraker card', () => {
+  const card = mount(<PrinterCard printer={printer({ api_type: 'moonraker', model: 'Kobra S1', feeding_slot: 2,
+    filament_slots: [1, 2].map(n => ({ id: n, slot_number: n, filament_type: 'PLA' })) })} />)
+  const tiles = card.container.querySelectorAll('[data-variant="compact"]')
+  expect(tiles[0]).toHaveAttribute('data-slot-state', 'loaded')
+  expect(tiles[1]).toHaveAttribute('data-slot-state', 'feeding')
+  expect(tiles[1]).toHaveTextContent('Feeding now')
+})
+
  it('uses compact card slots with accessible feeding state and keeps full detail tiles', () => {
   const props = { printer: printer({ feeding_slot: 1, filament_slots: [{ id: 1, slot_number: 1, filament_type: 'PLA', preset: 'Generic PLA', remaining: 50 }] }) }
   const card = mount(<PrinterCard {...props} />)

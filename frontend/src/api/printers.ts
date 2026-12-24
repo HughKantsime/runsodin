@@ -1,4 +1,4 @@
-import { fetchAPI } from './client'
+import { downloadBlob, fetchAPI } from './client'
 import type { PrintObjects, SkipObjectsReceipt } from '../types/printer'
 import type {
   Printer,
@@ -197,7 +197,19 @@ export const maintenance = {
   createTask: (data: MaintenanceTaskCreate): Promise<MaintenanceTask> => fetchAPI('/maintenance/tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateTask: (id: number, data: MaintenanceTaskUpdate): Promise<MaintenanceTask> => fetchAPI('/maintenance/tasks/' + id, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteTask: (id: number): Promise<void> => fetchAPI('/maintenance/tasks/' + id, { method: 'DELETE' }),
-  getLogs: (printerId?: number | string): Promise<MaintenanceLog[]> => fetchAPI('/maintenance/logs' + (printerId ? '?printer_id=' + printerId : '')),
+  getLogs: (printerId?: number | string, limit?: number): Promise<MaintenanceLog[]> => {
+    const params = new URLSearchParams()
+    if (printerId) params.set('printer_id', String(printerId))
+    if (limit) params.set('limit', String(limit))
+    return fetchAPI('/maintenance/logs' + (params.toString() ? '?' + params : ''))
+  },
+  exportLogs: (printerId: string, dateFrom: string, dateTo: string) => {
+    const params = new URLSearchParams()
+    if (printerId) params.set('printer_id', printerId)
+    if (dateFrom) params.set('date_from', dateFrom)
+    if (dateTo) params.set('date_to', dateTo)
+    return downloadBlob('/export/maintenance-logs' + (params.toString() ? '?' + params : ''), 'maintenance_log_export.csv')
+  },
   createLog: (data: MaintenanceLogCreate): Promise<MaintenanceLog> => fetchAPI('/maintenance/logs', { method: 'POST', body: JSON.stringify(data) }),
   deleteLog: (id: number): Promise<void> => fetchAPI('/maintenance/logs/' + id, { method: 'DELETE' }),
   seedDefaults: (): Promise<void> => fetchAPI('/maintenance/seed-defaults', { method: 'POST' }),

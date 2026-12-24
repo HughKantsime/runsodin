@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
 PAUSE_LOG_PROCESS = uuid.uuid4().hex[:16]
+OFFLINE_CHECK_PROCESS = "offline-check"
 
 # Values are bounded facts, never arbitrary strings or copies of transport messages.
 DETAILS = {
