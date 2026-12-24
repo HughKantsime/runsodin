@@ -3804,6 +3804,9 @@
     "admin",
     "operator"
    ],
+   "jobs.traceability_fields": [
+    "admin"
+   ],
    "maintenance.log": [
     "admin",
     "operator"

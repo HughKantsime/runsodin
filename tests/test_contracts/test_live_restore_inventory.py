@@ -180,6 +180,11 @@ POST027_RAW_TABLES = {
     },
     "python:105-pctg": {},  # Enum label only.
     "python:110-slot-reports": {},  # Columns on the ORM-managed filament_slots table.
+    "python:111-traceability-fields": {
+        "traceability_field_definitions": frozenset("owner_id org_id field_key label kind choices required position retired".split()),
+        "traceability_field_values": frozenset("job_id attempt owner_id field_key label kind value entered_by entered_at".split()),
+        "traceability_certificate_layouts": frozenset("owner_id org_id sections".split()),
+    },
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },

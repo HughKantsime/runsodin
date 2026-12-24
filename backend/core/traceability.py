@@ -228,4 +228,6 @@ def render_record(db, job, retained):
     result['timelapses'] = [t for t in result['timelapses'] if bound_print_attempt(sqlalchemy_runner(db), t['print_job_id'], job['id']) == retained['attempt']]
     for item in result['timelapses']:
         item['url'] = '/api/timelapses/'+str(item['id'])+'/video'
+    from core.traceability_fields import record_fields
+    result.update(record_fields(db, job, retained))
     return result

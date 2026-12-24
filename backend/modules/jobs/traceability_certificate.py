@@ -8,13 +8,40 @@ from fastapi.encoders import jsonable_encoder
 from fpdf import FPDF
 from fastapi import HTTPException
 from core.traceability import one, decoded
+from core.traceability_fields import SECTIONS, layout
 
 
 class CertificatePDF(FPDF):
+    fixed_margin = None
+
+    def header(self):
+        if self.fixed_margin is not None:
+            self.set_font('Noto', 'B', 11)
+            self.multi_cell(0, 7, 'Custom fields (continued)', new_x='LMARGIN', new_y='NEXT')
+
     def footer(self):
         self.set_y(-12)
+        if self.fixed_margin is not None:
+            self.set_x(self.fixed_margin)
         self.set_font('Noto', '', 8)
         self.cell(0, 5, f'ODIN manufacturing record | Page {self.page_no()}/{{nb}}', align='C')
+
+    def custom_fields(self, fields):
+        if self.will_page_break(20):
+            self.add_page()
+        self.fixed_margin = self.l_margin
+        self.set_left_margin(self.l_margin + 10)
+        self.set_font('Noto', 'B', 11)
+        self.multi_cell(0, 7, 'Custom fields (entered by your organization)', new_x='LMARGIN', new_y='NEXT')
+        for field in fields:
+            self.set_font('Noto', 'B', 10)
+            self.multi_cell(0, 5, field['label'], new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
+            self.set_font('Noto', '', 10)
+            self.multi_cell(0, 5, field['value'], new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
+        self.set_left_margin(self.fixed_margin)
+        # Do not rely on the library moving the cursor: the next ODIN heading must not inherit the indent.
+        self.set_x(self.fixed_margin)
+        self.fixed_margin = None
 
     def normalize_text(self, text):
         text = ''.join(c if c == '\n' or ord(c) >= 32 else ' ' for c in str(text))
@@ -69,7 +96,24 @@ def certificate_branding(db, org_id):
         settings = decoded(org.get('settings_json'), {})
         branding['app_name'] = settings.get('branding_app_name') or org.get('name') or branding.get('app_name')
         branding['logo_url'] = settings.get('branding_logo_url') or branding.get('logo_url')
+    branding['certificate_layout'] = layout(db, org_id or 0)
     return branding
+
+
+def evidence(record, sections):
+    # Preserve the original iteration order unless a layout was explicitly saved.
+    data = jsonable_encoder(record)
+    for key in ('audit_trail', 'custom_fields', 'custom_fields_missing', 'custom_field_definitions'):
+        data.pop(key, None)
+    if sections is None:
+        return data.items()
+    grouped = {key for group in SECTIONS.values() for key in group}
+    ordered = {key:value for key, value in data.items() if key not in grouped}
+    for section in sections:
+        for key in SECTIONS[section]:
+            if key in data:
+                ordered[key] = data[key]
+    return ordered.items()
 
 
 def certificate(db, record, org_id, *, branding=None, identity=None):
@@ -113,18 +157,24 @@ def certificate(db, record, org_id, *, branding=None, identity=None):
     status = record['inspection']['inspection_result']
     wording = {'pass':'Operator inspection: PASS.', 'fail':'Operator inspection: FAIL. Conformance is not established.'}.get(status,
         'Not inspected. Conformance is not established.')
+    sections = branding.get('certificate_layout')
+    provenance = 'See provenance below.' if sections is None or 'provenance' in sections else 'See provenance in the JSON record.'
     pdf.multi_cell(0, 6, f"Job {record['job_id']} / attempt {record['attempt']}\n{wording}\n"
         'This record attests to the evidence recorded in ODIN. The device signature proves origin and integrity, '
-        'not independent certification. Unknown values are not recorded. See provenance below.',new_x='LMARGIN',new_y='NEXT')
+        f'not independent certification. Unknown values are not recorded. {provenance}',new_x='LMARGIN',new_y='NEXT')
     pdf.multi_cell(0, 5, f"Device key fingerprint (SHA-256): {identity[2]}\n"
                    f"Snapshot SHA-256: {record.get('snapshot_sha256', 'Not recorded')}\n"
                    'Unsupported glyphs are shown as [?]; JSON is authoritative.', new_x='LMARGIN', new_y='NEXT')
     if record.get('captured_after_completion'):
         pdf.multi_cell(0, 5, 'captured_after_completion: legacy facts captured after printing.', new_x='LMARGIN', new_y='NEXT')
-    # Curated lifecycle contains only action/time/ID, never raw audit details.
-    for name, value in jsonable_encoder(record).items():
-        if name == 'audit_trail':
-            continue
+    if sections is not None:
+        hidden = [name.replace('_', ' ').title() for name in SECTIONS if name not in sections]
+        if hidden:
+            pdf.multi_cell(0, 5, 'Sections not printed: ' + ', '.join(hidden) + '. The JSON record is complete.',
+                           new_x='LMARGIN', new_y='NEXT')
+    if record.get('custom_fields'):
+        pdf.custom_fields(record['custom_fields'])
+    for name, value in evidence(record, sections):
         if pdf.will_page_break(20):
             pdf.add_page()
         pdf.set_font('Noto', 'B', 11)

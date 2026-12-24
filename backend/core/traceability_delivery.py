@@ -4,6 +4,19 @@ from sqlalchemy import inspect, text
 from core import traceability as service
 
 
+class FieldsRequired(HTTPException):
+    def __init__(self, missing):
+        super().__init__(409, 'traceability_fields_required: fill in ' + ', '.join(missing) + ' before delivery')
+
+
+def _record_order_refusal(db, job_id, order_id, reason):
+    # A prior job may already have a staged receipt. Only the refusal can commit.
+    from core.dependencies import log_audit
+    db.rollback()
+    log_audit(db, 'traceability.delivery_refused', 'job', job_id, {'order_id':order_id, 'reason':reason})
+    db.commit()
+
+
 def assert_inspected_for_delivery(db, job, retained=None):
     from license_manager import get_license
     if not get_license().has_feature('traceability'):
@@ -11,6 +24,10 @@ def assert_inspected_for_delivery(db, job, retained=None):
     retained = retained or service.record(db, job)
     if retained['inspection_result'] == 'fail' or (service.inspection_required(db, job, retained) and retained['inspection_result'] != 'pass'):
         raise HTTPException(409, 'inspection_required: a passing inspection is required before delivery')
+    from core.traceability_fields import record_fields
+    missing = record_fields(db, job, retained)['custom_fields_missing']
+    if missing:
+        raise FieldsRequired(missing)
     return retained
 
 
@@ -30,7 +47,11 @@ def deliver_order(db, order_id, user_id):
         service.lock_policy_scope(db, owner)
     for job in jobs:
         db.execute(text('UPDATE jobs SET id=id WHERE id=:id'), {'id':job['id']})
-        retained = assert_inspected_for_delivery(db, job)
+        try:
+            retained = assert_inspected_for_delivery(db, job)
+        except FieldsRequired as exc:
+            _record_order_refusal(db, job['id'], order_id, exc.detail)
+            raise
         if not retained['delivered_at']:
             db.execute(text('''UPDATE traceability_records SET delivered_by=:user,delivered_at=:at
                 WHERE job_id=:id AND attempt=:seq'''),

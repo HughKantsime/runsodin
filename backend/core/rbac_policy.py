@@ -35,6 +35,7 @@ RBAC_DEFAULT_ACTION_ACCESS = {
     "jobs.traceability": ["admin", "operator"],
     "jobs.inspect": ["admin", "operator"],
     "jobs.deliver": ["admin", "operator"],
+    "jobs.traceability_fields": ["admin"],
     "jobs.inspection_policy": ["admin"],
     "printers.power_attest": ["admin"],
     "printers.dispatch_recovery": ["admin"],

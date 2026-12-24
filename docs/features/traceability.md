@@ -20,6 +20,16 @@ The existing job lifecycle has no delivered state. Standalone jobs retain a sepa
 
 Policies use the organization ID, or `0` for platform-owned jobs. Only a superadmin can read or configure platform policies. Products used outside an order item are not inferred from matching models.
 
+## Custom fields and certificate layout
+
+In **Jobs → Part traceability & certificates**, open **Custom fields and certificate layout**, enter the organization ID and load its settings. Only a superadmin can use ID 0 for platform jobs. Administrators can add, rename, reorder or retire up to 30 fields per organization. Each field has a label of 1 to 80 characters. Choose text (up to 500 characters), a number, a date (YYYY-MM-DD) or a choice of 2 to 30 options (1 to 80 characters each). A field with saved values must be retired instead of removed or changed to another type. Retiring it keeps existing entries on records and certificates.
+
+Load a completed job to fill in its fields. Save changes before delivery. A missing required value blocks delivery and all three ways to ship an order. Changes leave a passing inspection in place. Delivery locks both the inspection and the values for that attempt. Each saved value keeps its label and type from the time of entry. The audit log records which fields changed, without their values.
+
+Custom values are outside the frozen snapshot, like the inspection. `snapshot_sha256` does not cover them. The signed PDF does (the signature is over the PDF bytes), so a certificate's custom values are covered by its signature. ODIN does not check custom values and does not certify any standard.
+
+Under **Certificate sections**, select and order the evidence to print. The PDF lists omitted sections. The JSON record stays complete. Inspection wording, late-capture warnings, the snapshot digest and signing details always print. Without a saved layout, certificates use the original order. The same settings apply to individual certificates and date-range exports.
+
 ## Authorization and API
 
 Both `/api` and `/api/v1` expose:
@@ -32,6 +42,12 @@ Both `/api` and `/api/v1` expose:
 | PUT | `/jobs/{job_id}/inspection` | `jobs.inspect` |
 | POST | `/jobs/{job_id}/deliver` | `jobs.deliver` |
 | GET, PUT | `/jobs/traceability/policies` | `jobs.inspection_policy` |
+| GET, PUT | `/jobs/traceability/fields` | `jobs.traceability_fields` (admin by default) |
+| PUT | `/jobs/{job_id}/traceability/fields` | `jobs.inspect` |
+
+GET field settings takes `org_id`. PUT replaces the ordered `fields` list for that `org_id`. Send `label`, `kind`, `choices` for a choice, `required`, `retired` and the returned `key` for each existing field. Omit the key for a new field. The optional `layout` lists the sections to print in order, chosen from `file`, `model_revision`, `printer`, `nozzle`, `filament`, `slicer_settings`, `timestamps`, `operators`, `timelapses` and `provenance`. Omit it to keep the current layout.
+
+The job record includes active `custom_field_definitions`, saved `custom_fields` and required labels still missing in `custom_fields_missing`. To update a job, send `values` keyed by field key and optionally `attempt`. A null value clears an entry. Omitted keys stay unchanged.
 
 All routes require `traceability` through the existing feature refusal. Record/export/inspection/delivery permissions default to admin/operator; policy management defaults to admin. They are editable through Settings → Permissions. API tokens additionally need `read:jobs` or `write:jobs` as appropriate. Tenant callers cannot export another tenant's or platform-owned jobs. Existing Education-owned jobs retain the generic-workflow refusal: this feature does not grant classroom authority or alter protected Education history.
 
@@ -62,6 +78,8 @@ Compare the public key against a separately trusted installation key. A public k
 ## Privacy, retention and migration
 
 Migration `python:052-traceability` adds `traceability_records` and `traceability_policies`, registers both in the post-027 ledger and backup inventory, and changes no existing rows or ORM baseline. It adds no PostgreSQL functions or triggers. SQLite and PostgreSQL use the same DDL and exact-shape validator. The `preserved046` bundle retains the released restore path through migration 046; older frozen bundles remain unchanged.
+
+Migration `python:111-traceability-fields` adds field definitions, values and certificate layouts without changing the original tables. Values stay in the customer database. Personal exports include values the user entered. Erasure clears their author ID and scrubs known identifiers from text entries. Deleting an undelivered record deletes its values.
 
 The license facade retains `license_manager.TIERS` and existing import/API behavior. Traceability adds the Enterprise `traceability` flag.
 

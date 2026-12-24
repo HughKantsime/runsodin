@@ -58,7 +58,7 @@ const PAGE_GROUPS = [
 const ACTION_GROUPS = [
   { label: 'Training', actions: ['education.training_read', 'education.training_take', 'education.training_manage'] },
   { label: 'Education', actions: ['education.reorder', 'education.roster_manage', 'education.classes_read', 'education.classes_manage', 'education.classes_submit', 'education.classes_assess'] },
-  { label: 'Traceability', actions: ['jobs.traceability', 'jobs.inspect', 'jobs.deliver', 'jobs.inspection_policy'] },
+  { label: 'Traceability', actions: ['jobs.traceability', 'jobs.inspect', 'jobs.deliver', 'jobs.inspection_policy', 'jobs.traceability_fields'] },
   { label: 'Users', actions: ['users.restore_superadmin'] },
   { label: 'Sublab operations', actions: ['products.square_manage', 'products.square_send', 'products.square_settle', 'products.recipes', 'products.inspections', 'products.outside_prints', 'products.operations', 'products.materials_manage', 'products.materials_preview', 'products.materials_receive', 'products.finishing', 'products.assortment', 'products.assortment_preview'] },
   { label: 'Jobs', actions: ['jobs.submit', 'jobs.create', 'jobs.edit', 'jobs.cancel', 'jobs.delete', 'jobs.start', 'jobs.complete'] },
@@ -135,6 +135,7 @@ export function formatName(key: string, t: Translate) {
     case 'jobs.traceability': return t('permissions.traceability')
     case 'jobs.inspect': return t('permissions.inspect')
     case 'jobs.deliver': return t('permissions.deliver')
+    case 'jobs.traceability_fields': return t('permissions.traceability_fields')
     case 'jobs.inspection_policy': return t('permissions.inspection_policy')
     case 'users.restore_superadmin': return t('permissions.restore_superadmin')
     case 'products.square_manage': return t('permissions.square_manage')

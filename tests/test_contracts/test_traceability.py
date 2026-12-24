@@ -22,6 +22,7 @@ from core.registry import registry
 from core import traceability as service
 from core.traceability_privacy import export_personal, erase_personal
 from modules.jobs.routes.traceability import router
+from modules.jobs.routes.traceability_fields import router as fields_router
 
 M = importlib.import_module('core.schema.migrations.052_traceability')
 
@@ -53,6 +54,8 @@ def world(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix='/api')
     app.include_router(router, prefix='/api/v1')
+    app.include_router(fields_router, prefix='/api')
+    app.include_router(fields_router, prefix='/api/v1')
     def session():
         with Session(engine) as db:
             yield db

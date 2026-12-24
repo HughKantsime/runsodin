@@ -1507,6 +1507,9 @@ def main(root, timings, unit=None):
             seed_roster(c)
             c.execute(text("INSERT INTO traceability_records(job_id,attempt,snapshot,snapshot_sha256,captured_at,inspection_result,inspected_by) VALUES(990034,0,'{}','44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a','2026-11-05T00:00:00Z','pass',3)"))
             c.execute(text("INSERT INTO traceability_policies(owner_id,org_id,target_kind,target_key,required) VALUES(1,1,'printer_tag','roundtrip052',1)"))
+            c.execute(text("INSERT INTO traceability_field_definitions VALUES(1,1,'roundtrip111','Lot','text',NULL,1,0,0)"))
+            c.execute(text("INSERT INTO traceability_field_values VALUES(990034,0,1,'roundtrip111','Lot','text','AA',3,'2026-11-05T00:00:00Z')"))
+            c.execute(text("INSERT INTO traceability_certificate_layouts VALUES(1,1,'[]')"))
         advance_head(audit_check)
         with engine.connect() as c:
             before_backup = verify(c)
@@ -1629,6 +1632,9 @@ def main(root, timings, unit=None):
         with engine.connect() as c:
             assert c.execute(text('SELECT inspection_result,inspected_by FROM traceability_records WHERE job_id=990034')).one()==('pass',3)
             assert c.execute(text("SELECT required FROM traceability_policies WHERE owner_id=1 AND target_key='roundtrip052'")).scalar_one()==1
+            assert c.execute(text("SELECT label FROM traceability_field_definitions WHERE owner_id=1 AND field_key='roundtrip111'")).scalar_one() == 'Lot'
+            assert c.execute(text("SELECT value,entered_by FROM traceability_field_values WHERE job_id=990034")).one() == ('AA', 3)
+            assert c.execute(text("SELECT sections FROM traceability_certificate_layouts WHERE owner_id=1")).scalar_one() == '[]'
         print('post027-native-current-backup-restore-roundtrip-052-pass', flush=True)
         print('post027-native-current-backup-restore-roundtrip-050-pass', flush=True)
         print('post027-native-current-backup-restore-roundtrip-046-pass', flush=True)
