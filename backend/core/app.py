@@ -596,6 +596,8 @@ def create_app() -> FastAPI:
         offline_task = asyncio.create_task(offline_alerts(), name="offline")
         from modules.notifications.temperature_alerts import run as temperature_alerts
         temperature_task = asyncio.create_task(temperature_alerts(), name="temperature")
+        from modules.models_library.services import poll_drop_folders
+        drop_task = asyncio.create_task(poll_drop_folders(), name="drop folders")
         from modules.notifications.pause_reminders import run as pause_reminders
         pause_reminder_task = asyncio.create_task(pause_reminders(), name="pause reminder")
         from modules.printers.dispatch_background import startup, drain
@@ -624,7 +626,7 @@ def create_app() -> FastAPI:
             tasks = (
                 broadcast_task, cleanup_task, outbox_task, hook_task, audit_task,
                 retention_task, maintenance_alert_task, demand_alert_task, shopify_task,
-                offline_task, temperature_task, pause_reminder_task,
+                offline_task, temperature_task, pause_reminder_task, drop_task,
             )
             for task in tasks:
                 task.cancel()

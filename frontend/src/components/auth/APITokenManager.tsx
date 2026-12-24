@@ -62,6 +62,59 @@ function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }
   return printer.isError ? t('apiToken.unavailable') : t('apiToken.queue')
 }
 
+function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boolean; refresh: () => Promise<void> }) {
+  const { t, formatLocale } = useTranslation()
+  const { tier } = useLicense()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const drop = token.drop
+  if (!drop) return null
+  if (tier === 'education' || token.arrival === 'education') return <p>{t('drop.education')}</p>
+  if (expired) return null
+  if (!drop.available) return <p>{t('drop.off')}</p>
+
+  const save = async (enabled: boolean, hold: boolean) => {
+    setSaving(true)
+    setFailed(false)
+    try {
+      await apiTokens.dropFolder(token.id, enabled, hold)
+      await refresh()
+    } catch { setFailed(true) }
+    finally { setSaving(false) }
+  }
+  const result = drop.last_result === 'slicer.refused' ? t('drop.refused')
+    : drop.last_result === 'slicer.queued' ? t('drop.queued') : t('drop.stored')
+  return (
+    <fieldset className="min-w-0 space-y-2" disabled={saving}>
+      <legend className="sr-only">{token.name}</legend>
+      <label className="flex items-center gap-2 min-h-11 font-medium">
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={drop.enabled}
+          aria-describedby={`drop-warning-${token.id}`} onChange={e => save(e.target.checked, drop.hold)} />
+        {t('drop.title')}
+      </label>
+      <p id={`drop-warning-${token.id}`}>{t('drop.warning')}</p>
+      {drop.enabled && <>
+        <p>{t('drop.path')} <code className="select-all break-all">{drop.path}</code></p>
+        {drop.warning && <p role="alert" className="text-[var(--brand-text-primary)]">{t('drop.missing')}</p>}
+        {token.arrival === 'queue' && <label className="flex flex-wrap items-center gap-2">
+          {t('drop.onArrival')}
+          <select className="max-w-full min-h-11 bg-[var(--brand-input-bg)] rounded px-2"
+            value={drop.hold ? 'hold' : 'queue'} onChange={e => save(true, e.target.value === 'hold')}>
+            <option value="hold">{t('drop.hold')}</option>
+            <option value="queue">{t('drop.queue')}</option>
+          </select>
+        </label>}
+        <div className="flex flex-wrap gap-x-3 items-center">
+          <span>{drop.last_at ? t('drop.last', { date: parseServerDate(drop.last_at).toLocaleString(formatLocale), result }) : t('drop.none')}</span>
+          <button type="button" className="underline min-h-11" onClick={refresh}>{t('common.refresh')}</button>
+        </div>
+      </>}
+      {saving && <p role="status">{t('common.saving')}</p>}
+      {failed && <p role="alert">{t('drop.failed')}</p>}
+    </fieldset>
+  )
+}
+
 export default function APITokenManager({ user }: { user?: User }) {
   const { t, formatLocale } = useTranslation()
   const license = useLicense()
@@ -85,6 +138,7 @@ export default function APITokenManager({ user }: { user?: User }) {
   const [actionLoading, setActionLoading] = useState(false)
 
   const loadTokens = async () => {
+    setError('')
     try {
       const data = await apiTokens.list(isAdmin)
       setTokens(data)
@@ -345,6 +399,12 @@ export default function APITokenManager({ user }: { user?: User }) {
               >
                 <Trash2 size={14} />
               </button>}
+              {'arrival' in token && token.drop && (
+                <div className="basis-full min-w-0 mt-2 border-t border-[var(--brand-card-border)] pt-2 text-sm text-[var(--brand-text-secondary)]">
+                  <DropFolder token={token} expired={!!token.expires_at && parseServerDate(token.expires_at).getTime() <= now}
+                    refresh={loadTokens} />
+                </div>
+              )}
             </div>
             )
           })}

@@ -19,7 +19,7 @@ from core.api_token_policy import SLICER_SCOPE
 from core.audit_actor import bind_verified_actor
 from core.auth_headers import scoped_token
 from core.db import get_db
-from core.dependencies import resolve_user_api_token
+from core.dependencies import resolve_drop_owner, resolve_user_api_token
 from core.errors import ErrorCode, OdinError
 from core.license_lock import LicenseLockError
 from core.multipart_bounds import BoundedMultiPartParser, BoundedUploadRoute, MultipartBudget
@@ -178,13 +178,20 @@ def refusal(exc, stored, *, education=False):
     return PlainTextResponse(message, status_code=status, headers=getattr(exc, "headers", None))
 
 
-def authorize(db, request):
-    actor = resolve_user_api_token(scoped_token(request), db, request, for_slicer=True)
+def authorize(db, request, drop=None):
+    if drop is None:
+        actor = resolve_user_api_token(scoped_token(request), db, request, for_slicer=True)
+    else:
+        actor = resolve_drop_owner(db, request, drop.key_id, drop.folder)
     if not actor:
         raise SlicerRefusal(401, "Enter a valid slicer key from your ODIN account.")
     request.state.slicer_actor = actor
     bind_verified_actor(db, actor)
     settings = actor["_slicer"]
+    if drop is not None:
+        from core.drop_folders import require_available
+        actor.update(_drop_folder=drop.folder, _drop_claim=drop.claim)
+        require_available(db, settings["arrival"])
     if settings["arrival"] not in ("library", "queue", "education"):
         raise SlicerRefusal(403, "Create a slicer key with a valid destination.")
     check_action(db, actor, "upload.upload")
@@ -225,13 +232,13 @@ def queue_upload(db, actor, file_id, model_id, digest, plate, start, prepared_se
     return staged
 
 
-async def receive(request, db, *, upload):
+async def receive(request, db, *, upload, drop=None):
     stored = None
     form = None
     education = False
     schedule = {}
     try:
-        actor = await run_in_threadpool(authorize, db, request)
+        actor = await run_in_threadpool(authorize, db, request, drop)
         from core.credential_write_guard import mark_noninteractive_principal
         mark_noninteractive_principal()
         if not upload:
@@ -239,24 +246,31 @@ async def receive(request, db, *, upload):
             return {"api": "0.1", "server": __version__}
         db.rollback()  # Release admission and training locks while the client sends bytes.
         education = actor["_slicer"]["arrival"] == "education"
-        budget = MultipartBudget(request, EDUCATION_UPLOAD_BYTES if education else MAX_UPLOAD_BYTES,
-                                 None if education else print_file_storage_root())
+        if drop is not None:
+            if drop.failure:
+                raise SlicerRefusal(409, drop.failure)
+            file = drop.file
+            fields = {"print": "false" if actor["_drop_hold"] else "true"}
+        else:
+            budget = MultipartBudget(request, EDUCATION_UPLOAD_BYTES if education else MAX_UPLOAD_BYTES,
+                                     None if education else print_file_storage_root())
 
-        parser = SlicerForm(request.headers, budget.stream(request), education=education,
-                            max_files=1, max_fields=32, max_part_size=4096)
-        form = await parser.parse()
-        file = form.get("file")
+            parser = SlicerForm(request.headers, budget.stream(request), education=education,
+                                max_files=1, max_fields=32, max_part_size=4096)
+            form = await parser.parse()
+            file = form.get("file")
+            fields = form
         if not isinstance(file, UploadFile) or not file.filename:
             raise SlicerRefusal(400, "Choose a sliced file to send.")
         file.filename = Path(file.filename.replace("\\", "/")).name
-        start = form.get("print", "false")
-        raw_plate = form.get("plateindex", "1")
+        start = fields.get("print", "false")
+        raw_plate = fields.get("plateindex", "1")
         if start not in ("true", "false"):
             raise SlicerRefusal(400, "Choose Upload or Upload and print in your slicer.")
         if not isinstance(raw_plate, str) or not raw_plate.isascii() or not raw_plate.isdigit() or len(raw_plate) > 9 or int(raw_plate) < 1:
             raise SlicerRefusal(400, "Choose a plate number starting at one.")
         plate = int(raw_plate) - 1
-        folder = form.get("path")
+        folder = fields.get("path")
         if isinstance(folder, str):
             actor["_slicer_folder"] = "".join(c for c in folder[:255] if c.isprintable()).strip()
         mode = actor["_slicer"]["arrival"]
@@ -268,7 +282,7 @@ async def receive(request, db, *, upload):
             await receive_education(request, db, actor, file)
             location = "/education?tab=submissions"
         else:
-            if mode == "library" and "plateindex" in form:
+            if mode == "library" and "plateindex" in fields:
                 actor["_slicer_plate"] = plate
             if Path(file.filename).suffix.lower() not in ALLOWED_PRINT_FILE_EXTENSIONS:
                 raise SlicerRefusal(400, "Send a 3MF, G-code, or binary G-code file.")
@@ -292,6 +306,11 @@ async def receive(request, db, *, upload):
                 raise queue_error
             if alert_plan is not None:
                 from modules.notifications.services import deliver_staged_alert
+                if drop is not None:
+                    from core.itar import is_itar_mode
+                    if is_itar_mode():
+                        from dataclasses import replace
+                        alert_plan = replace(alert_plan, suppress_external=True)
                 await run_in_threadpool(deliver_staged_alert, db, alert_plan)
             location = "/models?" + urlencode({"q": stored["model_name"]})
         response = {"done": True, "files": {"local": {"name": file.filename}}}
@@ -303,6 +322,8 @@ async def receive(request, db, *, upload):
         if not isinstance(exc, (HTTPException, OdinError, MultiPartException, FormParserError, OSError)):
             logging.getLogger("odin.api").warning("Slicer upload failed (%s)", type(exc).__name__)
         try:
+            if drop is not None and getattr(request.state, "slicer_actor", None):
+                request.state.slicer_actor.update(_drop_folder=drop.folder, _drop_claim=drop.claim)
             record_refusal(db, request, stored, reason="cancelled" if isinstance(exc, UploadCancelled) else None)
         except Exception:
             db.rollback()

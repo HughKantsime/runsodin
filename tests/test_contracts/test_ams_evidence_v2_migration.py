@@ -42,7 +42,7 @@ def populate(db):
 
 def assert_fresh_repeat(engine):
     first = bootstrap_database(engine)
-    assert first['applied'][-2:] == [migration.MIGRATION_ID, 'orm-baseline:1']
+    assert first['applied'][-3:] == [migration.MIGRATION_ID, 'python:115-drop-folders', 'orm-baseline:1']
     with engine.begin() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         assert current.installed_materials(db) == current.SCHEMA_MATERIALS_V2
@@ -271,7 +271,7 @@ with engine.begin() as db:
     engine.dispose()
     backup.stage_restore(source, url)
     assert backup.apply_pending_restore(url, pid_file=None)['status'] == 'applied_pending_validation'
-    assert bootstrap_database(engine)['applied'][-1] == migration.MIGRATION_ID
+    assert bootstrap_database(engine)['applied'][-2:] == [migration.MIGRATION_ID, 'python:115-drop-folders']
     backup.finalize_pending_restore(url, pid_file=None)
     backup.validate_database(path)
     with engine.begin() as db:

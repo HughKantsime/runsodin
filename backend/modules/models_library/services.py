@@ -168,3 +168,8 @@ def stored_print_objects(row):
 def cached_plate_facts(file_hash):
     from modules.models_library.plate_cache import read_facts
     return read_facts(file_hash)
+
+
+async def poll_drop_folders():
+    from modules.models_library.drop_worker import run
+    await run()

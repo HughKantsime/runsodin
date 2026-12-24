@@ -36,6 +36,7 @@ export interface AppConfig {
   spoolman_usage_reporting?: 'legacy' | 'all' | 'manual_only' | 'none';
   scheduler_auto_plan?: boolean;
   scheduler_skip_offline_hours?: number;
+  drop_folders?: boolean;
   allow_ams_drying_start?: boolean;
   idle_start?: boolean;
   scheduler_auto_plan_last_check?: string | null;

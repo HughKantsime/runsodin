@@ -14,7 +14,7 @@
     "frontend/src/components/admin/SystemNoticesBanner.tsx": "d4ae0f2edb656a969c26aacf18c1adc82aed99f173189545d2da11d75522a004",
     "frontend/src/components/admin/SystemTab.tsx": "627bc6f1a674ce14420271449f2a25f19830c9a37e730602c82d5bb9aed95cfa",
     "frontend/src/components/admin/WebhookSettings.tsx": "12b4f2e9e25a9b5f1d5d6c4450ee5f7e008c00dff2d61ad0c873a593d8b19833",
-    "frontend/src/components/auth/APITokenManager.tsx": "cd1deff1de8208e2d465a2a36a7085b6cccfa35e264b554677a8a831b10b77bf",
+    "frontend/src/components/auth/APITokenManager.tsx": "2a2ff296731a3f784047b43a77a33293cf375994a7b4e95f66b653108bbf6cf4",
     "frontend/src/components/auth/OIDCBootstrap.tsx": "e34f9f60cb2898feaf2e703d48d5987a41acaa2b1a638306b5e08e297419f73c",
     "frontend/src/components/auth/RoleGate.tsx": "d45c2ba15a34de8999278dd52364bc3817040ec6239d5701fcab12781ad823b7",
     "frontend/src/components/foundry/PrinterRows.tsx": "260953a7390b701ff93ce817795eff45156134a38e59a2b513ffc1d60e53822d",

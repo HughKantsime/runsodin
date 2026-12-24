@@ -15,6 +15,7 @@ from pydantic import BaseModel as PydanticBaseModel, StrictBool
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from core import drop_folders
 from core.system_config_values import read_config_mapping, ams_drying_enabled, config_bool, config_text, set_ams_drying, write_config_text
 from starlette.responses import Response
 
@@ -517,6 +518,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         **auto_start_gap.settings(db),
+        "drop_folders": drop_folders.enabled(db),
         "allow_ams_drying_start": ams_drying_enabled(db),
         # null: no admin has set it. The effective zone is what "today" follows and which rule gave it
         # (setting, quiet_hours, server = the TZ environment variable, utc).
@@ -545,6 +547,12 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         from core.scheduler_settings import set_blackout
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
     mode_change = {}
+    if "drop_folders" in config.model_fields_set:
+        from core.models import SystemConfig
+        if config.drop_folders and drop_folders.education_plan():
+            raise HTTPException(403, drop_folders.EDUCATION)
+        mode_change["drop_folders"] = {"from": drop_folders.enabled(db), "to": config.drop_folders}
+        db.merge(SystemConfig(key=drop_folders.KEY, value=config.drop_folders))
     if "allow_ams_drying_start" in config.model_fields_set:
         mode_change["allow_ams_drying_start"] = set_ams_drying(db, config.allow_ams_drying_start, current_user)
     if real_print_times.KEY in config.model_fields_set:

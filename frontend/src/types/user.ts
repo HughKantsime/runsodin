@@ -94,6 +94,15 @@ export interface AdminSession extends Omit<Session, 'is_current'> {
 export type SlicerArrival = 'library' | 'queue' | 'education';
 
 interface SlicerDestination {
+  drop?: {
+    available: boolean;
+    enabled: boolean;
+    hold: boolean;
+    path: string | null;
+    warning: boolean;
+    last_at?: string;
+    last_result?: 'slicer.queued' | 'slicer.stored' | 'slicer.refused';
+  };
   arrival?: SlicerArrival;
   printer_id?: number | null;
   cost_center_id?: number | null;
