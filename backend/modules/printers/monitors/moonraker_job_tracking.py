@@ -411,10 +411,16 @@ class MoonrakerJobTracking:
                             and (existing.reported_type, existing.reported_color_hex) == (label, color_hex)):
                         conn.execute(text("UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP WHERE id=:sid"), params)
                     else:
-                        conn.execute(text(
+                        params["empty"] = int(empty)
+                        # Decided again inside the write: a hand save that commits between the read
+                        # above and this statement is kept unless the report really changed.
+                        written = conn.execute(text(
                             "UPDATE filament_slots SET filament_type=:ft,color=:col,color_hex=:hex,"
                             "reported_type=:label,reported_color_hex=:hex,edited_at=NULL,loaded_at=CURRENT_TIMESTAMP "
-                            "WHERE id=:sid"), params)
+                            "WHERE id=:sid AND (edited_at IS NULL OR :empty=1 OR reported_type IS NULL "
+                            "OR reported_type<>:label OR COALESCE(reported_color_hex,'')<>COALESCE(:hex,''))"), params)
+                        if not written.rowcount:
+                            conn.execute(text("UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP WHERE id=:sid"), params)
 
                 # Remove stale slots beyond current gate count
                 max_slot = len(slots)

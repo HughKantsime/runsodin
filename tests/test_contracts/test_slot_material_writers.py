@@ -295,3 +295,64 @@ def test_census_checks_each_binding_even_after_another_normalized_write():
     db.execute('UPDATE filament_slots SET filament_type=? WHERE id=?', (raw, 2))
 """
     assert _writer_violations(source) == [4]
+
+
+@pytest.mark.parametrize('writer', ['moonraker', 'anycubic'])
+@pytest.mark.parametrize('changed', [False, True])
+def test_hand_save_landing_between_the_sync_read_and_write(review_db, monkeypatch, writer, changed):
+    """The keep-or-write decision is made again inside the write statement."""
+    from contextlib import contextmanager
+
+    db = review_db
+    engine = db.get_bind()
+    if writer == 'moonraker':
+        from modules.printers.monitors import moonraker_monitor as module
+        monitor = object.__new__(module.MoonrakerMonitor)
+        monitor.printer_id, monitor.name = 9, 'fixture'
+
+        def report(label, rgb):
+            monitor._sync_filament_slots([SimpleNamespace(
+                gate=0, material=label, name='', color_hex=rgb + 'FF', gate_status=1)])
+    else:
+        from modules.printers.monitors import anycubic_lan_monitor as module
+
+        def report(label, rgb):
+            module.sync_slots(9, [{'id': 0, 'slots': [dict(index=0, type=label, color=list(bytes.fromhex(rgb)))]}])
+    db.execute(text("UPDATE printers SET api_type=:api WHERE id=9"),
+               dict(api='moonraker' if writer == 'moonraker' else 'anycubic_lan'))
+    db.commit()
+    monkeypatch.setattr(module, 'engine', engine)
+    report('PLA', 'FFAABB')
+
+    class Late:
+        """A connection on which a hand save becomes visible right after the sync has read the row."""
+        def __init__(self, conn):
+            self.conn, self.done = conn, False
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        def execute(self, statement, *args, **kwargs):
+            result = self.conn.execute(statement, *args, **kwargs)
+            if not self.done and 'SELECT' in str(statement) and 'edited_at' in str(statement):
+                self.done = True
+                row = result.first()
+                self.conn.execute(text("UPDATE filament_slots SET filament_type='ABS',color='Blue',color_hex='0000FF',"
+                                       "edited_at=CURRENT_TIMESTAMP WHERE printer_id=9 AND slot_number=1"))
+                return SimpleNamespace(first=lambda: row)
+            return result
+
+    @contextmanager
+    def begin():
+        with engine.begin() as conn:
+            yield Late(conn)
+
+    monkeypatch.setattr(module, 'engine', SimpleNamespace(begin=begin))
+    report('PETG' if changed else 'PLA', 'FFAABB')
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT filament_type,color_hex,edited_at FROM filament_slots "
+                                "WHERE printer_id=9 AND slot_number=1")).one()
+    if changed:
+        assert (row.filament_type, row.color_hex, row.edited_at) == ('PETG', 'FFAABB', None)
+    else:
+        assert (row.filament_type, row.color_hex) == ('ABS', '0000FF') and row.edited_at is not None

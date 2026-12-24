@@ -123,7 +123,11 @@ def sync_slots(printer_id, boxes):
                     "color_hex=CASE WHEN :ft='empty' THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
                     "ELSE COALESCE(:hex,color_hex) END, "
                     "reported_type=:label, reported_color_hex=:hex, edited_at=NULL "
-                    "WHERE printer_id=:pid AND slot_number=:sn"), params)
+                    "WHERE printer_id=:pid AND slot_number=:sn "
+                    # Decided again inside the write: a hand save that commits between the read
+                    # above and this statement is kept unless the report really changed.
+                    "AND (edited_at IS NULL OR :ft='empty' OR reported_type IS NULL OR reported_type<>:label "
+                    "OR COALESCE(reported_color_hex,'')<>COALESCE(:hex,''))"), params)
             else:
                 slot_table = table('filament_slots', *(column(name) for name in
                                    ('printer_id', 'slot_number', 'filament_type', 'color', 'color_hex',
