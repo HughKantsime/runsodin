@@ -28,6 +28,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- When choosing a printer automatically, ODIN now skips printers whose installed nozzles are known to be the wrong size for the file. If no matching printer has the right size, the job waits and shows why.
 - On a Kobra S1 connected through Moonraker, a filament colour or type you correct in ODIN for an Anycubic ACE slot now stays until the printer reports a change for that slot.
 - Prints that ended while ODIN was offline no longer show as running when an Ultimaker, OctoPrint, PrusaLink, Elegoo SDCP, Anycubic LAN or Moonraker printer reports that it is idle or has an error. If ODIN cannot confirm the result, it leaves the end time and filament use unknown.
 - A job made from a plain G-code file is planned with the print time the slicer wrote in the file (PrusaSlicer, SuperSlicer, OrcaSlicer, Bambu Studio and Cura). It was planned as one hour whatever the file said. Files already in your library pick the time up when an administrator chooses **Read slice facts for older files** in Settings → System. Files with an unfinished job are skipped; run it again when those jobs are done.

@@ -121,6 +121,15 @@ def _run(scheduler_db):
     )
 
 
+def test_generic_nozzle_check_does_not_override_education_compatibility(scheduler_db, monkeypatch):
+    _install_policy(monkeypatch)
+    scheduler_db.execute(text("UPDATE print_files SET nozzle_diameter=0.4 WHERE id=11"))
+    scheduler_db.execute(text("UPDATE printers SET installed_nozzles=:rows WHERE id=9"),
+                         {"rows": json.dumps([{"side": "single", "diameter": 0.6}])})
+    scheduler_db.commit()
+    assert [a.printer_id for a in _run(scheduler_db).assignments] == [9]
+
+
 def test_scheduler_uses_only_teacher_approved_printer_and_advances_revision(
     scheduler_db, monkeypatch
 ):

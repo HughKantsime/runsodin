@@ -5,6 +5,9 @@ import { parseServerDate } from '../../utils/shared'
 
 /** One plain line saying what the job is waiting for (server-computed waiting_reason). */
 export function waitingLine(reason: NonNullable<Job['waiting_reason']>, t = english, locale?: string): string {
+  if (reason.code === 'no_printer_can_run_it' && reason.nozzle) {
+    return t('waiting.nozzle_mismatch', reason.nozzle)
+  }
   if (reason.code === 'printer_busy' && reason.ahead != null && reason.ahead >= 1) {
     return t('waiting.behind', { count: reason.ahead })
   }

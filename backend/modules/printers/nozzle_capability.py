@@ -4,9 +4,13 @@ Decoding follows BambuStudio DeviceCore/DevNozzleSystem.cpp s_parse_nozzle_type:
 second character = flow; suffix 00/01/05 = stainless/hardened/tungsten carbide.
 The prefix is NOT a material code. Diameter always comes from its own field.
 """
+import json
 import math
+from collections.abc import Mapping
 from core.h3c_plate import RackMessage
 from datetime import datetime, timezone
+
+DIAMETER_TOLERANCE_MM = 0.001
 
 
 def number(value, *, positive=False):
@@ -129,6 +133,39 @@ def display_nozzles(rows, rack):
                   key=lambda row: row['position'])
 
 
+def known_nozzle_misfit(file_diameter, printer):
+    """Sizes reported by a printer only when every fixed nozzle is a known mismatch.
+
+    The configured diameter is not evidence of the tool fitted. Rack selection
+    and per-side requirements are checked against a fresh report at send time.
+    """
+    from modules.printers.printer_models import is_rack_printer
+
+    required = number(file_diameter, positive=True)
+    if required is None:
+        return None
+    rows = (printer.get('installed_nozzles') if isinstance(printer, Mapping)
+            else getattr(printer, 'installed_nozzles', None))
+    if isinstance(rows, str):
+        try:
+            rows = json.loads(rows)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(rows, list) or not rows or is_rack_printer(printer):
+        return None
+    sizes = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        if row.get('side') == 'rack':
+            continue
+        diameter = number(row.get('diameter'), positive=True)
+        if row.get('present') is False or diameter is None or abs(diameter - required) <= DIAMETER_TOLERANCE_MM:
+            return None
+        sizes.add(diameter)
+    return ', '.join(f'{size:g}' for size in sorted(sizes)) or None
+
+
 def compare_nozzles(requirements, installed):
     """(safe mismatch detail, incomplete). Compare every known requirement."""
     incomplete = not requirements
@@ -145,7 +182,7 @@ def compare_nozzles(requirements, installed):
             need, have = required.get(field), actual.get(field)
             if need is None or have is None:
                 incomplete = True
-            elif (abs(need - have) > 0.001 if field == 'diameter' else need != have):
+            elif (abs(need - have) > DIAMETER_TOLERANCE_MM if field == 'diameter' else need != have):
                 unit = ' mm' if field == 'diameter' else ''
                 return f'{side} nozzle requires {need}{unit}; installed {have}{unit}', incomplete
         if required.get('hrc', 0):
@@ -158,7 +195,6 @@ def compare_nozzles(requirements, installed):
 
 def rack_tools(installed):
     if isinstance(installed, str):
-        import json
         try:
             installed = json.loads(installed)
         except ValueError:

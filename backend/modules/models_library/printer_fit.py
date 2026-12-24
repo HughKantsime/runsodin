@@ -11,6 +11,7 @@ schedule request and the scheduler already make for that pair passes:
 * the scheduler's same-machine gate on ``print_files.printer_model``
   (``jobs.scheduler._same_printer_model``);
 * the upload's printer binding (``core.print_file_binding``);
+* the scheduler's installed-nozzle check for automatic placement;
 * tenant ownership (``core.dispatch_identity.ownership_refusal``).
 
 States that pass on their own (a maintenance hold, a running job) are not counted
@@ -28,7 +29,7 @@ from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 
 _PRINTER_COLUMNS = ("id, name, org_id, shared, is_active, api_type, model, machine_type, "
-                    "bed_x_mm, bed_y_mm, display_order")
+                    "bed_x_mm, bed_y_mm, display_order, installed_nozzles")
 
 
 def visible_printers(db, current_user):
@@ -68,11 +69,12 @@ def visible_printers(db, current_user):
     return printers
 
 
-def fits(file, printer, *, bound=None, tenant=None):
+def fits(file, printer, *, bound=None, tenant=None, nozzle_mismatches=None):
     """True when this file can be scheduled on this printer today."""
     from core.dispatch_identity import ownership_refusal
     from modules.jobs.services import printer_matches_sliced_model
     from modules.models_library.queue_payload import printer_payload_refusal
+    from modules.printers.services import known_nozzle_misfit
     if printer.unavailable or (bound is not None and bound != printer.id):
         return False
     if not file.stored_path or printer_payload_refusal(file, printer):
@@ -80,9 +82,16 @@ def fits(file, printer, *, bound=None, tenant=None):
     required = (file.printer_model or "").strip()
     if required and not printer_matches_sliced_model(printer, required):
         return False
-    return ownership_refusal(
+    if ownership_refusal(
         {"charged_to_org_id": tenant, "print_file_org_id": file.org_id},
-        {"org_id": printer.org_id, "shared": bool(printer.shared)}) is None
+        {"org_id": printer.org_id, "shared": bool(printer.shared)}) is not None:
+        return False
+    if bound is None and (sizes := known_nozzle_misfit(file.nozzle_diameter, printer)):
+        if nozzle_mismatches is not None:
+            nozzle_mismatches.append({"id": printer.id, "name": printer.name, "reason": "nozzle_mismatch",
+                                      "required": f"{float(file.nozzle_diameter):g}", "installed": sizes})
+        return False
+    return True
 
 
 def _unstated(db, files):
@@ -100,7 +109,8 @@ def printer_fit_for_files(db, current_user, files):
     """{file id: fit} for authorized print file rows, from one set of queries.
 
     fit is ``{"count", "printers": [{"id", "name"}], "sliced_for"}``, or None when
-    no count is stated for that file.
+    no count is stated for that file. Only otherwise eligible printers appear
+    in the optional nozzle_mismatches list.
     """
     from core.print_file_binding import target_printers
     from core.print_payload import validate_plate
@@ -125,14 +135,17 @@ def printer_fit_for_files(db, current_user, files):
                 validate_plate(file.stored_path, 0, "bambu")
             except HTTPException:
                 ready = False
+        mismatches = []
         matching = [printer for printer in printers
-                    if ready and fits(file, printer, bound=bound.get(file.id), tenant=tenant)]
+                    if ready and fits(file, printer, bound=bound.get(file.id), tenant=tenant,
+                                      nozzle_mismatches=mismatches)]
         # The model as the printer list names it ("N2S" and "Bambu Lab A1" are both "A1").
         sliced_for = bambu_model_name(file.printer_model)
         result[file.id] = {
             "count": len(matching),
             "printers": [{"id": printer.id, "name": printer.name} for printer in matching],
             "sliced_for": sliced_for if sliced_for and sliced_for.lower() != "unknown" else None,
+            **({"nozzle_mismatches": mismatches} if mismatches else {}),
         }
     return result
 

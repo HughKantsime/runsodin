@@ -35,6 +35,17 @@ test('no fitting printer names the printer the file was sliced for', () => {
   expect(container.textContent).toBe('Runs on none of your printers.')
 })
 
+test('a nozzle mismatch is explained separately from the printers that fit', () => {
+  const nozzle_mismatches = [{ id: 26, name: 'X1C-3', reason: 'nozzle_mismatch' as const, required: '0.4', installed: '0.6' }]
+  const { rerender } = render(<PrinterFitLine fit={{ ...fit, nozzle_mismatches }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Runs on 2 of your printers' }))
+  const message = 'X1C-3 has 0.6 mm installed. This file needs a 0.4 mm nozzle.'
+  expect(screen.getByText(message)).toBeInTheDocument()
+  expect(screen.getByRole('list')).not.toHaveTextContent('X1C-3')
+  rerender(<PrinterFitLine fit={{ count: 0, printers: [], sliced_for: null, nozzle_mismatches }} />)
+  expect(screen.getByText(message)).toBeInTheDocument()
+})
+
 test('no answer from the server renders no line', () => {
   const { container } = render(<><PrinterFitLine fit={null} /><PrinterFitLine /></>)
   expect(container).toBeEmptyDOMElement()

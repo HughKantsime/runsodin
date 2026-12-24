@@ -816,6 +816,8 @@
   "waiting.quiet_until": "{time}まで静音時間帯です",
   "waiting.staggered": "時差開始待ち",
   "waiting.unavailable": "実行可能なプリンターがありません",
+  "waiting.nozzle_mismatch": "このファイルは {required} mm のノズル用にスライスされています。条件に合うプリンターには {installed} mm のノズルが装着されています。",
+  "fit.nozzle_mismatch": "{name} には {installed} mm のノズルが装着されています。このファイルには {required} mm のノズルが必要です。",
   "waiting.refused": "前回の送信は拒否されました",
   "jobs.finish": "完了予定 {time}",
   "jobs.nobody": "完了予定 {time} · 今後14日間は担当者の予定なし",

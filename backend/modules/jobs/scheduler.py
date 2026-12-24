@@ -20,7 +20,7 @@ from core import printer_availability
 from core.registry import registry
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
-from modules.printers.services import evaluate_submission_compatibility, matches_protocol_target
+from modules.printers.services import evaluate_submission_compatibility, known_nozzle_misfit, matches_protocol_target
 from modules.jobs.models import Job, SchedulerRun
 from modules.jobs.real_print_times import Plan
 
@@ -34,6 +34,7 @@ SKIP_MESSAGES = {
     "printer_reserved": "Printer reserved until {until}",
     "printer_offline_long": "Planning skips printers that have been offline for more than {duration}, and no other printer can take this job.",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
+    "nozzle_mismatch": "No matching printer has the nozzle size this file needs.",
     "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
     "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",
     "policy_unavailable": "The Education scheduling policy is unavailable. Check server diagnostics before scheduling.",
@@ -564,6 +565,7 @@ class Scheduler(SchedulerPlanning):
         search_start: int = 0,
         reservations=None, members=None, blocked_windows=None, fit_cache=None,
         schedules=None, hours_refusals=None,
+        required_nozzle=None, nozzle_checks=None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -650,6 +652,13 @@ class Scheduler(SchedulerPlanning):
             # Material routing (scheduler_materials): `require` drops a known mismatch.
             if material_plan is not None and material_plan.excludes(job.id, printer_id):
                 continue
+
+            if required_printer_id is None and required_nozzle is not None:
+                mismatch = known_nozzle_misfit(required_nozzle, state.printer)
+                if nozzle_checks is not None:
+                    nozzle_checks[printer_id] = mismatch
+                if mismatch is not None:
+                    continue
 
             # Calculate color match score (0-100)
             color_score = self._calculate_color_score(state.colors, required_colors)

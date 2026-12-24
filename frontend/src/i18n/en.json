@@ -816,6 +816,8 @@
   "waiting.quiet_until": "Quiet hours until {time}",
   "waiting.staggered": "Waiting for a staggered start",
   "waiting.unavailable": "No printer can run this job",
+  "waiting.nozzle_mismatch": "This file was sliced for a {required} mm nozzle. Matching printers have {installed} mm installed.",
+  "fit.nozzle_mismatch": "{name} has {installed} mm installed. This file needs a {required} mm nozzle.",
   "waiting.refused": "The last dispatch was refused",
   "jobs.finish": "Finishes {time}",
   "jobs.nobody": "Finishes {time} · nobody is scheduled in the next 14 days",

@@ -86,6 +86,7 @@ export interface PrinterFit {
   count: number;
   printers: { id: number; name: string }[];
   sliced_for: string | null;
+  nozzle_mismatches?: { id: number; name: string; reason: 'nozzle_mismatch'; required: string; installed: string }[];
 }
 
 // What a print file says about how it was sliced; a fact the file does not state is null.

@@ -288,6 +288,29 @@ def test_no_printer_has_the_material_until_one_is_loaded(db):
     assert reasons(db)[960] is None
 
 
+def test_nozzle_wait_is_visible_only_for_matching_printers_and_clears_on_change(db):
+    from modules.jobs.schemas import WaitingReason
+    run(db, "INSERT INTO models(id,name,org_id) VALUES(960,'Bracket',1)")
+    run(db, "INSERT INTO print_files(filename,model_id,org_id,printer_model,nozzle_diameter) "
+            "VALUES('plate.3mf',960,1,'P1S',0.4)")
+    run(db, "UPDATE printers SET installed_nozzles=:rows WHERE id=9", rows=json.dumps([{"diameter": 0.6}]))
+    run(db, "UPDATE printers SET machine_type='X1C' WHERE id=10")
+    run(db, "INSERT INTO system_config(key,value) VALUES('scheduler_material_mode',:value)", value=json.dumps({'mode': 'off'}))
+    add_job(db, 960, 'pending', model_id=960)
+    add_job(db, 961, 'pending', model_id=960, target_type='specific', target_filter='9')
+    wait = reasons(db)
+    assert wait[961] is None
+    assert wait[960]['code'] == 'no_printer_can_run_it'
+    assert wait[960]['detail'] == 'This file was sliced for a 0.4 mm nozzle. Matching printers have 0.6 mm installed.'
+    assert WaitingReason(**wait[960]).model_dump()['nozzle'] == {'required': '0.4', 'installed': '0.6'}
+    assert reasons(db, JOBS_ONLY)[960] == {'code': 'no_printer_can_run_it'}
+    run(db, "UPDATE printers SET machine_type='P1S',installed_nozzles=:rows WHERE id=10",
+        rows=json.dumps([{"diameter": 0.8}, {"diameter": 0.6}]))
+    assert reasons(db)[960]['nozzle']['installed'] == '0.6, 0.8'
+    run(db, "UPDATE printers SET installed_nozzles=:rows WHERE id=9", rows=json.dumps([{"diameter": 0.4}]))
+    assert reasons(db)[960] is None
+
+
 def test_material_reason_follows_the_schedulers_material_mode(db):
     add_job(db, 961, 'pending', filament_type='PETG')
     run(db, "INSERT INTO system_config(key,value) VALUES('scheduler_material_mode',:value)", value=json.dumps({'mode': 'off'}))
