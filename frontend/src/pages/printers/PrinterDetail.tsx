@@ -22,6 +22,7 @@ import { displayName } from '../../utils/displayName'
 import AvailableHours from '../../components/printers/AvailableHours'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import PlannedMaintenance from '../../components/printers/PlannedMaintenance'
+import PrinterMaintenanceHistory from '../../components/printers/PrinterMaintenanceHistory'
 import InstalledNozzles from '../../components/printers/InstalledNozzles'
 import PlugEnergyLine from '../../components/printers/PlugEnergyLine'
 import PowerBlockerCard from '../../components/printers/PowerBlockerCard'
@@ -186,6 +187,7 @@ export default function PrinterDetail() {
 
       <MaintenanceBanner printerId={Number(id)} editable />
       <PlannedMaintenance printer={printer} />
+      <PrinterMaintenanceHistory key={printer.id} printerId={printer.id} />
       <AvailableHours key={`hours-${id}`} printerId={Number(id)} />
       {printer.plug_type === 'mqtt' && <PlugEnergyLine printerId={Number(id)} />}
       <PowerBlockerCard key={id} printerId={Number(id)} />

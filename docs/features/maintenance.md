@@ -9,3 +9,6 @@ Print count follows the printer’s completed-print counter. Filament counts the
 A task with no service history uses the printer’s lifetime totals. Older service records without a print or filament reading show **Unknown** for that interval. Hours and days still use the existing service record.
 
 For a backdated service, **prints since service** shows **Unknown** if the retained print history cannot account for the lifetime count or a counted print has no known date. **Filament since service** shows **Unknown** if a deleted spool had usage after the service, or if an attributed use has no recorded time. Logging service for the task without a date uses the printer’s current readings and sets a fresh baseline for both intervals.
+
+Open **Maintenance history** on a printer’s page to see its five most recent service entries, then choose **All maintenance history** to open **Maintenance → History** for that printer.
+History shows up to 200 recent entries, and operators and admins can choose **Export CSV** to download every entry that matches the selected printer and dates.

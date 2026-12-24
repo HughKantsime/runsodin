@@ -7,6 +7,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - The printer card now marks the slot feeding filament on the Anycubic Kobra S1 with ACE and on Klipper printers whose multi-colour unit reports it.
+- Open **Maintenance history** on a printer’s page to see its five most recent service entries. Operators and admins can export the full log as a CSV from **Maintenance → History**, filtered by printer and date.
 - You can now monitor Raise3D printer status, temperatures and print progress. This is Experimental and monitoring only. We built it from two open-source clients and have not tried it on a real printer yet. On the printer, open Settings > More Settings > Developer and turn on Remote Access API. Then add the printer in ODIN with its address and access password.
 - Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints, for prints ODIN first saw partway through and for prints where ODIN found the printer offline while it was printing.
 - The timelapse list shows a picture of each finished recording. Recordings made before this update get their picture within a few hours.

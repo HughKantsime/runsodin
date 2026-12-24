@@ -19,15 +19,13 @@ from core.rbac import (AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, r
                        check_org_access, require_org_write)
 from core.responses import build_next_actions, next_action
 from modules.printers.models import Printer
-from modules.system.maintenance_status import _applies, compute_status, display_interval, visible_printer_query
+from modules.system.maintenance_status import (
+    _applies, compute_status, display_interval, maintenance_log_rows, visible_printer_query as _visible_printer_query,
+)
 from modules.system.models import MaintenanceTask, MaintenanceLog
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
-
-
-def _visible_printer_query(query, user):
-    return visible_printer_query(query, user)
 
 
 def _authorized_printer(db, printer_id, user, *, operate, lock=False):
@@ -81,7 +79,7 @@ class MaintenanceTarget(PydanticBaseModel):
         values = self.applies_to_values
         if "applies_to" in fields and self.printer_model_filter:
             raise HTTPException(422, "Choose either a printer selection or a model name filter.")
-        visible = visible_printer_query(db.query(Printer.id), user)
+        visible = _visible_printer_query(db.query(Printer.id), user)
         hidden_ids = set()
         if task and task.applies_to == "printers" and task.applies_to_values:
             stored_ids = set(task.applies_to_values)
@@ -206,7 +204,7 @@ def list_maintenance_tasks(
 ):
     """List all maintenance task templates."""
     tasks = db.query(MaintenanceTask).order_by(MaintenanceTask.name).all()
-    printers = (visible_printer_query(db.query(Printer.id, Printer.name, Printer.model), current_user)
+    printers = (_visible_printer_query(db.query(Printer.id, Printer.name, Printer.model), current_user)
                 .order_by(Printer.name, Printer.id).all())
     return [_task_response(task, printers) for task in tasks]
 
@@ -340,12 +338,7 @@ def list_maintenance_logs(
     _scope: dict = Depends(require_any_scope("read", AGENT_READ_SCOPE, AGENT_WRITE_SCOPE)),
 ):
     """List maintenance logs, optionally filtered by printer."""
-    query = _visible_printer_query(
-        db.query(MaintenanceLog).join(Printer, Printer.id == MaintenanceLog.printer_id), current_user
-    ).order_by(MaintenanceLog.performed_at.desc())
-    if printer_id:
-        query = query.filter(MaintenanceLog.printer_id == printer_id)
-    logs = query.limit(limit).all()
+    logs = maintenance_log_rows(db, current_user, printer_id or None).limit(limit)
     return [{
         "id": l.id,
         "printer_id": l.printer_id,
@@ -359,7 +352,7 @@ def list_maintenance_logs(
         "print_hours_at_service": l.print_hours_at_service,
         "print_count_at_service": l.print_count_at_service,
         "filament_g_at_service": l.filament_g_at_service,
-    } for l in logs]
+    } for l, _ in logs]
 
 
 @router.post("/maintenance/logs", tags=["Maintenance"])

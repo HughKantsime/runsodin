@@ -52,6 +52,23 @@ def visible_printer_query(query, user):
     return query
 
 
+def maintenance_log_rows(db, user, printer_id=None, date_from=None, date_to=None):
+    """Visible service records with the printer name, before any display limit."""
+    query = visible_printer_query(db.query(MaintenanceLog, Printer.name).join(MaintenanceLog.printer), user)
+    if printer_id is not None:
+        query = query.filter(MaintenanceLog.printer_id == printer_id)
+    if date_from or date_to:
+        # Match History's stored calendar day, without rounding or timezone conversion.
+        sqlite = db.get_bind().dialect.name == "sqlite"
+        day = (sa.func.substr(MaintenanceLog.performed_at, 1, 10) if sqlite
+               else sa.cast(MaintenanceLog.performed_at, sa.Date))
+        if date_from:
+            query = query.filter(day >= (date_from.isoformat() if sqlite else date_from))
+        if date_to:
+            query = query.filter(day <= (date_to.isoformat() if sqlite else date_to))
+    return query.order_by(MaintenanceLog.performed_at.desc(), MaintenanceLog.id.desc())
+
+
 def task_key(printer_id, task):
     """Stable key of a (printer, task) pair; the implicit task is 'default'."""
     task_id = task["task_id"]

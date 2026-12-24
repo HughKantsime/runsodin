@@ -107,6 +107,44 @@ def export_jobs_csv(
     )
 
 
+@router.get("/export/maintenance-logs")
+def export_maintenance_logs_csv(
+    printer_id: Optional[int] = None,
+    date_from: Optional[AuditDate] = None,
+    date_to: Optional[AuditDate] = None,
+    current_user: dict = Depends(require_role("operator", scope="read")),
+    db: Session = Depends(get_db),
+):
+    """Download the full maintenance history matching the selected filters."""
+    from modules.system.services import maintenance_log_export
+
+    require_feature("csv_export")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "The end date must be on or after the start date.")
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Performed At", "Printer", "Printer ID", "Task", "Performed By", "Notes", "Cost",
+        "Downtime (min)", "Print Hours At Service", "Print Count At Service", "Filament At Service (g)",
+    ])
+    rows = maintenance_log_export(db, current_user, printer_id, date_from, date_to)
+    for entry, printer_name in rows.yield_per(500):
+        writer.writerow([
+            csv_text(entry.performed_at.isoformat() if entry.performed_at else None),
+            csv_text(printer_name), entry.printer_id, csv_text(entry.task_name),
+            csv_text(entry.performed_by), csv_text(entry.notes), entry.cost, entry.downtime_minutes,
+            entry.print_hours_at_service, entry.print_count_at_service, entry.filament_g_at_service,
+        ])
+
+    filters = export_filters(printer_id=printer_id, date_from=date_from, date_to=date_to)
+    audit_download(db, "export.downloaded", details={"export": "maintenance-logs", "filters": filters})
+    return StreamingResponse(
+        iter([output.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=maintenance_log_export.csv"},
+    )
+
+
 @router.get("/export/spools")
 def export_spools_csv(current_user: dict = Depends(require_role("operator", scope="read:spools")), db: Session = Depends(get_db)):
     """Export spools as CSV."""
