@@ -196,6 +196,7 @@ def settlement_request(user):
 # key -> builder(user) returning (method, path, request kwargs) for one fresh call
 CASES = {
     "archives.correct_filament": lambda u: ("get", settlement_request(u)[1].replace("settle-filament", "filament-correction"), {}),
+    "plate_plans.manage": lambda u: ("get", "/api/plate-plans", {}),
     "archives.settle_filament": settlement_request,
     "education.training_read": lambda u: training_request(u, 'read'),
     "education.training_manage": lambda u: training_request(u, 'manage'),
@@ -282,7 +283,8 @@ def refused(roles):
 
 OUT["keys"] = sorted(DEFAULTS["action_access"])
 R = OUT["results"] = {}
-for key in sorted(CASES):
+# Exercise generic planning before the Education cases give these same users student grants.
+for key in sorted(CASES, key=lambda k: (k != "plate_plans.manage", k)):
     roles = DEFAULTS["action_access"][key]
     role_of = {"orgadmin": "admin", "operator": "operator", "viewer": "viewer"}
     allowed, denied = holder(roles), refused(roles)

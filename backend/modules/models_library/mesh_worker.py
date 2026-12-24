@@ -23,7 +23,9 @@ Modes: ``upload`` (analysis + mesh), ``metadata`` (analysis only), ``education``
 (analysis + the Education rule: exactly one nonempty Metadata/plate_1.gcode),
 ``mesh`` (mesh only), ``plates`` (a ``P`` frame: per-plate summaries of a stored package),
 ``platefacts`` (an ``F`` frame: per-plate facts and thumbnails for the plate cache),
-``plateobjects`` (an ``O`` frame: Bambu object ids and pick-picture bounds).
+``plateobjects`` (an ``O`` frame: Bambu object ids and pick-picture bounds),
+``footprints`` (a ``B`` frame: build-item boxes in mm), ``planmesh`` (a ``G`` frame:
+full geometry for arranged projects), ``sliced`` (an ``S`` frame after plate validation).
 """
 import json
 import os
@@ -183,6 +185,21 @@ def main() -> int:
         with open(spawn, "w") as marker:
             marker.write(str(child.pid))
     try:
+        if mode == "sliced":
+            from core.print_payload import validate_plate
+            from core.zip_bounds import open_bounded, check_expansion
+            with open_bounded(INPUT) as package:
+                check_expansion(package)
+            validate_plate(INPUT, 0, "bambu")
+            _frame(b"S", b"ok")
+            return 0
+        if mode in ("footprints", "planmesh"):
+            from modules.models_library.plate_geometry import analyze_geometry
+            if mode == "planmesh":
+                _frame(b"G", analyze_geometry(INPUT, meshes=True))
+            else:
+                _frame(b"B", json.dumps(analyze_geometry(INPUT), allow_nan=False).encode())
+            return 0
         if mode == "plateobjects":
             _frame(b"O", json.dumps(_plate_facts(INPUT, objects=True)).encode())
             return 0

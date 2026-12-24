@@ -5128,6 +5128,7 @@
   "permissions.resubmit": "Erneut einreichen",
   "permissions.answer_restart_question": "Neustartfrage beantworten",
   "permissions.clear_smart_plug_blocks": "Sperren der smarten Steckdose aufheben",
+  "permissions.plate_plans": "Plattenpläne verwalten",
   "permissions.slots": "Steckplätze",
   "permissions.plug": "Steckdose",
   "permissions.ship": "Versenden",

@@ -309,6 +309,15 @@ def validate_filament_corrections(connection, columns):
         raise BackupValidationError('Backup has incomplete filament corrections')
 
 
+def validate_plate_plans(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module('core.schema.migrations.113_plate_plans')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if (recorded or migration.TABLE in columns) and not migration.sqlite_shape(connection.execute):
+        raise BackupValidationError('Backup has incomplete plate plans')
+
+
 def validate_traceability_fields(connection, columns):
     from modules.system.backup_service import BackupValidationError
     migration = importlib.import_module('core.schema.migrations.111_traceability_fields')

@@ -5128,6 +5128,7 @@
   "permissions.resubmit": "Ripresentare",
   "permissions.answer_restart_question": "Rispondere alla domanda sul riavvio",
   "permissions.clear_smart_plug_blocks": "Rimuovere i blocchi della presa intelligente",
+  "permissions.plate_plans": "Gestisci piani dei piatti",
   "permissions.slots": "Slot",
   "permissions.plug": "Presa",
   "permissions.ship": "Spedire",

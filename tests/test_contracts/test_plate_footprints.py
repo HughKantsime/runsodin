@@ -1,0 +1,62 @@
+import io
+import zipfile
+
+import pytest
+
+from modules.models_library import mesh_isolation
+from tests.test_contracts.test_cert_B_mesh_isolation import cube, diamond
+
+
+def part(unit='millimeter', copies=1):
+    target = io.BytesIO()
+    with zipfile.ZipFile(target, "w") as z:
+        build = ''.join(f'<item objectid="7" transform="0 1 0 -1 0 0 0 0 1 {30+i} 10 -9"/>' for i in range(copies))
+        z.writestr("3D/3dmodel.model", f"""<model unit="{unit}"
+            xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+            <resources><object id="7" name="Gear &amp; axle"><components>
+            <component objectid="1" p:path="/3D/Objects/part.model" transform="2 0 0 0 1 0 0 0 1 3 2 1"/>
+            </components></object></resources><build>{build}</build></model>""")
+        z.writestr("3D/Objects/part.model", f"""<model unit="{unit}"><resources><object id="1"><mesh><vertices>
+            <vertex x="0" y="0" z="0"/><vertex x="2" y="0" z="0"/>
+            <vertex x="0" y="12" z="0"/><vertex x="0" y="0" z="5"/></vertices><triangles>
+            <triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+            <triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/>
+            </triangles></mesh></object></resources></model>""")
+    return target.getvalue()
+
+
+@pytest.mark.parametrize("unit,mm", [("micron", .001), ("millimeter", 1), ("centimeter", 10),
+                                     ("inch", 25.4), ("foot", 304.8), ("meter", 1000)])
+def test_transformed_components_per_build_item(tmp_path, unit, mm):
+    path = tmp_path / "project.3mf"
+    path.write_bytes(part(unit, 2))
+    boxes = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
+    assert [b["object"] for b in boxes] == ["1", "2"]
+    for i, box in enumerate(boxes):
+        assert box["name"] == "Gear & axle"
+        assert [box[k] for k in "xywdh"] == pytest.approx([(16+i)*mm, 13*mm, 12*mm, 4*mm, 5*mm])
+
+
+def test_default_unit_empty_and_budget(tmp_path):
+    normal = cube(tmp_path / "cube.3mf")
+    assert mesh_isolation.analyze_blocking(normal, mode="footprints").footprints[0]["w"] == 10
+    empty = tmp_path / "empty.3mf"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("Metadata/plate_1.gcode", "G28")
+    assert mesh_isolation.analyze_blocking(empty, mode="footprints").footprints == []
+    deep = diamond(tmp_path / "deep.3mf", levels=18, triangles=1)
+    for mode in ("footprints", "planmesh"):
+        result = mesh_isolation.analyze_blocking(deep, mode=mode)
+        assert result.status == "failed" and result.footprints is None and result.plan_meshes is None
+
+
+def test_build_item_in_relative_part_converts_before_translation(tmp_path):
+    path = tmp_path / "relative.3mf"
+    with zipfile.ZipFile(io.BytesIO(part())) as source, zipfile.ZipFile(path, "w") as package:
+        package.writestr("3D/3dmodel.model", """<model unit="inch"
+            xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources/><build>
+            <item p:path="Objects/part.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 2 0 0"/>
+            </build></model>""")
+        package.writestr("3D/Objects/part.model", source.read("3D/Objects/part.model"))
+    box, = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
+    assert [box[k] for k in "xywdh"] == pytest.approx([50.8, 0, 2, 12, 5])

@@ -5128,6 +5128,7 @@
   "permissions.resubmit": "Volver a presentar",
   "permissions.answer_restart_question": "Responder a la pregunta de reinicio",
   "permissions.clear_smart_plug_blocks": "Quitar bloqueos del enchufe inteligente",
+  "permissions.plate_plans": "Gestionar planes de placas",
   "permissions.slots": "Ranuras",
   "permissions.plug": "Enchufe",
   "permissions.ship": "Enviar pedido",

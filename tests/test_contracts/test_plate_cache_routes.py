@@ -460,7 +460,7 @@ def test_only_the_cache_routes_reference_the_cache_or_the_endpoint():
     # builds a status, event, overlay, Home Assistant or camera payload does.
     assert cache_users == {'modules/models_library/services.py', 'modules/models_library/plate_cache.py', 'modules/models_library/mesh_isolation.py',
                            'modules/models_library/plate_backfill.py', 'modules/models_library/mesh_worker.py', 'modules/models_library/threemf_parser.py',
-                           'modules/models_library/routes/print_file_plates.py',
+                           'modules/models_library/routes/print_file_plates.py', 'modules/models_library/plate_plans.py',
                            'modules/printers/routes_plate_thumbnail.py',
                            'modules/organizations/education_policy_inventory.py',
                            'core/app_maintenance.py'}  # the hourly sweep of orphaned entries

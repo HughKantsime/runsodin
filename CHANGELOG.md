@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project and link the sliced file when it comes back.
 - If a finished print used less filament than recorded, operators and admins can correct the grams in Print Archive and undo the change. ODIN updates the material cost and returns unused filament to the spool unless its balance is unknown or has since been reset.
 - Enterprise admins can add custom fields to job records and signed certificates, require values before delivery, and choose which evidence sections print and in what order.
 - You can now monitor Raise3D printer status, temperatures and print progress. This is Experimental and monitoring only. We built it from two open-source clients and have not tried it on a real printer yet. On the printer, open Settings > More Settings > Developer and turn on Remote Access API. Then add the printer in ODIN with its address and access password.

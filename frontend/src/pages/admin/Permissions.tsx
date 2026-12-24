@@ -64,7 +64,7 @@ const ACTION_GROUPS = [
   { label: 'Jobs', actions: ['jobs.submit', 'jobs.create', 'jobs.edit', 'jobs.cancel', 'jobs.delete', 'jobs.start', 'jobs.complete'] },
   { label: 'Approval', actions: ['jobs.approve', 'jobs.reject', 'jobs.resubmit'] },
   { label: 'Printers', actions: ['printers.answer_restart_question', 'printers.dispatch_recovery', 'printers.power_attest', 'printers.add', 'printers.edit', 'printers.delete', 'printers.slots', 'printers.reorder', 'printers.plug'] },
-  { label: 'Models', actions: ['models.plates', 'models.create', 'models.edit', 'models.delete'] },
+  { label: 'Models', actions: ['models.plates', 'plate_plans.manage', 'models.create', 'models.edit', 'models.delete'] },
   { label: 'Spools', actions: ['spools.edit', 'spools.delete'] },
   { label: 'Archives', actions: ['archives.settle_filament', 'archives.correct_filament'] },
   { label: 'Orders', actions: ['orders.create', 'orders.edit', 'orders.delete', 'orders.ship', 'orders.shopify_manage'] },
@@ -170,6 +170,7 @@ export function formatName(key: string, t: Translate) {
     case 'printers.slots': return t('permissions.slots')
     case 'printers.reorder': return t('permissions.reorder')
     case 'printers.plug': return t('permissions.plug')
+    case 'plate_plans.manage': return t('permissions.plate_plans')
     case 'models.plates': return t('library.plates')
     case 'models.create': return t('common.create')
     case 'models.edit': return t('common.edit')

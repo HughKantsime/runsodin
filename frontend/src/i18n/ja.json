@@ -5128,6 +5128,7 @@
   "permissions.resubmit": "再申請",
   "permissions.answer_restart_question": "再起動の質問に回答",
   "permissions.clear_smart_plug_blocks": "スマートプラグのブロック解除",
+  "permissions.plate_plans": "プレート計画を管理",
   "permissions.slots": "スロット",
   "permissions.plug": "プラグ",
   "permissions.ship": "発送",

@@ -280,6 +280,16 @@ ENDPOINTS = [
     # =========================================================================
     # 53. Print Files — missing actions / template forms
     # =========================================================================
+    ("GET", "/api/print-files/{file_id}/footprints", _op_write(), None, "Read model dimensions"),
+    ("POST", "/api/plate-plans", _op_write(), {}, "Create a plate plan"),
+    ("GET", "/api/plate-plans", _op_write(), None, "List plate plans"),
+    ("GET", "/api/plate-plans/{plan_id}", _op_write(), None, "Read a plate plan"),
+    ("PUT", "/api/plate-plans/{plan_id}", _op_write(), {}, "Update a plate plan"),
+    ("DELETE", "/api/plate-plans/{plan_id}", _op_write(), None, "Delete a plate plan"),
+    ("GET", "/api/plate-plans/{plan_id}/plan.json", _op_write(), None, "Download a plate plan"),
+    ("GET", "/api/plate-plans/{plan_id}/plates/{n}/project.3mf", _op_write(), None, "Download an arranged plate"),
+    ("POST", "/api/plate-plans/{plan_id}/plates/{n}/sliced", _op_write(), {}, "Link a sliced file"),
+    ("DELETE", "/api/plate-plans/{plan_id}/plates/{n}/sliced", _op_write(), None, "Unlink a sliced file"),
     ("GET",    "/api/print-files/{file_id}",          _api_read(), None, "Get print file (template)"),
     ("GET",    "/api/print-files/{file_id}/mesh",     _api_read(), None, "Get print file mesh"),
     ("GET",    "/api/print-files/{file_id}/plates",   _api_read(), None, "Get print file plate facts"),

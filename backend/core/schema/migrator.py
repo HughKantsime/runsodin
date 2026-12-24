@@ -173,6 +173,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.110_slot_reports",
         "core.schema.migrations.111_traceability_fields",
         "core.schema.migrations.112_filament_corrections",
+        "core.schema.migrations.113_plate_plans",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

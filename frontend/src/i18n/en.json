@@ -5128,6 +5128,7 @@
   "permissions.resubmit": "Resubmit",
   "permissions.answer_restart_question": "Answer restart question",
   "permissions.clear_smart_plug_blocks": "Clear smart plug blocks",
+  "permissions.plate_plans": "Manage plate plans",
   "permissions.slots": "Slots",
   "permissions.plug": "Plug",
   "permissions.ship": "Ship",

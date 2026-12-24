@@ -68,6 +68,15 @@ def test_traceability_field_routes_require_job_scopes(table, method, path, scope
         assert ['__odin_token_scope__', scope] in table[method, prefix + path]
 
 
+def test_plate_plan_scopes(table):
+    routes = ACTION_ROUTES["plate_plans.manage"]
+    assert len(routes) == 10
+    for method, path in routes:
+        scope = "read:jobs" if method == "GET" else "write:jobs"
+        for prefix in ("/api", "/api/v1"):
+            assert ["__odin_token_scope__", scope] in table[method, prefix + path[4:]]
+
+
 def test_every_action_key_is_mapped_to_routes():
     assert sorted(ACTION_ROUTES) == sorted(RBAC_DEFAULT_ACTION_ACCESS)
     assert all(ACTION_ROUTES[key] for key in ACTION_ROUTES)

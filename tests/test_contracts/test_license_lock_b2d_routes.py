@@ -184,16 +184,17 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-8][0] == 'python:105-pctg'
-    assert POST027_MIGRATIONS[-7][0] == 'python:106-printer-availability'
-    assert POST027_MIGRATIONS[-6][0] == 'python:107-plug-energy-source'
-    assert POST027_MIGRATIONS[-5][0] == 'python:108-system-alert-type'
-    assert POST027_MIGRATIONS[-4][0] == 'python:109-printer-pause-log'
-    assert POST027_MIGRATIONS[-3][0] == 'python:110-slot-reports'
-    assert POST027_MIGRATIONS[-2][0] == 'python:111-traceability-fields'
-    assert POST027_MIGRATIONS[-1][0] == 'python:112-filament-corrections'
+    assert POST027_MIGRATIONS[-9][0] == 'python:105-pctg'
+    assert POST027_MIGRATIONS[-8][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-7][0] == 'python:107-plug-energy-source'
+    assert POST027_MIGRATIONS[-6][0] == 'python:108-system-alert-type'
+    assert POST027_MIGRATIONS[-5][0] == 'python:109-printer-pause-log'
+    assert POST027_MIGRATIONS[-4][0] == 'python:110-slot-reports'
+    assert POST027_MIGRATIONS[-3][0] == 'python:111-traceability-fields'
+    assert POST027_MIGRATIONS[-2][0] == 'python:112-filament-corrections'
+    assert POST027_MIGRATIONS[-1][0] == 'python:113-plate-plans'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == '5557d4be5015b729948c8f39c10c789beb3897a53316a2a5370c96e41ad18ac2'
+    assert fingerprint == '4f9f8e640b1af3ae1da20b0cd1609024288ada87f08046d053cf716dba2f475a'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':
