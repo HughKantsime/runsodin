@@ -10,6 +10,7 @@ from core.base import AlertType
 from core.schema import bootstrap
 from core.schema.migrator import MigrationError, _recorded, apply_python_migration
 from modules.notifications.schemas import AlertTypeEnum
+from tests.test_contracts.test_ams_evidence_v2_migration import skip_114
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 migration = import_module("core.schema.migrations.108_system_alert_type")
@@ -44,6 +45,7 @@ def snapshot(db):
 def bootstrap_before_108(engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(migration, "prepare_enum", lambda db: None)
+        skip_114(patch)
         patch.setattr(bootstrap, "apply_python_migration",
                       lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans") and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {"printer_pause_log"})
@@ -80,7 +82,7 @@ def test_restart_after_enum_commit_before_108(native_engine, monkeypatch):
         assert snapshot(db) == before
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2"]
     with engine.connect() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         after = snapshot(db)
@@ -121,7 +123,7 @@ def test_upgrade_and_repeat(native_engine, monkeypatch):
         before = snapshot(db)
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2"]
     with engine.begin() as db:
         migration.validate(db)
         after = snapshot(db)

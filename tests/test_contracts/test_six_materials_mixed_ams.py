@@ -1,4 +1,4 @@
-"""Mixed reports retain the trial/2.3.0 durable outcomes for every selection."""
+"""Only selected slots enter evidence. Any unsupported selection fails the whole read."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -12,11 +12,11 @@ from tests.test_contracts.test_six_materials import SIX
 
 
 @pytest.mark.parametrize('material', SIX + ('PCTG',))
-@pytest.mark.parametrize('baseline', [True, False], ids=['trial230-vocabulary', 'stage1'])
+@pytest.mark.parametrize('baseline', [True, False], ids=['trial230-vocabulary', 'current'])
 @pytest.mark.parametrize('selected', [[1], [2], [1, 2]], ids=['PLA', 'six', 'both'])
 def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, material, baseline, selected):
     check_mixed_report(token_client, review_db, monkeypatch, material, baseline, selected,
-                       accepted=selected == [1])
+                       accepted=selected == [1] or not baseline)
 
 
 @pytest.mark.parametrize('read_time,persist_wait,clock_latency,accepted', [
@@ -46,14 +46,18 @@ def check_mixed_report(token_client, review_db, monkeypatch, material, baseline,
     from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
     from modules.printers.telemetry.bambu.trusted_ams_acquisition import RuntimeBoundAMSResult
 
-    # Parser, collector and persistence bytes are unchanged from trial/2.3.0.
-    # Its identity vocabulary is precisely the frozen durable schema vocabulary.
+    # Simulate a parser that recognizes only the original materials.
     if baseline:
         monkeypatch.setattr(material_identity, '_MATERIALS', set(SCHEMA_MATERIALS))
     packet = {'ams': {'ams': [{'id': '0', 'tray': [
         {'id': '0', 'tray_type': 'PLA'}, {'id': '1', 'tray_type': material}]}]}}
+    if 3 in selected:
+        packet['ams']['ams'][0]['tray'].append({'id': '2', 'tray_type': ''})
     facts = parse_raw_ams_facts(packet)
-    assert (facts[1].material, facts[1].material_state) == ((None, 'unknown') if baseline else (material, 'reported'))
+    if not baseline and material in (*SIX, 'PCTG'):
+        assert (facts[1].material, facts[1].material_state) == (material, 'reported')
+    else:
+        assert facts[1].material is None
     monkeypatch.setattr(education_access, 'require_education_license', lambda: None)
     key = Fernet.generate_key()
     monkeypatch.setenv('ENCRYPTION_KEY', key.decode())
@@ -100,7 +104,7 @@ def check_mixed_report(token_client, review_db, monkeypatch, material, baseline,
         collector = RawAMSAcquisitionCollector(topic='device/fixture/report',
             configuration_key=kwargs['configuration_key'], owner_org_id=kwargs['owner_org_id'],
             selected_slots=kwargs['selected_slots'], subscribe_mid=1,
-            incarnation=kwargs['operation_id'], allow_unreported=True, clock=lambda: elapsed)
+            incarnation=kwargs['operation_id'], allow_unreported=True, education=kwargs['education'], clock=lambda: elapsed)
         assert collector.acknowledge_subscription(collector.incarnation, 1, [0])
         assert collector.observe(incarnation=collector.incarnation, topic='device/fixture/report', retained=False, packet=packet)
         snapshot = collector.snapshot(configuration_key=kwargs['configuration_key'], owner_org_id=kwargs['owner_org_id'])
@@ -113,16 +117,42 @@ def check_mixed_report(token_client, review_db, monkeypatch, material, baseline,
     response = client.post('/education/submissions/14/ams-read', headers=issue(['write:education']),
         json={'revision': 1, 'printer_id': 9, 'selected_slots': selected})
     assert response.status_code == (200 if accepted else 409), response.text
-    if not accepted:
-        assert 'Selected AMS trays could not be verified' in response.text
+    if not accepted and 2 in selected:
+        label = material if material and len(material) <= 32 and material.isprintable() else 'unreadable'
+        detail = ('Slot 2 is empty. ' if material == '' else
+                  f'Slot 2 reports a material ODIN cannot verify for Education (reported: {label}). ')
+        if 3 in selected:
+            detail += 'Slot 3 is empty. '
+        assert response.json()['detail'] == detail + 'Load a supported material or pick another slot.'
+    elif not accepted:
+        assert 'ODIN could not verify AMS slot 1' in response.text
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text('SELECT state FROM ams_read_generations')).scalar_one() == ('ready' if accepted else 'failed')
-        assert fresh.execute(text('SELECT material,material_state FROM ams_report_trays')).all() == ([('PLA', 'reported')] if accepted else [])
+        expected = [(n, 'PLA' if n == 1 else material, 'reported', None) for n in selected] if accepted else []
+        assert fresh.execute(text('SELECT slot_number,material,material_state,mechanically_ready '
+                                  'FROM ams_report_trays ORDER BY slot_number')).all() == expected
         assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one() == int(accepted)
         assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one() == int(accepted)
         if accepted:
             from modules.printers.services import validate_current_ams_selection
-            assert validate_current_ams_selection(fresh, printer_id=9, expected_org_id=1,
-                generation_id=response.json()['generation_id'], mapping=[{'source_slot': 0, 'target_slot': 1}],
-                verified_payload=dict(payload_sha256='d'*64, storage_bytes=1, source_index=0,
-                    plate_index=0, material='PLA')) == [0]
+            for slot, label, _, _ in expected:
+                assert validate_current_ams_selection(fresh, printer_id=9, expected_org_id=1,
+                    generation_id=response.json()['generation_id'], mapping=[{'source_slot': 0, 'target_slot': slot}],
+                    verified_payload=dict(payload_sha256='d'*64, storage_bytes=1, source_index=0,
+                        plate_index=0, material=label)) == [slot - 1]
+
+
+@pytest.mark.parametrize('material', ['Future polymer', 'bad\nlabel', 'X' * 33, '', None])
+def test_unsupported_label_names_only_failed_slot(token_client, review_db, monkeypatch, caplog, material):
+    check_mixed_report(token_client, review_db, monkeypatch, material, False, [1, 2], accepted=False)
+    if material:
+        assert material not in caplog.text
+
+
+def test_empty_slot_alone(token_client, review_db, monkeypatch):
+    check_mixed_report(token_client, review_db, monkeypatch, '', False, [2], accepted=False)
+
+
+@pytest.mark.parametrize('material', ['Future polymer', None])
+def test_empty_and_unverifiable_slots_have_separate_reasons(token_client, review_db, monkeypatch, material):
+    check_mixed_report(token_client, review_db, monkeypatch, material, False, [1, 2, 3], accepted=False)

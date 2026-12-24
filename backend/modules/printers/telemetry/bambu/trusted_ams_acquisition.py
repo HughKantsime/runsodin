@@ -30,13 +30,14 @@ class _BufferedResult:
         self.value=value
 
 
-def _trusted_network_worker(channel,config,key,owner,slots,incarnation,deadline,*,runtime,nozzle_dual=None):
+def _trusted_network_worker(channel,config,key,owner,slots,incarnation,deadline,*,runtime,nozzle_dual=None,education=False):
     result={'snapshot':None,'error':'AMS runtime evidence unavailable',
             'runtime_incarnation':None,'clock_domain':None}
     try:
         revalidate_runtime_identity(runtime)
         captured=_BufferedResult()
         _network_worker(captured,config,key,owner,slots,incarnation,deadline,allow_unreported=True,
+                        **({'education': True} if education else {}),
                         **({'nozzle_dual': nozzle_dual} if nozzle_dual is not None else {}))
         revalidate_runtime_identity(runtime)
         if type(captured.value) is not dict or set(captured.value)!={'snapshot','error'}:
@@ -48,7 +49,7 @@ def _trusted_network_worker(channel,config,key,owner,slots,incarnation,deadline,
     channel.put(result)
 
 
-def read_current_selected_ams(config,*,configuration_key,owner_org_id,selected_slots,timeout=10.0,operation_id=None,nozzle_dual=None):
+def read_current_selected_ams(config,*,configuration_key,owner_org_id,selected_slots,timeout=10.0,operation_id=None,nozzle_dual=None,education=False):
     """No caller runtime labels. Never renew the worker's original receipt.
 
     This binds local process/clock provenance, not the supplied configuration
@@ -71,7 +72,7 @@ def read_current_selected_ams(config,*,configuration_key,owner_org_id,selected_s
     except Exception:
         return failure(True)
     result=_run_owned_worker(config,configuration_key,owner_org_id,selected_slots,timeout,
-        worker=partial(_trusted_network_worker,runtime=runtime,nozzle_dual=nozzle_dual),required_runtime=runtime,acquisition_id=operation_id,allow_unreported=True)
+        worker=partial(_trusted_network_worker,runtime=runtime,nozzle_dual=nozzle_dual,education=education),required_runtime=runtime,acquisition_id=operation_id,allow_unreported=True)
     if (not result.success or not result.cleanup_confirmed
             or (nozzle_dual is not None and type(getattr(result.snapshot, "nozzles", None)) is not tuple)):
         return failure(result.cleanup_confirmed)

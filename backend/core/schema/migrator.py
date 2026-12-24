@@ -174,6 +174,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.111_traceability_fields",
         "core.schema.migrations.112_filament_corrections",
         "core.schema.migrations.113_plate_plans",
+        "core.schema.migrations.114_ams_evidence_v2",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -635,6 +636,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
                 raise MigrationError('Alert enum labels differ')
         elif migration_id == 'python:027-power-target-operations':
             importlib.import_module('core.schema.migrations.098_power_attested').validate_legacy(connection)
+        elif migration_id == 'python:020-ams-evidence':
+            importlib.import_module('core.schema.migrations.114_ams_evidence_v2').validate_legacy(connection)
         elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
             if _checksum(source) != module.SCHEMA_SOURCE_SHA256:
@@ -703,6 +706,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             validate()
         elif migration_id == 'python:027-power-target-operations' and inspect(connection).has_table('power_target_operations'):
             importlib.import_module('core.schema.migrations.098_power_attested').adopt_empty(connection)
+        elif migration_id == 'python:020-ams-evidence' and inspect(connection).has_table('ams_report_trays'):
+            # A restored tray table may already have 114's check before ledger adoption.
+            validate()
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()
         elif publication_successor:

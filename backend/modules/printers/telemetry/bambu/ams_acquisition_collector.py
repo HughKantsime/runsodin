@@ -50,7 +50,7 @@ def safe_status_fields(packet):
 
 class RawAMSAcquisitionCollector:
     def __init__(self, *, topic, configuration_key, owner_org_id, selected_slots,
-                 subscribe_mid, clock=time.monotonic, max_age=120.0, incarnation=None, allow_unreported=False, nozzle_dual=None, h3c=False):
+                 subscribe_mid, clock=time.monotonic, max_age=120.0, incarnation=None, allow_unreported=False, nozzle_dual=None, h3c=False, education=False):
         if (not isinstance(topic,str) or not re.fullmatch(r'device/[^/\s+#\x00]+/report',topic)
             or not isinstance(configuration_key,str) or not re.fullmatch(r'[0-9a-f]{64}',configuration_key)
             or (owner_org_id is not None and (type(owner_org_id) is not int or owner_org_id <= 0))
@@ -65,6 +65,7 @@ class RawAMSAcquisitionCollector:
             raise ValueError("AMS acquisition incarnation unavailable")
         self._h3c = h3c
         self._nozzle_dual = nozzle_dual
+        self._education = education
         self._allow_unreported = allow_unreported is True
         self.incarnation=incarnation if incarnation is not None else uuid.uuid4().hex
         self._topic=topic;self._config=configuration_key;self._owner=owner_org_id
@@ -119,7 +120,7 @@ class RawAMSAcquisitionCollector:
             if isinstance(ams, dict) and 'ams' not in ams:
                 # A status delta has no unit inventory and cannot renew tray evidence.
                 return False
-            try: facts=parse_raw_ams_facts(packet, h3c=self._h3c)
+            try: facts=parse_raw_ams_facts(packet, h3c=self._h3c, education=self._education)
             except ValueError:self.retire();return False
             addressed={f.slot_number:f for f in facts if f.slot_number in self._selected}
             if any(f.material_state != 'reported' and not (self._allow_unreported

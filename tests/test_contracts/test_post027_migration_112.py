@@ -9,14 +9,17 @@ from core.schema import bootstrap
 from core.schema.migrator import MigrationError, _recorded, apply_python_migration
 from modules.system import backup_service
 from modules.system.postgres_backup_service import canonical_tables
+from tests.test_contracts.test_ams_evidence_v2_migration import skip_114
 from tests.test_contracts.test_post027_migration_111 import both, native_engine, pg_engine
 
 plans = import_module('core.schema.migrations.113_plate_plans')
+evidence = import_module('core.schema.migrations.114_ams_evidence_v2')
 migration = import_module('core.schema.migrations.112_filament_corrections')
 
 
 def through_111(engine, monkeypatch):
     with monkeypatch.context() as patch:
+        skip_114(patch)
         patch.setattr(bootstrap, 'apply_python_migration',
                       lambda db, name: name not in (migration.__name__, plans.__name__) and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE, plans.TABLE})
@@ -32,9 +35,9 @@ def test_fresh_upgrade_repeat(native_engine, monkeypatch, upgrade):
         through_111(native_engine, monkeypatch)
     first = bootstrap.bootstrap_database(native_engine)
     if upgrade:
-        assert first['applied'] == [migration.MIGRATION_ID, plans.MIGRATION_ID]
+        assert first['applied'] == [migration.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID]
     else:
-        assert first['applied'][-3:] == [migration.MIGRATION_ID, plans.MIGRATION_ID, 'orm-baseline:1']
+        assert first['applied'][-4:] == [migration.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'orm-baseline:1']
     with native_engine.begin() as db:
         migration.apply(db)
         assert migration.TABLE in canonical_tables()
@@ -71,7 +74,7 @@ def test_interrupted_upgrade(native_engine, monkeypatch):
     with native_engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not inspect(db).has_table(migration.TABLE)
-    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, plans.MIGRATION_ID]
+    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID]
 
 
 @both
