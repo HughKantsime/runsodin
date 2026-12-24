@@ -392,11 +392,17 @@ def poll(previous, factory):
     with factory() as db:
         if not folders.enabled(db) or folders.education_plan():
             return {}
-        db.execute(text(
-            "DELETE FROM system_config WHERE substr(key, 1, :length) = :prefix "
-            "AND key NOT IN (SELECT :prefix || drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL)"
-        ), {"prefix": folders.HEALTH, "length": len(folders.HEALTH)})
-        db.commit()
+        # Read first: the poll runs every few seconds and must not take the write lock for nothing.
+        orphan = {"prefix": folders.HEALTH, "length": len(folders.HEALTH)}
+        if db.execute(text(
+            "SELECT 1 FROM system_config WHERE substr(key, 1, :length) = :prefix "
+            "AND key NOT IN (SELECT :prefix || drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL) LIMIT 1"
+        ), orphan).first():
+            db.execute(text(
+                "DELETE FROM system_config WHERE substr(key, 1, :length) = :prefix "
+                "AND key NOT IN (SELECT :prefix || drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL)"
+            ), orphan)
+            db.commit()
         keys = db.execute(text("SELECT id,drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL "
                                "AND drop_hold IS NOT NULL")).all()
     current = {}
