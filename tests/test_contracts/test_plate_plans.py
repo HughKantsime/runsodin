@@ -374,9 +374,60 @@ def test_superadmin_update_uses_plan_organization(env):
     assert ok(e.client.get(path, headers=owner)) == revised
     e.db.execute(text("UPDATE printers SET shared=FALSE WHERE id=30"))
     e.db.commit()
+    unavailable = dict(revised, printer_id=None, printer_available=False)
     for headers in (owner, admin):
-        assert e.client.get(path, headers=headers).status_code == 404
-        assert ok(e.client.get(ROOT, headers=headers)) == []
+        assert ok(e.client.get(path, headers=headers)) == unavailable
+        assert ok(e.client.get(ROOT, headers=headers)) == [unavailable]
+
+
+@pytest.mark.parametrize("loss", ["unshared", "deleted"])
+def test_plan_outlives_shared_printer(env, loss):
+    e = env
+    e.headers = principal_headers(e.issue, e.db, 5, SCOPES)
+    e.db.execute(text("INSERT INTO groups (id,name,is_org) VALUES (3,'third',TRUE)"))
+    e.db.execute(text("INSERT INTO printers (id,name,model,org_id,shared,bed_x_mm,bed_y_mm,api_type,is_active) VALUES "
+                      "(20,'Owner','Local',2,FALSE,250,250,'bambu',TRUE),"
+                      "(30,'Shared printer','P1S',3,TRUE,256,256,'bambu',TRUE)"))
+    e.db.execute(text("UPDATE print_files SET org_id=2,model_id=NULL WHERE id=:id"), dict(id=e.fid))
+    e.db.commit()
+    e.body["printer_id"] = 30
+    plan = create(e)
+    assert plan["org_id"] == 2 and plan["printer_available"] is True
+    path = ROOT + "/" + plan["id"]
+    link = path + "/plates/1/sliced"
+    disposable = ROOT + "/" + create(e)["id"]
+    sliced = store(e.client, e.headers, "Plate.3mf", _sliced_3mf())
+    tied = ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=sliced)))
+    if loss == "deleted":
+        e.db.execute(text("DELETE FROM printers WHERE id=30"))
+    else:
+        e.db.execute(text("UPDATE printers SET shared=FALSE,name='Private',model='Changed',bed_x_mm=100 WHERE id=30"))
+    e.db.commit()
+
+    assert e.client.delete(disposable, headers=e.headers).status_code == 204
+    stored = text("SELECT * FROM plate_plans")
+    before = e.db.execute(stored).one()
+    assert before.printer_id == (None if loss == "deleted" else 30)
+    current = ok(e.client.get(path, headers=e.headers))
+    assert current == dict(tied, printer_id=None, printer_available=False)
+    assert current["printer_model"] == "P1S" and "printer_name" not in current
+    assert ok(e.client.get(ROOT, headers=e.headers)) == [current]
+    assert e.db.execute(stored).one() == before
+    assert ok(e.client.get(path + "/plan.json", headers=e.headers))["bed"] == dict(x_mm=256, y_mm=256)
+    assert e.client.get(path + "/plates/1/project.3mf", headers=e.headers).status_code == 200
+
+    untied = ok(e.client.delete(link, headers=e.headers))
+    assert untied["layout"][0]["sliced_print_file_id"] is None
+    prefix = f'odin-plan-{plan["id"][:8]}-r1-plate-1'
+    returned = store(e.client, e.headers, prefix + ".3mf", _sliced_3mf())
+    refused = e.client.post(link, headers=e.headers, json=dict(print_file_id=returned))
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This plan's printer is no longer available. Rebuild the plan for another printer."
+    assert ok(e.client.get(path, headers=e.headers)) == untied
+    update = dict(e.body, expected_updated_at=untied["updated_at"])
+    assert e.client.put(path, headers=e.headers, json=update).status_code == 404
+    rebuilt = ok(e.client.put(path, headers=e.headers, json=dict(update, printer_id=20)))
+    assert rebuilt["printer_available"] is True and rebuilt["printer_id"] == 20
 
 
 def test_unscoped_slice_is_visible_until_owned_by_another_organization(env):

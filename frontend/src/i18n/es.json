@@ -3729,6 +3729,7 @@
   "plans.differentPrinter": "Este plan se creó para {printer}, pero la selección actual es {selection}.",
   "plans.printerUnavailable": "Este plan se creó para {printer}, que no está disponible.",
   "plans.otherOrg": "Este plan usa una impresora de otra organización, así que debes seleccionar esa organización para guardar los cambios.",
+  "plans.rebuildForPrinter": "La impresora de este plan ya no está disponible. Vuelve a crear el plan para otra impresora.",
   "plans.step1": "Define el tamaño de la cama y elige objetos y copias de la biblioteca.",
   "plans.step2": "Guarda para organizar las placas. ODIN usa rectángulos y puede girar las piezas 90°.",
   "plans.step3": "Abre cada descarga en el laminador. Elige impresora, materiales y ajustes. Comprueba la altura y el espacio para soportes y bordes.",

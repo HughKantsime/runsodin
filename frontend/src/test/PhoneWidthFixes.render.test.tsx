@@ -323,7 +323,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     document.documentElement.dataset.themeFamily = family
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
     client.setQueryData(['plate-plan', 'sample'], {
-      id: 'sample', revision: 1, name: 'Batch'.repeat(35), printer_id: 7, printer_model: 'XL',
+      id: 'sample', revision: 1, name: 'Batch'.repeat(35), printer_id: 7, printer_available: true, printer_model: 'XL',
       bed_x_mm: 300, bed_y_mm: 200, items: [{ name: 'LongObject'.repeat(15), print_file_id: 8, object: '1', available: true }],
       layout: [{ plate: 1, sliced_print_file_id: null, placements: [{ key: '8:1', x: 5, y: 5, w: 80, d: 60, copy: 1 }] }],
     })

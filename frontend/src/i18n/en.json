@@ -3729,6 +3729,7 @@
   "plans.differentPrinter": "This plan was made for {printer}, but {selection} is selected.",
   "plans.printerUnavailable": "This plan was made for {printer}, which is unavailable.",
   "plans.otherOrg": "This plan uses another organization's printer, so select that organization to save changes.",
+  "plans.rebuildForPrinter": "This plan's printer is no longer available. Rebuild the plan for another printer.",
   "plans.step1": "Set the bed size and choose objects and copies from your library.",
   "plans.step2": "Save to arrange the plates. ODIN uses rectangles and may turn parts 90°.",
   "plans.step3": "Open each download in your slicer. Choose the printer, materials and settings. Check height and clearance for supports and brims.",

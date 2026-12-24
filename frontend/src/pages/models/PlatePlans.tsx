@@ -38,7 +38,7 @@ function PlanList({ create }: { create: () => void }) {
     {list.data.map(plan => <article key={plan.id} className={panel + ' grid items-center gap-3 md:grid-cols-[2fr_3fr_auto]'}>
       <div>
         <h2 className="font-semibold text-base"><Link className="underline" to={`/plate-plans/${plan.id}`}>{plan.name}</Link></h2>
-        <p>{fleet.data?.find(p => p.id === plan.printer_id)?.name ?? plan.printer_model}</p>
+        <p>{plan.printer_available ? fleet.data?.find(p => p.id === plan.printer_id)?.name ?? plan.printer_model : t('plans.rebuildForPrinter')}</p>
       </div>
       <div>
         <p>{t('library.plates')} · {plan.layout.length} <span className="ml-3">{t('plans.copies')} · {plan.items.reduce((sum, item) => sum + item.count, 0)}</span></p>
@@ -109,14 +109,14 @@ function PlateActions({ plan, plate, missing, saved, reload }: ActionsProps) {
       {id ? <>
         <span>{file.data ? displayName(file.data, t('common.unnamed_print')) : '#' + id}</span>
         <Button variant="secondary" loading={tie.isPending} onClick={() => tie.mutate(null)}>{t('plans.untie')}</Button>
-        {plan.printer_id && canDo('jobs.create') && canDo('upload.schedule') &&
+        {plan.printer_available && plan.printer_id && canDo('jobs.create') && canDo('upload.schedule') &&
           <Link className="underline py-2" to={`/models?scheduleFile=${id}&printer=${plan.printer_id}`}>{t('plans.queue')}</Link>}
-      </> : <Button variant="secondary" disabled={tie.isPending} onClick={() => { tie.reset(); setPicking(!picking) }}>
+      </> : plan.printer_available && <Button variant="secondary" disabled={tie.isPending} onClick={() => { tie.reset(); setPicking(!picking) }}>
         {picking ? t('common.cancel') : t('plans.tie')}
       </Button>}
     </div>
     {file.error && <Refusal error={file.error} retry={file.refetch} />}
-    {picking && !id && <LibraryPicker disabled={tie.isPending} onPick={f => tie.mutate(f.id)} />}
+    {plan.printer_available && picking && !id && <LibraryPicker disabled={tie.isPending} onPick={f => tie.mutate(f.id)} />}
     {tie.error && <Refusal error={tie.error} reload={reload} retry={() => tie.mutate(tie.variables)} />}
     {download.error && <Refusal error={download.error} reload={reload} retry={() => download.mutate()} />}
   </div>
@@ -150,7 +150,7 @@ function PlanDetail({ id }: { id: string }) {
     <div className="flex flex-wrap items-center gap-3">
       <div className="mr-auto">
         <h2 className="text-lg font-semibold">{plan.name}</h2>
-        <p>{plan.printer_model} · {t('plans.size', { size: [plan.bed_x_mm, plan.bed_y_mm].map(sizes.format).join(' × ') })}</p>
+        <p>{plan.printer_available ? plan.printer_model : t('plans.rebuildForPrinter')} · {t('plans.size', { size: [plan.bed_x_mm, plan.bed_y_mm].map(sizes.format).join(' × ') })}</p>
       </div>
       <Button variant="secondary" onClick={() => reload()} disabled={detail.isFetching}>{t('common.refresh')}</Button>
       <Button disabled={pendingTies > 0} onClick={() => setEditing(plan)}>{missing ? t('plans.rebuild') : t('plans.edit')}</Button>
@@ -164,8 +164,10 @@ function PlanDetail({ id }: { id: string }) {
       <li>{t('plans.step1')}</li>
       <li>{t('plans.step2')}</li>
       <li>{t('plans.step3')}</li>
-      <li>{t('plans.step4', { prefix: projectName(plan, 1) })}</li>
-      <li>{t('plans.step5')}</li>
+      {plan.printer_available && <>
+        <li>{t('plans.step4', { prefix: projectName(plan, 1) })}</li>
+        <li>{t('plans.step5')}</li>
+      </>}
     </ol>
   </div>
 }

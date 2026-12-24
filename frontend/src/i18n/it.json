@@ -3729,6 +3729,7 @@
   "plans.differentPrinter": "Questo piano è stato creato per {printer}, ma la selezione attuale è {selection}.",
   "plans.printerUnavailable": "Questo piano è stato creato per {printer}, che non è disponibile.",
   "plans.otherOrg": "Questo piano usa una stampante di un'altra organizzazione, quindi devi selezionare quell'organizzazione per salvare le modifiche.",
+  "plans.rebuildForPrinter": "La stampante di questo piano non è più disponibile. Ricrea il piano per un'altra stampante.",
   "plans.step1": "Imposta le dimensioni del piano e scegli oggetti e copie dalla libreria.",
   "plans.step2": "Salva per disporre i pezzi. ODIN usa rettangoli e può ruotare i pezzi di 90°.",
   "plans.step3": "Apri ogni file nello slicer. Scegli stampante, materiali e impostazioni. Controlla altezza e spazio per supporti e brim.",

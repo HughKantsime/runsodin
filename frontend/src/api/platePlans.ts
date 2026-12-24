@@ -25,6 +25,7 @@ export interface Plate {
 
 export interface PlatePlan extends Omit<PlanInput, 'printer_id'> {
   printer_id: number | null
+  printer_available: boolean
   id: string
   revision: number
   updated_at: string

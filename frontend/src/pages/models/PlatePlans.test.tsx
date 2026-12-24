@@ -22,7 +22,7 @@ const detail = '/plate-plans/' + id
 const tie = detail + '/plates/1/sliced'
 const box = { name: 'Clip', object: '1', w: 30, d: 20, h: 12.34 }
 const original: PlatePlan = {
-  id, revision: 3, name: 'Clips', printer_id: 7, printer_model: 'XL', bed_x_mm: 250, bed_y_mm: 180,
+  id, revision: 3, name: 'Clips', printer_id: 7, printer_available: true, printer_model: 'XL', bed_x_mm: 250, bed_y_mm: 180,
   spacing_mm: 5, margin_mm: 5, updated_at: '2026-12-19 10:00:00.123456',
   items: [{ ...box, available: true, count: 2, print_file_id: 11 }],
   layout: [{ plate: 1, sliced_print_file_id: null, placements: [
@@ -132,6 +132,30 @@ it('opens the list from Models and confirms deletion before showing the empty st
   expect(await screen.findByText('No plate plans yet')).toBeVisible()
   expect(writes[0]).toMatchObject({ method: 'DELETE', path: detail })
   expect(screen.getByRole('button', { name: 'New plan' })).toBeVisible()
+})
+
+it('keeps a plan editable and downloadable without offering ties or queueing when its printer is unavailable', async () => {
+  const message = "This plan's printer is no longer available. Rebuild the plan for another printer."
+  plan.printer_available = false
+  plan.printer_id = null
+  plan.layout[0].sliced_print_file_id = 12
+  mount()
+  expect(await screen.findByText(message)).toBeVisible()
+  expect(screen.queryByText('XL')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('link', { name: 'Clips' }))
+  expect(await screen.findByText('return.gcode')).toBeVisible()
+  expect(screen.getByText(message, { exact: false })).toHaveTextContent('250 × 180 mm')
+  expect(screen.queryByRole('link', { name: 'Queue this file' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Download project (.3mf)' })).toBeEnabled()
+  click('Untie')
+  await waitFor(() => expect(screen.queryByText('Untie')).toBeNull())
+  expect(screen.queryByText('Tie a sliced file')).toBeNull()
+  click('Edit plan')
+  expect(screen.getByLabelText('Printer')).toHaveValue('')
+  await screen.findByRole('option', { name: 'West' })
+  change('Printer', '7')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
 it('loads footprints, retries a busy file, skips blanks and sends integer copies after an inline refusal', async () => {

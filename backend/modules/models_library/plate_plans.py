@@ -22,6 +22,7 @@ from modules.models_library.queue_payload import printer_payload_refusal
 NO_GEOMETRY = "This file has no model geometry. Upload the 3MF project file to plan with it."
 CHANGED = "This file changed since the plan was made. Rebuild the plan."
 DELETED = "A file used by this plan was deleted. Rebuild the plan."
+PRINTER_UNAVAILABLE = "This plan's printer is no longer available. Rebuild the plan for another printer."
 CONFLICT = "This plan changed. Refresh it and try again."
 REFUSED = "ODIN could not read this model within the file limits. Try a smaller 3MF project."
 _PREFIX = re.compile(r"odin-plan-([0-9a-f]{8})-r([1-9][0-9]{0,9})-plate-([1-9][0-9]{0,1})(?![0-9])", re.I)
@@ -73,10 +74,19 @@ def _plan_file(db, actor, org_id, file_id):
     return file if present(file) else None
 
 
-def printer(db, actor, printer_id, org_id):
+def _visible_printer(db, actor, printer_id, org_id):
+    if printer_id is None:
+        return None
     row = db.execute(text("SELECT id, name, model, org_id, shared, api_type, is_active, bed_x_mm, bed_y_mm "
                           "FROM printers WHERE id=:id"), dict(id=printer_id)).first()
-    if not row or not (row.shared or (row.org_id in (None, org_id) and check_org_access(actor, row.org_id))):
+    if row and (row.shared or (row.org_id in (None, org_id) and check_org_access(actor, row.org_id))):
+        return row
+    return None
+
+
+def printer(db, actor, printer_id, org_id):
+    row = _visible_printer(db, actor, printer_id, org_id)
+    if row is None:
         raise HTTPException(404, "Printer not found.")
     return row
 
@@ -113,9 +123,10 @@ def authorize(db, actor, row, *, write=False):
     if (not row or not check_org_access(actor, row.org_id)
             or (write and row.org_id is None and actor.get("group_id") is not None)):
         raise HTTPException(404, "Plate plan not found.")
-    if row.printer_id is not None:
-        printer(db, actor, row.printer_id, row.org_id)
     plan = decode(row)
+    plan["printer_available"] = _visible_printer(db, actor, row.printer_id, row.org_id) is not None
+    if not plan["printer_available"]:
+        plan["printer_id"] = None
     sources = {}
     for item in plan["items"]:
         file_id = item["print_file_id"]
@@ -160,10 +171,12 @@ def link(db, actor, plan, n, file_id, *, automatic=False):
     if automatic and plate["sliced_print_file_id"] is not None:
         return
     if file_id is not None:
+        target = _visible_printer(db, actor, plan["printer_id"], plan["org_id"])
+        if target is None:
+            raise HTTPException(409, PRINTER_UNAVAILABLE)
         row = source(db, actor, file_id)
         if row.org_id not in (None, plan["org_id"]):
             raise HTTPException(404, "Print file not found.")
-        target = printer(db, actor, plan["printer_id"], plan["org_id"])
         if not present(row):
             raise HTTPException(422, "This file is missing. Upload it again.")
         if target_printer(db, file_id) not in (None, target.id) or printer_payload_refusal(row, target):
