@@ -3,6 +3,11 @@ from .backup_failure_alerts import is_admin_database_alert
 from .update_check import run_check
 
 
+def maintenance_log_export(db, user, printer_id, date_from, date_to):
+    from .maintenance_status import maintenance_log_rows
+    return maintenance_log_rows(db, user, printer_id, date_from, date_to)
+
+
 def alert_task_stages(db, printers, now):
     from .maintenance_status import alert_task_stages as stages
     return stages(db, printers, now)

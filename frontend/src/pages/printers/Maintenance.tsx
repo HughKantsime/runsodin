@@ -6,11 +6,13 @@ import PrinterNumber from '../../components/ui/PrinterNumber'
 import PageState from '../../components/ui/PageState'
 import Table from '../../components/ui/Table'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import HistoryFilters, { HISTORY_LIMIT } from '../../components/printers/HistoryFilters'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Wrench, AlertTriangle, CheckCircle, Clock, Plus, X, Trash2,
   Edit2, ChevronDown, ChevronRight, History, Settings, Activity,
-  AlertCircle, Calendar
+  AlertCircle
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { maintenance } from '../../api'
@@ -485,13 +487,15 @@ export default function Maintenance() {
   const { t, formatLocale } = useTranslation()
   const money = useMoney()
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState('status')
+  const [params] = useSearchParams()
+  const [activeTab, setActiveTab] = useState(params.get('tab') === 'history' ? 'history' : 'status')
   const [logModal, setLogModal] = useState(null)
   const [showTaskForm, setShowTaskForm] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
-  const [historyFilter, setHistoryFilter] = useState('')
-  const [historyDateFrom, setHistoryDateFrom] = useState('')
-  const [historyDateTo, setHistoryDateTo] = useState('')
+  const [filters, setFilters] = useState(() => {
+    const printer = params.get('printer') || ''
+    return { printerId: /^[1-9]\d*$/.test(printer) ? printer : '', dateFrom: '', dateTo: '' }
+  })
   const [deleteTaskTarget, setDeleteTaskTarget] = useState(null)
   const [deleteLogTarget, setDeleteLogTarget] = useState(null)
 
@@ -507,8 +511,8 @@ export default function Maintenance() {
   })
 
   const { data: logs = [] } = useQuery({
-    queryKey: ['maintenance', 'logs', historyFilter],
-    queryFn: () => maintenance.getLogs(historyFilter || null),
+    queryKey: ['maintenance', 'logs', filters.printerId, HISTORY_LIMIT],
+    queryFn: () => maintenance.getLogs(filters.printerId, HISTORY_LIMIT),
   })
 
   // ---- Mutations ----
@@ -556,8 +560,8 @@ export default function Maintenance() {
 
   // Filter logs by date range
   const filteredLogs = logs.filter(log => {
-    if (historyDateFrom && log.performed_at && log.performed_at.split('T')[0] < historyDateFrom) return false
-    if (historyDateTo && log.performed_at && log.performed_at.split('T')[0] > historyDateTo) return false
+    if (filters.dateFrom && log.performed_at && log.performed_at.split('T')[0] < filters.dateFrom) return false
+    if (filters.dateTo && log.performed_at && log.performed_at.split('T')[0] > filters.dateTo) return false
     return true
   })
 
@@ -658,11 +662,11 @@ export default function Maintenance() {
             <Table className="w-full text-sm sm:min-w-[500px]">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
-                  <th className="text-left px-4 py-3">{t('service.task')}</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">{t('service.applies_to')}</th>
-                  <th className="text-right px-4 py-3">{t('service.service_interval')}</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
-                  <th className="text-right px-4 py-3 w-20">{t('common.actions')}</th>
+                  <th scope="col" className="text-left px-4 py-3">{t('service.task')}</th>
+                  <th scope="col" className="text-left px-4 py-3 hidden sm:table-cell">{t('service.applies_to')}</th>
+                  <th scope="col" className="text-right px-4 py-3">{t('service.service_interval')}</th>
+                  <th scope="col" className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
+                  <th scope="col" className="text-right px-4 py-3 w-20">{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -719,38 +723,20 @@ export default function Maintenance() {
 
       {/* ==================== History Tab ==================== */}
       {activeTab === 'history' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap justify-between items-center gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select aria-label={t('service.filter_history_by_printer')} value={historyFilter} onChange={e => setHistoryFilter(e.target.value)}
-                className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-[var(--brand-text-primary)] text-sm">
-                <option value="">{t('archive.all_printers')}</option>
-                {statusData.map(p => <option key={p.printer_id} value={p.printer_id}>{p.printer_name}</option>)}
-              </select>
-              <div className="flex items-center gap-1.5">
-                <Calendar size={14} className="text-[var(--brand-text-muted)]" />
-                <input type="date" value={historyDateFrom} onChange={e => setHistoryDateFrom(e.target.value)}
-                  className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-[var(--brand-text-primary)] text-sm" />
-                <span className="text-[var(--brand-text-muted)] text-xs">{t('service.to')}</span>
-                <input type="date" value={historyDateTo} onChange={e => setHistoryDateTo(e.target.value)}
-                  className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2 py-1.5 text-[var(--brand-text-primary)] text-sm" />
-              </div>
-            </div>
-            <span className="text-sm text-[var(--brand-text-secondary)]">{t('service.count_records', { count: filteredLogs.length })}</span>
-          </div>
-
+        <HistoryFilters printers={statusData} filters={filters} onChange={setFilters}
+          count={filteredLogs.length} limited={logs.length === HISTORY_LIMIT}>
           <div className="border border-[var(--brand-card-border)] rounded-md overflow-hidden overflow-x-auto">
             <Table className="w-full text-sm min-w-[500px]">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
-                  <th className="text-left px-4 py-3">{t('order.date')}</th>
-                  <th className="text-left px-4 py-3">{t('common.printer')}</th>
-                  <th className="text-left px-4 py-3">{t('service.task')}</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">{t('service.by')}</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
-                  <th className="text-right px-4 py-3 hidden sm:table-cell">{t('service.down')}</th>
-                  <th className="text-right px-4 py-3">{t('service.hrs_svc')}</th>
-                  <th className="w-10"></th>
+                  <th scope="col" className="text-left px-4 py-3">{t('order.date')}</th>
+                  <th scope="col" className="text-left px-4 py-3">{t('common.printer')}</th>
+                  <th scope="col" className="text-left px-4 py-3">{t('service.task')}</th>
+                  <th scope="col" className="text-left px-4 py-3 hidden sm:table-cell">{t('service.by')}</th>
+                  <th scope="col" className="text-right px-4 py-3 hidden sm:table-cell">{t('models.cost')}</th>
+                  <th scope="col" className="text-right px-4 py-3 hidden sm:table-cell">{t('service.down')}</th>
+                  <th scope="col" className="text-right px-4 py-3">{t('service.hrs_svc')}</th>
+                  <th scope="col" className="w-10"></th>
                 </tr>
               </thead>
               <tbody>
@@ -787,7 +773,7 @@ export default function Maintenance() {
               </div>
             )}
           </div>
-        </div>
+        </HistoryFilters>
       )}
 
       {/* Log Maintenance Modal */}
