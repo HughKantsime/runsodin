@@ -534,10 +534,10 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
             materials = settings.get('filament_type') if isinstance(settings, dict) else None
             if not isinstance(materials, list):
                 raise ValueError(refusal)
+            rack = settings.get('printer_model') in ('Bambu Lab H2C', 'H2C')
             is_h3c = settings.get('printer_model') in ('H3C', 'Bambu Lab H3C')
             if max(used) >= _real_filament_count(settings, len(materials), is_h3c):
                 raise ValueError(refusal)
-            rack = settings.get('printer_model') in ('Bambu Lab H2C', 'H2C')
             h3c = RackPlate(settings, selected, by_source) if is_h3c else None
             proof = PlateExtruders(settings, selected, used) if not h3c and requires_extruder_proof(settings) else None
             support_flags = settings.get('filament_is_support')
