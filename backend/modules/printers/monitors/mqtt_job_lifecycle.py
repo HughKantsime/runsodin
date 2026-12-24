@@ -198,7 +198,7 @@ def record_job_started(
                         'job_id':str(mqtt_job_id),
                         'started_at':datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
                         'total_layers':total_layers or None,'bed_temp_target':bed_target,
-                        'nozzle_temp_target':nozzle_target},source='bambu-mqtt-first-start',prepare_operational=True)
+                        'nozzle_temp_target':nozzle_target},source='bambu-mqtt-first-start',witnessed=witnessed,prepare_operational=True)
                 new_job_id=observed.id
                 if observed.education_sensitive or observed.reserved or not observed.fresh:
                     linked_job_id=observed.linked_job_id

@@ -14,6 +14,8 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
+PAUSE_LOG_PROCESS = uuid.uuid4().hex[:16]
+
 # Values are bounded facts, never arbitrary strings or copies of transport messages.
 DETAILS = {
     'dispatch_uploading': {}, 'dispatch_starting': {'preflight_result': str, 'decoys_sent': int, 'seconds': (int, float)}, 'dispatch_dispatched': {},

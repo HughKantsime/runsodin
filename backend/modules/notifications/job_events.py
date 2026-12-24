@@ -67,7 +67,7 @@ def job_started(
                 result=observe_start(conn,printer_id=printer_id,filename=job_name,job_name=job_name,
                     physical_values={'started_at':conn.execute('SELECT '+sql.now()).fetchone()[0],
                                      'total_layers':total_layers,**({'job_id':physical_job_id} if physical_job_id else {})},
-                    source='printer-event-first-start',
+                    source='printer-event-first-start',witnessed=witnessed,
                     allow_physical_resume=observed_elapsed is not None and bool(physical_job_id or (job_name and job_name!='Unknown')),
                     observed_elapsed=observed_elapsed,observed_job_id=physical_job_id)
                 job_id=result.id

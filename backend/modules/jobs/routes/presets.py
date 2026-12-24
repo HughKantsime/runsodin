@@ -1,5 +1,9 @@
 """Print presets, failure reasons, config, and print-job tracking."""
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from operator import itemgetter
+
 from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 
@@ -8,7 +12,7 @@ from core.rbac import should_filter_org, require_action
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from typing import Optional, List
 from datetime import datetime as dt, timezone
 import logging
@@ -18,6 +22,7 @@ from core.print_history import PRINTER_NAME, PRINTER_VISIBLE
 from core.print_outcomes import PRINT_FAILED_SQL, PRINT_STOPPED_SQL, PRINT_DID_NOT_COMPLETE_SQL
 from core.db import get_db
 from core.rbac import require_role, get_org_scope, _get_org_filter
+from modules.jobs.paused_time import END_GRACE, paused_time
 from modules.jobs.models import Job, PrintPreset
 from modules.models_library.models import Model
 from modules.jobs.schemas import JobResponse
@@ -132,6 +137,15 @@ def get_print_jobs(
 
     Dates mean midnight UTC. After bounds are inclusive; before bounds are exclusive.
     X-Total-Count reports the visible matching records before limit and offset.
+
+    duration_minutes includes waiting time. paused_seconds counts whole seconds
+    ODIN saw the print paused. Zero means no pause has ended yet. For a running
+    print, add the time since paused_since (UTC) if a pause is still open.
+    Both fields are null for older prints, unverified times, a missed start,
+    or a detected monitor restart or failed log write during the print.
+    If the monitor keeps running but cannot reach the printer, a pause that
+    starts and ends during that outage is not counted. Observations arrive
+    over time, so the last pause can change the total just after the print ends.
     """
     if days is not None:
         raise HTTPException(422, "The days parameter is unsupported. Use started_after or ended_after to choose the date range.")
@@ -163,7 +177,7 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
     archive_filter, params = archive_visibility(current_user) if tariffs or intensities else ("1=1", {})
     # Build query dynamically
     sql = f"""
-        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, {PRINTER_NAME} as printer_name,
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, pj.printer_id AS history_printer_id, {PRINTER_NAME} as printer_name,
                rp.value as restart_record, rq.value as restart_question,
                (SELECT a.energy_kwh FROM print_archives a WHERE a.print_job_id = pj.id
                 AND a.energy_kwh IS NOT NULL AND ({archive_filter}) ORDER BY a.id LIMIT 1) AS energy_kwh,
@@ -239,13 +253,12 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
                 job['duration_minutes'] = None
         else:
             job['duration_minutes'] = None
-        provenance = job.pop('restart_record')
-        provenance = json.loads(provenance) if isinstance(provenance, str) else provenance
         question = job.pop('restart_question')
         question = json.loads(question) if isinstance(question, str) else question
         job['awaiting_confirmation'] = bool(question and question['state'] in ('pending', 'investigation')
                                             and job['id'] in question.get('candidate_ids', [question['print_job_id']]))
-        if provenance and provenance.get('duration_verified') is False:
+        provenance = _restart_record(job)
+        if provenance.get('duration_verified') is False:
             job.update(duration_minutes=None, print_duration_seconds=None, filament_used_g=None,
                        duration_verified=False, usage_verified=False,
                        recording_note=('Print no longer active; outcome and end time unknown. Duration and filament use are unverified.'
@@ -257,7 +270,79 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
 
     from core.display_names import name_payloads
     from modules.jobs.print_failure import annotate
-    return annotate(db, name_payloads(db, 'print_job', jobs, current_user), user=current_user), total
+    jobs = annotate(db, name_payloads(db, 'print_job', jobs, current_user), user=current_user)
+    _add_paused_time(db, jobs)
+    return jobs, total
+
+
+def _restart_record(job):
+    value = job.pop('restart_record', None)
+    return (json.loads(value) if isinstance(value, str) else value) or {}
+
+
+def _add_paused_time(db, jobs):
+    """Read only the visible page's time span on each printer, including retired ones."""
+    from core.job_timeline import utc
+    now = dt.now(timezone.utc)
+    spans = {}
+    records = defaultdict(list)
+    windows = []
+    for job in jobs:
+        printer = job.pop('history_printer_id')
+        job.update(paused_seconds=None, paused_since=None)
+        # Only the list and detail already expose the verification flag.
+        unverified = _restart_record(job).get('duration_verified') is False
+        if printer is None or unverified or job.get('duration_verified') is False:
+            continue
+        running = job['status'] in ('running', 'printing', 'paused')
+        try:
+            start = utc(job['started_at'])
+            end = now if running else utc(job['ended_at'])
+            upper = end + END_GRACE
+        except (ValueError, OverflowError):
+            continue
+        if end < start:
+            continue
+        first, last = spans.get(printer, (start, upper))
+        spans[printer] = min(first, start), max(last, upper)
+        records[printer].append(job['id'])
+        windows.append((job, printer, start, end, running))
+
+    history = defaultdict(list)
+    markers = defaultdict(list)
+    printers = list(spans)
+    # Limit the OR expression depth. Marker lookup is independent of time.
+    for offset in range(0, len(printers), 250):
+        predicates, params = [], {'records': []}
+        for i, printer in enumerate(printers[offset:offset + 250]):
+            params['records'].extend(records[printer])
+            lower, upper = spans[printer]
+            predicates.append(f"(printer_id=:p{i} AND occurred_at BETWEEN :lo{i} AND :hi{i})")
+            # The log uses one UTC TIMESTAMP format on both databases.
+            params[f'p{i}'] = printer
+            params[f'lo{i}'] = lower.replace(tzinfo=None)
+            params[f'hi{i}'] = upper.replace(tzinfo=None)
+        predicates.append("(kind='started' AND print_job_id IN :records)")
+        sql = ("SELECT printer_id,kind,occurred_at,gap_before,print_job_id,process FROM printer_pause_log WHERE "
+               + " OR ".join(predicates) + " ORDER BY printer_id,occurred_at,id")
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only loop indices form bind names, all values are bound
+        statement = text(sql).bindparams(bindparam('records', expanding=True))
+        for printer, kind, at, gap, record, process in db.execute(statement, params):
+            row = (kind, utc(at), gap, record, process)
+            history[printer].append(row)
+            if kind == 'started' and record is not None:
+                markers[printer, record].append(row)
+
+    by_time = itemgetter(1)
+    for job, printer, start, end, running in windows:
+        rows = history[printer]
+        coverage_end = end + END_GRACE
+        left = bisect_left(rows, start, key=by_time)
+        right = bisect_right(rows, coverage_end, key=by_time)
+        events = rows[left:right]
+        # Include outlying markers for identity checks only, without duplicating in-window rows.
+        events.extend(row for row in markers.get((printer, job['id']), ()) if not start <= row[1] <= coverage_end)
+        job['paused_seconds'], job['paused_since'] = paused_time(events, job['id'], start, end, now, running)
 
 
 @router.get("/print-jobs/stats", tags=["Print Jobs"])
@@ -302,12 +387,21 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
 
 @router.get("/print-jobs/unlinked", tags=["Print Jobs"])
 def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:jobs"))):
-    """Get recent print jobs not linked to scheduled jobs."""
+    """Recent unlinked prints.
+
+    paused_seconds and paused_since are null for unverified times, a missed
+    start, or a detected monitor restart or failed log write during the print.
+    If the monitor keeps running but cannot reach the printer, a pause that
+    starts and ends during that outage is not counted. Observations arrive
+    over time, so the last pause can change the total just after the print ends.
+    """
     org = get_org_scope(current_user)
     sql = f"""
-        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, {PRINTER_NAME} as printer_name
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, pj.printer_id AS history_printer_id, {PRINTER_NAME} as printer_name,
+               rp.value AS restart_record
         FROM print_jobs pj
         LEFT JOIN printers p ON p.id = pj.printer_id
+        LEFT JOIN system_config rp ON rp.key = 'restart_print:' || CAST(pj.id AS TEXT)
         WHERE pj.scheduled_job_id IS NULL
     """
     params = {}
@@ -324,7 +418,9 @@ def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- sql is assembled in this function from literals and the PRINT_JOB_PUBLIC_COLUMNS, PRINTER_NAME and PRINTER_VISIBLE constants; org and printer id are bound
     result = db.execute(text(sql), params).fetchall()
     from core.display_names import name_payloads
-    return name_payloads(db, 'print_job', [dict(row._mapping) for row in result], current_user)
+    jobs = name_payloads(db, 'print_job', [dict(row._mapping) for row in result], current_user)
+    _add_paused_time(db, jobs)
+    return jobs
 
 
 # ──────────────────────────────────────────────
@@ -468,7 +564,14 @@ def get_print_job(
     db: Session = Depends(get_db),
     current_user: dict = Depends(require_role("viewer", scope="read:jobs")),
 ):
-    """Timeline detail with the same ownership and display-name policy as history."""
+    """Print detail.
+
+    paused_seconds and paused_since are null for unverified times, a missed
+    start, or a detected monitor restart or failed log write during the print.
+    If the monitor keeps running but cannot reach the printer, a pause that
+    starts and ends during that outage is not counted. Observations arrive
+    over time, so the last pause can change the total just after the print ends.
+    """
     jobs, _ = _print_jobs(db, current_user, limit=1, job_id=job_id)
     if not jobs:
         raise HTTPException(status_code=404, detail="Print job not found")

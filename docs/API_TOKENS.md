@@ -1,5 +1,16 @@
 # API tokens
 
+## Print records
+
+With `read:jobs`, you can read `GET /api/print-jobs`, `GET /api/print-jobs/{job_id}` and `GET /api/print-jobs/unlinked`. Each visible print record includes two fields for pauses. The elapsed time in `duration_minutes` on the list and detail routes still includes pauses.
+
+- `paused_seconds` counts whole seconds ODIN saw the print paused. For a finished print, this includes any pause that lasted until the print ended. Zero means ODIN saw no completed pause.
+- `paused_since` is the UTC date and time a current pause began, or `null` when there is no open pause. For a running print, add the time since `paused_since` to `paused_seconds` to include the current pause.
+
+Both fields are `null` for older prints, unverified times, or when ODIN did not see the print start. They are also `null` if ODIN detects that the printer monitor restarted or a log write failed during the print. ODIN checks observations up to two minutes after the print ends for signs of either problem. A failed log write is detected when the next observation is logged, so a running print can show a value that later becomes `null`.
+
+If the monitor keeps running but cannot reach the printer, a pause that begins and ends during that outage is not counted. ODIN applies observations as they arrive, so the last pause can still change the total in the first moments after a print ends.
+
 ## Printer controls
 
 A token with `write:printers` can request a pause, resume, or stop if its owner has permission to edit the printer. Broad `write` includes these controls. Pause and resume also accept `agent:write` or `admin`. Printer safety checks still apply. If an open fault blocks a resume request, a person must review the printer and resume the print from the ODIN web app.
