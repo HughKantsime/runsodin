@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-24
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Fix for the Bambu Lab H3C. ODIN now accepts files sliced with Bambu Studio's mixed colours and checks the real filaments as before. No database migration and no setting to change. -->
+
 ### Fixed
 
 - ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We haven’t yet printed one of these files from ODIN.
