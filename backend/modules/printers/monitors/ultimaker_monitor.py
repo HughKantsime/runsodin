@@ -201,7 +201,18 @@ class UltimakerMonitorThread(threading.Thread):
         witnessed = getattr(self, '_start_witnessed', False)
         self._start_witnessed = current_state in ('IDLE', 'ERROR')
         first_look = not getattr(self, '_known_state_seen', False)
-        if first_look and current_state in ('IDLE', 'ERROR'):
+        finished_name = None
+        if (current_state == 'IDLE' and status.job_uuid and status.finished
+                and status.progress_percent is not None and status.progress_percent >= 100.0):
+            # A result for a different print says nothing about the one we tracked.
+            if first_look:
+                from core.observed_jobs import confirmed_print_name
+                with engine.connect() as conn:
+                    finished_name = confirmed_print_name(
+                        conn, self.printer_id, f"ultimaker_{status.job_uuid}", current_file)
+            elif status.job_uuid == self._job_uuid:
+                finished_name = current_file or self._last_filename or "Unknown"
+        if first_look and current_state in ('IDLE', 'ERROR') and not finished_name:
             printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
         self._known_state_seen = True
         odin_state = _ODIN_STATE.get(current_state, "IDLE")
@@ -235,15 +246,9 @@ class UltimakerMonitorThread(threading.Thread):
                     observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
                     physical_job_id=f"ultimaker_{status.job_uuid}" if status.job_uuid else None,
                 )
-            elif odin_state == "IDLE" and previous in _ACTIVE:
-                # Only the tracked job can prove completion. Another job may have finished
-                # during a polling gap; its result and duration say nothing about this one.
-                finished = (self._job_uuid and status.job_uuid == self._job_uuid
-                            and status.finished and status.progress_percent is not None
-                            and status.progress_percent >= 100.0)
-                if finished:
-                    name = current_file or self._last_filename or "Unknown"
-                    printer_events.on_print_complete(self.printer_id, name, status.time_printing, None)
+            elif odin_state == "IDLE" and (previous in _ACTIVE or finished_name):
+                if finished_name:
+                    printer_events.on_print_complete(self.printer_id, finished_name, status.time_printing, None)
                 else:
                     printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
                 self._job_uuid = None

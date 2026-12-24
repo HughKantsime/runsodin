@@ -1,4 +1,4 @@
-"""Attach a history job to an observed print end in the caller's transaction."""
+"""Identify running prints and link observed print ends to history jobs."""
 from sqlalchemy import text
 
 from core.base import DEFAULT_JOB_PRIORITY
@@ -9,6 +9,21 @@ from core.interfaces.education_policy import is_education_reserved_filename
 from core.job_identity import insert_job
 from core.tenancy_mode import install_has_organizations
 from core.print_attempts import bind_print_attempt, sqlalchemy_runner
+
+
+def confirmed_print_name(conn, printer_id, physical_job_id, reported_name):
+    """Return a name for the terminal handler only if the printer identifies the sole running row."""
+    from core.restart_questions import reserved_name
+    rows = conn.execute(text("SELECT job_id,filename,job_name FROM print_jobs WHERE printer_id=:pid "
+                             "AND status='running' LIMIT 2"), {'pid': printer_id}).all()
+    if len(rows) != 1 or rows[0].job_id != physical_job_id:
+        return None
+    # The restart handler matches by name. A changed display name must not undo
+    # an exact id match, but never supply a reserved name from storage as evidence.
+    row = rows[0]
+    if reserved_name(reported_name) or reserved_name(row.filename) or reserved_name(row.job_name):
+        return reported_name or "Unknown"
+    return row.filename or row.job_name or "Unknown"
 
 
 def link_ended_print(executor, print_job_id, *, duration_hours=None):

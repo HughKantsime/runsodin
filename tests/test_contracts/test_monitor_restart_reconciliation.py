@@ -961,13 +961,17 @@ def test_moonraker_end_without_history_closes_its_row_once(moonraker, raw, expec
     ('complete', 'completed', 'completed'), ('cancelled', 'cancelled', 'cancelled'), ('error', 'error', 'failed'),
     ('complete', 'cancelled', 'cancelled'),  # The recorded truth outranks the state.
 ])
-def test_moonraker_history_supplies_truth_long_after_the_end(moonraker, raw, recorded, expected):
+@pytest.mark.parametrize('standby_first', [False, True])
+def test_moonraker_history_supplies_truth_long_after_the_end(moonraker, raw, recorded, expected, standby_first):
     # Ended two hours before the first look: far outside the live end's +/-300 s.
     case = moonraker
     identifier = case.row(started=3 * 3600)
     start = time.time() - 3 * 3600
     end = time.time() - 2 * 3600
     monitor = case.monitor(history=[dict(filename='part.gcode', status=recorded, start_time=start, end_time=end, print_duration=3500)])
+    if standby_first:
+        monitor._process_status(moonraker_status('standby', filename=''))
+        assert case.state(identifier) == ('running', None)
     monitor._process_status(moonraker_status(raw, total=3600))
     status, ended = case.state(identifier)
     assert status == expected
@@ -1141,7 +1145,10 @@ def test_moonraker_unknown_outcome_is_not_guessed(moonraker, raw):
     case = moonraker
     identifier = case.row()
     case.seen_printer(60)
-    case.monitor()._process_status(moonraker_status(raw, filename=''))
+    monitor = case.monitor()
+    monitor._process_status(moonraker_status(raw, filename=''))
+    assert case.state(identifier) == ('running', None)
+    monitor._process_status(moonraker_status(raw, filename=''))
     assert case.state(identifier) == ('cancelled', None)
     with case.engine.connect() as conn:
         assert conn.execute(text('SELECT error_code FROM print_jobs WHERE id=:id'), {'id': identifier}).scalar_one() == ENDED_UNKNOWN
@@ -1235,10 +1242,6 @@ def test_moonraker_first_look_lasts_until_a_state_that_decides(moonraker, first,
     # last_seen: the downtime evidence has to survive that poll too.
     case = moonraker
     monitor = case.monitor()
-    if first in ('standby', 'ready'):
-        # A reconnect reopens history recovery, but never repeats startup idle recovery.
-        monitor._process_status(moonraker_status('ready', filename=''))
-        monitor._recover_after_reconnect()
     identifier = case.row(started=2 * 3600, job=53)
     case.seen_printer(3600)
     monitor._last_heartbeat = 0
@@ -1258,6 +1261,9 @@ def test_moonraker_first_standby_with_a_filename_still_has_no_result(moonraker, 
     case.seen_printer(60)
     monitor = case.monitor()
     monitor._process_status(moonraker_status(first))
+    if first == 'stopping':
+        monitor._process_status(moonraker_status('standby'))
+    assert case.state(identifier) == ('running', None)
     monitor._process_status(moonraker_status('standby'))
     assert case.state(identifier) == ('cancelled', None)
     assert case.seen.alerts == [] and case.seen.archive == []
@@ -2108,11 +2114,13 @@ POLLING = ['ultimaker', 'octoprint', 'prusalink', 'elegoo', 'anycubic_lan', 'moo
 WITH_ERROR = ['ultimaker', 'octoprint', 'prusalink', 'moonraker']
 
 
-def running_print(case):
+def running_print(case, physical_job_id=None):
+    if case.protocol == 'ultimaker' and physical_job_id is None:
+        physical_job_id = 'ultimaker_part'
     with case.engine.begin() as conn:
         conn.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,job_id,status,started_at) "
                           "VALUES(700,59,'part.gcode','part.gcode',:uid,'running',CURRENT_TIMESTAMP)"),
-                     {'uid': 'ultimaker_part' if case.protocol == 'ultimaker' else None})
+                     {'uid': physical_job_id})
 
 
 def print_states(case):
@@ -2133,10 +2141,19 @@ def assert_unknown_end(case):
     assert case.seen.completed == case.seen.alerts == case.seen.archive == []
 
 
+def startup_reading(case, monitor, state):
+    status = case.status(state, filename='')
+    if case.protocol == 'moonraker' and state == 'IDLE':
+        before = print_states(case)
+        monitor._process_status(status)
+        assert print_states(case) == before
+    monitor._process_status(status)
+
+
 @pytest.mark.parametrize('generic', POLLING, indirect=True)
 def test_first_idle_closes_unconfirmed_print(generic):
     running_print(generic)
-    generic.monitor()._process_status(generic.status('IDLE', filename=''))
+    startup_reading(generic, generic.monitor(), 'IDLE')
     assert_unknown_end(generic)
 
 
@@ -2186,7 +2203,6 @@ def test_deferred_octoprint_start_adopts_when_identity_arrives(generic):
 
 
 @pytest.mark.parametrize('generic,state', [
-    ('prusalink', 'ATTENTION'), ('prusalink', 'PAUSED'),
     ('elegoo', 'HEATING'), ('elegoo', 'HOMING'), ('elegoo', 'LEVELING'),
     ('anycubic_lan', 'HEATING'), ('anycubic_lan', 'LEVELING'),
 ], indirect=['generic'])
@@ -2211,7 +2227,7 @@ def test_unnamed_preparation_waits_for_print_identity(generic):
 
 
 @pytest.mark.parametrize('state', ['printing', 'paused'])
-def test_moonraker_first_idle_after_cold_prep_closes_unconfirmed_print(moonraker, state):
+def test_moonraker_idle_after_cold_prep_closes_unconfirmed_print(moonraker, state):
     running_print(moonraker)
     monitor = moonraker.monitor()
     monitor.printer.is_kobra_s1 = True
@@ -2219,26 +2235,148 @@ def test_moonraker_first_idle_after_cold_prep_closes_unconfirmed_print(moonraker
     assert monitor._current_job_db_id is None
     assert print_states(moonraker) == [(700, 'running')]
     monitor._process_status(moonraker_status('standby', filename=''))
-    assert_unknown_end(moonraker)
-
-
-@pytest.mark.parametrize('state', ['complete', 'cancelled'])
-def test_moonraker_first_idle_after_unmatched_result_closes_unconfirmed_print(moonraker, state):
-    running_print(moonraker)
-    monitor = moonraker.monitor()
-    monitor._process_status(moonraker_status(state, filename='other.gcode'))
     assert print_states(moonraker) == [(700, 'running')]
     monitor._process_status(moonraker_status('standby', filename=''))
     assert_unknown_end(moonraker)
 
 
-@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
-@pytest.mark.parametrize('watched', [False, True])
-def test_prusalink_error_always_records_history_and_only_dispatches_after_print(generic, monkeypatch, watched):
-    from unittest.mock import Mock
-    from modules.notifications import error_handling, event_dispatcher, job_events
+@pytest.mark.parametrize('state', ['complete', 'cancelled'])
+@pytest.mark.parametrize('reconnect', [False, True])
+def test_moonraker_idle_after_unmatched_result_closes_unconfirmed_print(moonraker, state, reconnect):
+    running_print(moonraker)
+    monitor = moonraker.monitor()
+    monitor._process_status(moonraker_status(state, filename='other.gcode'))
+    assert print_states(moonraker) == [(700, 'running')]
+    assert not monitor._first_look_open
+    if reconnect:
+        monitor._recover_after_reconnect()
+    monitor._process_status(moonraker_status('standby', filename=''))
+    assert print_states(moonraker) == [(700, 'running')]
+    monitor._process_status(moonraker_status('standby', filename=''))
+    assert_unknown_end(moonraker)
+
+
+@pytest.mark.parametrize('gap', ['stopping', 'reconnect', 'complete'])
+def test_moonraker_unknown_end_requires_consecutive_idle_readings(moonraker, gap):
+    running_print(moonraker)
+    monitor = moonraker.monitor()
+    monitor._process_status(moonraker_status('standby'))
+    if gap == 'reconnect':
+        monitor._recover_after_reconnect()
+    else:
+        monitor._process_status(moonraker_status(gap, filename='other.gcode'))
+    monitor._process_status(moonraker_status('ready'))
+    assert print_states(moonraker) == [(700, 'running')]
+    monitor._process_status(moonraker_status('standby'))
+    assert_unknown_end(moonraker)
+
+
+@pytest.fixture
+def prusa_monitor(generic, monkeypatch):
     from modules.printers.monitors import prusalink_monitor
     monitor = generic.monitor()
+    dispatches = []
+    monkeypatch.setattr(prusalink_monitor, 'threading', SimpleNamespace(
+        Thread=lambda target, daemon: SimpleNamespace(start=lambda: dispatches.append(target))))
+    return monitor, dispatches
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('active', ['PAUSED', 'ATTENTION'])
+@pytest.mark.parametrize('end', ['ERROR', 'IDLE'])
+def test_prusalink_pause_at_restart_keeps_watched_transitions(generic, prusa_monitor, active, end):
+    from core.base import AlertType
+    running_print(generic)
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(generic.status(active, filename=''))
+    assert print_states(generic) == [(700, 'running')] and not generic.seen.started
+    monitor._process_status(generic.status(end, filename=''))
+    if end == 'IDLE':
+        # PrusaLink signals failure separately from idle, even after a pause.
+        assert print_states(generic) == [(700, 'running')]
+        assert generic.seen.alerts == dispatches == []
+        monitor._process_status(generic.status('FINISHED', filename=''))
+        assert print_states(generic) == [(700, 'completed')]
+    else:
+        assert print_states(generic) == [(700, 'failed')]
+        assert generic.seen.alerts == [AlertType.PRINT_FAILED]
+    assert dispatches == [monitor._try_dispatch]
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('job_id', [297, 298, None])
+def test_prusalink_first_error_requires_matching_job_id(generic, prusa_monitor, job_id):
+    from core.base import AlertType
+    running_print(generic, 'prusalink_297')
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(prusalink_wire('ERROR', job_id=job_id))
+    assert len(generic.seen.errors) == 1
+    if job_id == 297:
+        assert print_states(generic) == [(700, 'failed')]
+        assert generic.seen.alerts == [AlertType.PRINT_FAILED]
+        assert dispatches == [monitor._try_dispatch]
+    else:
+        assert_unknown_end(generic)
+        assert dispatches == []
+
+
+@pytest.mark.parametrize('generic', ['ultimaker'], indirect=True)
+@pytest.mark.parametrize('uuid,finished,progress', [
+    ('part', True, 100), ('other', True, 100), ('', True, 100),
+    ('part', False, 100), ('part', True, 99), ('part', True, None),
+])
+def test_ultimaker_first_idle_requires_proof_of_completion(generic, uuid, finished, progress):
+    from core.base import AlertType
+    running_print(generic)
+    monitor = generic.monitor()
+    idle = generic.status('IDLE', timer=120)
+    idle.job_uuid, idle.finished, idle.progress_percent = uuid, finished, progress
+    monitor._process_status(idle)
+    monitor._process_status(idle)
+    if uuid == 'part' and finished and progress == 100:
+        assert print_states(generic) == [(700, 'completed')]
+        assert generic.seen.alerts == [AlertType.PRINT_COMPLETE]
+        assert len(generic.seen.completed) == 1
+    else:
+        assert_unknown_end(generic)
+
+
+@pytest.mark.parametrize('generic', ['prusalink', 'ultimaker'], indirect=True)
+@pytest.mark.parametrize('ambiguous', [True, False])
+def test_first_result_needs_one_matching_id_even_if_the_display_name_changed(generic, ambiguous, monkeypatch):
+    from modules.notifications import event_dispatcher
+    if generic.protocol == 'prusalink':
+        running_print(generic, 'prusalink_297')
+        status = prusalink_wire('ERROR')
+        expected = 'failed'
+    else:
+        running_print(generic)
+        status = generic.status('IDLE')
+        status.finished, status.progress_percent = True, 100
+        expected = 'completed'
+    status.filename = 'new display name'
+    if ambiguous:
+        def unexpected_end(*args, **kwargs):
+            pytest.fail('A result cannot identify one of two running prints')
+        monkeypatch.setattr(event_dispatcher, 'on_print_failed', unexpected_end)
+        monkeypatch.setattr(event_dispatcher, 'on_print_complete', unexpected_end)
+        with generic.engine.begin() as conn:
+            conn.execute(text("INSERT INTO print_jobs(id,printer_id,filename,status,started_at) "
+                              "VALUES(701,59,'other.gcode','running',CURRENT_TIMESTAMP)"))
+    generic.monitor()._process_status(status)
+    if ambiguous:
+        assert print_states(generic) == [(700, 'running'), (701, 'running')]
+        assert generic.seen.alerts == generic.seen.completed == []
+    else:
+        assert print_states(generic) == [(700, expected)]
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('watched', [False, True])
+def test_prusalink_error_always_records_history_and_only_dispatches_after_print(generic, prusa_monitor, monkeypatch, watched):
+    from unittest.mock import Mock
+    from modules.notifications import error_handling, event_dispatcher, job_events
+    monitor, dispatches = prusa_monitor
     if watched:
         monitor._process_status(generic.status('PRINTING'))
         identifier = generic.tracked[59]
@@ -2247,9 +2385,6 @@ def test_prusalink_error_always_records_history_and_only_dispatches_after_print(
     monkeypatch.setattr(event_dispatcher, 'record_error', error_handling.record_error)
     failed = Mock(wraps=event_dispatcher.on_print_failed)
     monkeypatch.setattr(event_dispatcher, 'on_print_failed', failed)
-    dispatches = []
-    monkeypatch.setattr(prusalink_monitor, 'threading', SimpleNamespace(
-        Thread=lambda target, daemon: SimpleNamespace(start=lambda: dispatches.append(target))))
     monitor._process_status(generic.status('ERROR', filename=''))
     with generic.engine.connect() as conn:
         history = conn.execute(text('SELECT code,source FROM hms_error_history WHERE printer_id=59')).all()
@@ -2267,11 +2402,10 @@ def test_prusalink_error_always_records_history_and_only_dispatches_after_print(
 @pytest.mark.parametrize('generic', POLLING, indirect=True)
 def test_first_idle_without_print_writes_no_end_or_later_retry(generic):
     monitor = generic.monitor()
-    idle = generic.status('IDLE', filename='')
-    monitor._process_status(idle)
+    startup_reading(generic, monitor, 'IDLE')
     assert print_states(generic) == []
     running_print(generic)
-    monitor._process_status(idle)
+    startup_reading(generic, monitor, 'IDLE')
     assert print_states(generic) == [(700, 'running')]
     with generic.engine.connect() as conn:
         assert not conn.execute(text("SELECT 1 FROM system_config WHERE key LIKE 'restart_print:%'")).first()
@@ -2289,7 +2423,7 @@ def test_first_idle_waits_for_a_reading(generic):
     gap = 'OFFLINE' if generic.protocol in ('anycubic_lan', 'octoprint') else 'UNKNOWN'
     monitor._process_status(generic.status(gap, filename=''))
     assert print_states(generic) == [(700, 'running')]
-    monitor._process_status(generic.status('IDLE', filename=''))
+    startup_reading(generic, monitor, 'IDLE')
     assert_unknown_end(generic)
 
 
@@ -2333,11 +2467,11 @@ def test_first_reading_respects_dispatch_claim_once(generic, state):
                           "physical_key,configuration_key,payload_sha256) VALUES(59,53,1,'uncertain',:t,:k,:k,:k)"),
                      {'t': 'a' * 32, 'k': 'b' * 64})
     monitor = generic.monitor()
-    monitor._process_status(generic.status(state, filename=''))
+    startup_reading(generic, monitor, state)
     assert print_states(generic) == [(700, 'running')]
     with generic.engine.begin() as conn:
         assert conn.execute(text('DELETE FROM printer_dispatch_claims WHERE printer_id=59')).rowcount == 1
-    monitor._process_status(generic.status('IDLE', filename=''))
+    startup_reading(generic, monitor, 'IDLE')
     assert print_states(generic) == [(700, 'running')]
     assert generic.seen.completed == generic.seen.alerts == generic.seen.archive == []
 

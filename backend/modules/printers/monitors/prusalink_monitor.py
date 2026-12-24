@@ -77,6 +77,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         self._consecutive_failures = 0
         self._last_heartbeat = 0
         self._last_state = None
+        self._active_seen = False
         self._last_filename = None
         self._last_progress = 0.0
         self._last_telemetry_insert = 0
@@ -169,9 +170,19 @@ class PrusaLinkMonitorThread(threading.Thread):
             self._start_witnessed = status.state in (PrusaLinkState.IDLE, PrusaLinkState.FINISHED,
                                                      PrusaLinkState.STOPPED, PrusaLinkState.ERROR)
         first_look = not getattr(self, '_known_state_seen', False)
-        if first_look and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
-            printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
-        # A pause or attention request records a timeline event without adopting a print.
+        # A pause proves activity even though it leaves the first look open for adoption.
+        if status.state in (PrusaLinkState.PRINTING, PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
+            self._active_seen = True
+        confirmed_name = None
+        unwatched = first_look and not self._active_seen
+        if unwatched and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
+            if status.state == PrusaLinkState.ERROR and status.job_id is not None:
+                from core.observed_jobs import confirmed_print_name
+                with engine.connect() as conn:
+                    confirmed_name = confirmed_print_name(
+                        conn, self.printer_id, f"prusalink_{status.job_id}", current_file)
+            if not confirmed_name:
+                printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
         if status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY,
                                 PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
             self._known_state_seen = True
@@ -238,10 +249,10 @@ class PrusaLinkMonitorThread(threading.Thread):
                     status_printer = printer_info.get('status_printer', {})
                     if isinstance(status_printer, dict) and status_printer.get('message'):
                         error_msg = status_printer['message']
-                if not first_look:
+                if not unwatched or confirmed_name:
                     printer_events.on_print_failed(
                         self.printer_id,
-                        current_file or self._last_filename or "Unknown",
+                        confirmed_name or current_file or self._last_filename or "Unknown",
                         error_msg,
                     )
                     threading.Thread(target=self._try_dispatch, daemon=True).start()
