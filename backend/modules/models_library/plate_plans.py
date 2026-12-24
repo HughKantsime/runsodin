@@ -60,7 +60,7 @@ def present(file):
             and print_file_problem(file.stored_path) != PrintFileProblem.MISSING)
 
 
-def _plan_file(db, actor, org_id, file_id, *, sliced=False):
+def _plan_file(db, actor, org_id, file_id):
     # Even a missing blob or reused id must pass the library proof while its row exists.
     try:
         file = source(db, actor, file_id, allow_missing=True)
@@ -68,17 +68,15 @@ def _plan_file(db, actor, org_id, file_id, *, sliced=False):
         if exc.status_code not in (403, 404, 409):
             raise
         raise HTTPException(404, "Plate plan not found.") from None
-    if file and file.org_id != org_id:
-        global_source = file.org_id is None or (org_id is None and _is_platform_superadmin(actor))
-        if sliced or not global_source:
-            raise HTTPException(404, "Plate plan not found.")
+    if file and file.org_id not in (None, org_id):
+        raise HTTPException(404, "Plate plan not found.")
     return file if present(file) else None
 
 
-def printer(db, actor, printer_id):
+def printer(db, actor, printer_id, org_id):
     row = db.execute(text("SELECT id, name, model, org_id, shared, api_type, is_active, bed_x_mm, bed_y_mm "
                           "FROM printers WHERE id=:id"), dict(id=printer_id)).first()
-    if not row or not (check_org_access(actor, row.org_id) or row.shared):
+    if not row or not (row.shared or (row.org_id in (None, org_id) and check_org_access(actor, row.org_id))):
         raise HTTPException(404, "Printer not found.")
     return row
 
@@ -115,9 +113,8 @@ def authorize(db, actor, row, *, write=False):
     if (not row or not check_org_access(actor, row.org_id)
             or (write and row.org_id is None and actor.get("group_id") is not None)):
         raise HTTPException(404, "Plate plan not found.")
-    if row.org_id is None and row.printer_id is not None and not _is_platform_superadmin(actor):
-        if printer(db, actor, row.printer_id).org_id is not None:
-            raise HTTPException(404, "Plate plan not found.")
+    if row.printer_id is not None:
+        printer(db, actor, row.printer_id, row.org_id)
     plan = decode(row)
     sources = {}
     for item in plan["items"]:
@@ -128,7 +125,7 @@ def authorize(db, actor, row, *, write=False):
     for plate in plan["layout"]:
         linked = plate["sliced_print_file_id"]
         if linked is not None:
-            file = _plan_file(db, actor, row.org_id, linked, sliced=True)
+            file = _plan_file(db, actor, row.org_id, linked)
             if not file or not file.file_hash or file.file_hash != plate.get("sliced_sha256"):
                 plate.update(sliced_print_file_id=None, sliced_sha256=None)
     return plan, sources
@@ -164,9 +161,9 @@ def link(db, actor, plan, n, file_id, *, automatic=False):
         return
     if file_id is not None:
         row = source(db, actor, file_id)
-        if row.org_id != plan["org_id"]:
+        if row.org_id not in (None, plan["org_id"]):
             raise HTTPException(404, "Print file not found.")
-        target = printer(db, actor, plan["printer_id"])
+        target = printer(db, actor, plan["printer_id"], plan["org_id"])
         if not present(row):
             raise HTTPException(422, "This file is missing. Upload it again.")
         if target_printer(db, file_id) not in (None, target.id) or printer_payload_refusal(row, target):

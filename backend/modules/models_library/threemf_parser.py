@@ -579,6 +579,8 @@ def _planner_settings(zf, member):
         root = ET.fromstring(data)
     except (ET.ParseError, ValueError, LookupError):
         return {}
+    if _local(root.tag) != 'config':
+        return {}
     settings = {}
     for obj in _children(root, 'object'):
         name = next((m.get('value', '') for m in _children(obj, 'metadata') if m.get('key') == 'name'), '')
@@ -707,7 +709,7 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile, *, built=None):
             target, matrix = reference(path, comp)
             if target is None:
                 continue
-            emit_object(target, comp.get('objectid'), _compose(matrix, transform), stack | {key}, excluded)
+            emit_object(target, comp.get('objectid'), _compose(matrix, transform), stack | {key})
 
     objects, tree = objects_of(root_path)
     build = _child(tree, 'build') if tree is not None else None

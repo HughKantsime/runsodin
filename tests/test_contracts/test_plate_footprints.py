@@ -93,10 +93,33 @@ def test_printable_parts_and_object_names(tmp_path):
     assert len(vertices) == len(triangles) == 12 and max(vertices[::3]) == 2
 
 
-def test_unreadable_settings_use_core_model(tmp_path):
+def test_excluded_part_id_is_local_to_build_object(tmp_path):
+    path = tmp_path / "nested.3mf"
+    with zipfile.ZipFile(io.BytesIO(part())) as source, zipfile.ZipFile(path, "w") as package:
+        package.writestr("3D/3dmodel.model", """<model><resources><object id="7"><components>
+            <component objectid="1" path="/3D/modifier.model" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>
+            <component objectid="2" path="/3D/assembly.model"/>
+            </components></object></resources><build><item objectid="7"/></build></model>""")
+        package.writestr("3D/assembly.model", """<model><resources><object id="2"><components>
+            <component objectid="1" path="/3D/Objects/part.model"/>
+            </components></object></resources></model>""")
+        for name in ("3D/modifier.model", "3D/Objects/part.model"):
+            package.writestr(name, source.read("3D/Objects/part.model"))
+        package.writestr("Metadata/model_settings.config", """<config><object id="7">
+            <part id="1" subtype="modifier_part"/><part id="2" subtype="normal_part"/></object></config>""")
+    box, = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
+    assert [box[k] for k in "xywdh"] == [0, 0, 2, 12, 5]
+
+
+@pytest.mark.parametrize("settings", [
+    '<config><object id="7"><part id="1" subtype="negative_part"/>',
+    '<unrelated><object id="7"><metadata key="name" value="Wrong"/>'
+    '<part id="1" subtype="negative_part"/></object></unrelated>',
+])
+def test_invalid_settings_use_core_model(tmp_path, settings):
     path = tmp_path / "unreadable.3mf"
     path.write_bytes(part())
     with zipfile.ZipFile(path, "a") as package:
-        package.writestr("Metadata/model_settings.config", '<config><object id="7"><part id="1" subtype="negative_part"/>')
+        package.writestr("Metadata/model_settings.config", settings)
     box, = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
     assert box["name"] == "Gear & axle" and box["w"] == 12

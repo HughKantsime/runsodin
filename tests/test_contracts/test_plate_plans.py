@@ -51,7 +51,7 @@ def test_create_cache_update_limits_delete(env, monkeypatch):
     assert boxes["reason"] is None and boxes["footprints"][0]["object"] == "1"
     digest = e.db.execute(text("SELECT file_hash FROM print_files WHERE id=:id"), {"id": e.fid}).scalar_one()
     cache = plate_cache.entry_dir(digest) / "footprints.json"
-    assert json.loads(cache.read_text()) == dict(version=2, file_hash=digest, footprints=boxes["footprints"])
+    assert json.loads(cache.read_text()) == dict(version=3, file_hash=digest, footprints=boxes["footprints"])
     with monkeypatch.context() as patch:
         patch.setattr(mesh_isolation, "analyze_blocking", lambda *a, **k: pytest.fail("missed cache"))
         plan = create(e)
@@ -322,26 +322,77 @@ def test_inaccessible_slice_hides_plan_even_if_blob_missing(env):
 def test_plan_owner_with_shared_printer(env):
     e = env
     e.headers = principal_headers(e.issue, e.db, 4, SCOPES)
-    e.db.execute(text("UPDATE printers SET shared=TRUE WHERE id=9"))
     e.db.execute(text("UPDATE print_files SET org_id=NULL,model_id=NULL WHERE id=:id"), dict(id=e.fid))
-    e.db.execute(text("UPDATE users SET role='operator',group_id=NULL WHERE id=4"))
+    e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
     e.db.commit()
     assert e.client.post(ROOT, headers=e.headers, json=e.body).status_code == 404
     assert e.db.execute(text("SELECT count(*) FROM plate_plans")).scalar_one() == 0
-    e.db.execute(text("UPDATE users SET role='admin' WHERE id=4"))
+    e.db.execute(text("UPDATE printers SET shared=TRUE WHERE id=9"))
+    e.db.execute(text("UPDATE users SET role='operator' WHERE id=4"))
     e.db.commit()
     global_plan = create(e)
     assert global_plan["org_id"] is None
-    e.db.execute(text("UPDATE users SET role='operator' WHERE id=4"))
-    e.db.commit()
-    assert e.client.get(ROOT + "/" + global_plan["id"], headers=e.headers).status_code == 404
+    path = ROOT + "/" + global_plan["id"]
     e.db.execute(text("UPDATE users SET group_id=2 WHERE id=4"))
     e.db.commit()
+    assert ok(e.client.get(path, headers=e.headers)) == global_plan
     assert create(e)["org_id"] == 2
     e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
     e.db.execute(text("UPDATE print_files SET org_id=2 WHERE id=:id"), dict(id=e.fid))
     e.db.commit()
-    assert create(e)["org_id"] is None
+    assert e.client.post(ROOT, headers=e.headers, json=e.body).status_code == 404
+    assert e.db.execute(text("SELECT count(*) FROM plate_plans")).scalar_one() == 2
+    assert e.client.get(path, headers=e.headers).status_code == 404
+    assert [p["org_id"] for p in ok(e.client.get(ROOT, headers=e.headers))] == [2]
+
+
+def test_superadmin_update_uses_plan_organization(env):
+    e = env
+    owner = principal_headers(e.issue, e.db, 5, SCOPES)
+    admin = principal_headers(e.issue, e.db, 4, SCOPES)
+    other = store(e.client, e.headers, "Other.3mf", part("centimeter"))
+    e.db.execute(text("INSERT INTO groups (id,name,is_org) VALUES (3,'third',TRUE)"))
+    e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
+    e.db.execute(text("INSERT INTO printers (id,name,org_id,shared,bed_x_mm,bed_y_mm) VALUES "
+                      "(20,'Owner',2,FALSE,256,256),(30,'Other',3,FALSE,256,256)"))
+    e.db.execute(text("UPDATE print_files SET org_id=2,model_id=NULL WHERE id=:id"), dict(id=e.fid))
+    e.db.execute(text("UPDATE print_files SET org_id=3,model_id=NULL WHERE id=:id"), dict(id=other))
+    e.db.commit()
+    e.body["printer_id"] = 20
+    plan = ok(e.client.post(ROOT, headers=owner, json=e.body))
+    path = ROOT + "/" + plan["id"]
+    update = dict(e.body, name="Revised", expected_updated_at=plan["updated_at"])
+    stored = text("SELECT * FROM plate_plans")
+    before = e.db.execute(stored).one()
+    for change in (dict(printer_id=30), dict(items=[dict(e.body["items"][0], print_file_id=other)])):
+        assert e.client.put(path, headers=admin, json=dict(update, **change)).status_code == 404
+        assert e.db.execute(stored).one() == before
+    e.db.execute(text("UPDATE printers SET shared=TRUE WHERE id=30"))
+    e.db.commit()
+    revised = ok(e.client.put(path, headers=admin, json=dict(update, printer_id=30)))
+    assert revised["org_id"] == 2 and revised["revision"] == 2
+    assert ok(e.client.get(path, headers=owner)) == revised
+    e.db.execute(text("UPDATE printers SET shared=FALSE WHERE id=30"))
+    e.db.commit()
+    for headers in (owner, admin):
+        assert e.client.get(path, headers=headers).status_code == 404
+        assert ok(e.client.get(ROOT, headers=headers)) == []
+
+
+def test_unscoped_slice_is_visible_until_owned_by_another_organization(env):
+    e = env
+    path = ROOT + "/" + create(e)["id"]
+    sliced = store(e.client, e.headers, "Plate.3mf", _sliced_3mf())
+    e.db.execute(text("UPDATE print_files SET org_id=NULL,model_id=NULL WHERE id=:id"), dict(id=sliced))
+    e.db.commit()
+    tied = ok(e.client.post(path + "/plates/1/sliced", headers=e.headers, json=dict(print_file_id=sliced)))
+    assert tied["layout"][0]["sliced_print_file_id"] == sliced
+    assert ok(e.client.get(path, headers=e.headers)) == tied
+    e.db.execute(text("UPDATE print_files SET org_id=2 WHERE id=:id"), dict(id=sliced))
+    e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
+    e.db.commit()
+    admin = principal_headers(e.issue, e.db, 4, SCOPES)
+    assert e.client.get(path, headers=admin).status_code == 404
 
 
 def test_refused_read_before_commit_leaves_no_plan(env):

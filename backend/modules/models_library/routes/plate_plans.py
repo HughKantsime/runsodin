@@ -67,13 +67,10 @@ def file_footprints(file_id: Annotated[int, Path(ge=1, le=2147483647)], actor=De
     return {"footprints": boxes, "reason": None if boxes else plans.NO_GEOMETRY}
 
 
-def _arrange(db, actor, body):
+def _arrange(db, actor, body, org):
     if sum(i.count for i in body.items) > MAX_COPIES:
         raise HTTPException(422, "A plan can have at most 500 copies.")
-    target = plans.printer(db, actor, body.printer_id)
-    org = actor.get("group_id")
-    if org is None and target.org_id is not None and not _is_platform_superadmin(actor):
-        raise HTTPException(404, "Printer not found.")
+    target = plans.printer(db, actor, body.printer_id, org)
     if not all(v and math.isfinite(v) and v > 0 for v in (target.bed_x_mm, target.bed_y_mm)):
         raise HTTPException(422, "Set this printer's bed size first")
     files, items = {}, {}
@@ -81,7 +78,7 @@ def _arrange(db, actor, body):
         fid = request.print_file_id
         if fid not in files:
             row = plans.source(db, actor, fid)
-            if row.org_id not in (None, org) and not _is_platform_superadmin(actor):
+            if row.org_id not in (None, org):
                 raise HTTPException(404, "Print file not found.")
             if not plans.present(row):
                 raise HTTPException(409, plans.DELETED)
@@ -123,7 +120,7 @@ def _checked_plan(db, actor, plan_id):
 
 @router.post("/plate-plans")
 def create_plan(body: PlanInput, actor=Depends(write), db=Depends(get_db)):
-    values = _arrange(db, actor, body)
+    values = _arrange(db, actor, body, actor.get("group_id"))
     plan_id = uuid4().hex
     db.execute(text("""INSERT INTO plate_plans (id,org_id,name,printer_id,printer_model,bed_x_mm,bed_y_mm,
         spacing_mm,margin_mm,items_json,layout_json,revision,created_by_user_id,created_at,updated_at)
@@ -158,9 +155,7 @@ def read_plan(plan_id: str, actor=Depends(read), db=Depends(get_db)):
 @router.put("/plate-plans/{plan_id}")
 def update_plan(plan_id: str, body: PlanUpdate, actor=Depends(write), db=Depends(get_db)):
     prior, _ = plans.get_plan(db, actor, plan_id, write=True, expected_updated_at=body.expected_updated_at)
-    values = _arrange(db, actor, body)
-    if values["org"] not in (None, prior["org_id"]):
-        raise HTTPException(404, "Plate plan not found.")
+    values = _arrange(db, actor, body, prior["org_id"])
     saved = db.execute(text("""UPDATE plate_plans SET name=:name, printer_id=:printer, printer_model=:model,
         bed_x_mm=:x, bed_y_mm=:y, spacing_mm=:spacing, margin_mm=:margin, items_json=:items,
         layout_json=:layout, revision=revision+1, updated_at=:updated WHERE id=:id AND updated_at=:previous"""),
