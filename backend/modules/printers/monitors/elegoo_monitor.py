@@ -202,7 +202,14 @@ class ElegooMonitorThread(threading.Thread):
         if current_state != 'UNKNOWN':
             self._start_witnessed = current_state in ('IDLE', 'FINISHED', 'STOPPING')
         first_look = not getattr(self, '_known_state_seen', False)
-        self._known_state_seen = not first_look or current_state not in ('UNKNOWN', 'OFFLINE')
+        if first_look and current_state == 'IDLE':
+            printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+        # Unnamed preparation cannot identify a print. Keep reporting telemetry while
+        # waiting for a name or a real print state, without creating an extra running row.
+        preparing = current_state in ('HEATING', 'HOMING', 'LEVELING')
+        deferred = first_look and preparing and (not status.filename or status.filename == 'Unknown')
+        if not deferred and current_state not in ('UNKNOWN', 'OFFLINE'):
+            self._known_state_seen = True
 
         # Map to O.D.I.N. states
         if current_state == "PRINTING":
@@ -213,7 +220,7 @@ class ElegooMonitorThread(threading.Thread):
             odin_state = "FINISH"
         elif current_state in ("STOPPING",):
             odin_state = "STOPPED"  # user/firmware abort, not a successful finish
-        elif current_state in ("HEATING", "HOMING", "LEVELING"):
+        elif preparing:
             odin_state = "RUNNING"  # Pre-print activity
         else:
             odin_state = "IDLE"
@@ -222,7 +229,7 @@ class ElegooMonitorThread(threading.Thread):
         # finish, stop or drop to idle from pause still ends it.
         active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
         # Only fire events on transitions
-        if current_state != 'UNKNOWN' and current_state != self._last_state:
+        if not deferred and current_state != 'UNKNOWN' and current_state != self._last_state:
             if odin_state != "PAUSE":
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)

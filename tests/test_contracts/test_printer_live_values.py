@@ -121,6 +121,7 @@ def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, prot
         monkeypatch.setattr(module, "mqtt_republish" if protocol == "moonraker" else "_mqtt_republish", None)
     monitor = monitor_type(1, "Fixture", "127.0.0.1")
     # Process a steady-state report without triggering a job transition.
+    monitor._known_state_seen = True
     if protocol == "moonraker":
         monitor._prev_state = status.internal_state
     else:

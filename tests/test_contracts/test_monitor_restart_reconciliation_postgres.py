@@ -41,7 +41,7 @@ from tests.test_contracts.test_monitor_restart_reconciliation import (  # noqa: 
     test_moonraker_live_end_is_not_bounded_by_the_print_duration,
     test_moonraker_live_end_lost_to_a_transient_error_retries_too,
     test_moonraker_reprint_of_a_retained_dispatch_file_cannot_block_the_printer,
-    test_moonraker_unproven_identity_changes_nothing,
+    test_moonraker_unproven_identity_only_closes_an_unprotected_single_row,
     test_moonraker_unrelated_start_closes_a_reserved_row_with_no_claim,
     test_moonraker_unrelated_start_never_closes_an_education_owned_row,
     test_moonraker_unrelated_start_under_a_held_claim_leaves_an_unknown_row,

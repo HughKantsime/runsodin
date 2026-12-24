@@ -77,6 +77,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         self._consecutive_failures = 0
         self._last_heartbeat = 0
         self._last_state = None
+        self._active_seen = False
         self._last_filename = None
         self._last_progress = 0.0
         self._last_telemetry_insert = 0
@@ -161,13 +162,31 @@ class PrusaLinkMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         current_state = status.internal_state
         current_file = status.filename
+        if status.state == PrusaLinkState.DISCONNECTED:
+            return
         # BUSY and UNKNOWN don't say whether it was printing, so the first look lasts until a state does.
         witnessed = getattr(self, '_start_witnessed', False)
         if status.state not in (PrusaLinkState.BUSY, PrusaLinkState.UNKNOWN):
             self._start_witnessed = status.state in (PrusaLinkState.IDLE, PrusaLinkState.FINISHED,
                                                      PrusaLinkState.STOPPED, PrusaLinkState.ERROR)
         first_look = not getattr(self, '_known_state_seen', False)
-        self._known_state_seen = not first_look or status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY)
+        # A pause proves activity even though it leaves the first look open for adoption.
+        if status.state in (PrusaLinkState.PRINTING, PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
+            self._active_seen = True
+        confirmed_name = None
+        unwatched = first_look and not self._active_seen
+        if unwatched and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
+            if status.state == PrusaLinkState.ERROR and status.job_id is not None:
+                from core.observed_jobs import confirmed_print_name
+                physical_job_id = f"prusalink_{status.job_id}"
+                with engine.connect() as conn:
+                    confirmed_name = confirmed_print_name(
+                        conn, self.printer_id, physical_job_id, current_file)
+            if not confirmed_name:
+                printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+        if status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY,
+                                PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
+            self._known_state_seen = not confirmed_name
 
         # Map PrusaLink states to O.D.I.N. states
         if status.state == PrusaLinkState.PRINTING:
@@ -185,9 +204,10 @@ class PrusaLinkMonitorThread(threading.Thread):
         else:
             odin_state = "IDLE"
 
-        # Only fire events on transitions
-        if current_state != self._last_state:
-            if odin_state != "PAUSE":
+        # Retry a proven end without repeating the printer error history.
+        changed = current_state != self._last_state
+        if changed or confirmed_name:
+            if changed and odin_state != "PAUSE":
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
             if odin_state == "RUNNING" and self._last_state in ('PAUSED','ATTENTION'):
@@ -231,24 +251,35 @@ class PrusaLinkMonitorThread(threading.Thread):
                     status_printer = printer_info.get('status_printer', {})
                     if isinstance(status_printer, dict) and status_printer.get('message'):
                         error_msg = status_printer['message']
-                printer_events.on_print_failed(
-                    self.printer_id,
-                    current_file or self._last_filename or "Unknown",
-                    error_msg,
-                )
-                threading.Thread(target=self._try_dispatch, daemon=True).start()
-                # Record error in hms_error_history for tracking
-                try:
-                    printer_events.record_error(
+                if not unwatched or confirmed_name:
+                    printer_events.on_print_failed(
                         self.printer_id,
-                        error_code=f"PRUSALINK_{current_state}",
-                        error_message=error_msg,
-                        source="prusalink",
-                        severity="error",
-                        history=True,
+                        confirmed_name or current_file or self._last_filename or "Unknown",
+                        error_msg,
                     )
-                except Exception as e:
-                    log.debug(f"Failed to record PrusaLink error: {e}")
+                    if confirmed_name:
+                        from core.observed_jobs import proven_end_pending
+                        with engine.connect() as conn:
+                            still_running = confirmed_print_name(
+                                conn, self.printer_id, physical_job_id, current_file) is not None
+                        self._known_state_seen = not proven_end_pending(
+                            self, still_running,
+                            lambda: printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True))
+                    if self._known_state_seen:
+                        threading.Thread(target=self._try_dispatch, daemon=True).start()
+                # Record error in hms_error_history for tracking
+                if changed:
+                    try:
+                        printer_events.record_error(
+                            self.printer_id,
+                            error_code=f"PRUSALINK_{current_state}",
+                            error_message=error_msg,
+                            source="prusalink",
+                            severity="error",
+                            history=True,
+                        )
+                    except Exception as e:
+                        log.debug(f"Failed to record PrusaLink error: {e}")
             elif odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 

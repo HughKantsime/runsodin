@@ -216,6 +216,7 @@ def test_actual_valid_status_restores_offline_before_normal_heartbeat_throttle(o
     if hasattr(module,'_mqtt_republish'):monkeypatch.setattr(module,'_mqtt_republish',publisher)
     if hasattr(module,'mqtt_republish'):monkeypatch.setattr(module,'mqtt_republish',publisher)
     offline_store.execute(text("UPDATE printers SET gcode_state='OFFLINE',print_stage='Offline' WHERE id=199"));offline_store.commit()
+    monitor._known_state_seen=True  # Recovering a previously observed idle printer.
     monitor._marked_offline=True;monitor._last_heartbeat=2000
     client,issue=token_client;client.app.include_router(routes_crud.router)
     headers=issue(['read:printers'])
@@ -324,6 +325,7 @@ def test_elegoo_retired_socket_status_cannot_overwrite_new_connection(offline_st
     monkeypatch.setattr(module,'ws_push',lambda *a,**kw:None)
     monkeypatch.setattr(module,'_mqtt_republish',None)
     monitor=module.ElegooMonitorThread(199,'Synthetic','127.0.0.1');monitor._last_state='IDLE'
+    monitor._known_state_seen=True
     import modules.notifications.event_dispatcher as printer_events
     starts=[]
     monkeypatch.setattr(printer_events,'on_print_start',lambda *a,**kw:starts.append(True))

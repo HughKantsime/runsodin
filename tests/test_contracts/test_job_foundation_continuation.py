@@ -350,12 +350,19 @@ def test_elegoo_idle_on_start_does_not_fail_running_job(monkeypatch,previous,exp
     from modules.printers.monitors import elegoo_monitor as elegoo
     from modules.notifications import event_dispatcher
     calls=[]
+    recover = Mock()
+    monkeypatch.setattr(event_dispatcher, 'reconcile_unconfirmed_end', recover)
     monkeypatch.setattr(event_dispatcher,'on_print_failed',lambda *a:calls.append('failed'))
     monkeypatch.setattr(elegoo,'ws_push',lambda *a:None)
     monkeypatch.setattr(elegoo,'_mqtt_republish',None)
     monitor=elegoo.ElegooMonitorThread(1,'Printer','192.0.2.1')
     monitor._last_state=previous
+    monitor._known_state_seen = previous is not None
     monitor._last_heartbeat=time.time()
     monitor._last_ams_env=time.time()
     monitor._process_status(SimpleNamespace(internal_state='IDLE',filename=None,progress_percent=0))
     assert calls==expected
+    if previous is None:
+        recover.assert_called_once_with(1, None, unknown=True)
+    else:
+        recover.assert_not_called()

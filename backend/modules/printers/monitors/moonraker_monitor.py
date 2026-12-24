@@ -106,6 +106,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._unwatched_row = None
         self._first_look = None
         self._first_look_open = True
+        self._known_state_seen = False
+        self._startup_idle_seen = False
         self._last_telemetry_insert = 0.0
         self._last_slot_sync = 0.0
         self._last_env_telemetry = 0.0
@@ -188,6 +190,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 self._consecutive_failures = 0
             except Exception as e:
                 interrupt(self)
+                self._startup_idle_seen = False
                 # A failed poll never refreshes the heartbeat; OFFLINE is
                 # persisted only after MAX_CONSECUTIVE_FAILURES in a row.
                 self._consecutive_failures = getattr(self, '_consecutive_failures', 0) + 1
@@ -255,6 +258,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             self._last_filename = ""
             self._prev_state = None
             self._first_look = None
+            # Reopen history recovery without repeating a resolved startup check.
+            self._startup_idle_seen = False
             self._first_look_open = True
 
     # ==================== Status Processing ====================
@@ -268,11 +273,12 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             filename = self._last_filename
             terminal = self._prev_state in ('RUNNING', 'PAUSE') and status.internal_state in ('IDLE', 'FAILED')
             raw_state = getattr(status, 'raw_print_state', None)
+            raw_terminal = raw_state in ('complete', 'cancelled', 'error')
             first_poll = self._prev_state is None
             # First look after a restart or reconnect, and the print is already over. The first look
             # lasts through states that don't say whether it was printing: some firmware reports
             # standby or stopping for a moment before complete or cancelled.
-            ended_unwatched = (raw_state in ('complete', 'cancelled', 'error') and getattr(self, '_first_look_open', first_poll)
+            ended_unwatched = (raw_terminal and getattr(self, '_first_look_open', first_poll)
                                and not tracked and bool(status.filename))
             # Its end failed to commit: a retry still places history by the row, not by now.
             retrying_unwatched = terminal and tracked and tracked == getattr(self, '_unwatched_row', None)
@@ -287,10 +293,25 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             if self._retired or self._current_job_db_id != tracked:
                 return
             retry = ended_unwatched and not self._adopt_unwatched_end(status, history)
+            # Unlike terminal history recovery, this check is once per monitor, not per reconnect.
+            # One standby can precede the real result. An unmatched terminal report can
+            # persist until the next print, so it settles the startup check immediately.
+            idle = status.internal_state == 'IDLE' and not raw_terminal
+            if self._current_job_db_id:
+                self._known_state_seen = True
+            elif (not retry and not self._known_state_seen
+                  and (raw_terminal or status.internal_state == 'FAILED' or (idle and self._startup_idle_seen))):
+                from modules.notifications.services import monitor_events
+                monitor_events().reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+                self._known_state_seen = True
+            self._startup_idle_seen = idle
             self._process_status_locked(status, history=history)
+            # A cold S1 prep report can say printing or paused without starting a job.
+            if self._current_job_db_id:
+                self._known_state_seen = True
             if retry:
                 self._prev_state = None
-            elif raw_state in ('printing', 'paused', 'complete', 'cancelled', 'error'):
+            elif self._current_job_db_id or raw_terminal:
                 self._first_look_open = False
 
     def _note_first_look(self):

@@ -167,6 +167,8 @@ class OctoPrintMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
         # ----------------------------------------------------------
+        if status.state == OctoPrintState.DISCONNECTED:
+            return
         if status.state in (OctoPrintState.OFFLINE, OctoPrintState.UNKNOWN):
             gstate = status.internal_state
             self._start_witnessed = False
@@ -187,6 +189,8 @@ class OctoPrintMonitorThread(threading.Thread):
         witnessed = getattr(self, '_start_witnessed', False)
         self._start_witnessed = current_state in ('IDLE', 'ERROR')
         first_look = not getattr(self, '_known_state_seen', False)
+        if first_look and current_state in ('IDLE', 'ERROR'):
+            printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
         odin_state = _ODIN_STATE.get(current_state, "IDLE")
         remaining_min = status.time_remaining // 60 if status.time_remaining else None
 
