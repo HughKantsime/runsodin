@@ -411,6 +411,39 @@ def inspect_single_source_ams(payload: bytes, plate_index: int = 0) -> VerifiedS
     return VerifiedSingleSource(verified.plate_index, source.source_index, source.material, source.extruder)
 
 
+def _real_filament_count(settings, total, is_h3c):
+    """Studio appends virtual colours to the project and header, never to the tools."""
+    flags = settings.get('filament_is_mixed', ['0'])
+    if (not isinstance(flags, list) or not flags
+            or any(type(v) not in (str, int) or v not in ('0', '1', 0, 1) for v in flags)):
+        raise ValueError
+    has_mix = '1' in flags or 1 in flags
+    if not is_h3c and (total > 16 or has_mix):
+        raise _SourceRefusal('colour-mix slices are verified for the H3C only')
+    # Ordinary Studio projects can have a single default "0" for many filaments.
+    if not has_mix:
+        if total > 16:
+            raise ValueError
+        return total
+
+    if total > 64 or len(flags) != total:
+        raise ValueError
+    real = next(i for i, flag in enumerate(flags) if flag in ('1', 1))
+    components = settings.get('filament_mixed_components')
+    if (not 1 <= real <= 16 or any(flag in ('0', 0) for flag in flags[real:])
+            or not isinstance(components, list) or len(components) != total
+            or any(value != '' for value in components[:real])):
+        raise ValueError
+    real_ids = {str(i) for i in range(1, real + 1)}
+    for value in components[real:]:
+        if not isinstance(value, str):
+            raise ValueError
+        ids = set(value.split(','))
+        if len(ids) < 2 or not ids <= real_ids:
+            raise ValueError
+    return real
+
+
 def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=False, allow_multiple_plates=False) -> VerifiedSources:
     """Refuse ambiguous/unsupported sources; never infer metadata array order."""
     refusal = 'Unverifiable source mapping'
@@ -492,10 +525,13 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                         raise ValueError(refusal)
             settings = json.loads(read('Metadata/project_settings.config', MAX_XML_BYTES))
             materials = settings.get('filament_type') if isinstance(settings, dict) else None
-            if not isinstance(materials, list) or not max(used) < len(materials) <= 16:
+            if not isinstance(materials, list):
+                raise ValueError(refusal)
+            is_h3c = settings.get('printer_model') in ('H3C', 'Bambu Lab H3C')
+            if max(used) >= _real_filament_count(settings, len(materials), is_h3c):
                 raise ValueError(refusal)
             rack = settings.get('printer_model') in ('Bambu Lab H2C', 'H2C')
-            h3c = RackPlate(settings, selected, by_source) if settings.get('printer_model') in ('H3C', 'Bambu Lab H3C') else None
+            h3c = RackPlate(settings, selected, by_source) if is_h3c else None
             proof = PlateExtruders(settings, selected, used) if not h3c and requires_extruder_proof(settings) else None
             support_flags = settings.get('filament_is_support')
             sources = []
@@ -543,7 +579,7 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                     header = re.fullmatch(r'\s*;\s*filament_type\s*=\s*(.*?)\s*', line)
                     if header:
                         header_materials = header.group(1).split(';')
-                        if not 1 <= len(header_materials) <= 16:
+                        if len(header_materials) != len(materials):
                             raise ValueError(refusal)
                         if headers:
                             raise ValueError(refusal)

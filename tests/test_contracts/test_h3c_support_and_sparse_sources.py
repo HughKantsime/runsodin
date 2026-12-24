@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.ams_mapping import validate_for_printer
-from core.ams_source_inspection import inspect_ams_sources, inspect_single_source_ams
+from core.ams_source_inspection import _SourceRefusal, inspect_ams_sources, inspect_single_source_ams
 from core.h3c_plate import RackPlateError
 from core.print_payload import (
     MappingMaterialMismatch,
@@ -20,8 +20,11 @@ from core.print_payload import (
     validate_mapping,
 )
 from modules.jobs.scheduler_materials import loaded_materials, needed_materials
+from modules.printers.dispatch_ams_gate import preflight_ams_source
 from modules.printers.models import Printer
 from modules.printers.nozzle_capability import installed_nozzles
+from tests.test_contracts.test_api_token_delegation_behavior import token_client  # noqa: F401
+from tests.test_contracts.test_cert_C_models import library, _upload  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
 
 
@@ -39,12 +42,25 @@ def _build_h3c_support_slice(
     startup_queries=('M620 T0', 'M620 T3'),
     source5_extra=(';prime_tower_interface', 'M620.13 W0 L20 T240 R0.0', ';prime_tower_interface'),
     after_first_block=(),
+    used_sources=(2, 3, 5),
+    material_count=8,
+    project_fields=None,
+    header_types=None,
 ):
-    """Copy committed h3c-studio-sent.3mf and edit text members to a 3-filament slice (sources 3, 4, 6)."""
+    """Use the Studio fixture's layout with synthetic plate, project and command data."""
     out = io.BytesIO()
-    used_sources = (2, 3, 5)  # 0-based indices for filaments 3, 4, 6 (filament 1 unused)
-    groups = {2: 2, 3: 1, 5: 0}
+    groups = dict(zip(used_sources, reversed(range(len(used_sources)))))
     colors = {2: '#FFFFFF', 3: '#000000', 5: '#C0C0C0'}
+    extra_commands = []
+    for idx in used_sources:
+        colors.setdefault(idx, f'#{(idx + 1) * 0x101010:06X}')
+        if idx != 2:
+            extra_commands.append(f'M620 S{idx}A')
+            if idx == 5:
+                extra_commands.extend(source5_extra)
+            extra_commands.extend([f'T{idx}', f'M621 S{idx}A', f'M620.6 I{idx} H-1 W1'])
+    types = ['PLA'] * material_count
+    types[5] = project_type
 
     with ZipFile(STUDIO) as src, ZipFile(out, 'w') as dst:
         gcode_bytes = None
@@ -65,6 +81,9 @@ def _build_h3c_support_slice(
                         nozzle_diameter='0.40', volume_type='Standard',
                         used_for_object='true', used_for_support='true' if idx == 5 else 'false',
                     )
+                for idx, flag in enumerate((project_fields or {}).get('filament_is_mixed', [])):
+                    if flag in ('1', 1):
+                        ElementTree.SubElement(plate, 'mixed_filament', id=str(idx + 1))
                 for group in sorted(groups.values()):
                     ElementTree.SubElement(
                         plate, 'nozzle',
@@ -73,11 +92,13 @@ def _build_h3c_support_slice(
                 data = ElementTree.tostring(root, encoding='utf-8', xml_declaration=True)
             elif member == 'Metadata/project_settings.config':
                 settings = json.loads(data)
-                types = ['PLA'] * 8
-                types[5] = project_type
                 settings['filament_type'] = types
+                if project_fields is not None:
+                    settings.pop('filament_is_mixed', None)
+                    settings.pop('filament_mixed_components', None)
+                    settings.update(project_fields)
                 if include_support_field:
-                    flags = ['0'] * 8
+                    flags = ['0'] * material_count
                     flags[5] = support_flag
                     settings['filament_is_support'] = flags
                 else:
@@ -89,10 +110,9 @@ def _build_h3c_support_slice(
                 plate_json['filament_colors'] = [colors[idx] for idx in used_sources]
                 data = json.dumps(plate_json).encode('utf-8')
             elif member == 'Metadata/plate_1.gcode':
-                header_types = ';'.join('PLA' if i != 5 else project_type for i in range(8))
                 lines = [
                     '; extruder_nozzle_count = 9',
-                    f'; filament_type = {header_types}',
+                    '; filament_type = ' + ';'.join(types if header_types is None else header_types),
                     '; printer_model = Bambu Lab H3C',
                     'M620.29 P ; print nozzle info',
                     'M620 M ; enable remap',
@@ -107,15 +127,7 @@ def _build_h3c_support_slice(
                     'M621 S2A',
                     'M620.6 I2 H-1 W1',
                     *after_first_block,
-                    'M620 S3A',
-                    'T3',
-                    'M621 S3A',
-                    'M620.6 I3 H-1 W1',
-                    'M620 S5A',
-                    *source5_extra,
-                    'T5',
-                    'M621 S5A',
-                    'M620.6 I5 H-1 W1',
+                    *extra_commands,
                     'M620 S65535',
                     'T65535',
                     'M621 S65535',
@@ -128,6 +140,96 @@ def _build_h3c_support_slice(
         assert gcode_bytes is not None
         dst.writestr('Metadata/plate_1.gcode.md5', hashlib.md5(gcode_bytes).hexdigest().upper())
     return out.getvalue()
+
+
+def _mixed_slice(real=9, mixes=17, *, overrides=None, **kwargs):
+    fields = {}
+    if mixes:
+        fields = dict(filament_is_mixed=['0'] * real + ['1'] * mixes,
+                      filament_mixed_components=[''] * real + ['5,7,3'] * mixes,
+                      enable_mixed_color_sublayer=1)
+    fields.update(overrides or {})
+    return _build_h3c_support_slice(used_sources=(0, 2, 4, 5, 6, 8), material_count=real + mixes,
+                                    project_fields=fields, **kwargs)
+
+
+def test_h3c_mixed_colours_keep_only_the_real_plate_sources():
+    plain = inspect_ams_sources(_mixed_slice(mixes=0))
+    assert [(s.source_index + 1, s.material) for s in plain.sources] == [
+        (1, 'PLA'), (3, 'PLA'), (5, 'PLA'), (6, 'PLA-S'), (7, 'PLA'), (9, 'PLA')]
+    assert inspect_ams_sources(_mixed_slice(mixes=4)) == plain
+    assert inspect_ams_sources(_mixed_slice()) == plain
+    assert inspect_ams_sources(_mixed_slice(overrides={
+        'printer_model': 'H3C', 'filament_is_mixed': [0] * 9 + [1] * 17})) == plain
+
+
+@pytest.mark.parametrize('overrides', [
+    {'filament_is_mixed': ['0'] * 9 + ['1', '0', '1', '1']},
+    {'filament_is_mixed': ['0'] * 9 + ['1'] * 3},
+    *[{'filament_is_mixed': ['0'] * 9 + ['1'] * 3 + [bad]} for bad in ('2', True, 1.0)],
+    {'filament_mixed_components': None},
+    {'filament_mixed_components': [''] * 9 + ['1,3'] * 3},
+    {'filament_mixed_components': ['1,3'] + [''] * 8 + ['1,3'] * 4},
+    *[{'filament_mixed_components': [''] * 9 + ['1,3'] * 3 + [bad]}
+      for bad in ('5', '5,5', '1,10', '1,14', '1,0', '1,,3', '1,3x', 3)],
+])
+def test_h3c_mixed_metadata_refused_even_in_small_projects(overrides):
+    with pytest.raises(ValueError, match='^Unverifiable source mapping$'):
+        inspect_ams_sources(_mixed_slice(mixes=4, overrides=overrides))
+
+
+def test_h3c_mixed_entry_cannot_be_a_plate_filament_or_tool():
+    # Filament 9 agrees across the plate, JSON and commands, but is a mix.
+    with pytest.raises(ValueError, match='^Unverifiable source mapping$'):
+        inspect_ams_sources(_mixed_slice(real=8, mixes=5))
+    with pytest.raises(RackPlateError, match='unsupported tool change'):
+        inspect_ams_sources(_mixed_slice(after_first_block=('T9',)))
+
+
+def test_h3c_mixed_project_and_header_limits():
+    plain = inspect_ams_sources(_mixed_slice(mixes=0))
+    assert inspect_ams_sources(_mixed_slice(real=16, mixes=48)) == plain
+    for invalid in (
+        _mixed_slice(real=16, mixes=49), _mixed_slice(real=17, mixes=1),
+        _mixed_slice(real=17, mixes=0),
+        _mixed_slice(real=17, mixes=0, overrides={'filament_is_mixed': ['0'] * 17}),
+        _mixed_slice(header_types=['PLA'] * 25), _mixed_slice(header_types=['PLA'] * 27),
+        _mixed_slice(header_types=['PLA'] * 25 + ['PETG']),
+    ):
+        with pytest.raises(ValueError, match='^Unverifiable source mapping$'):
+            inspect_ams_sources(invalid)
+
+
+@pytest.mark.parametrize('real,mixes', [(9, 4), (9, 17), (17, 0)])
+def test_colour_mix_refusal_names_h3c_on_other_models(real, mixes):
+    with pytest.raises(_SourceRefusal, match='^colour-mix slices are verified for the H3C only$'):
+        inspect_ams_sources(_mixed_slice(real, mixes, overrides={'printer_model': 'Bambu Lab H2D'}))
+
+
+def test_schedule_h3c_mixed_colours(library, review_db):
+    client, issue = library
+    positions = (1, 3, 5, 6, 7, 9)
+    tools = [dict(side='rack', position=i, present=True, diameter=0.4, type='HS') for i in positions]
+    review_db.add(Printer(id=911, org_id=1, name='Support rack', model='H3C', api_type='bambu', installed_nozzles=tools))
+    review_db.flush()
+    for slot in positions:
+        review_db.execute(text('INSERT INTO filament_slots(printer_id,slot_number,filament_type) '
+                               'VALUES(911,:slot,:material)'),
+                          {'slot': slot, 'material': 'PLA_SUPPORT' if slot == 6 else 'PLA'})
+    review_db.commit()
+    upload = _upload(client, issue(['write:models']), _mixed_slice(), name='Mixed colours.3mf')
+    assert [f['slot'] for f in upload['filaments']] == list(positions)
+    mapping = [dict(source_slot=i, target_slot=i) for i in positions]
+    response = client.post(f"/print-files/{upload['id']}/schedule?printer_id=911",
+                           headers=issue(['write:jobs']), json={'ams_mapping': mapping})
+    assert response.status_code == 200, response.text
+    job = review_db.execute(text('SELECT ams_mapping, plate_index, payload_sha256 FROM jobs WHERE id=:id'),
+                            {'id': response.json()['job_id']}).mappings().one()
+    vector = json.loads(job['ams_mapping'])
+    assert vector == [0, -1, 2, -1, 4, 5, 6, -1, 8]
+    path = review_db.execute(text('SELECT stored_path FROM print_files WHERE id=:id'), {'id': upload['id']}).scalar_one()
+    facts = preflight_ams_source(job, mapping=vector, staged_path=path, payload_sha256=job['payload_sha256'], h3c=True)
+    assert [s['source_index'] + 1 for s in facts['sources']] == list(positions)
 
 
 def _build_x1c_support_slice(*, summary_type='PLA-S', support_flag='1', header_type='PLA'):
