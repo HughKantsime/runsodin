@@ -208,7 +208,9 @@ def test_correction_namespace_is_not_attempt_data_or_shared_diagnostics(client, 
     assert mark(client).status_code == 200
     run = sqlalchemy_runner(review_db)
     assert attempt_seq(run, 901) == 0 and attempt_starts(run, 901) == {}
-    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **k: 'Synthetic test')
+    # The bundle asks for text; the standard library's own callers (platform on macOS) expect bytes.
+    monkeypatch.setattr(subprocess, 'check_output',
+                        lambda *a, **k: 'Synthetic test' if k.get('text') else b'Synthetic test')
     monkeypatch.setattr(diagnostics, '_read_tail', lambda *a: [])
     response = routes_admin._download_support_bundle(user={'id': 3, 'role': 'admin', 'group_id': None}, db=review_db)
     async def body():

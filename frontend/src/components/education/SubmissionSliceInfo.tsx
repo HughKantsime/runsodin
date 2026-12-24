@@ -19,7 +19,7 @@ export default function SubmissionSliceInfo({ id, revision, printerId, orgId, au
   if (printerId) params.set('printer_id', String(printerId))
   if (orgId) params.set('org_id', String(orgId))
   const query = useQuery({ queryKey: ['education-slice-info', audience, id, revision, printerId, orgId],
-    queryFn: () => fetchAPI<Slice>(`/education/submissions/${id}/slice-info${params.size ? `?${params}` : ''}`) })
+    queryFn: () => fetchAPI<Slice>(`/education/submissions/${id}/slice-info${params.toString() ? `?${params}` : ''}`) })
   if (query.isLoading) return <p>{t('edu.reading_verified_slice_metadata')}</p>
   if (!query.data) return <p role="status">{t('edu.slice_metadata_unavailable')} {query.error?.message}</p>
   const data = query.data
