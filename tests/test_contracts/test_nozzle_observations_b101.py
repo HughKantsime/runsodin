@@ -7,7 +7,52 @@ from types import SimpleNamespace
 import pytest
 
 from modules.printers.monitors import nozzle_observations
-from modules.printers.nozzle_capability import display_nozzles
+from modules.printers.nozzle_capability import display_nozzles, known_nozzle_misfit
+
+
+@pytest.mark.parametrize("required", [None, 0, -1, True, "unknown", "nan", "inf"])
+def test_missing_or_invalid_file_nozzle_never_excludes(required):
+    assert known_nozzle_misfit(required, {"installed_nozzles": [{"diameter": 0.6}]}) is None
+
+
+@pytest.mark.parametrize("reported", [None, [], {}, "broken", "null", "{}", 1, [{"side": "rack", "diameter": 0.6}],
+                                      [{"diameter": 0.6}, None], [{"diameter": 0.6}, {"diameter": None}],
+                                      [{"diameter": 0.6}, {"diameter": 0.8, "present": False}]])
+def test_unknown_or_incomplete_report_never_uses_configured_diameter(reported):
+    printer = SimpleNamespace(installed_nozzles=reported, nozzle_diameter=0.6, api_type="moonraker")
+    assert known_nozzle_misfit(0.4, printer) is None
+
+
+@pytest.mark.parametrize("diameter,expected", [(0.4, None), (0.4005, None), (0.405, "0.405"), (0.6, "0.6")])
+def test_fixed_nozzle_uses_dispatch_tolerance(diameter, expected):
+    rows = [{"side": "single", "diameter": diameter, "present": True}, {"side": "rack", "diameter": 0.4}]
+    assert known_nozzle_misfit(0.4, {"model": "P1S", "installed_nozzles": json.dumps(rows)}) == expected
+
+
+@pytest.mark.parametrize("right,expected", [(None, None), (0.6, "0.6"), (0.4, None)])
+def test_dual_model_needs_a_report_for_each_extruder(right, expected):
+    from modules.printers.models import Printer
+    rows = [{"extruder": 1, "side": "left", "diameter": 0.6}]
+    if right is not None:
+        rows.append({"extruder": 0, "side": "right", "diameter": right})
+    printer = Printer(machine_type="O1D", model="P1S", installed_nozzles=rows)
+    assert known_nozzle_misfit(0.4, printer) == expected
+    assert known_nozzle_misfit(0.4, {"model": "H2D", "installed_nozzles": json.dumps(rows)}) == expected
+
+
+def test_duplicate_extruder_does_not_complete_a_dual_report():
+    rows = [{"extruder": 1, "diameter": 0.6}] * 2
+    assert known_nozzle_misfit(0.4, {"machine_type": "H2D", "installed_nozzles": rows}) is None
+    assert known_nozzle_misfit(0.4, {"machine_type": "P1S", "installed_nozzles": rows[:1]}) == "0.6"
+
+
+def test_either_fixed_nozzle_can_fit_but_rack_selection_is_left_to_dispatch():
+    printer = SimpleNamespace(model="H2D", installed_nozzles=[
+        {"side": "left", "diameter": 0.6}, {"side": "right", "diameter": 0.4}])
+    assert known_nozzle_misfit(0.4, printer) is None
+    assert known_nozzle_misfit(0.8, printer) == "0.4, 0.6"
+    printer.model = "H3C"
+    assert known_nozzle_misfit(0.8, printer) is None
 
 
 def _make_db(installed_nozzles_raw, *, model="H3C", machine_type="H3C", slot_count=9):

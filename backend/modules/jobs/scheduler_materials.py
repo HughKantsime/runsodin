@@ -228,6 +228,10 @@ class MaterialPlan:
         self._passed.add(job_id)
         return False
 
+    def refused_any(self, job_id: int) -> bool:
+        """Whether material routing ruled out at least one printer for this job."""
+        return job_id in self._refused
+
     def bonus(self, job_id: int, printer_id: int) -> int:
         """``prefer`` only: score for the share of needed materials the printer has."""
         if self.mode != PREFER:

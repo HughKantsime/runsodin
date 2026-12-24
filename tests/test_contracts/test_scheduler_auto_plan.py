@@ -1,5 +1,6 @@
 """The automatic planner uses the same guarded scheduling transaction as Run Scheduler."""
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
@@ -149,6 +150,33 @@ def test_changed_inputs_and_fallback(farm, monkeypatch):
     planner.tick(db, now + timedelta(minutes=29))
     assert run.call_count == 7
     assert db.execute(text("SELECT count(*) FROM scheduler_runs")).scalar_one() == 0
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_reported_nozzle_change_replans_before_the_retry_interval(farm):
+    from modules.jobs.auto_plan import fingerprint
+    planner, db = farm
+    db.execute(text("INSERT INTO models(id,name,org_id) VALUES(901,'Bracket',1)"))
+    db.execute(text("INSERT INTO print_files(filename,model_id,org_id,printer_model,nozzle_diameter) "
+                    "VALUES('bracket.3mf',901,1,'P1S',0.4)"))
+    db.execute(text("UPDATE jobs SET model_id=901 WHERE id=901"))
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id<>9"))
+    now = not_before.now_utc()
+
+    def report(size):
+        db.execute(text("UPDATE printers SET installed_nozzles=:rows WHERE id=9"),
+                   {"rows": json.dumps([{"side": "single", "diameter": size}])})
+        db.commit()
+
+    report(0.6)
+    planner.tick(db, now)
+    assert db.execute(text("SELECT status FROM jobs WHERE id=901")).scalar_one() == "pending"
+    before = fingerprint(db, now)
+    assert before is not None and before == planner.previous
+    report(0.4)
+    assert fingerprint(db, now) != before
+    planner.tick(db, now + timedelta(minutes=1))
+    assert db.execute(text("SELECT status,printer_id FROM jobs WHERE id=901")).one() == ("scheduled", 9)
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)

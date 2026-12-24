@@ -138,6 +138,16 @@ def test_private_printer_of_another_organization_is_never_counted_or_named(farm)
     assert {p.id for p in visible_printers(db, ADMIN)} == {9, 10, 20, 21, 22, 23, 24, 25, 27, 28}
 
 
+def test_file_fit_explains_only_otherwise_eligible_nozzle_mismatches(farm):
+    farm.db.execute(text("UPDATE printers SET installed_nozzles=:rows WHERE id IN (20,21,26,28)"),
+                    {"rows": json.dumps([{"side": "single", "diameter": 0.6}])})
+    farm.db.commit()
+    result = fit(farm.db, farm.files["x1c"])
+    assert result["count"] == 2 and names(result) == ["X1C-2", "X1C-shared"]
+    assert result["nozzle_mismatches"] == [
+        {"id": 20, "name": "X1C-1", "reason": "nozzle_mismatch", "required": "0.4", "installed": "0.6"}]
+
+
 def test_no_fit_names_the_printer_the_file_was_sliced_for(farm):
     db = farm.db
     db.execute(text('UPDATE printers SET is_active=0 WHERE id=23'))

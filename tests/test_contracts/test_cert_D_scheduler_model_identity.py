@@ -5,10 +5,11 @@ real Scheduler.run against a fleet with one printer per known model (friendly na
 auto-detect stores them). The file must land only on its own model; unknown/unsourced codes
 never land on any printer with a known model.
 """
+import json
 import pytest
 from sqlalchemy import text
 
-from tests.test_contracts.test_cert_D_jobsB_scheduler import fleet, run, rows  # noqa: F401
+from tests.test_contracts.test_cert_D_jobsB_scheduler import START, add_job, fleet, run, rows  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
 
 from modules.printers.printer_models import BAMBU_MODEL_IDS as _IDS  # noqa: E402
@@ -35,6 +36,67 @@ def _job_for_file(db, code, job_id=900, model_id=900):
                {'id': job_id, 'n': f'File {code}', 'm': model_id})
     db.commit()
     return job_id
+
+
+def _report(db, printer, diameter):
+    db.execute(text("UPDATE printers SET installed_nozzles=:rows WHERE id=:id"),
+               {"rows": json.dumps([{"side": "single", "extruder": 0, "diameter": diameter, "present": True}]),
+                "id": printer})
+    db.commit()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_selected_files_nozzle_wins_even_when_another_printer_is_free_first(fleet, busy):
+    _fleet(fleet, {31: "P1S", 32: "P1S"})
+    _report(fleet, 31, 0.6)
+    _report(fleet, 32, 0.4)
+    _job_for_file(fleet, "P1S")
+    fleet.execute(text("UPDATE print_files SET nozzle_diameter=0.4 WHERE model_id=900"))
+    fleet.execute(text("UPDATE jobs SET print_file_id=(SELECT id FROM print_files WHERE model_id=900) WHERE id=900"))
+    fleet.execute(text("INSERT INTO print_files(filename,model_id,printer_model,nozzle_diameter,org_id) "
+                       "VALUES('newer.3mf',900,'P1S',0.6,1)"))
+    fleet.commit()
+    if busy:
+        add_job(fleet, 901, printer=32, status="scheduled", start=START, hours=3)
+    run(fleet)
+    assert rows(fleet, [900])[900][:2] == ("scheduled", 32)
+
+
+@pytest.mark.parametrize("case", ["missing_file_size", "unknown_printer", "pin", "bound_upload"])
+def test_placement_still_allows_unknown_sizes_and_fixed_destinations(fleet, case):
+    from core.print_file_binding import bind_file
+    _fleet(fleet, {31: "P1S"})
+    _job_for_file(fleet, "P1S")
+    if case != "unknown_printer":
+        _report(fleet, 31, 0.6)
+    if case != "missing_file_size":
+        fleet.execute(text("UPDATE print_files SET nozzle_diameter=0.4 WHERE model_id=900"))
+    if case == "pin":
+        fleet.execute(text("UPDATE jobs SET target_filter='31' WHERE id=900"))
+    if case == "bound_upload":
+        bind_file(fleet, fleet.execute(text("SELECT id FROM print_files WHERE model_id=900")).scalar_one(), 31)
+    fleet.commit()
+    run(fleet)
+    assert rows(fleet, [900])[900][:2] == ("scheduled", 31)
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_nozzle_skip_only_when_no_matching_printer_passes(fleet, matching):
+    _fleet(fleet, {31: "P1S", 32: "P1S" if matching else "X1C"})
+    _report(fleet, 31, 0.6)
+    _report(fleet, 32, 0.4)
+    _job_for_file(fleet, "P1S")
+    fleet.execute(text("UPDATE print_files SET nozzle_diameter=0.4 WHERE model_id=900"))
+    if matching:
+        fleet.execute(text("UPDATE jobs SET duration_hours=72 WHERE id=900"))
+    fleet.commit()
+    result = run(fleet)
+    assert rows(fleet, [900])[900][:2] == ("pending", None)
+    meta = fleet.execute(text("SELECT metadata_json FROM alerts WHERE job_id=900 AND alert_type='queue_skipped'")).scalar_one()
+    assert json.loads(meta)["reason"] == ("no_fit" if matching else "nozzle_mismatch")
+    if not matching:
+        assert "nozzle" in result.waiting_reasons[900]
+        assert any("0.4 mm" in error and "0.6 mm" in error for error in result.errors)
 
 
 @pytest.mark.parametrize('code', sorted(__import__('modules.printers.printer_models', fromlist=['x']).BAMBU_MODEL_IDS))

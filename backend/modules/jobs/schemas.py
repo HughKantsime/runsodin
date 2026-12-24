@@ -158,12 +158,15 @@ class WaitingReason(BaseModel):
     # The printer to open, only when the caller may read it.
     printer_id: Optional[int] = None
     ahead: Optional[int] = None
+    nozzle: Optional[dict[str, str]] = None
 
     @model_serializer(mode='wrap')
     def serialize_waiting_reason(self, handler):
         result = handler(self)
         if not self.ahead:
             result.pop('ahead', None)
+        if self.nozzle is None:
+            result.pop('nozzle', None)
         return result
 
 

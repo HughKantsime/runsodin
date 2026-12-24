@@ -18,7 +18,7 @@ from modules.printers.printer_models import (
 )
 from modules.printers.rack_filament import external_filament, external_readings, with_external_readings
 from modules.printers.h3c_mapping import rack_preview, material_refusal as rack_material_refusal
-from modules.printers.nozzle_capability import rack_tool_refusal
+from modules.printers.nozzle_capability import known_nozzle_misfit, rack_tool_refusal
 from modules.printers.education_compatibility import evaluate_education_compatibility
 from modules.printers.support_levels import (
     CC2_DISPATCH_REFUSAL, enrich_response_opt_ins,
