@@ -239,6 +239,9 @@ def test_non_bambu_camera_destination_policy(cert_app, review_db, configs, resol
     create = {"name": "Destination policy", "api_type": kind}
     if kind == "elegoo_cc2":
         create["api_key"] = "fixture-serial|fixture-code"
+    if kind == "raise3d":
+        # A Raise3D printer cannot be saved without its address and access password.
+        create.update(api_host="192.0.2.50", api_key="sample")
     created = cert_app.post("/printers", headers=headers, json=create)
     assert created.status_code == 201
     pid = created.json()["id"]
