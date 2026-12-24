@@ -5,9 +5,8 @@ from fastapi import HTTPException
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.attributes import set_committed_value
 
-from core.base import slot_filament_value
 from core.display_json import display_object, display_tray_state
-from core.material_identity import ace_slot_label, canonical_reported_material
+from core.material_identity import canonical_reported_material
 from core.rbac import check_org_access, check_org_write, require_org_write
 from modules.inventory.models import FilamentLibrary, Spool
 from modules.inventory.catalogue import catalogue_key
@@ -37,12 +36,8 @@ def reported_slot(slot):
         material = fact.get('type')
         # An unusable report (e.g. a moving slot) can leave an older row in place.
         if (printer.api_type == 'anycubic_lan' or fact.get('usable') is not True
-                or not isinstance(material, str) or not material):
+                or not isinstance(material, str) or not material or slot.edited_at is None):
             return material, fact.get('color_hex')
-        # Sync stores the colour verbatim, but the slot enum can lose material detail.
-        # Keep the exact ACE label unless the saved material was corrected.
-        if slot.filament_type == slot_filament_value(ace_slot_label(material)):
-            return material, slot.color_hex
     return getattr(slot.filament_type, 'value', slot.filament_type), slot.color_hex
 
 

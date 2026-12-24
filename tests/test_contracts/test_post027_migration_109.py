@@ -16,7 +16,7 @@ migration = import_module("core.schema.migrations.109_printer_pause_log")
 def through_108(engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.110_slot_reports") and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
         assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:108-system-alert-type"
@@ -33,9 +33,9 @@ def test_pause_schema(native_engine, monkeypatch, upgrade):
             db.exec_driver_sql("INSERT INTO print_jobs(printer_id,status,started_at) VALUES(301,'running',CURRENT_TIMESTAMP)")
     first = bootstrap.bootstrap_database(engine)
     if upgrade:
-        assert first["applied"] == [migration.MIGRATION_ID]
+        assert first["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports"]
     else:
-        assert first["applied"][-2:] == [migration.MIGRATION_ID, "orm-baseline:1"]
+        assert first["applied"][-3:] == [migration.MIGRATION_ID, "python:110-slot-reports", "orm-baseline:1"]
     with engine.begin() as db:
         migration.validate(db)
         assert not db.exec_driver_sql("SELECT * FROM printer_pause_log").first()
@@ -78,7 +78,7 @@ def test_restart_before_ledger_write(native_engine, monkeypatch):
     with engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not inspect(db).has_table(migration.TABLE)
-    assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
+    assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports"]
     assert not bootstrap.bootstrap_database(engine)["applied"]
 
 

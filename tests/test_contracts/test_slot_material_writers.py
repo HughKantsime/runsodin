@@ -58,6 +58,92 @@ def test_writer_fresh_printer_serialization(review_db, monkeypatch, writer, exis
         assert slots[0]['filament_type']==expected
 
 
+@pytest.mark.parametrize('writer', ['moonraker', 'anycubic'])
+def test_slot_report_changes_and_repeats(review_db, monkeypatch, writer):
+    from modules.printers.routes_crud import update_filament_slot
+    from modules.printers.schemas import FilamentSlotUpdate
+
+    db = review_db
+    engine = db.get_bind()
+    actor = dict(id=3, role='admin', group_id=1)
+    if writer == 'moonraker':
+        from modules.printers.monitors import moonraker_monitor as module
+        monitor = object.__new__(module.MoonrakerMonitor)
+        monitor.printer_id, monitor.name = 9, 'fixture'
+
+        def report(label, rgb, empty=False):
+            monitor._sync_filament_slots([SimpleNamespace(
+                gate=0, material=label, name='', color_hex=rgb + 'FF' if rgb else None,
+                gate_status=0 if empty else 1)])
+    else:
+        from modules.printers.monitors import anycubic_lan_monitor as module
+
+        def report(label, rgb, empty=False):
+            module.sync_slots(9, [{'id': 0, 'slots': [
+                dict(index=0, type='' if empty else label, color=list(bytes.fromhex(rgb)) if rgb else None)]}])
+    monkeypatch.setattr(module, 'engine', engine)
+
+    def read():
+        with engine.connect() as conn:
+            return conn.execute(text("SELECT filament_type,color,color_hex,reported_type,reported_color_hex,"
+                                     "edited_at,loaded_at FROM filament_slots WHERE printer_id=9 AND slot_number=1")).one()
+
+    def correct():
+        db.expire_all()
+        update_filament_slot(9, 1, FilamentSlotUpdate(filament_type='ABS', color='Blue', color_hex='0000FF'), actor, db)
+        db.commit()
+        assert read().edited_at is not None
+
+    # The existing row has no report yet. The first reading after upgrade wins.
+    db.execute(text("UPDATE printers SET api_type=:api WHERE id=9"),
+               dict(api='moonraker' if writer == 'moonraker' else 'anycubic_lan'))
+    correct()
+    report('PLA-SILK', 'FFAABB')
+    assert read()[:6] == ('PLA', 'PLA-SILK', 'FFAABB', 'PLA-SILK', 'FFAABB', None)
+    correct()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE filament_slots SET loaded_at='2001-01-01 00:00:00' WHERE printer_id=9"))
+        conn.execute(text("UPDATE printers SET slot_count=4 WHERE id=9"))
+        conn.execute(text("INSERT INTO filament_slots(printer_id,slot_number,do_not_feed) VALUES(9,2,false),(9,3,true)"))
+    before = read()
+    report('PLA-SILK', 'FFAABB')
+    assert read()[:6] == before[:6]
+    with engine.connect() as conn:
+        if writer == 'moonraker':
+            assert read().loaded_at != before.loaded_at
+            assert conn.exec_driver_sql("SELECT slot_number FROM filament_slots WHERE printer_id=9 ORDER BY slot_number").scalars().all() == [1, 3]
+        else:
+            assert read().loaded_at == before.loaded_at
+            assert conn.exec_driver_sql("SELECT slot_count FROM printers WHERE id=9").scalar_one() == 1
+
+    # A different raw label may still map to the same enum.
+    report('PLA', 'FFAABB')
+    assert read()[:6] == ('PLA', 'PLA', 'FFAABB', 'PLA', 'FFAABB', None)
+    correct()
+    report('PLA', 'ABCDEF')
+    assert read()[:6] == ('PLA', 'PLA', 'ABCDEF', 'PLA', 'ABCDEF', None)
+    correct()
+    report('PLA', None)
+    assert read()[:6] == ('PLA', 'PLA', None if writer == 'moonraker' else '0000FF', 'PLA', None, None)
+    correct()
+    before = read()
+    report('PLA', None)
+    assert read()[:6] == before[:6]
+    if writer == 'moonraker':
+        # An empty gate can keep its configured material.
+        report('PLA', None, empty=True)
+        assert read()[:6] == ('PLA', 'PLA', None, 'PLA', None, None)
+    report('', None, empty=True)
+    correct()
+    report('', None, empty=True)
+    assert read()[:6] == ('empty', None, None, '' if writer == 'moonraker' else 'EMPTY', None, None)
+
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM filament_slots WHERE printer_id=9"))
+    report('pla+', 'FF1234')
+    assert read()[:6] == ('PLA', 'pla+', 'FF1234', 'pla+', 'FF1234', None)
+
+
 def _writer_violations(source):
     """Track normalized values through local SQL bindings and ORM assignments."""
     tree = ast.parse(source)

@@ -1,7 +1,7 @@
 """Printer CRUD routes — create, read, update, delete, filament slots, test-connection, bulk-update."""
 from core.base import FilamentType, slot_filament_value
 from core.printer_maintenance import enrich_maintenance
-from modules.inventory.services import assign_slot, enrich_catalogue_slots
+from modules.inventory.services import assign_slot, enrich_catalogue_slots, reported_slot
 from core.printer_live_values import enrich_live_values
 from core.printer_display_facts import enrich_printer_facts, printer_status_query, visible_printer_list_query
 
@@ -360,9 +360,7 @@ def list_filament_slots(printer_id: int, current_user: dict = Depends(require_ro
 
 @router.patch("/printers/{printer_id}/slots/{slot_number}", response_model=FilamentSlotResponse, tags=["Filament"])
 def update_filament_slot(
-    printer_id: int,
-    slot_number: int,
-    updates: FilamentSlotUpdate,
+    printer_id: int, slot_number: int, updates: FilamentSlotUpdate,
     current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
 ):
     """Update a filament slot (e.g., load new filament)."""
@@ -371,11 +369,7 @@ def update_filament_slot(
         raise HTTPException(status_code=404, detail="Printer not found")
     # Loading filament is operating the printer, not configuring it.
     require_org_write(current_user, printer.org_id, "printer", operate=True)
-    slot = db.query(FilamentSlot).filter(
-        FilamentSlot.printer_id == printer_id,
-        FilamentSlot.slot_number == slot_number,
-    ).first()
-
+    slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=slot_number).first()
     if not slot:
         raise HTTPException(status_code=404, detail="Filament slot not found")
     values = updates.model_dump(exclude_unset=True)
@@ -387,16 +381,21 @@ def update_filament_slot(
         ensure_local_filaments(printer_id)
     if 'assigned_spool_id' in values:
         assign_slot(db, slot, values.pop('assigned_spool_id'), current_user)
+    before = slot.filament_type, slot.color, slot.color_hex
+    # Until the first poll after upgrade, only the saved ACE report knows the exact type.
+    label = slot.reported_type
+    if "filament_type" in values and label is None and printer.ace_status:
+        label = reported_slot(slot)[0]
     for field, value in values.items():
         setattr(slot, field, FilamentType(slot_filament_value(value)) if field == "filament_type" else value)
-
-    if slot_fields and slot.filament_type and slot.filament_type.value == "empty":
-        slot.color = None
-        slot.color_hex = None
-        slot.spoolman_spool_id = None
+    if slot_fields and slot.filament_type == FilamentType.EMPTY:
+        slot.color = slot.color_hex = slot.spoolman_spool_id = slot.edited_at = None
         assign_slot(db, slot, None, current_user)
         slot.spool_confirmed = False
-
+    # Selecting plain PLA can narrow a PLA-SILK report even though both store as PLA.
+    elif before != (slot.filament_type, slot.color, slot.color_hex) or (
+            "filament_type" in values and slot.edited_at is None and label and str(label).upper().replace("-", "_") != slot.filament_type):
+        slot.edited_at = datetime.now(timezone.utc).replace(tzinfo=None)
     slot.loaded_at = datetime.now(timezone.utc) if slot_fields else slot.loaded_at
     db.commit()
     db.refresh(slot)

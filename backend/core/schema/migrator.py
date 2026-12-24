@@ -170,6 +170,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.107_plug_energy_source",
         "core.schema.migrations.108_system_alert_type",
         "core.schema.migrations.109_printer_pause_log",
+        "core.schema.migrations.110_slot_reports",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

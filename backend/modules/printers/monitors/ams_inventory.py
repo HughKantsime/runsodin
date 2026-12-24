@@ -314,8 +314,11 @@ def sync_ace_inventory(conn, printer_id, ace, *, overwrite=False):
         reading = _ace_slot_reading(slot)
         cleared = reading[0]
         settled = cleared or slot['status'] == 'ready'
-        existing = conn.execute(text('SELECT filament_type,color_hex,color FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
-                                dict(pid=printer_id, sn=slot['index'] + 1)).first()
+        params = dict(pid=printer_id, sn=slot['index'] + 1, reported=slot['type'], rgb=slot['color_hex'],
+                      material=slot_filament_value(ace_slot_label(slot['type'], cleared=cleared)),
+                      color=None if cleared else slot['color_hex'], label=None if cleared else slot['type'] or None)
+        existing = conn.execute(text('SELECT id FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'),
+                                params).first()
         if existing:
             if not settled:
                 continue
@@ -323,18 +326,16 @@ def sync_ace_inventory(conn, printer_id, ace, *, overwrite=False):
                 # Compare reports, not the saved row: the operator may have corrected it.
                 # loaded_at still moves: readers use it as "the printer confirmed this slot at"
                 # (completion_summary asks for a reading newer than the print's end).
-                conn.execute(text('UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP '
-                                  'WHERE printer_id=:pid AND slot_number=:sn'),
-                             dict(pid=printer_id, sn=slot['index'] + 1))
+                conn.execute(text('UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP, '
+                                  'reported_type=:reported,reported_color_hex=:rgb '
+                                  'WHERE printer_id=:pid AND slot_number=:sn'), params)
                 continue
         # A new row records the type even in motion: it does not change while the slot
         # moves, and inserting the row later would itself change the configuration key.
-        reported = ace_slot_label(slot['type'], cleared=cleared)
-        params = dict(pid=printer_id, sn=slot['index'] + 1, material=slot_filament_value(reported),
-            color=None if cleared else slot['color_hex'], label=None if cleared else slot['type'] or None)
         if existing:
-            conn.execute(text('UPDATE filament_slots SET filament_type=:material,color_hex=:color,color=:label,loaded_at=CURRENT_TIMESTAMP '
+            conn.execute(text('UPDATE filament_slots SET filament_type=:material,color_hex=:color,color=:label,loaded_at=CURRENT_TIMESTAMP, '
+                              'reported_type=:reported,reported_color_hex=:rgb,edited_at=NULL '
                               'WHERE printer_id=:pid AND slot_number=:sn'), params)
         else:
-            conn.execute(text('INSERT INTO filament_slots(printer_id,slot_number,filament_type,color_hex,color,loaded_at) '
-                              'VALUES(:pid,:sn,:material,:color,:label,CURRENT_TIMESTAMP)'), params)
+            conn.execute(text('INSERT INTO filament_slots(printer_id,slot_number,filament_type,color_hex,color,loaded_at,reported_type,reported_color_hex) '
+                              'VALUES(:pid,:sn,:material,:color,:label,CURRENT_TIMESTAMP,:reported,:rgb)'), params)

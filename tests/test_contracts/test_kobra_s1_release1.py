@@ -1,5 +1,6 @@
 """Release-1 offline contracts. Device and MQTT boundaries are always substituted."""
 import copy
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -171,14 +172,14 @@ def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory):
 
     actor = dict(id=1, role='admin', group_id=None)
     ace = parse_ace(HUB)
-    ace['slots'][0].update(type='PLA-SILK', color_hex='FF8800')
+    ace['slots'][0].update(type='PLA', color_hex='FF8800')
     with inventory.begin() as c:
         sync_ace_inventory(c, 1, ace)
-        c.execute(text("UPDATE filament_library SET material='PLA-SILK' WHERE id=1"))
+        c.execute(text("UPDATE filament_library SET material='PLA' WHERE id=1"))
         for fid, name, rgb in [(2, 'Orange', 'FF8800'), (3, 'Amber', 'FF8800'),
                                (4, 'White', 'FFFFFF'), (5, 'Snow', 'FFFFFF')]:
             c.execute(text("INSERT INTO filament_library(id,brand,name,material,color_hex,catalogue_code) "
-                           "VALUES(:id,'Fixture',:name,'PLA-SILK',:rgb,:name)"), dict(id=fid, name=name, rgb=rgb))
+                           "VALUES(:id,'Fixture',:name,'PLA',:rgb,:name)"), dict(id=fid, name=name, rgb=rgb))
     seed(inventory, 56, filament=2, color='Orange', color_hex='FF8800')
     seed(inventory, 57, filament=4, color='White', color_hex='FFFFFF')
 
@@ -208,6 +209,85 @@ def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory):
         assert get_sealed_matches(1, 1, actor, db) == []
 
 
+@pytest.mark.parametrize('edit,upgraded', [
+    (dict(filament_type='PLA'), False), (dict(filament_type='PLA'), True), (dict(color_hex='FFFFFF'), False)])
+def test_ace_catalogue_uses_saved_material_even_when_enum_is_unchanged(inventory, edit, upgraded):
+    from sqlalchemy.orm import Session
+    from modules.inventory.catalogue_slots import reported_slot, slot_catalogue
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    from modules.printers.models import FilamentSlot
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+    from modules.printers.routes_crud import update_filament_slot
+    from modules.printers.schemas import FilamentSlotUpdate
+    from tests.test_contracts.test_spool_rfid_identity import seed
+
+    actor = dict(id=1, role='admin', group_id=None)
+    ace = parse_ace(HUB)
+    ace['slots'][0].update(type='PLA-SILK', color_hex='FF8800')
+    rgb = edit.get('color_hex', 'FF8800')
+    with inventory.begin() as c:
+        sync_ace_inventory(c, 1, ace)
+        c.execute(text("INSERT INTO filament_library(id,brand,name,material,color_hex,catalogue_code) VALUES "
+                       "(2,'Fixture','Silk','PLA-SILK','FF8800','Silk'),(3,'Fixture','Plain','PLA',:rgb,'Plain')"),
+                  dict(rgb=rgb))
+    seed(inventory, 56, filament=2, color_hex='FF8800')
+    seed(inventory, 57, filament=3, color_hex=rgb)
+    with Session(inventory) as db:
+        slot = db.get(FilamentSlot, 1)
+        assert (slot.reported_type, slot.reported_color_hex, slot.edited_at) == ('PLA-SILK', 'FF8800', None)
+        assert reported_slot(slot) == ('PLA-SILK', 'FF8800')
+        assert slot_catalogue(db, slot, actor)['catalogue_name'] == 'Silk'
+        assert [s['id'] for s in get_sealed_matches(1, 1, actor, db)] == [56]
+        if upgraded:
+            db.execute(text("UPDATE filament_slots SET reported_type=NULL,reported_color_hex=NULL WHERE id=1"))
+            db.expire_all()
+        update_filament_slot(1, 1, FilamentSlotUpdate(**edit), actor, db)
+        edited = slot.edited_at
+        assert edited is not None
+        sync_ace_inventory(db.connection(), 1, ace)
+        db.expire_all()
+        assert slot.edited_at == edited
+        assert (slot.reported_type, slot.reported_color_hex) == ('PLA-SILK', 'FF8800')
+        assert reported_slot(slot) == ('PLA', rgb)
+        assert slot_catalogue(db, slot, actor)['catalogue_name'] == 'Plain'
+        assert [s['id'] for s in get_sealed_matches(1, 1, actor, db)] == [57]
+        ace['slots'][0]['color_hex'] = '112233'
+        sync_ace_inventory(db.connection(), 1, ace)
+        db.expire_all()
+        assert slot.edited_at is None
+        assert reported_slot(slot) == ('PLA-SILK', '112233')
+        update_filament_slot(1, 1, FilamentSlotUpdate(filament_type='ABS'), actor, db)
+        ace['slots'][0].update(status='empty', usable=False)
+        sync_ace_inventory(db.connection(), 1, ace)
+        db.expire_all()
+        assert slot.edited_at is None and slot.filament_type == 'empty'
+        assert reported_slot(slot) == (None, None)
+
+
+def test_slot_patch_marks_only_hand_edits(inventory):
+    from sqlalchemy.orm import Session
+    from modules.printers.routes_crud import update_filament_slot
+    from modules.printers.schemas import FilamentSlotResponse, FilamentSlotUpdate
+
+    with Session(inventory) as db:
+        def patch(**values):
+            return update_filament_slot(1, 1, FilamentSlotUpdate(**values), dict(id=1, role='admin', group_id=None), db)
+
+        assert patch(do_not_feed=False, do_not_feed_note='Checked').edited_at is None
+        assert patch(assigned_spool_id=None).edited_at is None
+        assert patch(filament_type='PLA', color=None, color_hex=None).edited_at is None
+        for change in (dict(color='White'), dict(color_hex='FFFFFF'), dict(filament_type='PETG')):
+            before = datetime.now(timezone.utc).replace(tzinfo=None)
+            slot = patch(**change)
+            edited = slot.edited_at
+            assert before <= edited <= datetime.now(timezone.utc).replace(tzinfo=None)
+            payload = FilamentSlotResponse.model_validate(slot).model_dump()
+            assert payload['edited_at'] == edited
+            assert 'reported_type' not in payload and 'reported_color_hex' not in payload
+            assert patch(spool_confirmed=True, edited_at=None).edited_at == edited
+        assert patch(filament_type='empty').edited_at is None
+
+
 @pytest.mark.parametrize('corrected', [False, True])
 def test_ace_catalogue_only_applies_edits_to_a_usable_moonraker_fact(corrected):
     from core.base import FilamentType
@@ -216,7 +296,7 @@ def test_ace_catalogue_only_applies_edits_to_a_usable_moonraker_fact(corrected):
 
     printer = Printer(api_type='moonraker', model='Kobra S1')
     slot = FilamentSlot(printer=printer, slot_number=1, filament_type=FilamentType.PETG if corrected else FilamentType.PLA,
-                        color_hex='FFFFFF' if corrected else 'FF8800')
+                        color_hex='FFFFFF' if corrected else 'FF8800', edited_at=datetime(2026, 1, 1) if corrected else None)
     fact = dict(index=0, status='ready', type='PLA', color_hex='FF8800')
     for slots in ([], [dict(fact, index=1)], [fact, fact], [None, fact], {}, [dict(fact, status='empty')],
                   [dict(fact, status='runout')]):
@@ -234,7 +314,7 @@ def test_ace_catalogue_only_applies_edits_to_a_usable_moonraker_fact(corrected):
     printer.ace_status = json.dumps(dict(slots=[dict(fact, usable=True)]))
     assert reported_slot(slot) == (('PETG', 'FFFFFF') if corrected else ('PLA', 'FF8800'))
     printer.api_type = 'anycubic_lan'
-    printer.ace_status = json.dumps(dict(slots=[fact]))
+    printer.ace_status = json.dumps(dict(slots=[dict(fact, usable=True)]))
     assert reported_slot(slot) == ('PLA', 'FF8800')
 
 
@@ -1198,7 +1278,7 @@ def test_manual_ace_sync_is_audited(review_db, tmp_path, monkeypatch):
     with engine.begin() as c:
         c.execute(text("UPDATE printers SET model='Kobra S1',slot_count=4 WHERE id=59"))
         sync_ace_inventory(c, 59, ace)
-        c.execute(text("UPDATE filament_slots SET color_hex='FFFFFF',color='White' WHERE printer_id=59 AND slot_number=1"))
+        c.execute(text("UPDATE filament_slots SET color_hex='FFFFFF',color='White',edited_at=CURRENT_TIMESTAMP WHERE printer_id=59 AND slot_number=1"))
     monkeypatch.setattr(moonraker.MoonrakerPrinter, 'connect', lambda self: True)
     monkeypatch.setattr(moonraker.MoonrakerPrinter, 'get_status', lambda self: SimpleNamespace(
         filament_slots=[moonraker.MoonrakerFilamentSlot(gate=0, material='PLA', color_hex='00AE42', loaded=True, gate_status=1)], ace_status=ace))
@@ -1206,7 +1286,7 @@ def test_manual_ace_sync_is_audited(review_db, tmp_path, monkeypatch):
     with Session(engine) as db:
         routes_ams.sync_ams_state(59, current_user={'id': 1, 'role': 'admin'}, db=db)
     with engine.connect() as c:
-        assert c.execute(text('SELECT color_hex,color FROM filament_slots WHERE printer_id=59 AND slot_number=1')).one() == (ace['slots'][0]['color_hex'], 'PLA')
+        assert c.execute(text('SELECT color_hex,color,edited_at FROM filament_slots WHERE printer_id=59 AND slot_number=1')).one() == (ace['slots'][0]['color_hex'], 'PLA', None)
         audit = c.execute(text("SELECT entity_id,details FROM audit_logs WHERE action='sync' AND entity_type='printer'")).one()
     details = audit[1] if isinstance(audit[1], dict) else json.loads(audit[1])
     assert audit[0] == 59 and details == {'slots_synced': 4, 'source': 'moonraker_ace'}

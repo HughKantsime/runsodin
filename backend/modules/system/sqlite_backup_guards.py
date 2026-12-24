@@ -309,6 +309,11 @@ def validate_printer_tables(connection, columns):
     availability = importlib.import_module('core.schema.migrations.106_printer_availability')
     energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
     pauses = importlib.import_module('core.schema.migrations.109_printer_pause_log')
+    reports = importlib.import_module('core.schema.migrations.110_slot_reports')
+    if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+            'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (reports.MIGRATION_ID,)).fetchone():
+        if not set(reports.COLUMNS).issubset(columns.get('filament_slots', ())):
+            raise BackupValidationError('Backup has incomplete filament slot reports')
     for migration, table, description in (
         (energy, energy.readings, 'plug energy readings'),
         (pauses, pauses.observations, 'printer pause log'),

@@ -179,6 +179,7 @@ POST027_RAW_TABLES = {
         "timelapse_removal_confirmations": frozenset("id root_device root_inode live_inode live_uid live_gid live_mode locks_inode actor_id confirmed_at superseded_at pending".split()),
     },
     "python:105-pctg": {},  # Enum label only.
+    "python:110-slot-reports": {},  # Columns on the ORM-managed filament_slots table.
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },

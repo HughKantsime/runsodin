@@ -83,6 +83,7 @@ class FilamentSlotResponse(FilamentSlotBase):
     id: int
     printer_id: int
     loaded_at: Optional[datetime] = None
+    edited_at: Optional[datetime] = None
     remaining: Optional[float] = None
     remaining_weight: Optional[float] = None  # grams left on the assigned spool
     spool_change_pending: bool = False
@@ -103,6 +104,8 @@ class FilamentSlotResponse(FilamentSlotBase):
         values = serialize(self)
         if self.printer_reading is None:
             values.pop('printer_reading', None)
+        if self.edited_at is None:
+            values.pop('edited_at', None)
         if self.preset_id is None:
             values.pop('preset_id', None)
         if self.device_status is None:

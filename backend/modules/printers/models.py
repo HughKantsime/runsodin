@@ -7,7 +7,7 @@ Owns tables: printers, filament_slots, nozzle_lifecycle
 from datetime import datetime
 from typing import List, Optional
 from sqlalchemy import (
-    Column, Integer, String, Float, DateTime, Boolean,
+    Column, Integer, String, Float, DateTime, TIMESTAMP, Boolean,
     ForeignKey, Enum as SQLEnum, Text, JSON, cast, select
 )
 from sqlalchemy.orm import column_property, relationship
@@ -189,6 +189,9 @@ class FilamentSlot(Base):
     tray_observation = Column(Text)
     do_not_feed = Column(Boolean, nullable=False, default=False, server_default=false())
     do_not_feed_note = Column(String(200))
+    reported_type = Column(Text)
+    reported_color_hex = Column(Text)
+    edited_at = Column(TIMESTAMP)
 
     # Relationships
     printer = relationship("Printer", back_populates="filament_slots")
