@@ -109,6 +109,12 @@ function declarations(selector) {
   css.walkRules(rule => { if (rule.selector === selector) result = Object.fromEntries(rule.nodes.filter(n => n.type === 'decl').map(d => [d.prop, d.value])) })
   return result
 }
+it('leaves native touch scrolling enabled even on movable bars', () => {
+  expect(declarations('.f-lane .f-lane-block[data-movable]').cursor).toBe('grab')
+  css.walkDecls('touch-action', declaration => {
+    if (declaration.parent.selector.includes('.f-lane')) expect(declaration.value).toBe('auto')
+  })
+})
 it('long-range date labels cannot be clipped or ellipsized', () => {
   expect(declarations('.f-date-line time')).toMatchObject({ left: 'clamp(0px, var(--date-left), calc(100% - 10ch))', width: '10ch' })
   expect(declarations('.f-date-line').overflow).not.toBe('hidden')

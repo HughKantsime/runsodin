@@ -13,6 +13,8 @@ import { displayName } from '../../utils/displayName'
 import { number, utc, useNow, useFloorData, state } from './data'
 import DetailDrawer from '../shared/DetailDrawer'
 import { useTimelineDetail } from '../jobs/useTimelineDetail'
+import { movableStatus } from '../jobs/TimelineMove'
+import { useScheduleDrag } from './useScheduleDrag'
 import BlockDetail from '../jobs/TimelineJobDetail'
 import AddVisitControl from '../jobs/AddVisitControl'
 import { timelineBands, type TimelineBand } from '../../utils/attendedHours'
@@ -77,7 +79,10 @@ export function jobsWithinReach(groups: ReturnType<typeof layoutLane>, x: number
     .flatMap(({ group }) => group.blocks)
 }
 
-export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], calendar, onSelect }: { calendar?: TimelineResponse; bands?: TimelineBand[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
+export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], calendar, onSelect, drag }: {
+  calendar?: TimelineResponse; bands?: TimelineBand[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number
+  onSelect?: (slot: TimelineSlot) => void; drag?: ReturnType<typeof useScheduleDrag>
+}) {
   const { t, formatLocale } = useTranslation()
   function blockDescription(block: LaneBlock) {
     const timing = hasTime(block)
@@ -100,6 +105,7 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], c
   const groups = layoutLane(blocks, start, hours, width)
   const status = [printer.maintenance?.state === 'hold' ? t('lane.hold') : '', state(printer) === 'offline' ? t('printers.offline') : ''].filter(Boolean).join(' · ')
   const offset = status ? 24 : 0
+  const preview = drag?.preview?.printerId === printer.id ? drag.preview : null
   const open = (jobs: LaneBlock[]) => {
     if (jobs.length === 1 && jobs[0].slot && onSelect) onSelect(jobs[0].slot)
     else if (jobs.length) setSelected(jobs)
@@ -107,6 +113,8 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], c
   const atPointer = (clientX: number) => jobsWithinReach(groups, clientX - track.current!.getBoundingClientRect().left, width)
   const renderTarget = (group: ReturnType<typeof layoutLane>[number]) => {
     const block = group.blocks[0]
+    const jobId = block.slot?.job_id
+    const canDrag = drag?.enabled && !group.unknown && jobId != null && movableStatus(block.slot.status)
     const countLabel = t('lane.jobs', { count: group.blocks.length })
     const description = `${group.blocks.length > 1 ? `${countLabel} · ` : ''}${group.blocks.map(blockDescription).join('\n')}`
     return <button type="button" key={group.blocks.map(b => b.key).join('-')} className={group.unknown ? 'f-lane-hit f-lane-unknown' : 'f-lane-block'}
@@ -114,6 +122,9 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], c
       data-kind={group.unknown ? undefined : block.kind}
       data-deadline={group.unknown ? undefined : (block.deadlineState || undefined)}
       title={description} aria-label={description}
+      aria-describedby={canDrag ? drag.helpId : undefined}
+      data-movable={canDrag || undefined}
+      onPointerDown={canDrag ? event => drag.begin(event, jobId, block.end - block.start) : undefined}
       style={{ left: group.unknown ? 0 : `${group.left}%`, width: group.unknown ? 'var(--unknown-width)' : `${group.width}%`, top: offset + 2, '--bar-pixels': `${group.pixels}px` } as CSSProperties}
       onClick={event => {
         // Native keyboard/assistive activation has no pointer click count.
@@ -129,12 +140,18 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, bands = [], c
     <div className="f-lane-track" style={{ height: offset + 52 + (calendar?.reservations_enabled ? 20 : 0) }}>
       {status && <span className="f-lane-status">{status}</span>}
       {groups.filter(g => g.unknown).map(renderTarget)}
-      <div ref={track} className="f-lane-timed" style={{ cursor: reachable ? 'pointer' : 'default' }}
+      <div ref={track} className="f-lane-timed" data-printer-id={printer.id} style={{ cursor: reachable ? 'pointer' : 'default' }}
         onClick={event => open(atPointer(event.clientX))}
         onPointerMove={event => setReachable(atPointer(event.clientX).length > 0)}
         onPointerLeave={() => setReachable(false)}>
         {bands.map((band, idx) => <div key={`${band.kind}-${idx}`} data-testid={`${band.kind}-band`} className="f-unattended-band" style={{ left: `${band.left}%`, width: `${band.width}%` }} />)}
         {groups.filter(g => !g.unknown).map(renderTarget)}
+        {preview && <div className="f-lane-preview" aria-hidden="true" style={{ top: offset + 2, left: `${preview.left}%`, width: `${preview.width}%` }}>
+          <time dateTime={preview.time.toISOString()} style={preview.left > 50 ? { right: 0 } : { left: 0 }}>
+            {preview.time.toLocaleString(formatLocale, { timeZone: calendar?.reservations_enabled ? calendar.farm_timezone : undefined,
+              month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
+          </time>
+        </div>}
         {calendar?.reservations_enabled && <ReservationLane data={calendar} printer={printer} start={start} end={start + hours * 3600000} />}
       </div>
     </div>
@@ -214,6 +231,7 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
   const startDate = new Date(now)
   startDate.setMinutes(0, 0, 0)
   const start = startDate.getTime()
+  const drag = useScheduleDrag(chart, rangeControl, start, hours)
   const query = useQuery({ queryKey: ['timeline', 'foundry', start, hours], queryFn: () => timeline.get(new Date(start).toISOString(), hours / 24), refetchInterval: 30000 })
   const zone = rangeControl && query.data?.reservations_enabled ? query.data.farm_timezone : undefined
   const attendedEnabled = query.data?.attended_hours_enabled === true
@@ -242,14 +260,15 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
     {query.isError ? <p role="alert">{t('lane.error')} <button onClick={() => query.refetch()}>{t('common.retry')}</button></p> : query.isLoading ? <p role="status">{t('lane.loading')}</p> : <>
       {rangeControl && query.data && !lanes.some(lane => lane.blocks.some(block =>
         hasTime(block) && block.start < start + hours * 3600000 && block.end > start)) && <WaitingJobs />}
-      <div className="f-schedule-scroll" role="region" aria-label={t('lane.title')} tabIndex={0}><div ref={chart} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
+      <div className="f-schedule-scroll" role="region" aria-label={t('lane.title')} tabIndex={0}><div ref={chart} {...drag.handlers} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
+        {drag.enabled && <span className="sr-only" id={drag.helpId}>{t('planner.drag_help')}</span>}
         <TimeAxis start={start} hours={hours} zone={zone} />
         <div className="f-schedule-lanes">
           <div className="f-now-track" aria-hidden="true">
             {hours > 24 && midnightTicks(start, hours, zone).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}
             <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>{t('lane.now')}</span></div>
           </div>
-          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} calendar={rangeControl ? query.data : undefined} start={start} hours={hours} bands={bandsFor(printer.id)} onSelect={block => detail.open(block, chart.current)} />)}
+          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} drag={drag} calendar={rangeControl ? query.data : undefined} start={start} hours={hours} bands={bandsFor(printer.id)} onSelect={block => detail.open(block, chart.current)} />)}
         </div>
       </div></div>{!printers.length && <p>{t('floor.empty')}</p>}
     </>}

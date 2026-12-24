@@ -178,6 +178,10 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .f-lane .f-lane-block { position: absolute; top: 0; box-sizing: border-box; min-width: 0; cursor: inherit; min-height: 48px; height: 48px; padding: 0; display: flex; justify-content: flex-start; overflow: visible; white-space: nowrap; overflow-wrap: normal; word-break: normal; font-size: 13px; text-align: left; opacity: 1; }
   /* A divider keeps touching jobs separate without changing their scheduled width. */
   .f-lane-block::after { content: ''; position: absolute; inset: 0 0 0 auto; width: min(2px, 25%); background: #24231f; pointer-events: none; }
+  .f-lane .f-lane-block[data-movable] { cursor: grab; user-select: none; }
+  .f-lane .f-lane-block[data-movable]:active { cursor: grabbing; }
+  .f-lane-preview { position: absolute; height: 48px; z-index: 3; pointer-events: none; background: #ab9ff266; box-shadow: inset 0 0 0 2px #c9c1f7; border-radius: 6px; }
+  .f-lane-preview time { position: absolute; top: 50%; transform: translateY(-50%); padding: 4px 8px; border-radius: 4px; white-space: nowrap; font-size: 13px; color: #1b1a18; background: #c9c1f7; }
   .f-lane-block > span { display: block; min-width: 0; padding: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .f-lane-pocket { display: block; padding: 4px; font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .f-lane-pocket-size { position: absolute; visibility: hidden; white-space: nowrap; width: max-content; }

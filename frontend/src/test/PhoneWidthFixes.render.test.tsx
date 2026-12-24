@@ -205,7 +205,7 @@ async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
       case '/': return route.fulfill({ contentType: 'text/html', body:
         `<!doctype html><html class="${mode}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root" style="height:480px"></div></html>` })
       case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'operator', username: 'Operator' } })
-      case '/api/permissions': return route.fulfill({ json: { page_access: {}, action_access: {} } })
+      case '/api/permissions': return route.fulfill({ json: { page_access: {}, action_access: { 'timeline.move': ['operator'] } } })
       default: return route.abort()
     }
   })
@@ -1468,6 +1468,35 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(phoneLabel.x).toBeGreaterThanOrEqual(printer.x + printer.width)
       expect(phoneLabel.x + phoneLabel.width).toBeLessThanOrEqual(390)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
+  it('allows dragging on the Foundry Timeline only at desktop width', async () => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, 'foundry')
+      const bar = page.locator('.f-lane-block[data-timeline-job="2"]')
+      const preview = page.locator('.f-lane-preview')
+      const moves: string[] = []
+      page.on('request', request => { if (request.url().endsWith('/move')) moves.push(request.url()) })
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 })
+        await bar.waitFor({ state: 'visible' })
+        await vi.waitFor(async () => expect(await bar.getAttribute('aria-describedby') !== null).toBe(width === 1280))
+        const box = (await bar.boundingBox())!
+        await page.mouse.move(box.x + 10, box.y + 15)
+        await page.mouse.down()
+        await page.mouse.move(box.x + 65, box.y + 15)
+        if (width === 1280) {
+          await preview.waitFor({ state: 'visible' })
+          await page.keyboard.press('Escape')
+        } else {
+          expect(await preview.count()).toBe(0)
+        }
+        await page.mouse.up()
+        expect(await preview.count()).toBe(0)
+      }
+      expect(moves).toEqual([])
     } finally { await page.close() }
   })
 
