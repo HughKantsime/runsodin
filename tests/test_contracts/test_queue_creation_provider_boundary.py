@@ -124,6 +124,10 @@ def test_staging_default_parity_and_caller_rollback(review_db):
     rows=review_db.execute(text('SELECT * FROM jobs WHERE id IN (:new,:old) ORDER BY id'),{'new':job.id,'old':reference}).mappings().all()
     actual,original=map(dict,rows)
     for row in (actual,original):row.pop('id');row.pop('economic_uid')
+    # The two rows are written one after the other: their database-default times may fall in
+    # different seconds. Both must be set; every other default must be identical.
+    stamps=[(row.pop('created_at'),row.pop('updated_at')) for row in (actual,original)]
+    assert all(value is not None for pair in stamps for value in pair)
     assert actual==original
     review_db.rollback()
     assert _facts(review_db)==before
