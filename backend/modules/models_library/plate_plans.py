@@ -61,6 +61,16 @@ def present(file):
             and print_file_problem(file.stored_path) != PrintFileProblem.MISSING)
 
 
+def in_plan_scope(db, file, org_id):
+    """A plan file and its parent model must both be readable by every reader of the plan."""
+    if file.org_id not in (None, org_id):
+        return False
+    if file.model_id is None:
+        return True
+    parent = db.execute(text("SELECT org_id FROM models WHERE id=:id"), dict(id=file.model_id)).first()
+    return parent is not None and parent.org_id in (None, org_id)
+
+
 def _plan_file(db, actor, org_id, file_id):
     # Even a missing blob or reused id must pass the library proof while its row exists.
     try:
@@ -69,7 +79,7 @@ def _plan_file(db, actor, org_id, file_id):
         if exc.status_code not in (403, 404, 409):
             raise
         raise HTTPException(404, "Plate plan not found.") from None
-    if file and file.org_id not in (None, org_id):
+    if file and not in_plan_scope(db, file, org_id):
         raise HTTPException(404, "Plate plan not found.")
     return file if present(file) else None
 
@@ -175,7 +185,7 @@ def link(db, actor, plan, n, file_id, *, automatic=False):
         if target is None:
             raise HTTPException(409, PRINTER_UNAVAILABLE)
         row = source(db, actor, file_id)
-        if row.org_id not in (None, plan["org_id"]):
+        if not in_plan_scope(db, row, plan["org_id"]):
             raise HTTPException(404, "Print file not found.")
         if not present(row):
             raise HTTPException(422, "This file is missing. Upload it again.")

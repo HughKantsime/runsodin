@@ -78,7 +78,7 @@ def _arrange(db, actor, body, org):
         fid = request.print_file_id
         if fid not in files:
             row = plans.source(db, actor, fid)
-            if row.org_id not in (None, org):
+            if not plans.in_plan_scope(db, row, org):
                 raise HTTPException(404, "Print file not found.")
             if not plans.present(row):
                 raise HTTPException(409, plans.DELETED)

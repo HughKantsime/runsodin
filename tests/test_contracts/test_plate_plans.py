@@ -380,6 +380,33 @@ def test_superadmin_update_uses_plan_organization(env):
         assert ok(e.client.get(ROOT, headers=headers)) == [unavailable]
 
 
+def test_file_under_another_organizations_model_is_refused(env):
+    e = env
+    owner = principal_headers(e.issue, e.db, 5, SCOPES)
+    admin = principal_headers(e.issue, e.db, 4, SCOPES)
+    other = store(e.client, e.headers, "Other.3mf", part("centimeter"))
+    e.db.execute(text("INSERT INTO groups (id,name,is_org) VALUES (3,'third',TRUE)"))
+    e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
+    e.db.execute(text("INSERT INTO printers (id,name,org_id,shared,bed_x_mm,bed_y_mm) VALUES (20,'Owner',2,FALSE,256,256)"))
+    e.db.execute(text("UPDATE print_files SET org_id=2,model_id=NULL WHERE id=:id"), dict(id=e.fid))
+    model = e.db.execute(text("SELECT model_id FROM print_files WHERE id=:id"), dict(id=other)).scalar()
+    assert model is not None
+    # The file itself has no organization, but its model belongs to a third one.
+    e.db.execute(text("UPDATE models SET org_id=3 WHERE id=:id"), dict(id=model))
+    e.db.execute(text("UPDATE print_files SET org_id=NULL WHERE id=:id"), dict(id=other))
+    e.db.commit()
+    e.body["printer_id"] = 20
+    plan = ok(e.client.post(ROOT, headers=owner, json=e.body))
+    path = ROOT + "/" + plan["id"]
+    stored = text("SELECT * FROM plate_plans")
+    before = e.db.execute(stored).one()
+    change = dict(e.body, expected_updated_at=plan["updated_at"],
+                  items=[dict(e.body["items"][0], print_file_id=other)])
+    assert e.client.put(path, headers=admin, json=change).status_code == 404
+    assert e.db.execute(stored).one() == before
+    assert ok(e.client.get(path, headers=owner)) == plan
+
+
 @pytest.mark.parametrize("loss", ["unshared", "deleted"])
 def test_plan_outlives_shared_printer(env, loss):
     e = env
