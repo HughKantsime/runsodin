@@ -30,6 +30,7 @@
       "multi_user",
       "orders",
       "permissions",
+      "plate_planner",
       "printer_availability",
       "products",
       "push_notifications",
