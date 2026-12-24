@@ -2335,6 +2335,9 @@ def test_prusalink_idle_ends_watched_print_once(generic, prusa_monitor, active, 
         monitor._process_status(generic.status(gap, filename=''))
     assert print_states(generic) == [(700, 'running')] and not dispatches
     assert not generic.seen.started
+    # One idle reading can come just before the real result: it settles nothing.
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert print_states(generic) == [(700, 'running')] and not dispatches
     for _ in range(2):
         monitor._process_status(generic.status('IDLE', filename=''))
         assert_unknown_end(generic)
@@ -2342,6 +2345,23 @@ def test_prusalink_idle_ends_watched_print_once(generic, prusa_monitor, active, 
         assert dispatches == [monitor._try_dispatch]
     if active != 'PRINTING':
         assert generic.seen.faults == ['paused', 'resumed']
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('idles,result,alerts', [(1, 'completed', 1), (2, 'cancelled', 0)])
+def test_prusalink_result_after_idle_is_recorded_once_or_not_at_all(generic, prusa_monitor, idles, result, alerts):
+    running_print(generic)
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(generic.status('PAUSED', filename=''))
+    for _ in range(idles):
+        monitor._process_status(generic.status('IDLE', filename=''))
+    monitor._process_status(generic.status('FINISHED', filename=''))
+    assert print_states(generic) == [(700, result)]
+    assert len(generic.seen.completed) == alerts
+    assert len([a for a in generic.seen.alerts if a.name == 'PRINT_COMPLETE']) == alerts
+    monitor._process_status(generic.status('IDLE', filename=''))
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert print_states(generic) == [(700, result)]
 
 
 @pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
@@ -2610,6 +2630,9 @@ def test_watched_print_keeps_ordinary_idle_transition(generic):
             idle.finished = True
     monitor._process_status(idle)
     if generic.protocol == 'prusalink':
+        # PrusaLink reports its results as states of their own; idle settles on the second reading.
+        assert print_states(generic) == [(identifier, 'running')]
+        monitor._process_status(idle)
         assert_unknown_end(generic, identifier)
         return
     expected = 'failed' if generic.protocol in ('elegoo', 'anycubic_lan') else 'completed'

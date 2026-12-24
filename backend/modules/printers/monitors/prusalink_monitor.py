@@ -79,6 +79,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         self._last_state = None
         self._active_seen = False
         self._print_open = False
+        self._idle_readings = 0
         self._last_filename = None
         self._last_progress = 0.0
         self._last_telemetry_insert = 0
@@ -284,15 +285,23 @@ class PrusaLinkMonitorThread(threading.Thread):
                         log.debug(f"Failed to record PrusaLink error: {e}")
             elif odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
-            elif status.state == PrusaLinkState.IDLE and self._print_open:
-                # BUSY and UNKNOWN also map to idle, but neither proves the print ended.
-                printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
-                self._print_open = False
-                threading.Thread(target=self._try_dispatch, daemon=True).start()
 
             if odin_state in ("FINISH", "CANCELLED", "FAILED"):
                 self._print_open = False
             self._last_state = current_state
+
+        # A watched print whose result reading was never seen. BUSY and UNKNOWN also map to idle but
+        # prove nothing, and one idle reading can come just before the real result: the second
+        # idle reading in a row settles it as an unknown end.
+        if status.state == PrusaLinkState.IDLE and self._print_open:
+            self._idle_readings += 1
+            if self._idle_readings >= 2:
+                printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+                self._print_open = False
+                self._idle_readings = 0
+                threading.Thread(target=self._try_dispatch, daemon=True).start()
+        else:
+            self._idle_readings = 0
 
         # Track filename for completion events
         if current_file:
