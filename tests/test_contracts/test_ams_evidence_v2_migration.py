@@ -129,27 +129,71 @@ def test_refuses_to_lose_temporary_trigger(engine):
         assert not _recorded(db, migration.MIGRATION_ID)
 
 
-@pytest.mark.parametrize('statement', ['ALTER TABLE __ams_trays_114', 'CREATE TRIGGER add_note'])
-def test_interrupted_replacement_rolls_back(engine, statement):
+@pytest.mark.parametrize('shadow', [
+    'CREATE TEMP TABLE TRAY_NOTES(packet, slot, note)',
+    'CREATE TEMP VIEW "TRAY VIEW" AS SELECT 1 AS material',
+])
+def test_refuses_temporary_shadow_of_recreated_objects(engine, shadow):
     with engine.begin() as db:
         assert apply_python_migration(db, migration.legacy.__name__)
         populate(db)
         references(db)
+        db.exec_driver_sql(shadow)
         before = list(db.connection.driver_connection.iterdump())
+        temporary = db.exec_driver_sql('SELECT * FROM sqlite_temp_master').all()
+    with pytest.raises(MigrationError, match='temporary database object'):
+        apply_dedicated_python_migration(engine, migration.__name__)
+    with engine.connect() as db:
+        assert list(db.connection.driver_connection.iterdump()) == before
+        assert db.exec_driver_sql('SELECT * FROM main.tray_notes').all() == [(1, 1, 'kept')]
+        assert db.exec_driver_sql('SELECT * FROM sqlite_temp_master').all() == temporary
+        assert not _recorded(db, migration.MIGRATION_ID)
+
+
+def test_unrelated_temporary_table_survives_upgrade(engine):
+    with engine.begin() as db:
+        assert apply_python_migration(db, migration.legacy.__name__)
+        populate(db)
+        references(db)
+        db.exec_driver_sql('CREATE TEMP TABLE unrelated AS SELECT 42 AS value')
+    assert apply_dedicated_python_migration(engine, migration.__name__)
+    with engine.connect() as db:
+        assert db.exec_driver_sql('SELECT value FROM temp.unrelated').scalar_one() == 42
+        assert migration.sqlite_shape(db.exec_driver_sql) is current.trays
+
+
+@pytest.mark.parametrize('hook, statement, legacy_alter', [
+    ('after_cursor_execute', 'PRAGMA legacy_alter_table=ON', 0),
+    ('before_cursor_execute', 'ALTER TABLE __ams_trays_114', 0),
+    ('before_cursor_execute', 'ALTER TABLE __ams_trays_114', 1),
+    ('before_cursor_execute', 'CREATE TRIGGER add_note', 0),
+])
+def test_interrupted_replacement_rolls_back(engine, hook, statement, legacy_alter):
+    with engine.begin() as db:
+        assert apply_python_migration(db, migration.legacy.__name__)
+        populate(db)
+        references(db)
+        db.exec_driver_sql(f'PRAGMA legacy_alter_table={legacy_alter}')
+        before = list(db.connection.driver_connection.iterdump())
+
+    failure = SQLAlchemyError('interrupted with private SQL and row data')
 
     def interrupt(conn, cursor, sql, *args):
         if sql.startswith(statement):
-            raise SQLAlchemyError('interrupted')
+            raise failure
 
-    event.listen(engine, 'before_cursor_execute', interrupt)
+    event.listen(engine, hook, interrupt)
     try:
-        with pytest.raises(MigrationError, match='could not preserve'):
+        with pytest.raises(MigrationError, match='could not upgrade the AMS tray table') as error:
             apply_dedicated_python_migration(engine, migration.__name__)
+        assert error.value.__cause__ is failure
+        assert 'Nothing was changed.' in str(error.value)
+        assert 'private' not in str(error.value)
     finally:
-        event.remove(engine, 'before_cursor_execute', interrupt)
+        event.remove(engine, hook, interrupt)
     with engine.begin() as db:
         assert db.exec_driver_sql('PRAGMA foreign_keys').scalar_one() == 1
-        assert db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one() == 0
+        assert db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one() == legacy_alter
         assert list(db.connection.driver_connection.iterdump()) == before
         assert not _recorded(db, migration.MIGRATION_ID)
         assert current.installed_materials(db) == frozen.SCHEMA_MATERIALS

@@ -72,7 +72,9 @@ def test_postgresql_json_and_partial_unique_ddl():
 def test_prior_057_database_upgrades_with_only_058_and_keeps_library(tmp_path):
     import subprocess
     import sys
+    from core import ams_evidence_schema_v2 as current
     from core.schema import preserved056
+    from tests.test_contracts.test_ams_evidence_v2_migration import migration, populate
     code = '''
 import runpy,sys
 runpy.run_path(sys.argv[1],run_name='frozen056')['prepare_sources']()
@@ -88,12 +90,16 @@ with engine.begin() as c:
         cwd=tmp_path,capture_output=True,text=True,timeout=90)
     assert result.returncode == 0,result.stderr
     engine = create_engine('sqlite:///'+str(tmp_path/'old.db'))
+    trays = 'SELECT * FROM ams_report_trays ORDER BY packet_sequence, slot_number'
     with engine.begin() as c:
         apply_python_migration(c,'core.schema.migrations.057_slot_feed_policy')
-        evidence_before = c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name='ams_report_trays'").scalar_one()
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'Fixture')")
+        populate(c)
+        evidence_before = c.exec_driver_sql(trays).all()
     from core.schema.bootstrap import POST027_MIGRATIONS
     assert bootstrap_database(engine)['applied'] == [mid for mid, _ in POST027_MIGRATIONS if int(mid.split(':')[1][:3]) >= 58]
     assert bootstrap_database(engine)['applied'] == []
     with engine.connect() as c:
         assert c.exec_driver_sql('SELECT name,material,catalogue_code FROM filament_library WHERE id=98765').one() == ('Retained','OTHER',None)
-        assert c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name='ams_report_trays'").scalar_one() == evidence_before
+        assert migration.sqlite_shape(c.exec_driver_sql) is current.trays
+        assert c.exec_driver_sql(trays).all() == evidence_before
