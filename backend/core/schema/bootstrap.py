@@ -898,8 +898,14 @@ def _bootstrap_database_contract(
             applied.append("python:112-filament-corrections")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.113_plate_plans"):
             applied.append("python:113-plate-plans")
-        if contract is None and apply_python_migration(connection, "core.schema.migrations.114_ams_evidence_v2"):
-            applied.append("python:114-ams-evidence-v2")
+    if contract is None and apply_dedicated_python_migration(engine, "core.schema.migrations.114_ams_evidence_v2"):
+        applied.append("python:114-ams-evidence-v2")
+
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            acquire_schema_writer_lock(connection)
+        elif connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

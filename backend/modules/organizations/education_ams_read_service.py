@@ -87,8 +87,9 @@ async def acquire_teacher_ams_report(request,*,principal,submission_id,body):
                 status=503,extra={'reason':'ams_read_unconfirmed'}) from None
         if step == 'persist' and error_type is AMSMaterialUnavailable:
             message = ' '.join(
+                f'Slot {slot} is empty.' if state == 'explicit_empty' else
                 f"Slot {slot} reports a material ODIN cannot verify for Education (reported: {label or 'unreadable'})."
-                for slot, label in error.slots
+                for slot, state, label in error.slots
             ) + ' Load a supported material or pick another slot.'
         else:
             slots = ', '.join(map(str, body.selected_slots))

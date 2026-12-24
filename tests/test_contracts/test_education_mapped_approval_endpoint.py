@@ -134,7 +134,7 @@ def mapped_case(token_client,review_db,monkeypatch,tmp_path,request,mapped_mater
     return client,headers,body,digest,path,uploaded
 
 
-@pytest.mark.parametrize('mapped_material', ['ASA', 'TPU', 'ASA-AERO', 'TPU-AMS', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF'])
+@pytest.mark.parametrize('mapped_material', ['ASA', 'TPU', 'PCTG', 'ASA-AERO', 'TPU-AMS', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF'])
 def test_material_approval_after_successful_read(mapped_case, mapped_material, review_db):
     client, headers, body, _, _, uploaded = mapped_case
     assert review_db.execute(text('SELECT material FROM ams_report_trays')).scalar_one() == mapped_material

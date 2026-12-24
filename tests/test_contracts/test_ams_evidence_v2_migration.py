@@ -6,14 +6,21 @@ import sys
 
 import pytest
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from core import ams_evidence_schema as frozen, ams_evidence_schema_v2 as current
-from core.schema import bootstrap_database, preserved060
-from core.schema.migrator import MigrationError, _recorded, apply_python_migration
+from core.schema import bootstrap, bootstrap_database, preserved060
+from core.schema.migrator import MigrationError, _recorded, apply_dedicated_python_migration, apply_python_migration
 from modules.system import backup_service as backup
 from tests.test_contracts.test_ams_evidence_migration import engine, seed
 
 migration = import_module('core.schema.migrations.114_ams_evidence_v2')
+
+
+def skip_114(patch):
+    dedicated = bootstrap.apply_dedicated_python_migration
+    patch.setattr(bootstrap, 'apply_dedicated_python_migration',
+                  lambda engine, name: name != migration.__name__ and dedicated(engine, name))
 
 
 def retained(db):
@@ -66,8 +73,9 @@ def test_upgrade_preserves_rows_indexes_triggers_and_rowids(engine):
                               BEGIN SELECT RAISE(ABORT, 'immutable'); END""")
         objects = "SELECT name, sql FROM sqlite_master WHERE tbl_name='ams_report_trays' AND type IN ('index','trigger') ORDER BY name"
         old = db.exec_driver_sql(objects).all()
-        assert apply_python_migration(db, migration.__name__)
-        assert not apply_python_migration(db, migration.__name__)
+    assert apply_dedicated_python_migration(engine, migration.__name__)
+    assert not apply_dedicated_python_migration(engine, migration.__name__)
+    with engine.begin() as db:
         assert db.exec_driver_sql(objects).all() == old
         assert db.exec_driver_sql('SELECT rowid FROM ams_report_trays ORDER BY rowid').scalars().all() == [11,12,13,14]
         assert retained(db) == before
@@ -76,21 +84,106 @@ def test_upgrade_preserves_rows_indexes_triggers_and_rowids(engine):
             db.exec_driver_sql('UPDATE ams_report_trays SET material=material')
 
 
-def test_interrupted_replacement_rolls_back(engine):
+def references(db):
+    db.exec_driver_sql("""CREATE TABLE tray_notes(packet INTEGER, slot INTEGER, note TEXT,
+                          FOREIGN KEY(packet,slot) REFERENCES ams_report_trays(packet_sequence,slot_number)
+                          ON DELETE CASCADE)""")
+    db.exec_driver_sql("INSERT INTO tray_notes VALUES(1,1,'kept')")
+    db.exec_driver_sql('CREATE VIEW "tray view" AS SELECT material FROM "AMS_REPORT_TRAYS" WHERE slot_number=1')
+    db.exec_driver_sql('CREATE VIEW nested AS SELECT * FROM "tray view"')
+    db.exec_driver_sql('''CREATE TRIGGER "read ""tray""" AFTER INSERT ON tray_notes
+                          BEGIN UPDATE tray_notes SET note=(SELECT material FROM ams_report_trays
+                          WHERE slot_number=NEW.slot AND packet_sequence=NEW.packet) WHERE rowid=NEW.rowid; END''')
+    db.exec_driver_sql("""CREATE TRIGGER add_note INSTEAD OF INSERT ON "TRAY VIEW"
+                          BEGIN INSERT INTO tray_notes VALUES(1,1,NEW.material); END""")
+
+
+def test_bootstrap_preserves_cascading_children_views_and_outside_triggers(tmp_path, monkeypatch):
+    engine = create_engine("sqlite:///" + str(tmp_path / "dependencies.db"))
+    with monkeypatch.context() as patch:
+        skip_114(patch)
+        bootstrap_database(engine)
     with engine.begin() as db:
-        migration.legacy.apply(db)
-        before = populate(db)
+        db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'School')")
+        populate(db)
+        references(db)
+    assert bootstrap_database(engine)['applied'] == [migration.MIGRATION_ID]
+    with engine.begin() as db:
+        assert db.exec_driver_sql('PRAGMA foreign_keys').scalar_one() == 1
+        assert db.exec_driver_sql('SELECT * FROM tray_notes').all() == [(1, 1, 'kept')]
+        assert db.exec_driver_sql('SELECT * FROM nested').all() == [('PETG',)]
+        db.exec_driver_sql('INSERT INTO "tray view" VALUES(NULL)')
+        assert db.exec_driver_sql('SELECT note FROM tray_notes ORDER BY rowid').scalars().all() == ['kept', 'PETG']
+    engine.dispose()
+
+
+def test_refuses_to_lose_temporary_trigger(engine):
+    with engine.begin() as db:
+        assert apply_python_migration(db, migration.legacy.__name__)
+        db.exec_driver_sql('CREATE TEMP TRIGGER keep AFTER INSERT ON main.ams_report_trays BEGIN SELECT 1; END')
+    with pytest.raises(MigrationError, match='temporary database object'):
+        apply_dedicated_python_migration(engine, migration.__name__)
+    with engine.connect() as db:
+        assert db.exec_driver_sql("SELECT name FROM sqlite_temp_master WHERE type='trigger'").scalar_one() == 'keep'
+        assert current.installed_materials(db) == frozen.SCHEMA_MATERIALS
+        assert not _recorded(db, migration.MIGRATION_ID)
+
+
+@pytest.mark.parametrize('statement', ['ALTER TABLE __ams_trays_114', 'CREATE TRIGGER add_note'])
+def test_interrupted_replacement_rolls_back(engine, statement):
+    with engine.begin() as db:
+        assert apply_python_migration(db, migration.legacy.__name__)
+        populate(db)
+        references(db)
+        before = list(db.connection.driver_connection.iterdump())
+
     def interrupt(conn, cursor, sql, *args):
-        if sql.startswith('ALTER TABLE __ams_trays_114'):
-            raise RuntimeError('interrupted')
-    with pytest.raises(RuntimeError, match='interrupted'), engine.begin() as db:
-        event.listen(db, 'before_cursor_execute', interrupt)
-        apply_python_migration(db, migration.__name__)
+        if sql.startswith(statement):
+            raise SQLAlchemyError('interrupted')
+
+    event.listen(engine, 'before_cursor_execute', interrupt)
+    try:
+        with pytest.raises(MigrationError, match='could not preserve'):
+            apply_dedicated_python_migration(engine, migration.__name__)
+    finally:
+        event.remove(engine, 'before_cursor_execute', interrupt)
     with engine.begin() as db:
+        assert db.exec_driver_sql('PRAGMA foreign_keys').scalar_one() == 1
+        assert db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one() == 0
+        assert list(db.connection.driver_connection.iterdump()) == before
         assert not _recorded(db, migration.MIGRATION_ID)
         assert current.installed_materials(db) == frozen.SCHEMA_MATERIALS
-        assert retained(db) == before
-        assert apply_python_migration(db, migration.__name__)
+    assert apply_dedicated_python_migration(engine, migration.__name__)
+
+
+@pytest.fixture
+def recorded_with_old_check(tmp_path):
+    path = tmp_path / 'old-check.db'
+    engine = create_engine('sqlite:///' + str(path))
+    try:
+        bootstrap_database(engine)
+        with engine.begin() as db:
+            assert _recorded(db, migration.MIGRATION_ID)
+            db.exec_driver_sql('DROP TABLE ams_report_trays')
+            frozen.trays.create(db)
+        yield engine, path
+    finally:
+        engine.dispose()
+
+
+def test_recorded_114_requires_expanded_check(recorded_with_old_check):
+    engine, _ = recorded_with_old_check
+    with engine.connect() as db:
+        with pytest.raises(MigrationError, match='ck_ams_tray_material'):
+            migration.validate_installed(db)
+    with pytest.raises(MigrationError, match='ck_ams_tray_material'):
+        bootstrap_database(engine)
+
+
+def test_backup_refuses_recorded_114_with_old_check(recorded_with_old_check):
+    _, path = recorded_with_old_check
+    with pytest.raises(backup.BackupValidationError, match='ck_ams_tray_material'):
+        backup.validate_database(path)
 
 
 @pytest.mark.parametrize('change', ["'PLA','PCTG'", "'pla'", "'PLA') OR 1=1 OR material IN ('PLA'"])

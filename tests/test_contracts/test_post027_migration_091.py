@@ -23,7 +23,8 @@ def through_091(monkeypatch):
     monkeypatch.setattr(bootstrap, 'apply_python_migration',
                         lambda db, name: name not in later and apply_python_migration(db, name))
     monkeypatch.setattr(bootstrap, 'apply_dedicated_python_migration',
-                        lambda target, name: name != 'core.schema.migrations.092_timelapse_publication_recovery' and apply_dedicated_python_migration(target, name))
+                        lambda target, name: name not in later and name != 'core.schema.migrations.092_timelapse_publication_recovery'
+                        and apply_dedicated_python_migration(target, name))
     monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', 'plug_energy_open', 'store_order_lines', 'store_sync_state', 'power_operation_observations', 'timelapse_archive_copies', 'library_folders', 'library_folder_files', 'printer_firmware', 'timelapse_removal_confirmations', 'printer_availability', 'plug_energy_reading', 'printer_pause_log'})
     field_tables = {"traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
     monkeypatch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)
@@ -55,10 +56,11 @@ def through_091(monkeypatch):
 def bootstrap_089(engine, monkeypatch):
     with monkeypatch.context() as patch:
         regular = bootstrap.apply_python_migration
+        dedicated = bootstrap.apply_dedicated_python_migration
         patch.setattr(bootstrap, 'apply_python_migration',
                       lambda db, name: name != delivery.__name__ and regular(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
-                      lambda target, name: name != migration.__name__ and '092_' not in name and apply_dedicated_python_migration(target, name))
+                      lambda target, name: name != migration.__name__ and dedicated(target, name))
         patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, delivery.TABLE, frozenset(delivery.LEGACY.outbox.c.keys()))
         patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, SPACE, bootstrap.RAW_REQUIRED_COLUMNS[SPACE] - {'retiring_reason'})
         applied = bootstrap.bootstrap_database(engine)['applied']
@@ -147,8 +149,10 @@ def rebuild(monkeypatch, adopted):
             if not adopted:
                 test_spool_purchase_evidence.prior024_standalone_fixture.__wrapped__(patch)
 
+            dedicated = bootstrap.apply_dedicated_python_migration
+
             def through_090(target, module):
-                return False if module == migration.__name__ or '092_' in module else apply_dedicated_python_migration(target, module)
+                return False if module == migration.__name__ else dedicated(target, module)
 
             patch.setattr(bootstrap, 'apply_dedicated_python_migration', through_090)
             patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, SPACE, bootstrap.RAW_REQUIRED_COLUMNS[SPACE] - {'retiring_reason'})

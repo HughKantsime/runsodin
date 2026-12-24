@@ -8,6 +8,7 @@ from core.schema import bootstrap
 from core.schema.migrator import MigrationError, _recorded, apply_python_migration
 from modules.system import backup_service
 from modules.system.postgres_backup_service import canonical_tables
+from tests.test_contracts.test_ams_evidence_v2_migration import skip_114
 from tests.test_contracts.test_post027_migration_111 import both, native_engine, pg_engine
 
 migration = import_module('core.schema.migrations.113_plate_plans')
@@ -16,8 +17,9 @@ evidence = import_module('core.schema.migrations.114_ams_evidence_v2')
 
 def through_112(engine, monkeypatch):
     with monkeypatch.context() as patch:
+        skip_114(patch)
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (migration.__name__, evidence.__name__) and apply_python_migration(db, name))
+                      lambda db, name: name != migration.__name__ and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
         assert bootstrap.bootstrap_database(engine)['applied'][-2] == 'python:112-filament-corrections'

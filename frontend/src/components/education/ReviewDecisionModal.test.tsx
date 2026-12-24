@@ -51,7 +51,7 @@ it('requires a fresh tray report and sends its exact mapping', async () => {
 })
 it.each([
   ['ASA-AERO', 'ASA Aero'], ['ASA-CF', 'ASA-CF'], ['PET-CF', 'PET-CF'],
-  ['PPA-CF', 'PPA-CF'], ['PPS-CF', 'PPS-CF'], ['TPU-AMS', 'TPU for AMS'],
+  ['PPA-CF', 'PPA-CF'], ['PPS-CF', 'PPS-CF'], ['TPU-AMS', 'TPU for AMS'], ['PCTG', 'PCTG'],
 ])('shows the display name for %s in the selected tray', async (material, name) => {
   api.readAMS.mockResolvedValueOnce({ ...report, trays: [{ ...report.trays[0], material }] })
   mount(); await selectAMS()
@@ -60,7 +60,8 @@ it.each([
   expect(api.readAMS).toHaveBeenCalledOnce()
 })
 it('shows the slot and safe material detail when the read fails', async () => {
-  const detail = 'Slot 1 reports a material ODIN cannot verify for Education (reported: PCTG). Load a supported material or pick another slot.'
+  const label = 'Future polymer'
+  const detail = `Slot 1 reports a material ODIN cannot verify for Education (reported: ${label}). Load a supported material or pick another slot.`
   const fetch = vi.fn(async (url: string) => {
     if (url === '/api/education/submissions/5/ams-read') {
       return Response.json({ detail, error: { code: 'resource_conflict', detail, reason: 'ams_read_unavailable' } }, { status: 409 })
@@ -72,15 +73,17 @@ it('shows the slot and safe material detail when the read fails', async () => {
   })
   vi.stubGlobal('fetch', fetch)
   api.readAMS.mockImplementationOnce(education.readAMS)
-  const log = vi.spyOn(console, 'error')
+  const logs = (['error', 'warn', 'log', 'info', 'debug'] as const).map(method => vi.spyOn(console, method))
   try {
     mount(); await selectAMS()
     fireEvent.click(screen.getByRole('button', { name: 'Read selected tray' }))
     expect(await screen.findByText(detail)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Approve and queue' })).toBeDisabled()
-    expect(log.mock.calls.flat()).not.toContain(detail)
+    for (const log of logs) {
+      for (const argument of log.mock.calls.flat()) expect(String(argument)).not.toContain(label)
+    }
   } finally {
-    log.mockRestore()
+    logs.forEach(log => log.mockRestore())
   }
 })
 it('invalidates evidence when the selected tray changes', async () => {

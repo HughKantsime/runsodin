@@ -16,7 +16,7 @@ from tests.test_contracts.test_six_materials import SIX
 @pytest.mark.parametrize('selected', [[1], [2], [1, 2]], ids=['PLA', 'six', 'both'])
 def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, material, baseline, selected):
     check_mixed_report(token_client, review_db, monkeypatch, material, baseline, selected,
-                       accepted=selected == [1] or (not baseline and material in SIX))
+                       accepted=selected == [1] or not baseline)
 
 
 @pytest.mark.parametrize('read_time,persist_wait,clock_latency,accepted', [
@@ -119,9 +119,10 @@ def check_mixed_report(token_client, review_db, monkeypatch, material, baseline,
     assert response.status_code == (200 if accepted else 409), response.text
     if not accepted and 2 in selected:
         label = material if material and len(material) <= 32 and material.isprintable() else 'unreadable'
-        detail = f'Slot 2 reports a material ODIN cannot verify for Education (reported: {label}). '
+        detail = ('Slot 2 is empty. ' if material == '' else
+                  f'Slot 2 reports a material ODIN cannot verify for Education (reported: {label}). ')
         if 3 in selected:
-            detail += 'Slot 3 reports a material ODIN cannot verify for Education (reported: unreadable). '
+            detail += 'Slot 3 is empty. '
         assert response.json()['detail'] == detail + 'Load a supported material or pick another slot.'
     elif not accepted:
         assert 'ODIN could not verify AMS slot 1' in response.text
@@ -148,5 +149,10 @@ def test_unsupported_label_names_only_failed_slot(token_client, review_db, monke
         assert material not in caplog.text
 
 
-def test_read_names_every_unsupported_slot(token_client, review_db, monkeypatch):
-    check_mixed_report(token_client, review_db, monkeypatch, 'PCTG', False, [1, 2, 3], accepted=False)
+def test_empty_slot_alone(token_client, review_db, monkeypatch):
+    check_mixed_report(token_client, review_db, monkeypatch, '', False, [2], accepted=False)
+
+
+@pytest.mark.parametrize('material', ['Future polymer', None])
+def test_empty_and_unverifiable_slots_have_separate_reasons(token_client, review_db, monkeypatch, material):
+    check_mixed_report(token_client, review_db, monkeypatch, material, False, [1, 2, 3], accepted=False)

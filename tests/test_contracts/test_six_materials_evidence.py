@@ -1,4 +1,4 @@
-"""Education persists all six materials on revision 114 and respects a frozen database."""
+"""Education persists the expanded vocabulary on 114 and respects a frozen database."""
 import time
 from importlib import import_module
 import pytest
@@ -6,16 +6,20 @@ from types import SimpleNamespace
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from core.schema import bootstrap_database
+from core.schema.migrator import apply_dedicated_python_migration
 from tests.test_contracts.test_api_token_delegation_behavior import token_client,review_db
 from tests.test_contracts.test_six_materials import SIX
 from tests.test_contracts.test_ams_evidence_transactions import db, pending, RUNTIME
-from tests.test_contracts.test_ams_evidence_schema import connection, generation, packet
+from tests.test_contracts.test_ams_evidence_migration import engine
+from tests.test_contracts.test_ams_evidence_schema import generation, packet
 
 migration = import_module('core.schema.migrations.114_ams_evidence_v2')
+ADDED = SIX + ('PCTG',)
 
 
-@pytest.mark.parametrize('material', SIX)
-def test_six_teacher_read_stores_durable_evidence(token_client,review_db,monkeypatch,material):
+@pytest.mark.parametrize('material', ADDED)
+def test_teacher_read_survives_bootstrap(token_client,review_db,monkeypatch,material):
     from modules.organizations import education_access,routes_education_reviews
     from modules.organizations import education_ams_read_service as service
     from modules.printers.telemetry.bambu import ams_evidence_transactions as transactions,ams_database_clock
@@ -57,6 +61,7 @@ def test_six_teacher_read_stores_durable_evidence(token_client,review_db,monkeyp
     assert response.status_code == 200, response.text
     assert response.json()['trays'] == [dict(slot_number=1, material=material,
                                              material_state='reported', mechanically_ready=None)]
+    assert bootstrap_database(review_db.get_bind())['applied'] == []
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text('SELECT state FROM ams_read_generations')).scalar_one() == 'ready'
         assert fresh.execute(text('SELECT material, material_state, mechanically_ready FROM ams_report_trays')).one() == (material, 'reported', None)
@@ -64,7 +69,7 @@ def test_six_teacher_read_stores_durable_evidence(token_client,review_db,monkeyp
         assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one() == 1
 
 
-@pytest.mark.parametrize('material', SIX)
+@pytest.mark.parametrize('material', ADDED)
 def test_writer_respects_installed_schema(db, pending, material):
     from dataclasses import replace
     from modules.printers.telemetry.bambu import ams_evidence_transactions as transactions
@@ -75,26 +80,31 @@ def test_writer_respects_installed_schema(db, pending, material):
         transactions._persist_report(db, pending=changed, runtime=RUNTIME)
     assert db.execute(packets.select()).first() is None
     assert db.execute(trays.select()).first() is None
-    migration.apply(db.connection())
+    db.rollback()
+    assert apply_dedicated_python_migration(db.get_bind(), migration.__name__)
     sequence = transactions._persist_report(db, pending=changed, runtime=RUNTIME)
     assert db.execute(packets.select()).one().packet_sequence == sequence
     assert db.execute(text('SELECT material, material_state, mechanically_ready FROM ams_report_trays')).one() == (material, 'reported', None)
 
 
-@pytest.mark.parametrize('material', SIX)
-def test_expanded_database_check_accepts_six(connection, material):
+@pytest.mark.parametrize('material', ADDED)
+def test_expanded_database_check_accepts_new_labels(engine, material):
     from core.ams_evidence_schema import trays
-    migration.apply(connection)
-    generation(connection)
-    sequence = packet(connection)
-    connection.execute(trays.insert().values(packet_sequence=sequence, slot_number=1,
-        unit_id=0, tray_id=0, material=material, material_state='reported'))
-    assert connection.execute(trays.select()).one().material == material
+    with engine.begin() as connection:
+        migration.legacy.apply(connection)
+    assert apply_dedicated_python_migration(engine, migration.__name__)
+    with engine.begin() as connection:
+        generation(connection)
+        sequence = packet(connection)
+        connection.execute(trays.insert().values(packet_sequence=sequence, slot_number=1,
+            unit_id=0, tray_id=0, material=material, material_state='reported'))
+        assert connection.execute(trays.select()).one().material == material
 
 
-def test_only_the_six_are_added_to_frozen_vocabulary():
+def test_evidence_covers_every_recognized_label():
     from core.ams_evidence_schema import SCHEMA_MATERIALS
     from core.ams_evidence_schema_v2 import SCHEMA_MATERIALS_V2
+    from core.material_identity import _MATERIALS
     assert len(SCHEMA_MATERIALS) == 29
-    assert SCHEMA_MATERIALS_V2 == SCHEMA_MATERIALS + SIX
-    assert len(set(SCHEMA_MATERIALS_V2)) == 35
+    assert SCHEMA_MATERIALS_V2 == SCHEMA_MATERIALS + ADDED
+    assert set(SCHEMA_MATERIALS_V2) == _MATERIALS

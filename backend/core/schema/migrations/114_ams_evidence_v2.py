@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import MetaData, inspect
 from sqlalchemy.dialects import sqlite
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import AddConstraint, CreateTable
 
 from core import ams_evidence_schema as frozen, ams_evidence_schema_v2 as current
@@ -12,7 +13,7 @@ from core.schema.migrator import MigrationError
 
 MIGRATION_ID = 'python:114-ams-evidence-v2'
 TABLE = 'ams_report_trays'
-SCHEMA_SOURCE_SHA256 = '9d493c042293fb79c4fe965149d1b615fc282e718faae5e32a7553ebe00a48f4'
+SCHEMA_SOURCE_SHA256 = '69881764e6e26a3beb2c96b676369430f8fdbf90787d4416be11c78659aeb9cf'
 legacy = import_module('core.schema.migrations.020_ams_evidence')
 DRIFT = ('The AMS tray check ck_ams_tray_material differs from the supported schema. '
          'Restore a verified backup before restarting ODIN.')
@@ -113,10 +114,29 @@ def validate_legacy(connection):
 
 
 def _replace_sqlite(connection):
-    extras = connection.exec_driver_sql("""
-        SELECT sql FROM sqlite_master WHERE tbl_name='ams_report_trays'
-        AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid
-    """).scalars().all()
+    if connection.exec_driver_sql('PRAGMA foreign_keys').scalar_one():
+        raise MigrationError('The AMS tray upgrade requires a dedicated transaction.')
+    objects = connection.exec_driver_sql("""
+        SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL
+        AND (type='trigger' OR (type='view' AND instr(lower(sql),'ams_report_trays'))
+             OR (type='index' AND tbl_name='ams_report_trays')) ORDER BY rowid
+    """).all()
+    views = [obj for obj in objects if obj.type == 'view']
+    # Dropping a view also drops its INSTEAD OF triggers. Keep sibling triggers
+    # on each affected table in their original creation order.
+    replaced = {TABLE, *(view.name.lower() for view in views)}
+    # SQLite silently drops TEMP triggers attached to a dropped main object.
+    temporary = connection.exec_driver_sql('SELECT type, name, tbl_name FROM sqlite_temp_master')
+    for kind, name, owner in temporary:
+        if (kind == 'trigger' and owner.lower() in replaced) or name.lower() in (TABLE, '__ams_trays_114'):
+            raise MigrationError('A temporary database object prevents a safe AMS tray upgrade.')
+    owners = replaced | {obj.tbl_name.lower() for obj in objects if obj.type == 'trigger' and TABLE in obj.sql.lower()}
+    triggers = [obj for obj in objects if obj.type == 'trigger' and obj.tbl_name.lower() in owners]
+    quote = connection.dialect.identifier_preparer.quote_identifier
+    for trigger in triggers:
+        connection.exec_driver_sql('DROP TRIGGER main.' + quote(trigger.name))
+    for view in views:
+        connection.exec_driver_sql('DROP VIEW main.' + quote(view.name))
     connection.exec_driver_sql(_sqlite_ddl(current.trays).replace(
         'CREATE TABLE ams_report_trays', 'CREATE TABLE __ams_trays_114', 1))
     connection.exec_driver_sql("""
@@ -126,16 +146,28 @@ def _replace_sqlite(connection):
                mechanically_ready FROM ams_report_trays
     """)
     connection.exec_driver_sql('DROP TABLE ams_report_trays')
-    connection.exec_driver_sql('ALTER TABLE __ams_trays_114 RENAME TO ams_report_trays')
-    for ddl in extras:
-        connection.exec_driver_sql(ddl)
+    # As in 091, avoid rewriting other references, including views built on
+    # temporarily absent views. All references already use the final name.
+    legacy_alter = connection.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one()
+    connection.exec_driver_sql('PRAGMA legacy_alter_table=ON')
+    try:
+        connection.exec_driver_sql('ALTER TABLE __ams_trays_114 RENAME TO ams_report_trays')
+    finally:
+        connection.exec_driver_sql(f'PRAGMA legacy_alter_table={int(legacy_alter)}')
+    indexes = [obj for obj in objects if obj.type == 'index']
+    for obj in indexes + views + triggers:
+        connection.exec_driver_sql(obj.sql)
 
 
 def apply(connection):
     if validate_legacy(connection) is current.trays:
         return
     if connection.dialect.name == 'sqlite':
-        _replace_sqlite(connection)
+        try:
+            _replace_sqlite(connection)
+        except SQLAlchemyError:
+            raise MigrationError('ODIN could not preserve the AMS tray data, indexes, views or triggers. '
+                                 'The tray upgrade was cancelled.') from None
     else:
         connection.exec_driver_sql('ALTER TABLE ams_report_trays DROP CONSTRAINT ck_ams_tray_material')
         check = next(c for c in current.trays.to_metadata(MetaData()).constraints if c.name == current.CHECK_NAME)

@@ -51,9 +51,9 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__, original.__name__, firmware.__name__, removal.__name__, pctg.__name__, availability.__name__, source.__name__, system.__name__, pauses.__name__, reports.__name__, fields.__name__, corrections.__name__, plans.__name__, evidence.__name__) and apply_python_migration(db, name))
+                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__, original.__name__, firmware.__name__, removal.__name__, pctg.__name__, availability.__name__, source.__name__, system.__name__, pauses.__name__, reports.__name__, fields.__name__, corrections.__name__, plans.__name__) and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
-                      lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
+                      lambda target, name: name not in (migration.__name__, evidence.__name__) and apply_dedicated_python_migration(target, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', energy.TABLE, store.lines.name, store.sync.name, attested.OBSERVATIONS, archive.copies.name, library.folders.name, library.links.name, firmware.history.name, removal.confirmations.name, availability.TABLE, source.TABLE, pauses.TABLE})
         field_tables = {"traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)

@@ -211,7 +211,7 @@ def _persist_report(db, *, pending, runtime):
         now=sample_database_clock(db).database_now
         if received < _instant(generation['started_at']) or not 0<=(now-received).total_seconds()<120:raise ValueError()
         materials = installed_materials(db.connection())
-        unavailable = [(fact.slot_number, display_reported_label(fact.material or fact.unknown_label))
+        unavailable = [(fact.slot_number, fact.material_state, display_reported_label(fact.material or fact.unknown_label))
                        for fact in pending.facts
                        if fact.material_state != 'reported' or fact.material not in materials]
         if unavailable:

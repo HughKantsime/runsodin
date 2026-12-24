@@ -423,16 +423,18 @@ on the restored system.
 
 `python:114-ams-evidence-v2` widens only `ck_ams_tray_material`. The two accepted
 definitions are migration 020's original 29 labels and those same labels followed
-by ASA-AERO, ASA-CF, PET-CF, PPA-CF, PPS-CF and TPU-AMS. Both require a reported
+by ASA-AERO, ASA-CF, PET-CF, PPA-CF, PPS-CF, TPU-AMS and PCTG. Both require a reported
 label or a null material for an empty, unknown or invalid reading. Mechanical
-readiness stays null. PCTG remains outside this evidence vocabulary.
+readiness stays null. The expanded list covers all 36 recognized labels.
 
 Bootstrap checks the frozen 020 source and accepts either definition during
 adoption. Once 114 is recorded, only the expanded definition is valid. PostgreSQL
-replaces the check under the 020 locks. SQLite copies the rows and row IDs into
-a replacement table and restores its indexes and triggers in the same transaction.
-The writer uses the installed vocabulary. Education approval still refuses
-abrasive materials.
+replaces the check under the 020 locks. SQLite disables foreign keys before a
+dedicated transaction, copies the rows and row IDs, restores indexes, views and
+triggers, and checks all foreign keys before committing. This preserves rows
+that reference a tray even when the foreign key specifies cascading deletes.
+The writer uses the installed vocabulary. Education requires an exact PCTG match
+and still refuses abrasive materials at approval.
 
 SQLite backup validation recognizes both versions. Released PostgreSQL archives
 use their own frozen contracts, including preserved060 for 2.3.0, before live

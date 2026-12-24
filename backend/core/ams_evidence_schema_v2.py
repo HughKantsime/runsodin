@@ -7,7 +7,7 @@ from sqlalchemy import (CheckConstraint, Column, ForeignKeyConstraint, Integer,
 from core.ams_evidence_schema import SCHEMA_MATERIALS, generations, current_reads, packets, trays as original_trays
 
 SCHEMA_MATERIALS_V2 = SCHEMA_MATERIALS + (
-    'ASA-AERO', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF', 'TPU-AMS',
+    'ASA-AERO', 'ASA-CF', 'PET-CF', 'PPA-CF', 'PPS-CF', 'TPU-AMS', 'PCTG',
 )
 CHECK_NAME = 'ck_ams_tray_material'
 metadata = MetaData()

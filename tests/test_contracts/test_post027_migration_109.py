@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from core.schema import bootstrap
 from core.schema.migrator import MigrationError, _recorded, apply_python_migration
 from modules.system import backup_service
+from tests.test_contracts.test_ams_evidence_v2_migration import skip_114
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 migration = import_module("core.schema.migrations.109_printer_pause_log")
@@ -15,8 +16,9 @@ migration = import_module("core.schema.migrations.109_printer_pause_log")
 
 def through_108(engine, monkeypatch):
     with monkeypatch.context() as patch:
+        skip_114(patch)
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", "core.schema.migrations.114_ams_evidence_v2") and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans") and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
         field_tables = {"traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)
