@@ -228,6 +228,11 @@ def test_ace_catalogue_only_applies_edits_to_a_usable_moonraker_fact(corrected):
     # While moving, the saved row can still describe the previous load.
     printer.ace_status = json.dumps(dict(slots=[dict(fact, status='unknown', usable=False)]))
     assert reported_slot(slot) == ('PLA', 'FF8800')
+    # A fact that does not say it is usable never lets the saved row stand in for it.
+    printer.ace_status = json.dumps(dict(slots=[fact]))
+    assert reported_slot(slot) == ('PLA', 'FF8800')
+    printer.ace_status = json.dumps(dict(slots=[dict(fact, usable=True)]))
+    assert reported_slot(slot) == (('PETG', 'FFFFFF') if corrected else ('PLA', 'FF8800'))
     printer.api_type = 'anycubic_lan'
     printer.ace_status = json.dumps(dict(slots=[fact]))
     assert reported_slot(slot) == ('PLA', 'FF8800')

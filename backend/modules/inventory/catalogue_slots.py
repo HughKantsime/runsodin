@@ -36,7 +36,7 @@ def reported_slot(slot):
         fact = facts[0]
         material = fact.get('type')
         # An unusable report (e.g. a moving slot) can leave an older row in place.
-        if (printer.api_type == 'anycubic_lan' or fact.get('usable') is False
+        if (printer.api_type == 'anycubic_lan' or fact.get('usable') is not True
                 or not isinstance(material, str) or not material):
             return material, fact.get('color_hex')
         # Sync stores the colour verbatim, but the slot enum can lose material detail.
