@@ -387,7 +387,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
     def _store_feeding_slot(self, slot, now):
         previous = self._last_feeding_write
-        if previous is not None and slot == previous[0] and now - previous[1] < SLOT_SYNC_INTERVAL:
+        # A clock set back must not hold the refresh off: readers drop a fact dated in the future.
+        if previous is not None and slot == previous[0] and 0 <= now - previous[1] < SLOT_SYNC_INTERVAL:
             return
         try:
             from core.printer_display_facts import cache_key

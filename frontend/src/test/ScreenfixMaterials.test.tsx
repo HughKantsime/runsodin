@@ -29,6 +29,12 @@ it.each(['ASA_CF', 'TPU_AMS', 'ASA_AERO', 'PET_CF', 'PPA_CF', 'PPS_CF'] as Filam
   expect(container.textContent).not.toContain(code)
   expect(screen.getAllByText(labels[code]).length).toBeGreaterThanOrEqual(3)
 })
+it('the Foundry filament panel marks only the feeding slot, whatever the printer type', () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  const slots = [1, 2].map(n => ({ id: n, slot_number: n, filament_type: 'PLA' }))
+  const { container } = render(<FilamentSlotsPanel printer={{ api_type: 'moonraker', feeding_slot: 2, filament_slots: slots } as any} />)
+  expect([...container.querySelectorAll('[data-slot-state]')].map(tile => tile.getAttribute('data-slot-state'))).toEqual(['loaded', 'feeding'])
+})
 it('shows a PCTG slot in Classic and the drying reminder on its spool', () => {
   const slot = { slot_number: 1, filament_type: 'PCTG' }
   render(<FilamentSlotsPanel printer={{ filament_slots: [slot] } as any} />)

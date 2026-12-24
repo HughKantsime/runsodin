@@ -625,11 +625,12 @@ def test_feeding_slot_writes_only_changes_and_minute_refreshes(inventory, monkey
     poll(163, 2)
     poll(166, None)
     poll(230, None, known=False)
+    poll(150, None)  # the clock was set back: write again at once
     with inventory.connect() as conn:
         created = conn.execute(text('SELECT created_at FROM printers WHERE id=1')).scalar_one()
     assert writes == [{'printer_created_at': str(created), 'protocol': 'moonraker',
                        'facts': {'feeding_slot': {'value': slot, 'at': at}}}
-                      for at, slot in [(100, None), (103, 2), (163, 2), (166, None)]]
+                      for at, slot in [(100, None), (103, 2), (163, 2), (166, None), (150, None)]]
 
 
 def test_failed_feeding_write_does_not_interrupt_reading_or_throttle_retry(inventory, monkeypatch, caplog):
