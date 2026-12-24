@@ -26,11 +26,22 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
   const corrected = lines.filter(line => line.correction)
   const editable = lines.filter(line => line.can_correct)
   const undoReason = corrected.find(line => line.correction?.undo_reason)?.correction?.undo_reason
-  const value = (spool: number) => Number(grams[spool]?.trim().replace(',', '.'))
-  const invalid = editable.some(line => grams[line.spool_id]?.trim() &&
-    !(value(line.spool_id) >= 0 && value(line.spool_id) <= line.grams_recorded))
-  const changed = editable.filter(line => grams[line.spool_id]?.trim() && value(line.spool_id) < line.grams_recorded)
-  const ready = !invalid && changed.length > 0 && note.trim().length > 0 && !busy && !preview.isFetching
+  const formatGrams = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2, useGrouping: false }).format
+  const errors: Record<number, string> = {}
+  const changed: { spool_id: number; grams_used: number }[] = []
+  for (const { spool_id, minimum_g, grams_recorded } of editable) {
+    const raw = grams[spool_id]
+    if (!raw) continue
+    const amount = Number(raw.replace(',', '.'))
+    if (!/^\d+(?:[.,]\d+)?$/.test(raw) || !Number.isFinite(amount)) {
+      errors[spool_id] = t('archive.correction_decimal')
+    } else if (amount < minimum_g || amount >= grams_recorded) {
+      errors[spool_id] = t('archive.correction_bounds', { minimum: formatGrams(minimum_g), recorded: formatGrams(grams_recorded) })
+    } else {
+      changed.push({ spool_id, grams_used: amount })
+    }
+  }
+  const ready = !Object.keys(errors).length && changed.length > 0 && note.trim().length > 0 && !busy && !preview.isFetching && !preview.isError
 
   function reset() {
     setEditing(false)
@@ -46,9 +57,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
     let saved = false
     try {
       if (undo) await archives.undoFilamentCorrection(id)
-      else await archives.correctFilament(id, {
-        spools: changed.map(({ spool_id }) => ({ spool_id, grams_used: value(spool_id) })), note: note.trim(),
-      })
+      else await archives.correctFilament(id, { spools: changed, note: note.trim() })
       saved = true
       reset()
       await Promise.all(['archives', 'archive-compare', 'spools', 'spool-history', 'job-cost', 'jobs', 'printers', 'maintenance']
@@ -62,37 +71,41 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
     }
   }
 
-  if (preview.isError) return <div className="mb-3 text-sm" role="alert">
-    {t('archive.correction_load_failed')} <Button className={action} onClick={() => preview.refetch()}>{t('common.retry')}</Button>
-  </div>
-  if (!lines.length) return null
+  if (!lines.length && !preview.isError) return null
   return <section aria-label={t('archive.correct_filament')} className="mb-4 min-w-0 space-y-2 break-words text-sm">
     {error && <p role="alert">{error}</p>}
+    {preview.isError && <div role="alert">
+      {t('archive.correction_load_failed')} <Button className={action} onClick={() => preview.refetch()}>{t('common.retry')}</Button>
+    </div>}
     {corrected.length > 0 ? <>
       <div role="status">
         {corrected.map(({ spool_id, correction }) => correction && <div key={spool_id}>
           <p className="font-medium">{t('archive.correction_spool', { spool_id })}</p>
           <p>{t('archive.corrected_by', { by: correction.by || t('archive.correction_operator'),
-            time: formatDate(correction.at, formatLocale), from: correction.grams_recorded, to: correction.grams_corrected })}</p>
+            time: formatDate(correction.at, formatLocale), from: formatGrams(correction.grams_recorded), to: formatGrams(correction.grams_corrected) })}</p>
           {!correction.balance_changed && <p>{t('archive.balance_kept')}</p>}
         </div>)}
       </div>
       {undoReason ? <p>{undoReason}</p> :
-        <Button className={action} variant="secondary" disabled={busy || preview.isFetching} onClick={() => save(true)}>{t('piece.undo')}</Button>}
-    </> : !editable.length ? <p>{preview.data?.reason || lines[0].reason}</p> : !editing ?
+        <Button className={action} variant="secondary" disabled={busy || preview.isFetching || preview.isError} onClick={() => save(true)}>{t('piece.undo')}</Button>}
+    </> : !editable.length ? lines.map(line => <div key={line.spool_id}>
+      <p className="font-medium">{t('archive.correction_spool', { spool_id: line.spool_id })}</p>
+      <p>{line.reason || preview.data?.reason}</p>
+    </div>) : !editing ?
       <Button className={action} variant="secondary" disabled={busy || preview.isFetching} onClick={() => setEditing(true)}>{t('archive.correct_filament')}</Button> :
       <form className="min-w-0 space-y-3 rounded-md border border-[var(--brand-card-border)] p-3"
         onSubmit={event => { event.preventDefault(); void save(false) }}>
         <p>{t('archive.correction_guide')}</p>
         {lines.map(line => <div key={line.spool_id}>
-          <p>{t('archive.recorded_spool', { spool_id: line.spool_id, grams: line.grams_recorded })}</p>
+          <p>{t('archive.recorded_spool', { spool_id: line.spool_id, grams: formatGrams(line.grams_recorded) })}</p>
           {line.can_correct ? <label className="block">{t('archive.corrected_grams', { spool_id: line.spool_id })}
             <input className={field} inputMode="decimal" disabled={busy} value={grams[line.spool_id] ?? ''}
+              aria-invalid={!!errors[line.spool_id]} aria-describedby={errors[line.spool_id] ? `grams-${id}-${line.spool_id}` : undefined}
               onChange={event => setGrams({ ...grams, [line.spool_id]: event.target.value })} />
           </label> : <p>{line.reason}</p>}
+          {errors[line.spool_id] && <p role="alert" id={`grams-${id}-${line.spool_id}`}>{errors[line.spool_id]}</p>}
         </div>)}
-        {invalid && <p role="alert">{t('archive.correction_bounds')}</p>}
-        {editable.length === lines.length && <Button type="button" variant="secondary" className={action} disabled={busy}
+        {lines.every(line => line.can_correct && line.minimum_g === 0) && <Button type="button" variant="secondary" className={action} disabled={busy}
           onClick={() => setGrams(Object.fromEntries(editable.map(line => [line.spool_id, '0'])))}>{t('archive.no_material')}</Button>}
         <label className="block">{t('archive.correction_note')}
           <textarea className={field} required maxLength={1000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} />

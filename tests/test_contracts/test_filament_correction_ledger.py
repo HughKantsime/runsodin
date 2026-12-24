@@ -9,13 +9,13 @@ from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_post027_migration_111 import both, native_engine, pg_engine
 
 
-def deduct(db):
+def deduct(db, initial=100, grams=40):
     db.execute(text("INSERT INTO printers(id,name) VALUES(1,'One')"))
     db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) VALUES(1,1,'completed',CURRENT_TIMESTAMP),(2,1,'completed',CURRENT_TIMESTAMP)"))
     db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(1,'Test','Roll')"))
-    db.execute(text("INSERT INTO spools(id,filament_id,remaining_weight_g,initial_weight_g) VALUES(1,1,100,100),(2,1,90,100)"))
+    db.execute(text("INSERT INTO spools(id,filament_id,remaining_weight_g,initial_weight_g) VALUES(1,1,:initial,:initial),(2,1,90,100)"), dict(initial=initial))
     run = sqlalchemy_runner(db)
-    assert ledger.record_print_usage(run, 1, source='archive', grams_by_spool={1: 40}).deducted
+    assert ledger.record_print_usage(run, 1, source='archive', grams_by_spool={1: grams}).deducted
     db.execute(text("""INSERT INTO maintenance_logs(printer_id,task_name,performed_at,filament_g_at_service)
         VALUES(1,'Before','2020-01-01',0),(1,'After','2100-01-01',40)"""))
     return run
@@ -114,3 +114,43 @@ def test_bounds_and_non_print_rows(run):
     with pytest.raises(ledger.CorrectionConflict, match='for this print'):
         ledger.record_correction(run, 2, 0, archive_id=1, user_id=None, note='Manual')
     assert totals(run)[0:2] == (55, 40)
+
+
+def test_decimal_balance_round_trip(review_db):
+    run = deduct(review_db, initial=0.3, grams=0.2)
+    assert totals(run)[0] == 0.1
+    assert correct(run, 0)['returned_g'] == 0.2
+    assert totals(run)[0] == 0.3
+    undo(run)
+    assert totals(run)[0] == 0.1
+
+
+def test_undo_uses_exact_remaining_balance(review_db):
+    run = deduct(review_db, initial=110)
+    assert correct(run, 39.9)['returned_g'] == 0.1
+    assert ledger.record_print_usage(run, 2, source='archive', grams_by_spool={1: 70}).deducted
+    assert totals(run)[0] == 0.1
+    assert undo(run)['returned_g'] == -0.1
+    assert totals(run)[0] == 0
+
+
+@pytest.mark.parametrize('tag,applied,updated,marker,changed', [
+    ('tag', '2030-01-01', '2025-01-02', False, False),
+    (None, '2030-01-01', '2025-01-02', False, True),
+    ('tag', '2025-01-01', '2025-01-02', False, True),
+    ('tag', '2030-01-01', '2025-01-01', False, True),
+    ('tag', '2030-01-01', '2025-01-02', True, True),
+])
+def test_legacy_rfid_transfer(run, tag, applied, updated, marker, changed):
+    run("UPDATE spool_usage SET used_at='2025-01-01' WHERE id=1", {})
+    run("UPDATE spools SET rfid_tag=:tag,updated_at=:updated,created_at='2020-01-01' WHERE id=1",
+        dict(tag=tag, updated=updated))
+    run("UPDATE odin_schema_migrations SET applied_at=:at WHERE migration_id=:migration",
+        dict(at=applied, migration='python:112-filament-corrections'))
+    if marker:
+        run("INSERT INTO system_config(key,value) VALUES('filament_balance_rfid:1',:at)", dict(at='"2024-01-01"'))
+    result = correct(run)
+    assert result['balance_changed'] is changed
+    if not changed:
+        assert result['reason'] == 'A newer balance was kept.'
+    assert totals(run)[0] == (90 if changed else 60)

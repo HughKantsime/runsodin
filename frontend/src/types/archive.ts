@@ -247,6 +247,7 @@ export interface CorrectionPreview {
   spools: {
     spool_id: number
     grams_recorded: number
+    minimum_g: number
     grams_used: number
     can_correct: boolean
     reason: string | null

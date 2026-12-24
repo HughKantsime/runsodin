@@ -16,6 +16,8 @@ from modules.jobs.services import check_filament_correction
 from .filament_settlement import archive_row
 from .settlement_data import decoded, not_settleable, physical_print, readable_spool
 
+UNREADABLE = 'The recorded filament use could not be read.'
+
 
 class SpoolChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -57,14 +59,11 @@ def _check(db, archive, user, *, lock):
 
 def _records(db, archive):
     params = dict(pid=archive['print_job_id'], archive=archive['id'])
-    standing = {r.spool_id: r for r in db.execute(text("""SELECT c.*,u.username,u.group_id FROM filament_corrections c
-        LEFT JOIN users u ON u.id=c.corrected_by_user_id WHERE c.print_job_id=:pid
-        AND c.archive_id=:archive AND c.undone_at IS NULL ORDER BY c.spool_id"""), params)}
     usage = {r.spool_id: r for r in db.execute(text("""SELECT id,spool_id,notes,weight_used_g
         FROM spool_usage WHERE print_job_id=:pid ORDER BY spool_id"""), params)}
     entries = decoded(archive['consumption_json'], [])
     if any(not isinstance(item, dict) for item in entries):
-        raise HTTPException(409, 'The recorded filament use could not be read.')
+        raise HTTPException(409, UNREADABLE)
     by_spool = {item['spool_id']: item for item in entries if item.get('spool_id') is not None}
     # Monitor-accounted attempts can have no archive breakdown. Preserve
     # the cost reader's fallback for *all* spools, including untouched ones.
@@ -72,7 +71,36 @@ def _records(db, archive):
         if spool not in by_spool and ledger.row_kind(row.notes) in ('auto', 'ledger'):
             by_spool[spool] = dict(spool_id=spool, grams_used=row.weight_used_g)
             entries.append(by_spool[spool])
+    # Keep a deleted line with its original correction so a multi-spool
+    # undo cannot restore just part of the print. A new archive has no such line.
+    standing = {}
+    for saved in db.execute(text("""SELECT c.*,u.username,u.group_id FROM filament_corrections c
+            JOIN print_jobs p ON p.id=c.print_job_id AND COALESCE(p.economic_birth_nonce,'')=c.print_birth_nonce
+            LEFT JOIN users u ON u.id=c.corrected_by_user_id WHERE c.print_job_id=:pid
+            AND c.archive_id=:archive AND c.undone_at IS NULL ORDER BY c.corrected_at"""), params):
+        item = by_spool.get(saved.spool_id, {})
+        if saved.usage_id is None and 'grams_recorded' not in item:
+            continue
+        if 'grams_recorded' not in item:
+            raise HTTPException(409, UNREADABLE)
+        standing[saved.spool_id] = saved
     return standing, usage, entries, by_spool
+
+
+def _amount(value):
+    if type(value) not in (int, float) or not 0 <= value < float('inf'):
+        raise HTTPException(409, UNREADABLE)
+    return Decimal(str(value))
+
+
+def _minimum(item, row):
+    total = _amount(item.get('grams_used'))
+    if not row or ledger.row_kind(row.notes) != 'ledger':
+        return total
+    charge = _amount(row.weight_used_g)
+    if total < charge or (total != charge and _amount(item.get('deducted_now_g')) != charge):
+        raise HTTPException(409, UNREADABLE)
+    return total - charge
 
 
 def _spool_reason(db, archive, user, spool_id, row):
@@ -104,20 +132,26 @@ def preview(db, identifier, user):
         refusal = exc.detail
     standing, usage, _, lines = _records(db, archive)
     result = []
-    for spool_id in sorted(lines.keys() | standing.keys()):
+    for spool_id in sorted(lines):
         row, saved = usage.get(spool_id), standing.get(spool_id)
         blocked = _spool_reason(db, archive, user, spool_id, row)
         reason = refusal or (ledger.STANDING if standing else blocked)
-        current = row.weight_used_g if row else lines.get(spool_id, {}).get('grams_used')
-        if not reason and not current:
+        item = lines[spool_id]
+        minimum = _minimum(item, row)
+        current = item['grams_used']
+        if not reason and not row.weight_used_g:
             reason = 'No filament was deducted from this spool.'
         correction = None
+        recorded = current
         if saved:
+            if saved.usage_id is None:
+                blocked = ledger.UNAVAILABLE
+            recorded = item['grams_recorded']
             name = saved.username if check_org_access(user, saved.group_id) else None
-            correction = dict(by=name, at=as_utc_datetime(saved.corrected_at), grams_recorded=saved.grams_recorded,
-                              grams_corrected=saved.grams_corrected, balance_changed=bool(saved.balance_changed),
+            correction = dict(by=name, at=as_utc_datetime(saved.corrected_at), grams_recorded=recorded,
+                              grams_corrected=current, balance_changed=bool(saved.balance_changed),
                               undo_reason=refusal or blocked)
-        result.append(dict(spool_id=spool_id, grams_recorded=saved.grams_recorded if saved else current,
+        result.append(dict(spool_id=spool_id, grams_recorded=recorded, minimum_g=float(minimum),
                            grams_used=current, can_correct=not reason, reason=reason, correction=correction))
     return dict(archive_id=identifier, spools=result, reason=refusal)
 
@@ -126,12 +160,13 @@ def change(db, identifier, user, body=None):
     archive = archive_row(db, identifier, user)
     _check(db, archive, user, lock=True)
     run = sqlalchemy_runner(db)
+    standing, _, _, lines = _records(db, archive)
     if body:
         targets = {s.spool_id: s.grams_used for s in body.spools}
+        if targets.keys() - lines.keys():
+            raise HTTPException(422, 'Choose a spool that was used for this print.')
     else:
-        targets = dict.fromkeys(db.execute(text('''SELECT spool_id FROM filament_corrections
-            WHERE archive_id=:archive AND print_job_id=:pid AND undone_at IS NULL'''),
-            dict(archive=identifier, pid=archive['print_job_id'])).scalars())
+        targets = dict.fromkeys(standing)
     # Same order as settlement: parent, job, physical print, spools, archive.
     postgres = db.get_bind().dialect.name == 'postgresql'
     for spool_id in sorted(targets):
@@ -154,29 +189,33 @@ def change(db, identifier, user, body=None):
     changes = []
     for spool_id in sorted(targets):
         row = usage.get(spool_id)
-        if spool_id not in lines and spool_id not in standing:
+        if spool_id not in lines:
             raise HTTPException(422, 'Choose a spool that was used for this print.')
         reason = _spool_reason(db, locked, user, spool_id, row)
         if reason:
             raise HTTPException(409, reason)
+        item = lines[spool_id]
+        minimum = _minimum(item, row)
         if body:
             grams = targets[spool_id]
-            if grams >= row.weight_used_g:
+            total = _amount(grams)
+            if total < minimum:
+                floor = format(minimum.normalize(), 'f')
+                raise HTTPException(422, f"{floor} g of this print's use was entered by hand on the spool and cannot be lowered here.")
+            if total >= _amount(item['grams_used']):
                 raise HTTPException(422, ledger.LOWER_ONLY)
-            changes.append(ledger.record_correction(run, row.id, grams, archive_id=identifier, note=body.note,
-                user_id=actor, original_consumption=locked['consumption_json'], original_total=locked['filament_used_grams']))
-            item = lines[spool_id]
-            item.update(grams_recorded=item.get('grams_used', row.weight_used_g), grams_used=grams, quantity_provenance='operator_settled')
+            charge = float(total - minimum)
+            change = ledger.record_correction(run, row.id, charge, archive_id=identifier, note=body.note,
+                user_id=actor, original_consumption=locked['consumption_json'], original_total=locked['filament_used_grams'])
+            item.update(grams_recorded=item['grams_used'], grams_used=grams, quantity_provenance='operator_settled')
             if 'deducted_now_g' in item:
-                item['deducted_now_g'] = grams
+                item['deducted_now_g'] = charge
         else:
-            changes.append(ledger.undo_correction(run, standing[spool_id].id, user_id=actor))
+            change = ledger.undo_correction(run, standing[spool_id].id, user_id=actor)
+        changes.append(dict(change, grams_recorded=item['grams_recorded'], grams_corrected=item['grams_used']))
     if body:
-        if any(type(item.get('grams_used')) not in (int, float) or not 0 <= item['grams_used'] < float('inf')
-               for item in lines.values()):
-            raise HTTPException(409, 'The recorded filament use could not be read.')
+        total = float(sum(_amount(item.get('grams_used')) for item in lines.values()))
         consumption = json.dumps(entries, allow_nan=False)
-        total = float(sum(Decimal(str(item['grams_used'])) for item in lines.values()))
         action, note = 'archive.filament_corrected', body.note
     else:
         original = next(iter(standing.values()))

@@ -1,6 +1,7 @@
 """Atomic operator settlement. Only core.filament_ledger writes consumption."""
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictFloat, model_validator
 from typing import Literal
@@ -115,11 +116,11 @@ def settle(db, identifier, body, user):
         raise HTTPException(422, 'Name the spool and total grams for every manual use counted for this print')
     grams_by_spool = {}
     for entry in body.entries:
-        grams = entry.grams - sum(r['grams'] for r in counted if r['spool_id'] == entry.spool_id)
-        if grams < -0.05:
+        grams = Decimal(str(entry.grams)) - sum(Decimal(str(r['grams'])) for r in counted if r['spool_id'] == entry.spool_id)
+        if grams < Decimal('-0.05'):
             refuse('manual_usage_exceeds', f"The manual use you counted already took more from spool {entry.spool_id} than this print used. Untick a row or correct the grams.")
         if grams > 0:
-            grams_by_spool[entry.spool_id] = grams
+            grams_by_spool[entry.spool_id] = float(grams)
     for later in later_balances(db, archive, grams_by_spool, user):
         spool_id = later['spool_id']
         if spool_id not in body.deduct_despite_later_balance:

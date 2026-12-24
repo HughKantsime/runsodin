@@ -10,7 +10,9 @@ DDL = '''CREATE TABLE filament_corrections (
     id VARCHAR(32) NOT NULL PRIMARY KEY,
     archive_id INTEGER NOT NULL,
     print_job_id INTEGER NOT NULL,
+    print_birth_nonce VARCHAR(32) NOT NULL,
     usage_id INTEGER REFERENCES spool_usage(id) ON DELETE SET NULL,
+    recorded_usage_id INTEGER NOT NULL,
     spool_id INTEGER NOT NULL,
     grams_recorded FLOAT NOT NULL,
     grams_corrected FLOAT NOT NULL,
@@ -47,7 +49,8 @@ def _postgres_shape(connection):
                if c['default'] is None and not c.get('identity') and not c.get('computed')]
     expected = [
         ('id', 'VARCHAR(32)', False), ('archive_id', 'INTEGER', False), ('print_job_id', 'INTEGER', False),
-        ('usage_id', 'INTEGER', True), ('spool_id', 'INTEGER', False), ('grams_recorded', 'DOUBLE PRECISION', False),
+        ('print_birth_nonce', 'VARCHAR(32)', False), ('usage_id', 'INTEGER', True), ('recorded_usage_id', 'INTEGER', False),
+        ('spool_id', 'INTEGER', False), ('grams_recorded', 'DOUBLE PRECISION', False),
         ('grams_corrected', 'DOUBLE PRECISION', False), ('balance_changed', 'BOOLEAN', False), ('note', 'TEXT', False),
         ('corrected_by_user_id', 'INTEGER', True), ('corrected_at', 'TIMESTAMP WITHOUT TIME ZONE', False), ('undone_at', 'TIMESTAMP WITHOUT TIME ZONE', True),
         ('undone_by_user_id', 'INTEGER', True), ('original_consumption', 'TEXT', True), ('original_total', 'DOUBLE PRECISION', True),

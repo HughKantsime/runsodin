@@ -193,7 +193,7 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     assert POST027_MIGRATIONS[-2][0] == 'python:111-traceability-fields'
     assert POST027_MIGRATIONS[-1][0] == 'python:112-filament-corrections'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'f33f01b6255ad13b2693272ab4cc9aec6db4fa2418dcc3254be94d51163b0bf7'
+    assert fingerprint == '5557d4be5015b729948c8f39c10c789beb3897a53316a2a5370c96e41ad18ac2'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

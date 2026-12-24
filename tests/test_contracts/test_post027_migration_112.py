@@ -40,9 +40,9 @@ def test_fresh_upgrade_repeat(native_engine, monkeypatch, upgrade):
         db.exec_driver_sql("INSERT INTO filament_library(id,brand,name) VALUES(1,'Test','Roll')")
         db.exec_driver_sql('INSERT INTO spools(id,filament_id) VALUES(1,1)')
         db.exec_driver_sql('INSERT INTO spool_usage(id,spool_id,weight_used_g) VALUES(1,1,10)')
-        insert = """INSERT INTO filament_corrections(id,archive_id,print_job_id,usage_id,spool_id,
+        insert = """INSERT INTO filament_corrections(id,archive_id,print_job_id,print_birth_nonce,usage_id,recorded_usage_id,spool_id,
             grams_recorded,grams_corrected,balance_changed,note,corrected_at)
-            VALUES(:id,1,1,1,1,20,10,TRUE,'Stopped',CURRENT_TIMESTAMP)"""
+            VALUES(:id,1,1,'',1,1,1,20,10,TRUE,'Stopped',CURRENT_TIMESTAMP)"""
         from sqlalchemy import text
         db.execute(text(insert), dict(id='a'))
         with pytest.raises(IntegrityError), db.begin_nested():

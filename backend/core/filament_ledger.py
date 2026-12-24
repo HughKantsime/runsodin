@@ -11,6 +11,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Mapping, Optional
 from uuid import uuid4
 
@@ -209,10 +210,13 @@ def print_evidence(run, print_job_ids):
     if not ids:
         return result
     params = {f'p{i}': pid for i, pid in enumerate(ids)}
-    rows = run("SELECT e.print_job_id,e.kind,e.usage_id,e.spool_id,COALESCE(u.weight_used_g,e.grams),e.used_at,e.reason,e.source,u.notes,u.id IS NOT NULL "
+    rows = run("SELECT e.print_job_id,e.kind,e.usage_id,e.spool_id,COALESCE(u.weight_used_g,c.grams_corrected,e.grams),e.used_at,e.reason,e.source,u.notes,u.id IS NOT NULL "
                "FROM print_filament_evidence e JOIN print_jobs p ON p.id=e.print_job_id "
                "AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce "
                "LEFT JOIN spool_usage u ON u.id=e.usage_id AND u.spool_id=e.spool_id AND u.used_at=e.used_at "
+               "AND (u.print_job_id IS NULL OR u.print_job_id=e.print_job_id) "
+               "LEFT JOIN filament_corrections c ON c.print_job_id=e.print_job_id AND c.print_birth_nonce=e.print_birth_nonce "
+               "AND c.recorded_usage_id=e.usage_id AND c.spool_id=e.spool_id AND c.undone_at IS NULL "
                "WHERE NOT (e.kind IN ('manual','unattributed') AND EXISTS ("
                "SELECT 1 FROM print_filament_evidence claimed WHERE claimed.kind='usage' "
                "AND claimed.usage_id=e.usage_id AND claimed.spool_id=e.spool_id AND claimed.used_at=e.used_at "
@@ -372,8 +376,11 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
     if row is None or (before is None and not allow_unknown_balance) or invalid_balance:
         return None
     before = float(before) if before is not None else None
-    run("UPDATE spools SET remaining_weight_g = CASE WHEN remaining_weight_g > :g THEN remaining_weight_g - :g "
-        "ELSE 0 END WHERE id = :id AND remaining_weight_g IS NOT NULL", {"g": grams, "id": spool_id})
+    remaining, shortfall = None, 0
+    if before is not None:
+        net = Decimal(str(before)) - Decimal(str(grams))
+        remaining, shortfall = float(max(0, net)), float(max(0, -net))
+        run("UPDATE spools SET remaining_weight_g = :g WHERE id = :id", {"g": remaining, "id": spool_id})
     at = _now()
     # Freeze attribution at charge time. A later job reassignment must not move its grams.
     uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes, charged_printer_id) "
@@ -386,10 +393,9 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
     if source in ("manual", "moonraker"):
         queue_spoolman_usage(run, spool_id, row[1], grams, uid, at, manual=source == "manual", print_job_id=print_job_id)
     break_spool_seal(run, spool_id)
-    remaining = max(0.0, before - grams) if before is not None else None
     weight_changed(spool_id, before, remaining)
     return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": remaining,
-            "shortfall_g": max(0.0, grams - before) if before is not None else 0, "spoolman_spool_id": row[1]}
+            "shortfall_g": shortfall, "spoolman_spool_id": row[1]}
 
 
 def job_accounting_skip_reason(run, job_id) -> Optional[str]:
@@ -901,7 +907,7 @@ def _mark_rfid_replacement(run, spool_id):
         dict(key=f'filament_balance_rfid:{spool_id}', at=json.dumps(_now().isoformat())))
 
 
-def _replaced(run, spool_id, since, measured_at, created_at):
+def _replaced(run, spool_id, since, measured_at, created_at, rfid_tag, updated_at):
     from core.db_compat import as_utc_datetime
     markers = dict(run("SELECT key,value FROM system_config WHERE key IN (:weighed,:edited,:rfid)",
                        {kind: f'filament_balance_{kind}:{spool_id}' for kind in ('weighed', 'edited', 'rfid')}).fetchall())
@@ -921,6 +927,13 @@ def _replaced(run, spool_id, since, measured_at, created_at):
                 protected = True
         if not protected and measured_at and as_utc_datetime(measured_at) >= start:
             return True
+        # Before migration 112, RFID transfers kept the source reading's time
+        # and left no transfer marker. Only those older charges need this check.
+        if rfid_tag and f'filament_balance_rfid:{spool_id}' not in markers and updated_at:
+            applied = run('SELECT applied_at FROM odin_schema_migrations WHERE migration_id=:migration',
+                          dict(migration='python:112-filament-corrections')).fetchone()
+            if applied and start < as_utc_datetime(applied[0]) and as_utc_datetime(updated_at) > start:
+                return True
         # Older downward weigh-ins predate the absolute balance markers.
         adjustments = run("""SELECT used_at FROM spool_usage WHERE spool_id=:id AND job_id IS NULL
             AND notes IN ('manual: weigh adjustment','Manual weigh adjustment','manual: balance edit')""",
@@ -936,8 +949,10 @@ def _locked_deduction(run, usage_id):
     if not source or not _lock_spools(run, [source[0]]):
         raise CorrectionConflict(UNAVAILABLE)
     row = run("""SELECT u.spool_id,u.print_job_id,u.weight_used_g,u.used_at,u.notes,
-        s.remaining_weight_g,s.remaining_measured_at,s.created_at,s.status,s.spoolman_spool_id
-        FROM spool_usage u JOIN spools s ON s.id=u.spool_id WHERE u.id=:id""", key).fetchone()
+        s.remaining_weight_g,s.remaining_measured_at,s.created_at,s.status,s.spoolman_spool_id,
+        s.rfid_tag,s.updated_at,COALESCE(p.economic_birth_nonce,'')
+        FROM spool_usage u JOIN spools s ON s.id=u.spool_id LEFT JOIN print_jobs p ON p.id=u.print_job_id
+        WHERE u.id=:id AND (u.print_job_id IS NULL OR p.id IS NOT NULL)""", key).fetchone()
     if not row or row[0] != source[0] or row[8] == 'archived':
         raise CorrectionConflict(UNAVAILABLE)
     if row[9] is not None:
@@ -948,23 +963,24 @@ def _locked_deduction(run, usage_id):
 
 
 def _change_deduction(run, usage_id, row, grams, since, adjust=True):
-    spool, _, before, _, _, balance, measured, created, *_ = row
-    difference = before - grams
+    spool, _, before, _, _, balance, measured, created, _, _, tag, updated, _ = row
+    difference = Decimal(str(before)) - Decimal(str(grams))
     if not adjust:
         reason = 'The correction left the balance unchanged.'
     elif balance is None or not math.isfinite(balance):
         reason = 'The spool balance is unknown.'
-    elif _replaced(run, spool, since, measured, created):
+    elif _replaced(run, spool, since, measured, created, tag, updated):
         reason = 'A newer balance was kept.'
     else:
-        if balance + difference < 0:
+        remaining = Decimal(str(balance)) + difference
+        if remaining < 0:
             raise CorrectionConflict('There is not enough filament left on this spool to undo the correction.')
-        run('UPDATE spools SET remaining_weight_g=:balance WHERE id=:id', dict(balance=balance + difference, id=spool))
+        run('UPDATE spools SET remaining_weight_g=:balance WHERE id=:id', dict(balance=float(remaining), id=spool))
         reason = None
     # The charge keeps its original time and printer for the maintenance triggers.
     run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=grams, id=usage_id))
     return dict(spool_id=spool, before=before, after=grams, balance_changed=reason is None,
-                returned_g=difference if reason is None else 0, reason=reason or 'The spool balance was updated.')
+                returned_g=float(difference) if reason is None else 0, reason=reason or 'The spool balance was updated.')
 
 
 def record_correction(run, usage_id, grams_used, *, archive_id, note, user_id,
@@ -973,13 +989,14 @@ def record_correction(run, usage_id, grams_used, *, archive_id, note, user_id,
     if run('SELECT 1 FROM filament_corrections WHERE usage_id=:id AND undone_at IS NULL',
            dict(id=usage_id)).fetchone():
         raise CorrectionConflict(STANDING)
-    if type(grams_used) not in (int, float) or not 0 <= grams_used < row[2]:
+    if (type(grams_used) not in (int, float) or not math.isfinite(grams_used)
+            or not 0 <= Decimal(str(grams_used)) < Decimal(str(row[2]))):
         raise ValueError(LOWER_ONLY)
     result = _change_deduction(run, usage_id, row, grams_used, row[3])
-    run("""INSERT INTO filament_corrections (id,archive_id,print_job_id,usage_id,spool_id,grams_recorded,
+    run("""INSERT INTO filament_corrections (id,archive_id,print_job_id,print_birth_nonce,usage_id,recorded_usage_id,spool_id,grams_recorded,
         grams_corrected,balance_changed,note,corrected_by_user_id,corrected_at,original_consumption,original_total)
-        VALUES (:id,:archive,:pid,:usage,:spool,:before,:after,:changed,:note,:actor,:at,:original,:total)""",
-        dict(id=uuid4().hex, archive=archive_id, pid=row[1], usage=usage_id, spool=row[0], before=row[2],
+        VALUES (:id,:archive,:pid,:nonce,:usage,:usage,:spool,:before,:after,:changed,:note,:actor,:at,:original,:total)""",
+        dict(id=uuid4().hex, archive=archive_id, pid=row[1], nonce=row[-1], usage=usage_id, spool=row[0], before=row[2],
              after=grams_used, changed=result['balance_changed'], note=note, actor=user_id, at=_now(),
              original=original_consumption, total=original_total))
     return dict(result, grams_recorded=row[2], grams_corrected=grams_used)
@@ -992,7 +1009,8 @@ def undo_correction(run, correction_id, *, user_id):
         raise CorrectionConflict('There is no correction to undo.')
     row = _locked_deduction(run, record[0])
     saved = run("""SELECT grams_recorded,grams_corrected,corrected_at,balance_changed,spool_id,print_job_id
-        FROM filament_corrections WHERE id=:id AND undone_at IS NULL""", key).fetchone()
+        FROM filament_corrections WHERE id=:id AND usage_id=:usage AND print_birth_nonce=:nonce
+        AND undone_at IS NULL""", dict(key, usage=record[0], nonce=row[-1])).fetchone()
     if not saved or (saved[4], saved[5], saved[1]) != tuple(row[:3]):
         raise CorrectionConflict('The deduction changed since it was corrected.')
     result = _change_deduction(run, record[0], row, saved[0], saved[2], saved[3])

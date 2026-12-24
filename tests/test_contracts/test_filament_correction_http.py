@@ -1,6 +1,7 @@
 """Use the archive router, settlement writer and real access checks together."""
 import json
 import pytest
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_archive_filament_settlement import (
@@ -205,9 +206,20 @@ def test_captured_traceability_uses_corrected_amount_without_rewriting_capture(c
     with Session(charged[1]) as db:
         assert rendered_usage(db, job, snapshot)[0]['weight_used_g'] == 10
         assert snapshot['filament'][0]['weight_used_g'] == 40
+    from core.traceability import snapshot_bytes, snapshot_digest
+    from core.filament_ledger import print_evidence
+    from core.print_attempts import sqlalchemy_runner
+    frozen = dict(snapshot=snapshot_bytes(snapshot), digest=snapshot_digest(snapshot))
     write(charged, """INSERT INTO traceability_records(job_id,attempt,snapshot,snapshot_sha256,captured_at,delivered_at)
-        VALUES(7099,0,'{}','digest','now','now')""")
+        VALUES(7099,0,:snapshot,:digest,'now','now')""", frozen)
     assert undo(charged).status_code == 409
+    write(charged, 'DELETE FROM spools WHERE id=7099')
+    with Session(charged[1]) as db:
+        assert rendered_usage(db, job, snapshot)[0]['weight_used_g'] == 10
+        evidence = print_evidence(sqlalchemy_runner(db), [7099])[7099][1]
+        assert [(r['grams'], r['live']) for r in evidence if r['usage_id'] == uid] == [(10, False)]
+    assert query(charged, 'SELECT usage_id,recorded_usage_id FROM filament_corrections') == [(None, uid)]
+    assert query(charged, 'SELECT snapshot,snapshot_sha256 FROM traceability_records') == [(frozen['snapshot'], frozen['digest'])]
 
 
 def test_undo_restores_original_manual_share_and_archive_total(settlement_case):
@@ -218,8 +230,104 @@ def test_undo_restores_original_manual_share_and_archive_total(settlement_case):
     assert post(case, entries=[dict(spool_id=7099, grams=40)], counted_usage_ids=[uid]).status_code == 200
     before = original(case)
     assert json.loads(before[0])[0]['deducted_now_g'] == 30
-    assert preview(case).json()['spools'][0]['grams_recorded'] == 30
-    assert correct(case, 15).json()['spools'][0]['returned_g'] == 15
+    line = preview(case).json()['spools'][0]
+    assert (line['grams_recorded'], line['minimum_g']) == (40, 10)
+    response = correct(case, 9.99)
+    assert response.status_code == 422
+    assert response.json()['detail'] == "10 g of this print's use was entered by hand on the spool and cannot be lowered here."
+    assert original(case) == before
+    assert correct(case, 25).json()['spools'][0]['returned_g'] == 15
+    line = preview(case).json()['spools'][0]
+    assert (line['grams_used'], line['minimum_g']) == (25, 10)
+    assert (line['correction']['grams_recorded'], line['correction']['grams_corrected']) == (40, 25)
+    entry = json.loads(original(case)[0])[0]
+    assert (entry['grams_used'], entry['deducted_now_g'], original(case)[1]) == (25, 15, 25)
+    assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(15,)]
     assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE id=:id', dict(id=uid)) == [(10,)]
     assert undo(case).status_code == 200
     assert original(case) == before
+    assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(30,)]
+    assert correct(case, 10).status_code == 200
+    assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(0,)]
+
+
+def test_render_after_undo_keeps_captured_amount_immutable(charged):
+    from core.traceability_materials import rendered_usage
+    assert correct(charged).status_code == 200
+    uid = query(charged, 'SELECT id FROM spool_usage WHERE spool_id=7099')[0][0]
+    snapshot = dict(attempt=0, filament=[dict(id=uid, print_job_id=7099, spool_id=7099, weight_used_g=10)])
+    assert undo(charged).status_code == 200
+    with Session(charged[1]) as db:
+        assert rendered_usage(db, dict(id=7099, charged_to_org_id=1), snapshot)[0]['weight_used_g'] == 40
+        assert snapshot['filament'][0]['weight_used_g'] == 10
+
+
+@pytest.mark.parametrize('deducted', [None, 29, 41])
+def test_unexplained_difference_refused(charged, deducted):
+    entries = json.loads(original(charged)[0])
+    entries[0]['grams_used'] = 45
+    if deducted is None:
+        del entries[0]['deducted_now_g']
+    else:
+        entries[0]['deducted_now_g'] = deducted
+    write(charged, 'UPDATE print_archives SET consumption_json=:entries', dict(entries=json.dumps(entries)))
+    for response in (preview(charged), correct(charged)):
+        assert response.status_code == 409
+        assert response.json()['detail'] == 'The recorded filament use could not be read.'
+
+
+def test_foreign_spool_rejected_before_locking_any_spool(charged):
+    statements = []
+    def capture(conn, cursor, statement, *args):
+        if statement.lower().startswith('update spools') or 'FOR UPDATE' in statement and 'spools' in statement:
+            statements.append(statement)
+    event.listen(charged[1], 'before_cursor_execute', capture)
+    try:
+        assert correct(charged, extra=[dict(spool_id=7101, grams_used=1)]).status_code == 422
+    finally:
+        event.remove(charged[1], 'before_cursor_execute', capture)
+    assert not statements
+
+
+def test_new_physical_print_reusing_ids_has_no_old_correction(charged):
+    case = charged
+    archive = dict(query(case, 'SELECT * FROM print_archives')[0]._mapping)
+    uid = query(case, 'SELECT id FROM spool_usage WHERE spool_id=7099')[0][0]
+    assert correct(case).status_code == 200
+    with case[1].begin() as db:
+        db.exec_driver_sql('DELETE FROM print_archives')
+        db.exec_driver_sql('DELETE FROM spool_usage')
+        db.exec_driver_sql('DELETE FROM print_jobs WHERE id=7099')
+        db.exec_driver_sql("""INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at,ended_at,economic_birth_nonce)
+            VALUES(7099,9,7099,'failed','2026-11-01','2026-11-02','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')""")
+        db.exec_driver_sql("""INSERT INTO cost_source_lifetimes(birth_nonce,resource_kind,resource_id,state)
+            VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','attempt',7099,'unresolved')""")
+        db.execute(text(f"INSERT INTO print_archives ({','.join(archive)}) VALUES ({','.join(':'+k for k in archive)})"), archive)
+        db.execute(text("""INSERT INTO spool_usage(id,spool_id,job_id,print_job_id,weight_used_g,notes)
+            VALUES(:uid,7099,7099,7099,40,'auto:archive')"""), dict(uid=uid))
+    line = preview(case).json()['spools'][0]
+    assert line['can_correct'] and not line['correction']
+    assert undo(case).status_code == 409
+    assert correct(case, 20).status_code == 200
+    assert query(case, 'SELECT print_birth_nonce FROM filament_corrections WHERE usage_id=:uid', dict(uid=uid)) == [('a' * 32,)]
+    assert undo(case).status_code == 200
+
+
+def test_fractional_manual_use_is_an_exact_floor(settlement_case):
+    from tests.test_contracts.test_archive_filament_settlement import manual
+    case = settlement_case
+    write(case, "UPDATE jobs SET status='failed' WHERE id=7099")
+    assert post(case, entries=[dict(spool_id=7099, grams=0.3)], counted_usage_ids=[manual(case, 0.1)]).status_code == 200
+    assert preview(case).json()['spools'][0]['minimum_g'] == 0.1
+    assert correct(case, 0.1).json()['spools'][0]['returned_g'] == 0.2
+    assert undo(case).status_code == 200
+    assert query(case, 'SELECT remaining_weight_g FROM spools WHERE id=7099') == [(999.7,)]
+
+
+def test_deleted_line_blocks_partial_undo(charged):
+    assert correct(charged, extra=[dict(spool_id=7100, grams_used=5)]).status_code == 200
+    write(charged, 'DELETE FROM spools WHERE id=7100')
+    assert preview(charged).json()['spools'][1]['correction']['undo_reason']
+    assert undo(charged).status_code == 409
+    assert original(charged)[1] == 15
+    assert query(charged, 'SELECT weight_used_g FROM spool_usage WHERE spool_id=7099') == [(10,)]

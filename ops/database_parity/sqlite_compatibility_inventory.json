@@ -1810,7 +1810,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 37,
+      "line": 39,
       "path": "backend/core/schema/migrations/112_filament_corrections.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite checks the correction table and partial index in sqlite_master.",
