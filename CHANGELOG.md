@@ -7,7 +7,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - You can now monitor Raise3D printer status, temperatures and print progress. This is Experimental and monitoring only. We built it from two open-source clients and have not tried it on a real printer yet. On the printer, open Settings > More Settings > Developer and turn on Remote Access API. Then add the printer in ODIN with its address and access password.
-- Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints, for prints ODIN first saw partway through and for prints during which ODIN showed the printer offline.
+- Print records in the API now show how long ODIN saw each print paused, so you can tell printing time from waiting time. This value is blank for older prints, for prints ODIN first saw partway through and for prints where ODIN found the printer offline while it was printing.
 - The timelapse list shows a picture of each finished recording. Recordings made before this update get their picture within a few hours.
 - ODIN can now record the energy each print used from an MQTT smart plug: enter the plug's energy topic in the printer's smart plug settings. Tasmota, Zigbee2MQTT and Shelly (Gen2 and later) reports are understood.
 - Operators and admins can create an expiring TV dashboard link in Cameras, choose whether to show camera pictures, and revoke the link in Account. The TV can stay signed out.

@@ -1,7 +1,7 @@
 """Replay one print's observations in (occurred_at, id) order."""
 from datetime import datetime, timedelta, timezone
 
-from core.job_timeline import utc
+from core.job_timeline import OFFLINE_CHECK_PROCESS, utc
 
 END_GRACE = timedelta(seconds=120)
 
@@ -27,7 +27,9 @@ def paused_time(rows, print_job_id, started, ended, now, running):
     coverage_end = end + END_GRACE
     opened = None
     total = timedelta()
-    for kind, occurred, gap, _, process in rows:
+    for kind, occurred, gap, record, process in rows:
+        if process == OFFLINE_CHECK_PROCESS and record != print_job_id:
+            continue
         at = _instant(occurred)
         if not start <= at <= coverage_end:
             continue
