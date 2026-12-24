@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from math import ceil
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import String, and_, cast, column, exists, func, or_, select, table
+from sqlalchemy import String, and_, bindparam, cast, column, exists, func, or_, select, table, text
 
 from core.base import AlertSeverity, AlertType
 from core.controlled_parts import any_controlled_data, policies
 from core.db_compat import as_utc_datetime
+from core.job_timeline import OFFLINE_CHECK_PROCESS
 from core.printer_maintenance import maintenance_key
 from core.printer_presence import OFFLINE_STATE_KEY, heartbeat_time, is_online, last_online_key
 from core.system_config_values import write_config_text
@@ -192,6 +193,7 @@ def check(session_factory, *, uptime_seconds, now=None):
             previous = read_json(db, STATE_KEY)
             groups = active_groups(previous, now)
             state = {}
+            gap_printers = []
             eligible = []
             affected_orgs = set()
             ready = uptime_seconds >= grace.total_seconds()
@@ -202,7 +204,11 @@ def check(session_factory, *, uptime_seconds, now=None):
                     continue
                 prior = previous.get(key, {})
                 offline = not is_online(row["gcode_state"], seen, now)
-                outage = offline_outage(prior, seen, row["gcode_state"], now, row["last_online"]) if offline else {}
+                outage = {}
+                if offline:
+                    outage, is_new = offline_outage(prior, seen, row["gcode_state"], now, row["last_online"])
+                    if is_new or outage.get("gap_pending"):
+                        gap_printers.append(row["id"])
                 held = maintenance_hold(row["maintenance"]) if row["maintenance_key"] else False
                 if held is None:
                     outage["invalid_maintenance"] = True
@@ -248,6 +254,35 @@ def check(session_factory, *, uptime_seconds, now=None):
                 plans.extend(stage_group(db, key, fleet, now, grace, groups))
             if groups:
                 state["groups"] = list(groups.values())
+            if gap_printers:
+                conn = db.connection()
+                try:
+                    # Without an outer BEGIN, SQLite can commit the first savepoint on release.
+                    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+                        conn.exec_driver_sql("BEGIN")
+                    with db.begin_nested():
+                        # The reader ignores kind for gaps. There is no neutral kind,
+                        # and 'resumed' makes no claim that a pause is open.
+                        db.execute(text("""
+                            INSERT INTO printer_pause_log (printer_id, kind, occurred_at, gap_before, print_job_id, process)
+                            SELECT printer_id, 'resumed', :at, 1, id, :process FROM print_jobs
+                            WHERE printer_id IN :printers AND ended_at IS NULL
+                              AND status IN ('running', 'printing', 'paused')
+                        """).bindparams(bindparam("printers", expanding=True)),
+                                   {"printers": gap_printers, "at": now.astimezone(timezone.utc).replace(tzinfo=None),
+                                    "process": OFFLINE_CHECK_PROCESS})
+                except Exception as exc:
+                    # Some SQLite errors (disk full, I/O) end the whole transaction, not just
+                    # the savepoint. The alerts staged above are gone then: fail the check
+                    # so the next one redoes everything, instead of saving state without them.
+                    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+                        raise
+                    log.warning("Could not record offline print gaps: %s", type(exc).__name__)
+                    for printer in gap_printers:
+                        state[str(printer)]["gap_pending"] = True
+                else:
+                    for printer in gap_printers:
+                        state[str(printer)].pop("gap_pending", None)
             if state != previous:
                 write_config_text(db, STATE_KEY, json.dumps(state))
         for plan in plans:
