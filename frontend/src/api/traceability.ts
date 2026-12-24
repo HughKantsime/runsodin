@@ -9,7 +9,7 @@ export interface FieldDefinition {
   required: boolean
   retired: boolean
 }
-export interface FieldSettings { org_id: number; fields: FieldDefinition[]; layout?: string[] | null }
+export interface FieldSettings { org_id: number; fields: FieldDefinition[]; layout?: string[] | null; reset_layout?: boolean }
 export interface FieldValue {
   key: string; label: string; type: FieldKind; value: string; entered_by: number | null; entered_at: string
 }

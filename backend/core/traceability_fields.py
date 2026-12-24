@@ -1,6 +1,7 @@
 """Organization settings and attempt values. Callers own authorization and locks."""
 import json
 import re
+import unicodedata
 from datetime import date
 from uuid import uuid4
 
@@ -43,18 +44,32 @@ def settings(db, owner):
     return {'org_id': owner, 'fields': definitions(db, owner), 'layout': layout(db, owner)}
 
 
+def _check_characters(value, message, *, multiline=False):
+    for char in value:
+        if multiline and char == '\n':
+            continue
+        category = unicodedata.category(char)
+        if category.startswith('C') or category in ('Zl', 'Zp'):
+            raise HTTPException(422, message)
+
+
 def _label(value):
+    _check_characters(value, 'A label cannot contain control characters')
     value = value.strip()
-    if not 1 <= len(value) <= 80 or not value.isprintable():
+    if not 1 <= len(value) <= 80:
         raise HTTPException(422, 'A field needs a label of 1 to 80 characters')
     return value
 
 
-def update_settings(db, before, fields, sections):
+def update_settings(db, before, fields, sections, reset_layout=False):
     owner = before['org_id']
-    if len(fields) > 30:
-        raise HTTPException(422, 'At most 30 fields')
+    if len(fields) > 200:
+        raise HTTPException(422, 'At most 200 fields including retired ones')
+    if sum(not f.retired for f in fields) > 30:
+        raise HTTPException(422, 'At most 30 fields in use')
     if sections is not None:
+        if reset_layout:
+            raise HTTPException(422, 'Choose a layout or reset it, not both')
         for section in sections:
             if section not in SECTIONS:
                 raise HTTPException(422, 'Unknown certificate section: ' + section)
@@ -77,10 +92,12 @@ def update_settings(db, before, fields, sections):
         label = _label(field.label)
         choices = None
         if field.kind == 'choice':
+            for option in field.choices or []:
+                _check_characters(option, 'An option cannot contain control characters')
             options = [v.strip() for v in field.choices or []]
             if not 2 <= len(options) <= 30 or len(set(options)) != len(options):
                 raise HTTPException(422, 'A choice field needs 2 to 30 options')
-            if any(not 1 <= len(v) <= 80 or not v.isprintable() for v in options):
+            if any(not 1 <= len(v) <= 80 for v in options):
                 raise HTTPException(422, 'Each option needs 1 to 80 characters')
             choices = json.dumps(options, ensure_ascii=False)
         db.execute(text('''INSERT INTO traceability_field_definitions
@@ -95,7 +112,9 @@ def update_settings(db, before, fields, sections):
     for key in previous:
         db.execute(text('DELETE FROM traceability_field_definitions WHERE owner_id=:owner AND field_key=:key'),
                    {'owner':owner, 'key':key})
-    if sections is not None:
+    if reset_layout:
+        db.execute(text('DELETE FROM traceability_certificate_layouts WHERE owner_id=:owner'), {'owner':owner})
+    elif sections is not None:
         db.execute(text('''INSERT INTO traceability_certificate_layouts(owner_id,org_id,sections)
             VALUES(:owner,:org,:sections) ON CONFLICT(owner_id) DO UPDATE SET sections=excluded.sections'''),
             {**params, 'sections':json.dumps(sections)})
@@ -118,8 +137,12 @@ def record_fields(db, job, retained):
 def _validate(field, value):
     kind = field['kind']
     prefix = field['label'] + ': '
+    if isinstance(value, str):
+        _check_characters(value, prefix + 'remove control characters', multiline=kind == 'text')
     if kind == 'number':
         number = str(value)
+        if len(number) > 40:
+            raise HTTPException(422, prefix + 'enter a number of at most 40 characters')
         if not re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?', number):
             raise HTTPException(422, prefix + 'enter a number')
         return number
@@ -134,7 +157,7 @@ def _validate(field, value):
     if kind == 'text':
         if not isinstance(value, str) or len(value) > 500:
             raise HTTPException(422, prefix + 'at most 500 characters')
-        if not value.strip() or any(not c.isprintable() and c != '\n' for c in value):
+        if not value.strip():
             raise HTTPException(422, prefix + 'enter text or clear the field')
     return value
 

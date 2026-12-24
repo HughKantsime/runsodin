@@ -70,7 +70,8 @@ def test_field_constraints_and_removal(world):
         ([dict(CHOICE, choices=options)], 'A choice field needs 2 to 30 options')
         for options in ([], ['a'], ['a','a'], list(map(str, range(31))))
     ] + [([dict(CHOICE, choices=['a', 'b'*81])], 'Each option needs 1 to 80 characters'),
-         ([LOT]*31, 'At most 30 fields')]:
+         ([LOT]*31, 'At most 30 fields in use'),
+         ([dict(LOT, retired=True)]*201, 'At most 200 fields including retired ones')]:
         refused(client.put(SETTINGS, json={'org_id':1, 'fields':fields}), 422, message)
     lot, unused = define(client, [LOT, CHOICE])
     enter(client, {lot['key']:'1234'})
@@ -82,6 +83,48 @@ def test_field_constraints_and_removal(world):
     assert define(client, [lot, CHOICE])[1]['key'] != unused['key']
 
 
+def test_retired_fields_only_count_towards_total(world):
+    client, *_ = world
+    fields = define(client, [LOT]*30 + [dict(LOT, retired=True)]*170)
+    assert len(fields) == 200
+    assert client.get(RECORD).json()['custom_field_definitions'] == fields[:30]
+
+
+def test_reset_layout_is_scoped_and_audited(world):
+    client, engine, *_ = world
+    define(client, [], org_id=0, layout=['file'])
+    fields = define(client, [LOT], layout=['printer'])
+    body = {'org_id':1, 'fields':fields, 'reset_layout':True}
+    assert client.put(SETTINGS, json=dict(body, layout=[])).status_code == 422
+    assert client.put(SETTINGS, json=body).json() == {'org_id':1, 'fields':fields, 'layout':None}
+    assert client.get(SETTINGS+'?org_id=0').json()['layout'] == ['file']
+    with engine.connect() as db:
+        assert not db.exec_driver_sql('SELECT 1 FROM traceability_certificate_layouts WHERE owner_id=1').first()
+        details = json.loads(db.exec_driver_sql(
+            "SELECT details FROM audit_logs WHERE action='traceability.fields_changed' ORDER BY id DESC LIMIT 1"
+        ).scalar_one())
+        assert details['before']['layout'] == ['printer'] and details['after']['layout'] is None
+
+
+def test_unicode_spaces_and_control_characters(world):
+    client, *_ = world
+    name = 'Batch\u00a0A\u3000B'
+    lot, finish = define(client, [dict(LOT, label=name), dict(CHOICE, choices=[name, 'Gloss'])])
+    values = enter(client, {lot['key']:name+'\n42', finish['key']:name})['custom_fields']
+    assert values[0]['label'] == name and [v['value'] for v in values] == [name+'\n42', name]
+    def put(path, body):
+        # Escaped JSON also lets us exercise lone surrogates.
+        return client.put(path, content=json.dumps(body), headers={'Content-Type':'application/json'})
+
+    for char in ('\t', '\u202e', '\ue000', '\ud800', '\u0378', '\u2028', '\u2029'):
+        refused(put(SETTINGS, {'org_id':1, 'fields':[dict(LOT, label=name+char)]}),
+                422, 'A label cannot contain control characters')
+        refused(put(SETTINGS, {'org_id':1, 'fields':[dict(CHOICE, choices=['a', char+'b'])]}),
+                422, 'An option cannot contain control characters')
+        refused(put(VALUES, {'values':{lot['key']:char+'x'}}), 422, name+': remove control characters')
+    refused(client.put(VALUES, json={'values':{finish['key']:'Gloss\n'}}), 422, 'Finish: remove control characters')
+
+
 def test_validation_and_partial_updates(world):
     client, *_ = world
     fields = define(client, [LOT, CHOICE, dict(LOT,label='Weight',kind='number'), dict(LOT,label='Due',kind='date')])
@@ -90,6 +133,8 @@ def test_validation_and_partial_updates(world):
         (a, 'x'*501, 'Lot: at most 500 characters'), (a, '   ', 'Lot: enter text or clear the field'),
         (b, 'Other', 'Finish: choose one of the listed options'), (c, True, 'Weight: enter a number'),
         (c, 'NaN', 'Weight: enter a number'), (c, '3 mm', 'Weight: enter a number'),
+        (c, '1'*41, 'Weight: enter a number of at most 40 characters'),
+        (c, '1\n', 'Weight: remove control characters'), (d, '2024-02-29\t', 'Due: remove control characters'),
         (d, '2025-02-29', 'Due: enter a date as YYYY-MM-DD'), (d, '20260225', 'Due: enter a date as YYYY-MM-DD'),
     ]:
         refused(client.put(VALUES, json={'values':{a:'first', key:value}}), 422, message)
@@ -97,6 +142,7 @@ def test_validation_and_partial_updates(world):
     result = enter(client, {a:'x'*500, b:'Gloss', c:0, d:'2024-02-29'})
     assert [v['value'] for v in result['custom_fields']] == ['x'*500, 'Gloss', '0', '2024-02-29']
     assert result['custom_fields_missing'] == []
+    assert enter(client, {c:'1'*40})['custom_fields'][2]['value'] == '1'*40
     updated = enter(client, {c:'-3.5', d:None})
     assert updated['custom_fields_missing'] == ['Due'] and updated['custom_fields'][-1]['value'] == '-3.5'
 

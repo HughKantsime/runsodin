@@ -2496,6 +2496,7 @@
   "trace.field_number": "Field {number}",
   "trace.retired": "Retired",
   "trace.sections": "Certificate sections",
+  "trace.reset_layout": "Use the standard certificate layout",
   "trace.save_settings": "Save fields and layout",
   "trace.missing": "Fill in {labels} before delivery.",
   "trace.section.file": "File",

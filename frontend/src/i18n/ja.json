@@ -2496,6 +2496,7 @@
   "trace.field_number": "項目 {number}",
   "trace.retired": "使用終了",
   "trace.sections": "証明書のセクション",
+  "trace.reset_layout": "証明書の標準レイアウトを使用",
   "trace.save_settings": "項目とレイアウトを保存",
   "trace.missing": "納品前に入力してください：{labels}",
   "trace.section.file": "ファイル",

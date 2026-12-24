@@ -80,6 +80,96 @@ async function openRecord() {
   await screen.findByText('File: part.gcode')
 }
 
+async function loadSettings() {
+  fireEvent.click(screen.getByText('Custom fields and certificate layout'))
+  fireEvent.click(screen.getByText('Load field settings'))
+  await screen.findByText('Certificate sections')
+}
+
+it.each(['retired', 'removed'])('drops unsaved values when a field is %s', async action => {
+  const remaining = { ...filled, custom_field_definitions: [lot] }
+  vi.mocked(traceability.get).mockResolvedValueOnce(filled).mockResolvedValueOnce(remaining)
+  vi.mocked(traceability.fields).mockResolvedValueOnce({ org_id: 1, fields: [lot, finish] })
+  vi.mocked(traceability.saveFields).mockImplementationOnce(async s => s)
+  vi.mocked(traceability.saveValues).mockResolvedValueOnce(remaining)
+  await openRecord()
+  fireEvent.change(screen.getByLabelText('Finish'), { target: { value: 'Gloss' } })
+  expect(screen.getByText('Mark delivered')).toBeDisabled()
+  await loadSettings()
+  fireEvent.click(action === 'retired' ? screen.getAllByLabelText('Retired')[1] : screen.getAllByText('Remove')[1])
+  fireEvent.click(screen.getByText('Save fields and layout'))
+  await waitFor(() => expect(screen.getByText('Mark delivered')).toBeEnabled())
+  expect(screen.getByText('Save field values')).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Lot (required)'), { target: { value: 'L2' } })
+  fireEvent.click(screen.getByText('Save field values'))
+  await waitFor(() => expect(traceability.saveValues).toHaveBeenCalledWith(12, 0, { a: 'L2' }))
+})
+
+it('keeps blank choice lines while editing and drops them on save', async () => {
+  vi.mocked(traceability.fields).mockResolvedValueOnce({ org_id: 1, fields: [finish] })
+  vi.mocked(traceability.saveFields).mockImplementationOnce(async s => s)
+  await openRecord()
+  await loadSettings()
+  const choices = screen.getByLabelText('Choices (one per line)')
+  fireEvent.change(choices, { target: { value: 'Red\n' } })
+  expect(choices).toHaveValue('Red\n')
+  fireEvent.change(choices, { target: { value: 'Red\n  \nBlue\n' } })
+  fireEvent.click(screen.getByText('Save fields and layout'))
+  await screen.findByText('Settings saved')
+  expect(traceability.saveFields).toHaveBeenCalledWith({ org_id: 1, fields: [{ ...finish, choices: ['Red', 'Blue'] }] })
+})
+
+it('allows another field when one of the 30 in use is retired', async () => {
+  const fields = Array.from({ length: 30 }, (_, i) => ({ ...lot, key: String(i) }))
+  vi.mocked(traceability.fields).mockResolvedValueOnce({ org_id: 1, fields })
+  await openRecord()
+  await loadSettings()
+  expect(screen.getByText('Add field')).toBeDisabled()
+  fireEvent.click(screen.getAllByLabelText('Retired')[0])
+  expect(screen.getByText('Add field')).toBeEnabled()
+})
+
+it('resets a saved or edited layout on the next save and keeps field edits', async () => {
+  const reset = 'Use the standard certificate layout'
+  vi.mocked(traceability.fields).mockResolvedValueOnce({ org_id: 1, fields: [lot], layout: ['printer'] })
+  const fields = [{ ...lot, label: 'Batch' }]
+  vi.mocked(traceability.saveFields).mockResolvedValueOnce({ org_id: 1, fields, layout: null })
+  await openRecord()
+  await loadSettings()
+  fireEvent.change(screen.getByDisplayValue('Lot'), { target: { value: 'Batch' } })
+  expect(screen.getByLabelText('File')).not.toBeChecked()
+  fireEvent.click(screen.getByText(reset))
+  expect(screen.getByLabelText('File')).toBeChecked()
+  expect(screen.getByLabelText('Move File up')).toBeDisabled()
+  expect(traceability.saveFields).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Save fields and layout'))
+  await screen.findByText('Settings saved')
+  expect(traceability.saveFields).toHaveBeenCalledWith({ org_id: 1, fields, reset_layout: true })
+  expect(screen.queryByText(reset)).toBeNull()
+  fireEvent.click(screen.getByLabelText('File'))
+  expect(screen.getByText(reset)).toBeVisible()
+})
+
+it('lets the server check text length and scrolls to and focuses its refusal', async () => {
+  const original = Element.prototype.scrollIntoView
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  try {
+    vi.mocked(traceability.get).mockResolvedValueOnce(custom)
+    const message = 'Lot: at most 500 characters'
+    vi.mocked(traceability.saveValues).mockRejectedValueOnce(new Error(message))
+    await openRecord()
+    const input = screen.getByLabelText('Lot (required)')
+    expect(input).not.toHaveAttribute('maxlength')
+    fireEvent.change(input, { target: { value: 'a'.repeat(501) } })
+    fireEvent.click(screen.getByText('Save field values'))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).toHaveFocus()
+    expect(scroll.mock.contexts).toContain(alert)
+  } finally { Element.prototype.scrollIntoView = original }
+})
+
 it('allows inspectors to fill required values without loading admin settings', async () => {
   access.admin = false
   vi.mocked(traceability.get).mockResolvedValueOnce(custom)
@@ -124,9 +214,7 @@ it('loads on request, edits, reorders and retires fields and selects certificate
   render(<TraceabilityPanel />)
   expect(traceability.fields).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Part traceability & certificates'))
-  fireEvent.click(screen.getByText('Custom fields and certificate layout'))
-  fireEvent.click(screen.getByText('Load field settings'))
-  await screen.findByText('Certificate sections')
+  await loadSettings()
   expect(traceability.fields).toHaveBeenCalledWith(1)
   fireEvent.click(screen.getByLabelText('Move Finish up'))
   fireEvent.change(screen.getByDisplayValue('Lot'), { target: { value: 'Batch' } })

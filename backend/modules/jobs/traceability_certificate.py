@@ -12,10 +12,34 @@ from core.traceability_fields import SECTIONS, layout
 
 
 class CertificatePDF(FPDF):
+    fixed_margin = None
+
+    def header(self):
+        if self.fixed_margin is not None:
+            self.set_font('Noto', 'B', 11)
+            self.multi_cell(0, 7, 'Custom fields (continued)', new_x='LMARGIN', new_y='NEXT')
+
     def footer(self):
         self.set_y(-12)
+        if self.fixed_margin is not None:
+            self.set_x(self.fixed_margin)
         self.set_font('Noto', '', 8)
         self.cell(0, 5, f'ODIN manufacturing record | Page {self.page_no()}/{{nb}}', align='C')
+
+    def custom_fields(self, fields):
+        if self.will_page_break(20):
+            self.add_page()
+        self.fixed_margin = self.l_margin
+        self.set_left_margin(self.l_margin + 10)
+        self.set_font('Noto', 'B', 11)
+        self.multi_cell(0, 7, 'Custom fields (entered by your organization)', new_x='LMARGIN', new_y='NEXT')
+        for field in fields:
+            self.set_font('Noto', 'B', 10)
+            self.multi_cell(0, 5, field['label'], new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
+            self.set_font('Noto', '', 10)
+            self.multi_cell(0, 5, field['value'], new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
+        self.set_left_margin(self.fixed_margin)
+        self.fixed_margin = None
 
     def normalize_text(self, text):
         text = ''.join(c if c == '\n' or ord(c) >= 32 else ' ' for c in str(text))
@@ -136,14 +160,6 @@ def certificate(db, record, org_id, *, branding=None, identity=None):
     pdf.multi_cell(0, 6, f"Job {record['job_id']} / attempt {record['attempt']}\n{wording}\n"
         'This record attests to the evidence recorded in ODIN. The device signature proves origin and integrity, '
         f'not independent certification. Unknown values are not recorded. {provenance}',new_x='LMARGIN',new_y='NEXT')
-    if record.get('custom_fields'):
-        if pdf.will_page_break(20):
-            pdf.add_page()
-        pdf.set_font('Noto', 'B', 11)
-        pdf.multi_cell(0, 7, 'Custom fields', new_x='LMARGIN', new_y='NEXT')
-        pdf.set_font('Noto', '', 10)
-        for field in record['custom_fields']:
-            pdf.multi_cell(0, 5, f"{field['label']}: {field['value']}", new_x='LMARGIN', new_y='NEXT', wrapmode='CHAR')
     pdf.multi_cell(0, 5, f"Device key fingerprint (SHA-256): {identity[2]}\n"
                    f"Snapshot SHA-256: {record.get('snapshot_sha256', 'Not recorded')}\n"
                    'Unsupported glyphs are shown as [?]; JSON is authoritative.', new_x='LMARGIN', new_y='NEXT')
@@ -154,6 +170,8 @@ def certificate(db, record, org_id, *, branding=None, identity=None):
         if hidden:
             pdf.multi_cell(0, 5, 'Sections not printed: ' + ', '.join(hidden) + '. The JSON record is complete.',
                            new_x='LMARGIN', new_y='NEXT')
+    if record.get('custom_fields'):
+        pdf.custom_fields(record['custom_fields'])
     for name, value in evidence(record, sections):
         if pdf.will_page_break(20):
             pdf.add_page()

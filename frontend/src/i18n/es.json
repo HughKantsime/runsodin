@@ -2496,6 +2496,7 @@
   "trace.field_number": "Campo {number}",
   "trace.retired": "Retirado",
   "trace.sections": "Secciones del certificado",
+  "trace.reset_layout": "Usar el diseño estándar del certificado",
   "trace.save_settings": "Guardar campos y diseño",
   "trace.missing": "Completa estos campos antes de la entrega: {labels}.",
   "trace.section.file": "Archivo",

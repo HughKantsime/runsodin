@@ -24,6 +24,13 @@ def test_backup_before_and_after_upgrade(tmp_path, monkeypatch):
         } <= set(canonical_tables())
         for name, (reference, statement, _) in migration.REFERENCE.items():
             assert statement.replace(reference, name) == migration.DDL[name]
+        for table in migration.DDL:
+            with engine.begin() as db:
+                db.exec_driver_sql(f'CREATE INDEX unexpected ON {table}(owner_id)')
+            with pytest.raises(backup_service.BackupValidationError, match='traceability fields'):
+                backup_service.validate_database(path)
+            with engine.begin() as db:
+                db.exec_driver_sql('DROP INDEX unexpected')
         with engine.begin() as db:
             db.exec_driver_sql('DROP TABLE traceability_field_values')
         with pytest.raises(backup_service.BackupValidationError, match='traceability fields'):

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from '../../contexts/I18nContext'
 import { canDo, getCurrentUser } from '../../permissions'
 import { traceability, type FieldDefinition, type FieldKind, type FieldSettings, type TraceabilityRecord } from '../../api/traceability'
@@ -15,6 +15,12 @@ export function FieldValues({ record, busy, run, onSaved, onDirty }: Actions & {
 }) {
   const { t } = useTranslation()
   const [changes, setChanges] = useState<Record<string, string>>({})
+  useEffect(() => {
+    const keys = new Set(record.custom_field_definitions?.map(field => field.key))
+    const pending = Object.entries(changes).filter(([key]) => keys.has(key))
+    if (pending.length !== Object.keys(changes).length) setChanges(Object.fromEntries(pending))
+    onDirty(pending.length > 0)
+  }, [changes, record.custom_field_definitions, onDirty])
   const active = record.custom_field_definitions ?? []
   const values = record.custom_fields ?? []
   const locked = !!record.delivery.delivered_at
@@ -31,7 +37,6 @@ export function FieldValues({ record, busy, run, onSaved, onDirty }: Actions & {
         const values = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.trim() ? v : null]))
         onSaved(await traceability.saveValues(record.job_id, record.attempt, values))
         setChanges({})
-        onDirty(false)
       })
     }}>
       {active.map(field => {
@@ -43,7 +48,6 @@ export function FieldValues({ record, busy, run, onSaved, onDirty }: Actions & {
             const next = { ...changes, [field.key]: event.target.value }
             if (event.target.value === (saved ?? '')) delete next[field.key]
             setChanges(next)
-            onDirty(Object.keys(next).length > 0)
           },
         }
         return <label key={field.key} className="block">
@@ -52,7 +56,7 @@ export function FieldValues({ record, busy, run, onSaved, onDirty }: Actions & {
             <option value="">—</option>
             {saved && !field.choices?.includes(saved) && <option disabled value={saved}>{saved}</option>}
             {field.choices?.map(option => <option key={option} value={option}>{option}</option>)}
-          </select> : field.kind === 'text' ? <textarea {...control} rows={2} maxLength={500} />
+          </select> : field.kind === 'text' ? <textarea {...control} rows={2} />
             : <input {...control} type={field.kind} step={field.kind === 'number' ? 'any' : undefined} />}
         </label>
       })}
@@ -93,7 +97,7 @@ export function FieldSetup({ busy, run, refresh }: Actions & { refresh: () => Pr
   }
   function layout(next: string[], checked: string[]) {
     setOrder(next)
-    if (settings) setSettings({ ...settings, layout: next.filter(name => checked.includes(name)) })
+    if (settings) setSettings({ org_id: settings.org_id, fields, layout: next.filter(name => checked.includes(name)) })
     setSaved(false)
   }
   return <details>
@@ -117,7 +121,10 @@ export function FieldSetup({ busy, run, refresh }: Actions & { refresh: () => Pr
       e.preventDefault()
       setSaved(false)
       void run(async () => {
-        setSettings(await traceability.saveFields(settings))
+        const cleaned = fields.map(field => field.kind === 'choice'
+          ? { ...field, choices: field.choices?.filter(option => option.trim()) }
+          : field)
+        setSettings(await traceability.saveFields({ ...settings, fields: cleaned }))
         setSaved(true)
         await refresh()
       })
@@ -146,10 +153,15 @@ export function FieldSetup({ busy, run, refresh }: Actions & { refresh: () => Pr
             <button className={button} type="button" onClick={() => update(fields.filter((_, j) => i !== j))}>{t('common.remove')}</button>
           </div>
         </fieldset>)}
-        <button type="button" className={button} disabled={fields.length >= 30} onClick={() => update([...fields, {
+        <button type="button" className={button} disabled={fields.length >= 200 || fields.filter(f => !f.retired).length >= 30} onClick={() => update([...fields, {
           label: '', kind: 'text', required: false, retired: false,
         }])}>{t('customFields.add_field')}</button>
         <h4 className="font-semibold">{t('trace.sections')}</h4>
+        {settings.layout != null && <button type="button" className={button} onClick={() => {
+          setOrder(sections)
+          setSettings({ org_id: settings.org_id, fields, reset_layout: true })
+          setSaved(false)
+        }}>{t('trace.reset_layout')}</button>}
         {order.map((section, index) => {
           const label = t('trace.section.' + section)
           return <div className="flex flex-wrap items-center gap-2" key={section}>

@@ -2496,6 +2496,7 @@
   "trace.field_number": "Feld {number}",
   "trace.retired": "Stillgelegt",
   "trace.sections": "Zertifikatsabschnitte",
+  "trace.reset_layout": "Standardlayout für das Zertifikat verwenden",
   "trace.save_settings": "Felder und Layout speichern",
   "trace.missing": "Vor der Auslieferung ausfüllen: {labels}.",
   "trace.section.file": "Datei",

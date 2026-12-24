@@ -310,6 +310,9 @@ def validate_traceability_fields(connection, columns):
             actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
             if not actual or actual[0] != expected:
                 raise BackupValidationError('Backup has incomplete traceability fields')
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+                                  (table,)).fetchone():
+                raise BackupValidationError('Backup has an unexpected index on traceability fields')
 
 
 def validate_printer_tables(connection, columns):

@@ -1,5 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLicense } from '../../LicenseContext'
 import { canDo } from '../../permissions'
 import { traceability, type TraceabilityRecord, type InspectionPolicy } from '../../api/traceability'
@@ -18,7 +18,14 @@ export default function TraceabilityPanel() {
   const [result, setResult] = useState<'pass' | 'fail'>('pass')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Error | null>(null)
+  const alert = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) {
+      alert.current?.focus({ preventScroll: true })
+      alert.current?.scrollIntoView?.({ block: 'center' })
+    }
+  }, [error])
   const [busy, setBusy] = useState(false)
   const [orgId, setOrgId] = useState('')
   const [target, setTarget] = useState('')
@@ -26,8 +33,8 @@ export default function TraceabilityPanel() {
   const [required, setRequired] = useState(true)
   const [policies, setPolicies] = useState<InspectionPolicy[] | null>(null)
   const run = async (action: () => Promise<unknown>) => {
-    setBusy(true); setError('')
-    try { await action() } catch (e) { setError(e instanceof Error ? e.message : t('piece.request_failed')) }
+    setBusy(true); setError(null)
+    try { await action() } catch (e) { setError(e instanceof Error ? e : new Error(t('piece.request_failed'))) }
     finally { setBusy(false) }
   }
   const missing = record?.custom_fields_missing ?? []
@@ -46,7 +53,7 @@ export default function TraceabilityPanel() {
         <label>{t('piece.job_id')} <input aria-label={t('piece.traceability_job_id')} type="number" min="1" required disabled={busy} className={input} value={jobId} onChange={e => { setJobId(e.target.value); setRecord(null) }} /></label>
         <button className={button} disabled={busy}>{t('piece.load_record')}</button>
       </form>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p ref={alert} tabIndex={-1} role="alert" className="text-red-400">{error.message}</p>}
       {busy && <p role="status">{t('piece.working')}</p>}
       {record && <section aria-label={t('piece.part_traceability_record')} className="space-y-3">
         <h3 className="font-semibold">{t('piece.job_attempt', { job_id: record.job_id, attempt: record.attempt })}</h3>

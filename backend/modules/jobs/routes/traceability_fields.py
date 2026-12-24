@@ -28,6 +28,7 @@ class Settings(BaseModel):
     org_id: int = Field(ge=0)
     fields: list[Definition]
     layout: list[str] | None = None
+    reset_layout: bool = False
 
 
 class Values(BaseModel):
@@ -51,7 +52,7 @@ def put_fields(body: Settings, user=Depends(require_action('jobs.traceability_fi
                db: Session=Depends(get_db)):
     owner = policy_owner(db, user, body.org_id)
     before = fields.settings(db, owner)
-    after = fields.update_settings(db, before, body.fields, body.layout)
+    after = fields.update_settings(db, before, body.fields, body.layout, body.reset_layout)
     log_audit(db, 'traceability.fields_changed', 'group', owner, {'before':before, 'after':after})
     db.commit()
     return after

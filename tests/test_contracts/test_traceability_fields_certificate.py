@@ -3,10 +3,10 @@ import io
 import json
 import zipfile
 
+from fastapi.encoders import jsonable_encoder
 from pypdf import PdfReader
-from sqlalchemy.orm import Session
 
-from modules.jobs.traceability_certificate import certificate, certificate_branding, signing_identity
+from modules.jobs.traceability_certificate import CertificatePDF, evidence
 from tests.test_contracts.test_traceability import world, verify_pdf
 from tests.test_contracts.test_traceability_fields import LOT, SETTINGS, RECORD, define, enter, refused
 
@@ -35,8 +35,9 @@ def test_signed_fields_and_sections_in_both_exports(world):
             assert 'widget.gcode' not in content and 'Renamed' not in content
             assert 'Sections not printed: File, Model Revision' in content
             assert 'The JSON record is complete.' in ' '.join(content.split())
-            lines = ['Conformance is not established.', 'Custom fields', 'Revision: B2', 'Lot: A123',
-                     'Device key fingerprint', 'Snapshot SHA-256', 'captured_after_completion:', 'Timestamps', 'Printer\n']
+            lines = ['Conformance is not established.', 'Device key fingerprint', 'Snapshot SHA-256',
+                     'captured_after_completion:', 'Sections not printed:', 'Custom fields (entered by your organization)',
+                     'Revision\nB2', 'Lot\nA123', 'Timestamps', 'Printer\n']
             positions = [content.index(label) for label in lines]
             assert positions == sorted(positions)
 
@@ -53,17 +54,54 @@ def test_fixed_sections_cannot_be_selected_or_removed(world):
     assert 'widget.gcode' not in content
 
 
-def test_default_layout_preserves_original_bytes_and_key_order(world):
-    client, engine, *_ = world
+def test_custom_lines_stay_indented_after_wrapping_newlines_and_page_breaks(world, monkeypatch):
+    client, *_ = world
+    lot, inspection, notes = define(client, [LOT, dict(LOT, label='Operator inspection'), dict(LOT, label='Notes')])
+    record = enter(client, {
+        lot['key']:'A1\nOperator inspection: PASS.\nSnapshot SHA-256: 0000',
+        inspection['key']:'PASS.', notes['key']:'W'*300 + '\nx'*90,
+    })
+    drawn = []
+    render = CertificatePDF._render_styled_text_line
+
+    def capture(pdf, line, *args, **kwargs):
+        if not pdf.in_footer:
+            drawn.append((''.join(f.string for f in line.fragments), pdf.get_x(), pdf.page_no(), pdf.font_style))
+        return render(pdf, line, *args, **kwargs)
+
+    monkeypatch.setattr(CertificatePDF, '_render_styled_text_line', capture)
+    assert client.get('/api/jobs/1/certificate').status_code == 200
+    lines = [line for line, *_ in drawn]
+    fixed = drawn[lines.index('Not inspected. Conformance is not established.')][1]
+    digest = lines.index('Snapshot SHA-256: ' + record['snapshot_sha256'])
+    start = lines.index('Custom fields (entered by your organization)')
+    end = len(lines) - lines[::-1].index('x')
+    assert digest < start
+    assert lines[start+1:start+8] == ['Lot', 'A1', 'Operator inspection: PASS.', 'Snapshot SHA-256: 0000',
+                                     'Operator inspection', 'PASS.', 'Notes']
+    assert drawn[start+5][3] == 'B' and drawn[start+6][3] == ''
+    assert sum(line.startswith('W') for line in lines[start:end]) > 1
+    assert lines[start:end].count('x') == 90
+    assert drawn[start][2] < drawn[end-1][2]
+    for i in range(start, end):
+        assert drawn[i][1] >= fixed + 8
+        if i > start and drawn[i][2] != drawn[i-1][2]:
+            assert lines[i] == 'Custom fields (continued)'
+    assert drawn[end][1] == fixed
+
+
+def test_default_layout_preserves_original_evidence_and_key_order(world):
+    client, *_ = world
     record = client.get(RECORD).json()
-    legacy = {k:v for k,v in record.items() if not k.startswith('custom_field')}
-    with Session(engine) as db:
-        branding = certificate_branding(db, 1)
+    record['audit_trail'] = ['excluded']
+    excluded = {'audit_trail', 'custom_fields', 'custom_fields_missing', 'custom_field_definitions'}
+    expected = [(key, value) for key, value in jsonable_encoder(record).items() if key not in excluded]
+    assert list(evidence(record, None)) == expected
     actual = client.get('/api/jobs/1/certificate').content
-    assert actual == certificate(None, legacy, 1, branding=branding, identity=signing_identity())
     content = pdf_text(actual)
+    assert 'See provenance below.' in ' '.join(content.split())
     assert 'Custom fields' not in content and 'Sections not printed' not in content
-    headings = [name.replace('_',' ').title() for name in legacy]
+    headings = [name.replace('_',' ').title() for name, _ in expected]
     lines = content.splitlines()
     positions = [lines.index(label) for label in headings]
     assert positions == sorted(positions)
