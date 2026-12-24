@@ -488,14 +488,21 @@ export default function Maintenance() {
   const money = useMoney()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
-  const [activeTab, setActiveTab] = useState(params.get('tab') === 'history' ? 'history' : 'status')
+  const addressTab = params.get('tab') === 'history' ? 'history' : 'status'
+  const addressPrinter = /^[1-9]\d*$/.test(params.get('printer') || '') ? params.get('printer') : ''
+  const [activeTab, setActiveTab] = useState(addressTab)
   const [logModal, setLogModal] = useState(null)
   const [showTaskForm, setShowTaskForm] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
-  const [filters, setFilters] = useState(() => {
-    const printer = params.get('printer') || ''
-    return { printerId: /^[1-9]\d*$/.test(printer) ? printer : '', dateFrom: '', dateTo: '' }
-  })
+  const [filters, setFilters] = useState({ printerId: addressPrinter, dateFrom: '', dateTo: '' })
+  // The page stays mounted when only the address changes (Back, a link to this page): follow the address then.
+  const address = params.toString()
+  const [seenAddress, setSeenAddress] = useState(address)
+  if (seenAddress !== address) {
+    setSeenAddress(address)
+    setActiveTab(addressTab)
+    setFilters({ printerId: addressPrinter, dateFrom: '', dateTo: '' })
+  }
   const [deleteTaskTarget, setDeleteTaskTarget] = useState(null)
   const [deleteLogTarget, setDeleteLogTarget] = useState(null)
 

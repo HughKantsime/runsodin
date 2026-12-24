@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import Maintenance from './Maintenance'
 
@@ -26,6 +26,8 @@ function mount(address: string, count: number, role = 'operator', licensed = tru
     throw new Error(url)
   })
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[address]}>
+    <Link to="/maintenance">Plain address</Link>
+    <Link to="/maintenance?tab=history&printer=4">Printer address</Link>
     <Maintenance />
   </MemoryRouter></QueryClientProvider>)
 }
@@ -62,3 +64,13 @@ it.each([['viewer', true], ['operator', false]] as const)(
     expect(screen.queryByText(/Export the log/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Export CSV' })).toBeNull()
   })
+
+it('follows the address when it changes while the page stays open', async () => {
+  mount('/maintenance?tab=history&printer=4', 1)
+  await screen.findByRole('option', { name: 'West' })
+  expect(screen.getByRole('combobox')).toHaveValue('4')
+  fireEvent.click(screen.getByRole('link', { name: 'Plain address' }))
+  await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+  fireEvent.click(screen.getByRole('link', { name: 'Printer address' }))
+  await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('4'))
+})

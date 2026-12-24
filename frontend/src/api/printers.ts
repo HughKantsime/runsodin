@@ -201,14 +201,14 @@ export const maintenance = {
     const params = new URLSearchParams()
     if (printerId) params.set('printer_id', String(printerId))
     if (limit) params.set('limit', String(limit))
-    return fetchAPI('/maintenance/logs' + (params.size ? '?' + params : ''))
+    return fetchAPI('/maintenance/logs' + (params.toString() ? '?' + params : ''))
   },
   exportLogs: (printerId: string, dateFrom: string, dateTo: string) => {
     const params = new URLSearchParams()
     if (printerId) params.set('printer_id', printerId)
     if (dateFrom) params.set('date_from', dateFrom)
     if (dateTo) params.set('date_to', dateTo)
-    return downloadBlob('/export/maintenance-logs' + (params.size ? '?' + params : ''), 'maintenance_log_export.csv')
+    return downloadBlob('/export/maintenance-logs' + (params.toString() ? '?' + params : ''), 'maintenance_log_export.csv')
   },
   createLog: (data: MaintenanceLogCreate): Promise<MaintenanceLog> => fetchAPI('/maintenance/logs', { method: 'POST', body: JSON.stringify(data) }),
   deleteLog: (id: number): Promise<void> => fetchAPI('/maintenance/logs/' + id, { method: 'DELETE' }),
