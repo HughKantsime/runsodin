@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.db_compat import sql
+from core.printer_display_facts import read_facts
 from core.rbac import require_role, check_org_access
 import core.crypto as crypto
 from modules.printers.models import Printer
@@ -29,7 +30,7 @@ def _visible_printer(printer_id: int, db: Session, current_user: dict) -> Printe
 # ====================================================================
 
 def _fetch_printer_live_status(printer_id: int, db: Session) -> dict:
-    """Shared logic: fetch real-time status from a single printer via MQTT."""
+    """Read monitor-owned status where available, otherwise query MQTT."""
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -37,14 +38,18 @@ def _fetch_printer_live_status(printer_id: int, db: Session) -> dict:
     from core import license_lock
     policy = license_lock.printer_snapshot(db, printer_id)
     locked = not license_lock.printer_allowed(policy, printer_id, 'M')
-    if locked or printer.api_type == "anycubic_lan":
+    if locked or printer.api_type in ("anycubic_lan", "moonraker"):
         # The daemon owns acquisition; no credential-dependent MQTT route here.
-        return {**({"license_state": "locked"} if locked else {}),
-                "printer_id": printer.id, "printer_name": printer.name,
-                "gcode_state": printer.gcode_state, "bed_temp": printer.bed_temp,
-                "bed_target": printer.bed_target_temp, "nozzle_temp": printer.nozzle_temp,
-                "nozzle_target": printer.nozzle_target_temp, "fan_speed": printer.fan_speed,
-                "last_seen": printer.last_seen}
+        status = {"printer_id": printer.id, "printer_name": printer.name,
+                  "gcode_state": printer.gcode_state, "bed_temp": printer.bed_temp,
+                  "bed_target": printer.bed_target_temp, "nozzle_temp": printer.nozzle_temp,
+                  "nozzle_target": printer.nozzle_target_temp, "fan_speed": printer.fan_speed,
+                  "last_seen": printer.last_seen}
+        if locked:
+            status['license_state'] = 'locked'
+        elif printer.api_type == 'moonraker':
+            status['feeding_slot'] = read_facts(db, [printer]).get(printer.id, {}).get('feeding_slot')
+        return status
 
     if not printer.api_host or not printer.api_key:
         return {"error": "Printer not configured for MQTT"}
@@ -64,7 +69,6 @@ def _fetch_printer_live_status(printer_id: int, db: Session) -> dict:
     from modules.printers.printer_models import printer_rack
     if 'error' not in status and printer.api_type == 'bambu' and printer_rack(printer, serial=serial):
         from modules.printers.schemas import FilamentSlotResponse
-        from core.printer_display_facts import read_facts
         status['filament_slots'] = [FilamentSlotResponse.model_validate(slot).model_dump(mode='json')
                                     for slot in printer.filament_slots]
         status['feeding_slot'] = read_facts(db, [printer]).get(printer.id, {}).get('feeding_slot')
@@ -187,7 +191,7 @@ def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
 
 @router.get("/printers/{printer_id}/live-status", tags=["Printers"])
 def get_printer_live_status(printer_id: int, db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:printers"))):
-    """Get real-time status from printer via MQTT."""
+    """Get the printer's latest status."""
     _visible_printer(printer_id, db, current_user)
     from core.controlled_redaction import printer_status
     return printer_status(db, printer_id, current_user, _fetch_printer_live_status(printer_id, db))

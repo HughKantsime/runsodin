@@ -202,6 +202,8 @@ class MoonrakerStatus:
 
     # Filament slots (MMU/ACE)
     filament_slots: List[MoonrakerFilamentSlot] = field(default_factory=list)
+    feeding_slot: Optional[int] = None
+    feeding_slot_known: bool = False
 
     # Environment sensors (temp sensors associated with MMU/enclosure)
     environment_sensors: Dict[str, float] = field(default_factory=dict)
@@ -402,8 +404,10 @@ class MoonrakerPrinter:
                 status.internal_state, status.filename = normalize_print_stats(stats.get('state'), status.filename, status.internal_state)
             hub = result.get('filament_hub')
             if self.is_kobra_s1 and isinstance(hub, dict) and hub.get('filament_hubs'):
-                from modules.printers.kobra_s1 import parse_ace
+                from modules.printers.kobra_s1 import ace_feeding_slot, parse_ace
                 status.ace_status = parse_ace(hub)
+                status.feeding_slot = ace_feeding_slot(status.ace_status)
+                status.feeding_slot_known = status.ace_status['current_filament'] is not None
                 status.filament_slots = [MoonrakerFilamentSlot(gate=s['index'], material=s['type'],
                     color_hex=s['color_hex'] or '', loaded=s['usable'], gate_status=1 if s['usable'] else -1)
                     for s in status.ace_status['slots']]
@@ -413,6 +417,11 @@ class MoonrakerPrinter:
                 pass  # No ACE report this poll: nothing is known, so nothing is written or usable.
             elif mmu and mmu.get("enabled"):
                 status.filament_slots = self._parse_mmu_slots(mmu)
+                gate, filament = mmu.get("gate"), mmu.get("filament")
+                if type(gate) is int and isinstance(filament, str):
+                    status.feeding_slot_known = True
+                    if filament == "Loaded" and 0 <= gate < len(status.filament_slots):
+                        status.feeding_slot = gate + 1
             status.nozzle_diameter = self._nozzle_diameter
         except Exception as e:
             log.error(f"Failed to get status from {self.host}: {e}")

@@ -383,6 +383,33 @@ def test_reported_chamber_formats_and_invalid_values(board, packet, expected):
     assert get_printer(client, issue(['read:printers']))['chamber_temp'] == expected
 
 
+@pytest.mark.parametrize('condition', ['fresh', 'stale', 'offline', 'recreated', 'wrong_protocol', 'bambu'])
+def test_moonraker_reads_only_recent_matching_feeding_slot(condition):
+    import time
+    from core.printer_display_facts import cache_key, read_facts
+    printer = SimpleNamespace(id=9, api_type='moonraker', gcode_state='RUNNING', created_at='2026-01-01')
+    now = time.time()
+    entry = {'printer_created_at': str(printer.created_at), 'protocol': 'moonraker',
+             'facts': {'feeding_slot': {'value': 2, 'at': now}, 'chamber_temp': {'value': 38, 'at': now}}}
+    expected = {}
+    if condition == 'fresh':
+        expected = {'feeding_slot': 2}
+    elif condition == 'stale':
+        entry['facts']['feeding_slot']['at'] -= 301
+    elif condition == 'offline':
+        printer.gcode_state = 'OFFLINE'
+    elif condition == 'recreated':
+        printer.created_at = '2026-01-02'
+    elif condition == 'wrong_protocol':
+        entry['protocol'] = 'bambu'
+    elif condition == 'bambu':
+        printer.api_type = 'bambu'
+        del entry['protocol']
+        expected = {'feeding_slot': 2, 'chamber_temp': 38}
+    facts = read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)})
+    assert facts.get(9, {}) == expected
+
+
 def test_partial_packets_preserve_fact_timestamps_and_expiry(board, offline_store):
     from core.printer_display_facts import cache_key
     monitor, client, issue = board

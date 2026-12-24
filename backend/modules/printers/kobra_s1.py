@@ -47,6 +47,14 @@ def parse_ace(hub):
                 temperature=unit.get('temp') if type(unit.get('temp')) in (int, float) else None)
 
 
+def ace_feeding_slot(ace):
+    """Only the first ACE unit has corresponding slots in ODIN."""
+    current = ace.get('current_filament') if isinstance(ace, dict) else None
+    if isinstance(current, str) and re.fullmatch(r'0-[0-3]', current):
+        return int(current[-1]) + 1
+    return None
+
+
 # The S1's own print states and file path, as the raw gkapi stream reports them. Moonraker reports
 # printing, paused and a relative name instead (swap capture), but a one-shot query on a real S1
 # during prep isn't proven, and a state nothing here knows would hide the end of the print.

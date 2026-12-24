@@ -10,7 +10,13 @@
 
 ## Anycubic Kobra S1 with Moonraker
 
+The printer card marks the slot the ACE reports is feeding filament.
+
 For spools without a tag, the ACE reports the colour last set for that slot on the printer’s screen. If you correct a colour or type in ODIN, a manual sync through the API (`POST /api/printers/{id}/sync-ams`) restores the printer’s values.
+
+## Klipper with Moonraker
+
+The printer card marks the feeding slot when the `mmu` object reports the current gate and confirms that filament is loaded.
 
 ## AMS drying (Experimental)
 
