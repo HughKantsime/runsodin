@@ -25,3 +25,14 @@ it.each(['classic', 'foundry'] as const)('%s catalogue choice refreshes through 
   await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['printers'] }))
   expect(patch).not.toHaveBeenCalled()
 })
+
+it('opens the requested visible printer for bed size editing', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  client.setQueryData(['printers', null], [1, 2].map(id => ({
+    id, name: 'Printer-' + id, api_type: 'moonraker', is_active: true, gcode_state: 'IDLE', tags: [], filament_slots: [],
+  })))
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/printers?edit=2']}><Printers /></MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByRole('dialog', { name: 'Edit Printer' })).toBeVisible()
+  expect(screen.getByDisplayValue('Printer-2')).toBeVisible()
+  expect(screen.getByPlaceholderText('X mm')).toBeVisible()
+})

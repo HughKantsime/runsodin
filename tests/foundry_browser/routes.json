@@ -55,6 +55,16 @@
     "finalPath": "/models"
   },
   {
+    "route": "/plate-plans",
+    "url": "/plate-plans",
+    "finalPath": "/plate-plans"
+  },
+  {
+    "route": "/plate-plans/:id",
+    "url": "/plate-plans/12345678123456781234567812345678",
+    "finalPath": "/plate-plans/12345678123456781234567812345678"
+  },
+  {
     "route": "/profiles",
     "url": "/profiles",
     "finalPath": "/profiles"

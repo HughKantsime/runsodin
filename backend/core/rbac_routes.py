@@ -239,6 +239,18 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/archives/{archive_id}/correct-filament"),
         ("POST", "/api/archives/{archive_id}/undo-filament-correction"),
     ],
+    "plate_plans.manage": [
+        ("GET", "/api/print-files/{file_id}/footprints"),
+        ("POST", "/api/plate-plans"),
+        ("GET", "/api/plate-plans"),
+        ("GET", "/api/plate-plans/{plan_id}"),
+        ("PUT", "/api/plate-plans/{plan_id}"),
+        ("DELETE", "/api/plate-plans/{plan_id}"),
+        ("GET", "/api/plate-plans/{plan_id}/plan.json"),
+        ("GET", "/api/plate-plans/{plan_id}/plates/{n}/project.3mf"),
+        ("POST", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
+        ("DELETE", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
+    ],
     "archives.settle_filament": [("POST", "/api/archives/{archive_id}/settle-filament")],
     "spools.edit": [
         ("PUT", "/api/spools/locations/order"),

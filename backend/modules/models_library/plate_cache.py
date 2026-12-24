@@ -3,6 +3,7 @@
 This is derived data, re-creatable from the stored file, so it is a file cache, not a table:
 
     <cache_root>/<hash[:2]>/<hash>/facts.json
+    <cache_root>/<hash[:2]>/<hash>/footprints.json  (independently versioned build-item boxes)
     <cache_root>/<hash[:2]>/<hash>/objects.json     (independently versioned Bambu object lists)
     <cache_root>/<hash[:2]>/<hash>/plate_<N>.png | plate_<N>.jpg
     <cache_root>/<hash[:2]>/<hash>/unavailable.json   (deterministic parse refusal; stops re-parsing)
@@ -596,3 +597,37 @@ def objects_for_row(row, *, timeout=30):
         return document
     except (PayloadUnavailable, OSError, ValueError):
         return None
+
+
+FOOTPRINTS_VERSION = 3
+
+
+def footprints_for_row(row):
+    """Only for an authorized row. A missing mesh is a valid, cacheable empty result."""
+    from core.print_payload_snapshot import stage_payload
+    from modules.models_library.mesh_isolation import analyze_blocking, ANALYSIS_LIMIT_BYTES
+    from modules.models_library.plate_geometry import valid_boxes
+    if not eligible(row):
+        return None
+    header = {"version": FOOTPRINTS_VERSION, "file_hash": row.file_hash}
+    try:
+        directory = entry_dir(row.file_hash)
+        raw = _read_regular(directory / "footprints.json", ANALYSIS_LIMIT_BYTES)
+        if raw:
+            cached = json.loads(raw)
+            if (type(cached) is dict and type(cached.get("version")) is int
+                    and cached.get("version") == FOOTPRINTS_VERSION and cached.get("file_hash") == row.file_hash
+                    and valid_boxes(cached.get("footprints"))):
+                return cached["footprints"]
+    except (ValueError, OSError, RecursionError):
+        pass
+    with stage_payload(row.stored_path, row.file_hash) as snapshot:
+        boxes = analyze_blocking(snapshot.path, mode="footprints").footprints
+    if boxes is not None:
+        try:
+            directory = entry_dir(row.file_hash)
+            _prepare_directory(directory)
+            _atomic_write(directory, "footprints.json", json.dumps({**header, "footprints": boxes}).encode())
+        except (ValueError, OSError):
+            log.warning("Could not cache the model dimensions")
+    return boxes

@@ -12,7 +12,7 @@ import ja from '../../i18n/ja.json'
 import es from '../../i18n/es.json'
 import itCatalog from '../../i18n/it.json'
 const boundary = vi.hoisted(() => ({ language: 'en', role: 'admin', group_id: null as number | null, request: vi.fn() }))
-vi.mock('../../permissions', () => ({ getCurrentUser: () => ({ id: 1, role: boundary.role, group_id: boundary.group_id }), canAccessPage: () => true, clearSensitiveBrowserState: vi.fn() }))
+vi.mock('../../permissions', () => ({ getCurrentUser: () => ({ id: 1, role: boundary.role, group_id: boundary.group_id }), canAccessPage: () => true, canDo: () => true, clearSensitiveBrowserState: vi.fn() }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: 'pro', isPro: true, isEducation: false, hasFeature: () => true }) }))
 vi.mock('../../api', async importOriginal => ({ ...await importOriginal(), fetchAPI: boundary.request, pricingConfig: { get: async () => ({}) } }))
 const catalogs = { de, ja, es, it: itCatalog }
@@ -41,6 +41,7 @@ it.each(['de', 'ja', 'es', 'it'] as const)('real %s picker translates sidebar an
   await waitFor(() => expect(boundary.request).toHaveBeenCalledWith('/settings/language', { method: 'PUT', body: JSON.stringify({ language: locale }) }))
   await waitFor(() => expect(screen.getByRole('combobox', { name: catalogs[locale]['settings.language'] })).toBeEnabled())
   expect(screen.getByRole('link', { name: catalogs[locale]['nav.dashboard'] })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: catalogs[locale]['nav.plate_plans'] })).toHaveAttribute('href', '/plate-plans')
   expect(screen.getByText(catalogs[locale]['settings.language_desc'])).toBeInTheDocument()
   expect(screen.getByText(catalogs[locale]['settings.machine_notice'])).toBeInTheDocument()
   view.unmount(); localStorage.clear(); show()

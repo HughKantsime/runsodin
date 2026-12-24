@@ -38,7 +38,7 @@ def test_slot_schema(native_engine, upgrade):
     if upgrade:
         assert first["applied"] == [migration.MIGRATION_ID]
     else:
-        assert first["applied"][-4:] == [migration.MIGRATION_ID, "python:111-traceability-fields", "python:112-filament-corrections", "orm-baseline:1"]
+        assert first["applied"][-5:] == [migration.MIGRATION_ID, "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "orm-baseline:1"]
     with engine.begin() as db:
         migration.validate(db)
         migration.apply(db)

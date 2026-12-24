@@ -14,7 +14,7 @@ vi.mock('../../api', () => ({
   getEducationMode: vi.fn().mockResolvedValue({ enabled: false }),
 }))
 vi.mock('../../BrandingContext', () => ({ useBranding: () => ({ app_name: 'ODIN', app_subtitle: 'Farm' }) }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, isEducation: false }) }))
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, isEducation: false, hasFeature: () => false }) }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: null, orgs: [], isAdmin: false }) }))
 vi.mock('../../permissions', () => ({ canAccessPage: () => true, clearSensitiveBrowserState: vi.fn() }))
 

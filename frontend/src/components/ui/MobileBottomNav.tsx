@@ -15,14 +15,15 @@ import {
   Upload,
   Calendar,
   ShoppingCart,
-  Box,
+  Box, Layers,
   Wrench,
   Archive,
   Bell,
   Eye,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { canAccessPage } from '../../permissions'
+import { useLicense } from '../../LicenseContext'
+import { canAccessPage, canDo } from '../../permissions'
 import DialogSurface from './DialogSurface'
 
 const primaryTabs = (t: Translate) => [
@@ -37,6 +38,7 @@ const moreTabs = (t: Translate) => [
   { to: '/timeline', icon: Calendar, label: t('nav.timeline') },
   { to: '/orders', icon: ShoppingCart, label: t('nav.orders') },
   { to: '/models', icon: Box, label: t('nav.models') },
+  { to: '/plate-plans', icon: Layers, label: t('nav.plate_plans'), page: 'models' },
   { to: '/spools', icon: Circle, label: t('nav.spools') },
   { to: '/alerts', icon: Bell, label: t('nav.alerts') },
   { to: '/detections', icon: Eye, label: t('nav.detections') },
@@ -51,7 +53,10 @@ export default function MobileBottomNav() {
   const [moreOpen, setMoreOpen] = useState(false)
   const { pathname } = useLocation()
 
-  const moreItems = moreTabs(t).filter(item => !item.page || canAccessPage(item.page))
+  const { hasFeature } = useLicense()
+  const moreItems = moreTabs(t).filter(item =>
+    (!item.page || canAccessPage(item.page)) &&
+    (item.to !== '/plate-plans' || (hasFeature('plate_planner') && canDo('plate_plans.manage'))))
 
   // Check if current path is in the "more" menu
   const isMoreActive = moreItems.some(item => pathname === item.to || pathname.startsWith(item.to + '/'))

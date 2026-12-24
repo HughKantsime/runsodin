@@ -92,6 +92,8 @@ class Analysis:
     mesh: Optional[dict] = None
     plates: Optional[list] = None
     objects: Optional[dict] = None    # mode "plateobjects": validated ids and geometry
+    footprints: Optional[list] = None
+    plan_meshes: Optional[dict] = None
     facts: Optional[dict] = None      # mode "platefacts": validated per-plate facts, thumbnails decoded
 
 
@@ -489,6 +491,19 @@ def validate_plates(parsed) -> Analysis:
 def _decode(blob: bytes, mode: str, clean_exit: bool) -> Analysis:
     try:
         frames = _frames(blob)
+        if mode == "sliced":
+            return Analysis(status="ok" if clean_exit and frames.get(b"S") == b"ok" else "failed")
+        if mode in ("footprints", "planmesh"):
+            from modules.models_library.plate_geometry import valid_boxes, decode_geometry
+            if not clean_exit:
+                return Analysis(status="failed")
+            if mode == "planmesh":
+                return Analysis(status="ok", plan_meshes=decode_geometry(frames[b"G"]))
+            if len(frames[b"B"]) <= ANALYSIS_LIMIT_BYTES:
+                boxes = json.loads(frames[b"B"])
+                if valid_boxes(boxes):
+                    return Analysis(status="ok", footprints=boxes)
+            return Analysis(status="failed")
         if mode == "plates":
             if not clean_exit or b"P" not in frames or len(frames[b"P"]) > ANALYSIS_LIMIT_BYTES:
                 return Analysis(status="failed")

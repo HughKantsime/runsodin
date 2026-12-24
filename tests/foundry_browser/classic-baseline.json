@@ -1,7 +1,7 @@
 {
   "commit": "3d372ba2",
   "files": {
-    "frontend/src/App.tsx": "d737e5fbe44b4a4f1acb7e22a8fb48cc53668dd0bf550c4b0d7a79f638fbd711",
+    "frontend/src/App.tsx": "af4f8a3001d0619743f63fd08fbb1547f1157b6b96291584edaf0f799793d2fe",
     "frontend/src/components/admin/BackupRestore.tsx": "b38b015858f58d6009d3eaab705e3e8b7ea4503512e110c8d5254a5726a0aa83",
     "frontend/src/components/admin/ChargebackReport.tsx": "e1bfd15d78dda8138b1a8a03ce77c5b368edc1d5c032632d566dc487b08e8640",
     "frontend/src/components/admin/DataRetentionSettings.tsx": "a320905b054504ebe73c3140b88f1a5a0831bd9285f8ed84f1e1888885f7cbde",
@@ -54,7 +54,7 @@
     "frontend/src/pages/admin/Admin.tsx": "5a0a45680dda259874d89454fca8d0e02e21aee537fb04a1f3214ff53f80fd09",
     "frontend/src/pages/admin/AuditLogs.tsx": "ee95667fdd7e797a448767ef32a7a98c10d72cdc313e5d3c97ada58f013ccc3d",
     "frontend/src/pages/admin/Branding.tsx": "298ad20c3474da7c401258f6f3ffc75e4ad262e2c5e14323e9ae1412156cf186",
-    "frontend/src/pages/admin/Permissions.tsx": "557c3e8f5e6f60a723505d78e1485f3bcbb048013903bd9b617faf06c4eeddd6",
+    "frontend/src/pages/admin/Permissions.tsx": "bf434d1b84beae84f58b96d978b17cbab1021cfc0d75e581ffe849e821adcd43",
     "frontend/src/pages/analytics/Analytics.tsx": "061ea6a5e005abe4c437308d405c0cdfa8f32cd569e73e015e8ed8fbe9e06b9a",
     "frontend/src/pages/analytics/EducationReports.tsx": "28f47c94b048e0f4b37303418b02b5d752e8eb72c8bbf08f4e6360024dfa26e1",
     "frontend/src/pages/analytics/PrintLog.tsx": "5ef7c4dced460632db06f65a6ea8c5d881b30d1a1e0cbc62a7c2662e3b742917",
@@ -69,7 +69,7 @@
     "frontend/src/pages/inventory/Spools.tsx": "69a9c84e41d75c39262763fc17edef2eedd0d98a551dce4a389d8923e565b65a",
     "frontend/src/pages/jobs/Jobs.tsx": "fa3138ffc0df3fea430447dbbba56b991143861a2f2a26eeef5b8ce49ea4c5d0",
     "frontend/src/pages/jobs/Timeline.tsx": "d390dc1a0e1f034742955265b5a3fba330e99eda50111ca13db2861cae63e329",
-    "frontend/src/pages/models/Models.tsx": "49e598cd194e435b1b6f3fe03df9b0a4840f6f9e7dda31dc846caf2f8404a6b3",
+    "frontend/src/pages/models/Models.tsx": "948e9bbfbdc118c0df519e61657eda922a9cc0f575e52ed5566ae9229991ac1e",
     "frontend/src/pages/models/ProfileHistory.tsx": "89f0134461d2cb8e1d015b4da02b791173ac66cb6e7228f7ddf7f81d06afc53a",
     "frontend/src/pages/models/Profiles.tsx": "9fbaf5caf6a22735c042eafce95e71f7ac4bf46d77b5fd9a36fd47a70b14e583",
     "frontend/src/pages/models/Projects.tsx": "6a5e4dab4e74ce305f04b504188e4000c111c50801001ebc07f493c221c8e022",
@@ -81,7 +81,7 @@
     "frontend/src/pages/printers/Cameras.tsx": "1ae9256509771bfaf98f870c15bad05b0dbaee75339d9e3d84340e5f1608c724",
     "frontend/src/pages/printers/Maintenance.tsx": "adfd68c3808f8be0184614fbcce65b6811ba5f2d657ce47c7566c2de11e63acb",
     "frontend/src/pages/printers/PrinterDetail.tsx": "078e96fc6e7ad41f4a7743444a9c0b42efd4a0b4f64924acded7eb2a7423576b",
-    "frontend/src/pages/printers/Printers.tsx": "6dc927e4c1f066b87d710cfb287d1c8201fdd278c98a2ca33ae93744ebc204f6",
+    "frontend/src/pages/printers/Printers.tsx": "67f3feefc74bc9a80170671148d455fc0f3f354f710e7677a5ddc73c5ffae1ac",
     "frontend/src/pages/vision/Detections.tsx": "42d8e0df6aa50b891c091be29c01057409af531a9df2526a775723cfe687f521"
   },
   "repinned": {

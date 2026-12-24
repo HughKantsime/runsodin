@@ -4,10 +4,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import GlobalSearch from '../shared/GlobalSearch'
+import MobileBottomNav from '../ui/MobileBottomNav'
 import Sidebar from './Sidebar'
 import MobileHeader from './MobileHeader'
 
-const api = vi.hoisted(() => ({ query: vi.fn(), printerList: vi.fn(), isPro: true, access: vi.fn(() => true) }))
+const api = vi.hoisted(() => ({ query: vi.fn(), printerList: vi.fn(), isPro: true, access: vi.fn((_key: string) => true) }))
 vi.mock('../../api', () => ({
   search: { query: api.query }, printers: { list: api.printerList },
   stats: { get: vi.fn().mockResolvedValue({}) },
@@ -16,9 +17,9 @@ vi.mock('../../api', () => ({
   alerts: { unreadCount: vi.fn().mockResolvedValue({ unread_count: 0 }) },
 }))
 vi.mock('../../BrandingContext', () => ({ useBranding: () => ({ app_name: 'ODIN', app_subtitle: 'Farm' }) }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: api.isPro, isEducation: false }) }))
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: api.isPro, isEducation: false, hasFeature: (feature: string) => api.isPro && feature === 'plate_planner' }) }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 17, orgs: [], isAdmin: false }) }))
-vi.mock('../../permissions', () => ({ canAccessPage: api.access, clearSensitiveBrowserState: vi.fn() }))
+vi.mock('../../permissions', () => ({ canAccessPage: api.access, canDo: api.access, clearSensitiveBrowserState: vi.fn() }))
 
 const clients: QueryClient[] = []
 const printers = [
@@ -76,7 +77,7 @@ describe('F16-16.2-01 sidebar navigation', () => {
     await within(nav).findByRole('link', { name: 'Orders' })
     // History and Insights start folded; a person opens them to reach those pages.
     for (const group of ['HISTORY', 'INSIGHTS']) fireEvent.click(within(nav).getByRole('button', { name: group }))
-    for (const [label, path] of [['Dashboard','/'],['Printers','/printers'],['Cameras','/cameras'],['Archives','/archives'],['Projects','/projects'],['Print Log','/print-log'],['Alerts','/alerts'],['Detections','/detections'],['Jobs','/jobs'],['Timeline','/timeline'],['Upload','/upload'],['Models','/models'],['Profiles','/profiles'],['Spools','/spools'],['Calculator','/calculator'],['Settings','/settings'],['Orders','/orders'],['Products','/products'],['Consumables','/consumables'],['Maintenance','/maintenance'],['Analytics','/analytics'],['Utilization','/utilization'],['Usage Reports','/education-reports']]) {
+    for (const [label, path] of [['Dashboard','/'],['Printers','/printers'],['Cameras','/cameras'],['Archives','/archives'],['Projects','/projects'],['Print Log','/print-log'],['Alerts','/alerts'],['Detections','/detections'],['Jobs','/jobs'],['Timeline','/timeline'],['Upload','/upload'],['Models','/models'],['Plate plans','/plate-plans'],['Profiles','/profiles'],['Spools','/spools'],['Calculator','/calculator'],['Settings','/settings'],['Orders','/orders'],['Products','/products'],['Consumables','/consumables'],['Maintenance','/maintenance'],['Analytics','/analytics'],['Utilization','/utilization'],['Usage Reports','/education-reports']]) {
       expect(within(nav).getByRole('link', { name: label })).toHaveAttribute('href', path)
     }
     // The audit log is reached from Settings > System, not from the sidebar.
@@ -231,8 +232,16 @@ describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', 
     expect(order.indexOf('/jobs')).toBeLessThan(order.indexOf('/timeline'))
     expect(order.indexOf('/timeline')).toBeLessThan(order.indexOf('/upload'))
     expect(order.indexOf('/upload')).toBeLessThan(order.indexOf('/models'))
-    expect(order.indexOf('/models')).toBeLessThan(order.indexOf('/printers'))
+    expect(order[order.indexOf('/models') + 1]).toBe('/plate-plans')
+    expect(order.indexOf('/plate-plans')).toBeLessThan(order.indexOf('/printers'))
     expect(order.indexOf('/printers')).toBeLessThan(order.indexOf('/spools'))
+  })
+  it.each(['allowed', 'unlicensed', 'plate_plans.manage', 'models'])('gates plate plans in both menus for %s', denied => {
+    api.isPro = denied !== 'unlicensed'
+    api.access.mockImplementation(page => page !== denied)
+    show(<><Sidebar mobileOpen={false} onMobileClose={vi.fn()} /><MobileBottomNav /></>)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.queryAllByRole('link', { name: 'Plate plans' })).toHaveLength(denied === 'allowed' ? 2 : 0)
   })
   it('remembers which groups a person opened', () => {
     const first = show(<Sidebar mobileOpen={false} onMobileClose={vi.fn()} />)
@@ -254,7 +263,7 @@ describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', 
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })
     for (const group of ['HISTORY', 'INSIGHTS']) fireEvent.click(within(nav).getByRole('button', { name: group }))
     expect([...new Set(hrefs(nav))].sort()).toEqual(['/', '/account', '/alerts', '/analytics', '/archives', '/calculator', '/cameras', '/consumables', '/detections',
-      '/education-reports', '/jobs', '/maintenance', '/models', '/orders', '/print-log', '/printers', '/products', '/profiles', '/projects', '/settings',
+      '/education-reports', '/jobs', '/maintenance', '/models', '/plate-plans', '/orders', '/print-log', '/printers', '/products', '/profiles', '/projects', '/settings',
       '/spools', '/timelapses', '/timeline', '/upload', '/utilization'].sort())
   })
   it('a free install sees the same groups without the Pro pages', () => {
@@ -263,7 +272,7 @@ describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', 
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })
     for (const group of ['HISTORY', 'INSIGHTS']) fireEvent.click(within(nav).getByRole('button', { name: group }))
     const seen = hrefs(nav)
-    for (const pro of ['/orders', '/products', '/consumables', '/maintenance', '/analytics', '/utilization', '/education-reports']) expect(seen).not.toContain(pro)
+    for (const pro of ['/plate-plans', '/orders', '/products', '/consumables', '/maintenance', '/analytics', '/utilization', '/education-reports']) expect(seen).not.toContain(pro)
     expect(seen).toContain('/calculator')
   })
   it('shows waiting jobs and unread alerts beside their rows without changing the link names', async () => {

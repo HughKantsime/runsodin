@@ -9,6 +9,7 @@ ROUTES = [
 TABLES = [
     "models",
     "model_revisions",
+    "plate_plans",
 ]
 
 PUBLISHES = []

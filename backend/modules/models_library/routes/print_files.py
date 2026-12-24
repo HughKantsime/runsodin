@@ -18,7 +18,7 @@ from pathlib import Path
 from sqlalchemy.exc import OperationalError
 from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
-from modules.models_library import gcode_facts
+from modules.models_library import gcode_facts, plate_plans, upload_stream
 from modules.models_library.library_search import LibraryFilters
 
 from core.budgets import admission_settings, admit_budget
@@ -114,10 +114,17 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
     if ext not in ALLOWED_PRINT_FILE_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Only .3mf, .gcode, and .bgcode files are supported")
 
-    from modules.models_library.upload_stream import write_upload
-    tmp_path, file_hash = await write_upload(file, ext, disk_checked_bytes=disk_checked_bytes)
+    tmp_path, file_hash = await upload_stream.write_upload(file, ext, disk_checked_bytes=disk_checked_bytes)
     stored_path = file_id = None
     final_created = commit_started = False
+
+    def bind_upload(db, actor, file_id):
+        if target_printer_id is not None:
+            _get_accessible_printer(db, target_printer_id, actor, allow_shared=True)
+        # A rebuilt database can reuse the id of a deleted file.
+        clear_binding(db, file_id)
+        bind_file(db, file_id, target_printer_id)
+        return plate_plans.auto_link(db, actor, file.filename, file_id)
 
     def persist_upload(db, current_user, stage_job):
         nonlocal stored_path, file_id, final_created, commit_started
@@ -127,6 +134,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
             retained = _owned_queue_file(db, file_hash, current_user, ext)
             if retained is not None:
+                if details := plate_plans.auto_link(db, current_user, file.filename, retained["id"]):
+                    log_audit(db, "plate_plan.linked", "plate_plan", details=details)
                 stage_job(retained["id"], retained["model_id"], file_hash)
                 commit_started = True
                 db.commit()
@@ -134,7 +143,6 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
         duplicate_info = _visible_upload_duplicate(db, file_hash, current_user) if stage_job is None else None
 
         if ext == ".3mf":
-            # Store in database
             file_id = execute_insert_returning_id(db, """
                 INSERT INTO print_files (
                     filename, project_name, print_time_seconds, total_weight_grams,
@@ -249,11 +257,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 "id": file_id,
             })
 
-            if target_printer_id is not None:
-                _get_accessible_printer(db, target_printer_id, current_user, allow_shared=True)
-            # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
-            clear_binding(db, file_id)
-            bind_file(db, file_id, target_printer_id)
+            if details := bind_upload(db, current_user, file_id):
+                log_audit(db, "plate_plan.linked", "plate_plan", details=details)
             if stage_link is not None:
                 log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:
@@ -354,11 +359,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 "id": file_id,
             })
 
-            if target_printer_id is not None:
-                _get_accessible_printer(db, target_printer_id, current_user, allow_shared=True)
-            # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
-            clear_binding(db, file_id)
-            bind_file(db, file_id, target_printer_id)
+            if details := bind_upload(db, current_user, file_id):
+                log_audit(db, "plate_plan.linked", "plate_plan", details=details)
             if stage_link is not None:
                 log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:

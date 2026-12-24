@@ -5,6 +5,7 @@ from .pricing import router as pricing_router
 from .models_crud import router as models_crud_router
 from .print_files import router as print_files_router
 from .library_folders import router as library_folders_router
+from .plate_plans import router as plate_plans_router
 from .print_file_plates import router as print_file_plates_router
 from .print_file_names import router as print_file_names_router
 from modules.models_library.services import calculate_job_cost  # noqa: F401 — re-exported for backwards compat
@@ -16,6 +17,7 @@ router = APIRouter()
 router.include_router(print_files_router)
 router.include_router(library_folders_router)
 router.include_router(print_file_plates_router)
+router.include_router(plate_plans_router)
 router.include_router(print_file_names_router)
 router.include_router(models_crud_router)
 router.include_router(pricing_router)

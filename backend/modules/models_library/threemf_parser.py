@@ -567,13 +567,38 @@ def _root_model_path(zf: zipfile.ZipFile):
     return None
 
 
-def _collect_mesh_geometry(zf: zipfile.ZipFile):
+_UNIT_MM = {'millimeter': 1, 'micron': 0.001, 'centimeter': 10, 'inch': 25.4, 'foot': 304.8, 'meter': 1000}
+
+
+def _planner_settings(zf, member):
+    """Bambu and Orca part ids are scoped to their containing build object."""
+    data = _member_bytes(zf, member, MAX_MODEL_SETTINGS_BYTES) if member else None
+    if not data:
+        return {}
+    try:
+        root = ET.fromstring(data)
+    except (ET.ParseError, ValueError, LookupError):
+        return {}
+    if _local(root.tag) != 'config':
+        return {}
+    settings = {}
+    for obj in _children(root, 'object'):
+        name = next((m.get('value', '') for m in _children(obj, 'metadata') if m.get('key') == 'name'), '')
+        name = ''.join(c for c in name[:256] if c.isprintable()).strip()
+        excluded = {part.get('id') for part in _children(obj, 'part')
+                    if part.get('subtype', 'normal_part') != 'normal_part'}
+        settings[obj.get('id')] = name, excluded
+    return settings
+
+
+def _collect_mesh_geometry(zf: zipfile.ZipFile, *, built=None):
     """Flattened vertices/triangles of every built object.
 
     Follows build items -> objects -> components, including 3MF Production
     extension components whose geometry lives in another part
     (``<component p:path="/3D/Objects/object_1.model">``, as written by
-    Bambu Studio and OrcaSlicer projects), applying each transform.
+    Bambu Studio and OrcaSlicer projects), applying each transform. For planning,
+    record build-item spans in mm before any preview decimation or rounding.
     """
     root_path = _root_model_path(zf)
     if not root_path:
@@ -590,6 +615,8 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile):
                     raise MeshBudgetExceeded("model part too large")
                 tree = ET.fromstring(data)
             except (KeyError, ET.ParseError):
+                if built is not None:
+                    raise MeshBudgetExceeded("unreadable model part") from None
                 documents[path] = ({}, None)
                 return documents[path]
             resources = _child(tree, 'resources')
@@ -599,6 +626,27 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile):
 
     vertices, triangles = [], []
     budget = {'instances': 0, 'visits': 0}
+
+    def unit(part):
+        return _UNIT_MM[part.get('unit', 'millimeter')]
+
+    def reference(path, element):
+        ref = element.get('{%s}path' % _PROD_NS) or element.get('path')
+        if not ref:
+            return path, _matrix(element.get('transform'))
+        target = lower.get(ref.lstrip('/').lower())
+        if built is None:
+            return target, _matrix(element.get('transform')) if target else None
+        if target is None:
+            import posixpath
+            relative = posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))
+            target = lower.get(relative.lstrip('/').lower())
+        if target is None:
+            raise MeshBudgetExceeded("missing model part")
+        # Vertices are in the referenced part's units. Translation is in the parent's.
+        ratio = unit(objects_of(target)[1]) / unit(objects_of(path)[1])
+        matrix = _matrix(element.get('transform'))
+        return target, tuple(v * ratio for v in matrix[:9]) + matrix[9:]
 
     def emit_mesh(mesh, transform):
         verts_elem, tris_elem = _child(mesh, 'vertices'), _child(mesh, 'triangles')
@@ -612,6 +660,9 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile):
             raise MeshBudgetExceeded("mesh budget exceeded")
         offset = len(vertices) // 3
         m = transform
+        mirrored = built is not None and (
+            m[0]*(m[4]*m[8]-m[5]*m[7]) - m[1]*(m[3]*m[8]-m[5]*m[6]) + m[2]*(m[3]*m[7]-m[4]*m[6])
+        ) < 0
         count = 0
         for v in source:
             x, y, z = _finite(v.get('x', 0)), _finite(v.get('y', 0)), _finite(v.get('z', 0))
@@ -625,9 +676,13 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile):
         for t in faces:
             ids = [int(t.get(k, 0)) for k in ('v1', 'v2', 'v3')]
             if all(0 <= i < count for i in ids):
+                if mirrored:
+                    ids.reverse()
                 triangles.extend(i + offset for i in ids)
+            elif built is not None:
+                raise MeshBudgetExceeded("invalid face")
 
-    def emit_object(path, object_id, transform, stack):
+    def emit_object(path, object_id, transform, stack, excluded=()):
         key = (path, object_id)
         if key in stack:
             raise MeshBudgetExceeded("component cycle")
@@ -639,24 +694,39 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile):
         objects, _ = objects_of(path)
         obj = objects.get(object_id)
         if obj is None:
+            if built is not None:
+                raise MeshBudgetExceeded("missing object")
+            return
+        if built is not None and obj.get('type', 'model') != 'model':
             return
         mesh = _child(obj, 'mesh')
-        if mesh is not None:
+        if mesh is not None and object_id not in excluded:
             emit_mesh(mesh, transform)
         components = _child(obj, 'components')
         for comp in _children(components, 'component') if components is not None else []:
-            ref = comp.get('{%s}path' % _PROD_NS) or comp.get('path')
-            target = path
-            if ref:
-                target = lower.get(ref.lstrip('/').lower())
-                if target is None:
-                    continue
-            emit_object(target, comp.get('objectid'), _compose(_matrix(comp.get('transform')), transform), stack | {key})
+            if comp.get('objectid') in excluded:
+                continue
+            target, matrix = reference(path, comp)
+            if target is None:
+                continue
+            emit_object(target, comp.get('objectid'), _compose(matrix, transform), stack | {key})
 
     objects, tree = objects_of(root_path)
     build = _child(tree, 'build') if tree is not None else None
     items = _children(build, 'item') if build is not None else []
-    if items:
+    if built is not None:
+        settings = _planner_settings(zf, lower.get('metadata/model_settings.config'))
+        scale = unit(tree)
+        for number, item in enumerate(items, 1):
+            start, face = len(vertices), len(triangles)
+            object_id = item.get('objectid')
+            target, matrix = reference(root_path, item)
+            name, excluded = settings.get(object_id, ('', ()))
+            emit_object(target, object_id, tuple(v * scale for v in matrix), frozenset(), excluded)
+            if len(triangles) > face:
+                name = name or objects_of(target)[0][object_id].get('name') or ''
+                built.append((number, name, start, len(vertices), face, len(triangles)))
+    elif items:
         for item in items:
             emit_object(root_path, item.get('objectid'), _matrix(item.get('transform')), frozenset())
     else:

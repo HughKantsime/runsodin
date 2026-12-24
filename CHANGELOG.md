@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Experimental: On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project, link the sliced file when it comes back and queue it. Open Plate plans from Models. We have not yet confirmed in each slicer that the positions are kept when the project is opened.
 - The printer card now marks the slot feeding filament on the Anycubic Kobra S1 with ACE and on Klipper printers whose multi-colour unit reports it.
 - Open **Maintenance history** on a printer’s page to see its five most recent service entries. Operators and admins can export the full log as a CSV from **Maintenance → History**, filtered by printer and date.
 - If a finished print used less filament than recorded, operators and admins can correct the grams in Print Archive and undo the change. ODIN updates the material cost and returns unused filament to the spool unless its balance is unknown or has since been reset.

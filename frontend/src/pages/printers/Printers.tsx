@@ -10,6 +10,7 @@ import { ManagedPrinter, ManagedRows } from '../../components/foundry/PrinterSur
 import useCameraList from '../../hooks/useCameraList'
 import QRScannerModal from '../../components/inventory/QRScannerModal';
 import { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Filter, Printer as PrinterIcon } from 'lucide-react'
 import clsx from 'clsx'
@@ -277,6 +278,16 @@ export default function Printers() {
     setEditingPrinter(printer)
     setShowModal(true)
   }
+
+  const [params, setParams] = useSearchParams()
+  useEffect(() => {
+    if (!params.has('edit') || !printersData || !canDo('printers.edit')) return
+    const printer = printersData.find(p => String(p.id) === params.get('edit'))
+    if (printer) handleEdit(printer)
+    const next = new URLSearchParams(params)
+    next.delete('edit')
+    setParams(next, { replace: true })
+  }, [params, printersData, setParams])
 
   const handleCloseModal = () => {
     setShowModal(false)

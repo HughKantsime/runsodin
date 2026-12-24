@@ -3852,6 +3852,10 @@
    "orders.shopify_manage": [
     "admin"
    ],
+   "plate_plans.manage": [
+    "admin",
+    "operator"
+   ],
    "printers.add": [
     "admin"
    ],

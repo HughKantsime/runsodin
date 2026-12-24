@@ -197,6 +197,13 @@ def test_census_every_mutating_route_refuses_read_only_token(odin, tmp_path_fact
                    capture_output=True, timeout=300)
     pairs = json.loads((d / "s.json").read_text())["pairs"]
     assert {
+        ("GET", "/api/print-files/{file_id}/footprints"),
+        ("GET", "/api/plate-plans"), ("POST", "/api/plate-plans"),
+        ("GET", "/api/plate-plans/{plan_id}"), ("PUT", "/api/plate-plans/{plan_id}"),
+        ("DELETE", "/api/plate-plans/{plan_id}"), ("GET", "/api/plate-plans/{plan_id}/plan.json"),
+        ("GET", "/api/plate-plans/{plan_id}/plates/{n}/project.3mf"),
+        ("POST", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
+        ("DELETE", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
         ("GET", "/api/printers/reservations"), ("POST", "/api/printers/{printer_id}/reservations"),
         ("DELETE", "/api/printers/reservations/{reservation_id}"),
         ("GET", "/api/automation/events"), ("GET", "/api/automation/hooks"), ("POST", "/api/automation/hooks"),

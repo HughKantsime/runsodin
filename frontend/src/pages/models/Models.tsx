@@ -1,3 +1,4 @@
+import { displayName } from '../../utils/displayName'
 import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../../components/ui/PageState'
@@ -160,9 +161,10 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
 export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling, submitForApproval = false }) {
   const { t } = useTranslation()
   const canChooseControls = canDo('jobs.create') || submitForApproval
-  const { data: printersData } = useQuery({
+  const { data: printersData, isFetching: checkingPrinters, error: printerError } = useQuery({
     queryKey: ['printers'],
     queryFn: () => printers.list(true),
+    ...(model?.fileId && { staleTime: 0 }),
     enabled: isOpen && canChooseControls
   })
   const { data: variantsData } = useQuery({
@@ -170,20 +172,24 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
     queryFn: () => models.getVariants(model.id),
     enabled: isOpen && !!model?.id
   })
-  const { data: payloadOptions, isLoading: loadingPayload, error: payloadError } = useQuery({
+  const { data: modelPayload, isLoading: loadingPayload, error: payloadError } = useQuery({
     queryKey: ['model-schedule-options', model?.id],
     queryFn: () => models.scheduleOptions(model.id),
     enabled: isOpen && !!model?.id,
     staleTime: 0,
   })
+  // A tied return can be a different file from the model's current scheduling default.
+  const payloadOptions = model?.fileId
+    ? { print_file_id: model.fileId, payload_sha256: undefined, plate_indices: [] }
+    : modelPayload
   const { data: plateData, isLoading: loadingPlates, error: plateError } = useQuery({
     queryKey: ['model-plates', model?.id], queryFn: () => models.plates(model.id), enabled: isOpen && canChooseControls && canDo('models.plates') && !!model?.id, staleTime: 0,
   })
   useEffect(() => {
-    const indices = payloadOptions?.plate_indices || []
+    const indices = modelPayload?.plate_indices || []
     if (indices.length) setScheduleOpts(prev => ({ ...prev, plate_index: indices.includes(prev.plate_index) ? prev.plate_index : indices[0] }))
-  }, [payloadOptions])
-  const boundPrinter = plateData?.target_printer_id
+  }, [modelPayload])
+  const boundPrinter = model?.targetPrinterId ?? plateData?.target_printer_id
   const [selectedPrinter, setSelectedPrinter] = useState(null)
   // True once the person picks a printer or Auto-assign: a single fitting printer is then never put back.
   const [printerChosen, setPrinterChosen] = useState(false)
@@ -191,11 +197,11 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedPrinter(null)
+      setSelectedPrinter(model?.initialPrinterId ?? null)
       setPrinterChosen(false)
       setScheduleOpts({ priority: 3, quantity: 1 as number | string, due_date: '', notes: '', hold: false, plate_index: model?.selectedPlateIndex ?? null })
     }
-  }, [isOpen, model?.id, model?.selectedPlateIndex])
+  }, [isOpen, model?.id, model?.selectedPlateIndex, model?.initialPrinterId, model?.fileId])
 
   useEffect(() => {
     if (isOpen && boundPrinter) setSelectedPrinter(boundPrinter)
@@ -243,10 +249,26 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
 
   if (!model) return null
 
+  const filePrinterBlocked = model.fileId && (checkingPrinters || !printersData || !!printerError ||
+    (selectedPrinter === null ? !printerChosen : !activePrinters.some(p => p.id === selectedPrinter)))
+  let printerNotice = ''
+  if (model.fileId && printersData) {
+    const planned = printersData.find(p => p.id === model.initialPrinterId)
+    if (!planned?.is_active) {
+      printerNotice = t('plans.printerUnavailable', { printer: planned?.name || t('jobs.printer_id', { id: model.initialPrinterId }) })
+    } else if (selectedPrinter !== planned.id && (selectedPrinter !== null || printerChosen)) {
+      const selection = selectedPrinter === null ? t('jobForm.auto_assign')
+        : printersData.find(p => p.id === selectedPrinter)?.name || t('jobs.printer_id', { id: selectedPrinter })
+      printerNotice = t('plans.differentPrinter', { printer: planned.name, selection })
+    }
+  }
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t('library.schedule_print')} size="md">
-      {(payloadError || plateError) && <p role="alert">{t('library.unable_to_load_scheduling_details_refresh')}</p>}
-      <p className="text-sm text-[var(--brand-muted)] mb-2">{model.name}</p>
+      {(payloadError || plateError || (model.fileId && printerError)) && <p role="alert">{t('library.unable_to_load_scheduling_details_refresh')}</p>}
+      <p className="text-sm break-all text-[var(--brand-muted)] mb-2">{model.name}</p>
+      {model.fileId && <p className="text-sm mb-2">{t('plans.firstPlate')}</p>}
+      {printerNotice && <p role="alert" className="text-sm mb-2 font-medium break-words">{printerNotice}</p>}
       {boundPrinter && <p className="text-sm mb-2">{t('library.bound_to_printer_number', { number: boundPrinter })}</p>}
 
         {variants.length > 0 && (
@@ -302,6 +324,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
           )}
         </div>
 
+        {!model.fileId && <>
         <div className="grid grid-cols-2 gap-3 mb-4">
           {canChooseControls && <div>
             <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('jobForm.priority')}</label>
@@ -326,6 +349,8 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
           <label className="block text-xs text-[var(--brand-muted)] mb-1">{t('spoolForm.notes')}</label>
           <textarea value={scheduleOpts.notes} onChange={(e) => setScheduleOpts(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm" rows={2} />
         </div>
+
+        </>}
 
         {/* Plate selector for multi-plate files */}
         {canChooseControls && (() => {
@@ -395,7 +420,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
       {canMapFilaments && payloadOptions?.print_file_id && <AmsMappingEditor planned={scheduleOpts.hold} preview={mappingFile?.ams_preview} loading={mappingLoading} error={mappingError} {...mapping} />}
       <div data-modal-footer className="flex justify-end gap-3">
         <button onClick={onClose} disabled={isScheduling} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm transition-colors">{t('common.cancel')}</button>
-        <button onClick={confirm} disabled={isScheduling || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
+        <button onClick={confirm} disabled={isScheduling || filePrinterBlocked || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
           {isScheduling ? t('library.scheduling') : t('jobForm.create_job')}
         </button>
       </div>
@@ -460,13 +485,27 @@ export default function Models() {
   const [statsOpen, setStatsOpen] = useState(() => { try { return localStorage.getItem('odin.models.stats') === '1' } catch { return false } })
   const pricingConfigured = pricingIsConfigured(pricingSettings)
   // Pro: what each model's completed prints actually cost per piece (shown from 3 prints with full cost records).
-  const analyticsLicensed = useLicense().hasFeature('analytics')
+  const { hasFeature } = useLicense()
+  const analyticsLicensed = hasFeature('analytics')
   const { data: costPerPrint } = useQuery({ queryKey: ['cost-per-print', 'model'], queryFn: () => analytics.costPerPrint('model'), enabled: analyticsLicensed && pricingConfigured, retry: false, staleTime: 60000 })
   const actualCosts = analyticsLicensed && pricingConfigured && Array.isArray(costPerPrint?.rows) ? costPerPrint.rows : []
   const { data: principal } = useQuery<{ role: string }>({ queryKey: ['auth', 'me'], enabled: false })
   const isViewer = principal?.role === 'viewer'
   const { data: approvalSetting } = useQuery({ queryKey: ['approval-setting'], queryFn: () => getApprovalSetting(), enabled: isViewer })
   const submitForApproval = isViewer && !!approvalSetting?.require_job_approval
+
+  const fileId = Number(searchParams.get('scheduleFile'))
+  const initialPrinterId = Number(searchParams.get('printer'))
+  const planner = hasFeature('plate_planner') && canDo('plate_plans.manage')
+  const openFile = planner && fileId > 0 && initialPrinterId > 0 && canDo('upload.schedule') && canDo('jobs.create')
+  const file = useQuery({
+    queryKey: ['print-file', fileId], queryFn: () => printFiles.get(fileId), enabled: openFile, retry: false, staleTime: 0,
+  })
+  useEffect(() => {
+    if (!openFile || !file.data || file.isFetching || file.error) return
+    setScheduleModel({ fileId, name: displayName(file.data, t('common.unnamed_print')), initialPrinterId, targetPrinterId: file.data.target_printer_id })
+    updateSearchParams({ scheduleFile: '', printer: '' })
+  }, [openFile, fileId, initialPrinterId, file.data, file.isFetching, file.error, updateSearchParams, t])
 
   // Auto-open schedule modal if ?schedule=modelId is present
   useEffect(() => {
@@ -499,9 +538,13 @@ export default function Models() {
     onError: (err) => toast.error(t('library.delete_model_failed_message', { message: requestMessage(err, t) })),
   })
   const scheduleMutation = useMutation({
-    mutationFn: ({ modelId, printerId, options }: { modelId: number; printerId?: number; options?: Parameters<typeof models.schedule>[2] }) => models.schedule(modelId, printerId, options),
+    mutationFn: async ({ modelId, fileId, printerId, options }: { modelId?: number; fileId?: number; printerId?: number; options: Parameters<typeof models.schedule>[2] }) => {
+      if (fileId) await printFiles.schedule(fileId, printerId, { hold: options.hold, ams_mapping: options.ams_mapping })
+      else await models.schedule(modelId, printerId, options)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      if (scheduleModel?.fileId) queryClient.invalidateQueries({ queryKey: ['print-files'] })
       setScheduleModel(null)
       toast.success(submitForApproval ? t('upload.approval') : t('library.job_created_find_it_on_the'))
     },
@@ -519,7 +562,7 @@ export default function Models() {
   }
   const handleScheduleConfirm = (printerId, options) => {
     if (scheduleModel) {
-      scheduleMutation.mutate({ modelId: scheduleModel.id, printerId, options })
+      scheduleMutation.mutate({ modelId: scheduleModel.id, fileId: scheduleModel.fileId, printerId, options })
     }
   }
 
@@ -555,6 +598,9 @@ export default function Models() {
   return (
     <div className="p-4 md:p-6">
       <PageHeader icon={Box} title={t('nav.models')} subtitle={t('library.print_model_library')}>
+        {planner && (
+          <Link to="/plate-plans" className="rounded-md border border-[var(--brand-card-border)] px-3 py-2 text-sm">{t('nav.plate_plans')}</Link>
+        )}
         {canDo('models.create') && (
           <Button icon={Plus} onClick={() => { setEditingModel(null); setShowModal(true) }}>
             {t('library.add_model')}
@@ -562,6 +608,7 @@ export default function Models() {
         )}
       </PageHeader>
 
+      {openFile && file.error && <p role="alert">{requestMessage(file.error, t)}</p>}
       {/* Prompt only when the server confirms pricing has never been saved. */}
       {pricingSettings?.configured === false && canDo('settings.edit') && (
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4" data-testid="pricing-prompt">
