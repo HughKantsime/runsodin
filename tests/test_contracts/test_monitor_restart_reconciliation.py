@@ -2310,23 +2310,111 @@ def prusa_monitor(generic, monkeypatch):
 
 @pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
 @pytest.mark.parametrize('active', ['PAUSED', 'ATTENTION'])
-@pytest.mark.parametrize('end', ['ERROR', 'IDLE'])
-def test_prusalink_pause_at_restart_keeps_watched_transitions(generic, prusa_monitor, active, end):
+def test_prusalink_error_after_pause_at_restart_fails_the_print(generic, prusa_monitor, active):
     from core.base import AlertType
     running_print(generic)
     monitor, dispatches = prusa_monitor
     monitor._process_status(generic.status(active, filename=''))
     assert print_states(generic) == [(700, 'running')] and not generic.seen.started
+    monitor._process_status(generic.status('ERROR', filename=''))
+    assert print_states(generic) == [(700, 'failed')]
+    assert generic.seen.alerts == [AlertType.PRINT_FAILED]
+    assert dispatches == [monitor._try_dispatch]
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('active,gap', [
+    ('PRINTING', None), ('PAUSED', None), ('ATTENTION', None),
+    ('PRINTING', 'BUSY'), ('PRINTING', 'UNKNOWN'), ('PRINTING', 'DISCONNECTED'),
+])
+def test_prusalink_idle_ends_watched_print_once(generic, prusa_monitor, active, gap):
+    running_print(generic)
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(generic.status(active, filename='part.gcode' if active == 'PRINTING' else ''))
+    if gap:
+        monitor._process_status(generic.status(gap, filename=''))
+    assert print_states(generic) == [(700, 'running')] and not dispatches
+    assert not generic.seen.started
+    # One idle reading can come just before the real result: it settles nothing.
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert print_states(generic) == [(700, 'running')] and not dispatches
+    for _ in range(2):
+        monitor._process_status(generic.status('IDLE', filename=''))
+        assert_unknown_end(generic)
+        assert not generic.tracked
+        assert dispatches == [monitor._try_dispatch]
+    if active != 'PRINTING':
+        assert generic.seen.faults == ['paused', 'resumed']
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('idles,result,alerts', [(1, 'completed', 1), (2, 'cancelled', 0)])
+def test_prusalink_result_after_idle_is_recorded_once_or_not_at_all(generic, prusa_monitor, idles, result, alerts):
+    running_print(generic)
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(generic.status('PAUSED', filename=''))
+    for _ in range(idles):
+        monitor._process_status(generic.status('IDLE', filename=''))
+    monitor._process_status(generic.status('FINISHED', filename=''))
+    assert print_states(generic) == [(700, result)]
+    assert len(generic.seen.completed) == alerts
+    assert len([a for a in generic.seen.alerts if a.name == 'PRINT_COMPLETE']) == alerts
+    monitor._process_status(generic.status('IDLE', filename=''))
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert print_states(generic) == [(700, result)]
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('gap', [None, 'BUSY'])
+@pytest.mark.parametrize('end,result,alert', [
+    ('FINISHED', 'completed', 'PRINT_COMPLETE'), ('STOPPED', 'cancelled', 'PRINT_CANCELLED'),
+    ('ERROR', 'failed', 'PRINT_FAILED'),
+])
+def test_prusalink_idle_after_reported_result_does_nothing(generic, prusa_monitor, gap, end, result, alert):
+    from core.base import AlertType
+    monitor, dispatches = prusa_monitor
+    monitor._process_status(generic.status('PRINTING'))
+    identifier = generic.tracked[59]
+    if gap:
+        monitor._process_status(generic.status(gap, filename=''))
+        assert print_states(generic) == [(identifier, 'running')] and not dispatches
     monitor._process_status(generic.status(end, filename=''))
-    if end == 'IDLE':
-        # PrusaLink signals failure separately from idle, even after a pause.
-        assert print_states(generic) == [(700, 'running')]
-        assert generic.seen.alerts == dispatches == []
-        monitor._process_status(generic.status('FINISHED', filename=''))
-        assert print_states(generic) == [(700, 'completed')]
-    else:
-        assert print_states(generic) == [(700, 'failed')]
-        assert generic.seen.alerts == [AlertType.PRINT_FAILED]
+    assert print_states(generic) == [(identifier, result)]
+    before = generic.rows()
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert generic.rows() == before
+    assert generic.seen.alerts == [AlertType[alert]]
+    assert len(generic.seen.completed) == int(end == 'FINISHED')
+    assert dispatches == [monitor._try_dispatch]
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('protection', ['claim', 'receipt', 'education'])
+def test_prusalink_idle_leaves_protected_print_alone_once(generic, prusa_monitor, monkeypatch, protection):
+    from unittest.mock import Mock
+    from modules.notifications import event_dispatcher
+    running_print(generic)
+    with generic.engine.begin() as conn:
+        if protection == 'claim':
+            conn.execute(text("INSERT INTO printer_dispatch_claims(printer_id,job_id,owner_org_id,state,token,"
+                              "physical_key,configuration_key,payload_sha256) VALUES(59,53,1,'uncertain',:t,:k,:k,:k)"),
+                         {'t': 'a' * 32, 'k': 'b' * 64})
+        elif protection == 'receipt':
+            conn.execute(text("INSERT INTO dispatch_attempt_receipts(claim_token,printer_id,job_id,configuration_key,"
+                              "prepared_power_key,observed_filename_key,created_at,observed_print_job_id) "
+                              "VALUES(:t,59,53,:k,:k,:k,CURRENT_TIMESTAMP,700)"), {'t': 'a' * 32, 'k': 'b' * 64})
+        else:
+            conn.execute(text('UPDATE print_jobs SET scheduled_job_id=53 WHERE id=700'))
+            conn.execute(text('UPDATE education_submissions SET job_id=53 WHERE id=(SELECT MIN(id) FROM education_submissions)'))
+    reconcile = Mock(wraps=event_dispatcher.reconcile_unconfirmed_end)
+    monkeypatch.setattr(event_dispatcher, 'reconcile_unconfirmed_end', reconcile)
+    monitor, dispatches = prusa_monitor
+    before = generic.rows()
+    for state in ('PAUSED', 'IDLE', 'IDLE', 'BUSY', 'IDLE'):
+        monitor._process_status(generic.status(state, filename=''))
+    reconcile.assert_called_once_with(59, None, unknown=True)
+    assert generic.rows() == before
+    assert generic.seen.completed == generic.seen.alerts == generic.seen.archive == []
     assert dispatches == [monitor._try_dispatch]
 
 
@@ -2542,9 +2630,11 @@ def test_watched_print_keeps_ordinary_idle_transition(generic):
             idle.finished = True
     monitor._process_status(idle)
     if generic.protocol == 'prusalink':
-        # PrusaLink reports completion separately from idle.
+        # PrusaLink reports its results as states of their own; idle settles on the second reading.
         assert print_states(generic) == [(identifier, 'running')]
-        monitor._process_status(generic.status('FINISHED', timer=120))
+        monitor._process_status(idle)
+        assert_unknown_end(generic, identifier)
+        return
     expected = 'failed' if generic.protocol in ('elegoo', 'anycubic_lan') else 'completed'
     assert print_states(generic) == [(identifier, expected)]
     with generic.engine.connect() as conn:
