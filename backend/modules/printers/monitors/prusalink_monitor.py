@@ -171,7 +171,10 @@ class PrusaLinkMonitorThread(threading.Thread):
         first_look = not getattr(self, '_known_state_seen', False)
         if first_look and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
             printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
-        self._known_state_seen = not first_look or status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY)
+        # A pause or attention request records a timeline event without adopting a print.
+        if status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY,
+                                PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
+            self._known_state_seen = True
 
         # Map PrusaLink states to O.D.I.N. states
         if status.state == PrusaLinkState.PRINTING:

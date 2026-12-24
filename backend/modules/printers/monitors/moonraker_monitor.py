@@ -256,6 +256,10 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             self._last_filename = ""
             self._prev_state = None
             self._first_look = None
+            # After a result on the old connection, let reconnect history identify
+            # the print before treating a momentary standby as evidence of its end.
+            if not self._first_look_open:
+                self._known_state_seen = True
             self._first_look_open = True
 
     # ==================== Status Processing ====================
@@ -290,16 +294,20 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             retry = ended_unwatched and not self._adopt_unwatched_end(status, history)
             # Unlike terminal history recovery, this check is once per monitor, not per reconnect.
             # Give a named error the chance to identify the print before falling back to unknown.
-            if not retry and not self._known_state_seen and status.internal_state in ('IDLE', 'FAILED', 'RUNNING', 'PAUSE'):
-                if (not self._current_job_db_id and status.internal_state in ('IDLE', 'FAILED')
-                        and raw_state not in ('complete', 'cancelled')):
-                    from modules.notifications.services import monitor_events
-                    monitor_events().reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+            if self._current_job_db_id:
+                self._known_state_seen = True
+            elif (not retry and not self._known_state_seen and status.internal_state in ('IDLE', 'FAILED')
+                  and raw_state not in ('complete', 'cancelled')):
+                from modules.notifications.services import monitor_events
+                monitor_events().reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
                 self._known_state_seen = True
             self._process_status_locked(status, history=history)
+            # A cold S1 prep report can say printing or paused without starting a job.
+            if self._current_job_db_id:
+                self._known_state_seen = True
             if retry:
                 self._prev_state = None
-            elif raw_state in ('printing', 'paused', 'complete', 'cancelled', 'error'):
+            elif self._current_job_db_id or raw_state in ('complete', 'cancelled', 'error'):
                 self._first_look_open = False
 
     def _note_first_look(self):

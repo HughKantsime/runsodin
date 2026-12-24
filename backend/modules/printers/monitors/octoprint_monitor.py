@@ -188,10 +188,9 @@ class OctoPrintMonitorThread(threading.Thread):
         current_file = status.filename
         witnessed = getattr(self, '_start_witnessed', False)
         self._start_witnessed = current_state in ('IDLE', 'ERROR')
-        # A deferred start proves activity even before /api/job supplies the identity for adoption.
-        if not getattr(self, '_known_state_seen', False) and current_state in ('IDLE', 'ERROR'):
+        first_look = not getattr(self, '_known_state_seen', False)
+        if first_look and current_state in ('IDLE', 'ERROR'):
             printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
-        self._known_state_seen = True
         odin_state = _ODIN_STATE.get(current_state, "IDLE")
         remaining_min = status.time_remaining // 60 if status.time_remaining else None
 
@@ -218,7 +217,7 @@ class OctoPrintMonitorThread(threading.Thread):
                         None,
                         remaining_min,
                         witnessed=witnessed,
-                        observed_elapsed=continuing_print_limit(status.time_printing, first_look=previous is None),
+                        observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
                     )
             if odin_state == "RUNNING" and previous == "PAUSED":
                 from core.job_timeline import for_printer
@@ -287,6 +286,9 @@ class OctoPrintMonitorThread(threading.Thread):
 
             if not deferred:
                 self._last_state = current_state
+
+        if not deferred:
+            self._known_state_seen = True
 
         if current_file:
             self._last_filename = current_file

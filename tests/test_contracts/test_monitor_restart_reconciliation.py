@@ -2156,14 +2156,112 @@ def test_moonraker_first_error_for_another_file_cannot_fail_this_print(moonraker
 
 
 @pytest.mark.parametrize('generic', ['octoprint'], indirect=True)
-def test_deferred_octoprint_start_is_still_a_reading(generic):
+@pytest.mark.parametrize('state', ['PRINTING', 'PAUSED'])
+@pytest.mark.parametrize('end', ['IDLE', 'ERROR'])
+def test_deferred_octoprint_start_keeps_first_look_open(generic, state, end):
     running_print(generic)
+    monitor = generic.monitor()
+    active = generic.status(state, filename='')
+    active.job_read = False
+    monitor._process_status(active)
+    assert print_states(generic) == [(700, 'running')]
+    assert not generic.tracked
+    monitor._process_status(generic.status(end, filename=''))
+    assert_unknown_end(generic)
+
+
+@pytest.mark.parametrize('generic', ['octoprint'], indirect=True)
+def test_deferred_octoprint_start_adopts_when_identity_arrives(generic):
+    running_print(generic)
+    age_row(generic, 700, 10 * 3600)  # Resuming this row needs the first-look pause allowance.
+    before = generic.rows()
     monitor = generic.monitor()
     active = generic.status('PRINTING', filename='')
     active.job_read = False
     monitor._process_status(active)
-    monitor._process_status(generic.status('IDLE', filename=''))
+    assert not generic.tracked
+    monitor._process_status(generic.status('PRINTING', timer=60))
+    assert generic.rows() == before and generic.tracked[59] == 700
+    assert generic.seen.started == []
+
+
+@pytest.mark.parametrize('generic,state', [
+    ('prusalink', 'ATTENTION'), ('prusalink', 'PAUSED'),
+    ('elegoo', 'HEATING'), ('elegoo', 'HOMING'), ('elegoo', 'LEVELING'),
+    ('anycubic_lan', 'HEATING'), ('anycubic_lan', 'LEVELING'),
+], indirect=['generic'])
+def test_first_idle_after_unidentified_activity_closes_unconfirmed_print(generic, state):
+    running_print(generic)
+    monitor = generic.monitor()
+    monitor._process_status(generic.status(state, filename=''))
     assert print_states(generic) == [(700, 'running')]
+    assert generic.seen.started == []
+    monitor._process_status(generic.status('IDLE', filename=''))
+    assert_unknown_end(generic)
+
+
+@pytest.mark.parametrize('generic', ['elegoo', 'anycubic_lan'], indirect=True)
+def test_unnamed_preparation_waits_for_print_identity(generic):
+    running_print(generic)
+    monitor = generic.monitor()
+    monitor._process_status(generic.status('HEATING', filename=''))
+    monitor._process_status(generic.status('PRINTING', timer=60))
+    assert print_states(generic) == [(700, 'running')]
+    assert generic.tracked[59] == 700
+
+
+@pytest.mark.parametrize('state', ['printing', 'paused'])
+def test_moonraker_first_idle_after_cold_prep_closes_unconfirmed_print(moonraker, state):
+    running_print(moonraker)
+    monitor = moonraker.monitor()
+    monitor.printer.is_kobra_s1 = True
+    monitor._process_status(moonraker_status(state, total=0))
+    assert monitor._current_job_db_id is None
+    assert print_states(moonraker) == [(700, 'running')]
+    monitor._process_status(moonraker_status('standby', filename=''))
+    assert_unknown_end(moonraker)
+
+
+@pytest.mark.parametrize('state', ['complete', 'cancelled'])
+def test_moonraker_first_idle_after_unmatched_result_closes_unconfirmed_print(moonraker, state):
+    running_print(moonraker)
+    monitor = moonraker.monitor()
+    monitor._process_status(moonraker_status(state, filename='other.gcode'))
+    assert print_states(moonraker) == [(700, 'running')]
+    monitor._process_status(moonraker_status('standby', filename=''))
+    assert_unknown_end(moonraker)
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('watched', [False, True])
+def test_prusalink_error_always_records_history_and_only_dispatches_after_print(generic, monkeypatch, watched):
+    from unittest.mock import Mock
+    from modules.notifications import error_handling, event_dispatcher, job_events
+    from modules.printers.monitors import prusalink_monitor
+    monitor = generic.monitor()
+    if watched:
+        monitor._process_status(generic.status('PRINTING'))
+        identifier = generic.tracked[59]
+    monkeypatch.setattr(error_handling, 'get_db', job_events.get_db)
+    monkeypatch.setattr(error_handling, 'dispatch_alert', lambda **kw: None)
+    monkeypatch.setattr(event_dispatcher, 'record_error', error_handling.record_error)
+    failed = Mock(wraps=event_dispatcher.on_print_failed)
+    monkeypatch.setattr(event_dispatcher, 'on_print_failed', failed)
+    dispatches = []
+    monkeypatch.setattr(prusalink_monitor, 'threading', SimpleNamespace(
+        Thread=lambda target, daemon: SimpleNamespace(start=lambda: dispatches.append(target))))
+    monitor._process_status(generic.status('ERROR', filename=''))
+    with generic.engine.connect() as conn:
+        history = conn.execute(text('SELECT code,source FROM hms_error_history WHERE printer_id=59')).all()
+    assert history == [('PRUSALINK_ERROR', 'prusalink')]
+    if watched:
+        failed.assert_called_once()
+        assert print_states(generic) == [(identifier, 'failed')]
+        assert dispatches == [monitor._try_dispatch]
+    else:
+        failed.assert_not_called()
+        assert print_states(generic) == []
+        assert generic.seen.started == dispatches == []
 
 
 @pytest.mark.parametrize('generic', POLLING, indirect=True)
