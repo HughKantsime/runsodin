@@ -132,7 +132,8 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
       renderSlot={slot => <SlotTile slot={slot} label={t('slot.position', { number: slot.slot_number })} />} /></>
   }
   if (!slots.length) return drying
-  if (foundry) return <>{drying}<section aria-label={t('slot.filament')} className="f-slots">{slots.map(slot => <SlotTile key={slot.slot_number} slot={slot} apiType={printer.api_type} />)}</section></>
+  if (foundry) return <>{drying}<section aria-label={t('slot.filament')} className="f-slots">{slots.map(slot => <SlotTile key={slot.slot_number} slot={slot} apiType={printer.api_type}
+    state={printer.feeding_slot === slot.slot_number ? 'feeding' : undefined} />)}</section></>
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">

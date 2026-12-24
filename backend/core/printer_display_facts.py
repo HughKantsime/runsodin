@@ -259,11 +259,12 @@ def read_facts(db, printers, *, protocol=None, settings=None):
             entry = json.loads(entry) if isinstance(entry, str) else entry
             # Protect against deleted/recreated printer ids and stale/offline caches.
             kind = protocol if protocol is not None else printer.api_type
-            if (kind not in ('bambu', 'elegoo_cc2') or kind != entry.get('protocol', 'bambu')
+            if (kind not in ('bambu', 'elegoo_cc2', 'moonraker') or kind != entry.get('protocol', 'bambu')
                     or str(printer.created_at) != entry.get('printer_created_at') or (printer.gcode_state or '').upper() == 'OFFLINE'):
                 continue
             result[printer.id] = {key: fact['value'] for key, fact in entry.get('facts', {}).items()
-                                  if 0 <= now - fact['at'] <= MAX_AGE_SECONDS}
+                                  if (kind != 'moonraker' or key == 'feeding_slot')
+                                  and 0 <= now - fact['at'] <= MAX_AGE_SECONDS}
             from modules.printers.printer_models import is_p3c
             if is_p3c(printer):
                 result[printer.id].pop('feeding_slot', None)

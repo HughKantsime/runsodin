@@ -30,6 +30,7 @@ from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
 
+import json
 import os
 import sys
 import time
@@ -38,7 +39,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, text
 
 from modules.printers.adapters.moonraker import MoonrakerPrinter, MoonrakerState, STATUS_POLL_INTERVAL
 from core.order_production import (prepare_job_write, reconcile_job_write, prepare_print_job_write,
@@ -110,6 +111,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._startup_idle_seen = False
         self._last_telemetry_insert = 0.0
         self._last_slot_sync = 0.0
+        self._last_feeding_write = None
         self._last_env_telemetry = 0.0
         self._prev_filament_detected: Optional[bool] = None
     
@@ -383,6 +385,25 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             log.info(f"[{self.name}] Print {identifier} ended while unwatched")
         return True
 
+    def _store_feeding_slot(self, slot, now):
+        previous = self._last_feeding_write
+        # A clock set back must not hold the refresh off: readers drop a fact dated in the future.
+        if previous is not None and slot == previous[0] and 0 <= now - previous[1] < SLOT_SYNC_INTERVAL:
+            return
+        try:
+            from core.printer_display_facts import cache_key
+            with engine.begin() as conn:
+                created = conn.execute(text("SELECT created_at FROM printers WHERE id=:id AND api_type='moonraker'")
+                                       .columns(created_at=DateTime), {'id': self.printer_id}).scalar_one()
+                value = {'printer_created_at': str(created), 'protocol': 'moonraker',
+                         'facts': {'feeding_slot': {'value': slot, 'at': now}}}
+                conn.execute(text('INSERT INTO system_config (key,value) VALUES (:key,:value) '
+                                  'ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
+                             {'key': cache_key(self.printer_id), 'value': json.dumps(value)})
+            self._last_feeding_write = (slot, now)
+        except Exception as exc:
+            log.warning("Could not save feeding slot (%s)", type(exc).__name__)
+
     def _process_status_locked(self, status, *, history=None):
         """Process a status update — detect state changes, track jobs."""
         import modules.notifications.event_dispatcher as printer_events
@@ -519,6 +540,9 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         if (internal_state == 'UNKNOWN' and self._current_job_db_id and self._prev_state
                 and getattr(getattr(self, 'printer', None), 'is_kobra_s1', False)):
             internal_state = self._prev_state
+
+        if getattr(status, 'feeding_slot_known', False):
+            self._store_feeding_slot(status.feeding_slot, now)
 
         if getattr(status, 'ace_status', None) is not None:
             self._maybe_sync_ace(status.ace_status, now)

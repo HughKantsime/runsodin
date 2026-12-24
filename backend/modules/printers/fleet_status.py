@@ -68,6 +68,11 @@ def stored_fleet_status(db, printers, actor):
     jobs = running_prints(db, [p.id for p in tracked if not is_idle_state(p.gcode_state)])
     readings = {p.id: _online_values(p, jobs.get(p.id, {})) for p in online}
 
+    moonraker = [p for p in tracked if p.api_type == 'moonraker']
+    facts = read_facts(db, moonraker)
+    for p in moonraker:
+        readings[p.id]['feeding_slot'] = facts.get(p.id, {}).get('feeding_slot')
+
     racks = [p for p in tracked if _protocol(p) == 'bambu' and printer_rack(p)]
     facts = read_facts(db, racks, protocol='bambu')
     for p in racks:

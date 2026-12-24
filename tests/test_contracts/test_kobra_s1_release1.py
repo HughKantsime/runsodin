@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from sqlalchemy import create_engine, text
-from modules.printers.kobra_s1 import parse_ace, parse_header, build_payload, S1Refusal, verify_mapping
-from modules.printers.adapters.moonraker import MoonrakerPrinter
+from sqlalchemy import create_engine, event, text
+from modules.printers.kobra_s1 import ace_feeding_slot, parse_ace, parse_header, build_payload, S1Refusal, verify_mapping
+from modules.printers.adapters.moonraker import MoonrakerPrinter, MoonrakerStatus
 from modules.printers.dispatch_support import is_kobra_s1, dispatch_unsupported_reason, automatic_dispatch_unsupported_reason
 from tests.test_contracts.test_spool_rfid_identity import identity_engine, postgres_server
 
@@ -33,6 +33,46 @@ def test_ace_non_rfid_humidity_loaded_and_unknown_material():
     with pytest.raises(S1Refusal, match='s1_material_mismatch'):
         verify_mapping(FILAMENTS[:1], ace['slots'], [1])
     assert not any(s['usable'] for s in parse_ace(None)['slots'])
+
+
+@pytest.mark.parametrize('current,slot', [
+    ('', None), (None, None), ('0-0', 1), ('0-3', 4), ('0-4', None), ('1-0', None),
+    (1, None), ('0-01', None), ('0-1 ', None),
+])
+def test_ace_feeding_slot(current, slot):
+    assert ace_feeding_slot({'current_filament': current}) == slot
+
+
+@pytest.mark.parametrize('current,slot,known', [('0-1', 2, True), ('', None, True), ('bad', None, False)])
+def test_s1_feeding_slot_from_ace(monkeypatch, current, slot, known):
+    printer = MoonrakerPrinter('192.0.2.1', model='Kobra S1')
+    raw = {'filament_hub': dict(HUB, current_filament=current),
+           'mmu': dict(enabled=True, num_gates=4, gate=0, filament='Loaded')}
+    monkeypatch.setattr(printer, '_get', lambda path: {'result': {'status': raw}})
+    status = printer.get_status()
+    assert (status.feeding_slot, status.feeding_slot_known) == (slot, known)
+    del raw['filament_hub']
+    status = printer.get_status()
+    assert status.feeding_slot is None and not status.feeding_slot_known
+
+
+@pytest.mark.parametrize('mmu,slot,known', [
+    (dict(gate=2, filament='Loaded'), 3, True),
+    (dict(gate=2, filament='Unloaded'), None, True),
+    (dict(gate=-1, filament='Loaded'), None, True),
+    (dict(gate=-2, filament='Loaded'), None, True),
+    (dict(gate=True, filament='Loaded'), None, False),
+    (dict(gate=4, filament='Loaded'), None, True),
+    (dict(gate=2, filament=None), None, False),
+    (dict(gate=2, filament='Loaded', enabled=False), None, False),
+    (None, None, False),
+])
+def test_mmu_feeding_slot(monkeypatch, mmu, slot, known):
+    printer = MoonrakerPrinter('192.0.2.1')
+    raw = {} if mmu is None else {'mmu': {'enabled': True, 'num_gates': 4, **mmu}}
+    monkeypatch.setattr(printer, '_get', lambda path: {'result': {'status': raw}})
+    status = printer.get_status()
+    assert (status.feeding_slot, status.feeding_slot_known) == (slot, known)
 
 
 @pytest.mark.parametrize('mapping', [[1], [1, 3]])
@@ -744,6 +784,56 @@ def test_s1_missing_payload_has_named_refusal(tmp_path):
     from modules.printers.dispatch_options import _validated_print_options
     options, reason=_validated_print_options({'printer_id':1}, {'api_type':'moonraker','model':'Kobra S1'},str(tmp_path/'absent.gcode'),'a'*64)
     assert options is None and reason.startswith('s1_file_unavailable:')
+
+
+def test_feeding_slot_writes_only_changes_and_minute_refreshes(inventory, monkeypatch):
+    from core.printer_display_facts import cache_key
+    from modules.printers.monitors import moonraker_monitor as mm
+    monkeypatch.setattr(mm, 'engine', inventory)
+    monitor = mm.MoonrakerMonitor(1, 'Fixture', '192.0.2.1')
+    monitor._prev_state = 'IDLE'
+    writes = []
+
+    @event.listens_for(inventory, 'before_cursor_execute')
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith('INSERT INTO system_config') and parameters[0] == cache_key(1):
+            writes.append(json.loads(parameters[1]))
+
+    def poll(now, slot, known=True):
+        monkeypatch.setattr(mm, 'time', SimpleNamespace(time=lambda: now))
+        monitor._last_heartbeat = now
+        monitor._process_status_locked(MoonrakerStatus(internal_state='IDLE', feeding_slot=slot, feeding_slot_known=known))
+
+    poll(100, None)
+    poll(103, 2)
+    poll(162, 2)
+    poll(163, 2)
+    poll(166, None)
+    poll(230, None, known=False)
+    poll(150, None)  # the clock was set back: write again at once
+    with inventory.connect() as conn:
+        created = conn.execute(text('SELECT created_at FROM printers WHERE id=1')).scalar_one()
+    assert writes == [{'printer_created_at': str(created), 'protocol': 'moonraker',
+                       'facts': {'feeding_slot': {'value': slot, 'at': at}}}
+                      for at, slot in [(100, None), (103, 2), (163, 2), (166, None), (150, None)]]
+
+
+def test_failed_feeding_write_does_not_interrupt_reading_or_throttle_retry(inventory, monkeypatch, caplog):
+    from modules.printers.monitors import moonraker_monitor as mm
+    def fail():
+        raise RuntimeError('private detail')
+    monkeypatch.setattr(mm, 'engine', SimpleNamespace(begin=fail))
+    monkeypatch.setattr(mm, 'time', SimpleNamespace(time=lambda: 100))
+    monitor = mm.MoonrakerMonitor(1, 'Fixture', '192.0.2.1')
+    monitor._prev_state, monitor._last_heartbeat = 'IDLE', 100
+    status = MoonrakerStatus(internal_state='IDLE', feeding_slot=2, feeding_slot_known=True, filament_detected=True)
+    monitor._process_status_locked(status)
+    assert monitor._prev_filament_detected is True
+    assert ('moonraker_monitor', 30, 'Could not save feeding slot (RuntimeError)') in caplog.record_tuples
+    assert 'private detail' not in caplog.text
+    monkeypatch.setattr(mm, 'engine', inventory)
+    monitor._process_status_locked(status)
+    assert monitor._last_feeding_write == (2, 100)
 
 
 def test_ace_persists_on_change_or_slot_cadence_not_every_poll(monkeypatch):
