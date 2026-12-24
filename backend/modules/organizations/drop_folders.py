@@ -90,7 +90,9 @@ def configure(db, user, key_id, settings):
                 try:
                     folders.probe(opened.claims)
                 except OSError:
-                    raise HTTPException(409, folders.UNSUPPORTED) from None
+                    raise folders.UnsupportedFilesystem(folders.UNSUPPORTED) from None
+        except folders.UnsupportedFilesystem:
+            raise HTTPException(409, {"code": "drop_unsupported", "message": folders.UNSUPPORTED}) from None
         except (OSError, ValueError):
             raise HTTPException(409, "Ask an administrator to check the drop folder and its permissions.") from None
     updated = db.execute(text(

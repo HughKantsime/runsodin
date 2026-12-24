@@ -33,6 +33,7 @@ HELD = ("This file changed after ODIN picked it up. Its job was put on hold. "
 CHECK_JOB = "This file changed after ODIN picked it up. Check the job now."
 STORED = "This file changed after ODIN picked it up, and the copy ODIN saved is still in your library."
 REFUSED = "ODIN refused this file before a restart. Export it again if you still need it."
+INTERRUPTED = "ODIN stopped while refusing this file. Export it again if you still need it."
 LINKED = "This file has other links. Export a separate copy into the drop folder."
 CRASH = "ODIN could not finish picking up this file after two attempts."
 
@@ -89,6 +90,12 @@ def fit(name, suffix, limit):
     return stem.decode("utf-8", "ignore") + suffix + ext
 
 
+def write_note(destination, note, reason):
+    fd = os.open(note, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=destination)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        output.write(reason + "\n")
+
+
 def publish(source, name, destination, target, reason=None):
     """Link without replacement, then remove the claim. Never truncate a reason file."""
     limit = 255 - (len(".reason.txt") if reason else 0)
@@ -106,9 +113,7 @@ def publish(source, name, destination, target, reason=None):
         except FileExistsError:
             continue
         if reason:
-            fd = os.open(note, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=destination)
-            with os.fdopen(fd, "w", encoding="utf-8") as output:
-                output.write(reason + "\n")
+            write_note(destination, note, reason)
         os.unlink(name, dir_fd=source)
         return
     raise FileExistsError("Too many files with the same name")
@@ -163,8 +168,7 @@ def finish(factory, key, label, claim, name, expected, processed, rejected, fail
 
         reason, drop, actor = submit(factory, key, label, upload, failure, check)
         if snapshot(claim, name) != expected or identity(os.fstat(fd)) != expected:
-            if not reason:
-                reason = changed_after_pickup(factory, drop, actor)
+            reason = WRITING if reason is not None else changed_after_pickup(factory, drop, actor)
             # Never change timestamps on an unrelated inode or a linked file.
             info = os.stat(name, dir_fd=claim, follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode):
@@ -177,10 +181,10 @@ def finish(factory, key, label, claim, name, expected, processed, rejected, fail
         publish(claim, name, rejected if reason else processed, original, reason)
 
 
-def has_twin(info, name, inbox, processed, rejected):
+def find_twin(info, name, inbox, processed, rejected):
     """Only a destination publish() could have chosen completes an interrupted move."""
     if info.st_nlink != 2:
-        return False
+        return None
     original = RETRY.sub("", name)
     for parent in (processed, rejected, inbox):
         for candidate in os.listdir(parent):
@@ -199,8 +203,25 @@ def has_twin(info, name, inbox, processed, rejected):
             limit = 255 - len(".reason.txt") if parent == rejected else 255
             suffix = re.search(r"(-[1-9][0-9]{0,3})\.[^.]+$", candidate)
             if candidate == fit(target, "", limit) or (suffix and candidate == fit(target, suffix[1], limit)):
-                return True
-    return False
+                return parent, candidate
+    return None
+
+
+def last_pickup(factory, key, label):
+    with factory() as db:
+        return db.execute(folders.pickups(key.drop_folder).add_columns(
+            AuditLog.details["arrival"].as_string().label("arrival"),
+            AuditLog.details["reason"].as_string().label("reason"),
+        ).where(AuditLog.details["claim"].as_string() == label).limit(1)).first()
+
+
+def pickup_reason(last):
+    if last and last.action == "slicer.refused":
+        return REFUSED
+    if last and last.action == folders.CHANGED:
+        if last.reason == "job_not_waiting":
+            return CHECK_JOB
+        return STORED if last.arrival == "library" else HELD
 
 
 def recover(factory, key, inbox, processed, rejected, claims, now, failures):
@@ -222,26 +243,24 @@ def recover(factory, key, inbox, processed, rejected, claims, now, failures):
                         return
                     original = RETRY.sub("", name)
                     if info.st_nlink > 1:
-                        if has_twin(info, name, inbox, processed, rejected):
-                            os.unlink(name, dir_fd=claim)
-                        else:
+                        twin = find_twin(info, name, inbox, processed, rejected)
+                        if not twin:
                             publish(claim, name, rejected, original, LINKED)
+                            continue
+                        parent, candidate = twin
+                        if parent == rejected:
+                            reason = pickup_reason(last_pickup(factory, key, label)) or INTERRUPTED
+                            try:
+                                write_note(rejected, candidate + ".reason.txt", reason)
+                            except FileExistsError:
+                                pass
+                        os.unlink(name, dir_fd=claim)
                         continue
                     # A committed upload can outlive a crash before the archive move.
                     # Its five-minute duplicate receipt has expired by recovery time.
-                    with factory() as db:
-                        last = db.execute(folders.pickups(key.drop_folder).add_columns(
-                            AuditLog.details["arrival"].as_string().label("arrival"),
-                            AuditLog.details["reason"].as_string().label("reason"),
-                        ).where(AuditLog.details["claim"].as_string() == label).limit(1)).first()
+                    last = last_pickup(factory, key, label)
                     if last:
-                        reason = None
-                        if last.action == "slicer.refused":
-                            reason = REFUSED
-                        elif last.action == folders.CHANGED:
-                            reason = STORED if last.arrival == "library" else HELD
-                            if last.reason == "job_not_waiting":
-                                reason = CHECK_JOB
+                        reason = pickup_reason(last)
                         os.utime(name, dir_fd=claim, follow_symlinks=False)
                         publish(claim, name, rejected if reason else processed, original, reason)
                     elif RETRY.match(name):
@@ -343,8 +362,15 @@ def scan_locked(factory, key, previous, current, folder, failures):
         if not eligible(name) or not (entry := snapshot(inbox, name)):
             continue
         marker = (key.drop_folder, name)
-        if previous.get(marker) != entry or entry[-1] > (now - QUIET_SECONDS) * 1e9:
-            current[marker] = entry
+        now = time.time()
+        prior, first_seen = previous.get(marker, (None, now))
+        if prior != entry:
+            current[marker] = entry, now
+            continue
+        # A sender's clock can be ahead of ours. Keep the original observation
+        # as the limit even if our clock catches up before the next scan.
+        if entry[-1] > (now - QUIET_SECONDS) * 1e9 and now - first_seen < QUIET_SECONDS:
+            current[marker] = entry, first_seen
             continue
         if not active(factory, key):
             return
@@ -366,6 +392,11 @@ def poll(previous, factory):
     with factory() as db:
         if not folders.enabled(db) or folders.education_plan():
             return {}
+        db.execute(text(
+            "DELETE FROM system_config WHERE substr(key, 1, :length) = :prefix "
+            "AND key NOT IN (SELECT :prefix || drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL)"
+        ), {"prefix": folders.HEALTH, "length": len(folders.HEALTH)})
+        db.commit()
         keys = db.execute(text("SELECT id,drop_folder FROM api_tokens WHERE drop_folder IS NOT NULL "
                                "AND drop_hold IS NOT NULL")).all()
     current = {}

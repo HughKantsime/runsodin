@@ -1,4 +1,3 @@
-import en from '../../i18n/en.json'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
@@ -82,7 +81,9 @@ function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boo
       await apiTokens.dropFolder(token.id, enabled, hold)
       await refresh()
     } catch (error) {
-      const unsupported = error instanceof Error && 'detail' in error && error.detail === en['drop.unsupported']
+      const detail = error instanceof Error && 'detail' in error ? error.detail : null
+      const unsupported = detail !== null && typeof detail === 'object'
+        && 'code' in detail && detail.code === 'drop_unsupported'
       setFailure(unsupported ? t('drop.unsupported') : t('drop.failed'))
     }
     finally { setSaving(false) }

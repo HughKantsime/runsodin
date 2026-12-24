@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
 from core import drop_folders as folders
@@ -443,6 +443,48 @@ def test_quiet_period_and_inode(farm, monkeypatch):
     assert (folder / "processed/part.gcode").exists()
 
 
+@pytest.mark.parametrize("reset", ["restart", "change"])
+def test_future_mtime_waits_from_first_sighting(farm, monkeypatch, reset):
+    folder = farm.create().path
+    item = export(folder / "part.gcode")
+    now = int(time.time())
+    future = now + (11 if reset == "restart" else 3600)
+    os.utime(item, (future, future))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
+    state = farm.poll()
+    now += 10
+    if reset == "restart":
+        state = {}
+    else:
+        item.write_bytes(b"G28\nG1")
+        os.utime(item, (future, future))
+    state = farm.poll(state)
+    now += 14
+    state = farm.poll(state)
+    assert item.exists()
+    now += 1
+    farm.poll(state)
+    assert (folder / "processed/part.gcode").exists()
+
+
+def test_changed_refused_upload_explains_incomplete_file(farm, monkeypatch, review_db):
+    folder = farm.create().path
+    export(folder / "bad.3mf")
+    submit = worker.submit
+
+    def change(*args):
+        result = submit(*args)
+        assert "file format" in result[0]
+        next(folder.glob(".claims/*/bad.3mf")).write_bytes(b"")
+        return result
+
+    monkeypatch.setattr(worker, "submit", change)
+    farm.poll(farm.poll())
+    assert (folder / "rejected/bad.3mf.reason.txt").read_text().strip() == worker.WRITING
+    assert review_db.execute(text("SELECT action FROM audit_logs WHERE action LIKE 'slicer.%'")).all() == [
+        ("slicer.refused",)]
+
+
 @pytest.mark.parametrize("case", ["gcode", "3mf", "reused"])
 def test_source_change_after_staging_rolls_back(farm, monkeypatch, receiver, review_db, case, tmp_path):
     from modules.models_library.routes import slicer
@@ -552,6 +594,30 @@ def test_moved_after_lock_skips_pruning(farm, monkeypatch, name):
     assert farm.listing()["drop"]["warning"]
 
 
+@pytest.mark.parametrize("child", folders.CHILDREN)
+def test_separate_device_refuses_enable_and_scan(farm, receiver, monkeypatch, child):
+    target = farm.create()
+    item = export(target.path / "part.gcode")
+    ready = farm.poll()
+    mounted = (target.path / child).stat()
+
+    def on_other_device(read):
+        def info(*args, **kwargs):
+            result = read(*args, **kwargs)
+            if os.path.samestat(result, mounted):
+                return os.stat_result((*result[:2], result.st_dev + 1, *result[3:]))
+            return result
+        return info
+
+    monkeypatch.setattr(os, "fstat", on_other_device(os.fstat))
+    monkeypatch.setattr(os, "stat", on_other_device(os.stat))
+    farm.poll(ready)
+    assert item.exists() and farm.listing()["drop"]["warning"]
+    result = receiver.put(target.url, headers=interactive_headers(), json={"enabled": True})
+    assert result.status_code == 409
+    assert result.json()["detail"]["code"] == "drop_unsupported"
+
+
 @pytest.mark.parametrize("destination", ["processed", "rejected", "retry", "inbox", "foreign", "extra"])
 def test_interrupted_link(farm, destination, review_db, tmp_path):
     folder = farm.create().path
@@ -571,7 +637,38 @@ def test_interrupted_link(farm, destination, review_db, tmp_path):
         assert (folder / "rejected/part.gcode.reason.txt").read_text()
     else:
         assert twin.stat().st_nlink == 1
+    if destination == "rejected":
+        assert (folder / "rejected/part.gcode.reason.txt").read_text().strip() == (
+            "ODIN stopped while refusing this file. Export it again if you still need it.")
     assert not review_db.scalar(text("SELECT count(*) FROM print_files WHERE filename='part.gcode'"))
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_interrupted_rejection_recovers_collision_note(farm, monkeypatch, existing):
+    folder = farm.create().path
+    export(folder / "bad.3mf")
+    (folder / "rejected/bad.3mf").write_bytes(b"keep")
+    open_file = os.open
+
+    def interrupt(name, *args, **kwargs):
+        if name == "bad-1.3mf.reason.txt":
+            raise OSError()
+        return open_file(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", interrupt)
+        farm.poll(farm.poll())
+        claim, = (folder / ".claims").iterdir()
+        os.utime(claim, (1, 1))
+        farm.poll()
+        assert (claim / "bad.3mf").exists()
+    note = folder / "rejected/bad-1.3mf.reason.txt"
+    assert not note.exists()
+    if existing:
+        note.write_text("keep")
+    farm.poll()
+    assert note.read_text().strip() == ("keep" if existing else worker.REFUSED)
+    assert not claim.exists()
 
 
 @pytest.mark.parametrize("changed", [False, True])
@@ -631,9 +728,71 @@ def test_enable_probes_filesystem(farm, monkeypatch, receiver, operation):
         monkeypatch.setattr(worker.fcntl if operation == "flock" else os, operation, unsupported)
     result = receiver.put(url, headers=interactive_headers(), json={"enabled": True})
     assert result.status_code == 409
-    assert result.json()["detail"] == ("This folder's file system cannot be used for drop folders. "
-                                       "Use a folder on ODIN's own data volume.")
+    assert result.json()["detail"] == {
+        "code": "drop_unsupported",
+        "message": ("This folder's file system cannot be used for drop folders. "
+                    "Use a folder on ODIN's own data volume."),
+    }
     assert not list(farm.root.glob("*/.claims/*"))
+
+
+def test_probe_only_cleans_old_owned_probe_directories(farm, monkeypatch, caplog):
+    folder = farm.create().path
+    claims = folder / ".claims"
+    stale, recent, extra, foreign, linked, invalid = [
+        claims / ("probe-" + c * 32) for c in "abcdez"]
+    for path in (stale, recent, extra, foreign, linked, invalid):
+        path.mkdir()
+        (path / "a").touch()
+    (stale / "c").hardlink_to(stale / "a")
+    (extra / "keep").touch()
+    (linked / "b").symlink_to(extra / "keep")
+    (claims / ("probe-" + "f" * 32)).symlink_to(invalid)
+    for path in (stale, extra, foreign, linked, invalid):
+        os.utime(path, (1, 1))
+    fstat = os.fstat
+    other = foreign.stat()
+
+    def foreign_owner(fd):
+        info = fstat(fd)
+        if os.path.samestat(info, other):
+            return os.stat_result((*info[:4], info.st_uid + 1, *info[5:]))
+        return info
+
+    monkeypatch.setattr(os, "fstat", foreign_owner)
+    with folders.open_folder(folder.name) as opened:
+        folders.probe(opened.claims)
+    assert not stale.exists()
+    assert all((path / "a").exists() for path in (recent, extra, foreign, linked, invalid))
+    assert (extra / "keep").exists() and (linked / "b").is_symlink()
+    assert all(path.name in caplog.text for path in (extra, linked))
+
+
+def test_scan_removes_only_orphan_health_in_one_statement(farm, review_db):
+    folder = farm.create().path
+    retained = folders.HEALTH + folder.name
+    unrelated = "dropXhealth:other"
+    orphaned = [folders.HEALTH + suffix for suffix in ("one", "two")]
+    review_db.execute(text("UPDATE api_tokens SET drop_hold=NULL"))
+    for name in (retained, unrelated, *orphaned):
+        review_db.add(SystemConfig(key=name, value={"issues": []}))
+    review_db.commit()
+    deletes = []
+
+    def count_deletes(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("DELETE"):
+            deletes.append(statement)
+
+    engine = review_db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_deletes)
+    try:
+        farm.poll()
+    finally:
+        event.remove(engine, "before_cursor_execute", count_deletes)
+    assert len(deletes) == 1
+    review_db.expire_all()
+    assert all(review_db.get(SystemConfig, name) is None for name in orphaned)
+    assert all(review_db.get(SystemConfig, name) for name in (retained, unrelated))
 
 
 def test_lock_error_probe_limit_and_warning(farm, monkeypatch, caplog):

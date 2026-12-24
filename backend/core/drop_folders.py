@@ -1,8 +1,10 @@
 """Local slicer folder policy and descriptor-relative directory access."""
 import fcntl
+import logging
 import os
 import re
 import stat
+import time
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +22,7 @@ CHANGED = "slicer.changed_after_pickup"
 UNSUPPORTED = ("This folder's file system cannot be used for drop folders. "
                "Use a folder on ODIN's own data volume.")
 CHILDREN = ("processed", "rejected", ".claims")
+PROBE_FILES = ("a", "b", "c")
 ROOT = "ODIN_DROP_ROOT"
 EDUCATION = "A shared folder cannot confirm which student sent a file."
 
@@ -91,6 +94,10 @@ def directory(parent, name, create=False, mode=0o750):
         os.close(fd)
 
 
+class UnsupportedFilesystem(OSError):
+    """The folder cannot support the worker's file operations."""
+
+
 @dataclass(frozen=True)
 class Folder:
     parent: int
@@ -101,11 +108,14 @@ class Folder:
     claims: int
 
     def validate(self):
+        device = os.fstat(self.inbox).st_dev
         for parent, name, fd in ((self.parent, self.name, self.inbox),
                                  (self.inbox, "processed", self.processed),
                                  (self.inbox, "rejected", self.rejected),
                                  (self.inbox, ".claims", self.claims)):
             info = os.fstat(fd)
+            if info.st_dev != device:
+                raise UnsupportedFilesystem(UNSUPPORTED)
             if (info.st_uid != os.geteuid() or (fd == self.inbox and not info.st_mode & stat.S_ISVTX)
                     or not os.path.samestat(info, os.stat(name, dir_fd=parent, follow_symlinks=False))):
                 raise PermissionError("Drop folder ownership or location changed")
@@ -113,8 +123,40 @@ class Folder:
                 raise PermissionError("Drop folder is not writable")
 
 
+def clean_probes(claims):
+    cutoff = time.time() - 600
+    for name in os.listdir(claims):
+        if not re.fullmatch(r"probe-[0-9a-f]{32}", name):
+            continue
+        try:
+            path = os.stat(name, dir_fd=claims, follow_symlinks=False)
+            if not stat.S_ISDIR(path.st_mode) or path.st_uid != os.geteuid() or path.st_mtime >= cutoff:
+                continue
+            with directory(claims, name) as fd:
+                info = os.fstat(fd)
+                if not os.path.samestat(info, path) or info.st_uid != os.geteuid() or info.st_mtime >= cutoff:
+                    continue
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                entries = os.listdir(fd)
+                # Check every entry before removing any part of a probe.
+                for entry in entries:
+                    child = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+                    if entry not in PROBE_FILES or not stat.S_ISREG(child.st_mode) or child.st_uid != info.st_uid:
+                        logging.getLogger("odin.drop").warning("Unexpected contents in drop folder probe %s", name)
+                        break
+                else:
+                    for entry in entries:
+                        os.unlink(entry, dir_fd=fd)
+                    os.rmdir(name, dir_fd=claims)
+        except (FileNotFoundError, BlockingIOError):
+            continue
+        except OSError as exc:
+            logging.getLogger("odin.drop").warning("Could not remove drop folder probe %s (%s)", name, exc.errno)
+
+
 def probe(claims):
     """Exercise the worker's operations in a private, disposable directory."""
+    clean_probes(claims)
     name = "probe-" + uuid4().hex
     os.mkdir(name, mode=0o700, dir_fd=claims)
     try:
@@ -142,7 +184,7 @@ def probe(claims):
                 os.rename("b", "c", src_dir_fd=fd, dst_dir_fd=fd)
                 os.unlink("c", dir_fd=fd)
             finally:
-                for entry in ("a", "b", "c"):
+                for entry in PROBE_FILES:
                     with suppress(FileNotFoundError):
                         os.unlink(entry, dir_fd=fd)
     finally:

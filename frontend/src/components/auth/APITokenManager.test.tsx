@@ -230,12 +230,18 @@ it('lets the owner turn off a stopped folder without editing its destination', a
   expect(screen.queryByRole('combobox', { name: 'New jobs' })).toBeNull()
 })
 
-it('explains when the file system cannot support a drop folder', async () => {
+it('explains an unsupported file system by code regardless of the server wording', async () => {
   vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'library', scopes: ['submit:slicer'],
     drop: { available: true, enabled: false, hold: true } }] as any)
-  const detail = "This folder's file system cannot be used for drop folders. Use a folder on ODIN's own data volume."
-  vi.mocked(apiTokens.dropFolder).mockRejectedValue(Object.assign(new Error(detail), { detail }))
+  const message = "This folder's file system cannot be used for drop folders. Use a folder on ODIN's own data volume."
+  const detail = { code: 'drop_unsupported', message: 'Unsupported volume' }
+  vi.mocked(apiTokens.dropFolder)
+    .mockRejectedValueOnce(Object.assign(new Error(detail.message), { detail }))
+    .mockRejectedValueOnce(Object.assign(new Error(message), { detail: message }))
   render(<APITokenManager />)
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Drop folder' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+  const toggle = await screen.findByRole('checkbox', { name: 'Drop folder' })
+  fireEvent.click(toggle)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  fireEvent.click(toggle)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the drop folder settings.')
 })
