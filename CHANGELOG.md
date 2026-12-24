@@ -21,6 +21,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- On the Foundry Timeline, you can now drag a pending or scheduled job to a different time or printer.
 - Low disk space, failed backup and database alerts are now their own alert type, System alerts, with their own row in Settings > Notifications and their own choice in webhooks. They were sent as Maintenance Due. Your settings carry over: the new row starts with the same channels as your Maintenance Due row, and webhooks that selected Maintenance Due also select System alerts. Webhook and MQTT payloads for these alerts now say `system` instead of `maintenance_overdue`: update any automation that matched on that. To go back to an earlier version after this update, restore the database backup taken before it.
 - PostgreSQL backups made with ODIN 2.13.0 can be restored after a later update changes the database schema.
 - The Plan with real print times setting now says which prints count: single-copy prints with an estimate of 10 minutes or more.

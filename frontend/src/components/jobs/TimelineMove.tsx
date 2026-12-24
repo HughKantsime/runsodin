@@ -9,6 +9,13 @@ import { farmInstants, farmWallMinute, zoneShortName } from '../../utils/farmTim
 
 type Move = { jobId: number; printerId: number; scheduledStart: string }
 
+export const SLOT_MINUTES = 15
+
+export function timelineSlot(start: number, x: number, slotWidth: number) {
+  const index = Math.max(0, Math.floor(x / slotWidth))
+  return { index, time: new Date(start + index * SLOT_MINUTES * 60000) }
+}
+
 export function movableStatus(status: string) {
   return status === 'scheduled' || status === 'pending'
 }

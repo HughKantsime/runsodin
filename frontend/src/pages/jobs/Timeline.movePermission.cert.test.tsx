@@ -166,6 +166,34 @@ it.each([undefined, false, true])('shows desktop, mobile and drawer marks with a
   expect(Boolean(screen.queryByTestId('job-detail-finish-line'))).toBe(Boolean(enabled))
 })
 
+it.each([
+  { width: 768, fine: true, drag: true },
+  { width: 767, fine: true, drag: false },
+  { width: 1440, fine: false, drag: false },
+])('matches Foundry bar help and planner instructions at $width px with fine pointer=$fine', async ({ width, fine, drag }) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(min-width: 768px) and (any-pointer: fine)' && width >= 768 && fine,
+  }))
+  vi.setSystemTime(new Date('2026-10-12T01:00:00Z'))
+  applyTheme('dark', 'foundry')
+  await signIn(wire.me_operator, wire.permissions)
+  const { container } = mount()
+  const bar = await within(container.querySelector<HTMLElement>('.f-schedule')!).findByRole('button', { name: /CertC order scheduled/ })
+  const summary = container.querySelector('.f-planning summary')
+  expect(summary).toHaveTextContent('Open the job planner')
+  if (drag) {
+    expect(bar).toHaveAttribute('data-movable')
+    expect(bar).toHaveAccessibleDescription(/Drag.*Escape/)
+    expect(summary).toHaveTextContent('Drag jobs in the chart')
+    expect(summary).not.toHaveTextContent('choose Move')
+  } else {
+    expect(bar).not.toHaveAttribute('data-movable')
+    expect(bar).not.toHaveAttribute('aria-describedby')
+    expect(summary).not.toHaveTextContent('Drag jobs in the chart')
+    expect(summary).toHaveTextContent('Open the job details and choose Move')
+  }
+})
+
 const themes: ThemeFamily[] = ['classic', 'fjord', 'foundry']
 it.each(themes.flatMap(theme => [375, 1440].map(width => ({ theme, width }))))(
   'opens the Move action by keyboard from the $theme planner at $width px', async ({ theme, width }) => {
