@@ -10,15 +10,15 @@
 
 ## Anycubic Kobra S1 with Moonraker
 
-For spools without a tag, the ACE reports the colour last set for that slot on the printer’s screen. When you correct a colour or filament type in ODIN, the slot’s catalogue names and sealed-roll suggestions use your correction. A manual sync through the API (`POST /api/printers/{id}/sync-ams`) restores the printer’s values.
+For spools without a tag, the ACE reports the colour last set for that slot on the printer’s screen. Catalogue names and sealed-roll suggestions use a material or colour you save by hand in ODIN, even if you save plain PLA when the ACE reports PLA-Silk. If you mark the slot empty, ODIN shows no matches. A manual sync through the API (`POST /api/printers/{id}/sync-ams`) restores the printer’s values.
 
 ## Other Moonraker multi-colour units
 
-Once ODIN has read a slot, it keeps your colour and filament type corrections until the printer reports a different material or colour for that slot or says the slot is empty.
+Once ODIN has read a slot, it keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says the slot is empty. The same applies if you mark the slot empty. If you haven’t edited the slot, ODIN also picks up changes to the colour name.
 
 ## Anycubic LAN
 
-Once ODIN has read a slot, it keeps your colour and filament type corrections until the printer reports a different material or colour for that slot or says the slot is empty.
+Once ODIN has read a slot, it keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says the slot is empty. The same applies if you mark the slot empty. If the printer reports a new material without a colour, ODIN clears any colour you entered by hand.
 
 ## AMS drying (Experimental)
 

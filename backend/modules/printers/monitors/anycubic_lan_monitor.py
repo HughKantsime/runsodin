@@ -112,14 +112,16 @@ def sync_slots(printer_id, boxes):
             params = {'pid': printer_id, 'sn': slot['slot_number'], 'ft': slot_filament_value(label),
                       'color': label if label != 'EMPTY' else None, 'label': label, 'hex': slot['color_hex']}
             existing = conn.execute(text(
-                'SELECT reported_type,reported_color_hex FROM filament_slots '
+                'SELECT reported_type,reported_color_hex,edited_at FROM filament_slots '
                 'WHERE printer_id=:pid AND slot_number=:sn'), params).first()
             if existing:
-                if label != 'EMPTY' and existing == (label, slot['color_hex']):
+                if (existing.edited_at is not None and label != 'EMPTY'
+                        and (existing.reported_type, existing.reported_color_hex) == (label, slot['color_hex'])):
                     continue
                 conn.execute(text(
                     "UPDATE filament_slots SET filament_type=:ft, color=:color, "
-                    "color_hex=CASE WHEN :ft='empty' THEN NULL ELSE COALESCE(:hex,color_hex) END, "
+                    "color_hex=CASE WHEN :ft='empty' THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
+                    "ELSE COALESCE(:hex,color_hex) END, "
                     "reported_type=:label, reported_color_hex=:hex, edited_at=NULL "
                     "WHERE printer_id=:pid AND slot_number=:sn"), params)
             else:

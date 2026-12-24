@@ -158,7 +158,8 @@ def test_ace_catalogue_keeps_exact_materials_after_sync(inventory):
             assert reported_slot(db.get(FilamentSlot, 1)) == (material, fact['color_hex'])
 
 
-def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory):
+@pytest.mark.parametrize('material, expected_color', [('PETG', 'FFFFFF'), ('empty', None)])
+def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory, material, expected_color):
     from fastapi import HTTPException
     from sqlalchemy.orm import Session
     from modules.inventory.catalogue_slots import enrich_catalogue_slots, reported_slot, slot_catalogue
@@ -203,8 +204,11 @@ def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory):
         db.rollback()
         check_matches_and_choose_first([(4, 'White'), (5, 'Snow')], 57)
 
-        update_filament_slot(1, 1, FilamentSlotUpdate(filament_type='PETG'), actor, db)
-        assert reported_slot(slot) == ('PETG', 'FFFFFF')
+        update_filament_slot(1, 1, FilamentSlotUpdate(filament_type=material), actor, db)
+        sync_ace_inventory(db.connection(), 1, ace)
+        db.expire_all()
+        assert slot.edited_at is not None
+        assert reported_slot(slot) == (material, expected_color)
         assert slot_catalogue(db, slot, actor) == dict(catalogue_name=None, catalogue_choices=[])
         assert get_sealed_matches(1, 1, actor, db) == []
 
@@ -275,8 +279,10 @@ def test_slot_patch_marks_only_hand_edits(inventory):
 
         assert patch(do_not_feed=False, do_not_feed_note='Checked').edited_at is None
         assert patch(assigned_spool_id=None).edited_at is None
-        assert patch(filament_type='PLA', color=None, color_hex=None).edited_at is None
-        for change in (dict(color='White'), dict(color_hex='FFFFFF'), dict(filament_type='PETG')):
+        # Saving even the current value (including a missing colour) is a hand edit.
+        for change in (dict(filament_type='PLA'), dict(color=None), dict(color_hex=None),
+                       dict(color='White'), dict(color_hex='FFFFFF'), dict(filament_type='PETG'),
+                       dict(filament_type='empty')):
             before = datetime.now(timezone.utc).replace(tzinfo=None)
             slot = patch(**change)
             edited = slot.edited_at
@@ -285,7 +291,8 @@ def test_slot_patch_marks_only_hand_edits(inventory):
             assert payload['edited_at'] == edited
             assert 'reported_type' not in payload and 'reported_color_hex' not in payload
             assert patch(spool_confirmed=True, edited_at=None).edited_at == edited
-        assert patch(filament_type='empty').edited_at is None
+        assert patch(do_not_feed=True).edited_at == edited
+        assert patch(assigned_spool_id=None).edited_at == edited
 
 
 @pytest.mark.parametrize('corrected', [False, True])

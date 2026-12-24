@@ -1,7 +1,7 @@
 """Printer CRUD routes — create, read, update, delete, filament slots, test-connection, bulk-update."""
 from core.base import FilamentType, slot_filament_value
 from core.printer_maintenance import enrich_maintenance
-from modules.inventory.services import assign_slot, enrich_catalogue_slots, reported_slot
+from modules.inventory.services import assign_slot, enrich_catalogue_slots
 from core.printer_live_values import enrich_live_values
 from core.printer_display_facts import enrich_printer_facts, printer_status_query, visible_printer_list_query
 
@@ -381,20 +381,13 @@ def update_filament_slot(
         ensure_local_filaments(printer_id)
     if 'assigned_spool_id' in values:
         assign_slot(db, slot, values.pop('assigned_spool_id'), current_user)
-    before = slot.filament_type, slot.color, slot.color_hex
-    # Until the first poll after upgrade, only the saved ACE report knows the exact type.
-    label = slot.reported_type
-    if "filament_type" in values and label is None and printer.ace_status:
-        label = reported_slot(slot)[0]
     for field, value in values.items():
         setattr(slot, field, FilamentType(slot_filament_value(value)) if field == "filament_type" else value)
     if slot_fields and slot.filament_type == FilamentType.EMPTY:
-        slot.color = slot.color_hex = slot.spoolman_spool_id = slot.edited_at = None
+        slot.color = slot.color_hex = slot.spoolman_spool_id = None
         assign_slot(db, slot, None, current_user)
         slot.spool_confirmed = False
-    # Selecting plain PLA can narrow a PLA-SILK report even though both store as PLA.
-    elif before != (slot.filament_type, slot.color, slot.color_hex) or (
-            "filament_type" in values and slot.edited_at is None and label and str(label).upper().replace("-", "_") != slot.filament_type):
+    if slot_fields & {"filament_type", "color", "color_hex"}:
         slot.edited_at = datetime.now(timezone.utc).replace(tzinfo=None)
     slot.loaded_at = datetime.now(timezone.utc) if slot_fields else slot.loaded_at
     db.commit()

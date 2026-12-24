@@ -71,9 +71,9 @@ def test_slot_report_changes_and_repeats(review_db, monkeypatch, writer):
         monitor = object.__new__(module.MoonrakerMonitor)
         monitor.printer_id, monitor.name = 9, 'fixture'
 
-        def report(label, rgb, empty=False):
+        def report(label, rgb, empty=False, name=''):
             monitor._sync_filament_slots([SimpleNamespace(
-                gate=0, material=label, name='', color_hex=rgb + 'FF' if rgb else None,
+                gate=0, material=label, name=name, color_hex=rgb + 'FF' if rgb else None,
                 gate_status=0 if empty else 1)])
     else:
         from modules.printers.monitors import anycubic_lan_monitor as module
@@ -100,6 +100,9 @@ def test_slot_report_changes_and_repeats(review_db, monkeypatch, writer):
     correct()
     report('PLA-SILK', 'FFAABB')
     assert read()[:6] == ('PLA', 'PLA-SILK', 'FFAABB', 'PLA-SILK', 'FFAABB', None)
+    if writer == 'moonraker':
+        report('PLA-SILK', 'FFAABB', name='Rose')
+        assert read()[:6] == ('PLA', 'Rose', 'FFAABB', 'PLA-SILK', 'FFAABB', None)
     correct()
     with engine.begin() as conn:
         conn.execute(text("UPDATE filament_slots SET loaded_at='2001-01-01 00:00:00' WHERE printer_id=9"))
@@ -122,9 +125,16 @@ def test_slot_report_changes_and_repeats(review_db, monkeypatch, writer):
     correct()
     report('PLA', 'ABCDEF')
     assert read()[:6] == ('PLA', 'PLA', 'ABCDEF', 'PLA', 'ABCDEF', None)
+    if writer == 'anycubic':
+        report('PETG', None)
+        assert read()[:6] == ('PETG', 'PETG', 'ABCDEF', 'PETG', None, None)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE filament_slots SET color=NULL WHERE printer_id=9 AND slot_number=1"))
+        report('PETG', None)
+        assert read()[:6] == ('PETG', 'PETG', 'ABCDEF', 'PETG', None, None)
     correct()
     report('PLA', None)
-    assert read()[:6] == ('PLA', 'PLA', None if writer == 'moonraker' else '0000FF', 'PLA', None, None)
+    assert read()[:6] == ('PLA', 'PLA', None, 'PLA', None, None)
     correct()
     before = read()
     report('PLA', None)

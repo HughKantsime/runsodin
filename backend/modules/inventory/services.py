@@ -184,7 +184,7 @@ from modules.inventory.slot_assignments import (
 from modules.inventory.stale_locations import repair_stale_locations
 
 
-from modules.inventory.catalogue_slots import enrich_catalogue_slots, reported_slot
+from modules.inventory.catalogue_slots import enrich_catalogue_slots
 
 
 from modules.inventory.bootstrap.services import backfill_catalogue_materials

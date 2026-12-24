@@ -396,7 +396,7 @@ class MoonrakerJobTracking:
                     params = dict(pid=self.printer_id, sn=slot_num, label=label, hex=color_hex,
                                   ft=slot_filament_value(label), col=slot.name or slot.material or None)
                     existing = conn.execute(text(
-                        "SELECT id,reported_type,reported_color_hex FROM filament_slots "
+                        "SELECT id,reported_type,reported_color_hex,edited_at FROM filament_slots "
                         "WHERE printer_id=:pid AND slot_number=:sn"), params).first()
                     if not existing:
                         conn.execute(text(
@@ -407,7 +407,8 @@ class MoonrakerJobTracking:
 
                     params["sid"] = existing.id
                     empty = getattr(slot, "gate_status", None) == 0 or label.upper() == "EMPTY"
-                    if not empty and (existing.reported_type, existing.reported_color_hex) == (label, color_hex):
+                    if (existing.edited_at is not None and not empty
+                            and (existing.reported_type, existing.reported_color_hex) == (label, color_hex)):
                         conn.execute(text("UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP WHERE id=:sid"), params)
                     else:
                         conn.execute(text(
