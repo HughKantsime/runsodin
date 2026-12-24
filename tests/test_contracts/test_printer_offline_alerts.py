@@ -153,6 +153,22 @@ def test_failed_gap_insert_preserves_alerts_and_retries_only_open_prints(farm, c
     assert len(pause_log(farm)) == 1 and len(farm.delivered) == 2
 
 
+def test_gap_insert_that_ends_the_whole_transaction_fails_the_check(farm):
+    add_printer(farm, 1, "North", print_id=10)
+    seen(farm)
+    # ROLLBACK ends the outer transaction, as a full disk or an I/O error can.
+    execute(farm, """CREATE TRIGGER end_all AFTER INSERT ON printer_pause_log
+                     BEGIN SELECT RAISE(ROLLBACK, 'gone'); END""")
+    with pytest.raises(Exception):
+        check(farm, 600)
+    with farm.factory() as db:
+        assert not offline_alerts.read_json(db, offline_alerts.STATE_KEY)
+    assert not alerts(farm) and not farm.delivered and not pause_log(farm)
+    execute(farm, "DROP TRIGGER end_all")
+    assert check(farm, 630) == 1
+    assert [row[4] for row in pause_log(farm)] == [10]
+
+
 def test_next_print_outage_inside_lookahead_keeps_finished_pause_total(farm):
     from modules.jobs.paused_time import paused_time
 

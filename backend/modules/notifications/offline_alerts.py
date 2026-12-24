@@ -255,8 +255,8 @@ def check(session_factory, *, uptime_seconds, now=None):
             if groups:
                 state["groups"] = list(groups.values())
             if gap_printers:
+                conn = db.connection()
                 try:
-                    conn = db.connection()
                     # Without an outer BEGIN, SQLite can commit the first savepoint on release.
                     if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
                         conn.exec_driver_sql("BEGIN")
@@ -272,6 +272,11 @@ def check(session_factory, *, uptime_seconds, now=None):
                                    {"printers": gap_printers, "at": now.astimezone(timezone.utc).replace(tzinfo=None),
                                     "process": OFFLINE_CHECK_PROCESS})
                 except Exception as exc:
+                    # Some SQLite errors (disk full, I/O) end the whole transaction, not just
+                    # the savepoint. The alerts staged above are gone then: fail the check
+                    # so the next one redoes everything, instead of saving state without them.
+                    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+                        raise
                     log.warning("Could not record offline print gaps: %s", type(exc).__name__)
                     for printer in gap_printers:
                         state[str(printer)]["gap_pending"] = True
