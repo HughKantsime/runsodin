@@ -3700,6 +3700,10 @@
     "operator",
     "viewer"
    ],
+   "archives.correct_filament": [
+    "admin",
+    "operator"
+   ],
    "archives.settle_filament": [
     "admin",
     "operator"

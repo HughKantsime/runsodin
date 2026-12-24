@@ -1,4 +1,6 @@
-"""Append-only usage can arrive from archive accounting after terminal capture."""
+"""Usage can arrive from archive accounting after terminal capture."""
+from sqlalchemy import bindparam, text
+
 from core.print_attempts import bound_print_attempt, sqlalchemy_runner, moment, attempt_starts
 
 
@@ -36,6 +38,25 @@ def rendered_usage(db, job, snapshot):
     evidence and never rewrite that digest or the signed capture-time snapshot.
     """
     captured = {u['id']:u for u in snapshot.get('filament', [])}
+    # A live charge reflects both corrections and undo. After spool deletion
+    # only the correction's permanent copy of the usage ID remains.
+    if captured:
+        amounts = text("""SELECT c.recorded_usage_id,c.print_job_id,c.grams_corrected,e.used_at,0 AS live
+            FROM filament_corrections c JOIN print_jobs p ON p.id=c.print_job_id
+                AND COALESCE(p.economic_birth_nonce,'')=c.print_birth_nonce
+            LEFT JOIN print_filament_evidence e ON e.print_job_id=c.print_job_id
+                AND e.print_birth_nonce=c.print_birth_nonce AND e.usage_id=c.recorded_usage_id AND e.kind='usage'
+            WHERE c.recorded_usage_id IN :ids AND c.undone_at IS NULL
+            UNION ALL
+            SELECT u.id,u.print_job_id,u.weight_used_g,u.used_at,1 FROM spool_usage u
+            WHERE u.id IN :ids ORDER BY live""").bindparams(bindparam('ids', expanding=True))
+        for uid, pid, grams, used_at, _ in db.execute(amounts, dict(ids=list(captured))):
+            item = captured[uid]
+            if pid is None or item.get('print_job_id') != pid:
+                continue
+            if used_at is not None and item.get('used_at') is not None and moment(used_at) != moment(item['used_at']):
+                continue
+            captured[uid] = dict(item, weight_used_g=grams)
     for usage in attempt_usage(db, job, snapshot['attempt'], None, bound_only=True):
         if usage['id'] in captured:
             continue

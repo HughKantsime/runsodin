@@ -217,8 +217,8 @@ def render_record(db, job, retained):
     result.pop('audit_trail', None)
     from core.traceability_materials import rendered_usage
     result['filament'] = rendered_usage(db, job, result)
-    result['provenance']['filament'] = ('Captured usage plus append-only, attempt-bound ledger rows recorded after capture; '
-        'late descriptions use captured start evidence when available, otherwise current spool metadata. '
+    result['provenance']['filament'] = ('Captured usage with corrections and later deductions for this print. '
+        'Later descriptions use captured start evidence when available, otherwise current spool metadata. '
         'snapshot_sha256 covers the stored snapshot, excluding later ledger evidence.')
     # Resolve frozen operator IDs against current, erasure-aware identities.
     result['operators'] = [dict(id=uid, username=(one(db, 'SELECT username FROM users WHERE id=:id', id=uid) or {}).get('username')) for uid in result.get('operator_ids', [])]

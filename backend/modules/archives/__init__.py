@@ -8,6 +8,7 @@ ROUTES = [
 
 TABLES = [
     "print_archives",
+    "filament_corrections",
     "filament_delivery_outbox",
     "terminal_filament_measurements",
     "filament_cost_events",

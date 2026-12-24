@@ -219,6 +219,14 @@ def job_export_energy(db, jobs, user):
     return {key: attempt_energy(rows, wattage, intensities) for key, rows in attempts.items()}, bool(intensities)
 
 
+def check_filament_correction(db, print_id, user, *, lock):
+    """Use the same access, terminal state and dispatch checks as print corrections."""
+    from .print_failure import _load, _settled, locked_print
+    row, job, archives = locked_print(db, print_id, user)[:3] if lock else _load(db, print_id, user)
+    _settled(db, row, job, archives, filament=True)
+    return row
+
+
 def last_print_outcomes(db, printers, user):
     from .print_failure import last_print_outcomes as read_outcomes
     return read_outcomes(db, printers, user)

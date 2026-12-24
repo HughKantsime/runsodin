@@ -5,6 +5,7 @@ import type { Archive } from '../../types'
 import { canDo } from '../../permissions'
 import { Button, Modal } from '../../components/ui'
 import { formatDate } from '../../utils/shared'
+import FilamentCorrection from './FilamentCorrection'
 import SettlementForm, { deductionOptions } from './SettlementForm'
 
 export default function FilamentAccounting({ archive }: { archive: Archive }) {
@@ -30,6 +31,8 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
           : t('archive.value_g_from_spool_spool_id_2', { value: item.grams_used.toFixed(1), spool_id: item.spool_id })
         : item.reason === 'usage_listed_on_another_archive' ? t('archive.the_existing_deduction_is_listed_on') : item.reason === 'accept_existing' ? t('archive.no_further_deduction_existing_deduction_kept') : deductionOptions(t).find(([value]) => value === item.reason)?.[1] ?? item.reason ?? t('archive.no_further_deduction')}{item.remaining_unknown ? t('archive.unknown_balance') : ''}</p>)}
     </div>}
+    {shown.accounting_state === 'accounted' && canDo('archives.correct_filament') &&
+      <FilamentCorrection key={archive.id} id={archive.id} onRefresh={setUpdated} />}
     {needsAttention && <div ref={attentionStatus} tabIndex={-1} className="mb-4 rounded-md border border-amber-500/40 p-3 text-sm" role="status">
       <p>{shown.accounting_cause?.title || t('archive.this_print_needs_its_filament_settled')}</p>
       <p>{shown.accounting_cause?.next_step || t('archive.settle_this_print')}</p>

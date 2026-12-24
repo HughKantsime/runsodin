@@ -98,6 +98,7 @@ import Jobs from '../pages/jobs/Jobs'
 import Orders from '../pages/orders/Orders'
 import Models from '../pages/models/Models'
 import Archives from '../pages/archives/Archives'
+import FilamentAccounting from '../pages/archives/FilamentSettlement'
 import SettleQueue from '../pages/archives/SettleQueue'
 import { printPreview, queuePrint } from './settlementQueueFixture'
 import GeneralTab from '../components/admin/GeneralTab'
@@ -389,6 +390,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await page.getByRole('status').evaluate(el => el.scrollWidth <= el.clientWidth), locale).toBe(true)
         expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
         view.unmount()
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      await page.close()
+    }
+  })
+
+  it.each(['classic', 'foundry'])('fits filament correction and undo at 320 px in %s', async family => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const locale of ['en', 'de', 'es', 'it', 'ja'] as const) {
+        localStorage.setItem('odin-locale', locale)
+        const t = translator(locale)
+        for (const corrected of [false, true]) {
+          const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+          const line = { spool_id: 1234567, grams_recorded: 123.45, grams_used: 0, can_correct: !corrected,
+            correction: corrected ? { by: 'Operator'.repeat(18), at: correction.at, grams_recorded: 123.45, grams_corrected: 0 } : null }
+          client.setQueryData(['filament-correction', 1], { spools: [line] })
+          const view = mount(<I18nProvider localOnly><FilamentAccounting archive={{ id: 1, accounting_state: 'accounted' } as any} /></I18nProvider>, client)
+          if (!corrected) fireEvent.click(screen.getByRole('button', { name: t('archive.correct_filament') }))
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><style>${css}</style><body><main class="p-5">${view.container.innerHTML}</main></body></html>`)
+          const button = page.getByRole('button', { name: corrected ? t('piece.undo') : t('archive.save_correction') })
+          expect(await button.isVisible(), locale).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
+          view.unmount()
+        }
       }
     } finally {
       localStorage.removeItem('odin-locale')

@@ -185,6 +185,9 @@ POST027_RAW_TABLES = {
         "traceability_field_values": frozenset("job_id attempt owner_id field_key label kind value entered_by entered_at".split()),
         "traceability_certificate_layouts": frozenset("owner_id org_id sections".split()),
     },
+    "python:112-filament-corrections": {
+        "filament_corrections": frozenset("id archive_id print_job_id print_birth_nonce usage_id recorded_usage_id spool_id grams_recorded grams_corrected balance_changed note corrected_by_user_id corrected_at undone_at undone_by_user_id original_consumption original_total".split()),
+    },
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },

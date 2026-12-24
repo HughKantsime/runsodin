@@ -12,7 +12,7 @@ export interface Archive {
   accounting_badge?: string | null;
   accounting_cause?: AccountingCause;
   accounting_settled?: { by: string | null; at: string } | null;
-  consumption?: { spool_id: number | null; grams_used: number | null; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
+  consumption?: { spool_id: number | null; grams_used: number | null; grams_recorded?: number; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
   print_job_id?: number;
   outcome_answer?: import('./job').OutcomeAnswer | null;
   outcome_answer_allowed?: boolean;
@@ -239,3 +239,30 @@ export interface FilamentSettlement {
   no_deduction: NoDeduction | null; note: string; deduct_despite_later_balance: number[];
 }
 export interface AccountingSummary { unresolved: number; by_cause: { code: string; title: string; count: number }[]; oldest_completed_at: string | null }
+
+
+export interface CorrectionPreview {
+  archive_id: number
+  reason: string | null
+  spools: {
+    spool_id: number
+    grams_recorded: number
+    minimum_g: number
+    grams_used: number
+    can_correct: boolean
+    reason: string | null
+    correction: null | {
+      by: string | null
+      at: string
+      grams_recorded: number
+      grams_corrected: number
+      balance_changed: boolean
+      undo_reason: string | null
+    }
+  }[]
+}
+
+export interface CorrectionResult {
+  archive_id: number
+  spools: { spool_id: number; grams_recorded: number; grams_corrected: number; returned_g: number; balance_changed: boolean; reason: string }[]
+}

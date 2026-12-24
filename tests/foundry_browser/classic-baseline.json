@@ -54,7 +54,7 @@
     "frontend/src/pages/admin/Admin.tsx": "5a0a45680dda259874d89454fca8d0e02e21aee537fb04a1f3214ff53f80fd09",
     "frontend/src/pages/admin/AuditLogs.tsx": "ee95667fdd7e797a448767ef32a7a98c10d72cdc313e5d3c97ada58f013ccc3d",
     "frontend/src/pages/admin/Branding.tsx": "298ad20c3474da7c401258f6f3ffc75e4ad262e2c5e14323e9ae1412156cf186",
-    "frontend/src/pages/admin/Permissions.tsx": "514c44042fbfd50e6dd7a9eeae43b1c1a59eedc50720c751a0c83aaa13096a2b",
+    "frontend/src/pages/admin/Permissions.tsx": "557c3e8f5e6f60a723505d78e1485f3bcbb048013903bd9b617faf06c4eeddd6",
     "frontend/src/pages/analytics/Analytics.tsx": "061ea6a5e005abe4c437308d405c0cdfa8f32cd569e73e015e8ed8fbe9e06b9a",
     "frontend/src/pages/analytics/EducationReports.tsx": "28f47c94b048e0f4b37303418b02b5d752e8eb72c8bbf08f4e6360024dfa26e1",
     "frontend/src/pages/analytics/PrintLog.tsx": "5ef7c4dced460632db06f65a6ea8c5d881b30d1a1e0cbc62a7c2662e3b742917",
