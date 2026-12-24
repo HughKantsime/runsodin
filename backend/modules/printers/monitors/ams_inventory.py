@@ -8,7 +8,7 @@ from core.interfaces.rfid_identity import rfid_identity
 
 from core.base import slot_filament_value
 from core.display_json import display_object
-from core.material_identity import canonical_reported_material
+from core.material_identity import ace_slot_label, canonical_reported_material
 from modules.printers.telemetry.validators import coerce_int_or_raise
 
 
@@ -329,7 +329,7 @@ def sync_ace_inventory(conn, printer_id, ace, *, overwrite=False):
                 continue
         # A new row records the type even in motion: it does not change while the slot
         # moves, and inserting the row later would itself change the configuration key.
-        reported = 'empty' if cleared or not slot['type'] else slot['type'] if canonical_reported_material(slot['type']) else 'unknown'
+        reported = ace_slot_label(slot['type'], cleared=cleared)
         params = dict(pid=printer_id, sn=slot['index'] + 1, material=slot_filament_value(reported),
             color=None if cleared else slot['color_hex'], label=None if cleared else slot['type'] or None)
         if existing:

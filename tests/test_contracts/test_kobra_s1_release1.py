@@ -140,6 +140,99 @@ def test_ace_sync_keeps_assignments_flags_and_unknown_material(inventory):
         assert c.execute(text('SELECT slot_number FROM filament_slots ORDER BY slot_number')).scalars().all()==[1,2,3,4]
 
 
+def test_ace_catalogue_keeps_exact_materials_after_sync(inventory):
+    from sqlalchemy.orm import Session
+    from core.material_identity import _MATERIALS
+    from modules.inventory.catalogue_slots import reported_slot
+    from modules.printers.models import FilamentSlot
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+
+    ace = parse_ace(HUB)
+    fact = ace['slots'][0]
+    with Session(inventory) as db:
+        for material in sorted(_MATERIALS | {'Future polymer'}):
+            fact['type'] = material
+            sync_ace_inventory(db.connection(), 1, ace)
+            db.expire_all()
+            assert reported_slot(db.get(FilamentSlot, 1)) == (material, fact['color_hex'])
+
+
+def test_ace_catalogue_and_sealed_rolls_follow_slot_edits(inventory):
+    from fastapi import HTTPException
+    from sqlalchemy.orm import Session
+    from modules.inventory.catalogue_slots import enrich_catalogue_slots, reported_slot, slot_catalogue
+    from modules.inventory.routes.catalogue import CatalogueChoice, choose_slot_catalogue
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    from modules.printers.models import FilamentSlot
+    from modules.printers.monitors.ams_inventory import sync_ace_inventory
+    from modules.printers.routes_crud import update_filament_slot
+    from modules.printers.schemas import FilamentSlotUpdate
+    from tests.test_contracts.test_spool_rfid_identity import seed
+
+    actor = dict(id=1, role='admin', group_id=None)
+    ace = parse_ace(HUB)
+    ace['slots'][0].update(type='PLA-SILK', color_hex='FF8800')
+    with inventory.begin() as c:
+        sync_ace_inventory(c, 1, ace)
+        c.execute(text("UPDATE filament_library SET material='PLA-SILK' WHERE id=1"))
+        for fid, name, rgb in [(2, 'Orange', 'FF8800'), (3, 'Amber', 'FF8800'),
+                               (4, 'White', 'FFFFFF'), (5, 'Snow', 'FFFFFF')]:
+            c.execute(text("INSERT INTO filament_library(id,brand,name,material,color_hex,catalogue_code) "
+                           "VALUES(:id,'Fixture',:name,'PLA-SILK',:rgb,:name)"), dict(id=fid, name=name, rgb=rgb))
+    seed(inventory, 56, filament=2, color='Orange', color_hex='FF8800')
+    seed(inventory, 57, filament=4, color='White', color_hex='FFFFFF')
+
+    with Session(inventory) as db:
+        slot = db.get(FilamentSlot, 1)
+
+        def check_matches_and_choose_first(choices, sealed):
+            enrich_catalogue_slots(db, [slot.printer], actor)
+            assert slot.catalogue_name is None
+            assert slot.catalogue_choices == [dict(id=fid, name=name) for fid, name in choices]
+            assert [s['id'] for s in get_sealed_matches(1, 1, actor, db)] == [sealed]
+            fid, name = choices[0]
+            choose_slot_catalogue(1, 1, CatalogueChoice(spool_id=1, filament_id=fid), actor, db)
+            assert slot_catalogue(db, slot, actor) == dict(catalogue_name=name, catalogue_choices=[])
+
+        check_matches_and_choose_first([(2, 'Orange'), (3, 'Amber')], 56)
+        update_filament_slot(1, 1, FilamentSlotUpdate(color_hex='FFFFFF'), actor, db)
+        with pytest.raises(HTTPException) as exc:
+            choose_slot_catalogue(1, 1, CatalogueChoice(spool_id=1, filament_id=2), actor, db)
+        assert exc.value.status_code == 409
+        db.rollback()
+        check_matches_and_choose_first([(4, 'White'), (5, 'Snow')], 57)
+
+        update_filament_slot(1, 1, FilamentSlotUpdate(filament_type='PETG'), actor, db)
+        assert reported_slot(slot) == ('PETG', 'FFFFFF')
+        assert slot_catalogue(db, slot, actor) == dict(catalogue_name=None, catalogue_choices=[])
+        assert get_sealed_matches(1, 1, actor, db) == []
+
+
+@pytest.mark.parametrize('corrected', [False, True])
+def test_ace_catalogue_only_applies_edits_to_a_usable_moonraker_fact(corrected):
+    from core.base import FilamentType
+    from modules.inventory.catalogue_slots import reported_slot
+    from modules.printers.models import FilamentSlot, Printer
+
+    printer = Printer(api_type='moonraker', model='Kobra S1')
+    slot = FilamentSlot(printer=printer, slot_number=1, filament_type=FilamentType.PETG if corrected else FilamentType.PLA,
+                        color_hex='FFFFFF' if corrected else 'FF8800')
+    fact = dict(index=0, status='ready', type='PLA', color_hex='FF8800')
+    for slots in ([], [dict(fact, index=1)], [fact, fact], [None, fact], {}, [dict(fact, status='empty')],
+                  [dict(fact, status='runout')]):
+        printer.ace_status = json.dumps(dict(slots=slots))
+        assert reported_slot(slot) == (None, None), slots
+    # The parser also represents a missing hub slot with a blank placeholder.
+    printer.ace_status = json.dumps(parse_ace(None))
+    assert reported_slot(slot) == ('', None)
+    # While moving, the saved row can still describe the previous load.
+    printer.ace_status = json.dumps(dict(slots=[dict(fact, status='unknown', usable=False)]))
+    assert reported_slot(slot) == ('PLA', 'FF8800')
+    printer.api_type = 'anycubic_lan'
+    printer.ace_status = json.dumps(dict(slots=[fact]))
+    assert reported_slot(slot) == ('PLA', 'FF8800')
+
+
 def test_ace_keeps_a_slot_edit_across_repeated_and_unrelated_reports(inventory):
     from sqlalchemy.orm import Session
     from core.ams_mapping import preview
