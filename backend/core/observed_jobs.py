@@ -11,9 +11,29 @@ from core.tenancy_mode import install_has_organizations
 from core.print_attempts import bind_print_attempt, sqlalchemy_runner
 
 
+PROVEN_END_TRIES = 3
+
+
+def proven_end_pending(monitor, still_running, close_unknown):
+    """True while a proven end that was not recorded should be tried again on the next poll.
+
+    A handler that keeps refusing (an ambiguous protected row, a lookup that keeps failing) must not
+    be called on every poll for ever: after the last try the row is closed as an unknown end, which
+    leaves protected rows alone, and the startup check is spent.
+    """
+    tries = getattr(monitor, '_proven_end_tries', 0) + 1 if still_running else 0
+    if tries >= PROVEN_END_TRIES:
+        close_unknown()
+        tries, still_running = 0, False
+    monitor._proven_end_tries = tries
+    return still_running
+
+
 def confirmed_print_name(conn, printer_id, physical_job_id, reported_name):
     """Return a name for the terminal handler only if the printer identifies the sole running row."""
     from core.restart_questions import reserved_name
+    if not physical_job_id:
+        return None
     rows = conn.execute(text("SELECT job_id,filename,job_name FROM print_jobs WHERE printer_id=:pid "
                              "AND status='running' LIMIT 2"), {'pid': printer_id}).all()
     if len(rows) != 1 or rows[0].job_id != physical_job_id:

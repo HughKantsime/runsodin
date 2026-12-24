@@ -1155,7 +1155,7 @@ def test_moonraker_unknown_outcome_is_not_guessed(moonraker, raw):
 
 
 @pytest.mark.parametrize('case_name', ['other_name', 'no_name', 'two_rows', 'older_than_print', 'education_name', 'education_row'])
-def test_moonraker_unproven_identity_changes_nothing(moonraker, case_name):
+def test_moonraker_unproven_identity_only_closes_an_unprotected_single_row(moonraker, case_name):
     case = moonraker
     name = {'other_name': 'another.gcode', 'no_name': '', 'education_name': 'odin-' + 'a' * 32 + '.gcode'}.get(case_name, 'part.gcode')
     identifier = case.row(name=name if case_name == 'education_name' else 'part.gcode',
@@ -1171,7 +1171,10 @@ def test_moonraker_unproven_identity_changes_nothing(moonraker, case_name):
         before = conn.execute(text('SELECT count(*) FROM print_jobs')).scalar_one()
     monitor = case.monitor()
     monitor._process_status(moonraker_status('complete', filename=name, total=3600))
-    assert case.state(identifier)[0] == 'running'
+    if case_name in ('other_name', 'no_name', 'older_than_print'):
+        assert_unknown_end(case, identifier)
+    else:
+        assert case.state(identifier)[0] == 'running'
     assert monitor._current_job_db_id is None
     assert case.seen.alerts == [] and case.seen.archive == []
     with case.engine.connect() as conn:
@@ -1278,8 +1281,10 @@ def test_moonraker_first_look_ends_at_a_state_that_decides(moonraker, known):
     monitor = case.monitor()
     monitor._process_status(moonraker_status(known, filename='another.gcode'))
     assert not monitor._first_look_open
+    assert_unknown_end(case, identifier)
+    later = case.row()
     monitor._process_status(moonraker_status('complete'))
-    assert case.state(identifier)[0] == 'running'
+    assert case.state(later)[0] == 'running'
 
 
 def test_moonraker_print_seen_running_ends_the_first_look(moonraker):
@@ -1305,10 +1310,13 @@ def test_moonraker_reconnect_opens_the_first_look_again(moonraker):
     monitor = case.monitor()
     monitor._process_status(moonraker_status('complete', filename='another.gcode'))
     assert not monitor._first_look_open
+    assert_unknown_end(case, identifier)
+    later = case.row()
     monitor._recover_after_reconnect()
     monitor._process_status(moonraker_status('standby', filename=''))
     monitor._process_status(moonraker_status('complete'))
-    assert case.state(identifier)[0] == 'completed'
+    assert case.state(later)[0] == 'completed'
+    assert case.state(identifier) == ('cancelled', None)
 
 
 def test_moonraker_failed_lookup_keeps_the_first_look_open(moonraker, monkeypatch):
@@ -1341,7 +1349,8 @@ def test_moonraker_network_reconnect_closes_the_end(moonraker):
     assert monitor._current_job_db_id is None
 
 
-def test_moonraker_failed_lookup_retries_on_the_next_poll(moonraker, monkeypatch):
+@pytest.mark.parametrize('filename', ['part.gcode', 'other.gcode'])
+def test_moonraker_failed_lookup_retries_on_the_next_poll(moonraker, monkeypatch, filename):
     # With the real heartbeat running: it refreshes last_seen on the failed poll, and the
     # retry still has to measure the row's age at the time ODIN last saw this printer.
     from core import dispatch_observations
@@ -1350,18 +1359,21 @@ def test_moonraker_failed_lookup_retries_on_the_next_poll(moonraker, monkeypatch
     case.seen_printer(3600)
     monitor = case.monitor()
     monitor._last_heartbeat = 0
-    status = moonraker_status('complete', total=1.5 * 3600)
+    status = moonraker_status('complete', filename=filename, total=1.5 * 3600)
     reserved = dispatch_observations.generic_observation_reserved
     monkeypatch.setattr(dispatch_observations, 'generic_observation_reserved', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('synthetic')))
     monitor._process_status(status)
     assert case.state(identifier)[0] == 'running'
-    assert monitor._prev_state is None
+    assert monitor._prev_state is None and not monitor._known_state_seen
     with case.engine.connect() as conn:
         last_seen = conn.execute(text('SELECT last_seen FROM printers WHERE id=59')).scalar_one()
     assert (datetime.now(timezone.utc) - as_utc_datetime(last_seen)).total_seconds() < 60  # The heartbeat ran.
     monkeypatch.setattr(dispatch_observations, 'generic_observation_reserved', reserved)
     monitor._process_status(status)
-    assert case.state(identifier)[0] == 'completed'
+    if filename == 'part.gcode':
+        assert case.state(identifier)[0] == 'completed'
+    else:
+        assert_unknown_end(case, identifier)
 
 
 def test_moonraker_reconnect_measures_the_new_downtime(moonraker):
@@ -2128,13 +2140,13 @@ def print_states(case):
         return conn.execute(text('SELECT id,status FROM print_jobs WHERE printer_id=59 ORDER BY id')).all()
 
 
-def assert_unknown_end(case):
+def assert_unknown_end(case, identifier=700):
     from core.restart_questions import ENDED_UNKNOWN, load
     with case.engine.connect() as conn:
         row = conn.execute(text('SELECT status,ended_at,error_code,print_duration_seconds,filament_used_g '
-                                'FROM print_jobs WHERE id=700')).one()
+                                'FROM print_jobs WHERE id=:id'), {'id': identifier}).one()
         assert row == ('cancelled', None, ENDED_UNKNOWN, None, None)
-        record = load(conn, 'restart_print:700')
+        record = load(conn, f'restart_print:{identifier}')
         assert record['outcome'] == 'ended_unconfirmed' and record['reported_result'] == 'unknown'
         assert record['duration_verified'] is False and record['usage_verified'] is False
         assert conn.execute(text('SELECT count(*) FROM spool_usage')).scalar_one() == 0
@@ -2242,18 +2254,30 @@ def test_moonraker_idle_after_cold_prep_closes_unconfirmed_print(moonraker, stat
 
 @pytest.mark.parametrize('state', ['complete', 'cancelled'])
 @pytest.mark.parametrize('reconnect', [False, True])
-def test_moonraker_idle_after_unmatched_result_closes_unconfirmed_print(moonraker, state, reconnect):
+@pytest.mark.parametrize('filename', ['other.gcode', ''])
+def test_moonraker_unmatched_result_closes_unconfirmed_print_immediately(moonraker, state, reconnect, filename):
     running_print(moonraker)
     monitor = moonraker.monitor()
-    monitor._process_status(moonraker_status(state, filename='other.gcode'))
-    assert print_states(moonraker) == [(700, 'running')]
-    assert not monitor._first_look_open
+    monitor._process_status(moonraker_status(state, filename=filename))
+    assert_unknown_end(moonraker)
+    assert monitor._known_state_seen and not monitor._first_look_open
+    later = moonraker.row()
     if reconnect:
         monitor._recover_after_reconnect()
     monitor._process_status(moonraker_status('standby', filename=''))
-    assert print_states(moonraker) == [(700, 'running')]
     monitor._process_status(moonraker_status('standby', filename=''))
+    assert moonraker.state(later) == ('running', None)
     assert_unknown_end(moonraker)
+
+
+def test_moonraker_first_complete_for_stored_print_records_real_result(moonraker):
+    from core.restart_questions import load
+    running_print(moonraker)
+    moonraker.monitor()._process_status(moonraker_status('complete'))
+    assert print_states(moonraker) == [(700, 'completed')]
+    assert len(moonraker.seen.completed) == len(moonraker.seen.alerts) == 1
+    with moonraker.engine.connect() as conn:
+        assert load(conn, 'restart_print:700') is None
 
 
 @pytest.mark.parametrize('gap', ['stopping', 'reconnect', 'complete'])
@@ -2265,6 +2289,9 @@ def test_moonraker_unknown_end_requires_consecutive_idle_readings(moonraker, gap
         monitor._recover_after_reconnect()
     else:
         monitor._process_status(moonraker_status(gap, filename='other.gcode'))
+    if gap == 'complete':
+        assert_unknown_end(moonraker)
+        return
     monitor._process_status(moonraker_status('ready'))
     assert print_states(moonraker) == [(700, 'running')]
     monitor._process_status(moonraker_status('standby'))
@@ -2309,7 +2336,9 @@ def test_prusalink_first_error_requires_matching_job_id(generic, prusa_monitor, 
     from core.base import AlertType
     running_print(generic, 'prusalink_297')
     monitor, dispatches = prusa_monitor
-    monitor._process_status(prusalink_wire('ERROR', job_id=job_id))
+    status = prusalink_wire('ERROR', job_id=job_id)
+    monitor._process_status(status)
+    monitor._process_status(status)
     assert len(generic.seen.errors) == 1
     if job_id == 297:
         assert print_states(generic) == [(700, 'failed')]
@@ -2339,6 +2368,70 @@ def test_ultimaker_first_idle_requires_proof_of_completion(generic, uuid, finish
         assert len(generic.seen.completed) == 1
     else:
         assert_unknown_end(generic)
+
+
+@pytest.mark.parametrize('generic', ['prusalink', 'ultimaker'], indirect=True)
+def test_first_proven_end_retries_a_missed_handler_lookup_once(generic, prusa_monitor, monkeypatch):
+    from core.base import AlertType
+    from modules.notifications import job_events
+    monitor, dispatches = prusa_monitor
+    prusa = generic.protocol == 'prusalink'
+    if prusa:
+        running_print(generic, 'prusalink_297')
+        status = prusalink_wire('ERROR')
+    else:
+        running_print(generic)
+        status = generic.status('IDLE', timer=120)
+        status.finished, status.progress_percent = True, 100
+    with monkeypatch.context() as patch:
+        patch.setattr(job_events, '_resolve_education_print_job', lambda *args: None)
+        monitor._process_status(status)
+    assert print_states(generic) == [(700, 'running')]
+    assert not monitor._known_state_seen
+    assert generic.seen.alerts == generic.seen.completed == dispatches == []
+    monitor._process_status(status)
+    assert print_states(generic) == [(700, 'failed' if prusa else 'completed')]
+    assert monitor._known_state_seen
+    monitor._process_status(status)
+    assert generic.seen.alerts == [AlertType.PRINT_FAILED if prusa else AlertType.PRINT_COMPLETE]
+    assert len(generic.seen.completed) == int(not prusa)
+    assert len(generic.seen.errors) == int(prusa)
+    assert dispatches == ([monitor._try_dispatch] if prusa else [])
+
+
+@pytest.mark.parametrize('generic', ['prusalink', 'ultimaker'], indirect=True)
+def test_a_proven_end_that_is_never_recorded_stops_retrying_and_closes_as_unknown(generic, prusa_monitor, monkeypatch):
+    from core.observed_jobs import PROVEN_END_TRIES
+    from modules.notifications import job_events
+    monitor, dispatches = prusa_monitor
+    if generic.protocol == 'prusalink':
+        running_print(generic, 'prusalink_297')
+        status = prusalink_wire('ERROR')
+    else:
+        running_print(generic)
+        status = generic.status('IDLE', timer=120)
+        status.finished, status.progress_percent = True, 100
+    calls = []
+    monkeypatch.setattr(job_events, '_resolve_education_print_job', lambda *args: calls.append(args))
+    for attempt in range(1, PROVEN_END_TRIES):
+        monitor._process_status(status)
+        assert print_states(generic) == [(700, 'running')] and not monitor._known_state_seen
+        assert len(calls) == attempt
+    monitor._process_status(status)
+    assert print_states(generic) == [(700, 'cancelled')]
+    assert monitor._known_state_seen and len(calls) == PROVEN_END_TRIES
+    monitor._process_status(status)
+    assert len(calls) == PROVEN_END_TRIES
+    assert generic.seen.alerts == generic.seen.completed == []
+
+
+@pytest.mark.parametrize('generic', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('physical_job_id', [None, ''])
+def test_confirmed_print_name_requires_a_physical_id(generic, physical_job_id):
+    from core.observed_jobs import confirmed_print_name
+    running_print(generic, physical_job_id)
+    with generic.engine.connect() as conn:
+        assert confirmed_print_name(conn, 59, physical_job_id, 'part.gcode') is None
 
 
 @pytest.mark.parametrize('generic', ['prusalink', 'ultimaker'], indirect=True)

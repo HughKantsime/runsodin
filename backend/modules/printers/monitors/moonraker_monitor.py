@@ -258,7 +258,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             self._last_filename = ""
             self._prev_state = None
             self._first_look = None
-            # An unrelated result can end history recovery without resolving the startup row.
+            # Reopen history recovery without repeating a resolved startup check.
             self._startup_idle_seen = False
             self._first_look_open = True
 
@@ -294,13 +294,13 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 return
             retry = ended_unwatched and not self._adopt_unwatched_end(status, history)
             # Unlike terminal history recovery, this check is once per monitor, not per reconnect.
-            # One standby can precede the real result. A terminal report never counts as idle.
-            # An unmatched error retains its own fallback after the history lookup above.
+            # One standby can precede the real result. An unmatched terminal report can
+            # persist until the next print, so it settles the startup check immediately.
             idle = status.internal_state == 'IDLE' and not raw_terminal
             if self._current_job_db_id:
                 self._known_state_seen = True
             elif (not retry and not self._known_state_seen
-                  and (status.internal_state == 'FAILED' or (idle and self._startup_idle_seen))):
+                  and (raw_terminal or status.internal_state == 'FAILED' or (idle and self._startup_idle_seen))):
                 from modules.notifications.services import monitor_events
                 monitor_events().reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
                 self._known_state_seen = True

@@ -207,14 +207,15 @@ class UltimakerMonitorThread(threading.Thread):
             # A result for a different print says nothing about the one we tracked.
             if first_look:
                 from core.observed_jobs import confirmed_print_name
+                physical_job_id = f"ultimaker_{status.job_uuid}"
                 with engine.connect() as conn:
                     finished_name = confirmed_print_name(
-                        conn, self.printer_id, f"ultimaker_{status.job_uuid}", current_file)
+                        conn, self.printer_id, physical_job_id, current_file)
             elif status.job_uuid == self._job_uuid:
                 finished_name = current_file or self._last_filename or "Unknown"
         if first_look and current_state in ('IDLE', 'ERROR') and not finished_name:
             printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
-        self._known_state_seen = True
+        self._known_state_seen = not (first_look and finished_name)
         odin_state = _ODIN_STATE.get(current_state, "IDLE")
         remaining_min = status.time_remaining // 60 if status.time_remaining else None
 
@@ -249,6 +250,15 @@ class UltimakerMonitorThread(threading.Thread):
             elif odin_state == "IDLE" and (previous in _ACTIVE or finished_name):
                 if finished_name:
                     printer_events.on_print_complete(self.printer_id, finished_name, status.time_printing, None)
+                    if first_look:
+                        # The handler can return without finding the row. Retry while it still runs.
+                        from core.observed_jobs import proven_end_pending
+                        with engine.connect() as conn:
+                            still_running = confirmed_print_name(
+                                conn, self.printer_id, physical_job_id, current_file) is not None
+                        self._known_state_seen = not proven_end_pending(
+                            self, still_running,
+                            lambda: printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True))
                 else:
                     printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
                 self._job_uuid = None
@@ -276,7 +286,8 @@ class UltimakerMonitorThread(threading.Thread):
             elif odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 
-            self._last_state = current_state
+            if self._known_state_seen:
+                self._last_state = current_state
 
         if current_file:
             self._last_filename = current_file
