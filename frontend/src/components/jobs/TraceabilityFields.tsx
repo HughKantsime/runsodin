@@ -85,6 +85,13 @@ export function FieldSetup({ busy, run, refresh }: Actions & { refresh: () => Pr
   const [org, setOrg] = useState(String(actor?.group_id ?? 0))
   const [settings, setSettings] = useState<FieldSettings>()
   const [order, setOrder] = useState(sections)
+  // Literal calls: the translation census only counts keys it can read in a t() call.
+  const sectionLabels: Record<string, string> = {
+    file: t('trace.section.file'), model_revision: t('trace.section.model_revision'), printer: t('trace.section.printer'),
+    nozzle: t('trace.section.nozzle'), filament: t('trace.section.filament'), slicer_settings: t('trace.section.slicer_settings'),
+    timestamps: t('trace.section.timestamps'), operators: t('trace.section.operators'), timelapses: t('trace.section.timelapses'),
+    provenance: t('trace.section.provenance'),
+  }
   const [saved, setSaved] = useState(false)
   const fields = settings?.fields ?? []
   const selected = settings?.layout ?? sections
@@ -163,7 +170,7 @@ export function FieldSetup({ busy, run, refresh }: Actions & { refresh: () => Pr
           setSaved(false)
         }}>{t('trace.reset_layout')}</button>}
         {order.map((section, index) => {
-          const label = t('trace.section.' + section)
+          const label = sectionLabels[section] ?? section
           return <div className="flex flex-wrap items-center gap-2" key={section}>
             <label className="flex-1 min-w-28"><input type="checkbox" checked={selected.includes(section)}
               onChange={e => layout(order, e.target.checked ? [...selected, section] : selected.filter(s => s !== section))} /> {label}</label>
