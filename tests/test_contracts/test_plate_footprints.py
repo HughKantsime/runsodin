@@ -60,3 +60,43 @@ def test_build_item_in_relative_part_converts_before_translation(tmp_path):
         package.writestr("3D/Objects/part.model", source.read("3D/Objects/part.model"))
     box, = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
     assert [box[k] for k in "xywdh"] == pytest.approx([50.8, 0, 2, 12, 5])
+
+
+def test_printable_parts_and_object_names(tmp_path):
+    path = tmp_path / "parts.3mf"
+    kinds = ["normal_part", "negative_part", "modifier_part", "support_blocker", "support_enforcer"]
+    parts = ''.join(f'<part id="{i}" subtype="{kind}"/>' for i, kind in enumerate(kinds, 1))
+    components = ''.join(f'<component objectid="{i}" path="/3D/Objects/part.model" '
+                         f'transform="1 0 0 0 1 0 0 0 1 {i*10} 0 0"/>' for i in range(1, 7))
+    with zipfile.ZipFile(io.BytesIO(part())) as source:
+        mesh = source.read("3D/Objects/part.model").decode().split("<mesh>")[1].split("</mesh>")[0]
+    resources = ''.join(f'<object id="{i}"><mesh>{mesh}</mesh></object>' for i in range(1, 6))
+    with zipfile.ZipFile(path, "w") as package:
+        package.writestr("3D/Objects/part.model", f"""<model><resources>{resources}
+            <object id="6" type="support"><mesh>{mesh}</mesh></object></resources></model>""")
+        package.writestr("3D/3dmodel.model", f"""<model><resources>
+            <object id="7" type="model" name="Core"><components>{components}</components></object>
+            <object id="8"><components><component objectid="1" path="/3D/Objects/part.model"/></components></object>
+            <object id="9" type="other"><mesh>{mesh}</mesh></object>
+            <object id="10"><mesh>{mesh}</mesh></object></resources>
+            <build><item objectid="7"/><item objectid="8"/><item objectid="9"/><item objectid="10"/></build></model>""")
+        package.writestr("Metadata/model_settings.config", f"""<config>
+            <object id="7"><metadata key="name" value="Gear&#10;{'x'*300}"/>{parts}</object>
+            <object id="8"><part id="1" subtype="negative_part"/></object></config>""")
+    first, last = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
+    assert first["object"] == "1" and first["x"] == 10 and first["w"] == 2
+    assert first["name"].startswith("Gearx") and first["name"].isprintable() and len(first["name"]) <= 256
+    assert (last["object"], last["name"]) == ("4", "Object 4")
+    meshes = mesh_isolation.analyze_blocking(path, mode="planmesh").plan_meshes
+    assert set(meshes) == {"1", "4"}
+    vertices, triangles = meshes["1"]
+    assert len(vertices) == len(triangles) == 12 and max(vertices[::3]) == 2
+
+
+def test_unreadable_settings_use_core_model(tmp_path):
+    path = tmp_path / "unreadable.3mf"
+    path.write_bytes(part())
+    with zipfile.ZipFile(path, "a") as package:
+        package.writestr("Metadata/model_settings.config", '<config><object id="7"><part id="1" subtype="negative_part"/>')
+    box, = mesh_isolation.analyze_blocking(path, mode="footprints").footprints
+    assert box["name"] == "Gear & axle" and box["w"] == 12

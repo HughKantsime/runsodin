@@ -131,7 +131,7 @@ RAW_REQUIRED_COLUMNS = {
     "traceability_records": frozenset("job_id attempt snapshot snapshot_sha256 captured_at inspection_result inspection_notes inspected_by inspected_at delivered_by delivered_at".split()),
     "traceability_field_definitions": frozenset("owner_id org_id field_key label kind choices required position retired".split()),
     "traceability_field_values": frozenset("job_id attempt owner_id field_key label kind value entered_by entered_at".split()),
-    "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json created_by_user_id created_at updated_at".split()),
+    "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json revision created_by_user_id created_at updated_at".split()),
     "filament_corrections": frozenset("id archive_id print_job_id print_birth_nonce usage_id recorded_usage_id spool_id grams_recorded grams_corrected balance_changed note corrected_by_user_id corrected_at undone_at undone_by_user_id original_consumption original_total".split()),
     "traceability_certificate_layouts": frozenset("owner_id org_id sections".split()),
     "traceability_policies": frozenset("owner_id org_id target_kind target_key required".split()),

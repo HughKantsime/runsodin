@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from core.print_payload_snapshot import PayloadChanged, stage_payload
 from modules.models_library.mesh_isolation import analyze_blocking
-from modules.models_library.plate_plans import REFUSED, inspect_file
+from modules.models_library.plate_plans import DELETED, REFUSED, inspect_file
 from modules.models_library.threemf_parser import (
     _CORE_NS, _MAX_MODEL_PART_BYTES, _MAX_EMITTED_TRIANGLES, _MAX_EMITTED_VERTICES,
 )
@@ -30,9 +30,9 @@ def item_key(item):
 def _project(plan, plate, sources):
     output = io.BytesIO()
     ids = {}
-    counts = {}
-    for p in plate["placements"]:
-        counts[p["key"]] = counts.get(p["key"], 0) + 1
+    if any(row is None for row in sources.values()):
+        raise HTTPException(409, DELETED)
+    keys = {p["key"] for p in plate["placements"]}
     total_vertices = total_faces = 0
     size = 0
 
@@ -54,7 +54,7 @@ def _project(plan, plate, sources):
                 digest = items[0]["payload_sha256"]
                 if row.file_hash != digest:
                     raise PayloadChanged()
-                selected = [i for i in items if item_key(i) in counts]
+                selected = [i for i in items if item_key(i) in keys]
                 with stage_payload(row.stored_path, digest) as snapshot:
                     if not selected:
                         continue
@@ -64,8 +64,8 @@ def _project(plan, plate, sources):
                         raise HTTPException(422, REFUSED)
                     vertices, faces = meshes[item["object"]]
                     key = item_key(item)
-                    total_vertices += len(vertices)//3 * counts[key]
-                    total_faces += len(faces)//3 * counts[key]
+                    total_vertices += len(vertices)//3
+                    total_faces += len(faces)//3
                     if total_vertices > _MAX_EMITTED_VERTICES or total_faces > _MAX_EMITTED_TRIANGLES:
                         raise HTTPException(422, REFUSED)
                     ids[key] = len(ids) + 1

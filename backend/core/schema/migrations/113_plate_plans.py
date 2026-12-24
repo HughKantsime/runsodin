@@ -17,6 +17,7 @@ DDL = '''CREATE TABLE plate_plans (
     margin_mm FLOAT NOT NULL,
     items_json TEXT NOT NULL,
     layout_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
     created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMP NOT NULL,
     updated_at TIMESTAMP NOT NULL
@@ -49,7 +50,8 @@ def _postgres_shape(connection):
         ('printer_id', 'INTEGER', True), ('printer_model', 'TEXT', False),
         ('bed_x_mm', 'DOUBLE PRECISION', False), ('bed_y_mm', 'DOUBLE PRECISION', False),
         ('spacing_mm', 'DOUBLE PRECISION', False), ('margin_mm', 'DOUBLE PRECISION', False),
-        ('items_json', 'TEXT', False), ('layout_json', 'TEXT', False), ('created_by_user_id', 'INTEGER', True),
+        ('items_json', 'TEXT', False), ('layout_json', 'TEXT', False),
+        ('revision', 'INTEGER', False), ('created_by_user_id', 'INTEGER', True),
         ('created_at', 'TIMESTAMP WITHOUT TIME ZONE', False), ('updated_at', 'TIMESTAMP WITHOUT TIME ZONE', False),
     ]
     foreign = sorted((f['constrained_columns'], f['referred_schema'] or 'public', f['referred_table'],

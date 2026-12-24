@@ -189,7 +189,7 @@ POST027_RAW_TABLES = {
         "filament_corrections": frozenset("id archive_id print_job_id print_birth_nonce usage_id recorded_usage_id spool_id grams_recorded grams_corrected balance_changed note corrected_by_user_id corrected_at undone_at undone_by_user_id original_consumption original_total".split()),
     },
     "python:113-plate-plans": {
-        "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json created_by_user_id created_at updated_at".split()),
+        "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json revision created_by_user_id created_at updated_at".split()),
     },
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),

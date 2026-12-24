@@ -51,7 +51,7 @@ def test_create_cache_update_limits_delete(env, monkeypatch):
     assert boxes["reason"] is None and boxes["footprints"][0]["object"] == "1"
     digest = e.db.execute(text("SELECT file_hash FROM print_files WHERE id=:id"), {"id": e.fid}).scalar_one()
     cache = plate_cache.entry_dir(digest) / "footprints.json"
-    assert json.loads(cache.read_text()) == dict(version=1, file_hash=digest, footprints=boxes["footprints"])
+    assert json.loads(cache.read_text()) == dict(version=2, file_hash=digest, footprints=boxes["footprints"])
     with monkeypatch.context() as patch:
         patch.setattr(mesh_isolation, "analyze_blocking", lambda *a, **k: pytest.fail("missed cache"))
         plan = create(e)
@@ -63,7 +63,7 @@ def test_create_cache_update_limits_delete(env, monkeypatch):
     assert ok(e.client.get(path, headers=e.headers)) == plan
     e.body.update(margin_mm=1, spacing_mm=3, name="Run 2")
     e.body["items"][0]["count"] = 2
-    revised = ok(e.client.put(path, headers=e.headers, json=e.body))
+    revised = ok(e.client.put(path, headers=e.headers, json=dict(e.body, expected_updated_at=plan["updated_at"])))
     placed = revised["layout"][0]["placements"]
     assert revised["name"] == "Run 2" and len(placed) == 2
     assert placed[0]["x"] == 1 and placed[1]["x"] == 1 + placed[0]["w"] + 3
@@ -73,14 +73,15 @@ def test_create_cache_update_limits_delete(env, monkeypatch):
     for size, reason in [(None, "Set this printer's bed size first"), (10, "Gear & axle"), (14, "50 plates")]:
         e.db.execute(text("UPDATE printers SET bed_x_mm=:x,bed_y_mm=6 WHERE id=9"), dict(x=size))
         e.db.commit()
-        r = e.client.put(path, headers=e.headers, json=e.body)
+        r = e.client.put(path, headers=e.headers, json=dict(e.body, expected_updated_at=revised["updated_at"]))
         assert r.status_code == 422 and reason in r.text
     assert ok(e.client.get(path, headers=e.headers)) == revised
     assert e.client.delete(path, headers=e.headers).status_code == 204
     assert e.client.get(path, headers=e.headers).status_code == 404
 
 
-def test_rotated_project_round_trip_json_and_hash(env, tmp_path):
+def test_rotated_project_round_trip_json_and_hash(env, tmp_path, monkeypatch):
+    from modules.models_library import plate_project
     e = env
     e.db.execute(text("UPDATE printers SET bed_x_mm=16,bed_y_mm=76 WHERE id=9"))
     e.db.commit()
@@ -94,9 +95,12 @@ def test_rotated_project_round_trip_json_and_hash(env, tmp_path):
         items=[dict(name="Gear & axle", role="item", count=3, footprints=[
             {k: p[k] for k in ("x", "y", "w", "d")} for p in expected])])
     url = path + "/plates/1/project.3mf"
+    # Three placements share the one four-vertex, four-triangle mesh.
+    monkeypatch.setattr(plate_project, "_MAX_EMITTED_VERTICES", 4)
+    monkeypatch.setattr(plate_project, "_MAX_EMITTED_TRIANGLES", 4)
     r = e.client.get(url, headers=e.headers)
     assert r.status_code == 200
-    assert f'odin-plan-{plan["id"][:8]}-plate-1.3mf' in r.headers["content-disposition"]
+    assert f'odin-plan-{plan["id"][:8]}-r1-plate-1.3mf' in r.headers["content-disposition"]
     with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
         assert set(archive.namelist()) == {"[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"}
         model = ElementTree.fromstring(archive.read("3D/3dmodel.model"))
@@ -151,7 +155,7 @@ def test_tiers_scopes_and_ownership(env, tier_license):
 def test_link_unlink_and_automatic_upload(env):
     e = env
     plan = create(e)
-    prefix = f'odin-plan-{plan["id"][:8]}-plate-1'
+    prefix = f'odin-plan-{plan["id"][:8]}-r1-plate-1'
     path = ROOT + "/" + plan["id"]
     link = path + "/plates/1/sliced"
 
@@ -173,10 +177,16 @@ def test_link_unlink_and_automatic_upload(env):
     assert linked() == sliced
     ok(e.client.delete(link, headers=e.headers))
     assert linked() is None
-    ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=second)))
+    tied = ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=second)))
     assert linked() == second
-    ok(e.client.put(path, headers=e.headers, json=e.body))
+    revised = ok(e.client.put(path, headers=e.headers, json=dict(e.body, expected_updated_at=tied["updated_at"])))
+    assert plan["revision"] == tied["revision"] == 1 and revised["revision"] == 2
     assert linked() is None
+    r = upload(e.client, mint(e.client), prefix + ".3mf", _sliced_3mf())
+    assert r.status_code < 300, r.text
+    assert linked() is None
+    prefix = prefix.replace("-r1-", "-r2-")
+    assert prefix in e.client.get(path + "/plates/1/project.3mf", headers=e.headers).headers["content-disposition"]
     r = upload(e.client, mint(e.client), prefix + ".3mf", _sliced_3mf())
     assert r.status_code < 300, r.text
     assert linked() not in (None, sliced, second)
@@ -213,7 +223,7 @@ def test_gcode_return_and_stale_automatic_link(env):
     e.db.commit()
     stale = create(e)
     path = ROOT + "/" + stale["id"]
-    prefix = f'odin-plan-{stale["id"][:8]}-plate-1'
+    prefix = f'odin-plan-{stale["id"][:8]}-r1-plate-1'
     first = store(e.client, e.issue(["write:models"]), prefix + ".gcode", b"G28\n")
     assert ok(e.client.get(path, headers=e.headers))["layout"][0]["sliced_print_file_id"] is None
     second = store(e.client, e.headers, prefix + "_new.gcode", b"G28\nM84\n")
@@ -236,3 +246,154 @@ def test_wrong_scope_refused_on_every_alias(env):
         for uri in (path, "/api/v1" + path[4:]):
             r = env.client.request(method, uri, headers=headers)
             assert r.status_code == 403, (method, uri, r.status_code)
+
+
+def remove_file(e, fid, how):
+    if how == "row":
+        assert ok(e.client.delete(f"/api/print-files/{fid}", headers=e.headers))["deleted"]
+    elif how == "disk":
+        Path(e.db.execute(text("SELECT stored_path FROM print_files WHERE id=:id"), dict(id=fid)).scalar_one()).unlink()
+    elif how == "hash":
+        e.db.execute(text("UPDATE print_files SET file_hash=:h WHERE id=:id"), dict(id=fid, h="a"*64))
+    else:
+        e.db.execute(text("UPDATE print_files SET blob_state='missing' WHERE id=:id"), dict(id=fid))
+    e.db.commit()
+
+
+@pytest.mark.parametrize("how", ["row", "disk", "state"])
+def test_missing_source_allows_rebuild_and_deletion(env, how):
+    e = env
+    plan = create(e)
+    path = ROOT + "/" + plan["id"]
+    remove_file(e, e.fid, how)
+    current = ok(e.client.get(path, headers=e.headers))
+    assert current["items"][0]["available"] is False
+    assert ok(e.client.get(ROOT, headers=e.headers)) == [current]
+    response = e.client.get(path + "/plates/1/project.3mf", headers=e.headers)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A file used by this plan was deleted. Rebuild the plan."
+    other = store(e.client, e.headers, "Replacement.3mf", part())
+    e.body["items"][0]["print_file_id"] = other
+    revised = ok(e.client.put(path, headers=e.headers, json=dict(e.body, expected_updated_at=plan["updated_at"])))
+    assert revised["items"][0]["available"] is True
+    assert e.client.get(path + "/plates/1/project.3mf", headers=e.headers).status_code == 200
+    remove_file(e, other, how)
+    assert e.client.delete(path, headers=e.headers).status_code == 204
+
+
+@pytest.mark.parametrize("how", ["row", "disk", "state", "hash"])
+def test_missing_slice_cleared_only_on_next_write(env, how):
+    e = env
+    e.body["spacing_mm"] = 250
+    path = ROOT + "/" + create(e)["id"]
+    link = path + "/plates/1/sliced"
+    sliced = store(e.client, e.headers, "Plate.3mf", _sliced_3mf())
+    tied = ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=sliced)))
+    digest = e.db.execute(text("SELECT file_hash FROM print_files WHERE id=:id"), dict(id=sliced)).scalar_one()
+    assert tied["layout"][0]["sliced_sha256"] == digest
+    remove_file(e, sliced, how)
+    current = ok(e.client.get(path, headers=e.headers))
+    assert current["layout"][0]["sliced_print_file_id"] is current["layout"][0]["sliced_sha256"] is None
+    assert current["updated_at"] == tied["updated_at"] and ok(e.client.get(ROOT, headers=e.headers)) == [current]
+    stored = text("SELECT layout_json FROM plate_plans")
+    assert json.loads(e.db.execute(stored).scalar_one()) == tied["layout"]
+    other = store(e.client, e.headers, "New.3mf", _sliced_3mf())
+    ok(e.client.post(path + "/plates/2/sliced", headers=e.headers, json=dict(print_file_id=other)))
+    assert json.loads(e.db.execute(stored).scalar_one())[0] == current["layout"][0]
+    replaced = ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=other)))
+    assert replaced["layout"][0]["sliced_print_file_id"] == other
+
+
+def test_inaccessible_slice_hides_plan_even_if_blob_missing(env):
+    from tests.test_contracts.test_plate_cache_routes import mark_controlled
+    e = env
+    path = ROOT + "/" + create(e)["id"]
+    link = path + "/plates/1/sliced"
+    sliced = store(e.client, e.headers, "Plate.3mf", _sliced_3mf())
+    ok(e.client.post(link, headers=e.headers, json=dict(print_file_id=sliced)))
+    mark_controlled(e, sliced)
+    remove_file(e, sliced, "disk")
+    assert ok(e.client.get(ROOT, headers=e.headers)) == []
+    assert e.client.get(path, headers=e.headers).status_code == 404
+    assert e.client.delete(link, headers=e.headers).status_code == 404
+    assert e.client.delete(path, headers=e.headers).status_code == 404
+
+
+def test_plan_owner_with_shared_printer(env):
+    e = env
+    e.headers = principal_headers(e.issue, e.db, 4, SCOPES)
+    e.db.execute(text("UPDATE printers SET shared=TRUE WHERE id=9"))
+    e.db.execute(text("UPDATE print_files SET org_id=NULL,model_id=NULL WHERE id=:id"), dict(id=e.fid))
+    e.db.execute(text("UPDATE users SET role='operator',group_id=NULL WHERE id=4"))
+    e.db.commit()
+    assert e.client.post(ROOT, headers=e.headers, json=e.body).status_code == 404
+    assert e.db.execute(text("SELECT count(*) FROM plate_plans")).scalar_one() == 0
+    e.db.execute(text("UPDATE users SET role='admin' WHERE id=4"))
+    e.db.commit()
+    global_plan = create(e)
+    assert global_plan["org_id"] is None
+    e.db.execute(text("UPDATE users SET role='operator' WHERE id=4"))
+    e.db.commit()
+    assert e.client.get(ROOT + "/" + global_plan["id"], headers=e.headers).status_code == 404
+    e.db.execute(text("UPDATE users SET group_id=2 WHERE id=4"))
+    e.db.commit()
+    assert create(e)["org_id"] == 2
+    e.db.execute(text("UPDATE users SET role='admin',group_id=NULL WHERE id=4"))
+    e.db.execute(text("UPDATE print_files SET org_id=2 WHERE id=:id"), dict(id=e.fid))
+    e.db.commit()
+    assert create(e)["org_id"] is None
+
+
+def test_refused_read_before_commit_leaves_no_plan(env):
+    e = env
+    e.db.execute(text("""CREATE TRIGGER change_owner AFTER INSERT ON plate_plans
+                       BEGIN UPDATE plate_plans SET org_id=2 WHERE id=NEW.id; END"""))
+    e.db.commit()
+    assert e.client.post(ROOT, headers=e.headers, json=e.body).status_code == 404
+    assert e.db.execute(text("SELECT count(*) FROM plate_plans")).scalar_one() == 0
+    assert e.db.execute(text("SELECT count(*) FROM audit_logs WHERE action='plate_plan.created'")).scalar_one() == 0
+
+
+def test_two_editors_and_queued_slice(env):
+    e = env
+    plan = create(e)
+    path = ROOT + "/" + plan["id"]
+    link = path + "/plates/1/sliced"
+    e.db.execute(text("UPDATE users SET role='operator' WHERE id=4"))
+    e.db.commit()
+    second = principal_headers(e.issue, e.db, 4, SCOPES)
+    stale = ok(e.client.get(path, headers=second))["updated_at"]
+    assert e.client.put(path, headers=second, json=e.body).status_code == 422
+    sliced = store(e.client, e.headers, "Queued.3mf", _sliced_3mf())
+    e.db.execute(text("INSERT INTO jobs(item_name, status, print_file_id) VALUES ('Gear','pending',:id)"), dict(id=sliced))
+    e.db.commit()
+    tie = dict(print_file_id=sliced, expected_updated_at=stale)
+    tied = ok(e.client.post(link, headers=e.headers, json=tie))
+    assert tied["layout"][0]["sliced_print_file_id"] == sliced
+    for response in (
+        e.client.put(path, headers=second, json=dict(e.body, expected_updated_at=stale)),
+        e.client.post(link, headers=second, json=tie),
+        e.client.delete(link, headers=second, params=dict(expected_updated_at=stale)),
+        e.client.request("DELETE", link, headers=second, json=dict(expected_updated_at=stale)),
+    ):
+        assert response.status_code == 409
+        assert response.json()["detail"] == "This plan changed. Refresh it and try again."
+    assert ok(e.client.get(path, headers=second)) == tied
+    untied = ok(e.client.delete(link, headers=second, params=dict(expected_updated_at=tied["updated_at"])))
+    assert untied["layout"][0]["sliced_print_file_id"] is None and untied["revision"] == 1
+
+
+def test_slice_refusals(env):
+    e = env
+    link = ROOT + "/" + create(e)["id"] + "/plates/1/sliced"
+
+    def reason(fid):
+        response = e.client.post(link, headers=e.headers, json=dict(print_file_id=fid))
+        assert response.status_code == 422
+        return response.json()["detail"]
+
+    assert reason(e.fid) == "This file has not been sliced."
+    other = store(e.client, e.headers, "Other.gcode", b"G28\n")
+    assert reason(other) == "This file is not for this printer."
+    remove_file(e, other, "disk")
+    assert reason(other) == "This file is missing. Upload it again."

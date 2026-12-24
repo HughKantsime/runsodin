@@ -570,6 +570,25 @@ def _root_model_path(zf: zipfile.ZipFile):
 _UNIT_MM = {'millimeter': 1, 'micron': 0.001, 'centimeter': 10, 'inch': 25.4, 'foot': 304.8, 'meter': 1000}
 
 
+def _planner_settings(zf, member):
+    """Bambu and Orca part ids are scoped to their containing build object."""
+    data = _member_bytes(zf, member, MAX_MODEL_SETTINGS_BYTES) if member else None
+    if not data:
+        return {}
+    try:
+        root = ET.fromstring(data)
+    except (ET.ParseError, ValueError, LookupError):
+        return {}
+    settings = {}
+    for obj in _children(root, 'object'):
+        name = next((m.get('value', '') for m in _children(obj, 'metadata') if m.get('key') == 'name'), '')
+        name = ''.join(c for c in name[:256] if c.isprintable()).strip()
+        excluded = {part.get('id') for part in _children(obj, 'part')
+                    if part.get('subtype', 'normal_part') != 'normal_part'}
+        settings[obj.get('id')] = name, excluded
+    return settings
+
+
 def _collect_mesh_geometry(zf: zipfile.ZipFile, *, built=None):
     """Flattened vertices/triangles of every built object.
 
@@ -661,7 +680,7 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile, *, built=None):
             elif built is not None:
                 raise MeshBudgetExceeded("invalid face")
 
-    def emit_object(path, object_id, transform, stack):
+    def emit_object(path, object_id, transform, stack, excluded=()):
         key = (path, object_id)
         if key in stack:
             raise MeshBudgetExceeded("component cycle")
@@ -676,28 +695,34 @@ def _collect_mesh_geometry(zf: zipfile.ZipFile, *, built=None):
             if built is not None:
                 raise MeshBudgetExceeded("missing object")
             return
+        if built is not None and obj.get('type', 'model') != 'model':
+            return
         mesh = _child(obj, 'mesh')
-        if mesh is not None:
+        if mesh is not None and object_id not in excluded:
             emit_mesh(mesh, transform)
         components = _child(obj, 'components')
         for comp in _children(components, 'component') if components is not None else []:
+            if comp.get('objectid') in excluded:
+                continue
             target, matrix = reference(path, comp)
             if target is None:
                 continue
-            emit_object(target, comp.get('objectid'), _compose(matrix, transform), stack | {key})
+            emit_object(target, comp.get('objectid'), _compose(matrix, transform), stack | {key}, excluded)
 
     objects, tree = objects_of(root_path)
     build = _child(tree, 'build') if tree is not None else None
     items = _children(build, 'item') if build is not None else []
     if built is not None:
+        settings = _planner_settings(zf, lower.get('metadata/model_settings.config'))
         scale = unit(tree)
         for number, item in enumerate(items, 1):
             start, face = len(vertices), len(triangles)
             object_id = item.get('objectid')
             target, matrix = reference(root_path, item)
-            emit_object(target, object_id, tuple(v * scale for v in matrix), frozenset())
+            name, excluded = settings.get(object_id, ('', ()))
+            emit_object(target, object_id, tuple(v * scale for v in matrix), frozenset(), excluded)
             if len(triangles) > face:
-                name = objects_of(target)[0][object_id].get('name') or ''
+                name = name or objects_of(target)[0][object_id].get('name') or ''
                 built.append((number, name, start, len(vertices), face, len(triangles)))
     elif items:
         for item in items:

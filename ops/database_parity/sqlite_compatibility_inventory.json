@@ -1818,7 +1818,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 35,
+      "line": 36,
       "path": "backend/core/schema/migrations/113_plate_plans.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite checks the plate plan table and organization index in sqlite_master.",

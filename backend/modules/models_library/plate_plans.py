@@ -10,17 +10,21 @@ from sqlalchemy import text
 from core.interfaces.education_policy import assert_generic_model_reference_allowed
 from core.model_preview_access import accessible_preview_file, is_education_owned_file
 from core.print_file_binding import target_printer
-from core.print_payload_snapshot import PayloadChanged, PayloadUnavailable, stage_payload
+from core.print_payload_snapshot import (
+    PayloadChanged, PayloadUnavailable, PrintFileProblem, print_file_problem, stage_payload,
+)
 from core.rbac import _check_token_scope, _is_platform_superadmin, check_org_access
 from core.rbac_policy import action_roles
 from modules.models_library import mesh_isolation, plate_cache
-from modules.models_library.file_management import _generic_parent, _file_has_active_jobs
+from modules.models_library.file_management import _generic_parent
 from modules.models_library.queue_payload import printer_payload_refusal
 
 NO_GEOMETRY = "This file has no model geometry. Upload the 3MF project file to plan with it."
 CHANGED = "This file changed since the plan was made. Rebuild the plan."
+DELETED = "A file used by this plan was deleted. Rebuild the plan."
+CONFLICT = "This plan changed. Refresh it and try again."
 REFUSED = "ODIN could not read this model within the file limits. Try a smaller 3MF project."
-_PREFIX = re.compile(r"odin-plan-([0-9a-f]{8})-plate-([1-9][0-9]{0,1})(?![0-9])", re.I)
+_PREFIX = re.compile(r"odin-plan-([0-9a-f]{8})-r([1-9][0-9]{0,9})-plate-([1-9][0-9]{0,1})(?![0-9])", re.I)
 
 
 def now():
@@ -35,18 +39,40 @@ def check_student(db, actor):
         raise HTTPException(403, "Students must submit prints for teacher review.")
 
 
-def source(db, actor, file_id):
+def source(db, actor, file_id, *, allow_missing=False):
+    file = db.execute(text("SELECT id, org_id, model_id, file_hash, stored_path, blob_state, compatible_api_types, "
+                           "bed_x_mm, bed_y_mm FROM print_files WHERE id=:id"), dict(id=file_id)).first()
+    if not file and allow_missing:
+        return None
     # Use the library listing proof even in the upload transaction. It never commits a refusal.
     row = accessible_preview_file(db, file_id, actor, listing=True)
     if is_education_owned_file(db, file_id, row.stored_path):
         raise HTTPException(404, "Print file not found.")
     _generic_parent(db, row, actor)
     assert_generic_model_reference_allowed(db, row.model_id)
-    file = db.execute(text("SELECT id, org_id, model_id, file_hash, stored_path, blob_state, compatible_api_types, "
-                           "bed_x_mm, bed_y_mm FROM print_files WHERE id=:id"), dict(id=file_id)).first()
     if not file or (file.org_id, file.model_id, file.stored_path) != (row.org_id, row.model_id, row.stored_path):
         raise HTTPException(404, "Print file not found.")
     return file
+
+
+def present(file):
+    return (file is not None and file.blob_state == "present"
+            and print_file_problem(file.stored_path) != PrintFileProblem.MISSING)
+
+
+def _plan_file(db, actor, org_id, file_id, *, sliced=False):
+    # Even a missing blob or reused id must pass the library proof while its row exists.
+    try:
+        file = source(db, actor, file_id, allow_missing=True)
+    except HTTPException as exc:
+        if exc.status_code not in (403, 404, 409):
+            raise
+        raise HTTPException(404, "Plate plan not found.") from None
+    if file and file.org_id != org_id:
+        global_source = file.org_id is None or (org_id is None and _is_platform_superadmin(actor))
+        if sliced or not global_source:
+            raise HTTPException(404, "Plate plan not found.")
+    return file if present(file) else None
 
 
 def printer(db, actor, printer_id):
@@ -89,25 +115,34 @@ def authorize(db, actor, row, *, write=False):
     if (not row or not check_org_access(actor, row.org_id)
             or (write and row.org_id is None and actor.get("group_id") is not None)):
         raise HTTPException(404, "Plate plan not found.")
+    if row.org_id is None and row.printer_id is not None and not _is_platform_superadmin(actor):
+        if printer(db, actor, row.printer_id).org_id is not None:
+            raise HTTPException(404, "Plate plan not found.")
     plan = decode(row)
     sources = {}
     for item in plan["items"]:
         file_id = item["print_file_id"]
         if file_id not in sources:
-            file = source(db, actor, file_id)
-            if file.org_id not in (None, row.org_id):
-                raise HTTPException(404, "Plate plan not found.")
-            sources[file_id] = file
+            sources[file_id] = _plan_file(db, actor, row.org_id, file_id)
+        item["available"] = sources[file_id] is not None
     for plate in plan["layout"]:
         linked = plate["sliced_print_file_id"]
-        if linked is not None and source(db, actor, linked).org_id != row.org_id:
-            raise HTTPException(404, "Plate plan not found.")
+        if linked is not None:
+            file = _plan_file(db, actor, row.org_id, linked, sliced=True)
+            if not file or not file.file_hash or file.file_hash != plate.get("sliced_sha256"):
+                plate.update(sliced_print_file_id=None, sliced_sha256=None)
     return plan, sources
 
 
-def get_plan(db, actor, plan_id, *, write=False):
+def get_plan(db, actor, plan_id, *, write=False, expected_updated_at=None):
     row = db.execute(text("SELECT * FROM plate_plans WHERE id=:id"), dict(id=plan_id)).first()
-    return authorize(db, actor, row, write=write)
+    plan, sources = authorize(db, actor, row, write=write)
+    if expected_updated_at is not None:
+        # Raw SQL returns a string on SQLite and a datetime on PostgreSQL.
+        updated = row.updated_at
+        if expected_updated_at != (updated.isoformat() if isinstance(updated, datetime) else updated):
+            raise HTTPException(409, CONFLICT)
+    return plan, sources
 
 
 def find_plate(plan, n):
@@ -132,17 +167,20 @@ def link(db, actor, plan, n, file_id, *, automatic=False):
         if row.org_id != plan["org_id"]:
             raise HTTPException(404, "Print file not found.")
         target = printer(db, actor, plan["printer_id"])
-        if (row.blob_state != "present" or target_printer(db, file_id) not in (None, target.id)
-                or printer_payload_refusal(row, target) or _file_has_active_jobs(db, file_id)
-                or not inspect_file(_verify_slice, row)):
-            raise HTTPException(422, "Choose a sliced file that can be queued on this printer.")
+        if not present(row):
+            raise HTTPException(422, "This file is missing. Upload it again.")
+        if target_printer(db, file_id) not in (None, target.id) or printer_payload_refusal(row, target):
+            raise HTTPException(422, "This file is not for this printer.")
+        if not inspect_file(_verify_slice, row):
+            raise HTTPException(422, "This file has not been sliced.")
     plate["sliced_print_file_id"] = file_id
+    plate["sliced_sha256"] = row.file_hash if file_id is not None else None
     saved = db.execute(text("UPDATE plate_plans SET layout_json=:layout, updated_at=:updated "
                             "WHERE id=:id AND updated_at=:previous"),
                        dict(id=plan["id"], layout=json.dumps(plan["layout"]), updated=now(),
                             previous=plan["updated_at"]))
     if saved.rowcount != 1:
-        raise HTTPException(409, "This plan changed. Refresh it and try again.")
+        raise HTTPException(409, CONFLICT)
     return dict(plan_id=plan["id"], plate=n, print_file_id=file_id, automatic=automatic)
 
 
@@ -162,9 +200,9 @@ def auto_link(db, actor, filename, file_id):
         rows = db.execute(text("SELECT * FROM plate_plans WHERE org_id IS NOT DISTINCT FROM :org "
                                "AND id LIKE :prefix LIMIT 2"),
                           dict(org=actor.get("group_id"), prefix=match[1].lower() + "%")).all()
-        if len(rows) == 1:
+        if len(rows) == 1 and rows[0].revision == int(match[2]):
             plan, _ = authorize(db, actor, rows[0], write=True)
-            return link(db, actor, plan, int(match[2]), file_id, automatic=True)
+            return link(db, actor, plan, int(match[3]), file_id, automatic=True)
     except HTTPException:
         # A denied, ambiguous, busy or stale link must not reject an otherwise valid upload.
         return

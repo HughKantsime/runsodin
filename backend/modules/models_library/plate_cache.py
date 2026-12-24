@@ -599,7 +599,7 @@ def objects_for_row(row, *, timeout=30):
         return None
 
 
-FOOTPRINTS_VERSION = 1
+FOOTPRINTS_VERSION = 2
 
 
 def footprints_for_row(row):
