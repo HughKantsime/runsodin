@@ -78,6 +78,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         self._last_heartbeat = 0
         self._last_state = None
         self._active_seen = False
+        self._print_open = False
         self._last_filename = None
         self._last_progress = 0.0
         self._last_telemetry_insert = 0
@@ -173,6 +174,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         # A pause proves activity even though it leaves the first look open for adoption.
         if status.state in (PrusaLinkState.PRINTING, PrusaLinkState.PAUSED, PrusaLinkState.ATTENTION):
             self._active_seen = True
+            self._print_open = True
         confirmed_name = None
         unwatched = first_look and not self._active_seen
         if unwatched and status.state in (PrusaLinkState.IDLE, PrusaLinkState.ERROR):
@@ -282,7 +284,14 @@ class PrusaLinkMonitorThread(threading.Thread):
                         log.debug(f"Failed to record PrusaLink error: {e}")
             elif odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
+            elif status.state == PrusaLinkState.IDLE and self._print_open:
+                # BUSY and UNKNOWN also map to idle, but neither proves the print ended.
+                printer_events.reconcile_unconfirmed_end(self.printer_id, None, unknown=True)
+                self._print_open = False
+                threading.Thread(target=self._try_dispatch, daemon=True).start()
 
+            if odin_state in ("FINISH", "CANCELLED", "FAILED"):
+                self._print_open = False
             self._last_state = current_state
 
         # Track filename for completion events
