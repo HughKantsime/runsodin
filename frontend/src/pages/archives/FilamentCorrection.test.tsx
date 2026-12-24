@@ -18,7 +18,7 @@ let reloadFailed: boolean
 let minimum: number
 let blocked: Record<number, string>
 let undoReason: string | null
-let recorded: number[]
+let recorded: (number | null)[]
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><FilamentAccounting archive={archive} /></QueryClientProvider>)
@@ -130,6 +130,24 @@ test('every typed amount must be a plain decimal in its own range', async () => 
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+test('shows precise range limits and accepts the manual minimum', async () => {
+  minimum = 10.124
+  recorded = [23.956789]
+  await open()
+  expect(screen.getByText('Spool 1 · 23.96 g recorded')).toBeVisible()
+  fireEvent.change(reason(), { target: { value: 'Stopped early' } })
+  for (const value of ['10.12', '23.956789']) {
+    fireEvent.change(field(1), { target: { value } })
+    expect(field(1)).toHaveAccessibleDescription('Enter a number from 10.124 up to but not including 23.956789.')
+    expect(button('Save correction')).toBeDisabled()
+  }
+  fireEvent.change(field(1), { target: { value: '10.124' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(button('Save correction'))
+  await screen.findByText(/23.96 g to 10.12 g/)
+  expect(changes).toEqual([{ spool_id: 1, grams_used: 10.124 }])
+})
+
 test('shows at most two decimals and a reason in place of blocked undo', async () => {
   recorded = [23.9567]
   undoReason = 'The delivered record for this job is locked.'
@@ -149,6 +167,16 @@ test('a blocked line has a reason instead of an input', async () => {
   expect(field(1)).toBeEnabled()
   expect(screen.queryByLabelText('Grams used from spool 2')).toBeNull()
   expect(screen.getByText(blocked[2])).toBeVisible()
+})
+
+test('an unreadable amount is not shown as zero beside a correctable spool', async () => {
+  recorded = [40, null]
+  blocked = { 2: 'The recorded filament use could not be read.' }
+  await open()
+  expect(field(1)).toBeEnabled()
+  expect(screen.getByText('Spool 2')).toBeVisible()
+  expect(screen.getByText(blocked[2])).toBeVisible()
+  expect(screen.queryByText('Spool 2 · 0 g recorded')).toBeNull()
 })
 
 test('each unavailable spool shows its own reason', async () => {

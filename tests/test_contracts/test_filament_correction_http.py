@@ -1,5 +1,6 @@
 """Use the archive router, settlement writer and real access checks together."""
 import json
+from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
@@ -103,6 +104,27 @@ def test_monitor_without_archive_entries_and_single_standing_correction(charged)
     assert undo(case).status_code == 200 and original(case) == (None, 80)
 
 
+def test_total_keeps_grams_without_a_spool_and_skips_null(charged):
+    entries = json.loads(original(charged)[0])
+    entries.extend([dict(spool_id=None, grams_used=2.5), dict(grams_used=None)])
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    before = original(charged)
+    assert correct(charged).status_code == 200
+    assert original(charged)[1] == 32.5
+    assert json.loads(original(charged)[0])[-2:] == entries[-2:]
+    assert undo(charged).status_code == 200
+    assert original(charged) == before
+
+
+@pytest.mark.parametrize('grams', [-1, '2', True, float('inf'), float('nan')])
+def test_invalid_grams_without_a_spool_roll_back_correction(charged, grams):
+    entries = json.loads(original(charged)[0]) + [dict(grams_used=grams)]
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    assert correct(charged).status_code == 409
+    assert query(charged, 'SELECT weight_used_g FROM spool_usage WHERE spool_id=7099') == [(40,)]
+    assert not query(charged, 'SELECT id FROM filament_corrections')
+
+
 @pytest.mark.parametrize('identity,status', [
     (dict(role='viewer'), 403), (dict(_auth_kind='user_api_token', _token_scopes=['read:jobs', 'read:spools']), 403),
     (dict(group_id=2), 404),
@@ -115,7 +137,7 @@ def test_access(charged, identity, status):
 
 def test_validation_and_atomicity(charged):
     case = charged
-    for value in [-1, 40, 41, True, '10', None]:
+    for value in [-1, 39.9999999, 40, 41, True, '10', None]:
         assert correct(case, value).status_code == 422
     for value in ['NaN', 'Infinity', '-Infinity']:
         raw = '{"spools":[{"spool_id":7099,"grams_used":' + value + '}],"note":"Test"}'
@@ -199,8 +221,9 @@ def test_controlled_job_access_rechecked_on_undo(charged):
 
 def test_captured_traceability_uses_corrected_amount_without_rewriting_capture(charged):
     from core.traceability_materials import rendered_usage
-    uid = query(charged, 'SELECT id FROM spool_usage WHERE spool_id=7099')[0][0]
-    snapshot = dict(attempt=0, filament=[dict(id=uid, print_job_id=7099, spool_id=7099, weight_used_g=40)])
+    uid, at = query(charged, 'SELECT id,used_at FROM spool_usage WHERE spool_id=7099')[0]
+    captured = datetime.fromisoformat(at).isoformat(timespec='seconds')
+    snapshot = dict(attempt=0, filament=[dict(id=uid, print_job_id=7099, spool_id=7099, weight_used_g=40, used_at=captured)])
     job = dict(id=7099, charged_to_org_id=1)
     assert correct(charged).status_code == 200
     with Session(charged[1]) as db:
@@ -251,18 +274,31 @@ def test_undo_restores_original_manual_share_and_archive_total(settlement_case):
     assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(0,)]
 
 
-def test_render_after_undo_keeps_captured_amount_immutable(charged):
+@pytest.mark.parametrize('precision', [None, 'seconds', 'microseconds', 'different'])
+def test_render_after_undo_keeps_captured_amount_immutable(charged, precision):
     from core.traceability_materials import rendered_usage
+    uid, at = query(charged, 'SELECT id,used_at FROM spool_usage WHERE spool_id=7099')[0]
+    captured = datetime.fromisoformat(at).replace(microsecond=123456)
+    if precision == 'different':
+        captured += timedelta(seconds=1)
+    item = dict(id=uid, print_job_id=7099, spool_id=7099, weight_used_g=40)
+    if precision:
+        item['used_at'] = captured.isoformat(timespec='seconds' if precision == 'seconds' else 'microseconds')
+    snapshot = dict(attempt=0, filament=[item])
+    job = dict(id=7099, charged_to_org_id=1)
     assert correct(charged).status_code == 200
-    uid = query(charged, 'SELECT id FROM spool_usage WHERE spool_id=7099')[0][0]
-    snapshot = dict(attempt=0, filament=[dict(id=uid, print_job_id=7099, spool_id=7099, weight_used_g=10)])
+    with Session(charged[1]) as db:
+        assert rendered_usage(db, job, snapshot)[0]['weight_used_g'] == (40 if precision == 'different' else 10)
+        assert item['weight_used_g'] == 40
+    # A second capture taken while the correction stood must also survive undo.
+    snapshot = dict(attempt=0, filament=[dict(item, weight_used_g=10)])
     assert undo(charged).status_code == 200
     with Session(charged[1]) as db:
-        assert rendered_usage(db, dict(id=7099, charged_to_org_id=1), snapshot)[0]['weight_used_g'] == 40
+        assert rendered_usage(db, job, snapshot)[0]['weight_used_g'] == (10 if precision == 'different' else 40)
         assert snapshot['filament'][0]['weight_used_g'] == 10
 
 
-@pytest.mark.parametrize('deducted', [None, 29, 41])
+@pytest.mark.parametrize('deducted', [None, 29, 41, 40.000001])
 def test_unexplained_difference_refused(charged, deducted):
     entries = json.loads(original(charged)[0])
     entries[0]['grams_used'] = 45
@@ -271,9 +307,30 @@ def test_unexplained_difference_refused(charged, deducted):
     else:
         entries[0]['deducted_now_g'] = deducted
     write(charged, 'UPDATE print_archives SET consumption_json=:entries', dict(entries=json.dumps(entries)))
-    for response in (preview(charged), correct(charged)):
-        assert response.status_code == 409
-        assert response.json()['detail'] == 'The recorded filament use could not be read.'
+    response = preview(charged)
+    assert response.status_code == 200
+    bad, good = response.json()['spools']
+    assert not bad['can_correct'] and bad['minimum_g'] == 0
+    assert bad['reason'] == 'The recorded filament use could not be read.'
+    assert good['can_correct'] and good['reason'] is None
+    response = correct(charged)
+    assert response.status_code == 409 and response.json()['detail'] == bad['reason']
+    write(charged, "UPDATE jobs SET status='printing' WHERE id=7099")
+    blocked = preview(charged).json()
+    assert 'linked job' in blocked['reason'] and blocked['spools'][0]['reason'] == bad['reason']
+    assert blocked['spools'][1]['reason'] == blocked['reason']
+
+
+def test_unreadable_amount_does_not_break_preview_or_allow_undo(charged):
+    assert correct(charged).status_code == 200
+    entries = json.loads(original(charged)[0])
+    del entries[0]['grams_used']
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    response = preview(charged)
+    assert response.status_code == 200
+    line = response.json()['spools'][0]
+    assert line['reason'] == line['correction']['undo_reason'] == 'The recorded filament use could not be read.'
+    assert undo(charged).status_code == 409
 
 
 def test_foreign_spool_rejected_before_locking_any_spool(charged):
@@ -322,6 +379,37 @@ def test_fractional_manual_use_is_an_exact_floor(settlement_case):
     assert correct(case, 0.1).json()['spools'][0]['returned_g'] == 0.2
     assert undo(case).status_code == 200
     assert query(case, 'SELECT remaining_weight_g FROM spools WHERE id=7099') == [(999.7,)]
+
+
+def test_legacy_fractional_manual_use_restores_exact_deduction(settlement_case):
+    from tests.test_contracts.test_archive_filament_settlement import manual
+    case = settlement_case
+    write(case, "UPDATE jobs SET status='failed' WHERE id=7099")
+    assert post(case, entries=[dict(spool_id=7099, grams=0.3)], counted_usage_ids=[manual(case, 0.1)]).status_code == 200
+    old = 0.19999999999999998
+    entries = json.loads(original(case)[0])
+    entries[0]['deducted_now_g'] = old
+    write(case, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    write(case, 'UPDATE spool_usage SET weight_used_g=:grams WHERE print_job_id=7099', dict(grams=old))
+    before = original(case)
+    assert preview(case).json()['spools'][0]['minimum_g'] == 0.1
+    assert correct(case, 0.1).status_code == 200
+    assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(0,)]
+    assert json.loads(original(case)[0])[0]['deducted_now_g'] == 0
+    assert undo(case).status_code == 200
+    assert original(case) == before
+    assert query(case, 'SELECT weight_used_g FROM spool_usage WHERE print_job_id=7099') == [(old,)]
+
+
+def test_manual_floor_and_deduction_round_half_even(charged):
+    entries = json.loads(original(charged)[0])
+    entries[0].update(grams_used=50.1240005, deducted_now_g=40.0000009)
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    assert preview(charged).json()['spools'][0]['minimum_g'] == 10.124
+    assert correct(charged, 10.1240015).status_code == 200
+    assert query(charged, 'SELECT weight_used_g FROM spool_usage WHERE spool_id=7099') == [(0.000002,)]
+    assert json.loads(original(charged)[0])[0]['deducted_now_g'] == 0.000002
+    assert undo(charged).status_code == 200
 
 
 def test_deleted_line_blocks_partial_undo(charged):

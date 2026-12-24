@@ -54,7 +54,7 @@ def rendered_usage(db, job, snapshot):
             item = captured[uid]
             if pid is None or item.get('print_job_id') != pid:
                 continue
-            if used_at and item.get('used_at') and str(used_at) != str(item['used_at']):
+            if used_at is not None and item.get('used_at') is not None and moment(used_at) != moment(item['used_at']):
                 continue
             captured[uid] = dict(item, weight_used_g=grams)
     for usage in attempt_usage(db, job, snapshot['attempt'], None, bound_only=True):

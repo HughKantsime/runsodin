@@ -1,6 +1,6 @@
 """Lower print deductions together, retaining the archive exactly for undo."""
 import json
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
@@ -17,6 +17,7 @@ from .filament_settlement import archive_row
 from .settlement_data import decoded, not_settleable, physical_print, readable_spool
 
 UNREADABLE = 'The recorded filament use could not be read.'
+GRAM_STEP = Decimal('0.000001')
 
 
 class SpoolChange(BaseModel):
@@ -87,20 +88,31 @@ def _records(db, archive):
     return standing, usage, entries, by_spool
 
 
+def _valid_amount(value):
+    return type(value) in (int, float) and 0 <= value < float('inf')
+
+
 def _amount(value):
-    if type(value) not in (int, float) or not 0 <= value < float('inf'):
+    if not _valid_amount(value):
         raise HTTPException(409, UNREADABLE)
     return Decimal(str(value))
+
+
+def _rounded(grams):
+    return grams.quantize(GRAM_STEP, rounding=ROUND_HALF_EVEN)
 
 
 def _minimum(item, row):
     total = _amount(item.get('grams_used'))
     if not row or ledger.row_kind(row.notes) != 'ledger':
-        return total
+        return _rounded(total)
     charge = _amount(row.weight_used_g)
-    if total < charge or (total != charge and _amount(item.get('deducted_now_g')) != charge):
+    # Older settlements subtracted manual use with binary floats.
+    floor = total - charge
+    if floor <= -GRAM_STEP or (floor >= GRAM_STEP and
+                                abs(_amount(item.get('deducted_now_g')) - charge) >= GRAM_STEP):
         raise HTTPException(409, UNREADABLE)
-    return total - charge
+    return _rounded(max(Decimal(0), floor))
 
 
 def _spool_reason(db, archive, user, spool_id, row):
@@ -137,8 +149,16 @@ def preview(db, identifier, user):
         blocked = _spool_reason(db, archive, user, spool_id, row)
         reason = refusal or (ledger.STANDING if standing else blocked)
         item = lines[spool_id]
-        minimum = _minimum(item, row)
-        current = item['grams_used']
+        current = item.get('grams_used')
+        try:
+            minimum = _minimum(item, row)
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            minimum = 0
+            reason = blocked = UNREADABLE
+            if not _valid_amount(current):
+                current = None
         if not reason and not row.weight_used_g:
             reason = 'No filament was deducted from this spool.'
         correction = None
@@ -204,7 +224,9 @@ def change(db, identifier, user, body=None):
                 raise HTTPException(422, f"{floor} g of this print's use was entered by hand on the spool and cannot be lowered here.")
             if total >= _amount(item['grams_used']):
                 raise HTTPException(422, ledger.LOWER_ONLY)
-            charge = float(total - minimum)
+            charge = float(_rounded(total - minimum))
+            if charge >= row.weight_used_g:
+                raise HTTPException(422, ledger.LOWER_ONLY)
             change = ledger.record_correction(run, row.id, charge, archive_id=identifier, note=body.note,
                 user_id=actor, original_consumption=locked['consumption_json'], original_total=locked['filament_used_grams'])
             item.update(grams_recorded=item['grams_used'], grams_used=grams, quantity_provenance='operator_settled')
@@ -214,7 +236,7 @@ def change(db, identifier, user, body=None):
             change = ledger.undo_correction(run, standing[spool_id].id, user_id=actor)
         changes.append(dict(change, grams_recorded=item['grams_recorded'], grams_corrected=item['grams_used']))
     if body:
-        total = float(sum(_amount(item.get('grams_used')) for item in lines.values()))
+        total = float(sum(_amount(item['grams_used']) for item in entries if item.get('grams_used') is not None))
         consumption = json.dumps(entries, allow_nan=False)
         action, note = 'archive.filament_corrected', body.note
     else:

@@ -27,6 +27,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
   const editable = lines.filter(line => line.can_correct)
   const undoReason = corrected.find(line => line.correction?.undo_reason)?.correction?.undo_reason
   const formatGrams = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2, useGrouping: false }).format
+  const formatLimit = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 6, useGrouping: false }).format
   const errors: Record<number, string> = {}
   const changed: { spool_id: number; grams_used: number }[] = []
   for (const { spool_id, minimum_g, grams_recorded } of editable) {
@@ -36,7 +37,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
     if (!/^\d+(?:[.,]\d+)?$/.test(raw) || !Number.isFinite(amount)) {
       errors[spool_id] = t('archive.correction_decimal')
     } else if (amount < minimum_g || amount >= grams_recorded) {
-      errors[spool_id] = t('archive.correction_bounds', { minimum: formatGrams(minimum_g), recorded: formatGrams(grams_recorded) })
+      errors[spool_id] = t('archive.correction_bounds', { minimum: formatLimit(minimum_g), recorded: formatLimit(grams_recorded) })
     } else {
       changed.push({ spool_id, grams_used: amount })
     }
@@ -81,8 +82,8 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
       <div role="status">
         {corrected.map(({ spool_id, correction }) => correction && <div key={spool_id}>
           <p className="font-medium">{t('archive.correction_spool', { spool_id })}</p>
-          <p>{t('archive.corrected_by', { by: correction.by || t('archive.correction_operator'),
-            time: formatDate(correction.at, formatLocale), from: formatGrams(correction.grams_recorded), to: formatGrams(correction.grams_corrected) })}</p>
+          {Number.isFinite(correction.grams_corrected) && <p>{t('archive.corrected_by', { by: correction.by || t('archive.correction_operator'),
+            time: formatDate(correction.at, formatLocale), from: formatGrams(correction.grams_recorded), to: formatGrams(correction.grams_corrected) })}</p>}
           {!correction.balance_changed && <p>{t('archive.balance_kept')}</p>}
         </div>)}
       </div>
@@ -97,7 +98,9 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
         onSubmit={event => { event.preventDefault(); void save(false) }}>
         <p>{t('archive.correction_guide')}</p>
         {lines.map(line => <div key={line.spool_id}>
-          <p>{t('archive.recorded_spool', { spool_id: line.spool_id, grams: formatGrams(line.grams_recorded) })}</p>
+          <p>{Number.isFinite(line.grams_recorded)
+            ? t('archive.recorded_spool', { spool_id: line.spool_id, grams: formatGrams(line.grams_recorded) })
+            : t('archive.correction_spool', { spool_id: line.spool_id })}</p>
           {line.can_correct ? <label className="block">{t('archive.corrected_grams', { spool_id: line.spool_id })}
             <input className={field} inputMode="decimal" disabled={busy} value={grams[line.spool_id] ?? ''}
               aria-invalid={!!errors[line.spool_id]} aria-describedby={errors[line.spool_id] ? `grams-${id}-${line.spool_id}` : undefined}
