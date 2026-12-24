@@ -1,4 +1,6 @@
 import './preloadLocales'
+import { platePlans } from '../api/platePlans'
+import PlatePlans from '../pages/models/PlatePlans'
 import Alerts from '../pages/notifications/Alerts'
 import AlertBell from '../components/notifications/AlertBell'
 import Timeline from '../pages/jobs/Timeline'
@@ -316,6 +318,28 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('fits plate plans with a long object name and file picker on a %s phone', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['plate-plan', 'sample'], {
+      id: 'sample', revision: 1, name: 'Batch'.repeat(35), printer_id: 7, printer_model: 'XL',
+      bed_x_mm: 300, bed_y_mm: 200, items: [{ name: 'LongObject'.repeat(15), print_file_id: 8, object: '1', available: true }],
+      layout: [{ plate: 1, sliced_print_file_id: null, placements: [{ key: '8:1', x: 5, y: 5, w: 80, d: 60, copy: 1 }] }],
+    })
+    client.setQueryData(['print-files', 'planner', null, ''], [{ id: 1, filename: 'Return'.repeat(40) + '.3mf' }])
+    vi.spyOn(platePlans, 'get').mockResolvedValue(client.getQueryData(['plate-plan', 'sample']))
+    const view = mount(<Routes><Route path="/plate-plans/:id" element={<PlatePlans />} /></Routes>, client, '/plate-plans/sample')
+    fireEvent.click(screen.getByText('Tie a sliced file'))
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+      expect(await page.getByRole('button', { name: 'Download project (.3mf)' }).isVisible()).toBe(true)
+      expect(await page.getByRole('combobox').isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
 
   it.each(['classic', 'foundry'])('TV display link creation and copy fit at 390 px in %s', async family => {
     document.documentElement.dataset.themeFamily = family

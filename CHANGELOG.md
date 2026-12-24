@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Open Plate plans from Models to see which plates have sliced files, check each layout and queue a tied file with the plan’s printer selected.
 - Experimental: On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project and link the sliced file when it comes back. We have not yet confirmed in each slicer that the positions are kept when the project is opened.
 - If a finished print used less filament than recorded, operators and admins can correct the grams in Print Archive and undo the change. ODIN updates the material cost and returns unused filament to the spool unless its balance is unknown or has since been reset.
 - Enterprise admins can add custom fields to job records and signed certificates, require values before delivery, and choose which evidence sections print and in what order.

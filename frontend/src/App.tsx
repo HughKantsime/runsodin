@@ -132,6 +132,8 @@ export default function App() {
             <Route path="/printers" element={<FoundryPage name="/printers"><RoleGate page="printers"><Page.Printers /></RoleGate></FoundryPage>} />
             <Route path="/printers/:id" element={<FoundryPage name="/printers/:id"><RoleGate page="printers"><Page.PrinterDetail /></RoleGate></FoundryPage>} />
             <Route path="/models" element={<FoundryPage name="/models"><RoleGate page="models"><Page.Models /></RoleGate></FoundryPage>} />
+            <Route path="/plate-plans" element={<FoundryPage name="/plate-plans"><RoleGate page="models"><ProGate feature="plate_planner"><Page.PlatePlans /></ProGate></RoleGate></FoundryPage>} />
+            <Route path="/plate-plans/:id" element={<FoundryPage name="/plate-plans/:id"><RoleGate page="models"><ProGate feature="plate_planner"><Page.PlatePlans /></ProGate></RoleGate></FoundryPage>} />
             <Route path="/profiles" element={<FoundryPage name="/profiles"><Page.Profiles /></FoundryPage>} />
             <Route path="/calculator" element={<FoundryPage name="/calculator"><RoleGate page="calculator"><Page.CalculatorPage /></RoleGate></FoundryPage>} />
             <Route path="/analytics" element={<FoundryPage name="/analytics"><RoleGate page="analytics"><ProGate feature="analytics"><Page.Analytics /></ProGate></RoleGate></FoundryPage>} />

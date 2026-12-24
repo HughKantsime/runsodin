@@ -282,5 +282,81 @@
         "/index.html"
       ]
     ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "`/plate-plans/${encodeURIComponent(id)}`",
+    "options": "",
+    "reason": "Read a plan by its encoded route ID.",
+    "routes": [
+      [
+        "GET",
+        "/api/plate-plans/{param}"
+      ]
+    ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "'/print-files?limit=100&include_scheduled=true&q=' + encodeURIComponent(search) + (orgId == null ? '' : '&org_id=' + orgId)",
+    "options": "",
+    "reason": "Search the visible library, including previously scheduled files, optionally by organization.",
+    "routes": [
+      [
+        "GET",
+        "/api/print-files"
+      ]
+    ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "`/print-files/${id}/footprints`",
+    "options": "{ quiet: true }",
+    "reason": "Read object sizes for the selected print file.",
+    "routes": [
+      [
+        "GET",
+        "/api/print-files/{param}/footprints"
+      ]
+    ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "`/plate-plans/${plan.id}`",
+    "options": "{\n      method: 'PUT', quiet: true, body: JSON.stringify({ ...input, expected_updated_at: plan.updated_at }),\n    }",
+    "reason": "Replace the current plan by ID with an editor version check.",
+    "routes": [
+      [
+        "PUT",
+        "/api/plate-plans/{param}"
+      ]
+    ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "`/plate-plans/${id}`",
+    "options": "{ method: 'DELETE', quiet: true }",
+    "reason": "Delete the confirmed plan by ID.",
+    "routes": [
+      [
+        "DELETE",
+        "/api/plate-plans/{param}"
+      ]
+    ]
+  },
+  {
+    "file": "api/platePlans.ts",
+    "expression": "`/plate-plans/${plan.id}/plates/${n}/sliced`",
+    "options": "{\n      method: fileId === null ? 'DELETE' : 'POST', quiet: true,\n      body: JSON.stringify({ expected_updated_at: plan.updated_at, print_file_id: fileId ?? undefined }),\n    }",
+    "reason": "Tie a file with POST or untie with DELETE on the selected plate.",
+    "routes": [
+      [
+        "DELETE",
+        "/api/plate-plans/{param}/plates/{param}/sliced"
+      ],
+      [
+        "POST",
+        "/api/plate-plans/{param}/plates/{param}/sliced"
+      ]
+    ]
   }
 ]

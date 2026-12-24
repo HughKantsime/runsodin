@@ -103,6 +103,13 @@ def seed_pages(connection, stamp):
     statements = [
         ("models", """INSERT INTO models (id,name,build_time_hours,default_filament_type,color_requirements,category,notes,units_per_bed,quantity_per_bed,is_favorite,created_at)
            VALUES (501,'Review enclosure',1.5,'PLA','{}','Review parts','Synthetic screenshot fixture',1,1,0,:at)"""),
+        # A saved layout survives deletion of its source file. No printable payload is needed.
+        ("plate_plans", """INSERT INTO plate_plans
+           (id,name,printer_id,printer_model,bed_x_mm,bed_y_mm,spacing_mm,margin_mm,items_json,layout_json,revision,created_by_user_id,created_at,updated_at)
+           VALUES ('12345678123456781234567812345678','Review plate plan',101,'X1 Carbon',256,256,5,5,
+           '[{"print_file_id": 901, "object": "1", "name": "Enclosure", "count": 1, "w": 120, "d": 80, "h": 40}]',
+           '[{"plate": 1, "sliced_print_file_id": null, "placements": [{"key": "901:1", "copy": 1, "x": 5, "y": 5, "w": 120, "d": 80, "rotated": false}]}]',
+           1,1,:at,:at)"""),
         ("products", """INSERT INTO products(id,name,sku,price,description,created_at)
            VALUES (601,'Review enclosure kit','REVIEW-601',18,'Synthetic screenshot fixture',:at)"""),
         ("product_components", """INSERT INTO product_components(product_id,model_id,quantity_needed) VALUES (601,501,2)"""),

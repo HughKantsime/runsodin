@@ -1,7 +1,7 @@
 {
   "commit": "3d372ba2",
   "files": {
-    "frontend/src/App.tsx": "d737e5fbe44b4a4f1acb7e22a8fb48cc53668dd0bf550c4b0d7a79f638fbd711",
+    "frontend/src/App.tsx": "af4f8a3001d0619743f63fd08fbb1547f1157b6b96291584edaf0f799793d2fe",
     "frontend/src/components/admin/BackupRestore.tsx": "b38b015858f58d6009d3eaab705e3e8b7ea4503512e110c8d5254a5726a0aa83",
     "frontend/src/components/admin/ChargebackReport.tsx": "e1bfd15d78dda8138b1a8a03ce77c5b368edc1d5c032632d566dc487b08e8640",
     "frontend/src/components/admin/DataRetentionSettings.tsx": "a320905b054504ebe73c3140b88f1a5a0831bd9285f8ed84f1e1888885f7cbde",
@@ -69,7 +69,7 @@
     "frontend/src/pages/inventory/Spools.tsx": "69a9c84e41d75c39262763fc17edef2eedd0d98a551dce4a389d8923e565b65a",
     "frontend/src/pages/jobs/Jobs.tsx": "fa3138ffc0df3fea430447dbbba56b991143861a2f2a26eeef5b8ce49ea4c5d0",
     "frontend/src/pages/jobs/Timeline.tsx": "27fad5247f54ccd03de363c15371967654aa5cea3b211296323ee49229561916",
-    "frontend/src/pages/models/Models.tsx": "49e598cd194e435b1b6f3fe03df9b0a4840f6f9e7dda31dc846caf2f8404a6b3",
+    "frontend/src/pages/models/Models.tsx": "cc1caa4edc2b0630b72f52a2acc8ae11a4a103c61632f1c38b70a33cdc7c30d6",
     "frontend/src/pages/models/ProfileHistory.tsx": "89f0134461d2cb8e1d015b4da02b791173ac66cb6e7228f7ddf7f81d06afc53a",
     "frontend/src/pages/models/Profiles.tsx": "9fbaf5caf6a22735c042eafce95e71f7ac4bf46d77b5fd9a36fd47a70b14e583",
     "frontend/src/pages/models/Projects.tsx": "6a5e4dab4e74ce305f04b504188e4000c111c50801001ebc07f493c221c8e022",
@@ -81,7 +81,7 @@
     "frontend/src/pages/printers/Cameras.tsx": "1ae9256509771bfaf98f870c15bad05b0dbaee75339d9e3d84340e5f1608c724",
     "frontend/src/pages/printers/Maintenance.tsx": "dbf08f68202130808614eefcf723e18aab7257d66336e05947783df340a13168",
     "frontend/src/pages/printers/PrinterDetail.tsx": "f23e96eb63739984d06977ea72f6b0919cf55315ffb97aaafba475741fbdc449",
-    "frontend/src/pages/printers/Printers.tsx": "6dc927e4c1f066b87d710cfb287d1c8201fdd278c98a2ca33ae93744ebc204f6",
+    "frontend/src/pages/printers/Printers.tsx": "67f3feefc74bc9a80170671148d455fc0f3f354f710e7677a5ddc73c5ffae1ac",
     "frontend/src/pages/vision/Detections.tsx": "42d8e0df6aa50b891c091be29c01057409af531a9df2526a775723cfe687f521"
   },
   "repinned": {

@@ -12,7 +12,7 @@ vi.mock('../../api', async importOriginal => {
 })
 vi.mock('../../permissions', () => ({ canDo: () => true, canAccessPage: () => true }))
 vi.mock('../../BrandingContext', () => ({ useBranding: () => ({ app_name: 'ODIN', app_subtitle: 'Farm' }) }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true }) }))
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => false }) }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 17, orgs: [], isAdmin: false }) }))
 const ready = { id: 31, printer_id: 5, printer_name: 'Ready printer', status: 'ready', duration_seconds: 60, frame_count: 300, file_size_mb: 2, created_at: '2026-10-12T10:00:00', print_job_id: 90 }
 const capturing = { ...ready, id: 32, printer_id: 6, printer_name: 'Recording printer', status: 'capturing', frame_count: 12 }

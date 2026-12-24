@@ -10,7 +10,7 @@ import {
   Film,
   Calendar,
   Printer,
-  Box,
+  Box, Layers,
   ListTodo,
   Settings,
   Activity,
@@ -42,7 +42,7 @@ import { useBranding } from '../../BrandingContext'
 import { useLicense } from '../../LicenseContext'
 import { useOrg } from '../../contexts/OrgContext'
 import ProBadge from '../shared/ProBadge'
-import { canAccessPage, clearSensitiveBrowserState } from '../../permissions'
+import { canAccessPage, canDo, clearSensitiveBrowserState } from '../../permissions'
 import { isOnline } from '../../utils/shared'
 import { fleetCounts } from '../../utils/fleetCounts'
 import { stats, printers, getEducationMode, pricingConfig } from '../../api'
@@ -297,6 +297,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             {canAccessPage('timeline') && <NavItem collapsed={c} to="/timeline" icon={Calendar} onClick={handleNavClick}>{t('nav.timeline')}</NavItem>}
             {canAccessPage('upload') && <NavItem collapsed={c} to="/upload" icon={UploadIcon} onClick={handleNavClick}>{t('nav.upload')}</NavItem>}
             {canAccessPage('models') && <NavItem collapsed={c} to="/models" icon={Box} onClick={handleNavClick}>{t('nav.models')}</NavItem>}
+            {canAccessPage('models') && lic.hasFeature('plate_planner') && canDo('plate_plans.manage') && <NavItem collapsed={c} to="/plate-plans" icon={Layers} onClick={handleNavClick}>{t('nav.plate_plans')}</NavItem>}
             {adv && lic.isPro && !educationMode && canAccessPage('jobs') && <NavItem collapsed={c} to="/orders" icon={ShoppingCart} onClick={handleNavClick}>{t('nav.orders')}{!lic.isPro && <ProBadge />}</NavItem>}
           </>}
 
