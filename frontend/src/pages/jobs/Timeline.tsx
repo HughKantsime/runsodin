@@ -8,7 +8,7 @@ import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryTimeline } from '../../components/foundry/ScheduleLane'
 import { displayName } from '../../utils/displayName'
-import { movableStatus, useTimelineMove } from '../../components/jobs/TimelineMove'
+import { movableStatus, SLOT_MINUTES, timelineSlot, useTimelineMove } from '../../components/jobs/TimelineMove'
 import { useTimelineDetail } from '../../components/jobs/useTimelineDetail'
 import BlockDetail from '../../components/jobs/TimelineJobDetail'
 import AddVisitControl from '../../components/jobs/AddVisitControl'
@@ -44,7 +44,6 @@ function parseUTC(dateStr) {
   return new Date(dateStr)
 }
 
-const SLOT_MINUTES = 15
 const ROW_HEIGHT = 56
 const PRINTER_COL_WIDTH = 120
 const ZOOM_MIN = 10
@@ -257,7 +256,10 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
 
 export default function Timeline() {
   const { t } = useTranslation()
-  return useFoundry() ? <><FoundryTimeline /><details className="f-planning"><summary>{t('planner.open_the_job_planner')}</summary><ClassicTimeline /></details></> : <ClassicTimeline />
+  return useFoundry() ? <><FoundryTimeline /><details className="f-planning">
+    <summary>{canDo('timeline.move') && <span className="hidden md:inline">{t('planner.drag_in_chart')} </span>}{t('planner.open_the_job_planner')}</summary>
+    <ClassicTimeline />
+  </details></> : <ClassicTimeline />
 }
 
 function ClassicTimeline() {
@@ -326,14 +328,11 @@ function ClassicTimeline() {
 
     if (targetPrinterId && targetRect) {
       const x = clientX - targetRect.left
-      const currentSlotWidth = slotWidth
-      const idx = Math.max(0, Math.floor(x / currentSlotWidth))
+      const { index: idx, time: newTime } = timelineSlot(startDate.getTime(), x, slotWidth)
 
       const job = dragRef.current.job
       const durationMinutes = differenceInMinutes(parseUTC(job.end), parseUTC(job.start))
       const durationSlots = Math.ceil(durationMinutes / SLOT_MINUTES)
-
-      const newTime = new Date(startDate.getTime() + idx * SLOT_MINUTES * 60 * 1000)
 
       dragRef.current.printerId = targetPrinterId
       dragRef.current.slotIndex = idx
@@ -342,8 +341,8 @@ function ClassicTimeline() {
       setDragUI({
         active: true,
         printerId: targetPrinterId,
-        left: idx * currentSlotWidth,
-        width: durationSlots * currentSlotWidth - 2,
+        left: idx * slotWidth,
+        width: durationSlots * slotWidth - 2,
         label: format(newTime, 'MMM d HH:mm'),
         jobId: job.job_id
       })
