@@ -35,15 +35,20 @@ def file_requirements(db, job_ids):
     return {row.id: row for row in rows}
 
 
-def nozzle_wait(required, checks):
+def nozzle_wait(required, checks, *, loaded_only=False):
     """A printer passing this check but lacking a free slot means capacity is the issue."""
     if not checks or None in checks.values():
         return None
     sizes = {size for report in checks.values() for size in report.split(', ')}
     installed = ', '.join(sorted(sizes, key=float))
     required = f'{float(required):g}'
-    return {"detail": f"This file was sliced for a {required} mm nozzle. Matching printers have {installed} mm installed.",
-            "nozzle": {"required": required, "installed": installed}}
+    nozzle = {"required": required, "installed": installed}
+    printers = "Matching printers"
+    if loaded_only:
+        nozzle["scope"] = "loaded"
+        printers = "The matching printers that have the filament loaded"
+    return {"detail": f"This file was sliced for a {required} mm nozzle. {printers} have {installed} mm installed.",
+            "nozzle": nozzle}
 
 
 def _long_offline(printer, now, hours):
@@ -647,7 +652,8 @@ class SchedulerPlanning:
                     result.errors.append(f"Could not schedule job {job.id}: {SKIP_MESSAGES[reason]}")
                     continue
                 file = requirements.get(job.id)
-                if file and (wait := nozzle_wait(file.nozzle_diameter, candidate.nozzle_checks)):
+                if file and (wait := nozzle_wait(file.nozzle_diameter, candidate.nozzle_checks,
+                                                loaded_only=material_plan.refused_any(job.id))):
                     skipped.append((job.id, "nozzle_mismatch"))
                     result.errors.append(f"Could not schedule job {job.id} ({job.item_name}): {wait['detail']}")
                     continue

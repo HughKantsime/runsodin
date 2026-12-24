@@ -817,6 +817,7 @@
   "waiting.staggered": "Waiting for a staggered start",
   "waiting.unavailable": "No printer can run this job",
   "waiting.nozzle_mismatch": "This file was sliced for a {required} mm nozzle. Matching printers have {installed} mm installed.",
+  "waiting.nozzle_mismatch_loaded": "This file was sliced for a {required} mm nozzle. The matching printers that have the filament loaded have {installed} mm installed.",
   "fit.nozzle_mismatch": "{name} has {installed} mm installed. This file needs a {required} mm nozzle.",
   "waiting.refused": "The last dispatch was refused",
   "jobs.finish": "Finishes {time}",

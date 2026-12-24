@@ -139,13 +139,13 @@ def known_nozzle_misfit(file_diameter, printer):
     The configured diameter is not evidence of the tool fitted. Rack selection
     and per-side requirements are checked against a fresh report at send time.
     """
-    from modules.printers.printer_models import is_rack_printer
+    from modules.printers.printer_models import bambu_nozzle_count, is_rack_printer
 
     required = number(file_diameter, positive=True)
     if required is None:
         return None
-    rows = (printer.get('installed_nozzles') if isinstance(printer, Mapping)
-            else getattr(printer, 'installed_nozzles', None))
+    get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
+    rows = get('installed_nozzles')
     if isinstance(rows, str):
         try:
             rows = json.loads(rows)
@@ -153,6 +153,8 @@ def known_nozzle_misfit(file_diameter, printer):
             return None
     if not isinstance(rows, list) or not rows or is_rack_printer(printer):
         return None
+    dual = bambu_nozzle_count(get('machine_type') or get('model')) == 2
+    extruders = set()
     sizes = set()
     for row in rows:
         if not isinstance(row, dict):
@@ -162,7 +164,17 @@ def known_nozzle_misfit(file_diameter, printer):
         diameter = number(row.get('diameter'), positive=True)
         if row.get('present') is False or diameter is None or abs(diameter - required) <= DIAMETER_TOLERANCE_MM:
             return None
+        if dual:
+            extruder = row.get('extruder')
+            if 'extruder' not in row and row.get('side') in ('left', 'right'):
+                extruder = 1 if row['side'] == 'left' else 0
+            if type(extruder) is not int or extruder not in (0, 1):
+                return None
+            extruders.add(extruder)
         sizes.add(diameter)
+    # Observations arrive one side at a time. The other side could still fit.
+    if dual and len(extruders) < 2:
+        return None
     return ', '.join(f'{size:g}' for size in sorted(sizes)) or None
 
 

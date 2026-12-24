@@ -122,8 +122,6 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible, calend
             return reason
     else:
         usable = [p for p in usable if not type_refusals[p.id]]
-        if file and file.printer_model:
-            usable = [p for p in usable if _printer_identity(p) and _same_printer_model(_printer_identity(p), file.printer_model)]
     target_type, target = (job.target_type or "specific"), job.target_filter
     if target_type == "model" and target:
         usable = [p for p in usable if _printer_identity(p) and _same_printer_model(_printer_identity(p), target)]
@@ -142,10 +140,14 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible, calend
     if material is not None:
         return {"code": "no_printer_can_run_it", **({"detail": material} if describe else {})}
     if pin is None and file:
-        checks = {p.id: known_nozzle_misfit(file.nozzle_diameter, p) for p in eligible}
-        if wait := nozzle_wait(file.nozzle_diameter, checks):
+        candidates = eligible
+        if file.printer_model:
+            candidates = [p for p in eligible if (identity := _printer_identity(p))
+                          and _same_printer_model(identity, file.printer_model)]
+        checks = {p.id: known_nozzle_misfit(file.nozzle_diameter, p) for p in candidates}
+        if wait := nozzle_wait(file.nozzle_diameter, checks, loaded_only=len(eligible) < len(tagged)):
             return {"code": "no_printer_can_run_it", **(wait if describe else {})}
-        eligible = [p for p in eligible if checks[p.id] is None]
+        eligible = [p for p in eligible if checks.get(p.id) is None]
     if pin is None and job.printer_id is None and job.quantity is not None:
         return calendar_reason(job, [p.id for p in eligible])
     return None

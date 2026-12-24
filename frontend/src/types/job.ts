@@ -86,7 +86,7 @@ export interface Job {
       | 'quiet_hours' | 'staggered_start' | 'plate_clear' | 'scheduled_later' | 'printer_reserved'
       | 'outside_available_hours' | 'longer_than_available_hours' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
-    nozzle?: { required: string; installed: string };
+    nozzle?: { required: string; installed: string; scope?: 'loaded' };
     until?: string | null;
     ahead?: number | null;
     /** Present only when the caller may open the printer. */

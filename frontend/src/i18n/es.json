@@ -817,6 +817,7 @@
   "waiting.staggered": "Esperando inicio escalonado",
   "waiting.unavailable": "Ninguna impresora puede realizar este trabajo",
   "waiting.nozzle_mismatch": "Este archivo se laminó para una boquilla de {required} mm. Las impresoras compatibles tienen boquillas de {installed} mm.",
+  "waiting.nozzle_mismatch_loaded": "Este archivo se laminó para una boquilla de {required} mm. Las impresoras compatibles que tienen el filamento cargado tienen boquillas de {installed} mm.",
   "fit.nozzle_mismatch": "{name} tiene instaladas boquillas de {installed} mm. Este archivo requiere una boquilla de {required} mm.",
   "waiting.refused": "Se rechazó el último envío",
   "jobs.finish": "Fin: {time}",

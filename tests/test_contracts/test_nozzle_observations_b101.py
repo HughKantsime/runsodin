@@ -29,6 +29,23 @@ def test_fixed_nozzle_uses_dispatch_tolerance(diameter, expected):
     assert known_nozzle_misfit(0.4, {"model": "P1S", "installed_nozzles": json.dumps(rows)}) == expected
 
 
+@pytest.mark.parametrize("right,expected", [(None, None), (0.6, "0.6"), (0.4, None)])
+def test_dual_model_needs_a_report_for_each_extruder(right, expected):
+    from modules.printers.models import Printer
+    rows = [{"extruder": 1, "side": "left", "diameter": 0.6}]
+    if right is not None:
+        rows.append({"extruder": 0, "side": "right", "diameter": right})
+    printer = Printer(machine_type="O1D", model="P1S", installed_nozzles=rows)
+    assert known_nozzle_misfit(0.4, printer) == expected
+    assert known_nozzle_misfit(0.4, {"model": "H2D", "installed_nozzles": json.dumps(rows)}) == expected
+
+
+def test_duplicate_extruder_does_not_complete_a_dual_report():
+    rows = [{"extruder": 1, "diameter": 0.6}] * 2
+    assert known_nozzle_misfit(0.4, {"machine_type": "H2D", "installed_nozzles": rows}) is None
+    assert known_nozzle_misfit(0.4, {"machine_type": "P1S", "installed_nozzles": rows[:1]}) == "0.6"
+
+
 def test_either_fixed_nozzle_can_fit_but_rack_selection_is_left_to_dispatch():
     printer = SimpleNamespace(model="H2D", installed_nozzles=[
         {"side": "left", "diameter": 0.6}, {"side": "right", "diameter": 0.4}])
