@@ -138,7 +138,7 @@ def unpack_message(kind, message):
 
 
 def offline_outage(previous, seen, gcode_state, now, last_online):
-    """An outage belongs to a printer and its last heartbeat, across all channels."""
+    """Return the outage marker and whether this heartbeat starts a new outage."""
     from core.printer_presence import ONLINE_SECONDS
 
     stamp = seen.isoformat()
@@ -147,10 +147,10 @@ def offline_outage(previous, seen, gcode_state, now, last_online):
     if ("since" in previous and previous.get("last_online") == last_online
             and (previous["last_seen"] == stamp or explicit_offline)):
         return {**heartbeat, "since": previous["since"], "alerted": previous["alerted"],
-                **{k: previous[k] for k in ("group", "printing_alert") if k in previous}}
+                **{k: previous[k] for k in ("group", "printing_alert") if k in previous}}, False
     # Explicit disconnects have no timestamp. The earlier of first observation
     # and heartbeat expiry is the first instant we can prove it was offline.
     since = seen + timedelta(seconds=ONLINE_SECONDS)
     if explicit_offline:
         since = min(now, since)
-    return {**heartbeat, "since": since.isoformat(), "alerted": False}
+    return {**heartbeat, "since": since.isoformat(), "alerted": False}, True

@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from math import ceil
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import String, and_, cast, column, exists, func, or_, select, table
+from sqlalchemy import String, and_, bindparam, cast, column, exists, func, or_, select, table, text
 
 from core.base import AlertSeverity, AlertType
 from core.controlled_parts import any_controlled_data, policies
 from core.db_compat import as_utc_datetime
+from core.job_timeline import OFFLINE_CHECK_PROCESS
 from core.printer_maintenance import maintenance_key
 from core.printer_presence import OFFLINE_STATE_KEY, heartbeat_time, is_online, last_online_key
 from core.system_config_values import write_config_text
@@ -192,6 +193,7 @@ def check(session_factory, *, uptime_seconds, now=None):
             previous = read_json(db, STATE_KEY)
             groups = active_groups(previous, now)
             state = {}
+            new_outages = []
             eligible = []
             affected_orgs = set()
             ready = uptime_seconds >= grace.total_seconds()
@@ -202,7 +204,11 @@ def check(session_factory, *, uptime_seconds, now=None):
                     continue
                 prior = previous.get(key, {})
                 offline = not is_online(row["gcode_state"], seen, now)
-                outage = offline_outage(prior, seen, row["gcode_state"], now, row["last_online"]) if offline else {}
+                outage = {}
+                if offline:
+                    outage, is_new = offline_outage(prior, seen, row["gcode_state"], now, row["last_online"])
+                    if is_new:
+                        new_outages.append(row["id"])
                 held = maintenance_hold(row["maintenance"]) if row["maintenance_key"] else False
                 if held is None:
                     outage["invalid_maintenance"] = True
@@ -232,6 +238,17 @@ def check(session_factory, *, uptime_seconds, now=None):
                         affected_orgs.add(row["org_id"])
                 elif due:
                     plans.append(single(db, item))
+            if new_outages:
+                # The reader ignores kind for gaps. There is no neutral kind,
+                # and 'resumed' makes no claim that a pause is open.
+                db.execute(text("""
+                    INSERT INTO printer_pause_log (printer_id, kind, occurred_at, gap_before, process)
+                    SELECT DISTINCT printer_id, 'resumed', :at, 1, :process FROM print_jobs
+                    WHERE printer_id IN :printers AND ended_at IS NULL
+                      AND status IN ('running', 'printing', 'paused')
+                """).bindparams(bindparam("printers", expanding=True)),
+                           {"printers": new_outages, "at": now.astimezone(timezone.utc).replace(tzinfo=None),
+                            "process": OFFLINE_CHECK_PROCESS})
             # Policy checks can inspect several jobs per printer. Skip them
             # entirely for organizations where no notification is due.
             fleet = defaultdict(list)
