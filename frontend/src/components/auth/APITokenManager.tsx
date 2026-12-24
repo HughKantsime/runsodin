@@ -1,3 +1,4 @@
+import en from '../../i18n/en.json'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import PageState from '../ui/PageState'
@@ -66,23 +67,28 @@ function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boo
   const { t, formatLocale } = useTranslation()
   const { tier } = useLicense()
   const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState('')
   const drop = token.drop
   if (!drop) return null
-  if (tier === 'education' || token.arrival === 'education') return <p>{t('drop.education')}</p>
-  if (expired) return null
-  if (!drop.available) return <p>{t('drop.off')}</p>
+  const education = tier === 'education' || token.arrival === 'education'
+  const stopped = education || expired || !drop.available
+  const explanation = education ? t('drop.education') : expired ? null : t('drop.off')
+  if (stopped && !drop.enabled) return explanation && <p>{explanation}</p>
 
   const save = async (enabled: boolean, hold: boolean) => {
     setSaving(true)
-    setFailed(false)
+    setFailure('')
     try {
       await apiTokens.dropFolder(token.id, enabled, hold)
       await refresh()
-    } catch { setFailed(true) }
+    } catch (error) {
+      const unsupported = error instanceof Error && 'detail' in error && error.detail === en['drop.unsupported']
+      setFailure(unsupported ? t('drop.unsupported') : t('drop.failed'))
+    }
     finally { setSaving(false) }
   }
   const result = drop.last_result === 'slicer.refused' ? t('drop.refused')
+    : drop.last_result === 'slicer.changed_after_pickup' ? t('drop.changed')
     : drop.last_result === 'slicer.queued' ? t('drop.queued') : t('drop.stored')
   return (
     <fieldset className="min-w-0 space-y-2" disabled={saving}>
@@ -93,8 +99,10 @@ function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boo
         {t('drop.title')}
       </label>
       <p id={`drop-warning-${token.id}`}>{t('drop.warning')}</p>
-      {drop.enabled && <>
+      {stopped && explanation && <p>{explanation}</p>}
+      {drop.enabled && !stopped && <>
         <p>{t('drop.path')} <code className="select-all break-all">{drop.path}</code></p>
+        {drop.checked === false && <p>{t('drop.unchecked')}</p>}
         {drop.warning && <p role="alert" className="text-[var(--brand-text-primary)]">{t('drop.missing')}</p>}
         {token.arrival === 'queue' && <label className="flex flex-wrap items-center gap-2">
           {t('drop.onArrival')}
@@ -110,7 +118,7 @@ function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boo
         </div>
       </>}
       {saving && <p role="status">{t('common.saving')}</p>}
-      {failed && <p role="alert">{t('drop.failed')}</p>}
+      {failure && <p role="alert">{failure}</p>}
     </fieldset>
   )
 }

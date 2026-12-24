@@ -785,6 +785,12 @@ _cache_failures = 0
 _cache_file_identity = None
 
 
+def cached_license_tier():
+    """Display hint only. Admission always checks the current license."""
+    cached = _cached_license
+    return cached.tier if cached is not None else None
+
+
 def get_license(*, persist_clock=True) -> LicenseInfo:
     """Bounded local cache: metadata <=1s, content <=30s, errors 1/5/15/30s."""
     global _cached_license, _cached_mtime, _cached_identity

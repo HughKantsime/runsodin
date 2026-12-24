@@ -286,12 +286,15 @@ def validate_perimeter_access_token(token: str, db: Session, request=None) -> Op
 
 
 def api_token_expired(value):
-    if value is None:
+    """Mirror the scoped request path for local drop owners."""
+    if not value:
         return False
-    from core.db_compat import as_utc_datetime
     try:
-        return as_utc_datetime(value) <= datetime.now(timezone.utc)
-    except (ValueError, TypeError, OverflowError):
+        exp = datetime.fromisoformat(value) if isinstance(value, str) else value
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        return exp <= datetime.now(timezone.utc)
+    except Exception:
         return True
 
 
@@ -325,7 +328,18 @@ def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slice
     matched_candidate = None
     for candidate in candidates:
         byte_match = verify_password(api_key, candidate.token_hash)
-        usable = not candidate.expires_at or not api_token_expired(candidate.expires_at)
+        expired = False
+        if candidate.expires_at:
+            try:
+                raw = candidate.expires_at
+                exp = datetime.fromisoformat(raw) if isinstance(raw, str) else raw
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                expired = exp <= datetime.now(timezone.utc)
+            except Exception:
+                # Invalid stored expiry cannot establish usable credentials.
+                expired = True
+        usable = not expired
         if byte_match and usable and matched_candidate is None:
             matched_candidate = candidate
     if matched_candidate is None:

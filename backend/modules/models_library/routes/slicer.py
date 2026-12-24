@@ -301,16 +301,15 @@ async def receive(request, db, *, upload, drop=None):
                     queue_error = exc  # Keep the library file if scheduling alone failed.
 
             stored = await store_print_file(file, None, actor, db, required_scope=SLICER_SCOPE,
-                                            stage_job=stage_job if mode == "queue" else None)
+                                            stage_job=stage_job if mode == "queue" else None,
+                                            before_commit=drop.check if drop is not None else None)
             if queue_error is not None:
                 raise queue_error
+            if drop is not None:
+                drop.file_id = stored["id"]
+                drop.job_id = schedule.get("job_id")
             if alert_plan is not None:
                 from modules.notifications.services import deliver_staged_alert
-                if drop is not None:
-                    from core.itar import is_itar_mode
-                    if is_itar_mode():
-                        from dataclasses import replace
-                        alert_plan = replace(alert_plan, suppress_external=True)
                 await run_in_threadpool(deliver_staged_alert, db, alert_plan)
             location = "/models?" + urlencode({"q": stored["model_name"]})
         response = {"done": True, "files": {"local": {"name": file.filename}}}

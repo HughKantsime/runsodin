@@ -100,8 +100,9 @@ interface SlicerDestination {
     hold: boolean;
     path: string | null;
     warning: boolean;
+    checked?: boolean;
     last_at?: string;
-    last_result?: 'slicer.queued' | 'slicer.stored' | 'slicer.refused';
+    last_result?: 'slicer.queued' | 'slicer.stored' | 'slicer.refused' | 'slicer.changed_after_pickup';
   };
   arrival?: SlicerArrival;
   printer_id?: number | null;

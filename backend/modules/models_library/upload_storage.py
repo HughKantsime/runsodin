@@ -36,6 +36,9 @@ def _fresh_upload_actor(db, principal, required_scope="write:models"):
     if (not row or not row.is_active or row.role != principal.get("role")
             or row.group_id != principal.get("group_id")):
         raise HTTPException(status_code=403, detail="Account changed; authenticate again before uploading")
+    if "_drop_folder" in principal:
+        from core.drop_folders import recheck_binding
+        recheck_binding(db, principal)
     fresh = dict(principal)
     if principal.get("_auth_kind") == "user_api_token":
         token = db.execute(text("SELECT user_id,scopes,expires_at FROM api_tokens WHERE id=:id"),
@@ -55,9 +58,6 @@ def _fresh_upload_actor(db, principal, required_scope="write:models"):
         fresh["_token_scopes"] = parse_token_scopes(token.scopes) or []
         if not token_scope_granted(fresh["_token_scopes"], required_scope):
             raise HTTPException(status_code=403, detail="Upload authorization is no longer available")
-    if "_drop_folder" in principal:
-        from core.drop_folders import recheck_binding
-        recheck_binding(db, principal)
     # Re-check the upload.upload permission against the fresh account row (the
     # role matrix is read again, so a change since the request began applies).
     from core.rbac import _check_token_scope, _is_platform_superadmin

@@ -452,7 +452,10 @@ Bootstrap and backup validation check the column definitions and unique index.
 
 The `drop_folders` switch in `system_config` defaults to off when absent.
 The migration creates no directories. Enabling a folder on a key creates it
-under `/data/dropbox` or the absolute path in `ODIN_DROP_ROOT`. The volume
+under `dropbox` in `ODIN_DATA_DIR` (default `/data`) or the absolute path in
+`ODIN_DROP_ROOT`. ODIN does not create the data folder. The volume
 must support directory locks, atomic renames and hard links. Restoring a
 database does not restore the folder contents. Check folder permissions and
 any waiting files before enabling pickup on a restored installation.
+
+Use a folder ODIN owns on the local file system of its data volume. ODIN picks up a file after 15 seconds without changes. Each folder belongs to one ODIN installation.

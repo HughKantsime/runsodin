@@ -210,3 +210,32 @@ it.each(['education', 'library'])('explains unavailable pickup for %s', async ar
   expect(await screen.findByText(arrival === 'education' ? /which student/ : /administrator can turn on/)).toBeVisible()
   expect(screen.queryByRole('checkbox', { name: 'Drop folder' })).toBeNull()
 })
+
+it('shows a pending folder check and a changed pickup without reporting a successful upload', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'queue', scopes: ['submit:slicer'],
+    drop: { available: true, enabled: true, checked: false, warning: false,
+      last_at: '2026-12-24T12:00:00Z', last_result: 'slicer.changed_after_pickup' } }] as any)
+  render(<APITokenManager />)
+  expect(await screen.findByText('Folder not checked yet.')).toBeVisible()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByText(/Last pickup.*File changed/)).toBeVisible()
+})
+
+it('lets the owner turn off a stopped folder without editing its destination', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'queue', scopes: ['submit:slicer'],
+    expires_at: '2000-01-01T00:00:00Z', drop: { available: false, enabled: true, hold: true } }] as any)
+  render(<APITokenManager />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Drop folder' }))
+  expect(apiTokens.dropFolder).toHaveBeenCalledWith(7, false, true)
+  expect(screen.queryByRole('combobox', { name: 'New jobs' })).toBeNull()
+})
+
+it('explains when the file system cannot support a drop folder', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'library', scopes: ['submit:slicer'],
+    drop: { available: true, enabled: false, hold: true } }] as any)
+  const detail = "This folder's file system cannot be used for drop folders. Use a folder on ODIN's own data volume."
+  vi.mocked(apiTokens.dropFolder).mockRejectedValue(Object.assign(new Error(detail), { detail }))
+  render(<APITokenManager />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Drop folder' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+})

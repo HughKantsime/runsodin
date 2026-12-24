@@ -701,9 +701,10 @@ class TestEveryCallSiteCommitsAfter:
                 # test proves persistence and rollback at BOTH entrypoints.
                 has_commit = True
             if not has_commit:
-                from tests.test_contracts.slicer_audit_atomicity import MODEL, SOURCES, TOKENS, slicer_audits_are_atomic
+                from tests.test_contracts.slicer_audit_atomicity import FILES as SLICER_FILES, MODEL, SOURCES, TOKENS, slicer_audits_are_atomic
                 if (py.relative_to(BACKEND_DIR).as_posix(), fn_name) in {
                     (MODEL, 'stage_model_schedule'), (TOKENS, 'audit'),
+                    (SLICER_FILES, 'store_print_file'), (SLICER_FILES, 'persist_upload'),
                 }:
                     has_commit = slicer_audits_are_atomic({p: (BACKEND_DIR / p).read_text() for p in SOURCES})
             if not has_commit:
@@ -945,10 +946,14 @@ def test_rfid_correction_audit_protocol_rejects_merge_caller_in_another_module(o
      "stage_model_schedule(db, model_id, printer_id, options, current_user)\n    db.commit()",
      "stage_model_schedule(db, model_id, printer_id, options, current_user)"),
     ("modules/models_library/routes/print_files.py",
-     "db.flush()\n            commit_started = True\n            db.commit()",
-     "db.flush()"),
+     "commit_started = True\n        db.commit()", "commit_started = True"),
     ("modules/models_library/routes/print_files.py",
-     'stage_job(retained["id"], retained["model_id"], file_hash)\n                commit_started = True\n                db.commit()',
+     "stage_job(file_id, model_id, file_hash)\n            commit_upload(current_user, file_id)",
+     "stage_job(file_id, model_id, file_hash)"),
+    ("modules/models_library/routes/print_files.py",
+     "if before_commit is not None:\n            before_commit()", "pass"),
+    ("modules/models_library/routes/print_files.py",
+     'stage_job(retained["id"], retained["model_id"], file_hash)\n                commit_upload(current_user, None)',
      'stage_job(retained["id"], retained["model_id"], file_hash)'),
     ("modules/models_library/routes/slicer.py", "with db.begin_nested():", "if True:"),
     ("modules/organizations/education_submission_service.py",

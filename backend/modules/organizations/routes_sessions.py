@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from typing import Annotated
-from modules.organizations.drop_folders import DropSettings, add_settings, configure
+from modules.organizations.drop_folders import DropSettings, add_settings, clear_health, configure
 from modules.organizations.session_schemas import QuotaUpdateRequest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -402,7 +402,6 @@ async def set_square_setup_grant(token_id: int, body: SquareSetupGrant,
 
 @router.delete("/tokens/{token_id}", tags=["API Tokens"], dependencies=[Depends(require_interactive_session())])
 async def revoke_api_token(token_id: int, current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    """Revoke (delete) an API token."""
     row = db.execute(text("SELECT * FROM api_tokens WHERE id = :id AND user_id = :uid"),
                      {"id": token_id, "uid": current_user["id"]}).fetchone()
     if not row:
@@ -415,6 +414,7 @@ async def revoke_api_token(token_id: int, current_user: dict = Depends(require_r
                 or (is_display(parse_token_scopes(row.scopes)) and target_user.group_id != current_user.get("group_id"))):
             raise HTTPException(status_code=403, detail="Cannot revoke tokens outside your group")
 
+    clear_health(db, row._mapping.get("drop_folder"))
     db.execute(text("DELETE FROM api_tokens WHERE id = :id"), {"id": token_id})
     if is_display(parse_token_scopes(row.scopes)):
         log_audit(db, "display_link_revoked", "api_token", token_id, {"name": row.name})
