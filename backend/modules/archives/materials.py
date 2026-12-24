@@ -27,7 +27,8 @@ def _display_filament(row, entries, evidence):
     stored = row.get('filament_used_grams')
     if row.get('status') != 'completed' or stored is None:
         return
-    if len(entries) == 1 and entries[0].get('quantity_provenance') == 'sliced_confirmed':
+    if len(entries) == 1 and (entries[0].get('quantity_provenance') == 'sliced_confirmed'
+                              or 'grams_recorded' in entries[0] and 'measured_grams' in entries[0]):
         row['ams_grams'] = entries[0].get('measured_grams')
         return
     # New accounted prints store the sliced sum on the archive. Only the

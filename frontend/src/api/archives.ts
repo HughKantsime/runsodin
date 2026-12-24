@@ -2,6 +2,7 @@ import { RequestFallback } from '../i18n/requestError'
 import { fetchAPI, downloadBlob, downloadBlobWithHeaders } from './client'
 import type {
   Archive,
+  CorrectionPreview, CorrectionResult,
   SettlementQueue, SettlementPreview, FilamentSettlement, AccountingSummary,
   ArchiveUpdate,
   ArchiveListParams,
@@ -30,6 +31,11 @@ export const archives = {
     const q = new URLSearchParams(); spoolIds.forEach(id => q.append('spool_id', String(id)))
     return fetchAPI(`/archives/${id}/filament-settlement?${q}`)
   },
+  filamentCorrection: (id: number): Promise<CorrectionPreview> => fetchAPI(`/archives/${id}/filament-correction`),
+  correctFilament: (id: number, data: { spools: { spool_id: number; grams_used: number }[]; note: string }): Promise<CorrectionResult> =>
+    fetchAPI(`/archives/${id}/correct-filament`, { method: 'POST', body: JSON.stringify(data) }),
+  undoFilamentCorrection: (id: number): Promise<CorrectionResult> =>
+    fetchAPI(`/archives/${id}/undo-filament-correction`, { method: 'POST' }),
   settleFilament: (id: number, data: FilamentSettlement): Promise<{ deductions: { spool_id: number; remaining_unknown: boolean }[] }> => fetchAPI(`/archives/${id}/settle-filament`, { method: 'POST', body: JSON.stringify(data) }),
   list: (params: ArchiveListParams = {}): Promise<PaginatedResponse<Archive> & { farm_timezone?: string }> => {
     const q = new URLSearchParams()

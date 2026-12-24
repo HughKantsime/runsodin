@@ -1,4 +1,4 @@
-"""Append-only usage can arrive from archive accounting after terminal capture."""
+"""Usage can arrive from archive accounting after terminal capture."""
 from core.print_attempts import bound_print_attempt, sqlalchemy_runner, moment, attempt_starts
 
 
@@ -36,6 +36,15 @@ def rendered_usage(db, job, snapshot):
     evidence and never rewrite that digest or the signed capture-time snapshot.
     """
     captured = {u['id']:u for u in snapshot.get('filament', [])}
+    # Overlay only standing corrections to the captured charge, never a
+    # replacement row that happens to reuse the same SQLite ID.
+    from core.traceability import rows
+    for change in rows(db, """SELECT c.usage_id,c.print_job_id,c.grams_corrected
+            FROM filament_corrections c JOIN spool_usage u ON u.id=c.usage_id
+            WHERE u.job_id=:id AND c.undone_at IS NULL""", id=job['id']):
+        item = captured.get(change['usage_id'])
+        if item and item.get('print_job_id') == change['print_job_id']:
+            captured[change['usage_id']] = dict(item, weight_used_g=change['grams_corrected'])
     for usage in attempt_usage(db, job, snapshot['attempt'], None, bound_only=True):
         if usage['id'] in captured:
             continue

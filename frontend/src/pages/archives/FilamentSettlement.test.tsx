@@ -7,7 +7,7 @@ import { archives, spools } from '../../api'
 import type { Archive, SettlementPreview } from '../../types'
 const permissions = vi.hoisted(() => ({ allowed: true }))
 vi.mock('../../permissions', () => ({ canDo: () => permissions.allowed }))
-vi.mock('../../api', () => ({ archives: { settlementPreview: vi.fn(), settleFilament: vi.fn(), get: vi.fn() }, spools: { list: vi.fn() } }))
+vi.mock('../../api', () => ({ archives: { filamentCorrection: vi.fn(async () => ({ spools: [] })), settlementPreview: vi.fn(), settleFilament: vi.fn(), get: vi.fn() }, spools: { list: vi.fn() } }))
 const cause = { code: 'no_bound_spool', title: 'No spool was bound to the slot this print used', next_step: 'Bind spools on the Printers page; settle this print' }
 const item = { id: 1, accounting_state: 'unresolved', settleable: true, accounting_cause: cause } as Archive
 let data: SettlementPreview

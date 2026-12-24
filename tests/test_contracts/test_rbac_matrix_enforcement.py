@@ -195,6 +195,7 @@ def settlement_request(user):
 
 # key -> builder(user) returning (method, path, request kwargs) for one fresh call
 CASES = {
+    "archives.correct_filament": lambda u: ("get", settlement_request(u)[1].replace("settle-filament", "filament-correction"), {}),
     "archives.settle_filament": settlement_request,
     "education.training_read": lambda u: training_request(u, 'read'),
     "education.training_manage": lambda u: training_request(u, 'manage'),

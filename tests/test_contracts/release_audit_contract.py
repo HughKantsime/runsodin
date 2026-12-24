@@ -29,6 +29,9 @@ PROTOCOLS = {
     (BIOMETRIC, '_audit'): {BIOMETRIC: ('_audit', {'_retry'})},
     (RECOVERY, '_run'): {RECOVERY: ('_run', {'main'})},
     (STARTUP, '_check_signing_secret'): {STARTUP: ('log_audit', {'_check_signing_secret'})},
+    ('modules/archives/filament_correction.py', 'change'): {
+        'modules/archives/routes/filament_correction.py': ('change', {'_save'}),
+    },
     ('modules/archives/filament_settlement.py', 'settle'): {
         'modules/archives/routes/filament_settlement.py': ('settle', {'settle_filament'}),
     },

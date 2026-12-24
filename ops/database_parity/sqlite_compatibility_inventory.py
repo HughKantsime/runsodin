@@ -78,6 +78,7 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/core/schema/migrations/068_maintenance_intervals.py": (
         "sqlite-provider-only", "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs."),
     "backend/core/schema/migrations/051_roster_sync.py": ("sqlite-provider-only", "SQLite writer promotion is dialect guarded; PostgreSQL follows D2 temporary shape validation after retained memberships and classes."),
+    "backend/core/schema/migrations/112_filament_corrections.py": ("sqlite-provider-only", "SQLite checks the correction table and partial index in sqlite_master."),
     "backend/core/schema/migrations/111_traceability_fields.py": ("sqlite-provider-only", "SQLite validates the literal table definitions in sqlite_master. PostgreSQL compares reflected native constraints."),
     "backend/core/schema/migrations/052_traceability.py": ("sqlite-provider-only", "Dialect-guarded SQLite PRAGMA verifies enforced foreign-key delete actions; PostgreSQL uses native reflection."),
     "backend/core/schema/migrations/055_controlled_history.py": (

@@ -66,7 +66,7 @@ const ACTION_GROUPS = [
   { label: 'Printers', actions: ['printers.answer_restart_question', 'printers.dispatch_recovery', 'printers.power_attest', 'printers.add', 'printers.edit', 'printers.delete', 'printers.slots', 'printers.reorder', 'printers.plug'] },
   { label: 'Models', actions: ['models.plates', 'models.create', 'models.edit', 'models.delete'] },
   { label: 'Spools', actions: ['spools.edit', 'spools.delete'] },
-  { label: 'Archives', actions: ['archives.settle_filament'] },
+  { label: 'Archives', actions: ['archives.settle_filament', 'archives.correct_filament'] },
   { label: 'Orders', actions: ['orders.create', 'orders.edit', 'orders.delete', 'orders.ship', 'orders.shopify_manage'] },
   { label: 'Products', actions: ['products.create', 'products.edit', 'products.delete'] },
   { label: 'Other', actions: ['timeline.move', 'upload.upload', 'upload.schedule', 'upload.delete', 'maintenance.log', 'maintenance.tasks', 'alerts.read', 'settings.edit'] },
@@ -176,6 +176,7 @@ export function formatName(key: string, t: Translate) {
     case 'models.delete': return t('common.delete')
     case 'spools.edit': return t('common.edit')
     case 'spools.delete': return t('common.delete')
+    case 'archives.correct_filament': return t('archive.correct_filament')
     case 'archives.settle_filament': return t('archive.settle_filament')
     case 'orders.create': return t('common.create')
     case 'orders.edit': return t('common.edit')

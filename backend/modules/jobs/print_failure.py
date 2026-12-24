@@ -280,8 +280,10 @@ def _load(db, identifier, user):
     return row, job, archives
 
 
-def _settled(db, row, job, archives, *, outcome=False, check_archives=True):
-    if not row['ended_at'] or (not outcome and row['status'] not in ('cancelled', 'failed')):
+def _settled(db, row, job, archives, *, outcome=False, check_archives=True, filament=False):
+    if filament and (not row['ended_at'] or row['status'] not in ('completed', 'cancelled', 'failed')):
+        fail('Finish this print before correcting its filament.')
+    if not row['ended_at'] or (not outcome and not filament and row['status'] not in ('cancelled', 'failed')):
         fail('Only a finished, cancelled print can be marked as failed.')
     if check_archives and not archives:
         fail('This print has no archive yet. Try again after its archive is recorded.')
@@ -318,10 +320,7 @@ def _write_archive(db, identifier, values, *, expected=None, print_id=None):
     return db.execute(text(statement), dict(values, id=identifier, expected=expected, print_id=print_id)).rowcount
 
 
-def change(db, identifier, user, body=None, *, outcome=False):
-    """Caller commits/rolls back the correction, provenance and audit together."""
-    if user.get('role') not in ('operator', 'admin'):
-        raise HTTPException(403, 'Only operators and administrators can correct a print.')
+def locked_print(db, identifier, user):
     connection = db.connection()
     if connection.dialect.name == 'sqlite' and not connection.connection.driver_connection.in_transaction:
         connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -340,6 +339,14 @@ def change(db, identifier, user, body=None, *, outcome=False):
     if linked_job != row['scheduled_job_id']:
         fail('The print linkage changed. Reload before correcting this print.')
     row, job, archives = _load(db, identifier, user)
+    return row, job, archives, parents
+
+
+def change(db, identifier, user, body=None, *, outcome=False):
+    """Caller commits/rolls back the correction, provenance and audit together."""
+    if user.get('role') not in ('operator', 'admin'):
+        raise HTTPException(403, 'Only operators and administrators can correct a print.')
+    row, job, archives, parents = locked_print(db, identifier, user)
     saved = record(db, identifier)
     if outcome:
         return _change_answer(db, row, job, archives, saved, user, body, parents)
