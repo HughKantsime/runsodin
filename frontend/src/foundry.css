@@ -179,10 +179,6 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   /* A divider keeps touching jobs separate without changing their scheduled width. */
   .f-lane-block::after { content: ''; position: absolute; inset: 0 0 0 auto; width: min(2px, 25%); background: #24231f; pointer-events: none; }
   .f-lane .f-lane-block[data-movable] { cursor: grab; user-select: none; }
-  /* Keep a pen stroke on the bar from turning into browser panning. */
-  @media (any-pointer: fine) {
-    .f-lane .f-lane-block[data-movable] { touch-action: none; }
-  }
   .f-lane .f-lane-block[data-movable]:active { cursor: grabbing; }
   .f-lane-preview { position: absolute; height: 48px; z-index: 3; pointer-events: none; background: #ab9ff266; box-shadow: inset 0 0 0 2px #c9c1f7; border-radius: 6px; }
   .f-lane-preview time { position: absolute; top: 50%; transform: translateY(-50%); padding: 4px 8px; border-radius: 4px; white-space: nowrap; font-size: 13px; color: #1b1a18; background: #c9c1f7; }

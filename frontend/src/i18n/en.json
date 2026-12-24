@@ -2609,6 +2609,7 @@
   "planner.printer_number": "Printer #{printer_id}",
   "planner.open_the_job_planner": "Open the job planner to plan further ahead.",
   "planner.drag_in_chart": "Drag jobs in the chart to change their time or printer.",
+  "planner.move_in_details": "Open the job details and choose Move to change the start time or printer.",
   "planner.drag_help": "Drag to change the start time or printer. Press Escape to cancel, or open job details and choose Move.",
   "planner.move_failed": "Move failed: {message}",
   "planner.previous_week": "Previous week",

@@ -2609,6 +2609,7 @@
   "planner.printer_number": "Impresora n.º {printer_id}",
   "planner.open_the_job_planner": "Abre el planificador de trabajos para planificar con más antelación.",
   "planner.drag_in_chart": "Arrastra los trabajos en el gráfico para cambiar la hora o la impresora.",
+  "planner.move_in_details": "Abre los detalles del trabajo y elige «Mover» para cambiar la hora de inicio o la impresora.",
   "planner.drag_help": "Arrastra el trabajo para cambiar la hora de inicio o la impresora. Pulsa Esc para cancelar o abre los detalles del trabajo y elige «Mover».",
   "planner.move_failed": "Error al mover: {message}",
   "planner.previous_week": "Semana anterior",

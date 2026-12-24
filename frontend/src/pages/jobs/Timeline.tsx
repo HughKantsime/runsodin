@@ -7,6 +7,7 @@ import ReservationLane from '../../components/jobs/ReservationLane'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryTimeline } from '../../components/foundry/ScheduleLane'
+import { useSupportsScheduleDrag } from '../../components/foundry/useScheduleDrag'
 import { displayName } from '../../utils/displayName'
 import { movableStatus, SLOT_MINUTES, timelineSlot, useTimelineMove } from '../../components/jobs/TimelineMove'
 import { useTimelineDetail } from '../../components/jobs/useTimelineDetail'
@@ -256,8 +257,9 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
 
 export default function Timeline() {
   const { t } = useTranslation()
+  const supportsDrag = useSupportsScheduleDrag()
   return useFoundry() ? <><FoundryTimeline /><details className="f-planning">
-    <summary>{canDo('timeline.move') && <span className="hidden md:inline">{t('planner.drag_in_chart')} </span>}{t('planner.open_the_job_planner')}</summary>
+    <summary>{canDo('timeline.move') && <span>{supportsDrag ? t('planner.drag_in_chart') : t('planner.move_in_details')} </span>}{t('planner.open_the_job_planner')}</summary>
     <ClassicTimeline />
   </details></> : <ClassicTimeline />
 }
