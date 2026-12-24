@@ -32,7 +32,12 @@ def reported_slot(slot):
         facts = [fact for fact in slots if fact.get('index') == slot.slot_number - 1]
         if len(facts) != 1 or facts[0].get('status') == 'empty':
             return None, None
-        return facts[0].get('type'), facts[0].get('color_hex')
+        fact = facts[0]
+        material = fact.get('type')
+        # An unusable report (e.g. a moving slot) can leave an older row in place.
+        if (printer.api_type == 'anycubic_lan' or fact.get('usable') is not True
+                or not isinstance(material, str) or not material or slot.edited_at is None):
+            return material, fact.get('color_hex')
     return getattr(slot.filament_type, 'value', slot.filament_type), slot.color_hex
 
 

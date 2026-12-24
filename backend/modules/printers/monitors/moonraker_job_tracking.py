@@ -381,7 +381,7 @@ class MoonrakerJobTracking:
 
     def _sync_filament_slots(self, slots):
         """Sync MMU/ACE gate data to filament_slots DB table."""
-        from modules.printers.monitors.moonraker_monitor import (engine, log, slot_filament_value, sql, text)
+        from modules.printers.monitors.moonraker_monitor import (engine, log, slot_filament_value, text)
         try:
             with engine.begin() as conn:
                 from core.interfaces.inventory_moves import inventory_moves
@@ -391,24 +391,36 @@ class MoonrakerJobTracking:
                     [s.gate + 1 for s in slots if getattr(s, 'gate_status', None) == 0])
                 for slot in slots:
                     slot_num = slot.gate + 1  # DB uses 1-based slot numbers
-                    material_key = (slot.material or "").upper()
-                    filament_type = slot_filament_value(material_key)
+                    label = slot.material or ""
                     color_hex = slot.color_hex[:6] if slot.color_hex else None
-                    color_name = slot.name or slot.material or None
+                    params = dict(pid=self.printer_id, sn=slot_num, label=label, hex=color_hex,
+                                  ft=slot_filament_value(label), col=slot.name or slot.material or None)
+                    existing = conn.execute(text(
+                        "SELECT id,reported_type,reported_color_hex,edited_at FROM filament_slots "
+                        "WHERE printer_id=:pid AND slot_number=:sn"), params).first()
+                    if not existing:
+                        conn.execute(text(
+                            "INSERT INTO filament_slots (printer_id,slot_number,filament_type,color,color_hex,"
+                            "reported_type,reported_color_hex,loaded_at) "
+                            "VALUES (:pid,:sn,:ft,:col,:hex,:label,:hex,CURRENT_TIMESTAMP)"), params)
+                        continue
 
-                    # Check if slot exists
-                    existing = conn.execute(
-                        text("SELECT id FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn"),
-                        {"pid": self.printer_id, "sn": slot_num}).fetchone()
-
-                    if existing:
-                        conn.execute(
-                            text(f"UPDATE filament_slots SET filament_type=:ft, color=:col, color_hex=:hex, loaded_at={sql.now()} WHERE id=:sid"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-                            {"ft": filament_type, "col": color_name, "hex": color_hex, "sid": existing[0]})
+                    params["sid"] = existing.id
+                    empty = getattr(slot, "gate_status", None) == 0 or label.upper() == "EMPTY"
+                    if (existing.edited_at is not None and not empty
+                            and (existing.reported_type, existing.reported_color_hex) == (label, color_hex)):
+                        conn.execute(text("UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP WHERE id=:sid"), params)
                     else:
-                        conn.execute(
-                            text(f"INSERT INTO filament_slots (printer_id, slot_number, filament_type, color, color_hex, loaded_at) VALUES (:pid, :sn, :ft, :col, :hex, {sql.now()})"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-                            {"pid": self.printer_id, "sn": slot_num, "ft": filament_type, "col": color_name, "hex": color_hex})
+                        params["empty"] = int(empty)
+                        # Decided again inside the write: a hand save that commits between the read
+                        # above and this statement is kept unless the report really changed.
+                        written = conn.execute(text(
+                            "UPDATE filament_slots SET filament_type=:ft,color=:col,color_hex=:hex,"
+                            "reported_type=:label,reported_color_hex=:hex,edited_at=NULL,loaded_at=CURRENT_TIMESTAMP "
+                            "WHERE id=:sid AND (edited_at IS NULL OR :empty=1 OR reported_type IS NULL "
+                            "OR reported_type<>:label OR COALESCE(reported_color_hex,'')<>COALESCE(:hex,''))"), params)
+                        if not written.rowcount:
+                            conn.execute(text("UPDATE filament_slots SET loaded_at=CURRENT_TIMESTAMP WHERE id=:sid"), params)
 
                 # Remove stale slots beyond current gate count
                 max_slot = len(slots)

@@ -28,16 +28,16 @@ def test_meter_schema(native_engine, upgrade, monkeypatch):
     if upgrade:
         with monkeypatch.context() as patch:
             patch.setattr(bootstrap, "apply_python_migration",
-                          lambda db, name: name not in (migration.__name__, "core.schema.migrations.108_system_alert_type", "core.schema.migrations.109_printer_pause_log") and apply_python_migration(db, name))
+                          lambda db, name: name not in (migration.__name__, "core.schema.migrations.108_system_alert_type", "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports") and apply_python_migration(db, name))
             patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE, "printer_pause_log"})
             patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
             patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, "printer_pause_log")
             patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, "printers")
             assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:106-printer-availability"
         seed()
-        assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:108-system-alert-type", "python:109-printer-pause-log"]
+        assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:108-system-alert-type", "python:109-printer-pause-log", "python:110-slot-reports"]
     else:
-        assert bootstrap.bootstrap_database(engine)["applied"][-4:-1] == [migration.MIGRATION_ID, "python:108-system-alert-type", "python:109-printer-pause-log"]
+        assert bootstrap.bootstrap_database(engine)["applied"][-5:-1] == [migration.MIGRATION_ID, "python:108-system-alert-type", "python:109-printer-pause-log", "python:110-slot-reports"]
         seed()
     assert bootstrap.bootstrap_database(engine)["applied"] == []
     with engine.begin() as db:

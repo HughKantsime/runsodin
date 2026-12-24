@@ -45,7 +45,7 @@ def bootstrap_before_108(engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(migration, "prepare_enum", lambda db: None)
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log") and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports") and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {"printer_pause_log"})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, "printer_pause_log")
         assert bootstrap.bootstrap_database(engine)["applied"][-2] == "python:107-plug-energy-source"
@@ -76,7 +76,7 @@ def test_restart_after_enum_commit_before_108(native_engine, monkeypatch):
         assert snapshot(db) == before
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports"]
     with engine.connect() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         after = snapshot(db)
@@ -117,7 +117,7 @@ def test_upgrade_and_repeat(native_engine, monkeypatch):
         before = snapshot(db)
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports"]
     with engine.begin() as db:
         migration.validate(db)
         after = snapshot(db)

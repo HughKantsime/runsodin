@@ -108,18 +108,34 @@ def sync_slots(printer_id, boxes):
         inventory_moves().observe_empty_slots(conn, printer_id,
             [s['slot_number'] for s in slots if s['material'] == 'EMPTY'])
         for slot in slots:
-            params = {'pid': printer_id, 'sn': slot['slot_number'], 'ft': slot_filament_value(slot['material']),
-                      'color': slot['material'] if slot['material'] != 'EMPTY' else None,
-                      'hex': slot['color_hex']}
-            existing = conn.execute(text('SELECT id FROM filament_slots WHERE printer_id=:pid AND slot_number=:sn'), params).first()
+            label = slot['material']
+            params = {'pid': printer_id, 'sn': slot['slot_number'], 'ft': slot_filament_value(label),
+                      'color': label if label != 'EMPTY' else None, 'label': label, 'hex': slot['color_hex']}
+            existing = conn.execute(text(
+                'SELECT reported_type,reported_color_hex,edited_at FROM filament_slots '
+                'WHERE printer_id=:pid AND slot_number=:sn'), params).first()
             if existing:
-                conn.execute(text("UPDATE filament_slots SET filament_type=:ft, color=:color, color_hex=CASE WHEN :ft='empty' THEN NULL ELSE COALESCE(:hex,color_hex) END WHERE printer_id=:pid AND slot_number=:sn"), params)
+                if (existing.edited_at is not None and label != 'EMPTY'
+                        and (existing.reported_type, existing.reported_color_hex) == (label, slot['color_hex'])):
+                    continue
+                conn.execute(text(
+                    "UPDATE filament_slots SET filament_type=:ft, color=:color, "
+                    "color_hex=CASE WHEN :ft='empty' THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
+                    "ELSE COALESCE(:hex,color_hex) END, "
+                    "reported_type=:label, reported_color_hex=:hex, edited_at=NULL "
+                    "WHERE printer_id=:pid AND slot_number=:sn "
+                    # Decided again inside the write: a hand save that commits between the read
+                    # above and this statement is kept unless the report really changed.
+                    "AND (edited_at IS NULL OR :ft='empty' OR reported_type IS NULL OR reported_type<>:label "
+                    "OR COALESCE(reported_color_hex,'')<>COALESCE(:hex,''))"), params)
             else:
                 slot_table = table('filament_slots', *(column(name) for name in
-                                   ('printer_id', 'slot_number', 'filament_type', 'color', 'color_hex', 'loaded_at')))
+                                   ('printer_id', 'slot_number', 'filament_type', 'color', 'color_hex',
+                                    'reported_type', 'reported_color_hex', 'loaded_at')))
                 conn.execute(slot_table.insert().values(
                     printer_id=params['pid'], slot_number=params['sn'], filament_type=params['ft'],
-                    color=params['color'], color_hex=params['hex'], loaded_at=func.now()))
+                    color=params['color'], color_hex=params['hex'], reported_type=label,
+                    reported_color_hex=params['hex'], loaded_at=func.now()))
         if slots:
             conn.execute(text('UPDATE printers SET slot_count=:count WHERE id=:pid'), {'count': max(s['slot_number'] for s in slots), 'pid': printer_id})
 
