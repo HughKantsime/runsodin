@@ -406,7 +406,8 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('jobForm.colors_required')}</label>
           <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('jobForm.colors_example')} />
         </div>
-        <JobStartFields key={job.id} notBefore={job.not_before} due={job.due_date} dueLabel={t('jobForm.due_date')} date={formData.due_date}
+        <JobStartFields key={job.id} jobId={!job.education_owned && ['pending', 'scheduled'].includes(job.status) ? job.id : undefined}
+          notBefore={job.not_before} due={job.due_date} dueLabel={t('jobForm.due_date')} date={formData.due_date}
           setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('common.notes')}</label>

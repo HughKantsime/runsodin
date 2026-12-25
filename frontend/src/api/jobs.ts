@@ -51,6 +51,18 @@ export function buildJobsQuery(status?: string | string[] | null, orgId: number 
   return text ? '?' + text : ''
 }
 
+export interface CheapestStart {
+  reason: 'not_waiting' | 'duration_unknown' | 'too_long' | 'no_tariff' | 'no_slack' | 'now_is_cheapest' | null
+  start: string | null
+  latest_start: string | null
+  hours: number | null
+  price_now: number | null
+  price_at_start: number | null
+  saving: number | null
+  watts: number | null
+  watts_source: 'circuit' | 'pricing' | null
+}
+
 export const jobs = {
   recentTerminal: (orgId: number | null = null): Promise<RecentTerminalJob[]> => fetchAPI('/jobs/recent-terminal' + (orgId != null ? '?org_id=' + orgId : '')),
   // onTotal receives the X-Total-Count header (null when the server sends none).
@@ -61,6 +73,7 @@ export const jobs = {
       onTotal(Number.isInteger(total) && total >= 0 ? total : null)
     } } : {}),
   get: (id: number): Promise<Job> => fetchAPI('/jobs/' + id),
+  cheapestStart: (id: number): Promise<CheapestStart> => fetchAPI(`/jobs/${id}/cheapest-start`, { cache: 'no-store' }),
   create: (data: JobCreate): Promise<Job> => fetchAPI('/jobs', { method: 'POST', body: JSON.stringify(data) }),
   update: (id: number, data: JobUpdate): Promise<Job> => fetchAPI('/jobs/' + id, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: number): Promise<void> => fetchAPI('/jobs/' + id, { method: 'DELETE' }),

@@ -1,7 +1,10 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import { useId, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { config } from '../../api'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { config, jobs } from '../../api'
+import { useLicense } from '../../LicenseContext'
+import { useMoney } from '../../contexts/DisplayCurrency'
+import Button from '../ui/Button'
 import { farmInstants, farmWallMinute, zoneShortName } from '../../utils/farmTime'
 import { parseServerDate } from '../../utils/shared'
 
@@ -37,12 +40,52 @@ function FarmTimeField({ label, stored }: { label: string; stored?: string | nul
   </div>
 }
 
-type Props = { notBefore?: string | null; due?: string | null; date: string; setDate: (date: string) => void; dueLabel: string }
+function CheapestStart({ jobId, onUse }: { jobId: number; onUse: (instant: string) => void }) {
+  const { t, locale } = useTranslation()
+  const money = useMoney()
+  const request = useMutation({ mutationFn: () => jobs.cheapestStart(jobId) })
+  const result = request.data
+  const start = result?.start
+  const settings = useQuery({ queryKey: ['config'], queryFn: () => config.get(), staleTime: 30000, enabled: !!start })
+  const zone = settings.data?.farm_timezone_effective?.zone
+  const time = start && zone && new Date(start).toLocaleString(locale, {
+    timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  })
+  const rate = (value: number | null) => money(value, t('common.unknown'), 'rate')
+  const reasons = {
+    no_tariff: t('jobTime.no_tariff'),
+    duration_unknown: t('jobTime.duration_unknown'),
+    now_is_cheapest: t('jobTime.now_is_cheapest'),
+    no_slack: t('jobTime.no_slack'),
+    too_long: t('jobTime.too_long'),
+    not_waiting: t('jobTime.not_waiting'),
+  }
+  return <div className="min-w-0 space-y-2 break-words text-sm">
+    <Button type="button" variant="secondary" className="min-h-11 max-w-full" loading={request.isPending}
+      onClick={() => request.mutate()}>{t('jobTime.find_cheapest')}</Button>
+    {request.isError && <p role="alert">{request.error.message || t('jobTime.search_failed')}</p>}
+    {start && !zone && !settings.isPending && <p role="alert">{t('jobTime.load_failed')}</p>}
+    <div role="status" className="space-y-1">
+      {result?.reason && <p>{reasons[result.reason]}</p>}
+      {result && time && <>
+        <p>{t('jobTime.cheapest', { time, price: rate(result.price_at_start), now: rate(result.price_now) })}</p>
+        {result.saving != null && result.saving >= .01 && <p>{t('jobTime.saving', { saving: money(result.saving) })}</p>}
+        <p className="text-[var(--brand-text-muted)]">{t('jobTime.earliest')}</p>
+      </>}
+    </div>
+    {start && time && <Button type="button" variant="secondary" className="min-h-11 max-w-full"
+      onClick={() => onUse(start)}>{t('jobTime.use_time')}</Button>}
+  </div>
+}
 
-export function JobStartFields({ notBefore, due, date, setDate, dueLabel }: Props) {
+type Props = { jobId?: number; notBefore?: string | null; due?: string | null; date: string; setDate: (date: string) => void; dueLabel: string }
+
+export function JobStartFields({ jobId, notBefore, due, date, setDate, dueLabel }: Props) {
   const { t } = useTranslation()
+  const licensed = useLicense().hasFeature('auto_planning')
   const dueId = useId()
   const [mode, setMode] = useState(notBefore ? 'after' : 'soon')
+  const [applied, setApplied] = useState({ instant: notBefore, revision: 0 })
   return <fieldset className="min-w-0 space-y-2">
     <legend>{t('jobTime.start')}</legend>
     <label className="block"><span className="sr-only">{t('jobTime.start_preference')}</span>
@@ -52,8 +95,12 @@ export function JobStartFields({ notBefore, due, date, setDate, dueLabel }: Prop
         <option value="finish">{t('jobTime.finish_by')}</option>
       </select>
     </label>
-    {mode !== 'soon' && <FarmTimeField key={mode} label={mode === 'after' ? t('jobTime.not_before') : t('jobTime.finish_by')}
-      stored={mode === 'after' ? notBefore : due} />}
+    {mode !== 'soon' && <FarmTimeField key={mode + applied.revision} label={mode === 'after' ? t('jobTime.not_before') : t('jobTime.finish_by')}
+      stored={mode === 'after' ? applied.instant : due} />}
+    {jobId != null && licensed && <CheapestStart jobId={jobId} onUse={instant => {
+      setMode('after')
+      setApplied(previous => ({ instant, revision: previous.revision + 1 }))
+    }} />}
     {mode === 'finish' ? <label className="flex min-h-[44px] items-center gap-2">
       <input type="checkbox" name="holdStart" /> {t('jobTime.hold')}
     </label> : <div>
