@@ -329,6 +329,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ### 5.2 Library Management
 - Search by name or material
+- When exactly one library file matches a print started at the printer by name, the job shows that file and explains that ODIN did not see the file that printed.
 - Favorites (star frequently-used models)
 - Stat cards: total models, total print hours, most-printed
 - Schedule a job, edit metadata, delete from any model

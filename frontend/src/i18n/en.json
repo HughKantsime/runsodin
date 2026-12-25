@@ -631,6 +631,7 @@
   "jobs.showing_tab_other": "Showing {shown} on this tab ({loaded} of {total} jobs loaded)",
   "jobs.showing_tab_many": "Showing {shown} on this tab ({loaded} of {total} jobs loaded)",
   "jobs.more": "Load more",
+  "jobs.name_match": "Matched to {file} by name. ODIN did not see the file that printed.",
   "jobs.missing": "Job {id} was not found, or you cannot see it.",
   "jobs.rack": "Checking rack slots…",
   "jobs.no_preview": "Slot preview unavailable.",

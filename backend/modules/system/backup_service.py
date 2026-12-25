@@ -159,7 +159,7 @@ from modules.system.sqlite_backup_guards import (
     _PURCHASE_COLUMNS,
     _ORIGIN_COLUMNS,
     _POWER_COLUMNS,
-    _required_sqlite_guards, validate_archive_copies, validate_delivery_queue, validate_library_folders, validate_printer_tables, validate_removal_confirmations, validate_traceability_fields, validate_filament_corrections, validate_plate_plans, validate_ams_trays, validate_drop_folders
+    _required_sqlite_guards, validate_archive_copies, validate_delivery_queue, validate_library_folders, validate_printer_tables, validate_removal_confirmations, validate_traceability_fields, validate_filament_corrections, validate_plate_plans, validate_ams_trays, validate_drop_folders, validate_job_name_match
 )
 
 
@@ -215,6 +215,7 @@ def validate_database(path: Path) -> dict[str, object]:
             validate_plate_plans(connection, all_columns)
             validate_ams_trays(connection, all_columns)
             validate_drop_folders(connection, all_columns)
+            validate_job_name_match(connection, all_columns)
             validate_removal_confirmations(connection, all_columns)
             for table, required_columns in REQUIRED_COLUMNS.items():
                 columns = {

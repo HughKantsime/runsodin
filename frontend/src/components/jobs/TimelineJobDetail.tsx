@@ -20,6 +20,7 @@ import { useLicense } from '../../LicenseContext'
 import { serialSequences } from '../../api/serialSequences'
 import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
+import JobNameMatch from './JobNameMatch'
 import FilePrintRecord from './FilePrintRecord'
 import ManualRun from './ManualRun'
 import JobNoStart from './JobNoStart'
@@ -93,6 +94,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
         <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
           printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
       )}
+      {job.name_match && <JobNameMatch match={job.name_match} />}
       <FilePrintRecord record={job.file_print_record} showPrinter={job.printer_id === block.printer_id} />
       {job.hold && ['pending', 'scheduled'].includes(job.status)
         ? <p className="text-sm">{t('waiting.hold')}</p>

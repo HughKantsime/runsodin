@@ -23,7 +23,7 @@ def through_110(engine, monkeypatch):
         skip_114(patch)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'api_tokens')
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (migration.__name__, following.__name__, plans.__name__, 'core.schema.migrations.115_drop_folders') and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, following.__name__, plans.__name__, 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match') and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - migration.DDL.keys() - {following.TABLE, plans.TABLE})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, plans.TABLE)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, following.TABLE)
@@ -44,9 +44,9 @@ def test_fresh_and_upgrade(native_engine, monkeypatch, upgrade):
             shapes = [previous._shape(db, name) for name in previous.DDL]
     first = bootstrap.bootstrap_database(native_engine)
     if upgrade:
-        assert first['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders']
+        assert first['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match']
     else:
-        assert first['applied'][-6:] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'orm-baseline:1']
+        assert first['applied'][-7:] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'orm-baseline:1']
     with native_engine.begin() as db:
         previous.validate(db)
         migration.apply(db)
@@ -75,7 +75,7 @@ def test_interrupted_upgrade(native_engine, monkeypatch):
     with native_engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not migration.DDL.keys() & set(inspect(db).get_table_names())
-    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders']
+    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, following.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match']
 
 
 @both

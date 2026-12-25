@@ -631,6 +631,7 @@
   "jobs.showing_tab_other": "In questa scheda: {shown} (lavori caricati: {loaded} su {total})",
   "jobs.showing_tab_many": "In questa scheda: {shown} (lavori caricati: {loaded} su {total})",
   "jobs.more": "Carica altri",
+  "jobs.name_match": "Il nome corrisponde a {file}. ODIN non ha visto il file che è stato stampato.",
   "jobs.missing": "Lavoro {id} non trovato o non visibile.",
   "jobs.rack": "Controllo degli slot della rastrelliera…",
   "jobs.no_preview": "Anteprima slot non disponibile.",

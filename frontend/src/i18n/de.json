@@ -631,6 +631,7 @@
   "jobs.showing_tab_other": "Hier angezeigt: {shown} ({loaded} von {total} Jobs geladen)",
   "jobs.showing_tab_many": "Hier angezeigt: {shown} ({loaded} von {total} Jobs geladen)",
   "jobs.more": "Mehr laden",
+  "jobs.name_match": "Der Name stimmt mit {file} überein. ODIN hat die tatsächlich gedruckte Datei nicht gesehen.",
   "jobs.missing": "Job {id} wurde nicht gefunden oder ist nicht sichtbar.",
   "jobs.rack": "Steckplätze im Rack werden geprüft…",
   "jobs.no_preview": "Steckplatzvorschau nicht verfügbar.",

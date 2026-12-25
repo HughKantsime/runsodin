@@ -459,3 +459,7 @@ database does not restore the folder contents. Check folder permissions and
 any waiting files before enabling pickup on a restored installation.
 
 Use a folder ODIN owns on the local file system of its data volume. ODIN picks up a file after 15 seconds without changes. Each folder belongs to one ODIN installation.
+
+## Job name matches (116)
+
+`python:116-job-name-match` adds the nullable integer `jobs.name_matched_file_id` on SQLite and PostgreSQL. Existing jobs keep a null value. This optional reference has no foreign key. Deleting the file hides the match. Dispatch, repeat printing and accounting continue to use the existing file references.

@@ -23,7 +23,7 @@
     "frontend/src/components/inventory/SpoolmanLinkConflicts.tsx": "e140e3be12702ea36f48fd4a4816a1e7a6d0fb7b8998d87d344e8072495aae62",
     "frontend/src/components/inventory/StockReliability.tsx": "84ad66cac285f05b9cca39a3411417b9f56c84e9dfbcd4ee36514a0c9d50daef",
     "frontend/src/components/jobs/RecentlyCompleted.tsx": "fb717932406a705a231a070230531fba56a04e016eb7c92bf43a10184e3f18ca",
-    "frontend/src/components/jobs/TimelineJobDetail.tsx": "1f42dfec53deea8b4141c59e25254e679e37cc127f8fefd69726c18266f761ab",
+    "frontend/src/components/jobs/TimelineJobDetail.tsx": "5fa9d8d722b135a02f6192055905dd3cb81b34e4854ac46dc5cdb4cbc154a279",
     "frontend/src/components/notifications/AlertBell.tsx": "092ff2477a890cd57d1f7385e0be15bde3db81e49612424baea965a240e90abe",
     "frontend/src/components/orders/OrderTable.tsx": "571250b841df7655a59060e4b97e655103a8a64268d5e62df7d42c00c0df0637",
     "frontend/src/components/printers/AmsEnvironmentChart.tsx": "ac8652d18afca898b787631942d0d50f0995d3db0bb929c57635c99b88cde387",

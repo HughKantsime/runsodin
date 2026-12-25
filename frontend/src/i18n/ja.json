@@ -631,6 +631,7 @@
   "jobs.showing_tab_other": "このタブに {shown} 件表示（全 {total} 件中 {loaded} 件取得済み）",
   "jobs.showing_tab_many": "このタブに {shown} 件表示（全 {total} 件中 {loaded} 件取得済み）",
   "jobs.more": "さらに読み込む",
+  "jobs.name_match": "名前が {file} と一致しました。ODIN は実際に印刷されたファイルを確認していません。",
   "jobs.missing": "ジョブ {id} が見つからないか、閲覧権限がありません。",
   "jobs.rack": "ラックのスロットを確認中…",
   "jobs.no_preview": "スロットをプレビューできません。",

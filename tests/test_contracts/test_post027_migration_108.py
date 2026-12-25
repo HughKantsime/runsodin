@@ -48,7 +48,7 @@ def bootstrap_before_108(engine, monkeypatch):
         skip_114(patch)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'api_tokens')
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders') and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match') and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {"printer_pause_log"})
         field_tables = {"traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)
@@ -83,7 +83,7 @@ def test_restart_after_enum_commit_before_108(native_engine, monkeypatch):
         assert snapshot(db) == before
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match"]
     with engine.connect() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         after = snapshot(db)
@@ -124,7 +124,7 @@ def test_upgrade_and_repeat(native_engine, monkeypatch):
         before = snapshot(db)
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match"]
     with engine.begin() as db:
         migration.validate(db)
         after = snapshot(db)

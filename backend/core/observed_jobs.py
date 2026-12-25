@@ -1,10 +1,13 @@
 """Identify running prints and link observed print ends to history jobs."""
+import json
+import re
+
 from sqlalchemy import text
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.db_compat import as_utc_datetime
 from core.dispatch_observation_executor import TransactionView
-from core.display_names import observed_item_name
+from core.display_names import filename_stem, observed_item_name
 from core.interfaces.education_policy import is_education_reserved_filename
 from core.job_identity import insert_job
 from core.tenancy_mode import install_has_organizations
@@ -46,6 +49,84 @@ def confirmed_print_name(conn, printer_id, physical_job_id, reported_name):
     return row.filename or row.job_name or "Unknown"
 
 
+# Mirror file ownership and generic model admission, including aliases of an
+# Education upload and models whose primary file belongs to a submission.
+_LIBRARY_FILE = """
+    FROM print_files f LEFT JOIN models m ON m.id=f.model_id
+    WHERE f.blob_state='present'
+      AND NOT EXISTS (SELECT 1 FROM education_upload_operations o WHERE o.final_path=f.stored_path)
+      AND NOT EXISTS (SELECT 1 FROM education_submissions s
+                      WHERE s.print_file_id=f.id OR s.model_id=f.model_id OR s.print_file_id=m.print_file_id)
+"""
+
+
+def _match_library_name(db, job_id, org_id, name, filename):
+    from core.controlled_parts import file_visibility
+    from core.restart_questions import reserved_name
+
+    stems = []
+    for value, is_path in ((name, False), (filename, True)):
+        stem = filename_stem(value).casefold()
+        if not stem or reserved_name(value) or reserved_name(stem):
+            continue
+        if (is_path and value.replace('\\', '/').casefold().startswith('metadata/')
+                and re.fullmatch(r'plate_[0-9]+', stem)):
+            continue
+        stems.append(stem)
+    if not stems:
+        return
+
+    # No audience membership means every controlled file (including shared
+    # paths and job marks) is excluded, in the same query as the name lookup.
+    visible, params = file_visibility(None, 'f.id')
+    # SQL lower() cannot reproduce Python casefold(). Keep paths and non-ASCII
+    # names for the exact check too, even for ASCII input such as STRASSE.
+    if db.dialect.name == 'sqlite':
+        unusual = 'f.filename GLOB :special OR f.original_filename GLOB :special'
+        params['special'] = '*[^a-zA-Z0-9 ._()-]*'
+    else:
+        unusual = 'f.filename ~ :special OR f.original_filename ~ :special'
+        params['special'] = '[^a-zA-Z0-9 ._()-]'
+    prefixes = [s.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%' for s in stems]
+    params.update(org=org_id, first=prefixes[0], last=prefixes[-1])
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed predicates and trusted file_visibility SQL, all values bound
+    rows = db.execute(text('SELECT f.id,f.filename,f.original_filename ' + _LIBRARY_FILE + """
+        AND (f.org_id=:org OR f.org_id IS NULL)
+        AND (lower(ltrim(f.filename)) LIKE :first ESCAPE '!' OR lower(ltrim(f.filename)) LIKE :last ESCAPE '!'
+          OR lower(ltrim(f.original_filename)) LIKE :first ESCAPE '!'
+          OR lower(ltrim(f.original_filename)) LIKE :last ESCAPE '!'
+          OR """ + unusual + ') AND (' + visible + ')'), params)
+    matches = [fid for fid, current, original in rows
+               if any(filename_stem(value).casefold() in stems for value in (current, original))]
+    if len(matches) != 1:
+        return
+    db.execute(text('UPDATE jobs SET name_matched_file_id=:file WHERE id=:job'),
+               {'file': matches[0], 'job': job_id})
+    db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
+                    "VALUES('job.library_name_matched','job',:job,:details)"),
+               {'job': job_id, 'details': json.dumps({'job_id': job_id, 'file_id': matches[0], 'how': 'name'})})
+
+
+def visible_name_match(db, file_id, actor):
+    """Recheck access without committing an access refusal or loading file contents."""
+    from core.controlled_parts import allowed, file_visibility
+    from core.rbac import check_org_access, is_scoped_token, token_scope_granted
+
+    if file_id is None or (is_scoped_token(actor) and not token_scope_granted(actor.get('_token_scopes') or [], 'read:models')):
+        return None
+    visible, params = file_visibility(actor, 'f.id')
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed file predicate and trusted file_visibility SQL
+    row = db.execute(text('SELECT f.filename,f.original_filename,f.org_id,m.id,m.name,m.org_id AS model_org '
+                          + _LIBRARY_FILE + ' AND f.id=:file AND (' + visible + ')'),
+                     {**params, 'file': file_id}).first()
+    if not row or not (row.original_filename or row.filename) or not check_org_access(actor, row.org_id):
+        return None
+    if row.id is not None and (not check_org_access(actor, row.model_org) or not allowed(db, 'model', row.id, actor)):
+        return None
+    return {'file_id': file_id, 'file_name': row.original_filename or row.filename,
+            'model_id': row.id, 'model_name': row.name}
+
+
 def link_ended_print(executor, print_job_id, *, duration_hours=None):
     """Caller holds the print's write lock. No events, accounting or commit here."""
     db = TransactionView(executor)
@@ -75,6 +156,7 @@ def link_ended_print(executor, print_job_id, *, duration_hours=None):
     ''', {'name': observed_item_name(executor, print_job_id), 'printer': printer_id,
           'status': status, 'start': started, 'end': ended,
           'hours': duration_hours, 'org': org_id, 'priority': DEFAULT_JOB_PRIORITY}).scalar_one()
+    _match_library_name(db, job_id, org_id, name, filename)
     db.execute(text('UPDATE print_jobs SET scheduled_job_id=:job WHERE id=:id'),
                {'job': job_id, 'id': print_job_id})
     bind_print_attempt(sqlalchemy_runner(db), print_job_id, job_id,

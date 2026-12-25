@@ -21,6 +21,12 @@ export interface ModelSummary {
 type PrintCounts = { completed: number; failed: number; stopped: number }
 
 export interface Job {
+  name_match?: {
+    file_id: number;
+    file_name: string;
+    model_id: number | null;
+    model_name: string | null;
+  } | null;
   file_print_record?: PrintCounts & {
     total: number;
     last_failed_reason: string | null;

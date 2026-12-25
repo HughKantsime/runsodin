@@ -7,6 +7,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import OutcomeCorrection from './OutcomeCorrection'
 import JobCost from './JobCost'
+import JobNameMatch from './JobNameMatch'
 import JobNoStart from './JobNoStart'
 import FilamentCheckPanel from './FilamentCheckPanel'
 import CheckTarget from '../ui/CheckTarget'
@@ -99,6 +100,7 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
   return (
     <>
       <div className={nameClassName}>{displayName(job, t('common.unnamed_print'))}</div>
+      {job.name_match && <JobNameMatch match={job.name_match} />}
       <div className="text-xs font-mono text-[var(--brand-text-muted)]">{t('jobs.id', { id: job.id })}</div>
       {job.printer_has_dispatch_claim && getCurrentUser()?.role === 'admin' && (
         <p className="text-xs text-[var(--brand-text-secondary)]">{beforeLink}<a className="underline" href={`/printers/${job.printer_id}#dispatch-recovery`}>{t('jobs.recovery')}</a>{afterLink}</p>
