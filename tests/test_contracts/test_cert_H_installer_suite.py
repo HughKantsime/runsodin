@@ -40,5 +40,5 @@ def test_installer_suite_unit_half_passes_and_counts():
     unit = int(re.search(r"Results: (\d+) tests", out).group(1))
     assert re.search(rf"✓ {unit} passed", out)
     integration = len(_integration_checks())
-    assert (unit, integration) == (43, 17), (unit, integration)
+    assert (unit, integration) == (44, 17), (unit, integration)
     assert unit + integration != 59  # advertised "59 unit + integration tests" is not the current count
