@@ -12,7 +12,7 @@ from core.scheduler_settings import get_skip_offline_hours
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
 from modules.jobs.models import Job
-from modules.jobs import real_print_times
+from modules.jobs import power_circuits, real_print_times
 from modules.jobs.occupancy import booking_conflict, lock_booking_printer, sqlite_writer
 
 
@@ -71,6 +71,7 @@ class _Candidate:
     fit: Optional[dict] = None
     blocked_windows: dict = field(default_factory=dict)
     hours_refusals: dict = field(default_factory=dict)
+    circuit_refusals: dict = field(default_factory=dict)
     nozzle_checks: dict = field(default_factory=dict)
     cache: dict = field(default_factory=dict)
 
@@ -224,8 +225,10 @@ class SchedulerPlanning:
         reservations = calendar.windows(db, raw_authorities, start_date, horizon_end)
         schedules = printer_availability.load(db, raw_authorities, start_date, horizon_end)
         self.print_plan = result.print_plan = real_print_times.load(db, raw_authorities)
-        displaced = self._displaced_bookings(db, candidates, reservations, schedules, planning_now)
-        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
+        power = power_circuits.PlanningLoad(db, planning_now, self.print_plan)
+        circuits = power.circuits
+        displaced = self._displaced_bookings(db, candidates, reservations, schedules, planning_now, power)
+        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced, circuits=circuits)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -466,6 +469,7 @@ class SchedulerPlanning:
                 required_printer_id=candidate.approved_printer_id,
                 material_plan=materials, reservations=reservations, members=members, blocked_windows=blocked_windows,
                 attended_mask=attended_mask, fit_cache=fit_cache, schedules=schedules,
+                circuits=circuits, circuit_refusals=candidate.circuit_refusals if blocked_windows is not None else None,
                 hours_refusals=candidate.hours_refusals if blocked_windows is not None else None,
             )
 
@@ -503,6 +507,10 @@ class SchedulerPlanning:
             best_fit, blocked_windows = candidate.fit, candidate.blocked_windows
             if best_fit:
                 printer = printer_states[best_fit["printer_id"]].printer
+                # Hold the shared circuit lock outside the per-job savepoint.
+                if not postgres:
+                    sqlite_writer(db)
+                power.recheck(db)
                 # Roll back a refused attempt's row locks. Successful assignments
                 # keep both rows locked until the run commits.
                 attempt = db.begin_nested() if postgres else None
@@ -527,9 +535,8 @@ class SchedulerPlanning:
                         skipped.append((job.id, "printer_busy"))
                         result.errors.append(f"Could not schedule job {job.id}: the printer's schedule is being changed")
                         continue
-                else:
-                    sqlite_writer(db)
-                if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots, schedules) is not None:
+                if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots, schedules,
+                                           circuits=circuits) is not None:
                     if attempt is not None:
                         attempt.rollback()
                     result.skipped_count += 1
@@ -596,7 +603,7 @@ class SchedulerPlanning:
                     attempt.commit()
                 # Reserve projected capacity only after the database accepted it.
                 self._apply_assignment(job=job, fit=best_fit,
-                                       printer_states=printer_states, usage_map=usage_map,
+                                       printer_states=printer_states, usage_map=usage_map, circuits=circuits,
                                        start_date=start_date, total_slots=total_slots)
                 if education_context is not None:
                     # The Education policy already wrote this transition in SQL.
@@ -651,6 +658,14 @@ class SchedulerPlanning:
                     result.skip_details[job.id] = {"reason": reason}
                     result.errors.append(f"Could not schedule job {job.id}: {SKIP_MESSAGES[reason]}")
                     continue
+                if candidate.circuit_refusals:
+                    name = next(iter(candidate.circuit_refusals.values()))
+                    message = SKIP_MESSAGES["circuit_limit"].format(name=name)
+                    result.waiting_reasons[job.id] = message
+                    result.skip_details[job.id] = {"reason": "circuit_limit", "name": name}
+                    result.errors.append(f"Could not schedule job {job.id}: {message}")
+                    skipped.append((job.id, "circuit_limit"))
+                    continue
                 file = requirements.get(job.id)
                 if file and (wait := nozzle_wait(file.nozzle_diameter, candidate.nozzle_checks,
                                                 loaded_only=material_plan.refused_any(job.id))):
@@ -698,12 +713,14 @@ class SchedulerPlanning:
             windows[printer.id].append((utc(start), utc(end) if end is not None else datetime.max))
         return windows
 
-    def _displaced_bookings(self, db, candidate_ids, reservations, schedules, now):
+    def _displaced_bookings(self, db, candidate_ids, reservations, schedules, now, power=None):
         """Lock and recheck bookings displaced by a reservation, missed window or running print."""
         from core import printer_reservations as calendar
 
         printing = self._printing_windows(db)
-        printers = reservations.keys() | printing.keys() | schedules.keys()
+        circuits = power.circuits if power else {}
+        calendar_printers = reservations.keys() | printing.keys() | schedules.keys()
+        printers = calendar_printers | circuits.keys()
         if not printers:
             return set()
         scheduled = db.query(Job).filter(Job.id.in_(candidate_ids), Job.status == JobStatus.SCHEDULED,
@@ -731,6 +748,8 @@ class SchedulerPlanning:
 
         displaced = set()
         for old in candidates:
+            if old.printer_id not in calendar_printers:
+                continue
             if not conflict(old, reservations.get(old.printer_id, ()), members, printing.get(old.printer_id, ()),
                             schedules.get(old.printer_id)):
                 continue
@@ -744,6 +763,8 @@ class SchedulerPlanning:
             schedule = printer_availability.load(db, [job.printer_id], check_at, check_at).get(job.printer_id)
             if conflict(job, current, calendar.memberships(db, [job]) if current else {}, runs, schedule):
                 displaced.add(job.id)
+        if circuits:
+            power_circuits.displace(db, scheduled, candidates, power, displaced)
         return displaced
 
     def find_replacement_slot(self, db, job, now):
@@ -768,11 +789,12 @@ class SchedulerPlanning:
             start = self._slot_to_time(1, start)
         total = self.config.horizon_days * 24 * (60 // self.slot_minutes)
         schedules = printer_availability.load(db, [printer.id], start, self._slot_to_time(total, start))
+        circuits = power_circuits.load(db, now, exclude_job=job.id)
         search_start = 0
         for _ in range(2):
             states = {printer.id: PrinterState(printer)}
             occupied = self._booked_capacity(db, states, now, start, total, [], exclude_job=job.id)
-            fit = self._find_best_fit(job, states, occupied, start, total, search_start=search_start, schedules=schedules)
+            fit = self._find_best_fit(job, states, occupied, start, total, search_start=search_start, schedules=schedules, circuits=circuits)
             if fit is None:
                 return None
             conflict_end = self._slot_conflict_end(db, job.id, printer, fit, start, total, schedules, refit=True)
@@ -781,7 +803,7 @@ class SchedulerPlanning:
             search_start = conflict_end
         return None
 
-    def _slot_conflict_end(self, db, job_id, printer, fit, start, total, schedules, *, refit=False):
+    def _slot_conflict_end(self, db, job_id, printer, fit, start, total, schedules, *, refit=False, circuits=None):
         """Re-read stored bookings and return the first grid slot after their conflict."""
         from modules.jobs.not_before import utc
         from modules.jobs.scheduler import needs_person_between_jobs
@@ -804,7 +826,7 @@ class SchedulerPlanning:
         if attended:
             earliest_end = None if refit else start
         conflict = booking_conflict(db, job, printer.id, since, self._slot_to_time(last, start),
-                                    reservation_end=physical_end, ready_at=ready_at,
+                                    reservation_end=physical_end, ready_at=ready_at, circuits=circuits, print_start=fit["start_time"],
                                     earliest_end=earliest_end, schedules=schedules)
         if conflict is None:
             return None

@@ -164,6 +164,17 @@ def transition_job(executor, job_id: int, to, actor: str, *,
     fields = dict(extra_fields or {})
     if to in _CLEARS_QUEUE_POSITION:
         fields.setdefault("queue_position", None)
+    if to == SCHEDULED and fields.get("scheduled_start") is not None:
+        # These raw updates bypass ORM onupdate. Preserve booking order even when
+        # the planner places an older job last or a person moves an existing one.
+        from datetime import datetime, timezone
+        from modules.jobs import power_circuits
+        if power_circuits.enabled():
+            fields.setdefault("updated_at", Expr(
+                "CASE WHEN EXISTS (SELECT 1 FROM power_circuit_printers cp "
+                "WHERE cp.printer_id=COALESCE(:booking_pid,jobs.printer_id)) "
+                "THEN :booked_at ELSE updated_at END",
+                booking_pid=fields.get("printer_id"), booked_at=datetime.now(timezone.utc).replace(tzinfo=None)))
     if to in _ENDS_WITHOUT_END_TIME:
         # A job cancelled or rejected before it starts has no actual_end; this is its end time
         # (GET /jobs finished_since and order=recent read it). Raw SQL skips the ORM's onupdate.

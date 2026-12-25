@@ -176,6 +176,11 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                         schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
                     if message:
                         raise _Refused(message)
+                if automatic_source:
+                    from modules.jobs.services import power_circuits
+                    message = power_circuits.notice(conn, job["printer_id"], now)
+                    if message:
+                        raise _Refused(message)
             if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:

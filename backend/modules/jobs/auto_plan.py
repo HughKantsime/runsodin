@@ -61,6 +61,8 @@ _SLOTS = text("""
     ORDER BY f.printer_id, f.slot_number, f.id LIMIT 16384
 """)
 _INPUTS = (
+    text("SELECT id, name, limit_watts FROM power_circuits ORDER BY id LIMIT 4096"),
+    text("SELECT printer_id, circuit_id, print_watts FROM power_circuit_printers ORDER BY printer_id LIMIT 4096"),
     text("""SELECT id, org_id, shared, model, machine_type, api_type, gcode_state, tags,
                    bed_clear_minutes, slot_count, ams_reported_units, installed_nozzles
             FROM printers WHERE is_active IS TRUE ORDER BY id LIMIT 4096"""),
@@ -88,7 +90,12 @@ def fingerprint(db, now):
     params = {"now": not_before.sql_cutoff(now, db.get_bind().dialect.name)}
     waiting = db.execute(_WAITING, params).all()
     if not waiting:
-        return None
+        # Changing a limit can displace a booking even with no pending jobs.
+        from modules.jobs import power_circuits
+        if not power_circuits.enabled() or not db.scalar(text(
+                "SELECT 1 FROM jobs j JOIN power_circuit_printers p ON p.printer_id=j.printer_id "
+                "WHERE j.status='scheduled' LIMIT 1")):
+            return None
     # Hash complete values, not SQLAlchemy's abbreviated row display. Tray
     # readings and the generated ID of an empty slot can change on every poll.
     digest = hashlib.sha256()

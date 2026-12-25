@@ -36,6 +36,8 @@ import { Routes, Route } from 'react-router-dom'
 import PieceSerials from '../components/jobs/PieceSerials'
 import { serialSequences } from '../api/serialSequences'
 import { OrderDetailModal } from '../components/orders/OrderModals'
+import PowerCircuits from '../components/admin/PowerCircuits'
+import { powerCircuits } from '../api/powerCircuits'
 import EnergyTariffSetting from '../components/admin/EnergyTariffSetting'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -2035,6 +2037,26 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await page.setViewportSize({ width: 1024, height: 768 })
       expect(await region.getByRole('button', { name: 'Queue what is still owed' }).isVisible()).toBe(true)
+    } finally { await page.close() }
+  })
+
+  it('keeps the power circuit editor in one column on a phone', async () => {
+    const printer = 'Printer'.repeat(14)
+    vi.spyOn(powerCircuits, 'list').mockResolvedValue([{ id: 2, name: 'Room'.repeat(20), limit_watts: 600,
+      load_now_watts: 0, printers: [{ printer_id: 1, name: printer, print_watts: 400, printing_now: false }] }])
+    vi.spyOn(apiModule.printers, 'list').mockResolvedValue([{ id: 1, name: printer } as Awaited<ReturnType<typeof apiModule.printers.list>>[number]])
+    const view = mount(<PowerCircuits canEdit />, new QueryClient())
+    fireEvent.click(await screen.findByRole('button', { name: /Edit circuit/ }))
+    await screen.findByRole('checkbox')
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
+      const box = await page.getByRole('checkbox').boundingBox()
+      const draw = await page.getByLabel(printer + ' while printing (W)').boundingBox()
+      expect(draw!.y).toBeGreaterThan(box!.y + box!.height)
+      expect(draw!.x + draw!.width).toBeLessThanOrEqual(360)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
     } finally { await page.close() }
   })
 

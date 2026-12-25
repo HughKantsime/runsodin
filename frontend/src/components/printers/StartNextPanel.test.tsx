@@ -172,3 +172,12 @@ test.each([
   expect(screen.queryByRole('button', { name: 'Bed clear, start next' })).not.toBeInTheDocument()
   expect(api.suggestion).not.toHaveBeenCalled()
 })
+
+test('shows a circuit warning alongside an hours warning without disabling a manual start', async () => {
+  api.suggestion.mockResolvedValueOnce({ ...SUGGESTION, availability_notice:
+    "Outside this printer's available hours (Mon 10:00-12:00). Waiting for power: the circuit West is at its limit." })
+  mount(S1)
+  expect(await screen.findByText(/Outside this printer's available hours\. Waiting for power: circuit West is at its limit\./)).toBeVisible()
+  fireEvent.click(screen.getByLabelText(OWNER))
+  expect(screen.getByRole('button', BUTTON)).toBeEnabled()
+})

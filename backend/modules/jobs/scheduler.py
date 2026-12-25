@@ -31,6 +31,7 @@ SKIP_MESSAGES = {
     "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
     "longer_than_available_hours": "Longer than the printer's available hours",
     "outside_available_hours": "Outside the printer's available hours.",
+    "circuit_limit": "Waiting for power: the circuit {name} is at its limit.",
     "printer_reserved": "Printer reserved until {until}",
     "printer_offline_long": "Planning skips printers that have been offline for more than {duration}, and no other printer can take this job.",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
@@ -324,6 +325,7 @@ class Scheduler(SchedulerPlanning):
         setup_slots: int = 0,
         bed_clear_minutes: Optional[int] = None,
         reservations=(), user_id=None, group_id=None, print_hours=0, blocked_windows=None, availability=None,
+        circuit=None, circuit_refusals=None,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
         def slot_is_attended(slot: int) -> bool:
@@ -368,6 +370,13 @@ class Scheduler(SchedulerPlanning):
                     continue
                 if printer_availability.refusal(availability, start_time, end_time):
                     continue
+            if circuit:
+                printing = self._slot_to_time(start_slot + setup_slots, start_date)
+                finish = max(self._slot_to_time(end_slot, start_date), printing + timedelta(hours=print_hours))
+                if circuit.refusal(printer_id, printing, finish):
+                    if circuit_refusals is not None:
+                        circuit_refusals[printer_id] = circuit.name
+                    continue
             return start_slot
 
         return None
@@ -400,7 +409,7 @@ class Scheduler(SchedulerPlanning):
         align_identity(job, JobStatus.SUBMITTED, printer_id=None, scheduled_start=None,
                        scheduled_end=None, match_score=None)
 
-    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=()) -> int:
+    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=(), circuits=None) -> int:
         """Reset stale schedules while preserving Education lifecycle policy."""
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
         # Before Education persisted its fit, a scheduled submission could have no
@@ -418,7 +427,16 @@ class Scheduler(SchedulerPlanning):
         parents = prepare_job_write(db, generic_ids) if generic_ids else []
         policy = registry.get_provider("EducationPolicyProvider")
         reset_count = 0
+
+        def release(circuit, job_id):
+            nonlocal reset_count
+            reset_count += 1
+            if circuit:
+                circuit.release(job_id)
+
         for job in stale:
+            job_id = job.id
+            circuit = circuits.get(job.printer_id) if circuits else None
             if self._is_education_job(db, job.id):
                 # An Education job must never fall through to generic cleanup. If
                 # its provider is unavailable, leave it scheduled and fail closed.
@@ -448,7 +466,7 @@ class Scheduler(SchedulerPlanning):
                         from modules.jobs.state_machine import align_identity
                         align_identity(job, JobStatus.PENDING, printer_id=int(printer_id),
                                        scheduled_start=None, scheduled_end=None, match_score=None)
-                        reset_count += 1
+                        release(circuit, job_id)
                     continue
 
                 reason = (
@@ -465,7 +483,7 @@ class Scheduler(SchedulerPlanning):
                 )
                 if changed:
                     self._mark_reconciled_job(job)
-                    reset_count += 1
+                    release(circuit, job_id)
                 continue
 
             from modules.jobs.state_machine import transition_job
@@ -479,7 +497,7 @@ class Scheduler(SchedulerPlanning):
                 params={'cutoff': cutoff, 'displaced': job.id in displaced})
             db.expire(job)
             if changed:
-                reset_count += 1
+                release(circuit, job_id)
         if reset_count:
             db.flush()
         reconcile_job_write(db, parents)
@@ -564,7 +582,7 @@ class Scheduler(SchedulerPlanning):
         attended_mask: Optional[List[bool]] = None,
         search_start: int = 0,
         reservations=None, members=None, blocked_windows=None, fit_cache=None,
-        schedules=None, hours_refusals=None,
+        schedules=None, hours_refusals=None, circuits=None, circuit_refusals=None,
         required_nozzle=None, nozzle_checks=None,
     ) -> Optional[Dict]:
         """
@@ -600,16 +618,18 @@ class Scheduler(SchedulerPlanning):
         for printer_id, state in printer_states.items():
             # Only a successful assignment changes capacity, colors or load. Cache
             # negative results too, along with the windows that prevented a fit.
+            circuit = circuits.get(printer_id) if circuits else None
+            revision = (state.job_count, circuit.version if circuit else 0)
             conflicts = blocked_windows
             if fit_cache is not None:
                 cached = fit_cache.get(printer_id)
-                if cached and cached[0] == state.job_count:
+                if cached and cached[0] == revision:
                     if cached[1] is not None:
                         candidates.append(cached[1])
                     blocked_windows.update(cached[2])
                     continue
                 conflicts = {}
-                fit_cache[printer_id] = (state.job_count, None, conflicts)
+                fit_cache[printer_id] = (revision, None, conflicts)
             from core.controlled_scheduler import refusal
             if refusal(db, job.id, printer_id):
                 continue
@@ -683,7 +703,7 @@ class Scheduler(SchedulerPlanning):
                 bed_clear_minutes=state.printer.bed_clear_minutes,
                 reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=conflicts,
                 group_id=members.get(calendar.job_user(job)), print_hours=hours,
-                setup_slots=setup_slots, availability=schedule,
+                setup_slots=setup_slots, availability=schedule, circuit=circuit, circuit_refusals=circuit_refusals,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,
             )
@@ -739,7 +759,7 @@ class Scheduler(SchedulerPlanning):
                 "score": score
             })
             if fit_cache is not None:
-                fit_cache[printer_id] = (state.job_count, candidates[-1], conflicts)
+                fit_cache[printer_id] = (revision, candidates[-1], conflicts)
         
         if not candidates:
             return None
@@ -756,11 +776,16 @@ class Scheduler(SchedulerPlanning):
         usage_map: Dict[Tuple[int, int], str],
         start_date: Optional[datetime] = None,
         total_slots: Optional[int] = None,
+        circuits=None,
     ):
         """Apply a job assignment to the state tracking structures."""
         printer_id = fit["printer_id"]
         state = printer_states[printer_id]
         
+        if circuits and printer_id in circuits:
+            hours = self.print_plan.hours(printer_id, job.effective_duration)
+            finish = max(fit["end_time"], fit["start_time"] + timedelta(hours=hours))
+            circuits[printer_id].book(printer_id, fit["start_time"], finish, job.id)
         # Mark setup slots if needed
         if fit["requires_setup"]:
             for s in range(fit["start_slot"], fit["job_start_slot"]):

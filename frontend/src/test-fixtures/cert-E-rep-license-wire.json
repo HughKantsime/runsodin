@@ -52,6 +52,7 @@
         "orders",
         "permissions",
         "plate_planner",
+        "power_circuits",
         "printer_availability",
         "products",
         "push_notifications",

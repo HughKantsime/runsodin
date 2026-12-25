@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Power circuits: on Pro, Education and Enterprise an administrator can record which printers share a circuit, its limit in watts and each printer's draw. The planner and automatic starts then keep the printers printing on a circuit under that limit, and a waiting job says so. ODIN adds up the watts you enter; it does not measure the circuit and is not a breaker.
 - A print started at the printer is matched to a library file when exactly one has the same name. The job shows it as a name match: ODIN did not see the file that printed.
 - Export the sliced plate into a drop folder to save it in the library or add it to the print queue. An administrator can turn on Drop folders in Settings. Then turn on the folder for your slicer key in Account. We tried this with a local folder. You set up network sharing yourself. Use a folder ODIN owns on the local file system of its data volume. ODIN picks up a file after 15 seconds without changes. Each folder belongs to one ODIN installation.
 - Experimental: On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project, link the sliced file when it comes back and queue it. Open Plate plans from Models. We have not yet confirmed in each slicer that the positions are kept when the project is opened.

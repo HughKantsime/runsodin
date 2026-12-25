@@ -90,8 +90,9 @@ export interface Job {
   waiting_reason?: {
     code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
       | 'quiet_hours' | 'staggered_start' | 'plate_clear' | 'scheduled_later' | 'printer_reserved'
-      | 'outside_available_hours' | 'longer_than_available_hours' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
+      | 'outside_available_hours' | 'longer_than_available_hours' | 'circuit_limit' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
+    circuit_name?: string;
     nozzle?: { required: string; installed: string; scope?: 'loaded' };
     until?: string | null;
     ahead?: number | null;

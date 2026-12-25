@@ -330,6 +330,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "dialect-neutral",
         "qmark_runner translates named parameters for the shared DBAPI cursor adapter, which rewrites them for PostgreSQL",
     ),
+    "backend/modules/jobs/power_circuits.py": (
+        "sqlite-provider-only", "SQLite detects concurrent commits with PRAGMA data_version. PostgreSQL uses its transaction snapshot."),
     "backend/modules/jobs/list_query.py": (
         "sqlite-provider-only",
         "Dialect-guarded: SQLite stores job times as text in more than one shape, so ordering and finished_since compare strftime-normalised UTC seconds plus the stored six fraction digits; PostgreSQL compares real timestamps.",

@@ -247,6 +247,9 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
 
     now = now or not_before.now_utc()
     reservations = {} if display else calendar.windows(conn, printer_ids, now)
+    from modules.jobs.services import power_circuits
+    circuits = {} if display else power_circuits.load(conn, now)
+    at_limit = {pid for pid in printer_ids if pid in circuits and circuits[pid].refusal(pid, now)}
     if schedules is None:
         schedules = {} if display else printer_availability.load(conn, printer_ids, now, now)
     rows = conn.execute(
@@ -273,7 +276,7 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
         ORDER BY {QUEUE_ORDER_SQL}
         """).bindparams(bindparam('pids', expanding=True), bindparam('reserved', expanding=True)),
         {"pids": list(printer_ids), "deferred": deferred, "now": not_before.sql_cutoff(now, conn.dialect.name),
-         "reserved": list(reservations.keys() | schedules.keys())},
+         "reserved": list(reservations.keys() | schedules.keys() | at_limit)},
     ).all()
     members = calendar.memberships(conn, rows) if reservations else {}
     refused = refused_dispatch_jobs(conn, rows)
@@ -291,7 +294,7 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
         outside = schedule and printer_availability.refusal(
             schedule, now, printer_availability.expected_end(now, hours), grace=printer_availability.START_GRACE)
         # Deferred picks only retain the idle retry marker. Replay makes a fresh normal pick.
-        if bool(gate or reserved or outside) == deferred:
+        if bool(gate or reserved or outside or row.printer_id in at_limit) == deferred:
             eligible[row.printer_id].append(row)
 
     heads = {}

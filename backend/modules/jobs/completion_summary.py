@@ -300,7 +300,9 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
             reason = f"Job {job.id} can't start: {problem}. Fix it, or hold it to start later jobs."
     schedule = printer_availability.load(db, [printer.id], at, at).get(printer.id)
     end = printer_availability.expected_end(at, print_plan.hours(printer.id, job.known_duration))
-    suggestion = {'availability_notice': printer_availability.notice(schedule, at, end),
+    from modules.jobs import power_circuits
+    notice = power_circuits.notice(db, printer.id, at, printer_availability.notice(schedule, at, end))
+    suggestion = {'availability_notice': notice,
             'job_id': job.id, 'reason': reason, 'filament': filament, 'load': changes,
             'fingerprint': fingerprint, 'finished_attempt_uid': finished['economic_uid'] if finished else None,
             'inputs': {'computed_at': at.isoformat(), 'job_updated_at': str(job.updated_at), 'material': facts, 'stock': stock_inputs, 'order_created_at': order_created_at}}

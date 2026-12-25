@@ -178,6 +178,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.115_drop_folders",
         "core.schema.migrations.116_job_name_match",
         "core.schema.migrations.117_restricted_print_names",
+        "core.schema.migrations.118_power_circuits",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

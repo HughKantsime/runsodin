@@ -606,7 +606,7 @@ def move_job(
     if not_before.blocks(job.not_before, cutoff):
         raise HTTPException(422, not_before.message(job.not_before, db))
 
-    from modules.jobs import real_print_times
+    from modules.jobs import power_circuits, real_print_times
     duration_hours = real_print_times.load(db, [printer.id]).hours(printer.id, job.effective_duration)
     if duration_hours is None:
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
@@ -615,7 +615,7 @@ def move_job(
     from core import printer_availability, printer_reservations as calendar
     # A manual move warns about available hours but still respects reservations.
     conflict = booking_conflict(db, job, printer.id, request.scheduled_start, scheduled_end,
-                                earliest_end=request.scheduled_start, schedules={})
+                                earliest_end=request.scheduled_start, schedules={}, circuits={})
     if conflict:
         if conflict.reservation:
             raise HTTPException(409, calendar.manual_message(db, conflict.reservation, now))
@@ -627,9 +627,9 @@ def move_job(
 
     schedule = printer_availability.load(db, [printer.id], request.scheduled_start, scheduled_end).get(printer.id)
     notice = printer_availability.notice(schedule, request.scheduled_start, scheduled_end)
-    # Moving a job onto a printer is an explicit printer choice: a pinned job's
-    # pin follows the move (it never stays pointing at the old printer).
-    # A deleted:<id> pin is re-pinned to the printer the operator chose.
+    notice = power_circuits.notice(db, printer.id, now, notice, start=request.scheduled_start,
+                                   end=scheduled_end, exclude_job=job.id)
+    # Both existing and deleted pins follow the move.
     from core.print_file_binding import job_file_id, require_bound_target
     require_bound_target(db, job_file_id(db, job.model_id, job.print_file_id), request.printer_id)
     from modules.jobs.pinning import ISSUE_DELETED, parse_target, pin_columns
