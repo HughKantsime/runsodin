@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { useLicense } from '../../LicenseContext'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -19,6 +20,7 @@ export default function DoneBeforeWindowCard({
   now: number
 }) {
   const { t, formatLocale } = useTranslation()
+  const { hasFeature } = useLicense()
   const [open, setOpen] = useState(false)
   const { data: configData, refetch } = useQuery({
     queryKey: ['config'],
@@ -63,7 +65,7 @@ export default function DoneBeforeWindowCard({
         <span className="f-secondary f-mono">{open ? t('window.hide') : t('window.show')}</span>
       </button>
 
-      <Link to="/visit" className="inline-flex items-center min-h-11 px-4 underline">{t('window.visit')}</Link>
+      {hasFeature('visit_list') && <Link to="/visit" className="inline-flex items-center min-h-11 px-4 underline">{t('window.visit')}</Link>}
       {open && (
         <div className="f-done-window-list" data-testid="done-before-window-list">
           {finishing.length === 0 ? (

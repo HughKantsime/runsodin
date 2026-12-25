@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { cleanup, render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it } from 'vitest'
 import DialogSurface from './DialogSurface'
@@ -48,7 +49,8 @@ it('page-local dialog: focus moves in, Tab is trapped, Escape closes and focus r
 
 it('More navigation sheet (MobileBottomNav) takes focus and returns it on close', async () => {
   const user = userEvent.setup()
-  render(<MemoryRouter><MobileBottomNav /></MemoryRouter>)
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><MobileBottomNav /></MemoryRouter></QueryClientProvider>)
   const more = screen.getByRole('button', { name: /more/i })
   await user.click(more)
   const dialog = screen.getByRole('dialog', { name: 'More navigation' })
