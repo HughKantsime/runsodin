@@ -395,6 +395,7 @@ ROLE_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/timelapses/{timelapse_id}/poster"): "viewer",
     ("HEAD", "/api/timelapses/{timelapse_id}/poster"): "viewer",
     ("GET", "/api/settings/energy-tariff"): "viewer",
+    ("GET", "/api/jobs/{job_id}/cheapest-start"): "viewer",
     ("GET", "/api/filaments/export"): "viewer",
     ("GET", "/api/export/maintenance-logs"): "operator",
     ("GET", "/api/system/license-server-status"): "admin",

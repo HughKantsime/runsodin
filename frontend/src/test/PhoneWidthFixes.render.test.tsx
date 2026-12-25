@@ -2172,18 +2172,28 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
     const client = new QueryClient()
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
+    vi.spyOn(apiModule.jobs, 'cheapestStart').mockResolvedValue({
+      reason: null, start: '2026-12-04T04:00:00Z', latest_start: null, hours: 6,
+      price_now: .27, price_at_start: .12, saving: .18, watts: 200, watts_source: 'pricing',
+    })
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       for (const dialog of [
         <CreateJobModal isOpen onClose={noop} onSubmit={noop} />,
-        <EditJobModal isOpen job={{ id: 3, item_name: 'Part', not_before: '2026-12-03T17:00:00' }} onClose={noop} onSubmit={noop} />,
+        <EditJobModal isOpen job={{ id: 3, status: 'scheduled', item_name: 'Part', not_before: '2026-12-03T17:00:00' }} onClose={noop} onSubmit={noop} />,
         <PrinterModal isOpen defaultBedClear={5} onClose={noop} onSubmit={noop} />,
       ]) {
         const view = mount(dialog, client)
         const mode = screen.queryByLabelText('Start preference')
         if (mode) fireEvent.change(mode, { target: { value: 'finish' } })
+        const edit = dialog.type === EditJobModal
+        if (edit) {
+          fireEvent.click(screen.getByText('Find the cheapest start'))
+          await screen.findByText('Use this time')
+        }
         await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
         const controls = mode ? [page.getByLabel('Start preference'), page.getByLabel(/^Finish by/), page.locator('label').filter({ hasText: 'Hold the start so it finishes then' })] : [page.getByLabel('Bed-clear time (minutes)')]
+        if (edit) controls.push(page.getByText('Find the cheapest start'), page.getByText('Use this time'))
         for (const control of controls) {
           const box = await control.boundingBox()
           expect(box!.height).toBeGreaterThanOrEqual(44)
