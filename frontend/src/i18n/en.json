@@ -2367,6 +2367,7 @@
   "failureReason.update": "Update",
   "failureReason.mark_as_failed": "Mark as Failed",
   "jobTime.find_cheapest": "Find the cheapest start",
+  "jobTime.save_first": "Save your changes to the quantity, print time or due date first.",
   "jobTime.cheapest": "Cheapest start: {time}. Electricity {price} per kWh instead of {now} now.",
   "jobTime.saving": "About {saving} less for this print.",
   "jobTime.earliest": "This sets the earliest start. The planner may start the job later.",

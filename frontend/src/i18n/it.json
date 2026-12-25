@@ -2367,6 +2367,7 @@
   "failureReason.update": "Aggiorna",
   "failureReason.mark_as_failed": "Segna come fallito",
   "jobTime.find_cheapest": "Trova l’ora di avvio più conveniente",
+  "jobTime.save_first": "Salva prima le modifiche alla quantità, al tempo di stampa o alla scadenza.",
   "jobTime.cheapest": "Avvio più conveniente: {time}. L’elettricità costerà {price} per kWh invece degli attuali {now}.",
   "jobTime.saving": "Risparmio di circa {saving} per questa stampa.",
   "jobTime.earliest": "Questa è la prima ora di avvio possibile. Il pianificatore può avviare il lavoro più tardi.",

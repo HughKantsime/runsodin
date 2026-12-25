@@ -313,9 +313,13 @@ function pinFieldValue(job) {
   return ''
 }
 
+function numberChanged(value: number | string, saved: number | null) {
+  return (value === '' || value == null ? null : Number(value)) !== (saved ?? null)
+}
+
 export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, modelsData }: { isOpen: boolean; onClose: () => void; onSubmit: (id: number, data: any) => void; job: any; printersData?: any[]; modelsData?: any[] }) {
   const { t } = useTranslation()
-  const [formData, setFormData] = useState({})
+  const [formData, setFormData] = useState<Record<string, string | number> & { due_date?: string }>({})
 
   useEffect(() => {
     if (job) {
@@ -407,6 +411,7 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
           <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder={t('jobForm.colors_example')} />
         </div>
         <JobStartFields key={job.id} jobId={job.id} notBefore={job.not_before} due={job.due_date} dueLabel={t('jobForm.due_date')} date={formData.due_date}
+          printChanged={numberChanged(formData.quantity, job.quantity) || numberChanged(formData.duration_hours, job.duration_hours || null)}
           setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">{t('common.notes')}</label>

@@ -10,7 +10,9 @@ import { parseServerDate } from '../../utils/shared'
 
 const field = 'block min-h-[44px] min-w-0 w-full max-w-full rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] px-3 py-2 text-sm'
 
-function FarmTimeField({ label, stored }: { label: string; stored?: string | null }) {
+function FarmTimeField({ label, stored, onFinishChange }: {
+  label: string; stored?: string | null; onFinishChange?: (changed: boolean) => void
+}) {
   const { t } = useTranslation()
   const inputId = useId()
   const { data, isError } = useQuery({ queryKey: ['config'], queryFn: () => config.get(), staleTime: 30000 })
@@ -24,15 +26,24 @@ function FarmTimeField({ label, stored }: { label: string; stored?: string | nul
   const error = isError ? t('jobTime.load_failed') :
     value && zone && !instants.length ? t('jobTime.invalid') : ''
 
+  function edit(minute: string, selected = '') {
+    setEdited(minute)
+    setOccurrence(selected)
+    if (onFinishChange) {
+      const next = selected || (minute && zone && farmInstants(minute, zone)[0])
+      onFinishChange(next !== (original?.toISOString() ?? ''))
+    }
+  }
+
   return <div>
     <label htmlFor={inputId}>{label}{zone && ` (${zone})`}</label>
     <input id={inputId} type="datetime-local" required className={field} value={value}
       ref={el => { el?.setCustomValidity(error || (!zone ? t('jobTime.wait') : '')) }}
-      onChange={e => { setEdited(e.target.value); setOccurrence('') }} />
+      onChange={e => edit(e.target.value)} />
     {error && <p role="alert">{error}</p>}
     {instants.length > 1 && <label>{t('jobTime.which_occurrence')}
       <select className={field} value={instants.find(i => i.slice(0, 16) === instant.slice(0, 16))}
-        onChange={e => { setEdited(value); setOccurrence(e.target.value) }}>
+        onChange={e => edit(value, e.target.value)}>
         {instants.map(i => <option key={i} value={i}>{zoneShortName(zone!, new Date(i))}</option>)}
       </select>
     </label>}
@@ -40,7 +51,7 @@ function FarmTimeField({ label, stored }: { label: string; stored?: string | nul
   </div>
 }
 
-function CheapestStart({ jobId, onUse }: { jobId: number; onUse: (instant: string) => void }) {
+function CheapestStart({ jobId, changed, onUse }: { jobId: number; changed: boolean; onUse: (instant: string) => void }) {
   const { t, locale } = useTranslation()
   const money = useMoney()
   const request = useMutation({ mutationFn: () => jobs.cheapestStart(jobId) })
@@ -62,8 +73,9 @@ function CheapestStart({ jobId, onUse }: { jobId: number; onUse: (instant: strin
     not_waiting: t('jobTime.not_waiting'),
   }
   return <div className="min-w-0 space-y-2 break-words text-sm">
-    <Button type="button" variant="secondary" className="min-h-11 max-w-full" loading={request.isPending}
+    <Button type="button" variant="secondary" className="min-h-11 max-w-full" loading={request.isPending} disabled={changed}
       onClick={() => request.mutate()}>{t('jobTime.find_cheapest')}</Button>
+    {changed && <p role="status">{t('jobTime.save_first')}</p>}
     {request.isError && <p role="alert">{request.error.message || t('jobTime.search_failed')}</p>}
     {start && !zone && !settings.isPending && <p role="alert">{t('jobTime.load_failed')}</p>}
     <div role="status" className="space-y-1">
@@ -79,26 +91,29 @@ function CheapestStart({ jobId, onUse }: { jobId: number; onUse: (instant: strin
   </div>
 }
 
-type Props = { jobId?: number; notBefore?: string | null; due?: string | null; date: string; setDate: (date: string) => void; dueLabel: string }
+type Props = { jobId?: number; printChanged?: boolean; notBefore?: string | null; due?: string | null; date: string; setDate: (date: string) => void; dueLabel: string }
 
-export function JobStartFields({ jobId, notBefore, due, date, setDate, dueLabel }: Props) {
+export function JobStartFields({ jobId, printChanged, notBefore, due, date, setDate, dueLabel }: Props) {
   const { t } = useTranslation()
   const licensed = useLicense().hasFeature('auto_planning')
   const dueId = useId()
   const [mode, setMode] = useState(notBefore ? 'after' : 'soon')
   const [applied, setApplied] = useState({ instant: notBefore, revision: 0 })
+  const [finishChanged, setFinishChanged] = useState(false)
+  const changed = printChanged || (date || '') !== (due?.split('T')[0] ?? '') || finishChanged
   return <fieldset className="min-w-0 space-y-2">
     <legend>{t('jobTime.start')}</legend>
     <label className="block"><span className="sr-only">{t('jobTime.start_preference')}</span>
-      <select className={field} name="jobStart" value={mode} onChange={e => setMode(e.target.value)}>
+      <select className={field} name="jobStart" value={mode} onChange={e => { setMode(e.target.value); setFinishChanged(false) }}>
         <option value="soon">{t('jobTime.as_soon_as_possible')}</option>
         <option value="after">{t('jobTime.not_before')}</option>
         <option value="finish">{t('jobTime.finish_by')}</option>
       </select>
     </label>
     {mode !== 'soon' && <FarmTimeField key={mode + applied.revision} label={mode === 'after' ? t('jobTime.not_before') : t('jobTime.finish_by')}
-      stored={mode === 'after' ? applied.instant : due} />}
-    {jobId != null && licensed && <CheapestStart jobId={jobId} onUse={instant => {
+      stored={mode === 'after' ? applied.instant : due} onFinishChange={mode === 'finish' && jobId != null ? setFinishChanged : undefined} />}
+    {/* Remount on edits so even a pending search cannot restore an obsolete suggestion. */}
+    {jobId != null && licensed && <CheapestStart key={changed ? 'edited' : 'saved'} jobId={jobId} changed={changed} onUse={instant => {
       setMode('after')
       setApplied(previous => ({ instant, revision: previous.revision + 1 }))
     }} />}

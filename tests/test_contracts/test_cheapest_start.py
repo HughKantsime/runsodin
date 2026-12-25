@@ -1,5 +1,6 @@
 """Price the entire print, then offer a start without changing the queue."""
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,7 @@ from modules.jobs.models import Job
 from modules.jobs.routes import router
 from tests.test_contracts.test_energy_tariff import NY, VERSION, setting
 from tests.test_contracts.test_observed_print_name_match import both, native_engine, pg_engine, review_db
+from tests.test_contracts.test_plate_cache_routes import mark_controlled
 from tests.test_contracts.test_power_circuits import create
 from tests.test_contracts.test_printer_availability import farm, queue
 
@@ -115,6 +117,18 @@ def test_viewer_visibility_and_license(api, tier_license):
 
 
 @both
+def test_controlled_file_outside_viewer_audience_matches_cost(api, farm):
+    client, actor = api
+    job = farm.get(Job, 202)
+    assert job.charged_to_org_id == actor["group_id"]
+    mark_controlled(SimpleNamespace(db=farm), job.print_file_id, members=(1,))
+    cost = client.get("/jobs/202/cost")
+    suggestion = client.get(URL)
+    assert suggestion.status_code == cost.status_code == 403
+    assert suggestion.json()["detail"]["code"] == cost.json()["detail"]["code"] == "controlled_part_group_required"
+
+
+@both
 def test_job_list_and_detail_omit_education_ownership(api, farm):
     client, _ = api
     farm.get(Job, 13).status = "pending"
@@ -193,6 +207,18 @@ def test_reason_precedence(api, farm, monkeypatch):
     job.due_date = None
     monkeypatch.setattr(not_before, "now_utc", lambda: (FRIDAY + 6*HOUR).replace(tzinfo=None))
     check("now_is_cheapest")
+
+
+@both
+def test_saved_flat_rate_outside_tariff_bands(api, farm):
+    client, _ = api
+    # Ten hours from Friday 18:00: five at the weekday rate, then five at the saved flat rate.
+    farm.get(Job, 202).duration_hours = 5
+    setting(farm, "pricing_config", {"electricity_rate": .25, "printer_wattage": 200, "pricing_saved": True})
+    result = read_only_get(client, farm, URL)
+    assert result["price_now"] == pytest.approx(.275)
+    assert result["price_at_start"] == pytest.approx(.25)
+    assert result["saving"] == pytest.approx(.05)
 
 
 @both

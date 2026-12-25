@@ -2367,6 +2367,7 @@
   "failureReason.update": "Aktualisieren",
   "failureReason.mark_as_failed": "Als fehlgeschlagen markieren",
   "jobTime.find_cheapest": "Günstigste Startzeit finden",
+  "jobTime.save_first": "Speichern Sie zuerst Ihre Änderungen an der Menge, der Druckdauer oder dem Fälligkeitsdatum.",
   "jobTime.cheapest": "Günstigste Startzeit: {time}. Strom kostet dann {price} pro kWh statt jetzt {now}.",
   "jobTime.saving": "Das spart bei diesem Druck etwa {saving}.",
   "jobTime.earliest": "Das ist die früheste Startzeit. Der Planer kann den Auftrag auch später starten.",

@@ -2367,6 +2367,7 @@
   "failureReason.update": "更新",
   "failureReason.mark_as_failed": "失敗として記録",
   "jobTime.find_cheapest": "電気代が最も安い開始時刻を探す",
+  "jobTime.save_first": "数量、印刷時間、期限の変更を先に保存してください。",
   "jobTime.cheapest": "電気代が最も安い開始時刻は{time}です。1 kWh あたりの電気料金は現在の{now}から{price}になります。",
   "jobTime.saving": "この印刷で約{saving}節約できます。",
   "jobTime.earliest": "この時刻より前には開始しません。スケジュールによっては開始が遅くなることがあります。",
