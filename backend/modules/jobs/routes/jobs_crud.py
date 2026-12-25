@@ -492,9 +492,9 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
             from modules.jobs import power_circuits
             from modules.jobs.occupancy import lock_replacement_printer
             printer_id = job.printer_id
-            power_circuits.lock(db, [printer_id, updates.printer_id, updates.pinned_printer_id])
+            on_circuit = power_circuits.lock_for_edit(db, [printer_id, updates.printer_id, updates.pinned_printer_id])
             destination = changes.get("printer_id", printer_id)
-            if destination is not None and (updates.not_before or updates.hold_start_until_due):
+            if on_circuit and destination is not None and (updates.not_before or updates.hold_start_until_due):
                 if updates.printer_id is not None:
                     from modules.jobs.pinning import can_operate_move_printer
                     if not can_operate_move_printer(current_user, db.get(Printer, destination)):

@@ -863,6 +863,7 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
             message += "; Education reservation requires explicit reconciliation"
         refusal = getattr(before_start, "refusal", None)
         if isinstance(getattr(refusal, "detail", None), PowerWait) and before_start.clean_no_start:
+            _ws(job_id, "busy", str(refusal.detail))
             return False, refusal.detail
         _ws(job_id, "busy" if getattr(refusal, 'code', None) == 'printer_busy' else "failed", message)
         if refusal is not None:

@@ -551,6 +551,47 @@ def test_release_uses_start_moved_before_lock(farm, monkeypatch):
     assert utc(farm.get(Job, 203).scheduled_start) == utc(NOW)
 
 
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("tier", [None, "pro"])
+def test_unchanged_booking_skips_printer_lock(farm, tier_license, monkeypatch, tier):
+    from modules.jobs import occupancy
+    from modules.jobs.routes import jobs_crud
+
+    create(farm, ids=(201, 204) if tier is None else (204, 9))
+    tier_license(tier)
+    farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id=202"),
+                 dict(a=utc(NOW+HOUR), b=utc(NOW+2*HOUR)))
+    farm.commit()
+    api = client(farm, ADMIN)
+    api.app.include_router(jobs_crud.router)
+    lock = Mock(wraps=occupancy.lock_replacement_printer)
+    monkeypatch.setattr(occupancy, "lock_replacement_printer", lock)
+    seen, stop = _count_queries(farm.get_bind())
+    try:
+        response = api.patch("/jobs/202", json={"not_before": NOW.isoformat()})
+    finally:
+        stop()
+    assert response.status_code == 200, response.text
+    assert response.json()["scheduled_start"] == utc(NOW+HOUR).isoformat()
+    lock.assert_not_called()
+    membership = [sql for sql in seen if "power_circuit_printers" in sql]
+    assert len(membership) <= int(tier is not None)
+    assert len(seen) - len(membership) == 16  # Same PATCH on feat/next-train (5ab758199).
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_replacement_ignores_lock_for_another_printer(farm, monkeypatch):
+    from modules.jobs import occupancy
+    from modules.printers.models import Printer
+
+    lock = Mock(wraps=occupancy.lock_replacement_printer)
+    monkeypatch.setattr(occupancy, "lock_replacement_printer", lock)
+    job = farm.get(Job, 202)
+    fit = Scheduler().find_replacement_slot(farm, job, NOW, locked_printer=farm.get(Printer, 204))
+    lock.assert_called_once_with(farm, 201)
+    assert fit["printer_id"] == 201
+
+
 @both
 def test_update_retries_for_printer_moved_before_lock(farm, monkeypatch):
     import asyncio
@@ -655,6 +696,9 @@ def test_lock_order(farm, queue, monkeypatch, request):
     check("parents", "circuit", "jobs")
 
     assert jobs_lifecycle.move_job(202, move, ADMIN, farm)["success"]
+    check(*order)
+    # Members take the printer first even when no replacement search is needed.
+    asyncio.run(jobs_crud.update_job(202, JobUpdate(not_before=NOW-HOUR), None, ADMIN, farm))
     check(*order)
     asyncio.run(jobs_crud.update_job(202, JobUpdate(not_before=NOW+HOUR), None, ADMIN, farm))
     check(*order)

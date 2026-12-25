@@ -790,7 +790,9 @@ class SchedulerPlanning:
         from modules.jobs.scheduler import PrinterState
 
         from modules.jobs.occupancy import lock_replacement_printer
-        printer = locked_printer or lock_replacement_printer(db, job.printer_id)
+        printer = locked_printer
+        if printer is None or printer.id != job.printer_id:
+            printer = lock_replacement_printer(db, job.printer_id)
         if printer is None or not printer.is_active or hold_reason(db, printer.id):
             return None
         if _long_offline(printer, now, get_skip_offline_hours(db)):

@@ -40,6 +40,19 @@ def lock(db, printer_ids=None):
     return bool(ids) and conn.execute(statement, {"key": CIRCUIT_LOCK, "ids": ids}).first() is not None
 
 
+def lock_for_edit(db, printer_ids):
+    """Lock the circuit and report whether this edit involves a member."""
+    if db.get_bind().dialect.name != "sqlite":
+        return lock(db, printer_ids)
+    if not enabled():
+        return False
+    # SQLite's writer lock alone says nothing about membership.
+    lock(db, printer_ids)
+    statement = text("SELECT 1 FROM power_circuit_printers WHERE printer_id IN :ids LIMIT 1").bindparams(
+        bindparam("ids", expanding=True))
+    return db.scalar(statement, {"ids": printer_ids}) is not None
+
+
 def prepare_booking(db, job_id, printer_ids):
     """Keep production parents ahead of circuit, printer and job locks, as in the planner."""
     from core.order_production import prepare_job_write
