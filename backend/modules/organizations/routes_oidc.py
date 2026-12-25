@@ -3,7 +3,6 @@
 import hashlib
 import hmac
 import logging
-import os
 import secrets
 from urllib.parse import urlsplit, parse_qs
 from datetime import datetime, timedelta, timezone
@@ -77,18 +76,9 @@ def _binding_cookie_paths(request: Request) -> list[str]:
     return ["/api"]
 
 
-def _binding_cookie_secure(request: Request) -> bool:
-    """Verified HTTPS is always Secure; HTTP retains the existing override policy."""
-    if request.url.scheme == "https":
-        return True
-    if os.environ.get("COOKIE_SECURE") is not None:
-        return bool(_settings.cookie_secure)
-    return request.url.scheme == "https"
-
-
 def _delete_binding_cookies(response, request: Request) -> None:
     for path in _binding_cookie_paths(request):
-        response.delete_cookie(OIDC_BINDING_COOKIE, path=path)
+        response.delete_cookie(OIDC_BINDING_COOKIE, path=path, secure=session_cookie_secure(request, _settings))
 
 
 def _resolve_oidc_user(
@@ -325,7 +315,7 @@ async def oidc_login(request: Request, db: Session = Depends(get_db)):
     from fastapi.responses import RedirectResponse
     response = RedirectResponse(url=url, status_code=302)
     # SameSite=Lax so the IdP's top-level redirect back to the callback carries it.
-    binding, secure = oidc_state_binding(state), _binding_cookie_secure(request)
+    binding, secure = oidc_state_binding(state), session_cookie_secure(request, _settings)
     for path in _binding_cookie_paths(request):
         response.set_cookie(key=OIDC_BINDING_COOKIE, value=binding, httponly=True, secure=secure,
                             samesite="lax", path=path, max_age=_OIDC_BINDING_MAX_AGE)

@@ -122,9 +122,8 @@ def cors_origins(settings):
     return list(dict.fromkeys(origins))
 
 
-def session_cookie_secure(request, settings):
-    # Preserve COOKIE_SECURE on LAN; verified HTTPS always upgrades it.
-    return request.url.scheme == "https" or settings.cookie_secure
+def session_cookie_secure(request, settings) -> bool:
+    return request.url.scheme == "https" or settings.cookie_secure is True
 
 
 class TrustedProxySchemeMiddleware:

@@ -101,10 +101,15 @@ class Settings(BaseSettings):
         return validate_tailnet_ip(value)
 
     # Cookie settings for session auth
-    # Set COOKIE_SECURE=false for local HTTP dev (default true for production)
-    cookie_secure: bool = True
+    # Unset or empty follows the request scheme. True also forces Secure on HTTP.
+    cookie_secure: Optional[bool] = None
     # SameSite policy: 'strict' (prod), 'lax' (needed if OIDC IdP is cross-origin)
     cookie_samesite: str = "strict"
+
+    @field_validator("cookie_secure", mode="before")
+    @classmethod
+    def empty_cookie_secure_is_auto(cls, value):
+        return None if value == "" else value
 
     # License server URL for online activation/unactivation/reactivation
     license_server_url: str = "https://runsodin.com"

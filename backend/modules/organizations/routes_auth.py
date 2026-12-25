@@ -164,7 +164,7 @@ async def logout(request: Request, response: Response, db: Session = Depends(get
         log_audit(db, "auth.logout", "user", current_user.get("id"),
                   details={"username": current_user.get("username")})
     db.commit()
-    response.delete_cookie(key="session", path="/")
+    response.delete_cookie(key="session", path="/", secure=session_cookie_secure(request, _settings))
     return {"detail": "Logged out"}
 
 
