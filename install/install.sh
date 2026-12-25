@@ -628,7 +628,7 @@ spin_start "${messages[$msg_idx]}"
 while [ $attempts -lt $max_attempts ]; do
     readiness_json=$(curl -sf "${ODIN_READINESS_URL}" 2>/dev/null || true)
 
-    if grep -Eq '"ready"[[:space:]]*:[[:space:]]*true' <<<"${readiness_json}"; then
+    if printf '%s' "${readiness_json}" | grep -E '"ready"[[:space:]]*:[[:space:]]*true' >/dev/null; then
         spin_stop
         ok "O.D.I.N. is healthy"
         break
@@ -655,7 +655,7 @@ fi
 
 # Verify API
 readiness_json=$(curl -sf "${ODIN_READINESS_URL}" 2>/dev/null || true)
-if grep -Eq '"ready"[[:space:]]*:[[:space:]]*true' <<<"${readiness_json}"; then
+if printf '%s' "${readiness_json}" | grep -E '"ready"[[:space:]]*:[[:space:]]*true' >/dev/null; then
     ok "API responding on port ${ODIN_HTTP_PORT}"
 else
     die "API readiness was not confirmed on localhost:${ODIN_HTTP_PORT}" \

@@ -307,7 +307,9 @@ exec awk 'BEGIN {
 STUB
 chmod +x "$TMPDIR_TEST/ss"
 port_status=0
-PATH="$TMPDIR_TEST:$PATH" bash -euo pipefail -c "source '$TMPDIR_TEST/functions.sh'; check_port 59998" || port_status=$?
+# Exit 7 means the functions never loaded: only check_port's own answer may pass.
+# shellcheck disable=SC2016
+PATH="$TMPDIR_TEST:$PATH" bash -euo pipefail -c 'source "$1" || exit 7; declare -F check_port >/dev/null || exit 7; check_port 59998' _ "$TMPDIR_TEST/functions.sh" || port_status=$?
 if [ "$port_status" -eq 1 ]; then
     pass "check_port detects a busy port at the start of a long ss listing"
 else
