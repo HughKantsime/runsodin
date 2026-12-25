@@ -1,36 +1,50 @@
 """A name reported by a printer is not authority to read a library file."""
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import event, text
 
 from core.display_names import display_names, observed_item_name
-from modules.organizations.routes_controlled_parts import change_mark
-from tests.test_contracts.test_controlled_guards import marked
-from tests.test_contracts.test_controlled_parts import actor, database, mark
-from tests.test_contracts.test_observed_print_name_match import add_file, both, native_engine, pg_engine, review_db
+from tests.test_contracts.test_controlled_parts import actor
+from tests.test_contracts.test_observed_print_name_match import (
+    add_file, both, mark_controlled, native_engine, pg_engine, review_db,
+)
 
 
-def report(db, name='secret.3mf', printer=2):
+def report(db, name='secret.3mf', printer=9):
     db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) "
                     "VALUES(77,:printer,:name,'completed','2000-01-01')"), dict(printer=printer, name=name))
 
 
 @pytest.fixture
-def hand_started(marked):
-    marked.execute(text('UPDATE printers SET org_id=1 WHERE id=2'))
-    report(marked)
-    marked.commit()
-    return marked
+def library_job(review_db):
+    review_db.execute(text("INSERT INTO models(id,name,org_id) VALUES(1,'Part',1)"))
+    add_file(review_db, 1, 'secret.3mf', model=1)
+    review_db.execute(text("INSERT INTO jobs(id,item_name,model_id,print_file_id,status,charged_to_org_id) "
+                           "VALUES(1,'Part',1,1,'pending',1)"))
+    return review_db
 
 
+@pytest.fixture
+def hand_started(library_job):
+    mark_controlled(SimpleNamespace(db=library_job), 1)
+    report(library_job)
+    library_job.commit()
+    return library_job
+
+
+@both
 @pytest.mark.parametrize('user_id', [2, 1])
 def test_controlled_name_is_never_inferred(hand_started, user_id):
     assert display_names(hand_started, 'print_job', [77], actor(user_id)) == {77: 'secret'}
 
 
+@both
 def test_observed_name_is_safe_to_store(hand_started):
     assert observed_item_name(hand_started, 77) == 'secret'
 
 
+@both
 def test_restrictions_apply_before_counting_matches(hand_started):
     hand_started.execute(text("INSERT INTO models(id,name,org_id) VALUES(2,'Bracket',1)"))
     add_file(hand_started, 2, 'secret.3mf', model=2)
@@ -38,16 +52,19 @@ def test_restrictions_apply_before_counting_matches(hand_started):
     assert observed_item_name(hand_started, 77) == 'Bracket'
 
 
+@both
 @pytest.mark.parametrize('shared_path', [False, True])
-def test_controlled_job_selected_file(database, tier_license, shared_path):
-    tier_license('enterprise')
-    change_mark(database, 'jobs', 1, mark(), actor())
-    database.execute(text('UPDATE printers SET org_id=1 WHERE id=2'))
+def test_controlled_job_selected_file(library_job, shared_path):
+    db = library_job
+    db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Secure')"))
+    db.execute(text("INSERT INTO controlled_audience_members(audience_id,user_id) VALUES(1,1)"))
+    db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                    "VALUES(1,'CUI',1,'Secure',7,'Contract restriction','2026-11-01T00:00:00+00:00')"))
     if shared_path:
-        database.execute(text("UPDATE print_files SET filename='other.3mf',stored_path='/library/2' WHERE id=1"))
-        add_file(database, 2, 'secret.3mf', original='Private.3mf')
-    report(database)
-    assert display_names(database, 'print_job', [77], actor(2)) == {77: 'secret'}
+        db.execute(text("UPDATE print_files SET filename='other.3mf',stored_path='/library/2' WHERE id=1"))
+        add_file(db, 2, 'secret.3mf', original='Private.3mf')
+    report(db)
+    assert display_names(db, 'print_job', [77], actor(2)) == {77: 'secret'}
 
 
 @both
@@ -71,16 +88,18 @@ def test_unrestricted_history_keeps_model_name(review_db):
     assert observed_item_name(review_db, 77) == 'Bracket'
 
 
+@both
 def test_direct_link_keeps_its_audience(hand_started):
     hand_started.execute(text('UPDATE print_jobs SET scheduled_job_id=1 WHERE id=77'))
     assert display_names(hand_started, 'print_job', [77], actor(1)) == {77: 'Part'}
     assert display_names(hand_started, 'print_job', [77], actor(2)) == {77: 'Controlled work'}
 
 
+@both
 def test_restricted_batch_uses_one_query_per_400_ids(hand_started):
     db = hand_started
     db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) "
-                    "VALUES(:id,2,'secret.3mf','completed','2000-01-01')"), [{'id': i} for i in range(100, 500)])
+                    "VALUES(:id,9,'secret.3mf','completed','2000-01-01')"), [{'id': i} for i in range(100, 500)])
     ids = [77, *range(100, 500)]
     statements = []
 

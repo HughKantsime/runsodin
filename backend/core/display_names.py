@@ -80,8 +80,8 @@ _QUERIES = {
 }
 
 
-def _previous_names(db, rows):
-    """Earlier model/file names from the audited rename endpoints, batched for one page of jobs."""
+def _audited_names(db, rows):
+    """Raw earlier model/file names, batched for one page of jobs."""
     import json
     wanted = {('model', row['model_id']) for row in rows if row['model_id'] is not None} | {
         ('print_file', row['file_id']) for row in rows if row['file_id'] is not None}
@@ -99,9 +99,15 @@ def _previous_names(db, rows):
             except (TypeError, ValueError):
                 continue
             if isinstance(before, str) and before.strip():
-                names.setdefault((entity, row['entity_id']), set()).update(
-                    {before.strip(), _strip_extension(before), filename_stem(before)})
+                names.setdefault((entity, row['entity_id']), set()).add(before)
     return names
+
+
+def _previous_names(db, rows):
+    """Include display aliases as well as the audited names."""
+    return {key: {alias for before in values
+                  for alias in (before.strip(), _strip_extension(before), filename_stem(before))}
+            for key, values in _audited_names(db, rows).items()}
 
 
 def display_names(db, kind, ids, user=None, *, visibility_checked=False):
