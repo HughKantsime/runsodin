@@ -262,13 +262,23 @@ def test_prior_confirmation_is_neither_read_nor_replaced(client, inventory):
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
 
 
-def test_shared_printer_requires_own_org(client, inventory):
+def test_shared_printer_allows_assignment_but_hides_earlier_prints(client, inventory):
     print_case(inventory)
+    state = slot(inventory)['observed_state']
     with inventory.begin() as c:
-        c.execute(text('UPDATE printers SET shared=true,org_id=2 WHERE id=1'))
+        c.execute(text('UPDATE printers SET shared=false,org_id=2 WHERE id=1'))
+        c.execute(text('UPDATE print_archives SET org_id=2 WHERE id=129'))
     assert client.get(SLOT + '/uncharged-prints').status_code == 404
-    assign(client, state=slot(inventory)['observed_state'], status=404)
+    with inventory.begin() as c:
+        c.execute(text('UPDATE printers SET shared=true WHERE id=1'))
+    assert uncharged(client) == dict(observed_state=state, count=0, grams=None)
+    assign(client, state=state, status=404)
     assert slot(inventory)['assigned_spool_id'] is None
+    assert not rows(inventory, "SELECT id FROM audit_logs WHERE action='filament.earlier_prints_charged'")
+    assert_unchanged(inventory)
+    assign(client)
+    assert slot(inventory)['assigned_spool_id'] == 56
+    assert slot(inventory)['spool_confirmed']
     assert_unchanged(inventory)
 
 
@@ -379,18 +389,44 @@ def test_settlement_after_selection_is_not_overwritten(client, inventory, monkey
     assert not rows(inventory, 'SELECT * FROM spool_usage')
 
 
-def test_a_new_hold_on_the_other_tray_cannot_redirect_its_charge(client, inventory, sync):
+@pytest.mark.parametrize('decision', ['same', 'new'])
+def test_changed_other_tray_excludes_the_print_even_after_confirmation(client, inventory, sync, decision):
     two_trays(inventory, sync)
     assign(client, 57, OTHER)
     assert another_print(inventory)[1] == 'no_bound_spool'
+    assert uncharged(client)['count'] == 1
     sync(trays=[FIXTURES['tagless'], {**FIXTURES['grey'], 'id': '1'}])
     observation = rows(inventory, 'SELECT tray_observation FROM filament_slots WHERE slot_number=2')[0][0]
     assert json.loads(observation)['pending']
+    assert uncharged(client)['count'] == 0
     other = uncharged(client, OTHER)
-    seed(inventory, 58, sealed=False)
-    response = client.post(OTHER + '/confirm-identity', json=dict(
-        observed_state=other['observed_state'], decision='new', spool_id=58))
+    body = dict(observed_state=other['observed_state'], decision=decision)
+    if decision == 'new':
+        seed(inventory, 58, sealed=False)
+        body['spool_id'] = 58
+    response = client.post(OTHER + '/confirm-identity', json=body)
     assert response.status_code == 200, response.text
+    state = uncharged(client)
+    assert state['count'] == 0
+    result = assign(client, state=state['observed_state'])
+    assert result['offered_archive_ids'] == result['charged_archive_ids'] == []
+    assert_unchanged(inventory)
+
+
+def test_other_tray_change_after_selection_still_blocks_charge(client, inventory, sync, monkeypatch):
+    from modules.inventory.routes import filament_slots
+
+    two_trays(inventory, sync)
+    assign(client, 57, OTHER)
+    assert another_print(inventory)[1] == 'no_bound_spool'
+    move = filament_slots.assign_slot
+
+    def changed_before_archive_lock(db, *args):
+        move(db, *args)
+        db.execute(text('UPDATE filament_slots SET tray_observation=:state WHERE printer_id=1 AND slot_number=2'),
+                   dict(state=json.dumps(dict(id='b' * 32, pending=True))))
+
+    monkeypatch.setattr(filament_slots, 'assign_slot', changed_before_archive_lock)
     result = assign(client, state=slot(inventory)['observed_state'])
     assert result['offered_archive_ids'] == [130]
     assert result['charged_archive_ids'] == []

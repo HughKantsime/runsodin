@@ -98,12 +98,14 @@ def assign_spool_to_slot(
 def uncharged_prints(printer_id: int, slot_number: int,
     current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
     db: Session = Depends(get_db)):
-    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number, allow_shared=False)
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number)
+    observed = display_tray_state(slot.tray_observation).get('id')
+    if not check_org_write(current_user, printer.org_id, operate=True):
+        return dict(observed_state=observed, count=0, grams=None)
     offered = earlier_prints(db, printer, slot)
     estimates = [g for item in offered for g in item.grams]
     known = all(type(g) in (int, float) and isfinite(g) and g >= 0 for g in estimates)
-    return dict(observed_state=display_tray_state(slot.tray_observation).get('id'),
-                count=len(offered), grams=fsum(estimates) if known else None)
+    return dict(observed_state=observed, count=len(offered), grams=fsum(estimates) if known else None)
 
 
 @router.post("/{printer_id}/slots/{slot_number}/confirm", tags=["Spools"])

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import toast, { Toaster } from 'react-hot-toast'
 import FilamentSlotEditor from './FilamentSlotEditor'
@@ -25,10 +25,12 @@ afterEach(() => {
 })
 
 function setup(count: number, grams: number | null, {
-  sealed = false, stale = false, charged = count, offered = count, current = observed,
+  sealed = false, stale = false, charged = count, offered = count, current = observed, pauseAt = '',
   initial = {} as { assigned_spool_id?: number | null; observed_state?: string },
 } = {}) {
+  let resume!: () => void
   const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+    if (url === pauseAt) await new Promise<void>(resolve => { resume = resolve })
     if (url === path + 'sealed-matches') return Response.json(sealed ? [spool] : [])
     if (url === path + 'uncharged-prints') return Response.json({ count, grams, observed_state: current })
     if (stale) return Response.json({ detail: conflict }, { status: 409 })
@@ -45,7 +47,8 @@ function setup(count: number, grams: number | null, {
   </QueryClientProvider>
   const view = render(editor(initial))
   const urls = () => requests.mock.calls.map(([url]) => url)
-  return { requests, urls, invalidate, onSave, poll: () => view.rerender(editor({ ...slot, observed_state: 'b'.repeat(32) })) }
+  return { requests, urls, invalidate, onSave, resume: () => resume(),
+    poll: () => view.rerender(editor({ ...slot, observed_state: 'b'.repeat(32) })) }
 }
 
 async function pick() {
@@ -64,9 +67,10 @@ it.each(['classic', 'foundry'])('names an unassigned tray and explains the conse
 
 it.each([
   { count: 0, grams: 0, charge: false, sealed: false },
+  { count: 0, grams: null, charge: false, sealed: false },
   { count: 2, grams: 34.5, charge: true, sealed: true },
   { count: 1, grams: null, charge: false, sealed: false },
-])('counts before one confirmed assignment with count=$count and charge=$charge', async ({ count, grams, charge, sealed }) => {
+])('counts before one confirmed assignment with count=$count, grams=$grams and charge=$charge', async ({ count, grams, charge, sealed }) => {
   const { requests, urls, invalidate, onSave } = setup(count, grams, { sealed })
   await pick()
   const reads = [path + 'sealed-matches', path + 'uncharged-prints']
@@ -79,7 +83,9 @@ it.each([
     expect(onSave).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: charge ? 'Charge to this spool' : 'Leave in the queue' }))
   }
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({}))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({
+    color: 'Example Silk', color_hex: 'abcdef', filament_type: 'PLA', assigned_spool_id: 18,
+  }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(urls()).toEqual([...reads, charge ? chargeRequest : assign])
   expect(requests.mock.calls[2][1]?.method).toBe('POST')
@@ -104,16 +110,52 @@ it('does not offer a count from a different observation', async () => {
   expect(urls()).toEqual([path + 'sealed-matches', path + 'uncharged-prints', assign])
 })
 
+function dismiss(action: string) {
+  if (action === 'Escape') fireEvent.keyDown(document, { key: action })
+  else if (action === 'backdrop') fireEvent.click(screen.getByRole('dialog').firstElementChild!)
+  else fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+}
+
 it.each(['Escape', 'backdrop', 'Cancel'])('%s returns to the spool list without writing', async action => {
   const { urls, onSave } = setup(2, 30)
   await pick()
-  const dialog = await screen.findByRole('dialog', { name: 'Charge earlier prints?' })
-  if (action === 'Escape') fireEvent.keyDown(document, { key: action })
-  else if (action === 'backdrop') fireEvent.click(dialog.firstElementChild!)
-  else fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await screen.findByRole('dialog', { name: 'Charge earlier prints?' })
+  dismiss(action)
   expect(await screen.findByRole('button', { name: /Silk/ })).toBeVisible()
   expect(urls()).toEqual([path + 'sealed-matches', path + 'uncharged-prints'])
   expect(onSave).not.toHaveBeenCalled()
+})
+
+it.each([
+  { action: 'Escape', count: 2 },
+  { action: 'backdrop', count: 2 },
+  { action: 'Cancel', count: 0 },
+])('$action dismisses a pending count and ignores its result', async ({ action, count }) => {
+  const { urls, onSave, resume } = setup(count, null, { pauseAt: path + 'uncharged-prints' })
+  await pick()
+  expect(urls()).toEqual([path + 'sealed-matches', path + 'uncharged-prints'])
+  dismiss(action)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByTestId('filament-slot'))
+  await act(async () => resume())
+  expect(screen.getByRole('button', { name: /Silk/ })).toBeVisible()
+  expect(urls()).toEqual([path + 'sealed-matches', path + 'uncharged-prints', path + 'sealed-matches'])
+  expect(onSave).not.toHaveBeenCalled()
+})
+
+it.each([assign, chargeRequest])('blocks dismissal until %s finishes', async pauseAt => {
+  const { urls, onSave, resume } = setup(pauseAt === assign ? 0 : 2, null, { pauseAt })
+  await pick()
+  if (pauseAt === chargeRequest) fireEvent.click(await screen.findByRole('button', { name: 'Charge to this spool' }))
+  await waitFor(() => expect(urls()).toContain(pauseAt))
+  for (const action of ['Escape', 'backdrop', 'Cancel']) {
+    dismiss(action)
+    expect(screen.getByRole('dialog')).toBeVisible()
+  }
+  expect(onSave).not.toHaveBeenCalled()
+  await act(async () => resume())
+  expect(onSave).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('keeps the observation captured before polling replaced the slot', async () => {

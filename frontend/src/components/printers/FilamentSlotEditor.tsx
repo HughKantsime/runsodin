@@ -5,7 +5,7 @@ import { classicSlotAppearance, materialLabel, nozzleLabel, unassignedTray } fro
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
 import toast from 'react-hot-toast'
@@ -90,6 +90,8 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
   const [search, setSearch] = useState('')
   const [catalogueError, setCatalogueError] = useState('')
   const [choosing, setChoosing] = useState(false)
+  const pendingCount = useRef<symbol | null>(null)
+  useEffect(() => () => { pendingCount.current = null }, [])
   const [feedNote, setFeedNote] = useState(slot.do_not_feed_note || '')
   const [confirmFeed, setConfirmFeed] = useState(false)
   const admin = getCurrentUser()?.role === 'admin'
@@ -99,7 +101,9 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
     setIsEditing(false)
   }
   const dismiss = () => {
-    if (choosing) return
+    if (choosing && !pendingCount.current) return
+    pendingCount.current = null
+    setChoosing(false)
     if (earlier) return setEarlier(null)
     setCatalogueError('')
     setIsEditing(false)
@@ -150,9 +154,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         const result = chargeCount
           ? await printers.assignSlotSpool(printerId, number, spool.id, observed)
           : await printers.assignSlotSpool(printerId, number, spool.id)
-        // Refresh observed trays without a second PATCH that could overwrite a
-        // newer binding. Manual slots still need their material and colour.
-        onSave(observed ? {} : {
+        onSave({
           color: `${spool.filament_brand} ${spool.filament_name}`,
           color_hex: spool.filament_color_hex,
           filament_type: spool.filament_material || undefined,
@@ -177,16 +179,22 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
     setChoosing(true)
     setCatalogueError('')
     if (slot.assigned_spool_id == null && observed) {
+      // A dismissed picker may reopen and start another count before this one returns.
+      const request = Symbol()
+      pendingCount.current = request
       try {
         const result = await printers.unchargedPrints(printerId, number)
+        if (pendingCount.current !== request) return
         if (result.count > 0 && result.observed_state === observed) {
           setEarlier({ count: result.count, grams: result.grams, confirm: charge => assign(charge ? result.count : 0) })
           setChoosing(false)
           return
         }
       } catch (error) {
-        failed(error)
+        if (pendingCount.current === request) failed(error)
         return
+      } finally {
+        if (pendingCount.current === request) pendingCount.current = null
       }
     }
     await assign()

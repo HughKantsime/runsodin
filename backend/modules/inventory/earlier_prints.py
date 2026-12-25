@@ -1,4 +1,5 @@
 """First-assignment catch-up for prints from a still-unbound tray."""
+import json
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -23,7 +24,7 @@ def earlier_prints(db, printer, slot):
     if slot.assigned_spool_id is not None or not observed or state.get('pending'):
         return []
     states = (observed, state.get('hold_id') or observed)
-    archives = db.execute(text("""SELECT a.id,a.print_job_id,a.job_id,a.status,p.spool_snapshot,p.filament_used_g
+    archives = db.execute(text("""SELECT a.id,a.print_job_id,a.job_id,a.status,a.consumption_json,p.spool_snapshot,p.filament_used_g
         FROM print_archives a JOIN print_jobs p ON p.id=a.print_job_id
         WHERE a.printer_id=:printer AND a.org_id IS NOT DISTINCT FROM :org
         AND a.ownership_state='known' AND a.job_id IS NOT NULL
@@ -49,8 +50,16 @@ def earlier_prints(db, printer, slot):
             else:
                 break
         else:
-            if grams:
-                result.append(EarlierPrint(archive, grams, spool_ids))
+            if not grams:
+                continue
+            try:
+                held = json.loads(archive.consumption_json or '[]')
+                if any(attempt_accounting().allocation_identity(db.connection(), printer.id, item, held)
+                       for item in allocations):
+                    continue
+            except (ValueError, TypeError, AttributeError):
+                continue
+            result.append(EarlierPrint(archive, grams, spool_ids))
     return result
 
 
