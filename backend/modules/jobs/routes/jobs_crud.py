@@ -482,26 +482,43 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
         raise HTTPException(403, 'Only your own rejected submission can be corrected')
     assert_generic_job_mutation_allowed(db, job_id)
     changes = updates.model_dump(exclude_unset=True)
-    production_orders = prepare_job_write(db, [job_id], changes)
-    # A later start may require a replacement slot. Lock before the mapping
-    # edit takes the job row, including when PATCH also changes the destination.
-    if updates.hold_start_until_due or changes.keys() & {
-            "not_before", "scheduled_start", "scheduled_end", "printer_id", "pinned_printer_id"}:
-        from modules.jobs import power_circuits
-        power_circuits.lock(db, [job.printer_id, updates.printer_id, updates.pinned_printer_id])
-    if correction:
-        try:
-            statement = ('SELECT id FROM jobs WHERE id=:id FOR UPDATE NOWAIT'
-                         if db.get_bind().dialect.name == 'postgresql' else
-                         'UPDATE jobs SET status=status WHERE id=:id')
-            db.execute(text(statement), {'id':job_id})
-        except Exception:
-            db.rollback()
-            raise HTTPException(503, 'Job correction temporarily unavailable') from None
     from modules.jobs.ams_mapping import lock_mapping_edit, checked_changes, mapping_audit_details
-    lock_mapping_edit(db, job_id, updates)
-    job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
-    require_job_write(current_user, job)
+    booking = updates.hold_start_until_due or not changes.keys().isdisjoint({
+        "not_before", "scheduled_start", "scheduled_end", "printer_id", "pinned_printer_id"})
+    while True:
+        locked_printer = None
+        production_orders = prepare_job_write(db, [job_id], changes)
+        if booking:
+            from modules.jobs import power_circuits
+            from modules.jobs.occupancy import lock_replacement_printer
+            printer_id = job.printer_id
+            power_circuits.lock(db, [printer_id, updates.printer_id, updates.pinned_printer_id])
+            destination = changes.get("printer_id", printer_id)
+            if destination is not None and (updates.not_before or updates.hold_start_until_due):
+                if updates.printer_id is not None:
+                    from modules.jobs.pinning import can_operate_move_printer
+                    if not can_operate_move_printer(current_user, db.get(Printer, destination)):
+                        raise HTTPException(404, "Printer not found")
+                locked_printer = lock_replacement_printer(db, destination)
+        if correction:
+            try:
+                statement = ('SELECT id FROM jobs WHERE id=:id FOR UPDATE NOWAIT'
+                             if db.get_bind().dialect.name == 'postgresql' else
+                             'UPDATE jobs SET status=status WHERE id=:id')
+                db.execute(text(statement), {'id':job_id})
+            except Exception:
+                db.rollback()
+                raise HTTPException(503, 'Job correction temporarily unavailable') from None
+        lock_mapping_edit(db, job_id, updates)
+        job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
+        require_job_write(current_user, job)
+        if not booking or job.printer_id == printer_id:
+            break
+        # Never add another circuit lock while holding a job row.
+        db.rollback()
+        job = db.get(Job, job_id)
+        require_job_write(current_user, job)
+        assert_generic_job_mutation_allowed(db, job_id)
     if correction:
         if not allowed_correction(job):
             db.rollback()
@@ -521,7 +538,7 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     for field, value in changes.items():
         setattr(job, field, value)
     apply_due_hold(db, job, updates.hold_start_until_due)
-    adjustment = adjust_scheduled_start(db, job, previous_start, old_booking)
+    adjustment = adjust_scheduled_start(db, job, previous_start, old_booking, locked_printer=locked_printer)
     reconcile_job_write(db, production_orders)
     if adjustment:
         action, details, audience = adjustment

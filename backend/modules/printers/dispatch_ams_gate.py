@@ -185,6 +185,9 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return False
         admission = recheck_admitted(engine, **captured)
         if not admission.admitted:
+            from modules.printers.dispatch import PowerWait
+            if isinstance(getattr(admission, 'reason', None), PowerWait):
+                return record_refusal(checked, 'circuit_limit', admission.reason)
             if str(getattr(admission, 'reason', '')).startswith('slot_do_not_feed:'):
                 return refuse('slot_do_not_feed', admission.reason.split(': ', 1)[-1])
             if str(getattr(admission, 'reason', '')).startswith('printer_maintenance_hold:'):

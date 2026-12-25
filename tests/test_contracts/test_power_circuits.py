@@ -469,47 +469,158 @@ def test_planner_checks_again_in_next_write_transaction(farm, monkeypatch, chang
 
 
 @both
-def test_lock_precedes_circuit_route_and_displaced_row_locks(farm, monkeypatch):
-    from sqlalchemy.sql import Select
-    from core import printer_availability
+def test_release_uses_start_moved_before_lock(farm, monkeypatch):
+    pair(farm)
+    create(farm)
+    farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id IN (202,203)"),
+                 dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    farm.commit()
+    lock = power_circuits.lock
+
+    def move_then_lock(db, ids):
+        with db.get_bind().begin() as other:
+            other.execute(text("UPDATE jobs SET scheduled_start=:a,scheduled_end=:b WHERE id=202"),
+                          dict(a=utc(NOW+HOUR/2), b=utc(NOW+1.5*HOUR)))
+        return lock(db, ids)
+
+    monkeypatch.setattr(power_circuits, "lock", move_then_lock)
+    assert [a.job_id for a in Scheduler().run(farm, NOW).assignments] == [202]
+    assert utc(farm.get(Job, 203).scheduled_start) == utc(NOW)
+
+
+@both
+def test_update_retries_for_printer_moved_before_lock(farm, monkeypatch):
+    import asyncio
+    from modules.jobs.routes.jobs_crud import update_job
+    from modules.jobs.schemas import JobUpdate
+
+    pair(farm)
+    create(farm, ids=(204, 9))
+    farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id=202"),
+                 dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    farm.commit()
+    attempts = []
+    lock = power_circuits.lock
+
+    def move_then_lock(db, ids):
+        if not attempts:
+            with db.get_bind().begin() as other:
+                other.execute(text("UPDATE jobs SET printer_id=204,target_filter='204' WHERE id=202"))
+        attempts.append((db.get_transaction(), ids))
+        return lock(db, ids)
+
+    monkeypatch.setattr(power_circuits, "lock", move_then_lock)
+    asyncio.run(update_job(202, JobUpdate(not_before=NOW+HOUR), None, ADMIN, farm))
+    assert len(attempts) == 2 and attempts[0][0] is not attempts[1][0]
+    assert 201 in attempts[0][1] and 204 in attempts[1][1]
+    job = farm.get(Job, 202)
+    assert job.printer_id == 204 and utc(job.scheduled_start) == utc(NOW+HOUR)
+
+
+@both
+def test_lock_order(farm, queue, monkeypatch, request):
+    import asyncio
+    from sqlalchemy import event
+    from core import order_production, printer_availability
+    from modules.jobs import scheduler, scheduler_planning
+    from modules.jobs.routes import jobs_crud, jobs_lifecycle
+    from modules.jobs.schemas import JobUpdate
+    from modules.printers import dispatch_background, start_next
+    from tests.test_contracts.test_completion_summary import advice, request as start_request
     from tests.test_contracts.test_printer_availability import HOURS
+
     events = []
     lock = power_circuits.lock
-    row_lock = Select.with_for_update
+    prepare = order_production.prepare_job_write
+
+    def parents(*args, **kwargs):
+        events.append("parents")
+        return prepare(*args, **kwargs)
 
     def circuit(*args, **kwargs):
         events.append("circuit")
         return lock(*args, **kwargs)
 
-    def row(*args, **kwargs):
-        events.append("row")
-        return row_lock(*args, **kwargs)
+    def rows(conn, cursor, sql, params, context, many):
+        # SQLite omits FOR UPDATE from compiled ORM queries. Raw SQL locks
+        # use no-op updates there and FOR UPDATE NOWAIT on PostgreSQL.
+        stmt = getattr(context.compiled, "statement", None)
+        sql = " ".join(sql.lower().split())
+        if sql.startswith("update "):
+            table = sql.split()[1]
+        elif getattr(stmt, "_for_update_arg", None) is not None:
+            table = stmt.get_final_froms()[0].name
+        elif "for update" in sql:
+            table = sql.partition(" from ")[2].partition(" ")[0]
+        else:
+            return
+        if table in ("printers", "jobs"):
+            events.append(table)
 
+    def check(*expected):
+        assert list(dict.fromkeys(events)) == list(expected), events
+        assert events.count("circuit") == 1 and events.count("parents") == expected.count("parents"), events
+        events.clear()
+
+    for module in (order_production, scheduler, scheduler_planning, jobs_crud, jobs_lifecycle):
+        monkeypatch.setattr(module, "prepare_job_write", parents)
     monkeypatch.setattr(power_circuits, "lock", circuit)
-    monkeypatch.setattr(Select, "with_for_update", row)
+    engine = farm.get_bind()
+    event.listen(engine, "before_cursor_execute", rows)
+    request.addfinalizer(lambda: event.remove(engine, "before_cursor_execute", rows))
     cid = create(farm)
-    assert events[0] == "circuit" and "row" in events
-    events.clear()
+    check("circuit", "printers")
     assert client(farm, ADMIN).put(URL+"/"+str(cid), json=body()).status_code == 200
-    assert events[0] == "circuit" and "row" in events
-    printer_availability.save(farm, 201, HOURS, 3)
-    farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id=202"),
-                 dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    check("circuit", "printers")
+    order = ("parents", "circuit", "printers", "jobs")
+    with monkeypatch.context() as scoped:
+        scoped.setattr(dispatch, "dispatch_job", lambda *args: (True, "Accepted"))
+        assert start_next.start(farm, queue, ADMIN, start_request(advice(farm, queue, at=NOW)))["success"]
+    check(*order)
+    assert Scheduler().run(farm, NOW).scheduled_count == 1
+    if engine.dialect.name == "postgresql":
+        check(*order)
+    else:  # SQLite has one writer and uses the guarded job UPDATE directly.
+        check("parents", "circuit", "jobs")
+    move = jobs_lifecycle.MoveJobRequest(printer_id=201, scheduled_start=NOW)
+    assert jobs_lifecycle.move_job(202, move, ADMIN, farm)["success"]
+    check(*order)
+    planner = Scheduler()
+    power = power_circuits.PlanningLoad(farm, NOW, planner.print_plan)
+    assert planner._cleanup_stale_schedules(farm, displaced={202}, power=power) == 1
     farm.commit()
-    from modules.jobs import scheduler_planning
-    printer_lock = scheduler_planning.lock_booking_printer
+    check("parents", "circuit", "jobs")
 
-    def printer(*args, **kwargs):
-        events.append("printer")
-        return printer_lock(*args, **kwargs)
+    assert jobs_lifecycle.move_job(202, move, ADMIN, farm)["success"]
+    check(*order)
+    asyncio.run(jobs_crud.update_job(202, JobUpdate(not_before=NOW+HOUR), None, ADMIN, farm))
+    check(*order)
+    printer_availability.save(farm, 201, HOURS, 3)
+    farm.execute(text("UPDATE printers SET api_host='printer.example.test' WHERE id=201"))
+    farm.execute(text("UPDATE jobs SET status='scheduled',printer_id=201,not_before=NULL,"
+                      "scheduled_start=:a,scheduled_end=:b WHERE id=202"), dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    farm.commit()
+    events.clear()
+    assert Scheduler().run(farm, NOW).scheduled_count == 1
+    check(*order)
 
-    monkeypatch.setattr(scheduler_planning, "lock_booking_printer", printer)
-    events.clear()
-    Scheduler().run(farm, NOW)
-    assert events[0] == "circuit" and "printer" in events
-    events.clear()
+    # Stop after the real claim transaction, before any device preparation.
+    def stop(*args):
+        raise RuntimeError("stop after claim")
+
+    monkeypatch.setattr(dispatch_background, "claimed", stop)
+    assert not dispatch.dispatch_job(201, 202)[0]
+    check("circuit", "jobs")
+    # The admit helper acquires its own fixture claim before _check_attempt.
+    assert admit(farm, 201, 202, automatic=False)
+    assert events.pop(0) == "jobs"
+    check(*order)
+    farm.execute(text("DELETE FROM printer_dispatch_claims"))
+    farm.commit()
+    jobs_lifecycle.start_job(202, ADMIN, farm)
+    check(*order)
     assert client(farm, ADMIN).delete(URL+"/"+str(cid)).status_code == 200
-    assert events == ["circuit"]
+    check("circuit")
 
 
 @both
@@ -530,9 +641,8 @@ def test_name_index_and_validation_codes(farm):
 def test_total_statement_budget(farm, monkeypatch):
     from modules.jobs.routes.jobs_crud import list_jobs
     pair(farm)
-    create(farm, limit=1000)
 
-    def measure(active):
+    def measure(active, bookings):
         monkeypatch.setattr(power_circuits, "enabled", lambda: active)
         farm.expire_all()
         seen, stop = _count_queries(farm.get_bind())
@@ -540,16 +650,28 @@ def test_total_statement_budget(farm, monkeypatch):
             assert list_jobs(db=farm, current_user=ADMIN, status=None, limit=50)
             listing = len(seen)
             seen.clear()
-            assert Scheduler().run(farm, NOW).scheduled_count == 2
+            assert Scheduler().run(farm, NOW).scheduled_count == bookings
             return listing, len(seen)
         finally:
             stop()
 
-    listing, planning = measure(False)
+    def compare(bookings):
+        listing, planning = measure(False, bookings)
+        farm.execute(text("UPDATE jobs SET status='pending',scheduled_start=NULL,scheduled_end=NULL,match_score=NULL "
+                          "WHERE id BETWEEN 202 AND 206"))
+        farm.commit()
+        with_listing, with_planning = measure(True, bookings)
+        assert with_listing - listing <= 2
+        assert with_planning - planning <= 3 + bookings
+
+    cid = create(farm, limit=1000)
+    compare(2)
+    assert client(farm, ADMIN).put(URL+"/"+str(cid), json=body(ids=(9,))).status_code == 200
     farm.execute(text("UPDATE jobs SET status='pending',scheduled_start=NULL,scheduled_end=NULL,match_score=NULL "
                       "WHERE id IN (202,203)"))
+    for jid in (204, 205, 206):
+        farm.execute(text("INSERT INTO jobs(id,item_name,printer_id,status,quantity,duration_hours,hold,"
+                          "target_type,target_filter) VALUES(:id,'Extra print',201,'pending',1,1,FALSE,'specific','201')"),
+                     {"id": jid})
     farm.commit()
-    with_listing, with_planning = measure(True)
-    assert with_listing - listing <= 2
-    # Both assignments share one outer transaction.
-    assert with_planning - planning <= 3 + 1
+    compare(5)

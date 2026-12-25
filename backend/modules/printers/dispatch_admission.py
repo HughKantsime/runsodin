@@ -127,6 +127,7 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
         with engine.begin() as conn:
             if job.get('education_submission_id') is not None:
                 power_circuits.lock(conn, [job['printer_id']])
+                _lock(conn,'printers',job['printer_id'],'is_active')
                 if (education_provider is None or education_reservation is None
                         or not education_provider.lock_dispatch_reservation(conn,reservation=education_reservation)):
                     raise _Refused('Education reservation or authority changed')
@@ -134,8 +135,8 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                 if education_reservation is not None:
                     raise _Refused('Dispatch ownership changed')
                 power_circuits.prepare_booking(conn, job['id'], [job['printer_id']])
+                _lock(conn,'printers',job['printer_id'],'is_active')
                 _lock(conn,'jobs',job['id'],'status')
-            _lock(conn,'printers',job['printer_id'],'is_active')
             from core.printer_maintenance import hold_reason
             maintenance = hold_reason(conn, job['printer_id'])
             if maintenance:
@@ -178,7 +179,7 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                     if message:
                         raise _Refused(message)
                 if automatic_source and (blocked := power_circuits.start_refusal(conn, job["printer_id"])):
-                    raise _Refused(blocked.message)
+                    raise _Refused(dispatch.PowerWait(blocked.message))
             if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:
@@ -306,6 +307,8 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                     broker_connection=broker_connection,power_accepted=power_accepted)
         return Admission(True,'Admitted dispatch authority rechecked' if already_admitted else 'Dispatch admitted')
     except _Refused as exc:
+        if isinstance(exc.args[0], dispatch.PowerWait):
+            return Admission(False, exc.args[0])
         if str(exc).startswith('not_before: '):
             return _record_not_before(job, str(exc).removeprefix('not_before: '))
         if str(exc).startswith('controlled_part_'):

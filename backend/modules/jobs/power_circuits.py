@@ -274,6 +274,9 @@ def displace(db, scheduled, candidates, power, displaced):
     if not any(j.printer_id in circuits and blocked(j, circuits[j.printer_id]) for j in candidates):
         return
     power.recheck(db, {j.printer_id for j in candidates})
+    # A move may have changed the release order while we waited. Refresh the
+    # scheduled jobs once, then verify each release under its own row lock.
+    candidates = scheduled.populate_existing().all()
     projected = {}
     for circuit in circuits.values():
         if circuit.id not in projected:
@@ -290,8 +293,10 @@ def displace(db, scheduled, candidates, power, displaced):
         circuit = projected[circuits[pid].id]
         if not blocked(old, circuit):
             continue
-        job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
-        if (job and job.printer_id == pid and lock_booking_printer(db, pid, skip_locked=True) is not None
-                and blocked(job, circuit)):
+        if lock_booking_printer(db, pid, skip_locked=True) is None:
+            continue
+        job = scheduled.filter(Job.id == old.id, Job.printer_id == pid).with_for_update(
+            skip_locked=True).populate_existing().first()
+        if job and blocked(job, circuit):
             displaced.add(job.id)
             circuit.release(job.id)

@@ -116,15 +116,19 @@ def test_post_upload_gate_rechecks_same_attempt_after_read(setup, monkeypatch, c
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('material_matches', [True, False])
+@pytest.mark.parametrize('material_matches,power_wait', [(True, False), (False, False), (True, True)])
 def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_path, monkeypatch,
-                                                               protocol, material_matches, caplog):
+                                                               protocol, material_matches, power_wait, caplog, tier_license):
     from tests.test_contracts.dispatch_test_support import configure_dispatch
     from modules.printers import dispatch_ams_gate as gate
     from modules.printers.telemetry import feature_flag
     notify = dispatch._notify_start_outcome
     engine, path = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='bambu')
     monkeypatch.setattr(dispatch, '_notify_start_outcome', notify)
+    if power_wait:
+        from tests.test_contracts.test_power_circuits import create, outside
+        tier_license("pro")
+        create(review_db, ids=(59, 9))
     ws_events = []
     monkeypatch.setattr(dispatch, '_ws', lambda *args: ws_events.append(args))
     from core.base import AlertType
@@ -148,6 +152,8 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
     events = []
     def acquired(config, **options):
         events.append('fresh_read')
+        if power_wait:
+            outside(review_db, printer=9)
         assert events[0] == 'upload'
         assert engine.pool.checkedout() == 0
         snapshot = RawAMSSnapshot(options['operation_id'], 'c'*32, 1, time.monotonic(),
@@ -175,8 +181,17 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
         monkeypatch.setattr(ftp_upload, 'upload_file', lambda host, code, staged, remote: uploaded(staged, remote))
         monkeypatch.setattr(session, 'BambuCommandAdapter', lambda config:SimpleNamespace(
             start=lambda:None, is_connected=lambda:True, start_print=started, stop=lambda:None))
-    result = dispatch.dispatch_job(59, 53)
-    assert result[0] is material_matches, result
+    marker = dispatch._automatic.set("idle" if power_wait else None)
+    try:
+        result = dispatch.dispatch_job(59, 53)
+    finally:
+        dispatch._automatic.reset(marker)
+    started_print = material_matches and not power_wait
+    assert result[0] is started_print, result
+    if power_wait:
+        assert not any(event[1] == "failed" for event in ws_events)
+        assert isinstance(result[1], dispatch.PowerWait)
+        assert not review_db.scalar(text("SELECT COUNT(*) FROM alerts WHERE job_id=53"))
     if not material_matches:
         import json
         assert 'material_mismatch' in result[1]
@@ -187,12 +202,12 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
         assert json.loads(alert[1])['gate_refusal_code'] == 'material_mismatch'
         assert sum('Post-upload gate refused job_id=53 printer_id=59 code=material_mismatch' in r.message for r in caplog.records) == 1
     assert events[:2] == ['upload', 'fresh_read']
-    assert events.count('start') == (1 if material_matches else 0)
+    assert events.count('start') == int(started_print)
     with engine.connect() as conn:
         assert conn.execute(text('SELECT state FROM printer_dispatch_claims')).scalar_one_or_none() == (
-            'accepted' if material_matches else None)
+            'accepted' if started_print else None)
         assert conn.execute(text('SELECT status FROM jobs WHERE id=53')).scalar_one() == (
-            'printing' if material_matches else 'scheduled')
+            'printing' if started_print else 'scheduled')
 
 
 

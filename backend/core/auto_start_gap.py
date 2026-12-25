@@ -1,9 +1,11 @@
 """Installation-wide automatic start clock and per-printer replay markers."""
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.engine import Connection
 
 from core.models import SystemConfig
 
@@ -69,16 +71,42 @@ def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idl
         conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key], set_={"value": stmt.excluded.value}))
 
 
-def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate_clear=False, idle_start=False):
-    """Commit before any automatic hardware work. A manual send can only advance the clock."""
-    with engine.begin() as conn:
+class StartSlot:
+    """Restore a late power refusal only if no other start has advanced the clock."""
+    def __init__(self):
+        self.owner = None
+        self.previous = None
+
+    def restore(self, engine):
+        if self.owner is None:
+            return
+        with engine.begin() as conn:
+            owned = (config.c.key == CLOCK_KEY) & (config.c.value["owner"].as_string() == self.owner)
+            if self.previous is None:
+                conn.execute(config.delete().where(owned))
+            else:
+                conn.execute(config.update().where(owned).values(value=self.previous))
+
+
+def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate_clear=False, idle_start=False,
+                 slot=None):
+    """Commit before hardware work, in the caller's claim transaction when provided."""
+    with (nullcontext(engine) if isinstance(engine, Connection) else engine.begin()) as conn:
         gap = gap_seconds(conn)
         if not gap:
             return True
         now = now_utc()
         stamp = now.isoformat(timespec="microseconds")
         cutoff = (now - timedelta(seconds=gap) if automatic else now).isoformat(timespec="microseconds")
-        stmt = _insert(conn).values(key=CLOCK_KEY, value={"at": stamp})
+        value = {"at": stamp}
+        if slot is not None:
+            previous = conn.scalar(select(config.c.value).where(config.c.key == CLOCK_KEY).with_for_update())
+            # Idle replay renews the same reservation just before the command.
+            if slot.owner is None or not previous or previous.get("owner") != slot.owner:
+                slot.previous = previous
+                slot.owner = uuid4().hex
+            value["owner"] = slot.owner
+        stmt = _insert(conn).values(key=CLOCK_KEY, value=value)
         eligible = config.c.value["at"].as_string() <= cutoff
         claimed_key = conn.execute(stmt.on_conflict_do_update(
             index_elements=[config.c.key], set_={"value": stmt.excluded.value},

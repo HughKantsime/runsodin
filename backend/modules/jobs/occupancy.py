@@ -25,12 +25,20 @@ def lock_booking_job(db, job_id):
 
 
 def lock_booking_printer(db, printer_id, *, skip_locked=False):
-    # Interactive bookings wait for the printer before locking the job. The
-    # planner can already hold the job, but SKIP LOCKED never waits for our
-    # printer, so those two locks cannot form a wait cycle.
+    # Take the destination before the job. Planners skip busy destinations.
     sqlite_writer(db)
     return (db.query(Printer).filter_by(id=printer_id).populate_existing()
             .with_for_update(skip_locked=skip_locked).first())
+
+
+def lock_replacement_printer(db, printer_id):
+    """Keep a schedule edit's fast busy refusal when the planner owns the printer."""
+    printer = lock_booking_printer(db, printer_id, skip_locked=True)
+    if printer is None and db.query(Printer.id).filter_by(id=printer_id, is_active=True).first():
+        from fastapi import HTTPException
+        db.rollback()
+        raise HTTPException(409, "The schedule is being updated. Try again in a moment.")
+    return printer
 
 
 @dataclass

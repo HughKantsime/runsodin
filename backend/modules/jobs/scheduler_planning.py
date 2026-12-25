@@ -228,7 +228,8 @@ class SchedulerPlanning:
         power = power_circuits.PlanningLoad(db, planning_now, self.print_plan)
         circuits = power.circuits
         displaced = self._displaced_bookings(db, candidates, reservations, schedules, planning_now, power)
-        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced, power=power)
+        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced,
+                                                 power=power, parents_prepared=True)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -252,6 +253,8 @@ class SchedulerPlanning:
         if not printers:
             # Stale cleanup may have made an atomic Education lifecycle
             # correction even when there is no printer available for new work.
+            if released:
+                reconcile_job_write(db, production_orders)
             result.success = False
             result.errors.append("No active printers found")
             from modules.jobs.not_before import sql_cutoff
@@ -522,6 +525,13 @@ class SchedulerPlanning:
                 # keep both rows locked until the run commits.
                 attempt = db.begin_nested() if postgres else None
                 if postgres:
+                    if (lock_booking_printer(db, printer.id, skip_locked=True) is None
+                            or power.joined_since_check(db, printer.id)):
+                        attempt.rollback()
+                        result.skipped_count += 1
+                        skipped.append((job.id, "printer_busy"))
+                        result.errors.append(f"Could not schedule job {job.id}: the printer's schedule is being changed")
+                        continue
                     locked_version = (db.query(job_version).filter(Job.id == job.id)
                                       .with_for_update(skip_locked=True).scalar())
                     if locked_version is None:
@@ -535,13 +545,6 @@ class SchedulerPlanning:
                         result.skipped_count += 1
                         skipped.append((job.id, "current_state_changed"))
                         result.errors.append(f"Could not schedule job {job.id}: current state changed")
-                        continue
-                    if (lock_booking_printer(db, printer.id, skip_locked=True) is None
-                            or power.joined_since_check(db, printer.id)):
-                        attempt.rollback()
-                        result.skipped_count += 1
-                        skipped.append((job.id, "printer_busy"))
-                        result.errors.append(f"Could not schedule job {job.id}: the printer's schedule is being changed")
                         continue
                 if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots, schedules,
                                            circuits=circuits) is not None:
@@ -764,8 +767,12 @@ class SchedulerPlanning:
             if power:
                 power.recheck(db, printers)
             sqlite_writer(db)
-            job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
-            if not job or lock_booking_printer(db, job.printer_id, skip_locked=True) is None:
+            pid = old.printer_id
+            if lock_booking_printer(db, pid, skip_locked=True) is None:
+                continue
+            job = scheduled.filter(Job.id == old.id, Job.printer_id == pid).with_for_update(
+                skip_locked=True).populate_existing().first()
+            if not job:
                 continue
             current = calendar.windows(db, [job.printer_id], job.scheduled_start).get(job.printer_id, ())
             runs = self._printing_windows(db, job.printer_id).get(job.printer_id, ())
@@ -777,18 +784,13 @@ class SchedulerPlanning:
             power_circuits.displace(db, scheduled, candidates, power, displaced)
         return displaced
 
-    def find_replacement_slot(self, db, job, now):
+    def find_replacement_slot(self, db, job, now, *, locked_printer=None):
         """Search the assigned printer without releasing or rewriting any other booking."""
         from core.printer_maintenance import hold_reason
         from modules.jobs.scheduler import PrinterState
 
-        # A generic PATCH already holds the mapping-edit job lock. Preserve its
-        # fast busy refusal: never wait on a printer while holding that job.
-        printer = lock_booking_printer(db, job.printer_id, skip_locked=True)
-        if printer is None and db.query(Printer.id).filter_by(id=job.printer_id, is_active=True).first():
-            from fastapi import HTTPException
-            db.rollback()
-            raise HTTPException(409, "The schedule is being updated. Try again in a moment.")
+        from modules.jobs.occupancy import lock_replacement_printer
+        printer = locked_printer or lock_replacement_printer(db, job.printer_id)
         if printer is None or not printer.is_active or hold_reason(db, printer.id):
             return None
         if _long_offline(printer, now, get_skip_offline_hours(db)):

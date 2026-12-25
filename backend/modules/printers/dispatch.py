@@ -42,6 +42,10 @@ class StaggeredStart(str):
     """The idle transition has been saved for replay."""
 
 
+class PowerWait(str):
+    """Keep the automatic start queued until the circuit has room."""
+
+
 def _stamp_manual_start():
     try:
         from modules.printers.maintenance_gate import has_command_context
@@ -858,6 +862,8 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
                 pass
             message += "; Education reservation requires explicit reconciliation"
         refusal = getattr(before_start, "refusal", None)
+        if isinstance(getattr(refusal, "detail", None), PowerWait) and before_start.clean_no_start:
+            return False, refusal.detail
         _ws(job_id, "busy" if getattr(refusal, 'code', None) == 'printer_busy' else "failed", message)
         if refusal is not None:
             log.warning("Post-upload gate refused job_id=%s printer_id=%s code=%s detail=%s",
@@ -982,6 +988,11 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
             success, msg = dispatch_job(printer_id, job["id"])
         finally:
             _automatic.reset(token)
+        if isinstance(msg, PowerWait):
+            if not idle_start:  # Booking retries already have a marker with stricter checks.
+                from modules.printers.quiet_dispatch import save_marker
+                save_marker(printer_id, after_plate_clear=after_plate_clear)
+            return False
         if attempt and attempt.reason:
             # A failed printer check applies to every candidate, including
             # generic work behind the Education head.
