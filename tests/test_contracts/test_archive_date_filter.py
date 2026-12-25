@@ -51,6 +51,23 @@ def test_archive_rejects_invalid_calendar_dates(reprint_client, pro_license, pat
 
 
 @pytest.mark.parametrize("path", ["/archives", "/archives/log", "/archives/log/export"])
+def test_archive_rejects_reversed_ranges(reprint_client, review_db, pro_license, path):
+    client, _, _ = reprint_client
+    set_farm_timezone(review_db, "America/New_York")
+    review_db.commit()
+    # March 8 ends just before 04:00 UTC on March 9 after the spring clock change.
+    for start, end in (
+        ("2026-03-09", "2026-03-08"),
+        ("2026-03-09 04:00:00", "2026-03-08"),
+        ("2026-03-09", "2026-03-09 03:59:59.999999"),
+        ("2026-03-09 04:00:00.000001", "2026-03-09 04:00:00"),
+    ):
+        response = client.get(path, params={"start_date": start, "end_date": end})
+        assert response.status_code == 422, (start, end)
+        assert response.json()["detail"] == "The end date is before the start date."
+
+
+@pytest.mark.parametrize("path", ["/archives", "/archives/log", "/archives/log/export"])
 def test_archive_timestamp_bounds_remain_inclusive(reprint_client, review_db, pro_license, path):
     client, _, _ = reprint_client
     set_farm_timezone(review_db, "America/New_York")
@@ -99,3 +116,5 @@ def test_archive_completion_day(reprint_client, review_db, pro_license, path, da
     assert client.get("/archives", params={"end_date": day}).json()["farm_timezone"] == "America/New_York"
     # Existing callers may supply precise timestamps instead of calendar days.
     assert results(start_date=first, end_date=first) == {202}
+    assert results(start_date=day, end_date=first) == {202}
+    assert results(start_date=last, end_date=day) == {203}

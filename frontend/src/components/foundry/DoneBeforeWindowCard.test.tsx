@@ -6,10 +6,13 @@ import DoneBeforeWindowCard from './DoneBeforeWindowCard'
 import type { Printer, PrintJob } from '../../types'
 
 const get = vi.hoisted(() => vi.fn())
+const hasFeature = vi.hoisted(() => vi.fn())
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature }) }))
 vi.mock('../../api', () => ({ config: { get } }))
 afterEach(() => { cleanup(); vi.useRealTimers(); get.mockReset() })
 
 it('counts current prints, opens the list, and refreshes at the window boundary and on an interval', async () => {
+  hasFeature.mockImplementation(feature => feature === 'visit_list')
   vi.useFakeTimers()
   const now = Date.parse('2099-01-01T12:00:00Z')
   vi.setSystemTime(now)
@@ -36,6 +39,19 @@ it('counts current prints, opens the list, and refreshes at the window boundary 
   expect(screen.getByRole('link', { name: 'Press' })).toHaveAttribute('href', '/printers/1')
   await act(async () => { await vi.advanceTimersByTimeAsync(30010) })
   expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the window count without a visit link when the plan lacks visit_list', () => {
+  hasFeature.mockReturnValue(false)
+  const client = new QueryClient()
+  const now = Date.now()
+  client.setQueryData(['config'], { attended_hours: { enabled: true },
+    attended_hours_window: { end: new Date(now + 60000).toISOString(), active: true } })
+  render(<QueryClientProvider client={client}><MemoryRouter>
+    <DoneBeforeWindowCard printers={[]} now={now} />
+  </MemoryRouter></QueryClientProvider>)
+  expect(screen.getByRole('button', { name: /Current window.*0 printers/ })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Next visit list' })).toBeNull()
 })
 
 it('hides the Floor card when the attended window has no end', () => {

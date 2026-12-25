@@ -22,7 +22,7 @@ import {
   Eye,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { useLicense } from '../../LicenseContext'
+import useNavigationAccess from '../../hooks/useNavigationAccess'
 import { canAccessPage, canDo } from '../../permissions'
 import DialogSurface from './DialogSurface'
 
@@ -53,10 +53,11 @@ export default function MobileBottomNav() {
   const [moreOpen, setMoreOpen] = useState(false)
   const { pathname } = useLocation()
 
-  const { hasFeature } = useLicense()
+  const { lic, showOrders } = useNavigationAccess()
   const moreItems = moreTabs(t).filter(item =>
     (!item.page || canAccessPage(item.page)) &&
-    (item.to !== '/plate-plans' || (hasFeature('plate_planner') && canDo('plate_plans.manage'))))
+    (item.to !== '/orders' || showOrders) &&
+    (item.to !== '/plate-plans' || (lic.hasFeature('plate_planner') && canDo('plate_plans.manage'))))
 
   // Check if current path is in the "more" menu
   const isMoreActive = moreItems.some(item => pathname === item.to || pathname.startsWith(item.to + '/'))

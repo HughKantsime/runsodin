@@ -39,13 +39,13 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useBranding } from '../../BrandingContext'
-import { useLicense } from '../../LicenseContext'
+import useNavigationAccess from '../../hooks/useNavigationAccess'
 import { useOrg } from '../../contexts/OrgContext'
 import ProBadge from '../shared/ProBadge'
 import { canAccessPage, canDo, clearSensitiveBrowserState } from '../../permissions'
 import { isOnline } from '../../utils/shared'
 import { fleetCounts } from '../../utils/fleetCounts'
-import { stats, printers, getEducationMode, pricingConfig } from '../../api'
+import { stats, printers } from '../../api'
 import { Modal, Button } from '../ui'
 
 
@@ -133,24 +133,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
   const [sections, setSections] = useState(loadSections)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
 
-  // React Query for ui mode (replaces window event listener)
-  const { data: pricingData } = useQuery({
-    queryKey: ['pricing-config'],
-    queryFn: () => pricingConfig.get(),
-    refetchInterval: 30000,
-  })
-  const uiMode = pricingData?.ui_mode || 'advanced'
-
-  // React Query for education mode (replaces window event listener)
-  const { data: educationData } = useQuery({
-    queryKey: ['education-mode'],
-    queryFn: () => getEducationMode(),
-    refetchInterval: 30000,
-  })
-  const educationMode = educationData?.enabled || false
-
-  const adv = uiMode === 'advanced'
-  const lic = useLicense()
+  const { adv, educationMode, lic, showOrders } = useNavigationAccess()
   const org = useOrg()
   const toggle = (key) => setSections(s => {
     const next = { ...s, [key]: !s[key] }
@@ -298,7 +281,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             {canAccessPage('upload') && <NavItem collapsed={c} to="/upload" icon={UploadIcon} onClick={handleNavClick}>{t('nav.upload')}</NavItem>}
             {canAccessPage('models') && <NavItem collapsed={c} to="/models" icon={Box} onClick={handleNavClick}>{t('nav.models')}</NavItem>}
             {canAccessPage('models') && lic.hasFeature('plate_planner') && canDo('plate_plans.manage') && <NavItem collapsed={c} to="/plate-plans" icon={Layers} onClick={handleNavClick}>{t('nav.plate_plans')}</NavItem>}
-            {adv && lic.isPro && !educationMode && canAccessPage('jobs') && <NavItem collapsed={c} to="/orders" icon={ShoppingCart} onClick={handleNavClick}>{t('nav.orders')}{!lic.isPro && <ProBadge />}</NavItem>}
+            {showOrders && <NavItem collapsed={c} to="/orders" icon={ShoppingCart} onClick={handleNavClick}>{t('nav.orders')}</NavItem>}
           </>}
 
           {/* Farm: the machines */}

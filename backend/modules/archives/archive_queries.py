@@ -44,6 +44,16 @@ def build_archive_query(conditions, params, printer_id, status, search,
         until = _day_boundary(end_date, zone, following=True)
         conditions.append("a.completed_at < :end_date" if until else "a.completed_at <= :end_date")
         params["end_date"] = until or end_date
+        if start_date:
+            # A calendar end is exclusive, while a timestamp includes the instant itself.
+            try:
+                start = to_storage_utc(params["start_date"])
+                end = to_storage_utc(params["end_date"])
+            except ValueError:
+                pass  # Leave non-ISO timestamp filters to the database as before.
+            else:
+                if end < start or (until and end == start):
+                    raise HTTPException(422, "The end date is before the start date.")
     if user_id is not None:
         conditions.append("a.user_id = :user_id")
         params["user_id"] = user_id
