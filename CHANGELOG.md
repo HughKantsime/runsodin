@@ -38,6 +38,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- On a phone, the bottom bar and the More menu now hide pages your role cannot open, as the sidebar does.
 - The dashboard and Floor now show **Next visit list** only when your plan includes it.
 - The **More** menu on phones now hides Orders in Education mode and follows the same rules as the sidebar.
 - The print archive API and the print log export now refuse an end date that is before the start date instead of returning an empty list.
