@@ -2377,6 +2377,7 @@
   "jobTime.now_is_cheapest": "今すぐ開始するのが最も安くなります。",
   "jobTime.no_slack": "期限までに印刷を終えるには、開始を遅らせる余裕がありません。",
   "jobTime.too_long": "印刷時間が長すぎるため、電気代が最も安い開始時刻を計算できません。",
+  "jobTime.not_editable": "ここではこのジョブの開始時刻を変更できません。",
   "jobTime.not_waiting": "このジョブはすでに待機状態ではありません。",
   "jobTime.load_failed": "ファームのタイムゾーンを読み込めませんでした。",
   "jobTime.invalid": "ファームのタイムゾーンにその時刻は存在しません。",

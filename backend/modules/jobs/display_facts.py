@@ -57,18 +57,12 @@ def with_order_label(db, job, actor):
 
 def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
     """Enrich visible jobs with display facts. Optional settings map keys to raw stored text."""
-    from sqlalchemy import bindparam, or_, text
+    from sqlalchemy import or_
     from modules.printers.models import Printer
     from modules.jobs.pinning import job_pin, preload_pin_printer_states
     from modules.printers.printer_models import bambu_nozzle_count
     from modules.jobs.waiting_reason import add_waiting_reasons, may_lack_a_printer
     add_order_labels(db, jobs, actor)
-    # Both queue rows and deep links can offer a start time for waiting jobs.
-    waiting_ids = [j.id for j in jobs if j.status in ('pending', 'scheduled')]
-    education_ids = set(db.scalars(
-        text("SELECT job_id FROM education_submissions WHERE job_id IN :ids")
-        .bindparams(bindparam("ids", expanding=True)), {"ids": waiting_ids}
-    )) if waiting_ids else set()
     # Pins may differ from the current assignment. Load both before filtering
     # display visibility so pin issues retain inactive/inaccessible/missing states.
     ids = {pid for j in jobs for pid in (j.printer_id, job_pin(j))} - {None}
@@ -116,7 +110,6 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
     # unfiltered batch after those reads, before waiting reasons and serialization.
     preload_pin_printer_states(db, ids, by_id.values())
     for job in jobs:
-        job.education_owned = job.id in education_ids
         job.outcome_correction_blocked = job.id in blocked
         job.dispatch_unavailable = job.printer_id in unavailable
         # The scheduler never books the stock CC2. Offer its manual send on assigned pending jobs.

@@ -14,6 +14,7 @@ from core.db_compat import as_utc_datetime
 from core.dependencies import get_current_user
 from core.energy_tariff import MAX_EXACT_DAYS, interval_price
 from core.farm_time import set_farm_timezone
+from core.registry import registry
 from modules.jobs import not_before, power_circuits
 from modules.jobs.models import Job
 from modules.jobs.routes import router
@@ -114,15 +115,55 @@ def test_viewer_visibility_and_license(api, tier_license):
 
 
 @both
-def test_editor_can_identify_waiting_education_jobs_on_list_and_detail(api, farm):
+def test_job_list_and_detail_omit_education_ownership(api, farm):
     client, _ = api
-    assert "education_owned" not in client.get("/jobs/13").json()
     farm.get(Job, 13).status = "pending"
     farm.commit()
     jobs = {job["id"]: job for job in client.get("/jobs").json()}
-    assert jobs[13]["education_owned"] is True
-    assert client.get("/jobs/13").json()["education_owned"] is True
-    assert "education_owned" not in jobs[202]
+    for job_id in (13, 202):
+        assert "education_owned" not in jobs[job_id]
+        detail = client.get(f"/jobs/{job_id}").json()
+        assert detail["id"] == job_id
+        assert "education_owned" not in detail
+
+
+def read_only_get(client, farm, url):
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement.strip().upper())
+
+    engine = farm.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = client.get(url)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert response.status_code == 200, response.text
+    assert statements and all(s.startswith("SELECT") and "FOR UPDATE" not in s for s in statements)
+    return response.json()
+
+
+@both
+@pytest.mark.parametrize("status", ["pending", "submitted"])
+def test_education_job_is_not_editable_before_waiting_check(api, farm, status):
+    client, actor = api
+    farm.get(Job, 13).status = status
+    farm.commit()
+    url = "/jobs/13/cheapest-start"
+    assert read_only_get(client, farm, url) == {
+        "reason": "not_editable", "start": None, "latest_start": None, "hours": None,
+        "price_now": None, "price_at_start": None, "saving": None, "watts": None, "watts_source": None,
+    }
+    actor["group_id"] = 99
+    assert client.get(url).status_code == 404
+
+
+@both
+def test_unavailable_education_policy_is_still_an_error(api, monkeypatch):
+    client, _ = api
+    monkeypatch.delitem(registry._providers, "EducationPolicyProvider")
+    assert client.get(URL).status_code == 503
 
 
 @both
@@ -175,21 +216,8 @@ def test_read_only_suggestion(api, farm, monkeypatch, source):
                 farm.execute(text("SELECT * FROM system_config ORDER BY key")).all())
 
     before = snapshot()
-    statements = []
-
-    def record(conn, cursor, statement, *args):
-        statements.append(statement.strip().upper())
-
-    engine = farm.get_bind()
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        response = client.get(URL)
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-    assert response.status_code == 200, response.text
-    assert statements and all(s.startswith("SELECT") and "FOR UPDATE" not in s for s in statements)
+    result = read_only_get(client, farm, URL)
     assert snapshot() == before
-    result = response.json()
     assert result["reason"] is None and result["hours"] == 6
     assert as_utc_datetime(result["latest_start"]) == as_utc_datetime(result["start"]) == FRIDAY + 3*HOUR
     assert result["price_now"] == pytest.approx(.27)

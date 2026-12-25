@@ -30,9 +30,9 @@ function mount(create = false, fields = {}) {
   return submit
 }
 
-it.each(['create', 'unlicensed', 'education', 'submitted'])('hides the suggestion button on %s', scenario => {
+it.each(['create', 'unlicensed'])('hides the suggestion button on %s', scenario => {
   api.licensed = scenario !== 'unlicensed'
-  mount(scenario === 'create', { education_owned: scenario === 'education', status: scenario === 'submitted' ? 'submitted' : 'pending' })
+  mount(scenario === 'create')
   expect(screen.queryByRole('button', { name: find })).toBeNull()
   expect(api.cheapestStart).not.toHaveBeenCalled()
 })
@@ -71,11 +71,12 @@ it.each([
   ['now_is_cheapest', 'Starting now is already the cheapest.'],
   ['no_slack', 'The due date leaves no room to wait.'],
   ['too_long', 'This print is too long to work out a cheapest start.'],
-  ['not_waiting', 'This job is no longer waiting.'],
-])('explains %s', async (reason, message) => {
+  ['not_editable', 'This job’s start time cannot be changed here.'],
+  ['not_waiting', 'This job is no longer waiting.', 'printing'],
+])('explains %s', async (reason, message, status = 'pending') => {
   api.cheapestStart.mockResolvedValue({ reason, start: null })
-  mount()
-  fireEvent.click(screen.getByText(find))
+  mount(false, { status })
+  fireEvent.click(screen.getByRole('button', { name: find }))
   expect(await screen.findByText(message)).toBeInTheDocument()
   expect(screen.queryByText('Use this time')).toBeNull()
 })

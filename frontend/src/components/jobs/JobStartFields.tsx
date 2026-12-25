@@ -58,6 +58,7 @@ function CheapestStart({ jobId, onUse }: { jobId: number; onUse: (instant: strin
     now_is_cheapest: t('jobTime.now_is_cheapest'),
     no_slack: t('jobTime.no_slack'),
     too_long: t('jobTime.too_long'),
+    not_editable: t('jobTime.not_editable'),
     not_waiting: t('jobTime.not_waiting'),
   }
   return <div className="min-w-0 space-y-2 break-words text-sm">

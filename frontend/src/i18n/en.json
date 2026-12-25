@@ -2377,6 +2377,7 @@
   "jobTime.now_is_cheapest": "Starting now is already the cheapest.",
   "jobTime.no_slack": "The due date leaves no room to wait.",
   "jobTime.too_long": "This print is too long to work out a cheapest start.",
+  "jobTime.not_editable": "This job’s start time cannot be changed here.",
   "jobTime.not_waiting": "This job is no longer waiting.",
   "jobTime.load_failed": "The farm time zone could not be loaded.",
   "jobTime.invalid": "That time does not exist in the farm time zone.",

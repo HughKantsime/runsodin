@@ -2377,6 +2377,7 @@
   "jobTime.now_is_cheapest": "Der Start ist jetzt schon am günstigsten.",
   "jobTime.no_slack": "Der Fälligkeitstermin lässt keine Zeit zum Warten.",
   "jobTime.too_long": "Dieser Druck dauert zu lange, um die günstigste Startzeit zu ermitteln.",
+  "jobTime.not_editable": "Die Startzeit dieses Auftrags kann hier nicht geändert werden.",
   "jobTime.not_waiting": "Dieser Auftrag wartet nicht mehr.",
   "jobTime.load_failed": "Zeitzone der Druckerfarm konnte nicht geladen werden.",
   "jobTime.invalid": "Diese Uhrzeit gibt es in der Zeitzone der Druckerfarm nicht.",

@@ -21,7 +21,6 @@ export interface ModelSummary {
 type PrintCounts = { completed: number; failed: number; stopped: number }
 
 export interface Job {
-  education_owned?: boolean;
   name_match?: {
     file_id: number;
     file_name: string;

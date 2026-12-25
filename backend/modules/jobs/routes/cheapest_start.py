@@ -16,6 +16,7 @@ from core.farm_time import farm_zone
 from core.rbac import AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, check_org_access, require_any_scope, require_role
 from license_manager import require_feature
 from modules.jobs import not_before, power_circuits
+from modules.jobs.education_guard import assert_generic_job_mutation_allowed
 from modules.jobs.models import Job
 from modules.models_library.services import saved_pricing_config
 
@@ -46,6 +47,12 @@ def get_cheapest_start(
 
     result = dict(reason=None, start=None, latest_start=None, hours=None, price_now=None,
                   price_at_start=None, saving=None, watts=None, watts_source=None)
+    try:
+        assert_generic_job_mutation_allowed(db, job_id)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        return {**result, "reason": "not_editable"}
     if job.status not in (JobStatus.PENDING, JobStatus.SCHEDULED):
         return {**result, "reason": "not_waiting"}
     hours = job.known_duration

@@ -2377,6 +2377,7 @@
   "jobTime.now_is_cheapest": "Empezar ahora ya es la opción más económica.",
   "jobTime.no_slack": "La fecha de entrega no deja margen para esperar.",
   "jobTime.too_long": "La impresión dura demasiado para calcular la hora de inicio más económica.",
+  "jobTime.not_editable": "Aquí no se puede cambiar la hora de inicio de este trabajo.",
   "jobTime.not_waiting": "Este trabajo ya no está en espera.",
   "jobTime.load_failed": "No se pudo cargar la zona horaria de la granja.",
   "jobTime.invalid": "Esa hora no existe en la zona horaria de la granja.",

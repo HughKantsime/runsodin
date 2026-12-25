@@ -2377,6 +2377,7 @@
   "jobTime.now_is_cheapest": "Avviare ora è già la scelta più conveniente.",
   "jobTime.no_slack": "La scadenza non lascia tempo per aspettare.",
   "jobTime.too_long": "La stampa dura troppo a lungo per calcolare l’ora di avvio più conveniente.",
+  "jobTime.not_editable": "Qui non è possibile modificare l’ora di avvio di questo lavoro.",
   "jobTime.not_waiting": "Questo lavoro non è più in attesa.",
   "jobTime.load_failed": "Impossibile caricare il fuso orario della farm.",
   "jobTime.invalid": "Quest’ora non esiste nel fuso orario della farm.",

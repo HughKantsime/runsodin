@@ -52,7 +52,7 @@ export function buildJobsQuery(status?: string | string[] | null, orgId: number 
 }
 
 export interface CheapestStart {
-  reason: 'not_waiting' | 'duration_unknown' | 'too_long' | 'no_tariff' | 'no_slack' | 'now_is_cheapest' | null
+  reason: 'not_editable' | 'not_waiting' | 'duration_unknown' | 'too_long' | 'no_tariff' | 'no_slack' | 'now_is_cheapest' | null
   start: string | null
   latest_start: string | null
   hours: number | null
