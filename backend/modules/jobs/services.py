@@ -38,12 +38,11 @@ __all__ = ["immediate_booking", "lock_booking_job", "lock_booking_printer", "sql
 
 def hold_before_start(db, job_id):
     """Set the ordinary scheduling hold only while a job is still waiting."""
-    from core.base import JobStatus
-    from modules.jobs.models import Job
-    return db.query(Job).filter(
-        Job.id == job_id, Job.actual_start.is_(None),
-        Job.status.in_((JobStatus.SUBMITTED, JobStatus.PENDING, JobStatus.SCHEDULED)),
-    ).update({Job.hold: True}, synchronize_session=False) == 1
+    # Plain SQL that names its one column: the job status census refuses ORM bulk updates on jobs.
+    return db.execute(text(
+        "UPDATE jobs SET hold = TRUE WHERE id = :id AND actual_start IS NULL "
+        "AND status IN ('submitted', 'pending', 'scheduled')"
+    ), {"id": job_id}).rowcount == 1
 
 
 def clear_job_links(db, job_ids):
