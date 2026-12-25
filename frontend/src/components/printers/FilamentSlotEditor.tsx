@@ -64,7 +64,6 @@ interface SlotUpdateData {
   color?: string | null
   color_hex?: string | null
   filament_type?: string
-  assigned_spool_id?: number
   spoolman_spool_id?: number | null
 }
 
@@ -154,12 +153,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         const result = chargeCount
           ? await printers.assignSlotSpool(printerId, number, spool.id, observed)
           : await printers.assignSlotSpool(printerId, number, spool.id)
-        onSave({
-          color: `${spool.filament_brand} ${spool.filament_name}`,
-          color_hex: spool.filament_color_hex,
-          filament_type: spool.filament_material || undefined,
-          assigned_spool_id: spool.id
-        })
+        onSave({})
         setEarlier(null)
         setIsEditing(false)
         setChoosing(false)

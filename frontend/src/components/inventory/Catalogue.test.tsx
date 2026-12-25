@@ -126,14 +126,14 @@ for (const theme of ['classic', 'foundry']) {
     expect(filaments.chooseSlot).not.toHaveBeenCalled()
   })
 
-  it(`${theme}: a catalogue-linked spool still fills a manual slot, including OTHER`, async () => {
+  it(`${theme}: assigning a catalogue-linked OTHER spool refreshes a manual slot`, async () => {
     document.documentElement.dataset.themeFamily = theme
     const save = vi.fn()
     const linked = { ...spool, catalogue_code: 'ODIN-TEST-COMET', filament_brand: 'Bambu Lab', filament_name: 'Invented Comet', filament_color_hex: 'ABC123', filament_material: 'OTHER' }
     render(<FilamentSlotEditor slot={{ ...slot, assigned_spool_id: null }} allFilaments={[]} spools={[linked]} printerId={9} apiType="moonraker" onSave={save} />)
     fireEvent.click(screen.getByTestId('filament-slot'))
     fireEvent.click(screen.getByRole('button', { name: /Bambu Lab Invented Comet/ }))
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ color: 'Bambu Lab Invented Comet', color_hex: 'ABC123', filament_type: 'OTHER', assigned_spool_id: 7 }))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({}))
     expect(printers.assignSlotSpool).toHaveBeenCalledWith(9, 1, 7)
   })
 }

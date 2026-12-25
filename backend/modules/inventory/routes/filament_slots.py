@@ -1,6 +1,7 @@
 """Printer filament slot assignment and attention endpoints."""
 
 import logging
+from datetime import datetime, timezone
 from math import fsum, isfinite
 from typing import Annotated
 from modules.inventory.earlier_prints import earlier_prints, prepare_earlier_prints, charge_earlier_prints
@@ -10,10 +11,11 @@ from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from core.base import FilamentType, slot_filament_value
 from core.db import get_db
 from core.rbac import require_role, require_action, check_org_access, check_org_write
 from modules.inventory.catalogue_slots import reported_slot
-from modules.inventory.stock import sealed_slot_matches
+from modules.inventory.stock import sealed_slot_matches, spool_color_hex
 from modules.inventory.models import Spool
 from core.display_json import display_tray_state
 from modules.printers.services import external_filament, identified_h3c
@@ -82,6 +84,19 @@ def assign_spool_to_slot(
 
     assign_slot(db, slot, spool_id, current_user)
     slot.spool_confirmed = confirmed
+    filament = spool.filament
+    if filament:
+        slot.color = f"{filament.brand} {filament.name}"
+        slot.color_hex = spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex)
+        material = (filament.material or "").strip().upper()
+        mapped = FilamentType(slot_filament_value(material))
+        # OTHER is also the fallback for unrecognized inventory labels.
+        if mapped not in (FilamentType.EMPTY, FilamentType.UNKNOWN) and (
+            mapped != FilamentType.OTHER or material == "OTHER"
+        ):
+            slot.filament_type = mapped
+        slot.loaded_at = datetime.now(timezone.utc)
+        slot.edited_at = slot.loaded_at.replace(tzinfo=None)
     response = dict(success=True, message="Spool assignment confirmed" if confirmed else "Spool assigned, awaiting confirmation")
     if charge_earlier_state is not None:
         from core.dependencies import log_audit

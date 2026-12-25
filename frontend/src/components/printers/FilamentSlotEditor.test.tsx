@@ -175,9 +175,7 @@ it.each([true, false])('shows matching sealed stock first only when available (%
     expect(printers.assignSlotSpool).not.toHaveBeenCalled()
     fireEvent.click(first)
     await waitFor(() => expect(printers.assignSlotSpool).toHaveBeenCalledWith(2, 1, 7))
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({
-      assigned_spool_id: 7, color: 'Example Silk', color_hex: '123456', filament_type: 'PLA',
-    }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({}))
   } else {
     expect(dialog.queryByText('Sealed stock that matches')).toBeNull()
     expect(dialog.getByRole('button', { name: /Example Silk/ })).toBeInTheDocument()

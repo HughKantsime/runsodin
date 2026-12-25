@@ -39,6 +39,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Assigning a spool on a shared printer no longer ends with “Printer not found”, and a spool whose material is written like PLA-CF or PLA+ now sets the slot’s material instead of showing an error.
 - A tray holding filament without an assigned spool now says “No spool assigned”. When you assign a spool, you can charge earlier prints from that tray to it.
 - On a phone, the bottom bar and the More menu now hide pages your role cannot open, as the sidebar does.
 - The dashboard and Floor now show **Next visit list** only when your plan includes it.
