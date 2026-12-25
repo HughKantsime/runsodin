@@ -2354,31 +2354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 549,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "physical = execute(connection, 'SELECT printer_id FROM print_jobs WHERE id=?', (print_job_id,)).fetchone()"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 570,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 592,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "held_row = execute(connection, 'SELECT consumption_json FROM print_archives WHERE id=?', (archive_id,)).fetchone()"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 600,
+      "line": 544,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2386,39 +2362,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 609,
+      "line": 568,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "confirmed = execute(connection, 'SELECT c.spool_id,s.org_id FROM tray_confirmations c JOIN spools s ON s.id=c.spool_id '"
+      "source": "physical = execute(connection, 'SELECT printer_id FROM print_jobs WHERE id=?', (print_job_id,)).fetchone()"
     },
     {
       "classification": "dialect-neutral",
-      "line": 624,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?', (json.dumps(entries), archive_id))"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 694,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 702,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'UPDATE print_archives SET filament_used_grams=?,consumption_json=? WHERE id=?',"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 707,
+      "line": 589,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2426,23 +2378,39 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 715,
+      "line": 610,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "locked = execute(connection, 'UPDATE spools SET id=id WHERE id=?', (spool_id,))"
+      "source": "held_row = execute(connection, 'SELECT consumption_json FROM print_archives WHERE id=?', (archive_id,)).fetchone()"
     },
     {
       "classification": "dialect-neutral",
-      "line": 719,
+      "line": 620,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "'SELECT org_id,remaining_weight_g,spoolman_spool_id FROM spools WHERE id=?',"
+      "source": "confirmed = execute(connection, 'SELECT c.spool_id,s.org_id FROM tray_confirmations c JOIN spools s ON s.id=c.spool_id '"
     },
     {
       "classification": "dialect-neutral",
-      "line": 760,
+      "line": 634,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "spool = execute(connection, 'SELECT org_id FROM spools WHERE id=?', (spool_id,)).fetchone()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 644,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?', (json.dumps(entries), archive_id))"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 714,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2450,7 +2418,47 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 762,
+      "line": 722,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "execute(connection, 'UPDATE print_archives SET filament_used_grams=?,consumption_json=? WHERE id=?',"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 727,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 735,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "locked = execute(connection, 'UPDATE spools SET id=id WHERE id=?', (spool_id,))"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 739,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "'SELECT org_id,remaining_weight_g,spoolman_spool_id FROM spools WHERE id=?',"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 780,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "execute(connection, 'UPDATE print_archives SET filament_used_grams=? WHERE id=?', (total, archive_id))"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 782,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2594,7 +2602,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 339,
+      "line": 342,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2602,7 +2610,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 342,
+      "line": 345,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2610,7 +2618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 352,
+      "line": 355,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2618,7 +2626,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 356,
+      "line": 359,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2626,7 +2634,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 357,
+      "line": 360,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2634,7 +2642,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 361,
+      "line": 364,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2642,7 +2650,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 364,
+      "line": 367,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",

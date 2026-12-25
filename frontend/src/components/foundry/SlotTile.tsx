@@ -3,7 +3,7 @@ import { english } from '../../i18n/translate'
 import PrinterGramReading from '../inventory/PrinterGramReading'
 import { useId, useState } from 'react'
 import type { FilamentSlot } from '../../types'
-import { materialLabel } from '../../utils/shared'
+import { materialLabel, unassignedTray } from '../../utils/shared'
 import { number } from './data'
 
 export type SlotState = 'loaded' | 'feeding' | 'empty' | 'runout' | 'blocked' | 'changed' | 'support'
@@ -48,7 +48,7 @@ export default function SlotTile({ slot, apiType, state: explicitState, label, s
   const labelText = unavailable ? (slot.mapping_status === 'unavailable' ? t('slot.unavailable') : t('slot.unmapped')) : state === 'empty' ? t('slot.empty') : variant === 'compact' ? (displayMaterial || t('common.unknown')) : slot.catalogue_name || named || displayMaterial || t('slot.material')
   const stateText = missing ? t('slot.missing') : slot.do_not_feed || explicitState || slot.filament_type || slot.material_type ? labels[state] : t('slot.state')
   const color = slot.color_hex?.replace(/^#/, '')
-  const remaining = !unavailable && number(slot.remaining_weight) && slot.remaining_weight >= 0 ? `${Math.round(slot.remaining_weight)} g` : !unavailable && number(slot.remaining) && slot.remaining >= 0 && slot.remaining <= 100 ? `${Math.round(slot.remaining)}%` : !unavailable && state !== 'empty' && (slot as any).assigned_spool_id != null ? t('slot.unmeasured') : t('slot.unknown')
+  const remaining = !unavailable && number(slot.remaining_weight) && slot.remaining_weight >= 0 ? `${Math.round(slot.remaining_weight)} g` : !unavailable && number(slot.remaining) && slot.remaining >= 0 && slot.remaining <= 100 ? `${Math.round(slot.remaining)}%` : !unavailable && state !== 'empty' && (slot as any).assigned_spool_id != null ? t('slot.unmeasured') : null
   return <Tile type={canExpand ? 'button' : undefined} className="f-slot" style={missing ? { height: 'auto' } : undefined} data-expanded={variant === 'full' && (!expandable || expanded)}
     aria-describedby={canExpand && slot.printer_reading && !unavailable ? readingId : undefined}
     aria-expanded={canExpand ? expanded : undefined}
@@ -63,8 +63,9 @@ export default function SlotTile({ slot, apiType, state: explicitState, label, s
     {nozzle && <span className="text-xs">{nozzle}</span>}
     {(missing || (!unavailable && showState)) && <span title={slot.do_not_feed ? slot.do_not_feed_note || t('slot.blocked') : undefined} className={missing ? 'text-xs [overflow-wrap:anywhere]' : variant === 'compact' ? 'sr-only' : 'f-slot-state'}>{stateText}</span>}
     {missing && slot.do_not_feed && <span className="f-slot-state">{labels.blocked}</span>}
-    {variant === 'full' && <span className="f-mono">{slot.printer_reading && !unavailable
-      ? t('slot.balance', { amount: number(slot.remaining_weight) ? Math.round(slot.remaining_weight) + ' g' : t('slot.unknown') }) : t('slot.remaining', { amount: remaining })}</span>}
+    {variant === 'full' && <span className="f-mono">{state !== 'empty' && unassignedTray(slot) && !slot.printer_reading && remaining == null
+      ? t('slot.unassigned') : slot.printer_reading && !unavailable
+      ? t('slot.balance', { amount: number(slot.remaining_weight) ? Math.round(slot.remaining_weight) + ' g' : t('slot.unknown') }) : t('slot.remaining', { amount: remaining ?? t('slot.unknown') })}</span>}
     {variant === 'full' && slot.printer_reading && !unavailable && <span id={readingId}><PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} /></span>}
   </Tile>
 }

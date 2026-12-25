@@ -532,8 +532,27 @@ def _manual_usage_during_print(connection, archive_id, spool_id):
     return any(row_kind(row[0]) == 'manual' for row in rows.fetchall())
 
 
+def allocation_identity(connection, printer_id, item, held):
+    """Resolve the tray identity that accounting must confirm for this allocation."""
+    from core.tray_identity import decode
+    identity = item.get('identity_state')
+    retained = next((h.get('identity_state') for h in held
+                     if h.get('slot_number') == item.get('slot_number') and h.get('identity_state')), None)
+    if retained:
+        identity = retained
+    if not identity:
+        current = execute(connection, 'SELECT tray_observation FROM filament_slots WHERE printer_id=? AND slot_number=?',
+                          (printer_id, item.get('slot_number'))).fetchone()
+        state = decode(current[0]) if current else {}
+        if state.get('pending'):
+            identity = state.get('hold_id', state.get('id'))
+        elif state.get('confirmation_id') and item.get('observation_state') and item['observation_state'] != state.get('id'):
+            identity = state['confirmation_id']
+    return identity
+
+
 def account_archive(connection, *, archive_id, print_job_id, printer_id, snapshot_json,
-                    scheduled_job_id, measured_grams, success, history_link=False):
+                    scheduled_job_id, measured_grams, success, history_link=False, late_spools=None):
     """Persist local consumption and its delivery outbox in the archive transaction.
 
     Return an explicit unresolved reason before any stock mutation when evidence
@@ -588,23 +607,15 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
             if allocations[0].get('spool_id') is None:
                 return unresolved('no_bound_spool')
         pending = []
-        from core.tray_identity import decode
         held_row = execute(connection, 'SELECT consumption_json FROM print_archives WHERE id=?', (archive_id,)).fetchone()
         held = json.loads(held_row[0] or '[]') if held_row else []
         for item in allocations:
-            identity = item.get('identity_state')
-            retained = next((h.get('identity_state') for h in held if h.get('slot_number') == item.get('slot_number') and h.get('identity_state')), None)
-            if retained:
-                identity = retained
-            if not identity:
-                current = execute(connection, 'SELECT tray_observation FROM filament_slots WHERE printer_id=? AND slot_number=?',
-                                  (printer_id, item.get('slot_number'))).fetchone()
-                state = decode(current[0]) if current else {}
-                if state.get('pending'):
-                    identity = state.get('hold_id', state.get('id'))
-                elif state.get('confirmation_id') and item.get('observation_state') and item['observation_state'] != state.get('id'):
-                    identity = state['confirmation_id']
+            identity = allocation_identity(connection, printer_id, item, held)
             item['identity_state'] = identity
+            if identity and late_spools:
+                # A different tray may have changed since this print finished.
+                # A first assignment cannot authorize a different set of spools.
+                return unresolved('no_bound_spool')
             if identity:
                 confirmed = execute(connection, 'SELECT c.spool_id,s.org_id FROM tray_confirmations c JOIN spools s ON s.id=c.spool_id '
                                     'JOIN filament_slots fs ON fs.id=c.slot_id WHERE c.state_id=? AND fs.printer_id=? AND fs.slot_number=?',
@@ -616,7 +627,16 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
                 else:
                     pending.append(identity)
             elif item.get('spool_id') is None:
-                pending.append(None)
+                if not late_spools or item.get('slot_number') not in late_spools:
+                    pending.append(None)
+                    continue
+                spool_id = late_spools[item['slot_number']]
+                spool = execute(connection, 'SELECT org_id FROM spools WHERE id=?', (spool_id,)).fetchone()
+                if spool is None:
+                    return unresolved('missing_spool')
+                item['captured_spool_id'] = None
+                item['captured_spool_org_id'] = item.get('spool_org_id')
+                item['spool_id'], item['spool_org_id'] = spool_id, spool[0]
         if pending:
             entries = [dict(spool_id=None, slot_number=item.get('slot_number'), identity_state=item.get('identity_state'),
                             grams_used=measured_grams if len(allocations) == 1 and measured_grams is not None else item.get('estimated_grams'),

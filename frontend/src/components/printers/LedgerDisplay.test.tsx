@@ -65,3 +65,10 @@ it.each(['classic', 'foundry', 'fjord'])('shows a read-only external rack positi
     document.documentElement.dataset.themeFamily = 'classic'
   }
 })
+
+it('counts an unassigned material without a colour, excluding empty and external slots', () => {
+  const plain = { ...localSlot, color_hex: null, color: null, material_type: null, filament_type: 'PETG' }
+  setup({ filament_slots: [plain, { ...plain, id: 2, slot_number: 2, filament_type: 'empty' },
+    { ...plain, id: 3, slot_number: 3, externally_fed: true }] })
+  expect(screen.getByTitle('Slots need spool assignment')).toHaveTextContent(/^1$/)
+})

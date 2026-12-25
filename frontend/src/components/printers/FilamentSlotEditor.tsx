@@ -1,12 +1,14 @@
 import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import PrinterGramReading from '../inventory/PrinterGramReading'
-import { classicSlotAppearance, materialLabel, nozzleLabel } from '../../utils/shared'
+import { classicSlotAppearance, materialLabel, nozzleLabel, unassignedTray } from '../../utils/shared'
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
+import toast from 'react-hot-toast'
 import { Search } from 'lucide-react'
 import { printers } from '../../api'
 import { filaments as catalogueApi } from '../../api/inventory'
@@ -77,12 +79,19 @@ interface FilamentSlotEditorProps {
 }
 
 export default function FilamentSlotEditor({ slot, allFilaments, spools, printerId, apiType, rack, onSave }: FilamentSlotEditorProps) {
-  const { t } = useTranslation()
+  const { t, formatLocale } = useTranslation()
+  const queryClient = useContext(QueryClientContext)
+  const unassigned = unassignedTray(slot)
+  const [earlier, setEarlier] = useState<{
+    count: number; grams: number | null; confirm: (charge: boolean) => Promise<void>
+  } | null>(null)
   const foundry = useFoundry()
   const [isEditing, setIsEditing] = useState(false)
   const [search, setSearch] = useState('')
   const [catalogueError, setCatalogueError] = useState('')
   const [choosing, setChoosing] = useState(false)
+  const pendingCount = useRef<symbol | null>(null)
+  useEffect(() => () => { pendingCount.current = null }, [])
   const [feedNote, setFeedNote] = useState(slot.do_not_feed_note || '')
   const [confirmFeed, setConfirmFeed] = useState(false)
   const admin = getCurrentUser()?.role === 'admin'
@@ -91,14 +100,23 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
     setConfirmFeed(false)
     setIsEditing(false)
   }
+  const dismiss = () => {
+    if (choosing && !pendingCount.current) return
+    pendingCount.current = null
+    setChoosing(false)
+    if (earlier) return setEarlier(null)
+    setCatalogueError('')
+    setIsEditing(false)
+    setSearch('')
+  }
   useEffect(() => {
     if (!isEditing) return
     const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setIsEditing(false); setSearch('') }
+      if (event.key === 'Escape') dismiss()
     }
     document.addEventListener('keydown', close)
     return () => document.removeEventListener('keydown', close)
-  }, [isEditing])
+  }, [isEditing, choosing, earlier])
   const filteredFilaments = allFilaments?.filter(f =>
     [f.display_name, f.brand, f.name, f.catalogue_type, f.color_hex].some(value =>
       String(value || '').toLowerCase().includes(search.toLowerCase()))
@@ -121,16 +139,65 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
   })) || []
 
   const handleSelectSpool = async (spool: SpoolOption | SealedSlotMatch) => {
-    if (slot.spool_change_pending) return
-    await printers.assignSlotSpool(printerId, slot.slot_number, spool.id)
-    onSave({
-      color: `${spool.filament_brand} ${spool.filament_name}`,
-      color_hex: spool.filament_color_hex,
-      filament_type: spool.filament_material || undefined,
-      assigned_spool_id: spool.id
-    })
-    setIsEditing(false)
-    setSearch("")
+    if (slot.spool_change_pending || choosing) return
+    // Polling may replace the slot while the question is open.
+    const observed = slot.observed_state
+    const number = slot.slot_number
+    const failed = (error: unknown) => {
+      setCatalogueError(error instanceof Error && requestMessage(error, t) || t('slot.save_failed'))
+      setChoosing(false)
+      setEarlier(null)
+    }
+    const assign = async (chargeCount = 0) => {
+      setChoosing(true)
+      try {
+        const result = chargeCount
+          ? await printers.assignSlotSpool(printerId, number, spool.id, observed)
+          : await printers.assignSlotSpool(printerId, number, spool.id)
+        onSave({
+          color: `${spool.filament_brand} ${spool.filament_name}`,
+          color_hex: spool.filament_color_hex,
+          filament_type: spool.filament_material || undefined,
+          assigned_spool_id: spool.id
+        })
+        setEarlier(null)
+        setIsEditing(false)
+        setChoosing(false)
+        setSearch('')
+        if (chargeCount) {
+          for (const key of ['archives', 'archive-accounting-summary', 'settlement-queue', 'settlement-spools', 'spools']) {
+            void queryClient?.invalidateQueries({ queryKey: [key] })
+          }
+          const charged = result.charged_archive_ids?.length ?? 0
+          const count = Math.max(chargeCount, result.offered_archive_ids?.length ?? 0)
+          if (charged < count) toast(t('slot.partial_charge', { charged, count }))
+        }
+      } catch (error) {
+        failed(error)
+      }
+    }
+    setChoosing(true)
+    setCatalogueError('')
+    if (slot.assigned_spool_id == null && observed) {
+      // A dismissed picker may reopen and start another count before this one returns.
+      const request = Symbol()
+      pendingCount.current = request
+      try {
+        const result = await printers.unchargedPrints(printerId, number)
+        if (pendingCount.current !== request) return
+        if (result.count > 0 && result.observed_state === observed) {
+          setEarlier({ count: result.count, grams: result.grams, confirm: charge => assign(charge ? result.count : 0) })
+          setChoosing(false)
+          return
+        }
+      } catch (error) {
+        if (pendingCount.current === request) failed(error)
+        return
+      } finally {
+        if (pendingCount.current === request) pendingCount.current = null
+      }
+    }
+    await assign()
   }
 
   const handleSelect = (filament: FilamentOption) => {
@@ -194,7 +261,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         {preset && <SlotLabel text={preset} singleLine />}
         {slot.printer_reading && <SlotLabel text={slot.remaining_weight == null ? t('slot.balance_unknown') : t('slot.shows', { grams: Math.round(slot.remaining_weight) })} />}
         <PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} />
-        {!slot.printer_reading && slot.remaining == null && <SlotLabel text={t('slot.remaining_unknown')} />}
+        {!slot.printer_reading && slot.remaining == null && <SlotLabel text={unassigned ? t('slot.unassigned') : t('slot.remaining_unknown')} />}
         </>}
       </div>
 )}
@@ -203,13 +270,26 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         boundSpool={slot.assigned_spool_id} spools={spools || []} filaments={allFilaments || []}
         onConfirmed={() => onSave({})} />}
       {isEditing && createPortal(
-        <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()} onDragEnd={e => e.stopPropagation()} onDrop={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation() }} onDrag={e => e.stopPropagation()} className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={t('slot.dialog', { number: slot.slot_number })}>
+        <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()} onDragEnd={e => e.stopPropagation()} onDrop={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation() }} onDrag={e => e.stopPropagation()} className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={earlier ? t('slot.charge_title') : t('slot.dialog', { number: slot.slot_number })}>
           <div
             className="absolute inset-0 bg-black/50"
-            onClick={() => { setIsEditing(false); setSearch('') }}
+            onClick={dismiss}
           />
           <div className="relative bg-[var(--brand-card-bg)] rounded-t-xl sm:rounded-md p-4 w-full sm:w-80 shadow-xl border border-[var(--brand-border)] max-h-[80vh] flex flex-col max-sm:h-full max-sm:max-h-none max-sm:rounded-none">
-            <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">{t('slot.select', { number: slot.slot_number })}</div>
+            {earlier ? <div className="space-y-3 overflow-y-auto text-sm text-[var(--brand-text-primary)]">
+              <h2 className="font-medium">{t('slot.charge_title')}</h2>
+              <p>{t('slot.earlier_prints', { count: earlier.count, estimate: earlier.grams == null ? '' :
+                t('slot.earlier_estimate', { grams: earlier.grams.toLocaleString(formatLocale) }) })}</p>
+              <div data-modal-footer className="flex flex-col gap-2">
+                <Button disabled={choosing} onClick={() => earlier.confirm(true)}>{t('slot.charge')}</Button>
+                <Button autoFocus variant="secondary" disabled={choosing} onClick={() => earlier.confirm(false)}>{t('slot.leave')}</Button>
+                <Button variant="secondary" disabled={choosing} onClick={dismiss}>{t('common.cancel')}</Button>
+              </div>
+            </div> : <>
+            <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">
+              {t('slot.select', { number: slot.slot_number })}
+              {unassigned && <p className="mt-1 font-normal">{t('slot.unassigned_hint')}</p>}
+            </div>
             {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
             {admin && <div className="mb-3 space-y-2 text-sm text-[var(--brand-text-primary)]">
               <label className="block">{t('slot.note')}
@@ -246,7 +326,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
                 autoFocus
               />
             </div>
-            <div className="flex-1 overflow-y-auto space-y-1 max-h-96 max-sm:max-h-none max-sm:min-h-0">
+            <div inert={choosing} className="flex-1 overflow-y-auto space-y-1 max-h-96 max-sm:max-h-none max-sm:min-h-0">
               {visibleSealed.length > 0 && <>
                 <h3 className="text-xs font-medium px-1 py-1">{t('slot.sealed')}</h3>
                 {visibleSealed.map(s => <button type="button" key={s.id} onClick={() => handleSelectSpool(s)}
@@ -323,9 +403,10 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
             </div>
             </>}
             <div data-modal-footer className="flex gap-2 mt-4 shrink-0 max-sm:pb-[env(safe-area-inset-bottom)]">
-              <button disabled={slot.spool_change_pending} onClick={handleClear} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.clear')}</button>
-              <button onClick={() => { setIsEditing(false); setSearch('') }} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.cancel')}</button>
+              <button disabled={choosing || slot.spool_change_pending} onClick={handleClear} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.clear')}</button>
+              <button onClick={dismiss} className="flex-1 text-sm bg-[var(--brand-input-bg)] hover:brightness-110 rounded-md py-2 max-sm:min-h-11">{t('common.cancel')}</button>
             </div>
+            </>}
           </div>
         </div>, document.body
       )}

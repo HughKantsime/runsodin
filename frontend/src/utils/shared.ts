@@ -130,6 +130,15 @@ export function slotFullName(slot: string | FilamentSlot | null, emptyLabel = 'E
   return words(name) === words(short) ? short : `${short} \u00B7 ${name}`
 }
 
+/** Only local printer slots report an explicit null binding without a Ledger mapping. */
+export function unassignedTray(slot: { material_type?: string | null; filament_type?: string; type?: string;
+  assigned_spool_id?: number | null; externally_fed?: boolean; mapping_status?: string | null; device_status?: string | null }) {
+  const material = slot.material_type || slot.filament_type || slot.type
+  return slot.assigned_spool_id === null && !slot.externally_fed && !slot.mapping_status &&
+    slot.device_status !== 'runout' && slot.device_status !== 'empty' && slot.filament_type !== 'empty' &&
+    !!material && material.toLowerCase() !== 'empty'
+}
+
 /** Shared Classic card/detail appearance: absence of a colour name is not an empty tray. */
 export function classicSlotAppearance(slot: Partial<FilamentSlot> & { type?: string }, t?: Translate) {
   const material = slot.material_type || slot.type || (slot.filament_type !== 'empty' && slot.filament_type)

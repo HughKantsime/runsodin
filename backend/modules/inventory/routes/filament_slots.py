@@ -1,11 +1,13 @@
 """Printer filament slot assignment and attention endpoints."""
 
 import logging
-from modules.inventory.slot_assignments import assign_slot
-from typing import Optional
+from math import fsum, isfinite
+from typing import Annotated
+from modules.inventory.earlier_prints import earlier_prints, prepare_earlier_prints, charge_earlier_prints
+from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
 
 from core.spool_weight_changes import notify_after_spool_session_commit
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -22,9 +24,9 @@ log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/printers", tags=["Filament Slots"])
 
 
-def _assignable_slot(db, current_user, printer_id, slot_number):
+def _assignable_slot(db, current_user, printer_id, slot_number, *, allow_shared=True):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
-    if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
+    if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or (allow_shared and printer.shared)):
         raise HTTPException(status_code=404, detail="Printer not found")
     ensure_local_filament_management(printer_id)
     slot = db.query(FilamentSlot).filter(
@@ -54,24 +56,56 @@ def get_sealed_matches(
 
 
 @router.post("/{printer_id}/slots/{slot_number}/assign", tags=["Spools"])
+@notify_after_spool_session_commit
 def assign_spool_to_slot(
     printer_id: int,
     slot_number: int,
     spool_id: int,
-    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
+    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db),
+    confirmed: bool = False,
+    charge_earlier_state: Annotated[str | None, Query(pattern=r'^[0-9a-f]{32}$')] = None,
 ):
-    """Assign a spool to a printer slot."""
-    _, slot = _assignable_slot(db, current_user, printer_id, slot_number)
+    """Assign a spool, optionally settling prints from this unbound observation."""
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number,
+                                    allow_shared=charge_earlier_state is None)
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
 
+    if charge_earlier_state is not None:
+        offered = prepare_earlier_prints(db, printer, slot, spool, charge_earlier_state, current_user)
+    elif confirmed:
+        lock_slot_graph(db, slot.id, spool_id)
+        db.refresh(slot)
+        if display_tray_state(slot.tray_observation).get('pending'):
+            raise HTTPException(409, 'Confirm the observed tray identity with same or new')
+
     assign_slot(db, slot, spool_id, current_user)
-    slot.spool_confirmed = False
-
+    slot.spool_confirmed = confirmed
+    response = dict(success=True, message="Spool assignment confirmed" if confirmed else "Spool assigned, awaiting confirmation")
+    if charge_earlier_state is not None:
+        from core.dependencies import log_audit
+        result = charge_earlier_prints(db, printer, slot, offered)
+        log_audit(db, 'filament.earlier_prints_charged', 'filament_slot', slot.id,
+                  dict(printer_id=printer_id, slot_number=slot_number, observed_state=charge_earlier_state,
+                       spool_id=spool_id, **result))
+        response.update(result)
     db.commit()
+    return response
 
-    return {"success": True, "message": "Spool assigned, awaiting confirmation"}
+
+@router.get('/{printer_id}/slots/{slot_number}/uncharged-prints', tags=['Spools'])
+def uncharged_prints(printer_id: int, slot_number: int,
+    current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
+    db: Session = Depends(get_db)):
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number)
+    observed = display_tray_state(slot.tray_observation).get('id')
+    if not check_org_write(current_user, printer.org_id, operate=True):
+        return dict(observed_state=observed, count=0, grams=None)
+    offered = earlier_prints(db, printer, slot)
+    estimates = [g for item in offered for g in item.grams]
+    known = all(type(g) in (int, float) and isfinite(g) and g >= 0 for g in estimates)
+    return dict(observed_state=observed, count=len(offered), grams=fsum(estimates) if known else None)
 
 
 @router.post("/{printer_id}/slots/{slot_number}/confirm", tags=["Spools"])

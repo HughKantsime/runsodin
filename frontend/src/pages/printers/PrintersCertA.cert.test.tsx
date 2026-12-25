@@ -141,7 +141,7 @@ it('RFID swaps clear stale bindings and leave three tag-less trays needing assig
   await page()
   expect(within(card(301)).getByTitle('Slots need spool assignment')).toHaveTextContent(/^3$/)
   expect(within(card(301)).getAllByText('preset: Bambu PETG')).toHaveLength(3)
-  expect(within(card(301)).getAllByText('Remaining unknown')).toHaveLength(3)
+  expect(within(card(301)).getAllByText('No spool assigned')).toHaveLength(3)
 })
 it('printing status filter includes Moonraker/PrusaLink/Elegoo printers that are printing', async () => {
   await page()
