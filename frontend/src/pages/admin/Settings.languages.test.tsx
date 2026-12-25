@@ -34,6 +34,7 @@ function show(locale: 'de' | 'ja', tab = 'general') {
     '/api/config/pause-reminders': { enabled: true, first_hours: 1, repeat_hours: 2 },
     '/api/config/printer-offline': { grace_minutes: 5 },
     '/api/config/temperature-alerts': { enabled: true },
+    '/api/power-circuits': [],
   }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (init.method && init.method !== 'GET') writes.push({ path, data: JSON.parse(String(init.body || '{}')) })

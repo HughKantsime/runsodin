@@ -514,11 +514,11 @@ def test_planner_skips_job_locked_by_schedule_editor(native_engine, monkeypatch)
         planner = Scheduler()
         recheck = planner._slot_conflict_end
 
-        def verify_printer_locked(*args):
+        def verify_printer_locked(*args, **kwargs):
             with pytest.raises(OperationalError) as busy, editor.begin_nested():
                 editor.execute(text("SELECT id FROM printers WHERE id=9 FOR UPDATE NOWAIT"))
             assert busy.value.orig.sqlstate == "55P03"
-            return recheck(*args)
+            return recheck(*args, **kwargs)
 
         monkeypatch.setattr(planner, "_slot_conflict_end", verify_printer_locked)
         # Assigning 901 holds the printer while processing 902 and skipped-job alerts.
