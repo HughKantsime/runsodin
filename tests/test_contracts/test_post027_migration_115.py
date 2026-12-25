@@ -15,7 +15,7 @@ migration = import_module("core.schema.migrations.115_drop_folders")
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_ladder(native_engine):
     fresh = bootstrap_database(native_engine)
-    assert fresh["applied"][-3:] == [migration.MIGRATION_ID, "python:116-job-name-match", "orm-baseline:1"]
+    assert fresh["applied"][-4:] == [migration.MIGRATION_ID, "python:116-job-name-match", "python:117-restricted-print-names", "orm-baseline:1"]
     with native_engine.begin() as db:
         db.exec_driver_sql("DROP INDEX uq_api_tokens_drop_folder")
         db.exec_driver_sql("ALTER TABLE api_tokens DROP COLUMN drop_folder")

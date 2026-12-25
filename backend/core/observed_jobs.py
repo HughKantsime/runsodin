@@ -8,7 +8,7 @@ from sqlalchemy import text
 from core.base import DEFAULT_JOB_PRIORITY
 from core.db_compat import as_utc_datetime
 from core.dispatch_observation_executor import TransactionView
-from core.display_names import filename_stem, observed_item_name
+from core.display_names import NON_EDUCATION_FILE, filename_stem, observed_item_name
 from core.interfaces.education_policy import is_education_reserved_filename
 from core.job_identity import insert_job
 from core.tenancy_mode import install_has_organizations
@@ -53,12 +53,9 @@ def confirmed_print_name(conn, printer_id, physical_job_id, reported_name):
 
 # Mirror file ownership and generic model admission, including aliases of an
 # Education upload and models whose primary file belongs to a submission.
-_LIBRARY_FILE = """
+_LIBRARY_FILE = f"""
     FROM print_files f LEFT JOIN models m ON m.id=f.model_id
-    WHERE f.blob_state='present'
-      AND NOT EXISTS (SELECT 1 FROM education_upload_operations o WHERE o.final_path=f.stored_path)
-      AND NOT EXISTS (SELECT 1 FROM education_submissions s
-                      WHERE s.print_file_id=f.id OR s.model_id=f.model_id OR s.print_file_id=m.print_file_id)
+    WHERE f.blob_state='present' AND {NON_EDUCATION_FILE}
 """
 
 

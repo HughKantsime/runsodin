@@ -152,6 +152,7 @@ POLICY_INVENTORY = (
     _entry("models_library.plate_backfill", "start/_run/_fill_gcode", "file/model/job", "cache slice facts and fill missing G-code time, weight, layer height and model build time", "platform admin; excludes Education submission files and upload paths; skips G-code with unfinished jobs", ("Settings System",), "test_plate_backfill.py", "guarded"),
     _entry("models_library.library_search", "model_clause/apply_model_filters/file_clause/completed_file_jobs", "model/file/job/printer", "narrow the library list queries (read only)", "narrows only: callers keep their organization, controlled-audience and Education predicates; files matched only when organization-fenced, canonical file audience and not Education-owned; printed-on needs a visible printer and visible completed job", ("models list", "priced models list", "print-files list"), "test_library_search.py", "guarded"),
     _entry("core.schema.migrations.068_maintenance_intervals", "apply", "printer/job/filament usage", "backfill printer odometers", "startup migration aggregates charges by printer; no user-facing job read", (), "test_post027_migration_068.py", "excluded_internal"),
+    _entry("core.schema.migrations.117_restricted_print_names", "apply", "job/print/file", "repair history names", "startup migration removes derived names and audits only the job ID", ("job history",), "test_post027_migration_117.py", "guarded"),
     _entry("core.filament_evidence_backfill", "backfill/_print", "physical print/job/usage/archive", "retain evidence", "database setup only before workers; no stock writes or audience changes; missing or unreadable evidence requires settlement review", (), "test_print_filament_evidence.py", "excluded_internal"),
     _entry("archives.filament_correction", "preview/change", "archive/physical print/job/spools", "correct or undo", "archive and job access, Education exclusion and locked physical print", ("ledger", "audit"), "test_filament_correction_http.py", "guarded"),
     _entry("archives.filament_settlement", "settle", "archive/physical print/manual use/spools", "settle", "archive visibility and no Education marker, including superadmin; locked physical job linkage", ("ledger", "audit", "outbox"), "test_archive_filament_settlement.py", "guarded"),
@@ -305,6 +306,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "modules/printers/routes_print_objects.py",
     "core/filament_evidence_backfill.py",
     "core/schema/migrations/068_maintenance_intervals.py",
+    "core/schema/migrations/117_restricted_print_names.py",
     "modules/archives/timelapse_archive.py",  # Includes job policies via shared visibility SQL.
     "modules/archives/filament_settlement.py",
     "modules/archives/filament_correction.py",
