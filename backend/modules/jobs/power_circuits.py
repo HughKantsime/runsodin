@@ -3,7 +3,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.orm import Session
 
 from modules.jobs import not_before, real_print_times
 from modules.jobs.scheduler_job_order import row_duration
@@ -12,6 +13,41 @@ from modules.jobs.scheduler_job_order import row_duration
 def enabled():
     from license_manager import get_license
     return get_license().has_feature("power_circuits")
+
+
+CIRCUIT_LOCK = 71403114720481118
+
+
+def lock(db, printer_ids=None):
+    """Serialize writes before any job or printer lock. Circuit edits pass no filter."""
+    from modules.jobs.occupancy import sqlite_writer
+    conn = db.connection() if isinstance(db, Session) else db
+    if conn.dialect.name == "sqlite":
+        sqlite_writer(conn)
+        return True
+    if not enabled():
+        return False
+    if printer_ids is None:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CIRCUIT_LOCK})
+        return True
+    # The membership probe and conditional lock share one statement. A waiter
+    # must read the actual load in a subsequent statement with a fresh snapshot.
+    statement = text("""
+        SELECT pg_advisory_xact_lock(:key) WHERE EXISTS (
+            SELECT 1 FROM power_circuit_printers WHERE printer_id IN :ids)
+    """).bindparams(bindparam("ids", expanding=True))
+    ids = [pid for pid in printer_ids if pid is not None]
+    return bool(ids) and conn.execute(statement, {"key": CIRCUIT_LOCK, "ids": ids}).first() is not None
+
+
+def prepare_booking(db, job_id, printer_ids):
+    """Keep production parents ahead of circuit, printer and job locks, as in the planner."""
+    from core.order_production import prepare_job_write
+    from modules.jobs.occupancy import sqlite_writer
+    sqlite_writer(db)
+    parents = prepare_job_write(db, [job_id])
+    lock(db, printer_ids)
+    return parents
 
 
 @dataclass(frozen=True)
@@ -31,22 +67,18 @@ class Circuit:
     limit: int
     watts: dict[int, int] = field(default_factory=dict)
     intervals: list[tuple[int, datetime, datetime, int | None]] = field(default_factory=list)
-    version: int = 0
+    version: object = field(default_factory=object)
     _blocked: dict = field(default_factory=dict)
 
     def book(self, pid, start, end, job_id=None):
         self.intervals.append((pid, not_before.utc(start), not_before.utc(end), job_id))
-        self.version += 1
+        self.version = object()
         self._blocked.clear()
 
     def release(self, job_id):
         self.intervals = [span for span in self.intervals if span[3] != job_id]
-        self.version += 1
+        self.version = object()
         self._blocked.clear()
-
-    def printing(self, now):
-        at = not_before.utc(now)
-        return {pid for pid, start, end, _ in self.intervals if start <= at < end}
 
     def blocked(self, printer_id):
         """Sweep interval endpoints once per printer and version. Count a printer at most once."""
@@ -103,10 +135,16 @@ def load(db, now, print_plan=None, *, exclude_job=None):
     rows = db.execute(text("""
         SELECT c.id, c.name, c.limit_watts, p.printer_id, p.print_watts, j.id AS job_id,
                j.status, j.actual_start, j.scheduled_start, j.scheduled_end,
-               j.duration_hours, j.quantity, m.build_time_hours
+               j.duration_hours, j.quantity, m.build_time_hours, NULL AS remaining_minutes
         FROM power_circuit_printers p JOIN power_circuits c ON c.id=p.circuit_id
         LEFT JOIN jobs j ON j.printer_id=p.printer_id AND j.status IN ('scheduled','printing','paused')
         LEFT JOIN models m ON m.id=j.model_id
+        UNION ALL
+        SELECT c.id, c.name, c.limit_watts, p.printer_id, p.print_watts, NULL,
+               'running', r.started_at, NULL, NULL, NULL, NULL, NULL, r.remaining_minutes
+        FROM print_jobs r JOIN power_circuit_printers p ON p.printer_id=r.printer_id
+        JOIN power_circuits c ON c.id=p.circuit_id
+        WHERE r.status='running' AND r.scheduled_job_id IS NULL
     """)).all()
     if not rows:
         return {}
@@ -119,6 +157,11 @@ def load(db, now, print_plan=None, *, exclude_job=None):
         circuit = by_id[row.id]
         circuit.watts[pid] = row.print_watts
         by_printer[pid] = circuit
+        if row.status == "running":
+            minutes = row.remaining_minutes
+            end = now + timedelta(minutes=minutes) if minutes and minutes > 0 else datetime.max
+            circuit.book(pid, row.actual_start or now, end)
+            continue
         if row.job_id is None or row.job_id == exclude_job:
             continue
         if row.status == "scheduled":
@@ -132,60 +175,97 @@ def load(db, now, print_plan=None, *, exclude_job=None):
         if began and hours:
             end = max(end, start + timedelta(hours=hours))
         circuit.book(pid, start, end if end > now else datetime.max)
-    for row in db.execute(text("""
-        SELECT r.printer_id, r.started_at, r.remaining_minutes FROM print_jobs r
-        JOIN power_circuit_printers p ON p.printer_id=r.printer_id
-        WHERE r.status='running' AND r.scheduled_job_id IS NULL
-    """)):
-        minutes = row.remaining_minutes
-        end = now + timedelta(minutes=minutes) if minutes and minutes > 0 else datetime.max
-        if row.printer_id in by_printer:
-            by_printer[row.printer_id].book(row.printer_id, row.started_at or now, end)
     return by_printer
 
 
-def notice(db, pid, now, previous=None, *, start=None, end=None, exclude_job=None):
-    circuit = load(db, now, exclude_job=exclude_job).get(pid)
-    if circuit and (blocked := circuit.refusal(pid, start or now, end)):
-        return " ".join(filter(None, (previous, blocked.message)))
-    return previous
+@dataclass
+class LiveLoad:
+    name: str
+    limit: int
+    watts: dict[int, int] = field(default_factory=dict)
+    active: set[int] = field(default_factory=set)
+    total: int = 0
+
+    def refusal(self, pid):
+        if self.total + (0 if pid in self.active else self.watts[pid]) > self.limit:
+            return Refusal(self.name, None)
+
+
+def live(db):
+    """Count each active printer once, including starts with no known outcome."""
+    if not enabled():
+        return {}
+    by_id, by_printer = {}, {}
+    for row in db.execute(text("""
+        SELECT c.id, c.name, c.limit_watts, p.printer_id, p.print_watts,
+            (EXISTS (SELECT 1 FROM jobs j WHERE j.printer_id=p.printer_id AND j.status IN ('printing','paused'))
+             OR EXISTS (SELECT 1 FROM print_jobs r WHERE r.printer_id=p.printer_id
+                        AND r.status='running' AND r.scheduled_job_id IS NULL)
+             OR d.printer_id IS NOT NULL) AS active
+        FROM power_circuit_printers p JOIN power_circuits c ON c.id=p.circuit_id
+        LEFT JOIN printer_dispatch_claims d ON d.printer_id=p.printer_id
+            AND d.state IN ('preparing','adapter_entered','accepted','uncertain')
+    """)):
+        if row.id not in by_id:
+            by_id[row.id] = LiveLoad(row.name, row.limit_watts)
+        circuit = by_id[row.id]
+        circuit.watts[row.printer_id] = row.print_watts
+        by_printer[row.printer_id] = circuit
+        if row.active:
+            circuit.active.add(row.printer_id)
+            circuit.total += row.print_watts
+    return by_printer
+
+
+def start_refusal(db, pid):
+    circuit = live(db).get(pid)
+    return circuit.refusal(pid) if circuit else None
+
+
+def notice(db, pid, *, start=None, end=None, exclude_job=None):
+    if start is None:
+        blocked = start_refusal(db, pid)
+    else:
+        circuit = load(db, not_before.now_utc(), exclude_job=exclude_job).get(pid)
+        blocked = circuit and circuit.refusal(pid, start, end)
+    return {"circuit": blocked.name} if blocked else None
 
 
 class PlanningLoad:
-    """Share the snapshot between search and booking. Refresh after a concurrent commit."""
+    """Use the optimistic calendar for search and a locked one for writes."""
     def __init__(self, db, now, plan):
         self.now, self.plan = now, plan
-        self.postgres = db.get_bind().dialect.name == "postgresql"
-        self.check = enabled()
-        self.circuits = {}
-        if self.check:
-            self.version = self._version(db)
-            self.circuits = load(db, now, plan)
+        self.circuits = load(db, now, plan)
+        self.transaction = None
+        self.locked = False
 
-    def _version(self, db):
-        if self.postgres:
-            return db.scalar(text("SELECT pg_current_snapshot()::text"))
-        return db.scalar(text("PRAGMA data_version"))
-
-    def recheck(self, db):
-        if not self.check:
+    def recheck(self, db, printer_ids=None):
+        # Successful savepoints retain the outer transaction's lock. Its own
+        # changes are applied by release() and book(). Never reuse across commits.
+        if self.transaction is not None and self.transaction is db.get_transaction():
             return
-        if self.postgres:
-            # Different printers can share a limit. Serialize simultaneous planners
-            # in circuit order before accepting an optimistic fit.
-            db.execute(text("SELECT id FROM power_circuits ORDER BY id FOR UPDATE")).all()
-        # SQLite already holds its writer lock. Updates by this connection don't
-        # advance data_version and have already been applied to the in-memory load.
-        if self.version != self._version(db):
-            self.circuits.clear()
+        if not enabled():
+            return
+        if printer_ids is None:
+            printer_ids = db.execute(text("SELECT printer_id FROM power_circuit_printers")).scalars()
+        self.locked = lock(db, printer_ids)
+        self.transaction = db.get_transaction()
+        self.circuits.clear()
+        if self.locked:
             self.circuits.update(load(db, self.now, self.plan))
-        self.check = False
+
+    def joined_since_check(self, db, pid):
+        # With no circuit at the first write we hold only row locks. After
+        # locking the destination, defer a newly joined printer instead of
+        # waiting for an advisory lock in the opposite order.
+        return self.transaction is not None and not self.locked and db.scalar(text(
+            "SELECT 1 FROM power_circuit_printers WHERE printer_id=:pid"), {"pid": pid})
 
 
 def displace(db, scheduled, candidates, power, displaced):
     """Discard latest conflicting bookings first. Keep the real load until cleanup succeeds."""
     from modules.jobs.models import Job
-    from modules.jobs.occupancy import lock_booking_printer, sqlite_writer
+    from modules.jobs.occupancy import lock_booking_printer
 
     def blocked(job, circuit):
         return circuit.refusal(job.printer_id, job.scheduled_start, job.scheduled_end)
@@ -193,19 +273,17 @@ def displace(db, scheduled, candidates, power, displaced):
     circuits = power.circuits
     if not any(j.printer_id in circuits and blocked(j, circuits[j.printer_id]) for j in candidates):
         return
-    sqlite_writer(db)
-    power.recheck(db)
+    power.recheck(db, {j.printer_id for j in candidates})
     projected = {}
     for circuit in circuits.values():
         if circuit.id not in projected:
             projected[circuit.id] = replace(circuit, _blocked={}, intervals=[
                 span for span in circuit.intervals if span[3] not in displaced])
 
-    def newest(job):
-        stamp = job.updated_at or job.created_at
-        return (not_before.utc(stamp) if stamp else datetime.min, job.id)
+    def latest(job):
+        return not_before.utc(job.scheduled_start), job.id
 
-    for old in sorted(candidates, key=newest, reverse=True):
+    for old in sorted(candidates, key=latest, reverse=True):
         pid = old.printer_id
         if old.id in displaced or pid not in circuits:
             continue

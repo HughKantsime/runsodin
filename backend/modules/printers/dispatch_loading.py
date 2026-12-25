@@ -248,8 +248,8 @@ def _candidates_by_printer(conn, printer_ids, *, deferred=False, now=None, displ
     now = now or not_before.now_utc()
     reservations = {} if display else calendar.windows(conn, printer_ids, now)
     from modules.jobs.services import power_circuits
-    circuits = {} if display else power_circuits.load(conn, now)
-    at_limit = {pid for pid in printer_ids if pid in circuits and circuits[pid].refusal(pid, now)}
+    circuits = {} if display else power_circuits.live(conn)
+    at_limit = {pid for pid in printer_ids if pid in circuits and circuits[pid].refusal(pid)}
     if schedules is None:
         schedules = {} if display else printer_availability.load(conn, printer_ids, now, now)
     rows = conn.execute(

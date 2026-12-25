@@ -22,6 +22,7 @@ from modules.jobs.manual_run import (
     ManualStart, assign_printer, bind_on_completion, bind_running_print, lock_printer,
     read_manual_start, stale_preview, start_stamp, visible_running_candidate,
 )
+from modules.jobs import power_circuits
 from modules.jobs.occupancy import booking_conflict, lock_booking_job, lock_booking_printer, sqlite_writer
 from modules.jobs.pinning import can_operate_move_printer
 from modules.jobs.display_facts import with_order_label
@@ -76,9 +77,6 @@ class MoveJobRequest(PydanticBaseModel):
     scheduled_start: datetime
 
 
-# _RejectJobRequest moved to jobs_agent.py alongside reject_job.
-
-
 @router.post("/{job_id}/start", response_model=JobResponse, tags=["Jobs"], openapi_extra={
     "requestBody": {"content": {"application/json": {"schema": {"anyOf": [ManualStart.model_json_schema(), {"type": "null"}]}}}}
 })
@@ -96,13 +94,12 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     while True:
         sqlite_writer(db)
         production_orders = prepare_job_write(db, [job_id])
+        printer_id = request.printer_id if request else db.query(Job.printer_id).filter_by(id=job_id).scalar()
+        power_circuits.lock(db, [printer_id])
         if request:
-            printer_id = request.printer_id
             printer = _lock_requested_printer(db, printer_id, current_user)
-        else:
-            printer_id = db.query(Job.printer_id).filter_by(id=job_id).scalar()
-            if printer_id is not None:
-                lock_booking_printer(db, printer_id)
+        elif printer_id is not None:
+            lock_booking_printer(db, printer_id)
         job = lock_booking_job(db, job_id)
         require_job_write(current_user, job)
         if request or job.printer_id == printer_id:
@@ -501,7 +498,7 @@ def link_job_to_print(job_id: int, print_job_id: int, current_user: dict = Depen
     job_row = db.execute(text("SELECT id, printer_id, charged_to_org_id, submitted_by FROM jobs WHERE id = :id"), {"id": job_id}).fetchone()
     require_job_write(current_user, job_row)
     assert_generic_job_mutation_allowed(db, job_id)
-    production_orders = prepare_job_write(db, [job_id])
+    production_orders = power_circuits.prepare_booking(db, job_id, [job_row.printer_id])
     job_row = db.execute(text("SELECT id,printer_id,charged_to_org_id,submitted_by FROM jobs WHERE id=:id"), {'id': job_id}).fetchone()
     require_job_write(current_user, job_row)
     # Re-alias for downstream use
@@ -585,6 +582,7 @@ def move_job(
     assert_generic_job_mutation_allowed(db, job_id)
     sqlite_writer(db)
     production_orders = prepare_job_write(db, [job_id])
+    power_circuits.lock(db, [request.printer_id])
     printer = _lock_requested_printer(db, request.printer_id, current_user)
     job = lock_booking_job(db, job_id)
     require_job_write(current_user, job)
@@ -606,7 +604,7 @@ def move_job(
     if not_before.blocks(job.not_before, cutoff):
         raise HTTPException(422, not_before.message(job.not_before, db))
 
-    from modules.jobs import power_circuits, real_print_times
+    from modules.jobs import real_print_times
     duration_hours = real_print_times.load(db, [printer.id]).hours(printer.id, job.effective_duration)
     if duration_hours is None:
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
@@ -627,8 +625,7 @@ def move_job(
 
     schedule = printer_availability.load(db, [printer.id], request.scheduled_start, scheduled_end).get(printer.id)
     notice = printer_availability.notice(schedule, request.scheduled_start, scheduled_end)
-    notice = power_circuits.notice(db, printer.id, now, notice, start=request.scheduled_start,
-                                   end=scheduled_end, exclude_job=job.id)
+    power = power_circuits.notice(db, printer.id, start=request.scheduled_start, end=scheduled_end, exclude_job=job.id)
     # Both existing and deleted pins follow the move.
     from core.print_file_binding import job_file_id, require_bound_target
     require_bound_target(db, job_file_id(db, job.model_id, job.print_file_id), request.printer_id)
@@ -657,6 +654,7 @@ def move_job(
         "printer_id": request.printer_id,
         "scheduled_start": request.scheduled_start.isoformat(),
         "availability_notice": notice,
+        "power_notice": power,
         "scheduled_end": scheduled_end.isoformat()
     }
 

@@ -813,6 +813,8 @@
   "circuits.limit_range": "Enter a limit from 100 to 100000 watts.",
   "circuits.duplicate": "That circuit name is already in use.",
   "circuits.name_range": "Enter a circuit name with 1 to 80 characters.",
+  "circuits.removed": "Printers no longer listed will be left out when you save.",
+  "circuits.refresh_failed": "Saved, but the circuit list could not be refreshed.",
   "circuits.check_printers": "Check the printer list and try again.",
   "waiting.circuit_limit": "Waiting for power: circuit {name} is at its limit.",
   "waiting.power": "Waiting for power.",

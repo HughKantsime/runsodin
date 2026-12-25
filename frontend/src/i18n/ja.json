@@ -813,6 +813,8 @@
   "circuits.limit_range": "100～100000 W の上限を入力してください。",
   "circuits.duplicate": "その回路名はすでに使われています。",
   "circuits.name_range": "回路名を 1～80 文字で入力してください。",
+  "circuits.removed": "一覧にないプリンターは保存時に除外されます。",
+  "circuits.refresh_failed": "保存しましたが、回路の一覧を更新できませんでした。",
   "circuits.check_printers": "プリンターの一覧を確認し、もう一度お試しください。",
   "waiting.circuit_limit": "電力待ち：回路「{name}」が上限に達しています。",
   "waiting.power": "電力待ちです。",

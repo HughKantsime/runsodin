@@ -33,7 +33,7 @@ export function PrinterCircuit({ printerId }: { printerId: number }) {
 type FieldError = { field?: string; printer_id?: number; printer?: string; circuit?: string; code?: string }
 
 function Editor({ circuit, list, close, saved }: {
-  circuit: Circuit | null; list: Circuit[]; close: () => void; saved: () => void
+  circuit: Circuit | null; list: Circuit[]; close: () => void; saved: () => Promise<void>
 }) {
   const { t } = useTranslation()
   const options = useQuery({ queryKey: ['printers', 'power-circuits'], queryFn: () => printers.list() })
@@ -46,26 +46,41 @@ function Editor({ circuit, list, close, saved }: {
     onSuccess: saved, retry: false,
   })
   const error = save.error as ApiError | null
-  const detail = error?.detail as FieldError | undefined
-  function fieldError(field: string, id?: number) {
-    if (detail?.field !== field || detail.printer_id !== id) return
-    if (t.locale === 'en') return requestMessage(error, t)
-    if (detail.circuit) return t('circuits.occupied', { printer: detail.printer!, name: detail.circuit })
-    if (detail.printer) return t('circuits.exceeds', { printer: detail.printer })
-    if (field === 'print_watts') return t('circuits.draw_range')
-    if (field === 'limit_watts') return t('circuits.limit_range')
-    if (field === 'name') return detail.code === 'duplicate' ? t('circuits.duplicate') : t('circuits.name_range')
-    return t('circuits.check_printers')
+  const detail = error?.status === 422 ? error.detail as FieldError | undefined : undefined
+  const available = new Set(options.data?.map(p => p.id))
+  const selectedPrinters = Object.entries(watts).filter(([id]) => available.has(Number(id)))
+  const missing = options.isSuccess && selectedPrinters.length < Object.keys(watts).length
+  function validationMessage() {
+    switch (detail?.code) {
+      case 'duplicate': return t('circuits.duplicate')
+      case 'name_range': return t('circuits.name_range')
+      case 'limit_range': return t('circuits.limit_range')
+      case 'draw_range': return t('circuits.draw_range')
+      case 'occupied': return t('circuits.occupied', { printer: detail.printer!, name: detail.circuit! })
+      case 'exceeds': return t('circuits.exceeds', { printer: detail.printer! })
+      case 'printers_invalid':
+      case 'printer_twice':
+      case 'printer_missing':
+      case 'list_changed': return t('circuits.check_printers')
+    }
+  }
+  const message = validationMessage()
+  const field = detail?.field
+  const id = detail?.printer_id
+  const inline = message && ((id === undefined && (field === 'name' || field === 'limit_watts')) ||
+    (field === 'print_watts' && id !== undefined && available.has(id) && watts[id] !== undefined))
+  function fieldError(key: string, printerId?: number) {
+    if (inline && field === key && id === printerId) return message
   }
   const occupied = new Map<number, string>()
   for (const other of list) {
     if (other.id !== circuit?.id) for (const p of other.printers) occupied.set(p.printer_id, other.name)
   }
-  const pending = save.isPending
-  return <Modal isOpen onClose={() => { if (!pending) close() }} title={circuit ? t('circuits.edit') : t('circuits.add')}>
+  const pending = save.isPending || save.isSuccess
+  return <Modal isOpen onClose={() => { if (!save.isPending) close() }} title={circuit ? t('circuits.edit') : t('circuits.add')}>
     <form className="min-w-0 space-y-4 break-words" onChange={() => { if (error) save.reset() }} onSubmit={event => {
       event.preventDefault()
-      save.mutate({ name, limit_watts: Number(limit), printers: Object.entries(watts).map(([id, value]) =>
+      save.mutate({ name, limit_watts: Number(limit), printers: selectedPrinters.map(([id, value]) =>
         ({ printer_id: Number(id), print_watts: Number(value) })) })
     }}>
       <fieldset disabled={pending} className="min-w-0 space-y-3">
@@ -78,13 +93,13 @@ function Editor({ circuit, list, close, saved }: {
           {options.isError && <p role="alert">{requestMessage(options.error, t)} <Button type="button"
             onClick={() => options.refetch()}>{t('common.retry')}</Button></p>}
           {options.isLoading && <p role="status">{t('common.loading')}</p>}
-          {fieldError('printers') && <p role="alert">{fieldError('printers')}</p>}
+          {missing && <p role="status">{t('circuits.removed')}</p>}
           {options.data?.map(p => {
             const other = occupied.get(p.id)
             const selected = watts[p.id] !== undefined
             return <div key={p.id} className="grid min-w-0 items-center gap-2 sm:grid-cols-2">
               <label className="flex min-w-0 items-center gap-2">
-                <input type="checkbox" disabled={!!other} checked={selected} onChange={event => {
+                <input type="checkbox" disabled={!!other && !selected} checked={selected} onChange={event => {
                   const next = { ...watts }
                   if (event.target.checked) next[p.id] = ''
                   else delete next[p.id]
@@ -99,10 +114,12 @@ function Editor({ circuit, list, close, saved }: {
           })}
         </fieldset>
       </fieldset>
-      {error && !detail?.field && <p role="alert">{requestMessage(error, t)}</p>}
+      {error && !inline && <p role="alert">{message || requestMessage(error, t) || t('circuits.check_printers')}</p>}
+      {save.isSuccess && <p role="alert">{t('circuits.refresh_failed')} <Button type="button"
+        onClick={saved}>{t('common.retry')}</Button></p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="secondary" disabled={pending} onClick={close}>{t('common.cancel')}</Button>
-        <Button type="submit" loading={pending} disabled={!options.isSuccess}>{t('common.save')}</Button>
+        <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>{t('common.cancel')}</Button>
+        <Button type="submit" loading={save.isPending} disabled={pending || !options.isSuccess}>{t('common.save')}</Button>
       </div>
     </form>
   </Modal>
@@ -114,11 +131,14 @@ export default function PowerCircuits({ canEdit }: { canEdit: boolean }) {
   const query = useCircuits()
   const [editing, setEditing] = useState<Circuit | null | undefined>()
   const [removing, setRemoving] = useState<Circuit>()
-  function saved() {
-    setEditing(undefined)
-    setRemoving(undefined)
-    for (const key of [queryKey, ['jobs'], ['job'], ['timeline'], ['next-suggestion']]) {
+  async function saved() {
+    for (const key of [['jobs'], ['job'], ['timeline'], ['next-suggestion']]) {
       void client.invalidateQueries({ queryKey: key })
+    }
+    const refreshed = await query.refetch()
+    if (refreshed.isSuccess) {
+      setEditing(undefined)
+      setRemoving(undefined)
     }
   }
   const remove = useMutation({ mutationFn: powerCircuits.remove, onSuccess: saved, retry: false })
@@ -138,7 +158,7 @@ export default function PowerCircuits({ canEdit }: { canEdit: boolean }) {
           {circuit.printers.map(p => <li key={p.printer_id}>{t('circuits.member', { printer: p.name, watts: p.print_watts })}</li>)}
         </ul>
       </div>
-      {canEdit && <div className="flex flex-wrap gap-2">
+      {canEdit && !query.isError && <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="secondary" aria-label={t('circuits.edit_named', { name: circuit.name })}
           onClick={() => setEditing(circuit)}>{t('common.edit')}</Button>
         <Button type="button" size="sm" variant="danger" aria-label={t('circuits.delete_named', { name: circuit.name })}
@@ -146,11 +166,12 @@ export default function PowerCircuits({ canEdit }: { canEdit: boolean }) {
       </div>}
     </div>)}
     {canEdit && query.data && <>
-      <Button type="button" onClick={() => setEditing(null)}>{t('circuits.add')}</Button>
+      {!query.isError && <Button type="button" onClick={() => setEditing(null)}>{t('circuits.add')}</Button>}
       {editing !== undefined && <Editor circuit={editing} list={query.data} close={() => setEditing(undefined)} saved={saved} />}
       {removing && <ConfirmModal open title={t('circuits.delete_named', { name: removing.name })}
-        message={t('circuits.confirm')} confirmText={t('common.delete')} pending={remove.isPending}
-        onConfirm={() => remove.mutate(removing.id)} onCancel={() => setRemoving(undefined)}>
+        message={t('circuits.confirm')} confirmText={remove.isSuccess ? t('common.retry') : t('common.delete')} pending={remove.isPending}
+        onConfirm={() => remove.isSuccess ? saved() : remove.mutate(removing.id)} onCancel={() => setRemoving(undefined)}>
+        {remove.isSuccess && <p role="alert">{t('circuits.refresh_failed')}</p>}
         {remove.error && <p role="alert">{requestMessage(remove.error, t)}</p>}
       </ConfirmModal>}
     </>}

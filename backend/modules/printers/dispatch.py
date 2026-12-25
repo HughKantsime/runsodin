@@ -887,14 +887,13 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
         try:
             from datetime import datetime, timezone
             from core.db import engine
-            from core.order_production import prepare_job_write, reconcile_job_write
+            from core.order_production import reconcile_job_write
             from sqlalchemy import text as _text
             from sqlalchemy.orm import Session
-            from modules.jobs.services import Expr, lock_booking_printer, sqlite_writer, transition_job
+            from modules.jobs.services import Expr, lock_booking_printer, power_circuits, transition_job
             reconciliation_message = None
             with engine.begin() as conn, Session(bind=conn) as booking_db:
-                sqlite_writer(booking_db)
-                parents = prepare_job_write(conn, [job_id])
+                parents = power_circuits.prepare_booking(conn, job_id, [printer_id])
                 lock_booking_printer(booking_db, printer_id)
                 transitioned = transition_job(conn, job_id, "printing", "dispatch",
                     extra_fields={"actual_start": Expr("COALESCE(actual_start, :now)",

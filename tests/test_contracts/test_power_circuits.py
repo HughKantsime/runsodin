@@ -2,22 +2,24 @@
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from core import dispatch_claims
 from core.dispatch_identity import build_identity
 from core.models import AuditLog
 from core.printer_reservations import utc
-from modules.jobs import auto_plan, not_before
+from modules.jobs import auto_plan, not_before, power_circuits
 from modules.jobs.models import Job
 from modules.jobs.occupancy import booking_conflict
-from modules.jobs.scheduler import Scheduler, SchedulerConfig
+from modules.jobs.scheduler import PrinterState, Scheduler, SchedulerConfig
 from modules.jobs.scheduler_job_order import set_job_order
 from modules.jobs.waiting_reason import add_waiting_reasons
 from modules.printers import dispatch
 from modules.printers.dispatch_admission import _check_attempt
 from modules.printers.dispatch_loading import _load_job
 from tests.test_contracts.test_attended_finish import HOURS
+from tests.test_contracts.test_license_lock_b2a_admission import _count_queries
 from tests.test_contracts.test_observed_print_name_match import both, native_engine, pg_engine, review_db
 from tests.test_contracts.test_printer_availability import ADMIN, HOUR, NOW, client, farm, queue
 
@@ -74,26 +76,14 @@ def pair(db):
 
 @both
 @pytest.mark.parametrize("limit,mode", [(600, "queue"), (600, "attended_finish"), (1000, "queue")])
-def test_same_run_and_budget(farm, limit, mode):
+def test_same_run(farm, limit, mode):
     db = farm
     pair(db)
     create(db, limit=limit)
     set_job_order(db, mode)
     db.commit()
-    reads = []
-
-    @event.listens_for(db.get_bind(), "before_cursor_execute")
-    def count(conn, cursor, statement, *args):
-        if "power_circuit_printers" in statement and statement.lstrip().startswith("SELECT"):
-            reads.append(statement)
-
-    jobs = db.query(Job).filter(Job.id.in_([202, 203])).all()
-    add_waiting_reasons(db, jobs, ADMIN, NOW)
-    assert len(reads) == 2
-    reads.clear()
     result = Scheduler(SchedulerConfig(attended_hours=HOURS)).run(db, NOW)
     assert sorted(a.start_time for a in result.assignments) == [NOW, NOW + (HOUR if limit == 600 else 0*HOUR)]
-    assert len(reads) == 2
 
 
 @both
@@ -135,18 +125,22 @@ def test_interval_and_manual_warning(farm, queue):
     assert booking_conflict(db, job, 201, NOW, NOW+HOUR/2) is None
     assert booking_conflict(db, job, 201, NOW, NOW+HOUR).until == utc(NOW+HOUR)
     outside(db)
-    assert advice(db, queue, at=NOW)["availability_notice"] == NOTICE
+    suggestion = advice(db, queue, at=NOW)
+    assert suggestion["availability_notice"] is None and suggestion["power_notice"] == {"circuit": "East"}
     result = move_job(202, MoveJobRequest(printer_id=201, scheduled_start=NOW), ADMIN, db)
-    assert result["success"] and result["availability_notice"] == NOTICE
+    assert result["success"] and result["availability_notice"] is None
+    assert result["power_notice"] == {"circuit": "East"}
 
 
 @both
-def test_latest_booking_and_fingerprint(farm):
+def test_later_start_released_despite_earlier_job_edit_and_fingerprint(farm):
     db = farm
     pair(db)
     cid = create(db, limit=1000)
     assert Scheduler().run(db, NOW).scheduled_count == 2
-    db.execute(text("UPDATE jobs SET updated_at=:latest WHERE id=202"), {"latest": utc(NOW+HOUR)})
+    db.execute(text("UPDATE jobs SET scheduled_start=:a,scheduled_end=:b WHERE id=203"),
+               dict(a=utc(NOW+HOUR/2), b=utc(NOW+1.5*HOUR)))
+    db.execute(text("UPDATE jobs SET notes='Edited',updated_at=:latest WHERE id=202"), {"latest": utc(NOW+HOUR)})
     db.commit()
     before = auto_plan.fingerprint(db, NOW)
     assert before
@@ -156,8 +150,8 @@ def test_latest_booking_and_fingerprint(farm):
     db.execute(text("UPDATE power_circuits SET limit_watts=600 WHERE id=:id"), {"id": cid})
     db.commit()
     assert auto_plan.fingerprint(db, NOW) != before
-    assert [(a.job_id, a.start_time) for a in Scheduler().run(db, NOW).assignments] == [(202, NOW+HOUR)]
-    assert utc(db.get(Job, 203).scheduled_start) == utc(NOW)
+    assert [(a.job_id, a.start_time) for a in Scheduler().run(db, NOW).assignments] == [(203, NOW+HOUR)]
+    assert utc(db.get(Job, 202).scheduled_start) == utc(NOW)
 
 
 @both
@@ -184,23 +178,7 @@ def test_admission(farm, automatic, limit, allowed):
     db.commit()
     assert Scheduler().run(db, NOW).scheduled_count == 1
     outside(db)
-    engine = db.get_bind()
-    with engine.connect() as conn:
-        job = _load_job(202, connection=conn)
-        creds = dispatch._get_printer_info(201, connection=conn)
-    key = b"x"*32
-    identity = build_identity(creds, key)
-    claim = dispatch_claims.acquire(engine, 201, 202, identity.target_key, identity.configuration_key, "a"*64)
-    marker = dispatch._automatic.set("idle" if automatic else None)
-    try:
-        result = _check_attempt(engine, token=claim.token, job=job, creds=creds, key=key,
-            payload_sha256="a"*64, transport_filename=f"odin-dispatch-{claim.token}.gcode",
-            power_accepted=True, already_admitted=False)
-    finally:
-        dispatch._automatic.reset(marker)
-    assert result.admitted is allowed, result.reason
-    if not allowed:
-        assert result.reason == NOTICE
+    assert admit(db, 201, 202, automatic=automatic) is allowed
     assert db.get(Job, 202).status.value == "scheduled"
 
 
@@ -249,17 +227,19 @@ def test_api(farm, tier_license):
 
 
 @both
-def test_booking_order_is_not_creation_order(farm):
+def test_same_start_releases_higher_id_without_changing_updated_at(farm):
     db = farm
     pair(db)
     create(db, limit=1000)
     db.execute(text("UPDATE jobs SET priority=1 WHERE id=203"))
     db.commit()
+    stamp = db.get(Job, 202).updated_at
     first = Scheduler().run(db, NOW)
     assert [a.job_id for a in first.assignments] == [203, 202]
     db.execute(text("UPDATE power_circuits SET limit_watts=600"))
     db.commit()
-    assert [a.job_id for a in Scheduler().run(db, NOW).assignments] == [202]
+    assert db.get(Job, 202).updated_at == stamp
+    assert [a.job_id for a in Scheduler().run(db, NOW).assignments] == [203]
 
 
 @both
@@ -333,3 +313,243 @@ def test_alert_names_circuit_and_retry_is_deferred(farm, monkeypatch):
     with db.get_bind().connect() as conn:
         assert _get_next_scheduled_job(201, now=NOW, connection=conn) is None
         assert _get_next_scheduled_job(201, now=NOW, connection=conn, deferred=True)["id"] == 202
+
+
+def admit(db, pid, jid, *, automatic=True):
+    engine = db.get_bind()
+    with engine.connect() as conn:
+        job = _load_job(jid, connection=conn)
+        creds = dispatch._get_printer_info(pid, connection=conn)
+    key = b"x"*32
+    identity = build_identity(creds, key)
+    claim = dispatch_claims.acquire(engine, pid, jid, identity.target_key, identity.configuration_key, "a"*64)
+    assert claim.status == "acquired"
+    marker = dispatch._automatic.set("idle" if automatic else None)
+    try:
+        result = _check_attempt(engine, token=claim.token, job=job, creds=creds, key=key,
+            payload_sha256="a"*64, transport_filename=f"odin-dispatch-{claim.token}.gcode",
+            power_accepted=True, already_admitted=False)
+    finally:
+        dispatch._automatic.reset(marker)
+    if not result.admitted:
+        assert result.reason == NOTICE
+        assert dispatch_claims.release_preparing(engine, claim.token)
+    return result.admitted
+
+
+@both
+@pytest.mark.parametrize("overdue", [False, True])
+def test_automatic_starts_count_claims_but_not_other_bookings(farm, overdue, monkeypatch):
+    from modules.printers.dispatch_loading import _get_next_scheduled_job
+    db = farm
+    pair(db)
+    create(db)
+    for pid in (201, 204):
+        db.execute(text("UPDATE printers SET api_host=:host WHERE id=:pid"),
+                   dict(host=str(pid)+".example.test", pid=pid))
+    start = utc(NOW - 2*HOUR if overdue else NOW)
+    db.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id IN (202,203)"),
+               dict(a=start, b=start+HOUR))
+    db.commit()
+    with db.get_bind().connect() as conn:
+        assert _get_next_scheduled_job(201, now=NOW, connection=conn)["id"] == 202
+    assert admit(db, 201, 202)
+    # The actual sender must reject the second claim before device preparation.
+    from modules.printers import dispatch_background
+    monkeypatch.setattr(dispatch_background, "claimed", lambda *args: pytest.fail("unexpected second claim"))
+    marker = dispatch._automatic.set("idle")
+    try:
+        assert dispatch.dispatch_job(204, 203) == (False, NOTICE)
+    finally:
+        dispatch._automatic.reset(marker)
+    # The final gate independently protects an already-prepared attempt.
+    assert not admit(db, 204, 203)
+    with db.get_bind().connect() as conn:
+        assert _get_next_scheduled_job(204, now=NOW, connection=conn) is None
+    assert client(db, ADMIN).get(URL).json()[0]["load_now_watts"] == 400
+    db.execute(text("UPDATE jobs SET status='printing' WHERE id=202"))
+    db.execute(text("DELETE FROM printer_dispatch_claims"))
+    db.commit()
+    assert not admit(db, 204, 203)
+    db.execute(text("UPDATE jobs SET status='completed' WHERE id=202"))
+    db.commit()
+    assert admit(db, 204, 203)
+
+
+@both
+def test_live_list_and_waiting_ignore_booking_and_count_preparation(farm):
+    db = farm
+    create(db)
+    db.execute(text("UPDATE jobs SET status='scheduled',printer_id=204,scheduled_start=:a,scheduled_end=:b "
+                    "WHERE id=203"), dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    db.commit()
+    api = client(db, ADMIN)
+    job = db.get(Job, 202)
+    assert add_waiting_reasons(db, [job], ADMIN, NOW)[0].waiting_reason is None
+    assert api.get(URL).json()[0]["load_now_watts"] == 0
+    assert dispatch_claims.acquire(db.get_bind(), 204, 203, "a"*64, "b"*64, "c"*64).status == "acquired"
+    for state in ("preparing", "adapter_entered", "accepted", "uncertain"):
+        db.execute(text("UPDATE printer_dispatch_claims SET state=:state"), dict(state=state))
+        db.commit()
+        assert add_waiting_reasons(db, [job], ADMIN, NOW)[0].waiting_reason["code"] == "circuit_limit"
+        view, = api.get(URL).json()
+        assert view["load_now_watts"] == 400
+        assert [p["printer_id"] for p in view["printers"] if p["printing_now"]] == [204]
+
+
+@both
+def test_start_next_returns_separate_warnings(farm, queue, monkeypatch):
+    from core import printer_availability
+    from modules.printers import start_next
+    from tests.test_contracts.test_completion_summary import advice, request
+    from tests.test_contracts.test_printer_availability import HOURS, NOTICE as hours_notice
+    create(farm)
+    printer_availability.save(farm, 201, HOURS, 3)
+    outside(farm)
+    data = request(advice(farm, queue, at=NOW))
+    monkeypatch.setattr(dispatch, "dispatch_job", lambda *args: (True, "Accepted"))
+    result = start_next.start(farm, queue, ADMIN, data)
+    assert result["availability_notice"] == hours_notice
+    assert result["power_notice"] == {"circuit": "East"}
+    assert start_next.start(farm, queue, ADMIN, data) == result
+
+
+@both
+def test_reload_limit_invalidates_cached_fit(farm):
+    from modules.printers.models import Printer
+    create(farm, limit=1000)
+    outside(farm, 60)
+    planner = Scheduler()
+    power = power_circuits.PlanningLoad(farm, NOW, planner.print_plan)
+    inputs = dict(job=farm.get(Job, 202), printer_states={201: PrinterState(farm.get(Printer, 201))},
+                  usage_map={}, start_date=NOW, total_slots=96, fit_cache={}, blocked_windows={}, circuits=power.circuits)
+    assert planner._find_best_fit(**inputs)["start_time"] == NOW
+    with farm.get_bind().begin() as other:
+        other.execute(text("UPDATE power_circuits SET limit_watts=600"))
+    power.recheck(farm)
+    assert planner._find_best_fit(**inputs)["start_time"] == NOW+HOUR
+
+
+@both
+@pytest.mark.parametrize("change", ["create", "move"])
+def test_planner_checks_again_in_next_write_transaction(farm, monkeypatch, change):
+    from modules.jobs.routes.jobs_lifecycle import MoveJobRequest, move_job
+    if change == "create":
+        outside(farm)
+    else:
+        pair(farm)
+        create(farm)
+        farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id=203"),
+                     dict(a=utc(NOW+2*HOUR), b=utc(NOW+3*HOUR)))
+        farm.commit()
+    planner = Scheduler()
+    search = planner._find_best_fit
+    original = power_circuits.PlanningLoad.__init__
+
+    def snapshot(self, db, *args):
+        # End an earlier write transaction while keeping the same planning calendar.
+        original(self, db, *args)
+        self.recheck(db)
+        db.commit()
+
+    def concurrent(**kwargs):
+        fit = search(**kwargs)
+        assert fit["start_time"] == NOW
+        with Session(farm.get_bind()) as other:
+            if change == "create":
+                create(other)
+            else:
+                assert move_job(203, MoveJobRequest(printer_id=204, scheduled_start=NOW), ADMIN, other)["success"]
+        return fit
+
+    monkeypatch.setattr(power_circuits.PlanningLoad, "__init__", snapshot)
+    monkeypatch.setattr(planner, "_find_best_fit", concurrent)
+    assert not planner.run(farm, NOW).assignments
+    assert farm.get(Job, 202).status.value == "pending"
+
+
+@both
+def test_lock_precedes_circuit_route_and_displaced_row_locks(farm, monkeypatch):
+    from sqlalchemy.sql import Select
+    from core import printer_availability
+    from tests.test_contracts.test_printer_availability import HOURS
+    events = []
+    lock = power_circuits.lock
+    row_lock = Select.with_for_update
+
+    def circuit(*args, **kwargs):
+        events.append("circuit")
+        return lock(*args, **kwargs)
+
+    def row(*args, **kwargs):
+        events.append("row")
+        return row_lock(*args, **kwargs)
+
+    monkeypatch.setattr(power_circuits, "lock", circuit)
+    monkeypatch.setattr(Select, "with_for_update", row)
+    cid = create(farm)
+    assert events[0] == "circuit" and "row" in events
+    events.clear()
+    assert client(farm, ADMIN).put(URL+"/"+str(cid), json=body()).status_code == 200
+    assert events[0] == "circuit" and "row" in events
+    printer_availability.save(farm, 201, HOURS, 3)
+    farm.execute(text("UPDATE jobs SET status='scheduled',scheduled_start=:a,scheduled_end=:b WHERE id=202"),
+                 dict(a=utc(NOW), b=utc(NOW+HOUR)))
+    farm.commit()
+    from modules.jobs import scheduler_planning
+    printer_lock = scheduler_planning.lock_booking_printer
+
+    def printer(*args, **kwargs):
+        events.append("printer")
+        return printer_lock(*args, **kwargs)
+
+    monkeypatch.setattr(scheduler_planning, "lock_booking_printer", printer)
+    events.clear()
+    Scheduler().run(farm, NOW)
+    assert events[0] == "circuit" and "printer" in events
+    events.clear()
+    assert client(farm, ADMIN).delete(URL+"/"+str(cid)).status_code == 200
+    assert events == ["circuit"]
+
+
+@both
+def test_name_index_and_validation_codes(farm):
+    create(farm, name="Straße")
+    api = client(farm, ADMIN)
+    assert api.post(URL, json=body(name="STRASSE", ids=[])).status_code == 200
+    for data, code in [([], "printers_invalid"), (body(name=" "), "name_range"), (body(limit=99), "limit_range"),
+                       (body(name="Straße"), "duplicate"), (body() | {"printers": None}, "printers_invalid"),
+                       (body(ids=[201, 201]), "printer_twice"), (body(ids=[99999]), "printer_missing"),
+                       (body(ids=[201]), "occupied"), (body(limit=300, ids=[9]), "exceeds"),
+                       (body() | {"printers": [dict(printer_id=9, print_watts=1)]}, "draw_range")]:
+        response = api.post(URL, json=data)
+        assert response.status_code == 422 and response.json()["detail"]["code"] == code
+
+
+@both
+def test_total_statement_budget(farm, monkeypatch):
+    from modules.jobs.routes.jobs_crud import list_jobs
+    pair(farm)
+    create(farm, limit=1000)
+
+    def measure(active):
+        monkeypatch.setattr(power_circuits, "enabled", lambda: active)
+        farm.expire_all()
+        seen, stop = _count_queries(farm.get_bind())
+        try:
+            assert list_jobs(db=farm, current_user=ADMIN, status=None, limit=50)
+            listing = len(seen)
+            seen.clear()
+            assert Scheduler().run(farm, NOW).scheduled_count == 2
+            return listing, len(seen)
+        finally:
+            stop()
+
+    listing, planning = measure(False)
+    farm.execute(text("UPDATE jobs SET status='pending',scheduled_start=NULL,scheduled_end=NULL,match_score=NULL "
+                      "WHERE id IN (202,203)"))
+    farm.commit()
+    with_listing, with_planning = measure(True)
+    assert with_listing - listing <= 2
+    # Both assignments share one outer transaction.
+    assert with_planning - planning <= 3 + 1

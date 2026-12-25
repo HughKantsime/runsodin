@@ -2809,14 +2809,6 @@
       "source": "view.execute(text('UPDATE jobs SET id=id WHERE id=:job'), {'job': candidate})"
     },
     {
-      "classification": "sqlite-provider-only",
-      "line": 168,
-      "path": "backend/modules/jobs/power_circuits.py",
-      "pattern": "PRAGMA",
-      "reason": "SQLite detects concurrent commits with PRAGMA data_version. PostgreSQL uses its transaction snapshot.",
-      "source": "return db.scalar(text(\"PRAGMA data_version\"))"
-    },
-    {
       "classification": "dialect-neutral",
       "line": 45,
       "path": "backend/modules/notifications/channels.py",

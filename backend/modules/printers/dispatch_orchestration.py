@@ -165,10 +165,20 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                             idle_start=idle_start):
             return False, dispatch.StaggeredStart("Waiting for a staggered start")
     from modules.printers.dispatch_background import attempt_token
+
+    def before_claim(conn):
+        # Preparing is itself live load. Check and publish it in one transaction,
+        # before staging or network I/O, then check again at adapter entry.
+        from modules.jobs.services import power_circuits
+        power_circuits.lock(conn, [job['printer_id']])
+        if source and (blocked := power_circuits.start_refusal(conn, job['printer_id'])):
+            return blocked.message
+
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
-        identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds)
+        identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds,
+        before_claim=before_claim)
     if claim.status!='acquired':
-        return False,'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying'
+        return False,claim.reason or 'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying'
     provider=reservation=None
     adapter_called=False
     ownership_lost=False

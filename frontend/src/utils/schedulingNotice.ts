@@ -1,9 +1,13 @@
 import type { Translate } from '../i18n/translate'
 
-// Manual starts and moves share a single, backwards-compatible warning string.
-export function schedulingNotice(notice: string, t: Translate) {
-  const match = /Waiting for power: the circuit (.+) is at its limit\.$/s.exec(notice)
-  if (!match) return t('availability.notice')
-  const power = t('waiting.circuit_limit', { name: match[1] })
-  return match.index ? `${t('availability.notice')} ${power}` : power
+export interface SchedulingNotices {
+  availability_notice?: string | null
+  power_notice?: { circuit: string } | null
+}
+
+export function schedulingNotice(notices: SchedulingNotices, t: Translate) {
+  return [
+    notices.availability_notice && t('availability.notice'),
+    notices.power_notice && t('waiting.circuit_limit', { name: notices.power_notice.circuit }),
+  ].filter(Boolean).join(' ')
 }

@@ -35,7 +35,8 @@ export function useTimelineMove(onError?: (error: Error) => void) {
       const zone = farm?.farm_timezone_effective?.zone
       const start = new Date(scheduledStart)
       toast.success(zone ? t('planner.moved_job_to', { value: farmWallMinute(start, zone).replace('T', ' '), other: zoneShortName(zone, start) }) : t('planner.moved_job'))
-      if (result.availability_notice) toast(schedulingNotice(result.availability_notice, t), { icon: '⚠️' })
+      const notice = schedulingNotice(result, t)
+      if (notice) toast(notice, { icon: '⚠️' })
       await refreshed
     },
   })

@@ -208,7 +208,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
     members = calendar.memberships(db, undecided) if reservations else {}
     schedules = printer_availability.load(db, printer_ids, now, now)
     from modules.jobs import power_circuits
-    circuits = power_circuits.load(db, now) if any(destinations.values()) else {}
+    circuits = power_circuits.live(db) if any(destinations.values()) else {}
     if (schedules or circuits) and active_printers is None and any(may_lack_a_printer(job) for job in undecided):
         from modules.printers.models import Printer
         active_printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
@@ -294,7 +294,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
             job.waiting_reason = reason
         elif reason := calendar_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
-        elif (circuit := circuits.get(destinations[job.id])) and circuit.refusal(destinations[job.id], now):
+        elif (circuit := circuits.get(destinations[job.id])) and circuit.refusal(destinations[job.id]):
             job.waiting_reason = {"code": "circuit_limit"}
             if destinations[job.id] in readable:
                 job.waiting_reason.update(circuit_name=circuit.name)

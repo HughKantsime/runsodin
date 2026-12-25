@@ -409,7 +409,7 @@ class Scheduler(SchedulerPlanning):
         align_identity(job, JobStatus.SUBMITTED, printer_id=None, scheduled_start=None,
                        scheduled_end=None, match_score=None)
 
-    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=(), circuits=None) -> int:
+    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=(), power=None) -> int:
         """Reset stale schedules while preserving Education lifecycle policy."""
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
         # Before Education persisted its fit, a scheduled submission could have no
@@ -423,6 +423,9 @@ class Scheduler(SchedulerPlanning):
         if candidate_ids is not None:
             query = query.filter(Job.id.in_(candidate_ids))
         stale = query.populate_existing().all()
+        circuits = power.circuits if power else {}
+        if stale and power:
+            power.recheck(db, circuits.keys() | {job.printer_id for job in stale})
         generic_ids = [job.id for job in stale if not self._is_education_job(db, job.id)]
         parents = prepare_job_write(db, generic_ids) if generic_ids else []
         policy = registry.get_provider("EducationPolicyProvider")
@@ -619,7 +622,7 @@ class Scheduler(SchedulerPlanning):
             # Only a successful assignment changes capacity, colors or load. Cache
             # negative results too, along with the windows that prevented a fit.
             circuit = circuits.get(printer_id) if circuits else None
-            revision = (state.job_count, circuit.version if circuit else 0)
+            revision = (state.job_count, circuit.version if circuit else None)
             conflicts = blocked_windows
             if fit_cache is not None:
                 cached = fit_cache.get(printer_id)

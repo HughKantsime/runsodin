@@ -228,7 +228,7 @@ class SchedulerPlanning:
         power = power_circuits.PlanningLoad(db, planning_now, self.print_plan)
         circuits = power.circuits
         displaced = self._displaced_bookings(db, candidates, reservations, schedules, planning_now, power)
-        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced, circuits=circuits)
+        released = self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced, power=power)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -332,6 +332,11 @@ class SchedulerPlanning:
         pending_jobs = ordered_jobs(db, pending_jobs, education_ids, mode="queue" if order.standing else order.mode)
 
         requirements = file_requirements(db, [job.id for job in pending_jobs])
+        # One transaction can book several destinations. If every job has a
+        # pin, avoid contending on circuits none of those jobs can use.
+        from modules.jobs.pinning import job_pin
+        targets = {job_pin(job) if job.id not in education_ids else None for job in pending_jobs}
+        booking_printers = printer_states if None in targets else printer_states.keys() & targets
 
         # Record outcomes only for jobs ultimately left pending and not held.
         skipped = []
@@ -373,6 +378,7 @@ class SchedulerPlanning:
                     )
                     return None
                 if not education_context.get("authorized"):
+                    power.recheck(db, booking_printers)
                     changed = education_policy.reconcile_schedule_denial(
                         db,
                         submission_id=int(education_context["id"]),
@@ -397,6 +403,7 @@ class SchedulerPlanning:
                 )
                 if not compatibility or not compatibility.get("compatible"):
                     reason = self._compatibility_denial_reason(compatibility)
+                    power.recheck(db, booking_printers)
                     changed = education_policy.reconcile_schedule_denial(
                         db,
                         submission_id=int(education_context["id"]),
@@ -418,7 +425,7 @@ class SchedulerPlanning:
             # pending with a visible reason (never placed elsewhere).
             # A deleted pin waits for a new choice (never retargeted onto a reused id);
             # a legacy unparseable target is no pin. The reason is the alert reason.
-            from modules.jobs.pinning import job_pin, job_issue, BLOCKING
+            from modules.jobs.pinning import job_issue, BLOCKING
             if education_context is None:
                 pin, issue = job_pin(job), job_issue(db, job)
                 from core.print_file_binding import job_file_id, target_printer
@@ -510,7 +517,7 @@ class SchedulerPlanning:
                 # Hold the shared circuit lock outside the per-job savepoint.
                 if not postgres:
                     sqlite_writer(db)
-                power.recheck(db)
+                power.recheck(db, booking_printers)
                 # Roll back a refused attempt's row locks. Successful assignments
                 # keep both rows locked until the run commits.
                 attempt = db.begin_nested() if postgres else None
@@ -529,7 +536,8 @@ class SchedulerPlanning:
                         skipped.append((job.id, "current_state_changed"))
                         result.errors.append(f"Could not schedule job {job.id}: current state changed")
                         continue
-                    if lock_booking_printer(db, printer.id, skip_locked=True) is None:
+                    if (lock_booking_printer(db, printer.id, skip_locked=True) is None
+                            or power.joined_since_check(db, printer.id)):
                         attempt.rollback()
                         result.skipped_count += 1
                         skipped.append((job.id, "printer_busy"))
@@ -753,6 +761,8 @@ class SchedulerPlanning:
             if not conflict(old, reservations.get(old.printer_id, ()), members, printing.get(old.printer_id, ()),
                             schedules.get(old.printer_id)):
                 continue
+            if power:
+                power.recheck(db, printers)
             sqlite_writer(db)
             job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
             if not job or lock_booking_printer(db, job.printer_id, skip_locked=True) is None:

@@ -175,7 +175,7 @@ test.each([
 
 test('shows a circuit warning alongside an hours warning without disabling a manual start', async () => {
   api.suggestion.mockResolvedValueOnce({ ...SUGGESTION, availability_notice:
-    "Outside this printer's available hours (Mon 10:00-12:00). Waiting for power: the circuit West is at its limit." })
+    "Outside this printer's available hours (Mon 10:00-12:00).", power_notice: { circuit: 'West' } })
   mount(S1)
   expect(await screen.findByText(/Outside this printer's available hours\. Waiting for power: circuit West is at its limit\./)).toBeVisible()
   fireEvent.click(screen.getByLabelText(OWNER))

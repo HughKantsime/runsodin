@@ -481,7 +481,14 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     if correction and not allowed_correction(job):
         raise HTTPException(403, 'Only your own rejected submission can be corrected')
     assert_generic_job_mutation_allowed(db, job_id)
-    production_orders = prepare_job_write(db, [job_id], updates.model_dump(exclude_unset=True))
+    changes = updates.model_dump(exclude_unset=True)
+    production_orders = prepare_job_write(db, [job_id], changes)
+    # A later start may require a replacement slot. Lock before the mapping
+    # edit takes the job row, including when PATCH also changes the destination.
+    if updates.hold_start_until_due or changes.keys() & {
+            "not_before", "scheduled_start", "scheduled_end", "printer_id", "pinned_printer_id"}:
+        from modules.jobs import power_circuits
+        power_circuits.lock(db, [job.printer_id, updates.printer_id, updates.pinned_printer_id])
     if correction:
         try:
             statement = ('SELECT id FROM jobs WHERE id=:id FOR UPDATE NOWAIT'

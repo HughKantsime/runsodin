@@ -813,6 +813,8 @@
   "circuits.limit_range": "Inserisci un limite da 100 a 100000 watt.",
   "circuits.duplicate": "Questo nome è già in uso per un circuito.",
   "circuits.name_range": "Inserisci un nome per il circuito da 1 a 80 caratteri.",
+  "circuits.removed": "Le stampanti non più in elenco saranno escluse al salvataggio.",
+  "circuits.refresh_failed": "Modifiche salvate, ma non è stato possibile aggiornare l’elenco dei circuiti.",
   "circuits.check_printers": "Controlla l’elenco delle stampanti e riprova.",
   "waiting.circuit_limit": "In attesa di potenza: il circuito {name} è al limite.",
   "waiting.power": "In attesa di potenza.",

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, text
-from sqlalchemy.engine import Row
+from sqlalchemy.engine import Connection, Row
 
 from core import printer_availability, printer_reservations as calendar
 from core.base import JobStatus
@@ -14,7 +14,8 @@ from modules.printers.models import Printer
 
 def sqlite_writer(db):
     # pysqlite does not start a transaction for SELECT or an outer SAVEPOINT.
-    if db.get_bind().dialect.name == "sqlite" and not db.connection().connection.driver_connection.in_transaction:
+    conn = db if isinstance(db, Connection) else db.connection()
+    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
         db.execute(text("BEGIN IMMEDIATE"))
 
 
@@ -91,6 +92,7 @@ def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_e
 
 def immediate_booking(db, job_id, printer_id):
     """Record the interval of an operator-confirmed Education start."""
+    power_circuits.lock(db, [printer_id])
     if lock_booking_printer(db, printer_id) is None:
         return None
     job = lock_booking_job(db, job_id)

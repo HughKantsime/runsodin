@@ -11,4 +11,4 @@ ODIN adds up the watts you enter here. It does not measure the circuit and is no
 
 The planner looks for a time when the whole print fits. Setup and bed clearing do not count. Paused prints still count. Prints started at the printer hold their share until the reported time runs out or, if there is no known end, until they finish.
 
-Automatic starts wait if the circuit has no room now. The Jobs page explains the wait for a job tied to one printer. You can still move a print on the Timeline or start one by hand. If you lower the limit, the planner moves the most recent bookings first and leaves running prints alone.
+Automatic starts wait if the circuit has no room now. The Jobs page explains the wait for a job tied to one printer. You can still move a print on the Timeline or start one by hand. If you lower the limit, the planner moves the jobs with the latest start times first. If two jobs start at the same time, it moves the one with the higher job number first. Running prints stay in place.

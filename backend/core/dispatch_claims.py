@@ -15,9 +15,10 @@ TABLE=PrinterDispatchClaim.__table__
 class ClaimAcquisition:
     status: str
     token: str = field(default=None,repr=False)
+    reason: str | None = None
 
 
-def acquire(engine,printer_id,job_id,physical_key,configuration_key,payload_sha256,owner_org_id=None, *, token=None, recovery_creds=None):
+def acquire(engine,printer_id,job_id,physical_key,configuration_key,payload_sha256,owner_org_id=None, *, token=None, recovery_creds=None, before_claim=None):
     if (type(printer_id) is not int or printer_id<=0 or type(job_id) is not int or job_id<=0
             or owner_org_id is not None and (type(owner_org_id) is not int or owner_org_id<=0)
             or any(not isinstance(key,str) or not re.fullmatch('[0-9a-f]{64}',key) for key in (physical_key,configuration_key,payload_sha256))):
@@ -27,6 +28,8 @@ def acquire(engine,printer_id,job_id,physical_key,configuration_key,payload_sha2
         return ClaimAcquisition("refused")
     try:
         with engine.begin() as conn:
+            if before_claim is not None and (reason := before_claim(conn)):
+                return ClaimAcquisition('refused', reason=reason)
             # Serialize a new preparation against reassignment/rescheduling.
             # This short transaction never acquires production parents later.
             # Adapter admission separately revalidates the full authority graph.
