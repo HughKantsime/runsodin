@@ -29,6 +29,13 @@ URL = "/power-circuits"
 NOTICE = "Waiting for power: the circuit East is at its limit."
 
 
+@pytest.fixture(autouse=True)
+def restore_gate_open(monkeypatch):
+    # The dispatch fixtures open their own engines; on PostgreSQL that asks for restore state under /data.
+    from core import database_config
+    monkeypatch.setattr(database_config, "assert_postgres_restore_ready", lambda *a, **k: None)
+
+
 def body(limit=600, ids=(201, 204), name="East"):
     return dict(name=name, limit_watts=limit, printers=[dict(printer_id=p, print_watts=400) for p in ids])
 
