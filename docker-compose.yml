@@ -47,8 +47,7 @@ services:
       
       # CORS — add your domain/IP if accessing remotely
       - CORS_ORIGINS=http://localhost:8000,http://localhost:3000
-      # Empty marks cookies Secure only on HTTPS. false never marks them Secure on plain HTTP.
-      # Use true to always mark them Secure behind an HTTPS proxy ODIN does not trust.
+      # Secure cookies — empty = on HTTPS, including behind your own HTTPS proxy, false = never on plain HTTP, true = always.
       - COOKIE_SECURE=${COOKIE_SECURE:-}
       - TRUSTED_HOSTS=${TRUSTED_HOSTS:-*}
       

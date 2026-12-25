@@ -2,7 +2,8 @@
 
 Claims: F11-11.1-01, F11-11.1-03 (local half), F11-11.1-04.
 Every test drives the real ``main:app`` under uvicorn (``LiveOdin``) over real HTTP/WebSocket.
-The "prod" server runs with COOKIE_SECURE / COOKIE_SAMESITE unset so the shipped defaults apply.
+With COOKIE_SECURE / COOKIE_SAMESITE unset, the "prod" server tests the shipped defaults
+for both HTTPS-fronted requests and plain HTTP on the local network.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import websocket
 from tests.test_contracts.test_cert_F_00_live import LiveOdin, strong_password
 
 FIXTURES = os.environ.get("CERT_F_A_FIXTURES")
+HTTPS_PROXY = {"X-Forwarded-Proto": "https"}
 
 
 def capture(name: str, value):
@@ -48,6 +50,12 @@ def assert_production_cookie(resp):
     return morsel.value
 
 
+def assert_session_cleared(resp, *, secure):
+    _, deleted = session_cookie(resp)
+    assert deleted.value == "" and deleted["max-age"] == "0"
+    assert deleted["path"] == "/" and bool(deleted["secure"]) is secure
+
+
 def make_user(o: LiveOdin, admin_auth: dict, username: str, role: str):
     password = strong_password()
     r = o.post("/api/users", headers=admin_auth,
@@ -63,7 +71,7 @@ def prod(tmp_path_factory):
     o.setup_admin()
     o.admin_auth = {"Authorization": "Bearer " + o.admin_token}
     o.viewer_id, o.viewer_pw = make_user(o, o.admin_auth, "transport_viewer", "viewer")
-    r = o.login("transport_viewer", o.viewer_pw)
+    r = o.login("transport_viewer", o.viewer_pw, **HTTPS_PROXY)
     assert r.status_code == 200, r.text
     o.viewer_login = r
     yield o
@@ -106,13 +114,32 @@ def test_cookie_alone_authenticates_real_rest_calls(prod):
     assert requests.get(prod.url + "/api/auth/me", timeout=20).status_code == 401
 
 
-def test_logout_revokes_cookie_session(prod):
-    r = prod.login("transport_viewer", prod.viewer_pw)
+def test_plain_http_default_cookie_authenticates_me_and_clears_on_logout(prod):
+    with requests.Session() as browser:
+        login = browser.post(prod.url + "/api/auth/login", timeout=20,
+                             data={"username": "transport_viewer", "password": prod.viewer_pw})
+        assert login.status_code == 200
+        _, cookie = session_cookie(login)
+        assert cookie["httponly"] and not cookie["secure"]
+        assert cookie["samesite"].lower() == "strict" and cookie["path"] == "/"
+        me = browser.get(prod.url + "/api/auth/me", timeout=20)
+        assert me.status_code == 200 and me.json()["username"] == "transport_viewer"
+        out = browser.post(prod.url + "/api/auth/logout", timeout=20)
+        assert out.status_code == 200
+        assert_session_cleared(out, secure=False)
+        assert "session" not in browser.cookies
+        assert prod.get("/api/auth/me", headers={"Cookie": f"session={cookie.value}"}).status_code == 401
+
+
+@pytest.mark.parametrize("headers", [HTTPS_PROXY, {"Origin": "https://odin.example.test"}])
+def test_logout_revokes_cookie_session(prod, headers):
+    r = prod.login("transport_viewer", prod.viewer_pw, **headers)
     token = assert_production_cookie(r)
     cookie = {"Cookie": f"session={token}"}
     assert prod.get("/api/auth/me", headers=cookie).status_code == 200
-    out = prod.post("/api/auth/logout", headers=cookie)
+    out = prod.post("/api/auth/logout", headers={**headers, **cookie})
     assert out.status_code == 200
+    assert_session_cleared(out, secure=True)
     assert prod.get("/api/auth/me", headers=cookie).status_code == 401
 
 

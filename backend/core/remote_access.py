@@ -123,7 +123,16 @@ def cors_origins(settings):
 
 
 def session_cookie_secure(request, settings) -> bool:
-    return request.url.scheme == "https" or settings.cookie_secure is True
+    if request.url.scheme == "https" or settings.cookie_secure is True:
+        return True
+    if settings.cookie_secure is False:
+        return False
+
+    # AUTO uses these hints only for the Secure flag on cookies this response sets
+    # or clears. Forging them can only make the sender's own cookie Secure. Never
+    # use these hints for identity, scheme, redirects, allowlists or audit.
+    proto = request.headers.get("x-forwarded-proto", "").partition(",")[0]
+    return proto.strip().lower() == "https" or request.headers.get("origin", "").lower().startswith("https://")
 
 
 class TrustedProxySchemeMiddleware:

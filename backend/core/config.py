@@ -101,7 +101,7 @@ class Settings(BaseSettings):
         return validate_tailnet_ip(value)
 
     # Cookie settings for session auth
-    # Unset or empty follows the request scheme. True also forces Secure on HTTP.
+    # Unset or empty checks the request scheme and HTTPS hints. True forces Secure on HTTP.
     cookie_secure: Optional[bool] = None
     # SameSite policy: 'strict' (prod), 'lax' (needed if OIDC IdP is cross-origin)
     cookie_samesite: str = "strict"

@@ -48,6 +48,36 @@ def test_cookie_secure_matrix(monkeypatch):
             assert session_cookie_secure(request, settings) is expected
 
 
+@pytest.mark.parametrize("headers,secure", [
+    ([], False),
+    ([(b"x-forwarded-proto", b"https")], True),
+    ([(b"x-forwarded-proto", b"https, http")], True),
+    ([(b"x-forwarded-proto", b"http")], False),
+    ([(b"x-forwarded-proto", b"http, https")], False),
+    ([(b"x-forwarded-proto", b" HtTpS "), (b"x-forwarded-proto", b"http")], True),
+    ([(b"x-forwarded-proto", b"http"), (b"x-forwarded-proto", b"https")], False),
+    ([(b"origin", b"https://odin.example.test")], True),
+    ([(b"origin", b"http://odin.example.test")], False),
+    ([(b"x-forwarded-proto", b"http"), (b"origin", b"HTTPS://odin.example.test")], True),
+])
+def test_cookie_secure_hints_from_untrusted_peer(monkeypatch, headers, secure):
+    scope = forwarded_scope(headers, peer="192.0.2.1")
+    request = Request({**scope, "path": "/", "server": ("odin.example.test", 8000)})
+    for value, expected in [(None, secure), ("false", False), ("true", True)]:
+        assert session_cookie_secure(request, configured(monkeypatch, value)) is expected
+        assert request.url.scheme == "http"
+        assert request.client.host == "192.0.2.1"
+
+
+def test_auto_login_behind_https_proxy_sets_secure_cookie(reset_client, monkeypatch):
+    monkeypatch.setattr(routes_auth, "_settings", configured(monkeypatch, None))
+    client, _, password = reset_client
+    login = client.post("http://odin.example.test/auth/login", headers={"X-Forwarded-Proto": "https"},
+                        data={"username": "student", "password": password})
+    assert login.status_code == 200
+    assert {c.name: c.secure for c in login.cookies.jar} == {"session": True}
+
+
 def test_auto_login_cookie_round_trip_and_logout(reset_client, monkeypatch):
     monkeypatch.setattr(routes_auth, "_settings", configured(monkeypatch, None))
     client, _, password = reset_client

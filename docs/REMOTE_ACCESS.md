@@ -182,13 +182,18 @@ Tailscale range (normally `100.64.0.0/10` or `fd7a:115c:a1e0::/48`). Proxy ident
 headers never log users in.
 
 Leave `COOKIE_SECURE` unset or empty to sign in over plain HTTP on your local
-network and HTTPS through Tailscale. ODIN marks sign-in cookies Secure on HTTPS
-only, including HTTPS reported by a trusted proxy. This applies to password,
+network and HTTPS through Tailscale. ODIN marks sign-in cookies Secure on HTTPS,
+including HTTPS reported by a trusted proxy. This applies to password,
 MFA and OIDC sign-in, including the OIDC binding cookie.
 
-Set `COOKIE_SECURE=true` to always mark cookies Secure if you use your own HTTPS
-proxy and ODIN does not recognize it as a trusted proxy. With `COOKIE_SECURE=false`,
-ODIN still marks cookies Secure on HTTPS and never does so on plain HTTP.
+With `COOKIE_SECURE` unset or empty, ODIN also marks cookies Secure when
+the first `X-Forwarded-Proto` value is `https` or the `Origin` header starts
+with `https://`. This keeps cookies Secure behind your own HTTPS proxy without
+listing it in `ODIN_TRUSTED_PROXIES`. These hints affect only the cookie flag.
+
+Set `COOKIE_SECURE=true` to always mark cookies Secure. With `COOKIE_SECURE=false`,
+ODIN ignores these hints and marks cookies Secure only on direct HTTPS or
+HTTPS reported by a trusted proxy.
 Use `COOKIE_SAMESITE=lax` for cross-origin OIDC where needed.
 
 Older installation Compose files that default to `COOKIE_SECURE=true` still pass
