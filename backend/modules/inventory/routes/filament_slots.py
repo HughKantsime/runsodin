@@ -1,16 +1,14 @@
 """Printer filament slot assignment and attention endpoints."""
 
-import json
 import logging
 from math import fsum, isfinite
-from modules.inventory.slot_assignments import assign_slot
-from typing import Optional
+from typing import Annotated
+from modules.inventory.earlier_prints import earlier_prints, prepare_earlier_prints, charge_earlier_prints
+from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
 
 from core.spool_weight_changes import notify_after_spool_session_commit
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import text
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from core.tray_identity import decode
 
 from core.db import get_db
 from core.rbac import require_role, require_action, check_org_access, check_org_write
@@ -26,9 +24,9 @@ log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/printers", tags=["Filament Slots"])
 
 
-def _assignable_slot(db, current_user, printer_id, slot_number):
+def _assignable_slot(db, current_user, printer_id, slot_number, *, allow_shared=True):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
-    if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
+    if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or (allow_shared and printer.shared)):
         raise HTTPException(status_code=404, detail="Printer not found")
     ensure_local_filament_management(printer_id)
     slot = db.query(FilamentSlot).filter(
@@ -58,24 +56,54 @@ def get_sealed_matches(
 
 
 @router.post("/{printer_id}/slots/{slot_number}/assign", tags=["Spools"])
+@notify_after_spool_session_commit
 def assign_spool_to_slot(
     printer_id: int,
     slot_number: int,
     spool_id: int,
-    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
+    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db),
+    confirmed: bool = False,
+    charge_earlier_state: Annotated[str | None, Query(pattern=r'^[0-9a-f]{32}$')] = None,
 ):
-    """Assign a spool to a printer slot."""
-    _, slot = _assignable_slot(db, current_user, printer_id, slot_number)
+    """Assign a spool, optionally settling prints from this unbound observation."""
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number,
+                                    allow_shared=charge_earlier_state is None)
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
 
+    if charge_earlier_state is not None:
+        offered = prepare_earlier_prints(db, printer, slot, spool, charge_earlier_state, current_user)
+    elif confirmed:
+        lock_slot_graph(db, slot.id, spool_id)
+        db.refresh(slot)
+        if display_tray_state(slot.tray_observation).get('pending'):
+            raise HTTPException(409, 'Confirm the observed tray identity with same or new')
+
     assign_slot(db, slot, spool_id, current_user)
-    slot.spool_confirmed = False
-
+    slot.spool_confirmed = confirmed
+    response = dict(success=True, message="Spool assignment confirmed" if confirmed else "Spool assigned, awaiting confirmation")
+    if charge_earlier_state is not None:
+        from core.dependencies import log_audit
+        result = charge_earlier_prints(db, printer, slot, offered)
+        log_audit(db, 'filament.earlier_prints_charged', 'filament_slot', slot.id,
+                  dict(printer_id=printer_id, slot_number=slot_number, observed_state=charge_earlier_state,
+                       spool_id=spool_id, **result))
+        response.update(result)
     db.commit()
+    return response
 
-    return {"success": True, "message": "Spool assigned, awaiting confirmation"}
+
+@router.get('/{printer_id}/slots/{slot_number}/uncharged-prints', tags=['Spools'])
+def uncharged_prints(printer_id: int, slot_number: int,
+    current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
+    db: Session = Depends(get_db)):
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number, allow_shared=False)
+    offered = earlier_prints(db, printer, slot)
+    estimates = [g for item in offered for g in item.grams]
+    known = all(type(g) in (int, float) and isfinite(g) and g >= 0 for g in estimates)
+    return dict(observed_state=display_tray_state(slot.tray_observation).get('id'),
+                count=len(offered), grams=fsum(estimates) if known else None)
 
 
 @router.post("/{printer_id}/slots/{slot_number}/confirm", tags=["Spools"])
@@ -87,6 +115,7 @@ def confirm_slot_assignment(
     """Confirm the spool assignment for a slot."""
     _, slot = _assignable_slot(db, current_user, printer_id, slot_number)
 
+    from core.tray_identity import decode
     if decode(slot.tray_observation).get('pending'):
         raise HTTPException(409, 'Confirm the observed tray identity with same or new')
 
@@ -110,6 +139,7 @@ def get_slots_needing_attention(printer_id: int, current_user: dict = Depends(re
     for slot in printer.filament_slots:
         slot_issues = []
 
+        from core.tray_identity import decode
         if decode(slot.tray_observation).get('pending'):
             slot_issues.append('Spool may have changed?')
 
@@ -156,7 +186,6 @@ class ConfirmTrayIdentity(BaseModel):
     observed_state: str = Field(pattern=r'^[0-9a-f]{32}$')
     decision: Literal['same', 'new']
     spool_id: int | None = Field(default=None, gt=0)
-    charge_earlier: bool = False
 
     @model_validator(mode='after')
     def target(self):
@@ -165,7 +194,17 @@ class ConfirmTrayIdentity(BaseModel):
         return self
 
 
-def _confirmation_slot(db, current_user, printer_id, slot_number):
+@router.post('/{printer_id}/slots/{slot_number}/confirm-identity', tags=['Spools'])
+@notify_after_spool_session_commit
+def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayIdentity,
+    current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
+    db: Session = Depends(get_db)):
+    """Confirm this observation, atomically bind inventory and reconcile held consumption."""
+    import json
+    from sqlalchemy import text
+    from core.dependencies import log_audit
+    from core.tray_identity import decode
+    from modules.inventory.slot_assignments import lock_slot_graph
     printer = db.query(Printer).filter_by(id=printer_id).first()
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(404, 'Printer not found')
@@ -173,69 +212,6 @@ def _confirmation_slot(db, current_user, printer_id, slot_number):
     slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=slot_number).first()
     if slot is None:
         raise HTTPException(404, 'Slot not found')
-    return printer, slot
-
-
-def _catch_up_archives(db, printer_id, slot_number, states, *, charge_earlier, include_pending=True):
-    """Yield each matching archive once, with the estimates for this tray only."""
-    archives = db.execute(text('''SELECT a.id,a.print_job_id,a.job_id,a.status,a.consumption_json,p.spool_snapshot,p.filament_used_g,a.accounting_reason
-        FROM print_archives a JOIN print_jobs p ON p.id=a.print_job_id
-        WHERE a.printer_id=:printer AND (a.ownership_state='known' OR (a.ownership_state='unresolved' AND a.org_id IS NULL
-        AND a.education_submission_id IS NULL AND NOT EXISTS (SELECT 1 FROM groups WHERE is_org IS TRUE)))
-        AND a.accounting_state='unresolved'
-        AND ((:pending AND a.accounting_reason='spool_change_pending')
-          OR (:earlier AND a.accounting_reason='no_bound_spool' AND a.ownership_state='known' AND a.job_id IS NOT NULL))
-        ORDER BY a.id'''), dict(printer=printer_id, pending=include_pending, earlier=charge_earlier)).all()
-    for archive in archives:
-        if archive.accounting_reason == 'spool_change_pending':
-            entries = json.loads(archive.consumption_json or '[]')
-            if any(item.get('identity_state') in states for item in entries):
-                yield archive, []
-            continue
-        # A printer-only history link has no eligible start allocation.
-        snapshot = archive.spool_snapshot
-        if isinstance(snapshot, str):
-            try:
-                snapshot = json.loads(snapshot)
-            except ValueError:
-                continue
-        plan = snapshot.get('material_plan') if isinstance(snapshot, dict) else None
-        allocations = plan.get('allocations') if isinstance(plan, dict) else None
-        if not isinstance(allocations, list):
-            continue
-        grams = [item.get('estimated_grams') for item in allocations if isinstance(item, dict)
-                 and item.get('slot_number') == slot_number and item.get('spool_id') is None
-                 and item.get('observation_state') in states]
-        if grams:
-            yield archive, grams
-
-
-@router.get('/{printer_id}/slots/{slot_number}/uncharged-prints', tags=['Spools'])
-def uncharged_prints(printer_id: int, slot_number: int,
-    current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
-    db: Session = Depends(get_db)):
-    _, slot = _confirmation_slot(db, current_user, printer_id, slot_number)
-    state = display_tray_state(slot.tray_observation)
-    observed = state.get('id')
-    count, estimates = 0, []
-    if observed and not state.get('pending'):
-        states = (observed, state.get('hold_id') or observed)
-        for _, grams in _catch_up_archives(db, printer_id, slot_number, states, charge_earlier=True, include_pending=False):
-            count += 1
-            estimates.extend(grams)
-    known = all(type(g) in (int, float) and isfinite(g) and g >= 0 for g in estimates)
-    return dict(observed_state=observed, count=count, grams=fsum(estimates) if known else None)
-
-
-@router.post('/{printer_id}/slots/{slot_number}/confirm-identity', tags=['Spools'])
-@notify_after_spool_session_commit
-def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayIdentity,
-    current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
-    db: Session = Depends(get_db)):
-    """Confirm this observation, atomically bind inventory and reconcile held consumption."""
-    from core.dependencies import log_audit
-    from modules.inventory.slot_assignments import lock_slot_graph
-    printer, slot = _confirmation_slot(db, current_user, printer_id, slot_number)
     lock_slot_graph(db, slot.id, body.spool_id)
     db.refresh(slot)
     db.refresh(printer)
@@ -249,17 +225,9 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
     if prior:
         if prior[0] != body.decision or (body.spool_id is not None and prior[1] != body.spool_id):
             raise HTTPException(409, 'This observation already has a different confirmation')
-        if not body.charge_earlier:
-            # Re-selecting the same spool through /assign resets this flag.
-            if prior.spool_id == slot.assigned_spool_id and not slot.spool_confirmed:
-                slot.spool_confirmed = True
-                db.commit()
-            return dict(success=True, observed_state=body.observed_state, decision=body.decision,
-                        spool_id=prior.spool_id, spool_change_pending=False, replayed=True, reconciled_archive_ids=[])
-        if prior.spool_id != slot.assigned_spool_id:
-            raise HTTPException(409, 'This tray was confirmed with a different spool. Check the assignment.')
-    previous = prior.previous_spool_id if prior else slot.assigned_spool_id
-    target = slot.assigned_spool_id if body.decision == 'same' else body.spool_id
+        return dict(success=True, observed_state=body.observed_state, decision=prior[0], spool_id=prior[1], spool_change_pending=False, replayed=True)
+    previous = slot.assigned_spool_id
+    target = previous if body.decision == 'same' else body.spool_id
     if target is None:
         raise HTTPException(409, 'No bound spool; select a new spool')
     spool = db.query(Spool).filter_by(id=target).first()
@@ -267,32 +235,39 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
         raise HTTPException(404, 'Spool not found')
     if spool.status.value != 'active':
         raise HTTPException(409, 'Select an active spool')
-    hold_id = state.get('hold_id') or body.observed_state
-    if not prior:
-        if body.decision == 'new' and target == previous:
-            raise HTTPException(409, 'Select a different spool or confirm Same spool')
-        assign_slot(db, slot, target, current_user)
-        # assign_slot owns the external-feed anchor for the link it just made.
-        state.pop('external_feed', None)
-        state.update({key: value for key, value in decode(slot.tray_observation).items() if key == 'external_feed'})
-        state['pending'] = False
-        state['confirmation_id'] = hold_id
-        slot.tray_observation = json.dumps(state)
-        for state_id in sorted({body.observed_state, hold_id}):
-            db.execute(text('INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id,previous_spool_id) VALUES(:state,:slot,:decision,:spool,:previous)'),
-                       dict(state=state_id, slot=slot.id, decision=body.decision, spool=target, previous=previous))
+    if body.decision == 'new' and target == previous:
+        raise HTTPException(409, 'Select a different spool or confirm Same spool')
+    assign_slot(db, slot, target, current_user)
     slot.spool_confirmed = True
+    # assign_slot owns the external-feed anchor for the link it just made.
+    state.pop('external_feed', None)
+    state.update({key: value for key, value in decode(slot.tray_observation).items() if key == 'external_feed'})
+    hold_id = state.get('hold_id', body.observed_state)
+    state['pending'] = False
+    state['confirmation_id'] = hold_id
+    slot.tray_observation = json.dumps(state)
+    for state_id in sorted({body.observed_state, hold_id}):
+        db.execute(text('INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id,previous_spool_id) VALUES(:state,:slot,:decision,:spool,:previous)'),
+                   dict(state=state_id, slot=slot.id, decision=body.decision, spool=target, previous=previous))
     db.flush()
     from core.interfaces.attempt_accounting import attempt_accounting
+    archives = db.execute(text('''SELECT a.id,a.print_job_id,a.job_id,a.status,a.consumption_json,p.spool_snapshot,p.filament_used_g
+        FROM print_archives a JOIN print_jobs p ON p.id=a.print_job_id
+        WHERE a.printer_id=:printer AND (a.ownership_state='known' OR (a.ownership_state='unresolved' AND a.org_id IS NULL
+        AND a.education_submission_id IS NULL AND NOT EXISTS (SELECT 1 FROM groups WHERE is_org IS TRUE)))
+        AND a.accounting_state='unresolved'
+        AND a.accounting_reason='spool_change_pending' ORDER BY a.id'''), dict(printer=printer_id)).all()
     reconciled = []
-    for archive, _ in _catch_up_archives(db, printer_id, slot_number, (body.observed_state, hold_id),
-                                         charge_earlier=body.charge_earlier):
+    for archive in archives:
+        entries = json.loads(archive[4] or '[]')
+        if not any(item.get('identity_state') in (body.observed_state, hold_id) for item in entries):
+            continue
         # A zero-deduction settlement may have finished after this candidate was selected.
         # Preserve spool -> archive lock order and never overwrite a final settlement.
         db.execute(text('UPDATE print_archives SET id=id WHERE id=:id'), {'id': archive[0]})
         current = db.execute(text('SELECT accounting_state,accounting_reason,ownership_state FROM print_archives WHERE id=:id'),
                              {'id': archive[0]}).first()
-        if current is None or current[:2] != ('unresolved', archive.accounting_reason) or current[2] not in ('known', 'unresolved'):
+        if current is None or current[:2] != ('unresolved', 'spool_change_pending') or current[2] not in ('known', 'unresolved'):
             continue
         job_id, snapshot, measured = archive[2], archive[5], archive[6]
         history_link = current[2] == 'unresolved'
@@ -325,7 +300,7 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
     log_audit(db, 'tray_identity.confirmed', 'filament_slot', slot.id,
               dict(printer_id=printer_id, slot_number=slot_number, observed_state=body.observed_state,
                    observed=state['observed'], decision=body.decision, previous_spool_id=previous,
-                   spool_id=target, charge_earlier=body.charge_earlier, reconciled_archive_ids=reconciled))
+                   spool_id=target, reconciled_archive_ids=reconciled))
     db.commit()
     return dict(success=True, observed_state=body.observed_state, decision=body.decision,
-                spool_id=target, spool_change_pending=False, replayed=bool(prior), reconciled_archive_ids=reconciled)
+                spool_id=target, spool_change_pending=False, replayed=False)

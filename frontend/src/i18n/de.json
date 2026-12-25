@@ -1143,6 +1143,7 @@
   "slot.unassigned": "Keine Spule zugewiesen",
   "slot.unassigned_hint": "Drucke aus diesem Fach werden erst nach der Zuweisung einer Spule von deren Bestand abgezogen.",
   "slot.charge_title": "Frühere Drucke anrechnen?",
+  "slot.partial_charge": "{charged} von {count} früheren Drucken wurden angerechnet. Die übrigen bleiben in der Warteschlange.",
   "slot.earlier_estimate": " (laut Slicer {grams} g)",
   "slot.charge": "Von dieser Spule abziehen",
   "slot.leave": "In der Warteschlange lassen",

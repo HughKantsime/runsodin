@@ -1143,6 +1143,7 @@
   "slot.unassigned": "Nessuna bobina assegnata",
   "slot.unassigned_hint": "Il filamento usato per le stampe da questo vano non viene scalato da alcuna bobina finché non ne assegni una.",
   "slot.charge_title": "Scalare le stampe precedenti?",
+  "slot.partial_charge": "È stato scalato il materiale di {charged} stampe precedenti su {count}. Le altre restano in coda.",
   "slot.earlier_estimate": " ({grams} g secondo lo slicer)",
   "slot.charge": "Scala da questa bobina",
   "slot.leave": "Lascia in coda",

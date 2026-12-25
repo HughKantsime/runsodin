@@ -1143,6 +1143,7 @@
   "slot.unassigned": "Sin bobina asignada",
   "slot.unassigned_hint": "Las impresiones que usan esta bandeja no se descuentan de ninguna bobina hasta que se asigne una.",
   "slot.charge_title": "¿Descontar las impresiones anteriores?",
+  "slot.partial_charge": "Se descontó el material de {charged} de las {count} impresiones anteriores. Las demás siguen en la cola.",
   "slot.earlier_estimate": " ({grams} g según el laminador)",
   "slot.charge": "Descontar de esta bobina",
   "slot.leave": "Dejar en la cola",

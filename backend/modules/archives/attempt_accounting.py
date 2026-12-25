@@ -533,7 +533,7 @@ def _manual_usage_during_print(connection, archive_id, spool_id):
 
 
 def account_archive(connection, *, archive_id, print_job_id, printer_id, snapshot_json,
-                    scheduled_job_id, measured_grams, success, history_link=False):
+                    scheduled_job_id, measured_grams, success, history_link=False, late_spools=None):
     """Persist local consumption and its delivery outbox in the archive transaction.
 
     Return an explicit unresolved reason before any stock mutation when evidence
@@ -604,26 +604,32 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
                     identity = state.get('hold_id', state.get('id'))
                 elif state.get('confirmation_id') and item.get('observation_state') and item['observation_state'] != state.get('id'):
                     identity = state['confirmation_id']
-            # An unbound start can use its own observation only once confirmed.
-            # Without that evidence it remains unbound, not a pending change.
-            observation = item.get('observation_state')
-            lookup = identity
-            if not lookup and item.get('spool_id') is None and isinstance(observation, str):
-                lookup = observation
-            if lookup:
+            item['identity_state'] = identity
+            if identity and late_spools:
+                # A different tray may have changed since this print finished.
+                # A first assignment cannot authorize a different set of spools.
+                return unresolved('no_bound_spool')
+            if identity:
                 confirmed = execute(connection, 'SELECT c.spool_id,s.org_id FROM tray_confirmations c JOIN spools s ON s.id=c.spool_id '
                                     'JOIN filament_slots fs ON fs.id=c.slot_id WHERE c.state_id=? AND fs.printer_id=? AND fs.slot_number=?',
-                                    (lookup, printer_id, item.get('slot_number'))).fetchone()
+                                    (identity, printer_id, item.get('slot_number'))).fetchone()
                 if confirmed:
-                    identity = lookup
                     item['captured_spool_id'] = item['spool_id']
                     item['captured_spool_org_id'] = item.get('spool_org_id')
                     item['spool_id'], item['spool_org_id'] = confirmed
-                elif identity:
+                else:
                     pending.append(identity)
-            item['identity_state'] = identity
-            if not identity and item.get('spool_id') is None:
-                pending.append(None)
+            elif item.get('spool_id') is None:
+                if not late_spools or item.get('slot_number') not in late_spools:
+                    pending.append(None)
+                    continue
+                spool_id = late_spools[item['slot_number']]
+                spool = execute(connection, 'SELECT org_id FROM spools WHERE id=?', (spool_id,)).fetchone()
+                if spool is None:
+                    return unresolved('missing_spool')
+                item['captured_spool_id'] = None
+                item['captured_spool_org_id'] = item.get('spool_org_id')
+                item['spool_id'], item['spool_org_id'] = spool_id, spool[0]
         if pending:
             entries = [dict(spool_id=None, slot_number=item.get('slot_number'), identity_state=item.get('identity_state'),
                             grams_used=measured_grams if len(allocations) == 1 and measured_grams is not None else item.get('estimated_grams'),

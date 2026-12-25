@@ -2386,7 +2386,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 614,
+      "line": 613,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2394,7 +2394,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 631,
+      "line": 627,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "spool = execute(connection, 'SELECT org_id FROM spools WHERE id=?', (spool_id,)).fetchone()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 637,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2402,7 +2410,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 701,
+      "line": 707,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2410,7 +2418,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 709,
+      "line": 715,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2418,7 +2426,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 714,
+      "line": 720,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2426,7 +2434,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 722,
+      "line": 728,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2434,7 +2442,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 726,
+      "line": 732,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2442,7 +2450,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 767,
+      "line": 773,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2450,7 +2458,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 769,
+      "line": 775,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -2594,7 +2602,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 339,
+      "line": 342,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2602,7 +2610,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 342,
+      "line": 345,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2610,7 +2618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 352,
+      "line": 355,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2618,7 +2626,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 356,
+      "line": 359,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2626,7 +2634,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 357,
+      "line": 360,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2634,7 +2642,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 361,
+      "line": 364,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2642,7 +2650,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 364,
+      "line": 367,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",

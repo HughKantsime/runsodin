@@ -56,7 +56,7 @@ def _involved_graph(db, slot_id=None, spool_id=None, printer_id=None):
                          for s in involved_spools)))
 
 
-def lock_slot_graph(db, slot_id=None, spool_id=None, *, printer_id=None, for_consumption=False):
+def lock_slot_graph(db, slot_id=None, spool_id=None, *, printer_id=None, for_consumption=False, extra_spool_ids=()):
     """Printers, then slots, then spools, sorted, like the AMS monitor.
 
     A no-target call establishes only SQLite's writer boundary. PostgreSQL
@@ -75,10 +75,13 @@ def lock_slot_graph(db, slot_id=None, spool_id=None, *, printer_id=None, for_con
                 if slot_id is None and spool_id is None and printer_id is None:
                     return
                 before = _involved_graph(db, slot_id, spool_id, printer_id)
+                # Include every earlier print's other spools in the same sorted
+                # lock pass, even when their ids precede the assignment target.
+                spool_ids = sorted({s[0] for s in before[2]}.union(extra_spool_ids))
                 targets = (
                     (Printer, before[0]),
                     (FilamentSlot, [s[0] for s in before[1]]),
-                    (Spool, [s[0] for s in before[2]]),
+                    (Spool, spool_ids),
                 )
                 restore_timeout_ms = None
                 if for_consumption and any(ids for _, ids in targets):

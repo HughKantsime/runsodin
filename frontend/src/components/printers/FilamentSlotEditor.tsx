@@ -8,6 +8,7 @@ import SlotTile from '../foundry/SlotTile'
 import { useContext, useEffect, useState } from 'react'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
+import toast from 'react-hot-toast'
 import { Search } from 'lucide-react'
 import { printers } from '../../api'
 import { filaments as catalogueApi } from '../../api/inventory'
@@ -99,7 +100,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
   }
   const dismiss = () => {
     if (choosing) return
-    if (earlier) return void earlier.confirm(false)
+    if (earlier) return setEarlier(null)
     setCatalogueError('')
     setIsEditing(false)
     setSearch('')
@@ -135,68 +136,60 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
 
   const handleSelectSpool = async (spool: SpoolOption | SealedSlotMatch) => {
     if (slot.spool_change_pending || choosing) return
+    // Polling may replace the slot while the question is open.
     const observed = slot.observed_state
-    const save = () => {
-      onSave({
-        color: `${spool.filament_brand} ${spool.filament_name}`,
-        color_hex: spool.filament_color_hex,
-        filament_type: spool.filament_material || undefined,
-        assigned_spool_id: spool.id
-      })
-      setIsEditing(false)
-      setSearch('')
-    }
+    const number = slot.slot_number
     const failed = (error: unknown) => {
       setCatalogueError(error instanceof Error && requestMessage(error, t) || t('slot.save_failed'))
-    }
-    setChoosing(true)
-    setCatalogueError('')
-    try {
-      await printers.assignSlotSpool(printerId, slot.slot_number, spool.id)
-    } catch (error) {
-      failed(error)
       setChoosing(false)
-      return
+      setEarlier(null)
     }
-    if (!observed) {
-      setChoosing(false)
-      save()
-      return
-    }
-    // Keep the original observation even if polling replaces the slot while the question is open.
-    const confirm = async (charge: boolean) => {
+    const assign = async (chargeCount = 0) => {
       setChoosing(true)
       try {
-        await printers.confirmTrayIdentity(printerId, slot.slot_number, {
-          observed_state: observed, decision: 'same', charge_earlier: charge,
+        const result = chargeCount
+          ? await printers.assignSlotSpool(printerId, number, spool.id, observed)
+          : await printers.assignSlotSpool(printerId, number, spool.id)
+        // Refresh observed trays without a second PATCH that could overwrite a
+        // newer binding. Manual slots still need their material and colour.
+        onSave(observed ? {} : {
+          color: `${spool.filament_brand} ${spool.filament_name}`,
+          color_hex: spool.filament_color_hex,
+          filament_type: spool.filament_material || undefined,
+          assigned_spool_id: spool.id
         })
-        if (charge) {
+        setEarlier(null)
+        setIsEditing(false)
+        setChoosing(false)
+        setSearch('')
+        if (chargeCount) {
           for (const key of ['archives', 'archive-accounting-summary', 'settlement-queue', 'settlement-spools', 'spools']) {
             void queryClient?.invalidateQueries({ queryKey: [key] })
           }
+          const charged = result.charged_archive_ids?.length ?? 0
+          const count = Math.max(chargeCount, result.offered_archive_ids?.length ?? 0)
+          if (charged < count) toast(t('slot.partial_charge', { charged, count }))
         }
-        save()
       } catch (error) {
-        onSave({}) // Refresh the committed assignment without writing over a changed tray.
         failed(error)
-      } finally {
-        setEarlier(null)
-        setChoosing(false)
       }
     }
-    try {
-      const result = await printers.unchargedPrints(printerId, slot.slot_number)
-      if (result.count > 0 && result.observed_state === observed) {
-        setEarlier({ count: result.count, grams: result.grams, confirm })
-        setChoosing(false)
-      } else {
-        await confirm(false)
+    setChoosing(true)
+    setCatalogueError('')
+    if (slot.assigned_spool_id == null && observed) {
+      try {
+        const result = await printers.unchargedPrints(printerId, number)
+        if (result.count > 0 && result.observed_state === observed) {
+          setEarlier({ count: result.count, grams: result.grams, confirm: charge => assign(charge ? result.count : 0) })
+          setChoosing(false)
+          return
+        }
+      } catch (error) {
+        failed(error)
+        return
       }
-    } catch (error) {
-      onSave({})
-      failed(error)
-      setChoosing(false)
     }
+    await assign()
   }
 
   const handleSelect = (filament: FilamentOption) => {
@@ -282,6 +275,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               <div data-modal-footer className="flex flex-col gap-2">
                 <Button disabled={choosing} onClick={() => earlier.confirm(true)}>{t('slot.charge')}</Button>
                 <Button autoFocus variant="secondary" disabled={choosing} onClick={() => earlier.confirm(false)}>{t('slot.leave')}</Button>
+                <Button variant="secondary" disabled={choosing} onClick={dismiss}>{t('common.cancel')}</Button>
               </div>
             </div> : <>
             <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">

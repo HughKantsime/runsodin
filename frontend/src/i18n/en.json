@@ -1143,6 +1143,7 @@
   "slot.unassigned": "No spool assigned",
   "slot.unassigned_hint": "Prints from this tray are not charged to a spool until one is assigned.",
   "slot.charge_title": "Charge earlier prints?",
+  "slot.partial_charge": "{charged} of {count} earlier prints were charged. The rest stay in the queue.",
   "slot.earlier_estimate": " ({grams} g by the slicer's figures)",
   "slot.charge": "Charge to this spool",
   "slot.leave": "Leave in the queue",

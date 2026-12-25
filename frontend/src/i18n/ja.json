@@ -1143,6 +1143,7 @@
   "slot.unassigned": "スプール未割り当て",
   "slot.unassigned_hint": "スプールを割り当てるまで、このトレイからの印刷で使った量はスプールの残量から差し引かれません。",
   "slot.charge_title": "以前の印刷分を差し引きますか？",
+  "slot.partial_charge": "以前の印刷{count}件のうち{charged}件分を差し引きました。残りはキューに残ります。",
   "slot.earlier_estimate": "（スライサーの推定で{grams} g）",
   "slot.charge": "このスプールから差し引く",
   "slot.leave": "キューに残す",
