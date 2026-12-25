@@ -40,6 +40,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The installer and updater now reliably detect busy ports and running ODIN containers, even on systems with long lists of connections or containers.
 - A new install opened over plain HTTP from another computer on your network now keeps you signed in. The session cookie is marked Secure automatically on HTTPS; set COOKIE_SECURE=true to force it everywhere, for example behind your own HTTPS proxy.
 - Assigning a spool on a shared printer no longer ends with “Printer not found”, and a spool whose material is written like PLA-CF or PLA+ now sets the slot’s material instead of showing an error.
 - A tray holding filament without an assigned spool now says “No spool assigned”. When you assign a spool, you can charge earlier prints from that tray to it.

@@ -193,7 +193,7 @@ cd "$SELF_DIR"
 if [ "${ODIN_IMAGE_EXPLICIT}" = "0" ] && [ -f .env ]; then
     configured_image=$(grep -E '^ODIN_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)
     if [ -n "${configured_image}" ]; then
-        if ! printf '%s' "${configured_image}" | grep -Eq '^[A-Za-z0-9._/@:-]+$'; then
+        if ! grep -Eq '^[A-Za-z0-9._/@:-]+$' <<<"${configured_image}"; then
             die "Invalid ODIN_IMAGE value in .env"
         fi
         ODIN_IMAGE="${configured_image}"
@@ -282,7 +282,7 @@ fi
 phase 1 $TOTAL "Checking current version"
 
 CURRENT_VERSION=""
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "$ODIN_CONTAINER_NAME"; then
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -Fx "$ODIN_CONTAINER_NAME" >/dev/null; then
     CURRENT_VERSION=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || echo "")
 fi
 
@@ -376,7 +376,7 @@ spin_start "Waiting for health check..."
 while [ $attempts -lt $max_attempts ]; do
     readiness_json=$(curl -sf "${readiness_url}" 2>/dev/null || true)
 
-    if printf '%s' "${readiness_json}" | grep -Eq '"ready"[[:space:]]*:[[:space:]]*true'; then
+    if grep -Eq '"ready"[[:space:]]*:[[:space:]]*true' <<<"${readiness_json}"; then
         spin_stop
         ok "O.D.I.N. is healthy"
         break

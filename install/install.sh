@@ -254,11 +254,11 @@ detect_timezone() {
 check_port() {
     local port="$1"
     if command -v ss &>/dev/null; then
-        ss -tlnp 2>/dev/null | grep -qE ":${port}\b" && return 1
+        ss -tlnp 2>/dev/null | grep -E ":${port}\b" >/dev/null && return 1
     elif command -v lsof &>/dev/null; then
         lsof -iTCP:"$port" -sTCP:LISTEN &>/dev/null && return 1
     elif command -v netstat &>/dev/null; then
-        netstat -tlnp 2>/dev/null | grep -qE ":${port}\b" && return 1
+        netstat -tlnp 2>/dev/null | grep -E ":${port}\b" >/dev/null && return 1
     else
         warn "Cannot check port ${port} — no ss, lsof, or netstat found"
         return 0
@@ -628,7 +628,7 @@ spin_start "${messages[$msg_idx]}"
 while [ $attempts -lt $max_attempts ]; do
     readiness_json=$(curl -sf "${ODIN_READINESS_URL}" 2>/dev/null || true)
 
-    if printf '%s' "${readiness_json}" | grep -Eq '"ready"[[:space:]]*:[[:space:]]*true'; then
+    if grep -Eq '"ready"[[:space:]]*:[[:space:]]*true' <<<"${readiness_json}"; then
         spin_stop
         ok "O.D.I.N. is healthy"
         break
@@ -655,7 +655,7 @@ fi
 
 # Verify API
 readiness_json=$(curl -sf "${ODIN_READINESS_URL}" 2>/dev/null || true)
-if printf '%s' "${readiness_json}" | grep -Eq '"ready"[[:space:]]*:[[:space:]]*true'; then
+if grep -Eq '"ready"[[:space:]]*:[[:space:]]*true' <<<"${readiness_json}"; then
     ok "API responding on port ${ODIN_HTTP_PORT}"
 else
     die "API readiness was not confirmed on localhost:${ODIN_HTTP_PORT}" \

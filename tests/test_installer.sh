@@ -297,6 +297,23 @@ else
     fail "check_port free port" "Returned non-zero for port $free_port"
 fi
 
+# An early match must not close the pipe while ss is still writing.
+cat > "$TMPDIR_TEST/ss" <<'STUB'
+#!/bin/sh
+exec awk 'BEGIN {
+    print "LISTEN 0 128 0.0.0.0:59998 0.0.0.0:*"
+    for (i = 0; i < 200000; i++) print "LISTEN 0 128 0.0.0.0:80 0.0.0.0:*"
+}'
+STUB
+chmod +x "$TMPDIR_TEST/ss"
+port_status=0
+PATH="$TMPDIR_TEST:$PATH" bash -euo pipefail -c "source '$TMPDIR_TEST/functions.sh'; check_port 59998" || port_status=$?
+if [ "$port_status" -eq 1 ]; then
+    pass "check_port detects a busy port at the start of a long ss listing"
+else
+    fail "check_port busy port" "Expected exit 1, got $port_status"
+fi
+
 section "Function: prompt (non-TTY mode)"
 
 # In non-TTY mode, should use default
