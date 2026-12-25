@@ -62,6 +62,68 @@ function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }
   return printer.isError ? t('apiToken.unavailable') : t('apiToken.queue')
 }
 
+function DropFolder({ token, expired, refresh }: { token: ApiToken; expired: boolean; refresh: () => Promise<void> }) {
+  const { t, formatLocale } = useTranslation()
+  const { tier } = useLicense()
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState('')
+  const drop = token.drop
+  if (!drop) return null
+  const education = tier === 'education' || token.arrival === 'education'
+  const stopped = education || expired || !drop.available
+  const explanation = education ? t('drop.education') : expired ? null : t('drop.off')
+  if (stopped && !drop.enabled) return explanation && <p>{explanation}</p>
+
+  const save = async (enabled: boolean, hold: boolean) => {
+    setSaving(true)
+    setFailure('')
+    try {
+      await apiTokens.dropFolder(token.id, enabled, hold)
+      await refresh()
+    } catch (error) {
+      const detail = error instanceof Error && 'detail' in error ? error.detail : null
+      const unsupported = detail !== null && typeof detail === 'object'
+        && 'code' in detail && detail.code === 'drop_unsupported'
+      setFailure(unsupported ? t('drop.unsupported') : t('drop.failed'))
+    }
+    finally { setSaving(false) }
+  }
+  const result = drop.last_result === 'slicer.refused' ? t('drop.refused')
+    : drop.last_result === 'slicer.changed_after_pickup' ? t('drop.changed')
+    : drop.last_result === 'slicer.queued' ? t('drop.queued') : t('drop.stored')
+  return (
+    <fieldset className="min-w-0 space-y-2" disabled={saving}>
+      <legend className="sr-only">{token.name}</legend>
+      <label className="flex items-center gap-2 min-h-11 font-medium">
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={drop.enabled}
+          aria-describedby={`drop-warning-${token.id}`} onChange={e => save(e.target.checked, drop.hold)} />
+        {t('drop.title')}
+      </label>
+      <p id={`drop-warning-${token.id}`}>{t('drop.warning')}</p>
+      {stopped && explanation && <p>{explanation}</p>}
+      {drop.enabled && !stopped && <>
+        <p>{t('drop.path')} <code className="select-all break-all">{drop.path}</code></p>
+        {drop.checked === false && <p>{t('drop.unchecked')}</p>}
+        {drop.warning && <p role="alert" className="text-[var(--brand-text-primary)]">{t('drop.missing')}</p>}
+        {token.arrival === 'queue' && <label className="flex flex-wrap items-center gap-2">
+          {t('drop.onArrival')}
+          <select className="max-w-full min-h-11 bg-[var(--brand-input-bg)] rounded px-2"
+            value={drop.hold ? 'hold' : 'queue'} onChange={e => save(true, e.target.value === 'hold')}>
+            <option value="hold">{t('drop.hold')}</option>
+            <option value="queue">{t('drop.queue')}</option>
+          </select>
+        </label>}
+        <div className="flex flex-wrap gap-x-3 items-center">
+          <span>{drop.last_at ? t('drop.last', { date: parseServerDate(drop.last_at).toLocaleString(formatLocale), result }) : t('drop.none')}</span>
+          <button type="button" className="underline min-h-11" onClick={refresh}>{t('common.refresh')}</button>
+        </div>
+      </>}
+      {saving && <p role="status">{t('common.saving')}</p>}
+      {failure && <p role="alert">{failure}</p>}
+    </fieldset>
+  )
+}
+
 export default function APITokenManager({ user }: { user?: User }) {
   const { t, formatLocale } = useTranslation()
   const license = useLicense()
@@ -85,6 +147,7 @@ export default function APITokenManager({ user }: { user?: User }) {
   const [actionLoading, setActionLoading] = useState(false)
 
   const loadTokens = async () => {
+    setError('')
     try {
       const data = await apiTokens.list(isAdmin)
       setTokens(data)
@@ -345,6 +408,12 @@ export default function APITokenManager({ user }: { user?: User }) {
               >
                 <Trash2 size={14} />
               </button>}
+              {'arrival' in token && token.drop && (
+                <div className="basis-full min-w-0 mt-2 border-t border-[var(--brand-card-border)] pt-2 text-sm text-[var(--brand-text-secondary)]">
+                  <DropFolder token={token} expired={!!token.expires_at && parseServerDate(token.expires_at).getTime() <= now}
+                    refresh={loadTokens} />
+                </div>
+              )}
             </div>
             )
           })}

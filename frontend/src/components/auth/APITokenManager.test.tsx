@@ -7,7 +7,7 @@ import { getCurrentUser } from '../../permissions'
 import { useLicense } from '../../LicenseContext'
 vi.mock('../../permissions', () => ({ getCurrentUser: vi.fn() }))
 vi.mock('../../LicenseContext', () => ({ useLicense: vi.fn() }))
-vi.mock('../../api', () => ({ getEducationMode: vi.fn(), apiTokens: { list: vi.fn(), create: vi.fn(), revoke: vi.fn(), squareSetup: vi.fn() } }))
+vi.mock('../../api', () => ({ getEducationMode: vi.fn(), apiTokens: { list: vi.fn(), create: vi.fn(), revoke: vi.fn(), dropFolder: vi.fn(), squareSetup: vi.fn() } }))
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(apiTokens.list).mockResolvedValue([])
@@ -174,4 +174,74 @@ it('shows and revokes group TV links without offering extra permissions', async 
   fireEvent.click(screen.getByRole('button', { name: 'Revoke TV display link Wall' }))
   await waitFor(() => expect(screen.queryByText('Wall')).toBeNull())
   expect(apiTokens.revoke).toHaveBeenCalledWith(7)
+})
+
+it('enables pickup on hold, shows the result and warning, then changes the queue setting and stops pickup', async () => {
+  const token = { id: 7, name: 'Desk', scopes: ['submit:slicer'], arrival: 'queue',
+    drop: { available: true, enabled: false, hold: true } }
+  vi.mocked(apiTokens.list).mockImplementation(async () => [structuredClone(token)] as any)
+  vi.mocked(apiTokens.dropFolder).mockImplementation(async (id, enabled, hold) => {
+    Object.assign(token.drop, { enabled, hold, path: 'dropbox/key-7', warning: true,
+      last_at: '2026-12-24T12:00:00Z', last_result: 'slicer.refused' })
+    return { id }
+  })
+  render(<APITokenManager />)
+  const toggle = await screen.findByRole('checkbox', { name: 'Drop folder' })
+  expect(toggle).toHaveAccessibleDescription(/Anyone who can write into this folder/)
+  fireEvent.click(toggle)
+  expect(await screen.findByText('dropbox/key-7')).toBeVisible()
+  expect(apiTokens.dropFolder).toHaveBeenCalledWith(7, true, true)
+  expect(screen.getByText(/Last pickup.*2026.*Rejected/)).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent(/cannot find or write/)
+  const select = screen.getByRole('combobox', { name: 'New jobs' })
+  expect(select).toHaveValue('hold')
+  fireEvent.change(select, { target: { value: 'queue' } })
+  await waitFor(() => expect(select).toHaveValue('queue'))
+  expect(apiTokens.dropFolder).toHaveBeenCalledWith(7, true, false)
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  expect(apiTokens.dropFolder).toHaveBeenCalledWith(7, false, false)
+})
+
+it.each(['education', 'library'])('explains unavailable pickup for %s', async arrival => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival, scopes: ['submit:slicer'],
+    drop: { available: false } }] as any)
+  render(<APITokenManager />)
+  expect(await screen.findByText(arrival === 'education' ? /which student/ : /administrator can turn on/)).toBeVisible()
+  expect(screen.queryByRole('checkbox', { name: 'Drop folder' })).toBeNull()
+})
+
+it('shows a pending folder check and a changed pickup without reporting a successful upload', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'queue', scopes: ['submit:slicer'],
+    drop: { available: true, enabled: true, checked: false, warning: false,
+      last_at: '2026-12-24T12:00:00Z', last_result: 'slicer.changed_after_pickup' } }] as any)
+  render(<APITokenManager />)
+  expect(await screen.findByText('Folder not checked yet.')).toBeVisible()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByText(/Last pickup.*File changed/)).toBeVisible()
+})
+
+it('lets the owner turn off a stopped folder without editing its destination', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'queue', scopes: ['submit:slicer'],
+    expires_at: '2000-01-01T00:00:00Z', drop: { available: false, enabled: true, hold: true } }] as any)
+  render(<APITokenManager />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Drop folder' }))
+  expect(apiTokens.dropFolder).toHaveBeenCalledWith(7, false, true)
+  expect(screen.queryByRole('combobox', { name: 'New jobs' })).toBeNull()
+})
+
+it('explains an unsupported file system by code regardless of the server wording', async () => {
+  vi.mocked(apiTokens.list).mockResolvedValue([{ id: 7, name: 'Desk', arrival: 'library', scopes: ['submit:slicer'],
+    drop: { available: true, enabled: false, hold: true } }] as any)
+  const message = "This folder's file system cannot be used for drop folders. Use a folder on ODIN's own data volume."
+  const detail = { code: 'drop_unsupported', message: 'Unsupported volume' }
+  vi.mocked(apiTokens.dropFolder)
+    .mockRejectedValueOnce(Object.assign(new Error(detail.message), { detail }))
+    .mockRejectedValueOnce(Object.assign(new Error(message), { detail: message }))
+  render(<APITokenManager />)
+  const toggle = await screen.findByRole('checkbox', { name: 'Drop folder' })
+  fireEvent.click(toggle)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  fireEvent.click(toggle)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the drop folder settings.')
 })

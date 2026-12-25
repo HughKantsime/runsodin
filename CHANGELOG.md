@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Export the sliced plate into a drop folder to save it in the library or add it to the print queue. An administrator can turn on Drop folders in Settings. Then turn on the folder for your slicer key in Account. We tried this with a local folder. You set up network sharing yourself. Use a folder ODIN owns on the local file system of its data volume. ODIN picks up a file after 15 seconds without changes. Each folder belongs to one ODIN installation.
 - Experimental: On Pro, Education and Enterprise, operators and admins can arrange copies of library models on plates for one printer, download each plate as a 3MF project, link the sliced file when it comes back and queue it. Open Plate plans from Models. We have not yet confirmed in each slicer that the positions are kept when the project is opened.
 - The printer card now marks the slot feeding filament on the Anycubic Kobra S1 with ACE and on Klipper printers whose multi-colour unit reports it.
 - Open **Maintenance history** on a printer’s page to see its five most recent service entries. Operators and admins can export the full log as a CSV from **Maintenance → History**, filtered by printer and date.

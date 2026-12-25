@@ -32,6 +32,8 @@ def audit(db, actor, action, file_id=None, *, reason=None):
     }
     if actor.get("_slicer_folder"):
         details["folder"] = actor["_slicer_folder"]
+    if actor.get("_drop_folder"):
+        details.update(source="drop_folder", folder=actor["_drop_folder"], claim=actor["_drop_claim"])
     if reason is not None:
         details["reason"] = reason
     log_audit(db, "slicer." + action, "print_file", file_id, details)

@@ -104,7 +104,7 @@ async def upload_3mf(
                                   disk_checked_bytes=getattr(request.state, "disk_checked_bytes", 0))
 
 
-async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, stage_link=None, disk_checked_bytes=0):
+async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, stage_link=None, disk_checked_bytes=0, before_commit=None):
     from modules.models_library import print_file_meta as pfm
     from core.print_file_binding import bind_file, clear_binding
     if target_printer_id is not None:
@@ -126,8 +126,21 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
         bind_file(db, file_id, target_printer_id)
         return plate_plans.auto_link(db, actor, file.filename, file_id)
 
+    def commit_upload(actor, new_id):
+        nonlocal commit_started
+        if new_id is not None:
+            log_audit(db, "print_file_uploaded", "print_file", new_id, {"target_printer_id": target_printer_id})
+            if actor.get("_slicer", {}).get("arrival") == "library":
+                from core.slicer_tokens import audit
+                audit(db, actor, "stored", new_id)
+            db.flush()
+        if before_commit is not None:
+            before_commit()
+        commit_started = True
+        db.commit()
+
     def persist_upload(db, current_user, stage_job):
-        nonlocal stored_path, file_id, final_created, commit_started
+        nonlocal stored_path, file_id, final_created
         current_user = _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
             # Take budget authority before any file or quota writes.
@@ -137,8 +150,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 if details := plate_plans.auto_link(db, current_user, file.filename, retained["id"]):
                     log_audit(db, "plate_plan.linked", "plate_plan", details=details)
                 stage_job(retained["id"], retained["model_id"], file_hash)
-                commit_started = True
-                db.commit()
+                commit_upload(current_user, None)
                 return retained
         duplicate_info = _visible_upload_duplicate(db, file_hash, current_user) if stage_job is None else None
 
@@ -263,13 +275,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:
                 stage_job(file_id, model_id, file_hash)
-            log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
-            if current_user.get("_slicer", {}).get("arrival") == "library":
-                from core.slicer_tokens import audit
-                audit(db, current_user, "stored", file_id)
-            db.flush()
-            commit_started = True
-            db.commit()
+            commit_upload(current_user, file_id)
             if required_scope == "submit:slicer":
                 return {"id": file_id, "model_id": model_id, "model_name": normalized_name}
 
@@ -365,13 +371,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 log_audit(db, "print_file_added_from_folder", "print_file", file_id, stage_link(file_id))
             if stage_job is not None:
                 stage_job(file_id, model_id, file_hash)
-            log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
-            if current_user.get("_slicer", {}).get("arrival") == "library":
-                from core.slicer_tokens import audit
-                audit(db, current_user, "stored", file_id)
-            db.flush()
-            commit_started = True
-            db.commit()
+            commit_upload(current_user, file_id)
             if required_scope == "submit:slicer":
                 return {"id": file_id, "model_id": model_id, "model_name": normalized_name}
 

@@ -36,6 +36,9 @@ def _fresh_upload_actor(db, principal, required_scope="write:models"):
     if (not row or not row.is_active or row.role != principal.get("role")
             or row.group_id != principal.get("group_id")):
         raise HTTPException(status_code=403, detail="Account changed; authenticate again before uploading")
+    if "_drop_folder" in principal:
+        from core.drop_folders import recheck_binding
+        recheck_binding(db, principal)
     fresh = dict(principal)
     if principal.get("_auth_kind") == "user_api_token":
         token = db.execute(text("SELECT user_id,scopes,expires_at FROM api_tokens WHERE id=:id"),

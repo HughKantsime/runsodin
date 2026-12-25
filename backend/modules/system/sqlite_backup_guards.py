@@ -309,6 +309,16 @@ def validate_filament_corrections(connection, columns):
         raise BackupValidationError('Backup has incomplete filament corrections')
 
 
+def validate_drop_folders(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module('core.schema.migrations.115_drop_folders')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or {'drop_folder', 'drop_hold'}.intersection(columns.get('api_tokens', ())):
+        if not migration.sqlite_shape(connection.execute):
+            raise BackupValidationError('Backup has incomplete drop folder settings')
+
+
 def validate_ams_trays(connection, columns):
     from modules.system.backup_service import BackupValidationError
     migration = importlib.import_module('core.schema.migrations.114_ams_evidence_v2')

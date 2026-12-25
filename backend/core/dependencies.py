@@ -285,6 +285,19 @@ def validate_perimeter_access_token(token: str, db: Session, request=None) -> Op
     return validate_access_token(token, db, request=request)
 
 
+def api_token_expired(value):
+    """Mirror the scoped request path for local drop owners."""
+    if not value:
+        return False
+    try:
+        exp = datetime.fromisoformat(value) if isinstance(value, str) else value
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        return exp <= datetime.now(timezone.utc)
+    except Exception:
+        return True
+
+
 def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slicer=False, for_display=False) -> Optional[dict]:
     """Principal for a per-user scoped API token (odin_xxx), or None.
 
@@ -359,7 +372,28 @@ def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slice
             "Best-effort api_tokens.last_used_at update failed "
             "(likely SQLite WAL contention): %s", exc,
         )
-    # Fetch the user
+    return _token_principal(candidate, db, request, for_slicer=for_slicer, for_display=for_display, api_key=api_key)
+
+
+def resolve_drop_owner(db, request, key_id, folder):
+    """Only the local worker supplies this binding. Never select or compare a secret."""
+    candidate = db.execute(text(
+        "SELECT id, user_id, name, token_prefix, scopes, expires_at, arrival, printer_id, cost_center_id, drop_hold "
+        "FROM api_tokens WHERE id=:id AND drop_folder=:folder AND drop_hold IS NOT NULL"
+    ), {"id": key_id, "folder": folder}).first()
+    if not candidate:
+        return None
+    request.state.slicer_actor = {"id": candidate.user_id, "_token_prefix": candidate.token_prefix,
+                                  "_slicer": {"arrival": candidate.arrival}}
+    if api_token_expired(candidate.expires_at):
+        return None
+    principal = _token_principal(candidate, db, request, for_slicer=True)
+    if principal:
+        principal["_drop_hold"] = bool(candidate.drop_hold)
+    return principal
+
+
+def _token_principal(candidate, db, request, *, for_slicer, for_display=False, api_key=None):
     user = db.execute(
         text(_AUTH_USER_SELECT + "WHERE id = :id"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL from literal _AUTH_USER_SELECT and literal WHERE clause; id is a bound parameter
         {"id": candidate.user_id},

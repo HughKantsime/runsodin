@@ -440,3 +440,22 @@ SQLite backup validation recognizes both versions. Released PostgreSQL archives
 use their own frozen contracts, including preserved060 for 2.3.0, before live
 bootstrap upgrades the restored database. If ODIN reports a different
 `ck_ams_tray_material`, restore a verified backup before restarting.
+
+## Slicer drop folders (115)
+
+`python:115-drop-folders` adds nullable `drop_folder TEXT` and
+`drop_hold BOOLEAN DEFAULT TRUE` to `api_tokens` on SQLite and PostgreSQL.
+The unique index `uq_api_tokens_drop_folder` reserves each generated folder
+for one key. Existing keys have no folder. A null hold value disables pickup
+while keeping the folder name reserved. Re-enabling defaults to holding jobs.
+Bootstrap and backup validation check the column definitions and unique index.
+
+The `drop_folders` switch in `system_config` defaults to off when absent.
+The migration creates no directories. Enabling a folder on a key creates it
+under `dropbox` in `ODIN_DATA_DIR` (default `/data`) or the absolute path in
+`ODIN_DROP_ROOT`. ODIN does not create the data folder. The volume
+must support directory locks, atomic renames and hard links. Restoring a
+database does not restore the folder contents. Check folder permissions and
+any waiting files before enabling pickup on a restored installation.
+
+Use a folder ODIN owns on the local file system of its data volume. ODIN picks up a file after 15 seconds without changes. Each folder belongs to one ODIN installation.

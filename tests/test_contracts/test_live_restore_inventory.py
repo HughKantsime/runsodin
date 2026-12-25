@@ -192,6 +192,7 @@ POST027_RAW_TABLES = {
         "plate_plans": frozenset("id org_id name printer_id printer_model bed_x_mm bed_y_mm spacing_mm margin_mm items_json layout_json revision created_by_user_id created_at updated_at".split()),
     },
     "python:114-ams-evidence-v2": {},  # Widens the existing tray check.
+    "python:115-drop-folders": {},  # Two columns on api_tokens.
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),
     },
@@ -275,7 +276,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
                                               "deleted_printer_org_id", "deleted_printer_public", "legacy_tray_id_cutoff"])
-    expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id"])
+    expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id", "drop_folder", "drop_hold"])
     expected_columns["timelapse_frame_namespaces"] = sorted([*expected_columns["timelapse_frame_namespaces"], "retiring_reason"])
     expected_columns["timelapse_publications"] = sorted([*expected_columns["timelapse_publications"], "abandoned_at", "abandoned_reason"])
     expected_columns["power_target_operations"] = sorted([*expected_columns["power_target_operations"],

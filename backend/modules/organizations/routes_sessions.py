@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from typing import Annotated
+from modules.organizations.drop_folders import DropSettings, add_settings, clear_health, configure
 from modules.organizations.session_schemas import QuotaUpdateRequest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -314,9 +315,9 @@ SESSION_KINDS = ('jwt', 'session_jwt', 'bearer_jwt')
 
 # Any valid scoped token may list its owner's token metadata.
 @router.get("/tokens", tags=["API Tokens"], dependencies=[Depends(handler_enforces_token_scope())])
-async def list_api_tokens(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db),
-                          managed_square_setup: bool = False, managed_displays: bool = False):
-    """Optionally include revocable Square grants in a signed-in admin's list."""
+def list_api_tokens(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db),
+                    managed_square_setup: bool = False, managed_displays: bool = False, managed_slicers: bool = False):
+    """Include other owners' managed keys only for signed-in administrators."""
     rows = db.execute(text(
         "SELECT id, name, token_prefix, scopes, expires_at, last_used_at, created_at, arrival, printer_id, cost_center_id "
         "FROM api_tokens WHERE user_id = :uid ORDER BY created_at DESC"),
@@ -344,7 +345,15 @@ async def list_api_tokens(current_user: dict = Depends(require_role("viewer")), 
              "ungrouped": current_user.get("group_id") is None, "pattern": "%display:tv%"}).all()
         tokens.extend({"id": r.id, "name": r.name, "owner_username": r.username, "expires_at": r.expires_at,
                        "scopes": scopes} for r in rows if is_display(scopes := parse_token_scopes(r.scopes)))
+    if current_user.get("_auth_kind") in SESSION_KINDS:
+        add_settings(db, current_user, tokens, managed_slicers)
     return tokens
+
+
+@router.put("/tokens/{token_id}/drop-folder", tags=["API Tokens"], dependencies=[Depends(require_interactive_session())])
+def set_drop_folder(token_id: int, body: DropSettings, current_user: dict = Depends(require_role("viewer")),
+                    db: Session = Depends(get_db)):
+    return configure(db, current_user, token_id, body)
 
 
 class SquareSetupGrant(BaseModel):
@@ -393,7 +402,6 @@ async def set_square_setup_grant(token_id: int, body: SquareSetupGrant,
 
 @router.delete("/tokens/{token_id}", tags=["API Tokens"], dependencies=[Depends(require_interactive_session())])
 async def revoke_api_token(token_id: int, current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    """Revoke (delete) an API token."""
     row = db.execute(text("SELECT * FROM api_tokens WHERE id = :id AND user_id = :uid"),
                      {"id": token_id, "uid": current_user["id"]}).fetchone()
     if not row:
@@ -406,6 +414,7 @@ async def revoke_api_token(token_id: int, current_user: dict = Depends(require_r
                 or (is_display(parse_token_scopes(row.scopes)) and target_user.group_id != current_user.get("group_id"))):
             raise HTTPException(status_code=403, detail="Cannot revoke tokens outside your group")
 
+    clear_health(db, row._mapping.get("drop_folder"))
     db.execute(text("DELETE FROM api_tokens WHERE id = :id"), {"id": token_id})
     if is_display(parse_token_scopes(row.scopes)):
         log_audit(db, "display_link_revoked", "api_token", token_id, {"name": row.name})

@@ -175,6 +175,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.112_filament_corrections",
         "core.schema.migrations.113_plate_plans",
         "core.schema.migrations.114_ams_evidence_v2",
+        "core.schema.migrations.115_drop_folders",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

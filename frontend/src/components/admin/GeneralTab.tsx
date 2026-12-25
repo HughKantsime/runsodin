@@ -320,6 +320,14 @@ export default function GeneralTab() {
     onError: (err: any) => toast.error(t('general.save_failed_error', { error: err?.message || t('common.unknown_error') })),
   })
 
+  const dropFolders = useMutation({
+    mutationFn: (enabled: boolean) => configApi.update({ drop_folders: enabled }),
+    retry: false,
+    onSuccess: (_, enabled) => {
+      queryClient.setQueryData<AppConfig>(['config'], old => ({ ...old, drop_folders: enabled }))
+    },
+  })
+
   const drying = useMutation({
     mutationFn: (enabled: boolean) => configApi.update({ allow_ams_drying_start: enabled }),
     retry: false,
@@ -523,6 +531,22 @@ export default function GeneralTab() {
           </p>
           {drying.isPending && <p role="status">{t('common.saving')}</p>}
           {drying.isError && <p role="alert">{t('general.could_not_save_the_drying_setting_try')}</p>}
+        </section>
+      )}
+
+      {isSuperadmin && (
+        <section className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">
+          {lic.tier === 'education' ? <p>{t('drop.education')}</p> : <>
+            <label className="flex items-center gap-3 min-h-11 cursor-pointer font-semibold">
+              <input type="checkbox" className="h-6 w-6 shrink-0" checked={configData?.drop_folders === true}
+                disabled={!configData || dropFolders.isPending} aria-describedby="drop-help"
+                onChange={event => dropFolders.mutate(event.target.checked)} />
+              {t('drop.settings')}
+            </label>
+            <p id="drop-help" className="text-sm text-[var(--brand-text-secondary)]">{t('drop.help')}</p>
+            {dropFolders.isPending && <p role="status">{t('common.saving')}</p>}
+            {dropFolders.isError && <p role="alert">{t('drop.failed')}</p>}
+          </>}
         </section>
       )}
 

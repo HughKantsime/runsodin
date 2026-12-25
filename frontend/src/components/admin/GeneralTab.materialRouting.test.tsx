@@ -256,3 +256,15 @@ it('lets a downgraded farm turn off real print times', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_real_print_times: false })))
 })
+
+it('starts with drop folders off and saves the switch alone', async () => {
+  api.config = {}
+  mount()
+  const toggle = await screen.findByRole('checkbox', { name: 'Drop folders' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAccessibleDescription(/leaves the files in place/)
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).toBeChecked())
+  expect(api.update).toHaveBeenCalledWith({ drop_folders: true })
+})
