@@ -83,9 +83,7 @@ it.each([
     expect(onSave).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: charge ? 'Charge to this spool' : 'Leave in the queue' }))
   }
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({
-    color: 'Example Silk', color_hex: 'abcdef', filament_type: 'PLA', assigned_spool_id: 18,
-  }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({}))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(urls()).toEqual([...reads, charge ? chargeRequest : assign])
   expect(requests.mock.calls[2][1]?.method).toBe('POST')
@@ -99,7 +97,7 @@ it.each([{ ...slot, assigned_spool_id: 17 }, { ...slot, observed_state: undefine
   'skips the count for bound or unobserved trays', async initial => {
     const { urls, onSave } = setup(1, 12, { initial })
     await pick()
-    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({}))
     expect(urls()).toEqual([path + 'sealed-matches', assign])
   })
 

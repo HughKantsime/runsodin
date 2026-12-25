@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import wire from '../../test-fixtures/cert-A-printers-wire.json'
 import Printers from './Printers'
 import useWebSocket from '../../hooks/useWebSocket'
-import { PrinterInfoPanel } from '../../components/printers/PrinterPanels'
+import { FilamentSlotsPanel, PrinterInfoPanel } from '../../components/printers/PrinterPanels'
 import PrinterModal from '../../components/printers/PrinterModal'
 import FoundryPrinterCard from '../../components/foundry/PrinterCard'
 
@@ -78,6 +78,30 @@ async function page() {
 }
 const card = (id: number) => document.querySelector(`[data-printer-id="${id}"]`) as HTMLElement
 const names = () => screen.queryAllByTestId('printer-card').map(c => c.getAttribute('data-printer-name'))
+
+it.each(['card', 'rack detail'])('assigns once and refreshes the %s without patching the slot', async surface => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
+  const printer = { ...w.printers[0], filament_slots: [{ ...w.printers[0].filament_slots[0], observed_state: null }] }
+  client.setQueryData(['printers', 1], [printer])
+  client.setQueryData(['filaments-combined'], [])
+  client.setQueryData(['spools'], [{ id: 18, filament_brand: 'Example', filament_name: 'Silk',
+    filament_material: 'PLA', filament_color_hex: 'ABCDEF', remaining_weight_g: 820, initial_weight_g: 1000 }])
+  const refresh = vi.spyOn(client, 'invalidateQueries')
+  const requests = vi.mocked(fetch).mockImplementation(async url =>
+    Response.json(String(url).endsWith('/assign?spool_id=18&confirmed=true') ? { success: true } : []))
+  render(<QueryClientProvider client={client}><MemoryRouter>
+    {surface === 'card' ? <Printers /> : <FilamentSlotsPanel printer={printer} rackDetail />}
+  </MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByTestId('filament-slot'))
+  const pick = await screen.findByRole('button', { name: /Example Silk/ })
+  requests.mockClear()
+  fireEvent.click(pick)
+  await waitFor(() => expect(refresh).toHaveBeenCalledWith({ queryKey: ['printers'] }))
+  if (surface === 'rack detail') expect(refresh).toHaveBeenCalledWith({ queryKey: ['printer', '301'] })
+  expect(requests.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    ['/api/printers/301/slots/1/assign?spool_id=18&confirmed=true', 'POST'],
+  ])
+})
 
 it('Foundry consumes the captured HTTP chamber temperature and one-based feeding slot before WebSocket updates', () => {
   expect(w.printers[0].chamber_temp).toBe(5)
