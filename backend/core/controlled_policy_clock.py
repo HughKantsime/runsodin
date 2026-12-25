@@ -2,10 +2,13 @@
 import json
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
-from core.db_compat import as_utc_datetime
 
 
 def update_clock(db, resource_type, identifier, before, body, *, now=None):
+    # Migration 117 builds deadline_sql while holding the SQLite writer lock.
+    # Importing db_compat opens the application engine on a second connection.
+    from core.db_compat import as_utc_datetime
+
     now = now or datetime.now(timezone.utc)
     values = {'kind': resource_type, 'id': identifier}
     saved = db.execute(text('SELECT * FROM controlled_retention_clocks WHERE resource_type=:kind AND resource_id=:id'), values).mappings().first()
@@ -38,6 +41,8 @@ def deadline_sql(kind, key, alias='cp'):
 
 
 def media_deadline(rule, completed_at):
+    from core.db_compat import as_utc_datetime
+
     completed = as_utc_datetime(completed_at)
     base = max(completed, as_utc_datetime(rule['marked_at']))
     deadline = base + timedelta(days=rule.get('retention_initial_days') or rule['retention_days'])

@@ -52,7 +52,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
     with monkeypatch.context() as patch:
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'api_tokens')
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__, original.__name__, firmware.__name__, removal.__name__, pctg.__name__, availability.__name__, source.__name__, system.__name__, pauses.__name__, reports.__name__, fields.__name__, corrections.__name__, plans.__name__, 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match') and apply_python_migration(db, name))
+                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__, store.__name__, attested.__name__, archive.__name__, library.__name__, drying.__name__, original.__name__, firmware.__name__, removal.__name__, pctg.__name__, availability.__name__, source.__name__, system.__name__, pauses.__name__, reports.__name__, fields.__name__, corrections.__name__, plans.__name__, 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names') and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
                       lambda target, name: name not in (migration.__name__, evidence.__name__) and apply_dedicated_python_migration(target, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', energy.TABLE, store.lines.name, store.sync.name, attested.OBSERVATIONS, archive.copies.name, library.folders.name, library.links.name, firmware.history.name, removal.confirmations.name, availability.TABLE, source.TABLE, pauses.TABLE})
@@ -88,7 +88,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
             keys = references(db)
         before = db.exec_driver_sql('SELECT * FROM timelapse_publications').one()
     upgraded = bootstrap.bootstrap_database(engine)
-    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID, firmware.MIGRATION_ID, removal.MIGRATION_ID, pctg.MIGRATION_ID, availability.MIGRATION_ID, source.MIGRATION_ID, system.MIGRATION_ID, pauses.MIGRATION_ID, reports.MIGRATION_ID, fields.MIGRATION_ID, corrections.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match']
+    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID, firmware.MIGRATION_ID, removal.MIGRATION_ID, pctg.MIGRATION_ID, availability.MIGRATION_ID, source.MIGRATION_ID, system.MIGRATION_ID, pauses.MIGRATION_ID, reports.MIGRATION_ID, fields.MIGRATION_ID, corrections.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names']
     with engine.begin() as db:
         assert db.exec_driver_sql('SELECT * FROM timelapse_publications').one() == (*before, None, None)
         if sqlite:
@@ -101,8 +101,8 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
                            "abandoned_at=CURRENT_TIMESTAMP")
         MIGRATION_TABLE.drop(db)
     adopted = bootstrap.bootstrap_database(engine)
-    assert adopted['applied'][-27:] == [
-        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID, firmware.MIGRATION_ID, removal.MIGRATION_ID, pctg.MIGRATION_ID, availability.MIGRATION_ID, source.MIGRATION_ID, system.MIGRATION_ID, pauses.MIGRATION_ID, reports.MIGRATION_ID, fields.MIGRATION_ID, corrections.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'orm-baseline:1',
+    assert adopted['applied'][-28:] == [
+        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, store.MIGRATION_ID, attested.MIGRATION_ID, archive.MIGRATION_ID, library.MIGRATION_ID, drying.MIGRATION_ID, original.MIGRATION_ID, firmware.MIGRATION_ID, removal.MIGRATION_ID, pctg.MIGRATION_ID, availability.MIGRATION_ID, source.MIGRATION_ID, system.MIGRATION_ID, pauses.MIGRATION_ID, reports.MIGRATION_ID, fields.MIGRATION_ID, corrections.MIGRATION_ID, plans.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'orm-baseline:1',
     ]
     assert bootstrap.bootstrap_database(engine)['applied'] == []
     with pytest.raises(IntegrityError), engine.begin() as db:

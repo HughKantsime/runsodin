@@ -2,6 +2,8 @@
 import re
 from sqlalchemy import bindparam, text
 
+from core.controlled_parts import _file_rules
+
 _TRANSPORT = re.compile(r'odin-dispatch-[0-9a-f-]+', re.IGNORECASE)
 
 
@@ -32,6 +34,20 @@ def job_name(stored, *, model_name=None, original_filename=None, project_name=No
     return human_name(stored, model_name=model_name, original_filename=original_filename)
 
 
+# Shared with the optional library suggestion. History can still name a file
+# whose blob is gone, so only the suggestion requires a present blob.
+NON_EDUCATION_FILE = """
+    NOT EXISTS (SELECT 1 FROM education_upload_operations o WHERE o.final_path=f.stored_path)
+    AND NOT EXISTS (SELECT 1 FROM education_submissions s
+                    WHERE s.print_file_id=f.id OR s.model_id=f.model_id OR s.print_file_id=m.print_file_id)
+"""
+UNRESTRICTED_NAME_FILE = NON_EDUCATION_FILE + ' AND NOT EXISTS (' + _file_rules('f.id') + ')'
+PRINT_NAME_MATCH = """
+    (f.filename=p.filename OR f.filename=p.job_name OR f.original_filename=p.filename OR f.original_filename=p.job_name)
+    AND (f.org_id=COALESCE(printer.org_id,p.deleted_printer_org_id) OR f.org_id IS NULL)
+"""
+
+
 _QUERIES = {
     'print_file': """SELECT f.id,f.filename AS raw_name,m.name AS model_name,
         m.org_id AS model_org,f.original_filename,f.org_id AS file_org
@@ -43,16 +59,15 @@ _QUERIES = {
         LEFT JOIN print_files f ON f.id=COALESCE(j.print_file_id,jm.print_file_id,
             (SELECT MIN(pf.id) FROM print_files pf WHERE pf.job_id=j.id HAVING COUNT(*)=1))
         LEFT JOIN models m ON m.id=COALESCE(j.model_id,f.model_id) WHERE j.id IN :ids""",
-    'print_job': """SELECT p.id, COALESCE(p.job_name,p.filename) AS raw_name,
+    'print_job': f"""SELECT p.id, COALESCE(p.job_name,p.filename) AS raw_name,
         m.name AS model_name,m.org_id AS model_org,f.original_filename,f.org_id AS file_org
         FROM print_jobs p LEFT JOIN jobs j ON j.id=p.scheduled_job_id
         LEFT JOIN models jm ON jm.id=j.model_id
         LEFT JOIN printers printer ON printer.id=p.printer_id
         LEFT JOIN print_files f ON f.id=COALESCE(j.print_file_id,jm.print_file_id,
             (SELECT MIN(pf.id) FROM print_files pf WHERE pf.job_id=j.id HAVING COUNT(*)=1),
-            (SELECT MIN(pf.id) FROM print_files pf
-             WHERE (pf.filename=p.filename OR pf.filename=p.job_name OR pf.original_filename=p.filename OR pf.original_filename=p.job_name)
-             AND (pf.org_id=COALESCE(printer.org_id,p.deleted_printer_org_id) OR pf.org_id IS NULL) HAVING COUNT(*)=1))
+            (SELECT MIN(f.id) FROM print_files f LEFT JOIN models m ON m.id=f.model_id
+             WHERE {PRINT_NAME_MATCH} AND {UNRESTRICTED_NAME_FILE} HAVING COUNT(*)=1))
         LEFT JOIN models m ON m.id=COALESCE(j.model_id,f.model_id) WHERE p.id IN :ids""",
     'archive': """SELECT a.id,a.print_name AS raw_name,m.name AS model_name,
         m.org_id AS model_org,f.original_filename,f.org_id AS file_org

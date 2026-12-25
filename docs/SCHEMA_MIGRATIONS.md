@@ -463,3 +463,7 @@ Use a folder ODIN owns on the local file system of its data volume. ODIN picks u
 ## Job name matches (116)
 
 `python:116-job-name-match` adds the nullable integer `jobs.name_matched_file_id` on SQLite and PostgreSQL. Existing jobs keep a null value. This optional reference has no foreign key. Deleting the file hides the match. Dispatch, repeat printing and accounting continue to use the existing file references.
+
+## Print history names (117)
+
+`python:117-restricted-print-names` corrects names recorded from a single restricted library match on SQLite and PostgreSQL. It keeps operator edits and linked files intact. Each correction records only the job ID in the audit log. The schema, ORM baseline and backup format stay at 116.

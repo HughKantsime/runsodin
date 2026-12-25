@@ -37,6 +37,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A print started at the printer no longer shows the model name of a restricted file that happens to share its file name, and names recorded that way earlier are corrected.
 - If ODIN misses the end of a print on a PrusaLink printer, it now marks the print as ended with an unknown result once the printer reports that it is idle.
 - On a Kobra S1 with an ACE, other Moonraker multi-colour units and Anycubic LAN printers, ODIN keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says it’s empty. You can also mark a slot empty by hand. On a Kobra S1 connected through Moonraker, catalogue names and sealed-roll suggestions follow what you save, even when you choose plain PLA for a slot that reports PLA-Silk.
 - When choosing a printer automatically, ODIN now skips printers whose installed nozzles are known to be the wrong size for the file. If no matching printer has the right size, the job waits and shows why.
