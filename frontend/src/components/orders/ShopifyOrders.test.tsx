@@ -35,7 +35,7 @@ it('explains the scope and window, then clears both credentials even on failure'
   vi.mocked(shopify.configure).mockRejectedValue(new Error('Check the app permissions.'))
   open()
   await screen.findByText(/Dev Dashboard.*read_orders.*Level 1/)
-  screen.getByText(/last 60 days/)
+  screen.getByText(/ODIN reads paid, unfulfilled orders that are still open\. Shopify shows most apps only the last 60 days of orders\./)
   expect(shopify.lines).not.toHaveBeenCalled()
   for (const [label, value] of [['Shop domain', connected.shop], ['Client ID', 'demo-id'], ['Client secret', 'demo-value']]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } })

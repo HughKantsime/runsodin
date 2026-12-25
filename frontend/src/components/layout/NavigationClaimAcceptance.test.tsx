@@ -236,6 +236,25 @@ describe('sidebar grouping (2.2.0): Print, Farm, Materials, History, Insights', 
     expect(order.indexOf('/plate-plans')).toBeLessThan(order.indexOf('/printers'))
     expect(order.indexOf('/printers')).toBeLessThan(order.indexOf('/spools'))
   })
+  it.each(['allowed', 'education', 'simple', 'unlicensed', 'jobs', 'maintenance', 'analytics'])('gates Pro links in both menus for %s', mode => {
+    api.isPro = mode !== 'unlicensed'
+    api.access.mockImplementation(page => page !== mode)
+    localStorage.setItem('odin.sidebar.sections', JSON.stringify({ insights: true }))
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    clients.push(client)
+    client.setQueryData(['pricing-config'], { ui_mode: mode === 'simple' ? 'simple' : 'advanced' })
+    client.setQueryData(['education-mode'], { enabled: mode === 'education' })
+    render(<QueryClientProvider client={client}><MemoryRouter>
+      <Sidebar mobileOpen={false} onMobileClose={vi.fn()} /><MobileBottomNav />
+    </MemoryRouter></QueryClientProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const advancedPro = mode !== 'simple' && mode !== 'unlicensed'
+    for (const menu of [screen.getByRole('navigation', { name: 'Main navigation' }), screen.getByRole('dialog')]) {
+      expect(within(menu).queryAllByRole('link', { name: 'Orders' })).toHaveLength(advancedPro && mode !== 'education' && mode !== 'jobs' ? 1 : 0)
+      expect(within(menu).queryAllByRole('link', { name: 'Maintenance' })).toHaveLength(advancedPro && mode !== 'maintenance' ? 1 : 0)
+      expect(within(menu).queryAllByRole('link', { name: 'Analytics' })).toHaveLength(advancedPro && mode !== 'analytics' ? 1 : 0)
+    }
+  })
   it.each(['allowed', 'unlicensed', 'plate_plans.manage', 'models'])('gates plate plans in both menus for %s', denied => {
     api.isPro = denied !== 'unlicensed'
     api.access.mockImplementation(page => page !== denied)

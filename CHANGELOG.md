@@ -23,6 +23,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- The Shopify panel now explains that Shopify limits most apps to the last 60 days of orders.
 - Teachers can now verify ASA Aero, ASA-CF, PCTG, PET-CF, PPA-CF, PPS-CF and TPU for AMS when reading Bambu AMS slots. Education still blocks abrasive materials at approval. If a material cannot be verified, the message identifies the slot.
 - On the Foundry Timeline, you can now drag a pending or scheduled job to a different time or printer.
 - Low disk space, failed backup and database alerts are now their own alert type, System alerts, with their own row in Settings > Notifications and their own choice in webhooks. They were sent as Maintenance Due. Your settings carry over: the new row starts with the same channels as your Maintenance Due row, and webhooks that selected Maintenance Due also select System alerts. Webhook and MQTT payloads for these alerts now say `system` instead of `maintenance_overdue`: update any automation that matched on that. To go back to an earlier version after this update, restore the database backup taken before it.
@@ -37,6 +38,9 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The dashboard and Floor now show **Next visit list** only when your plan includes it.
+- The **More** menu on phones now hides Orders in Education mode and follows the same rules as the sidebar.
+- The print archive API and the print log export now refuse an end date that is before the start date instead of returning an empty list.
 - If ODIN misses the end of a print on a PrusaLink printer, it now marks the print as ended with an unknown result once the printer reports that it is idle.
 - On a Kobra S1 with an ACE, other Moonraker multi-colour units and Anycubic LAN printers, ODIN keeps a material or colour you save by hand until the printer reports a different material or colour for that slot or says it’s empty. You can also mark a slot empty by hand. On a Kobra S1 connected through Moonraker, catalogue names and sealed-roll suggestions follow what you save, even when you choose plain PLA for a slot that reports PLA-Silk.
 - When choosing a printer automatically, ODIN now skips printers whose installed nozzles are known to be the wrong size for the file. If no matching printer has the right size, the job waits and shows why.

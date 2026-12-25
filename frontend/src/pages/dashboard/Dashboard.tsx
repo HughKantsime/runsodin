@@ -9,6 +9,7 @@ import { useFleet } from '../../components/foundry/data'
 import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { displayName } from '../../utils/displayName'
 import { useTranslation } from '../../contexts/I18nContext'
+import { useLicense } from '../../LicenseContext'
 import useCameraList from '../../hooks/useCameraList'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -392,6 +393,7 @@ export default function Dashboard() {
 
 function ClassicDashboard() {
   const { t } = useTranslation()
+  const { hasFeature } = useLicense()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -507,7 +509,7 @@ function ClassicDashboard() {
     <div className="p-4 md:p-6">
       <SystemNoticesBanner />
       <PageHeader icon={LayoutDashboard} title={t('dashboard.title')} subtitle={t('dashboard.overview')}>
-        {farmConfig?.attended_hours?.enabled && <Button variant="secondary" onClick={() => navigate('/visit')}>{t('window.visit')}</Button>}
+        {farmConfig?.attended_hours?.enabled && hasFeature('visit_list') && <Button variant="secondary" onClick={() => navigate('/visit')}>{t('window.visit')}</Button>}
         <Button variant="secondary" size="md" icon={Monitor} onClick={() => navigate('/tv')}>
           {t('dashboard.tv')}
         </Button>

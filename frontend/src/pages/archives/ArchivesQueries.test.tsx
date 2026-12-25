@@ -39,7 +39,7 @@ test('either date filters the list, and clearing both restores the original empt
 test('a reversed range blocks requests and shows an inline error until corrected', async () => {
   mount('/archives?start_date=2026-03-09&end_date=2026-03-08')
   const end = screen.getByLabelText('To')
-  expect(end).toHaveAccessibleDescription('The end date must be on or after the start date.')
+  expect(end).toHaveAccessibleDescription('The end date is before the start date.')
   expect(screen.queryByText('No prints match these filters')).toBeNull()
   expect(requests()).toEqual([])
   fireEvent.change(end, { target: { value: '2026-03-10' } })

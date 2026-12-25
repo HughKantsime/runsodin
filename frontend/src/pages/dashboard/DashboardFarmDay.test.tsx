@@ -8,6 +8,8 @@ import Dashboard from './Dashboard'
 import { I18nProvider } from '../../contexts/I18nContext'
 import { farmDayNote, zoneOffsetMinutes, zoneShortName } from '../../utils/farmTime'
 
+const hasFeature = vi.hoisted(() => vi.fn())
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature }) }))
 vi.mock('../../api', () => ({
   fetchAPI: vi.fn().mockResolvedValue({}), stats: { get: vi.fn() }, jobs: { list: vi.fn() }, printers: { list: vi.fn() },
   printJobs: { list: vi.fn() }, alerts: { summary: vi.fn() }, maintenance: { getStatus: vi.fn() },
@@ -29,6 +31,13 @@ function show(config: unknown, viewerZone: string) {
 }
 const farm = (zone: string, source = 'setting') => ({ farm_timezone: source === 'setting' ? zone : null, farm_timezone_effective: { zone, source } })
 const JANUARY = new Date('2026-01-15T17:00:00Z')
+
+it.each([true, false])('shows the dashboard visit button during attended hours only with visit_list=%s', licensed => {
+  hasFeature.mockImplementation(feature => licensed && feature === 'visit_list')
+  show({ attended_hours: { enabled: true } }, 'UTC')
+  expect(screen.getByText('Completed Today')).toBeInTheDocument()
+  expect(screen.queryAllByRole('button', { name: 'Next visit list' })).toHaveLength(licensed ? 1 : 0)
+})
 
 describe('dashboard "Completed today" label', () => {
   it('names the farm zone for a viewer in another zone', () => {
