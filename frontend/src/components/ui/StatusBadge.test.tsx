@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import StatusBadge, { printerBadgeStatus } from './StatusBadge'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
+import StatusBadge, { PrinterStatusBadge, printerBadgeStatus } from './StatusBadge'
 
 afterEach(() => { cleanup(); document.documentElement.className = ''; delete document.documentElement.dataset.themeFamily })
 it.each([
@@ -27,6 +29,33 @@ it('keeps an explicit Foundry label and the category derived from status', () =>
   document.documentElement.dataset.themeFamily = 'foundry'
   render(<StatusBadge status="busy" label="In progress" rawLabel="BUSY" />)
   expect(screen.getByText('In progress')).toHaveAttribute('data-status', 'neutral')
+})
+it('wraps only printer connection reasons on Foundry offline badges', () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  render(<>
+    <StatusBadge status="offline" label="Disconnected" />
+    <PrinterStatusBadge printer={{ gcode_state: 'OFFLINE' }} />
+    <PrinterStatusBadge printer={{ gcode_state: 'OFFLINE', connection_issue: 'auth' }} />
+  </>)
+  expect(screen.getByText('Offline: sign-in refused')).toHaveClass('!whitespace-normal')
+  expect(screen.getByText('Offline')).not.toHaveClass('!whitespace-normal')
+  expect(screen.getByText('Disconnected')).not.toHaveClass('!whitespace-normal')
+})
+it('keeps printer connection reasons in English unless localized', async () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  const printer = { gcode_state: 'OFFLINE', connection_issue: 'auth' } as const
+  try {
+    render(<I18nProvider localOnly>
+      <PrinterStatusBadge printer={printer} testId="default" />
+      <PrinterStatusBadge localized printer={printer} testId="localized" />
+    </I18nProvider>)
+    expect(screen.getByTestId('localized')).toHaveTextContent('Offline: Anmeldung abgelehnt')
+    expect(screen.getByTestId('default')).toHaveTextContent('Offline: sign-in refused')
+  } finally {
+    localStorage.removeItem('odin-locale')
+  }
 })
 it.each(['light', 'high-contrast'])('keeps Classic markup verbatim in the %s fallback', mode => {
   document.documentElement.dataset.themeFamily = 'foundry'; document.documentElement.classList.add(mode)

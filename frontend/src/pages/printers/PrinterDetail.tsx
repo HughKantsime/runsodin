@@ -161,6 +161,7 @@ export default function PrinterDetail() {
       )}
       {skipOpen && <SkipObjectsDialog key={printer.id} printerId={printer.id} onClose={() => setSkipOpen(false)} />}
 
+      {!foundry && connectionHelp}
       <DetailPresentation foundry={foundry}>
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
@@ -188,7 +189,6 @@ export default function PrinterDetail() {
           icon={Clock}
           color="purple"
         />
-        {!foundry && connectionHelp}
       </div>
 
       <MaintenanceBanner printerId={Number(id)} editable />
