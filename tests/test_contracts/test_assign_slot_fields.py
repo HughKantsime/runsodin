@@ -38,10 +38,10 @@ def client(inventory):
         yield api
 
 
-def manual_slot(inventory):
+def manual_slot(inventory, filament_type='ABS'):
     from modules.printers.models import FilamentSlot
     with Session(inventory) as db:
-        db.add(FilamentSlot(printer_id=1, slot_number=1, filament_type='ABS',
+        db.add(FilamentSlot(printer_id=1, slot_number=1, filament_type=filament_type,
                             color='Old', color_hex='FFFFFF', loaded_at=OLD))
         db.commit()
 
@@ -61,7 +61,7 @@ def slot_row(inventory, number):
 
 @pytest.mark.parametrize('sync', ['monitor'], indirect=True)
 @pytest.mark.parametrize('case', ['manual', 'ams', 'no-material'])
-def test_assign_matches_assign_then_patch(client, inventory, sync, case):
+def test_assign_matches_patch_alone(client, inventory, sync, case):
     from modules.printers.models import FilamentSlot
 
     payload = PAYLOAD.copy()
@@ -81,20 +81,58 @@ def test_assign_matches_assign_then_patch(client, inventory, sync, case):
         c.execute(text('UPDATE filament_slots SET loaded_at=:old'), dict(old=OLD))
         c.execute(FilamentSlot.__table__.insert().values({**twin, 'slot_number': 2, 'loaded_at': OLD}))
 
-    assign(client)
     patched = client.patch(SLOTS + '/1', json=payload)
     assert patched.status_code == 200, patched.text
     # Moving the same spool to slot 2 releases slot 1, so snapshot it first.
     expected = slot_row(inventory, 1)
     assign(client, 2)
     actual = slot_row(inventory, 2)
+    assert actual.pop('spool_confirmed') is True
+    expected.pop('spool_confirmed')
     for row in (expected, actual):
+        assert row['color'] == 'Bambu Lab PLA Matte'
+        assert row['color_hex'] == (None if case == 'no-material' else '1234AB')
+        assert row['filament_type'] == ('ABS' if case == 'no-material' else 'PLA')
         assert row.pop('edited_at') is not None
         assert row.pop('loaded_at') > OLD
         row.pop('id')
         row.pop('slot_number')
     assert actual == expected
-    assert actual['filament_type'] == payload.get('filament_type', 'ABS')
+
+
+def seed_material(inventory, material):
+    seed(inventory, color_hex=PAYLOAD['color_hex'])
+    with inventory.begin() as c:
+        c.execute(text('UPDATE filament_library SET material=:material WHERE id=1'), dict(material=material))
+
+
+@pytest.mark.parametrize('material,expected', [
+    ('House Blend 17', 'PLA'), ('empty', 'PLA'), ('Unknown', 'PLA'), ('  ', 'PLA'),
+    ('OTHER', 'OTHER'), ('  Other  ', 'OTHER'),
+])
+def test_assign_preserves_type_unless_other_is_explicit(client, inventory, material, expected):
+    manual_slot(inventory, filament_type='PLA')
+    seed_material(inventory, material)
+    assign(client)
+    row = slot_row(inventory, 1)
+    assert row['filament_type'] == expected
+    assert row['color'] == 'Bambu Lab PLA Matte'
+    assert row['color_hex'] == '1234AB'
+    assert row['loaded_at'] > OLD
+    assert row['edited_at'] is not None
+
+
+@pytest.mark.parametrize('material,expected', [
+    ('PLA-S', 'PLA_SUPPORT'), ('PLA-CF', 'PLA_CF'), ('PLA+', 'PLA'),
+])
+def test_assign_maps_material_labels_rejected_by_patch(client, inventory, material, expected):
+    manual_slot(inventory)
+    seed_material(inventory, material)
+    assign(client)
+    assert slot_row(inventory, 1)['filament_type'] == expected
+    patched = client.patch(SLOTS + '/1', json=dict(PAYLOAD, filament_type=material))
+    assert patched.status_code == 422, patched.text
+    assert patched.json()['detail'][0]['loc'] == ['body', 'filament_type']
 
 
 def test_shared_printer_assigns_without_edit_access(client, inventory):

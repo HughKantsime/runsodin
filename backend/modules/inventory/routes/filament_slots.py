@@ -88,8 +88,13 @@ def assign_spool_to_slot(
     if filament:
         slot.color = f"{filament.brand} {filament.name}"
         slot.color_hex = spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex)
-        if filament.material:
-            slot.filament_type = FilamentType(slot_filament_value(filament.material))
+        material = (filament.material or "").strip().upper()
+        mapped = FilamentType(slot_filament_value(material))
+        # OTHER is also the fallback for unrecognized inventory labels.
+        if mapped not in (FilamentType.EMPTY, FilamentType.UNKNOWN) and (
+            mapped != FilamentType.OTHER or material == "OTHER"
+        ):
+            slot.filament_type = mapped
         slot.loaded_at = datetime.now(timezone.utc)
         slot.edited_at = slot.loaded_at.replace(tzinfo=None)
     response = dict(success=True, message="Spool assignment confirmed" if confirmed else "Spool assigned, awaiting confirmation")
