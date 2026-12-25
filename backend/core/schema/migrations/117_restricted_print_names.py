@@ -51,12 +51,10 @@ def apply(connection):
         UNION ALL SELECT 1 FROM education_submissions LIMIT 1
     """)).first():
         return
-    # SQLite bootstrap holds BEGIN IMMEDIATE. Lock the job on PostgreSQL too
-    # so an operator edit cannot race the comparison and replacement.
-    lock = ' FOR UPDATE OF j' if connection.dialect.name == 'postgresql' else ''
     # Keep rename lookups bounded, even when multiple files match one job.
     last_repaired = None
-    for rows in connection.execute(text(_CANDIDATES + lock)).mappings().partitions(400):
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant built only from the two literal SQL fragments imported from core.display_names; no request or database value reaches it
+    for rows in connection.execute(text(_CANDIDATES)).mappings().partitions(400):
         previous = _audited_names(connection, rows)
         for row in rows:
             if row.id == last_repaired:
@@ -66,7 +64,10 @@ def apply(connection):
             name = human_name(row.job_name or row.filename)[:200]
             if name == row.item_name:
                 continue
-            connection.execute(text('UPDATE jobs SET item_name=:name WHERE id=:id'), {'id': row.id, 'name': name})
+            # Replace only the name that was compared: an operator edit made meanwhile wins.
+            if connection.execute(text('UPDATE jobs SET item_name=:name WHERE id=:id AND item_name=:old'),
+                                  {'id': row.id, 'name': name, 'old': row.item_name}).rowcount != 1:
+                continue
             connection.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
                                     "VALUES('job.restricted_name_removed','job',:id,:details)"),
                                {'id': row.id, 'details': json.dumps({'job_id': row.id})})
