@@ -133,7 +133,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
   const [sections, setSections] = useState(loadSections)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
 
-  const { adv, educationMode, lic, showOrders } = useNavigationAccess()
+  const { adv, educationMode, lic, showOrders, showMaintenance, showAnalytics } = useNavigationAccess()
   const org = useOrg()
   const toggle = (key) => setSections(s => {
     const next = { ...s, [key]: !s[key] }
@@ -302,7 +302,7 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
             </div>}
             {canAccessPage('cameras') && <NavItem collapsed={c} to="/cameras" icon={Video} onClick={handleNavClick}>{t('nav.cameras')}</NavItem>}
             <div className="relative"><NavItem collapsed={c} to="/alerts" icon={BellIcon} onClick={handleNavClick}>{t('nav.alerts')}</NavItem><NavCount collapsed={c} tone="hot" count={unreadAlerts} label={t('nav.unread', { count: unreadAlerts })} /></div>
-            {adv && lic.isPro && canAccessPage('maintenance') && <NavItem collapsed={c} to="/maintenance" icon={Wrench} onClick={handleNavClick}>{t('nav.maintenance')}</NavItem>}
+            {showMaintenance && <NavItem collapsed={c} to="/maintenance" icon={Wrench} onClick={handleNavClick}>{t('nav.maintenance')}</NavItem>}
           </>}
 
           {/* Materials: what goes into a print */}
@@ -325,10 +325,10 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
           </>}
 
           {/* Insights: numbers. Folded until opened. */}
-          {adv && ((lic.isPro && (canAccessPage('analytics') || canAccessPage('education_reports'))) || canAccessPage('calculator')) && <NavGroup label={t('nav.insights')} collapsed={c} open={sections.insights} onToggle={() => toggle('insights')} />}
+          {adv && (showAnalytics || (lic.isPro && canAccessPage('education_reports')) || canAccessPage('calculator')) && <NavGroup label={t('nav.insights')} collapsed={c} open={sections.insights} onToggle={() => toggle('insights')} />}
           {adv && (c || sections.insights) && <>
-            {lic.isPro && canAccessPage('analytics') && <NavItem collapsed={c} to="/analytics" icon={BarChart3} onClick={handleNavClick}>{t('nav.analytics')}</NavItem>}
-            {lic.isPro && canAccessPage('analytics') && <NavItem collapsed={c} to="/utilization" icon={Activity} onClick={handleNavClick}>{t('nav.utilization')}</NavItem>}
+            {showAnalytics && <NavItem collapsed={c} to="/analytics" icon={BarChart3} onClick={handleNavClick}>{t('nav.analytics')}</NavItem>}
+            {showAnalytics && <NavItem collapsed={c} to="/utilization" icon={Activity} onClick={handleNavClick}>{t('nav.utilization')}</NavItem>}
             {lic.isPro && canAccessPage('education_reports') && <NavItem collapsed={c} to="/education-reports" icon={BarChart3} onClick={handleNavClick}>{t('nav.reports')}</NavItem>}
             {canAccessPage('calculator') && <NavItem collapsed={c} to="/calculator" icon={Calculator} onClick={handleNavClick}>{t('nav.calculator')}</NavItem>}
           </>}

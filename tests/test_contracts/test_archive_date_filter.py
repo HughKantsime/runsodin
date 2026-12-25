@@ -11,7 +11,9 @@ from core.farm_time import FARM_TIMEZONE_KEY, set_farm_timezone
 from core.models import SystemConfig
 from core.scheduler_settings import BLACKOUT_KEY
 from tests.test_contracts.test_archive_reprint_behavior import reprint_client  # noqa: F401
-from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
+from tests.test_contracts.test_education_review_workflow import review_db, review_session  # noqa: F401
+from tests.test_contracts.test_license_enforcement_a import client_for
 
 
 def test_unfiltered_archive_day_can_be_filtered_as_shown(reprint_client, review_db):
@@ -65,6 +67,38 @@ def test_archive_rejects_reversed_ranges(reprint_client, review_db, pro_license,
         response = client.get(path, params={"start_date": start, "end_date": end})
         assert response.status_code == 422, (start, end)
         assert response.json()["detail"] == "The end date is before the start date."
+
+
+@pytest.mark.parametrize("path", ["/archives", "/archives/log", "/archives/log/export"])
+def test_archive_accepts_skipped_calendar_day(reprint_client, review_db, pro_license, path):
+    client, _, _ = reprint_client
+    set_farm_timezone(review_db, "Pacific/Apia")
+    review_db.commit()
+    response = client.get(path, params={"start_date": "2011-12-30", "end_date": "2011-12-30"})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_archive_zoned_timestamp_filters(native_engine):
+    from modules.archives.routes import archives_crud
+
+    with review_session(native_engine) as db:
+        db.execute(text(
+            "INSERT INTO print_archives(id,printer_id,print_name,status,org_id,ownership_state,completed_at) "
+            "VALUES (101,9,'Part','completed',1,'known','2026-03-09 03:45:00')"
+        ))
+        db.commit()
+        client = client_for(db, archives_crud.router)
+
+        def results(**params):
+            response = client.get("/archives", params=params)
+            assert response.status_code == 200, response.text
+            return [row["id"] for row in response.json()["items"]]
+
+        assert results(start_date="2026-03-09T03:30:00Z") == [101]
+        assert results(end_date="2026-03-09T03:50:00Z") == [101]
+        assert results(end_date="2026-03-09T03:40:00Z") == []
+        assert results(start_date="2026-03-09T05:45:00+02:00", end_date="2026-03-09T03:45:00Z") == [101]
 
 
 @pytest.mark.parametrize("path", ["/archives", "/archives/log", "/archives/log/export"])

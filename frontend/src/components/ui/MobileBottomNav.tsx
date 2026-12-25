@@ -53,10 +53,12 @@ export default function MobileBottomNav() {
   const [moreOpen, setMoreOpen] = useState(false)
   const { pathname } = useLocation()
 
-  const { lic, showOrders } = useNavigationAccess()
+  const { lic, showOrders, showMaintenance, showAnalytics } = useNavigationAccess()
   const moreItems = moreTabs(t).filter(item =>
     (!item.page || canAccessPage(item.page)) &&
     (item.to !== '/orders' || showOrders) &&
+    (item.to !== '/maintenance' || showMaintenance) &&
+    (item.to !== '/analytics' || showAnalytics) &&
     (item.to !== '/plate-plans' || (lic.hasFeature('plate_planner') && canDo('plate_plans.manage'))))
 
   // Check if current path is in the "more" menu

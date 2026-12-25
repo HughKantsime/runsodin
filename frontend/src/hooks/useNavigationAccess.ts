@@ -18,5 +18,7 @@ export default function useNavigationAccess() {
   const adv = (pricingData?.ui_mode || 'advanced') === 'advanced'
   const educationMode = educationData?.enabled || false
   const showOrders = adv && lic.isPro && !educationMode && canAccessPage('jobs')
-  return { adv, educationMode, lic, showOrders }
+  const showMaintenance = adv && lic.isPro && canAccessPage('maintenance')
+  const showAnalytics = adv && lic.isPro && canAccessPage('analytics')
+  return { adv, educationMode, lic, showOrders, showMaintenance, showAnalytics }
 }
