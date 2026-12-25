@@ -87,8 +87,6 @@ iOS camera fallback behavior is outside this repository and has not been verifie
    ODIN_TAILNET_IP=
    # Keep the existing LAN address:
    ODIN_HOST_IP=<server-LAN-IP>
-   # For installations that use browser login over plain LAN HTTP:
-   COOKIE_SECURE=false
    ```
 
    The key is supplied only to the Tailscale container environment. Never commit
@@ -183,12 +181,29 @@ XFF fields are present. It accepts valid IPv4/IPv6 literals, without requiring a
 Tailscale range (normally `100.64.0.0/10` or `fd7a:115c:a1e0::/48`). Proxy identity
 headers never log users in.
 
-HTTPS always gets Secure session cookies, including password, MFA and OIDC
-sessions, even if `COOKIE_SECURE=false` is needed for LAN HTTP. Plain HTTP retains
-its prior `COOKIE_SECURE` policy: default true, false for working HTTP browser
-sessions. Cookie policy is per request, not a global switch based on the public URL.
-OIDC binding cookies also upgrade on verified HTTPS; the configured SameSite
-policy is retained. Use `COOKIE_SAMESITE=lax` for cross-origin OIDC where needed.
+Leave `COOKIE_SECURE` unset or empty to sign in over plain HTTP on your local
+network and HTTPS through Tailscale. ODIN marks sign-in cookies Secure on HTTPS,
+including HTTPS reported by a trusted proxy. This applies to password,
+MFA and OIDC sign-in, including the OIDC binding cookie.
+The classroom sign-in binding cookie always needs HTTPS for providers other than Google.
+
+Behind your own HTTPS proxy, leaving `COOKIE_SECURE` unset keeps cookies Secure
+on every request only if the proxy sends `X-Forwarded-Proto: https` (most do).
+Otherwise, set `COOKIE_SECURE=true`. You do not need to list the proxy in
+`ODIN_TRUSTED_PROXIES` for this. ODIN checks the first `X-Forwarded-Proto` value
+and also accepts an `Origin` starting with `https://`, but browsers do not send
+`Origin` on every request. These hints affect only the cookie flag.
+
+Set `COOKIE_SECURE=true` to always mark new cookies Secure. With `COOKIE_SECURE=false`,
+ODIN ignores these hints when setting cookies and marks them Secure only on direct
+HTTPS or HTTPS reported by a trusted proxy. Cookies with `SameSite=None` always
+require Secure. When clearing cookies, ODIN checks the connection and the HTTPS
+hints regardless of this setting.
+Use `COOKIE_SAMESITE=lax` for cross-origin OIDC where needed.
+
+Older installation Compose files that default to `COOKIE_SECURE=true` still pass
+`true` after an image update. To use plain HTTP on your local network with one of
+those files, set `COOKIE_SECURE=false` or update the Compose file.
 
 Checked absolute URL producers:
 
@@ -377,9 +392,10 @@ The production 1984 mapping is retained exactly; no port cleanup is included.
   attach state files or auth keys to a support report.
 - **Invalid Host:** check `TRUSTED_HOSTS` and `ODIN_PUBLIC_URL`; recreate ODIN
   after an ODIN environment change. LAN addresses must remain allowed too.
-- **Login loop:** HTTPS must produce a Secure session cookie. LAN HTTP needs the
-  same `COOKIE_SECURE=false` configuration it needed before. Check launch flags
-  and proxy peer allowlist; do not trust arbitrary forwarded headers to fix it.
+- **Login loop:** For plain HTTP on your local network, check whether your Compose
+  file or environment forces `COOKIE_SECURE=true`. For HTTPS, check that ODIN
+  marks the session cookie Secure. Check launch flags and the trusted proxy list.
+  Only trust forwarded headers from your own proxy.
 - **Snapshots instead of video:** confirm `ODIN_TAILNET_IP` matches `tailscale ip -4`,
   ACLs allow TCP 8555, and Serve shows the raw 8555 forward. UDP on a userspace
   tailnet candidate will not work; ICE must select TCP. Some clients/codecs may

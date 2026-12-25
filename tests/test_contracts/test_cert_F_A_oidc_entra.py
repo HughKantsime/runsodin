@@ -17,7 +17,7 @@ import pytest
 
 from tests.test_contracts.test_cert_F_00_live import LiveOdin
 from tests.test_contracts.test_cert_F_A_00_stubs import StubIdP
-from tests.test_contracts.test_cert_F_A_auth_transport import assert_production_cookie, capture
+from tests.test_contracts.test_cert_F_A_auth_transport import HTTPS_PROXY, assert_production_cookie, capture
 
 PINNED = "https://odin.example.test/api/auth/oidc/callback"
 HOSTILE = "evil.example.test"
@@ -57,7 +57,8 @@ def full_sso(o: LiveOdin, idp: StubIdP, sub: str, email_addr: str, **headers):
     assert not target.query, cb.headers["location"]  # never in the query string
     q = parse_qs(target.fragment)
     assert "oidc_code" in q, cb.headers["location"]
-    ex = o.post("/api/auth/oidc/exchange", json={"code": q["oidc_code"][0]}, cookies=params["_cookies"])
+    ex = o.post("/api/auth/oidc/exchange", json={"code": q["oidc_code"][0]},
+                headers=headers or None, cookies=params["_cookies"])
     return params, q["oidc_code"][0], ex
 
 
@@ -112,7 +113,7 @@ def test_entra_authorize_redirect_uses_tenant_discovery(odin, idp):
 def test_entra_sso_auto_provisions_viewer_in_default_tenant_and_issues_session(odin, idp):
     sub = "entra-" + secrets.token_hex(6)
     before = odin.sql("SELECT COUNT(*) FROM users")[0][0]
-    params, oidc_code, ex = full_sso(odin, idp, sub, "Ada.Entra@Contoso.example")
+    params, oidc_code, ex = full_sso(odin, idp, sub, "Ada.Entra@Contoso.example", **HTTPS_PROXY)
     assert ex.status_code == 200, ex.text
     rows = odin.sql("SELECT id, username, email, role, group_id, oidc_issuer, oidc_subject, password_hash "
                     "FROM users WHERE oidc_subject=:s", s=sub)

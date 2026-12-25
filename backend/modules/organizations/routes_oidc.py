@@ -3,13 +3,12 @@
 import hashlib
 import hmac
 import logging
-import os
 import secrets
 from urllib.parse import urlsplit, parse_qs
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from core.remote_access import session_cookie_secure
+from core.remote_access import cookie_clear_secure, cookie_flags, session_cookie_secure
 from fastapi import APIRouter, Depends, HTTPException, Request
 from license_manager import feature_gate, get_license, require_feature
 from sqlalchemy import text
@@ -77,18 +76,9 @@ def _binding_cookie_paths(request: Request) -> list[str]:
     return ["/api"]
 
 
-def _binding_cookie_secure(request: Request) -> bool:
-    """Verified HTTPS is always Secure; HTTP retains the existing override policy."""
-    if request.url.scheme == "https":
-        return True
-    if os.environ.get("COOKIE_SECURE") is not None:
-        return bool(_settings.cookie_secure)
-    return request.url.scheme == "https"
-
-
 def _delete_binding_cookies(response, request: Request) -> None:
     for path in _binding_cookie_paths(request):
-        response.delete_cookie(OIDC_BINDING_COOKIE, path=path)
+        response.delete_cookie(OIDC_BINDING_COOKIE, path=path, secure=cookie_clear_secure(request))
 
 
 def _resolve_oidc_user(
@@ -325,7 +315,7 @@ async def oidc_login(request: Request, db: Session = Depends(get_db)):
     from fastapi.responses import RedirectResponse
     response = RedirectResponse(url=url, status_code=302)
     # SameSite=Lax so the IdP's top-level redirect back to the callback carries it.
-    binding, secure = oidc_state_binding(state), _binding_cookie_secure(request)
+    binding, secure = oidc_state_binding(state), session_cookie_secure(request, _settings)
     for path in _binding_cookie_paths(request):
         response.set_cookie(key=OIDC_BINDING_COOKIE, value=binding, httponly=True, secure=secure,
                             samesite="lax", path=path, max_age=_OIDC_BINDING_MAX_AGE)
@@ -522,7 +512,7 @@ async def _oidc_exchange_code(body: dict, request: Request, db: Session = Depend
     resp = JSONResponse({"access_token": access_token, "token_type": "bearer"})
     _delete_binding_cookies(resp, request)
     resp.set_cookie(key="session", value=access_token, httponly=True,
-                    secure=session_cookie_secure(request, _settings), samesite=_settings.cookie_samesite,
+                    **cookie_flags(request, _settings, _settings.cookie_samesite),
                     path="/", max_age=86400)
     return resp
 

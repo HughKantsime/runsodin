@@ -4,7 +4,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
-from core.remote_access import session_cookie_secure
+from core.remote_access import cookie_clear_secure, cookie_flags
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -122,9 +122,8 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
 
     resp = JSONResponse({"access_token": access_token, "token_type": "bearer"})
     resp.set_cookie(
-        key="session", value=access_token, httponly=True,
-        secure=session_cookie_secure(request, _settings), samesite=_settings.cookie_samesite,
-        path="/", max_age=86400,
+        key="session", value=access_token, httponly=True, path="/", max_age=86400,
+        **cookie_flags(request, _settings, _settings.cookie_samesite),
     )
     return resp
 
@@ -164,7 +163,7 @@ async def logout(request: Request, response: Response, db: Session = Depends(get
         log_audit(db, "auth.logout", "user", current_user.get("id"),
                   details={"username": current_user.get("username")})
     db.commit()
-    response.delete_cookie(key="session", path="/")
+    response.delete_cookie(key="session", path="/", secure=cookie_clear_secure(request))
     return {"detail": "Logged out"}
 
 
@@ -239,7 +238,7 @@ async def mfa_verify(request: Request, body: dict, db: Session = Depends(get_db)
         result["recovery_codes_remaining"] = remaining
     resp = JSONResponse(result)
     resp.set_cookie(key="session", value=access_token, httponly=True,
-                    secure=session_cookie_secure(request, _settings), samesite=_settings.cookie_samesite,
+                    **cookie_flags(request, _settings, _settings.cookie_samesite),
                     path="/", max_age=86400)
     return resp
 

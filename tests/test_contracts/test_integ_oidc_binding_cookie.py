@@ -43,7 +43,7 @@ def login(review_db, monkeypatch):  # noqa: F811
         monkeypatch.setattr(routes_oidc._settings, "oidc_redirect_uri", redirect, raising=False)
         if secure_env is None:
             monkeypatch.delenv("COOKIE_SECURE", raising=False)
-            monkeypatch.setattr(routes_oidc._settings, "cookie_secure", True)
+            monkeypatch.setattr(routes_oidc._settings, "cookie_secure", None)
         else:
             monkeypatch.setenv("COOKIE_SECURE", secure_env)
             monkeypatch.setattr(routes_oidc._settings, "cookie_secure", secure_env == "true")

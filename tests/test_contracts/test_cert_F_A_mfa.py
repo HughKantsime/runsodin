@@ -20,7 +20,7 @@ import qrcode
 from cryptography.fernet import Fernet
 
 from tests.test_contracts.test_cert_F_00_live import LiveOdin
-from tests.test_contracts.test_cert_F_A_auth_transport import assert_production_cookie, capture, make_user
+from tests.test_contracts.test_cert_F_A_auth_transport import HTTPS_PROXY, assert_production_cookie, capture, make_user
 
 
 @pytest.fixture(scope="module")
@@ -141,7 +141,7 @@ def test_valid_code_issues_one_session_and_blacklists_pending_token_immediately(
     before = sessions(odin, odin.uid)
     jti = jwt.decode(odin.pending, odin.jwt_secret, algorithms=["HS256"])["jti"]
     code = fresh_code(odin, odin.totp)
-    r = odin.post("/api/auth/mfa/verify", json={"mfa_token": odin.pending, "code": code})
+    r = odin.post("/api/auth/mfa/verify", headers=HTTPS_PROXY, json={"mfa_token": odin.pending, "code": code})
     assert r.status_code == 200, r.text
     token = assert_production_cookie(r)  # F11-11.1-01: MFA verify cookie
     assert r.json() == {"access_token": token, "token_type": "bearer"}
@@ -207,6 +207,6 @@ def test_admin_force_disables_user_mfa_and_next_login_is_unchallenged(odin):
     assert odin.sql("SELECT mfa_enabled, mfa_secret FROM users WHERE id=:u", u=odin.uid)[0] in ((0, None), (False, None))
     again = odin.delete(f"/api/admin/users/{odin.uid}/mfa", headers=odin.admin_auth)
     assert again.status_code == 400
-    login = odin.login("mfa_person", odin.pw)
+    login = odin.login("mfa_person", odin.pw, **HTTPS_PROXY)
     assert login.status_code == 200 and "mfa_required" not in login.json()
     assert_production_cookie(login)
