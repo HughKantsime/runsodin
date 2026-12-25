@@ -99,61 +99,6 @@ def test_three_printers_replay_in_deferral_order(farm, clock, monkeypatch, after
         assert conn.execute(text("SELECT count(*) FROM system_config WHERE key LIKE 'quiet-dispatch:%'")).scalar() == 0
 
 
-@pytest.mark.parametrize("stage", ["claim", "admission", "newer_start"])
-def test_power_wait_preserves_gap_and_replays(farm, clock, monkeypatch, tier_license, caplog, stage):
-    from modules.printers import dispatch, dispatch_background
-    from tests.test_contracts.test_power_circuits import create
-
-    engine, _, power, starts = farm
-    tier_license("pro")
-    configure(engine, 120)
-    with Session(engine) as db:
-        create(db, ids=(59, 60))
-    if stage == "admission":
-        clock[0] -= timedelta(seconds=120)
-        gap.record_start(engine, automatic=False)
-        clock[0] = START
-    # Fill the circuit after selection so the queue filter cannot hide a refusal.
-    target, name = ((dispatch, "_scheduled_candidates") if stage == "claim" else (dispatch_background, "claimed"))
-    original = getattr(target, name)
-
-    def fill(*args, **kwargs):
-        result = original(*args, **kwargs)
-        with engine.begin() as conn:
-            conn.execute(text("UPDATE jobs SET status='printing' WHERE id=53"))
-        if stage == "newer_start":
-            clock[0] += timedelta(seconds=1)
-            gap.record_start(engine, automatic=False)
-        return result
-
-    with monkeypatch.context() as scoped:
-        scoped.setattr(target, name, fill)
-        quiet_dispatch.dispatch_after_idle(60)
-    assert not starts
-    assert power == ([] if stage == "claim" else [60])
-    with engine.connect() as conn:
-        expected = {"claim": None, "admission": START, "newer_start": START + timedelta(seconds=121)}
-        assert gap.retry_at(conn) == expected[stage]
-        assert conn.execute(text("SELECT status,actual_start,fail_reason FROM jobs WHERE id=60")).one() == (
-            "scheduled", None, None)
-        assert not conn.scalar(text("SELECT COUNT(*) FROM printer_dispatch_claims WHERE job_id=60"))
-        assert not conn.scalar(text("SELECT COUNT(*) FROM alerts WHERE job_id=60"))
-        assert not conn.scalar(text("SELECT COUNT(*) FROM job_timeline_events WHERE job_id=60"))
-    assert "Auto-dispatch failed" not in caplog.text
-    if stage == "newer_start":
-        clock[0] = expected[stage]
-    ready = clock[0]
-    quiet_dispatch.dispatch_after_idle(62)
-    assert starts == [ready] and power[-1] == 62
-    clock[0] += timedelta(seconds=120)
-    quiet_dispatch.retry_quiet_dispatches()
-    assert starts == [ready]
-    with engine.begin() as conn:
-        conn.execute(text("UPDATE jobs SET status='completed' WHERE id=53"))
-    quiet_dispatch.retry_quiet_dispatches()
-    assert starts == [ready, clock[0]] and power[-1] == 60
-
-
 def test_default_starts_together_without_a_clock(farm, clock):
     engine, _, power, starts = farm
     for pid in (60, 59, 62):

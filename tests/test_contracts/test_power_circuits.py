@@ -1,11 +1,12 @@
 """Circuit capacity is shared even when a printer is not a planner candidate."""
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from core import dispatch_claims
+from core import auto_start_gap as gap, dispatch_claims
 from core.dispatch_identity import build_identity
 from core.models import AuditLog
 from core.printer_reservations import utc
@@ -19,6 +20,7 @@ from modules.printers import dispatch
 from modules.printers.dispatch_admission import _check_attempt
 from modules.printers.dispatch_loading import _load_job
 from tests.test_contracts.test_attended_finish import HOURS
+from tests.test_contracts.test_auto_start_gap import START, clock, configure, dispatch_case, farm as stagger_farm, window
 from tests.test_contracts.test_license_lock_b2a_admission import _count_queries
 from tests.test_contracts.test_observed_print_name_match import both, native_engine, pg_engine, review_db
 from tests.test_contracts.test_printer_availability import ADMIN, HOUR, NOW, client, farm, queue
@@ -377,6 +379,60 @@ def test_automatic_starts_count_claims_but_not_other_bookings(farm, overdue, mon
 
 
 @both
+@pytest.mark.parametrize("stage", ["first_look", "claim", "admission"])
+def test_power_wait_and_staggered_retry(stagger_farm, clock, monkeypatch, tier_license, caplog, stage):
+    from modules.printers import dispatch_background, quiet_dispatch
+
+    engine, _, power, starts = stagger_farm
+    tier_license("pro")
+    configure(engine, 120)
+    with Session(engine) as db:
+        create(db, ids=(59, 60))
+
+    # Fill the circuit after selection, after the clock commits, or after the claim.
+    target, name = {
+        "first_look": (dispatch, "_scheduled_candidates"),
+        "claim": (gap, "record_start"),
+        "admission": (dispatch_background, "claimed"),
+    }[stage]
+    record = Mock(wraps=gap.record_start)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(gap, "record_start", record)
+        original = getattr(target, name)
+
+        def fill(*args, **kwargs):
+            result = original(*args, **kwargs)
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE jobs SET status='printing' WHERE id=53"))
+            return result
+
+        scoped.setattr(target, name, fill)
+        quiet_dispatch.dispatch_after_idle(60)
+
+    assert not starts
+    assert power == ([60] if stage == "admission" else [])
+    assert record.call_count == (0 if stage == "first_look" else 1)
+    deadline = START + timedelta(seconds=120)
+    with engine.connect() as conn:
+        assert gap.retry_at(conn) == (None if stage == "first_look" else deadline)
+        assert conn.execute(text("SELECT status,actual_start,fail_reason FROM jobs WHERE id=60")).one() == (
+            "scheduled", None, None)
+        assert not conn.scalar(text("SELECT COUNT(*) FROM printer_dispatch_claims WHERE job_id=60"))
+        assert not conn.scalar(text("SELECT COUNT(*) FROM alerts WHERE job_id=60"))
+        assert not conn.scalar(text("SELECT COUNT(*) FROM job_timeline_events WHERE job_id=60"))
+    assert "Auto-dispatch failed" not in caplog.text
+
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='completed' WHERE id=53"))
+    if stage != "first_look":
+        quiet_dispatch.retry_quiet_dispatches()
+        assert not starts
+        clock[0] = deadline
+    quiet_dispatch.retry_quiet_dispatches()
+    assert starts == [clock[0]] and power[-1] == 60
+
+
+@both
 def test_live_list_and_waiting_ignore_booking_and_count_preparation(farm):
     db = farm
     create(db)
@@ -635,6 +691,34 @@ def test_name_index_and_validation_codes(farm):
                        (body() | {"printers": [dict(printer_id=9, print_watts=1)]}, "draw_range")]:
         response = api.post(URL, json=data)
         assert response.status_code == 422 and response.json()["detail"]["code"] == code
+
+
+@both
+def test_automatic_first_look_statement_budget(farm, tier_license, monkeypatch):
+    from modules.printers.dispatch_orchestration import _dispatch_claimed
+
+    create(farm, ids=(204, 9))
+    farm.execute(text("UPDATE printers SET api_host='printer.example.test' WHERE id=201"))
+    farm.commit()
+    engine = farm.get_bind()
+    with engine.connect() as conn:
+        job = _load_job(202, connection=conn)
+        creds = dispatch._get_printer_info(201, connection=conn)
+    # Stop at the clock so the count includes only the unlocked check.
+    monkeypatch.setattr(gap, "record_start", lambda *args, **kwargs: False)
+    marker = dispatch._automatic.set("idle")
+    try:
+        for tier, budget in [(None, 0), ("pro", 1)]:
+            tier_license(tier)
+            seen, stop = _count_queries(engine)
+            try:
+                success, reason = _dispatch_claimed(job, creds, None, None, None, None, None)
+                assert not success and isinstance(reason, dispatch.StaggeredStart)
+                assert len(seen) <= budget, seen
+            finally:
+                stop()
+    finally:
+        dispatch._automatic.reset(marker)
 
 
 @both

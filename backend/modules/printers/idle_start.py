@@ -1,6 +1,6 @@
 """Eligibility for the scheduler's one deferred attempt on an already idle printer."""
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from threading import Event
 from datetime import datetime, timedelta, timezone
 import logging
@@ -9,7 +9,7 @@ import time
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from core.auto_start_gap import StartSlot, idle_start_enabled, mark_deferred
+from core.auto_start_gap import idle_start_enabled, mark_deferred
 from core.license_monitor import connection_fingerprint
 from core.monitor_observations import IDLE_STATES, WatchStamp, watch_id, watch_stamp, watched_idle
 from core.printer_presence import is_online
@@ -32,7 +32,6 @@ class IdleAttempt:
     """One candidate, shared by admission, adapter gates and the replay loop."""
     admitted: WatchStamp | None = None  # replaced by the first report read after the upload
     reason: str | None = None
-    slot: StartSlot = field(default_factory=StartSlot)
 
     def refuse(self, printer_id, reason):
         self.reason = reason
@@ -197,7 +196,7 @@ def start_gate(engine, printer_id, previous, creds, attempt):
                 return prior(getattr(previous, "before_upload", None))
             # The staggered start was reserved before the upload and the wait. Count from here.
             from core.auto_start_gap import record_start
-            record_start(engine, automatic=False, slot=attempt.slot)
+            record_start(engine, automatic=False)
         except Exception as exc:
             return reject("unverified_" + type(exc).__name__)
         return prior(previous)

@@ -155,25 +155,29 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
         if refusal:
             dispatch._notify_start_outcome(job, 'gate_refused', gate_refusal=refusal, message=refusal.detail)
             return False, f'{refusal.code}: {refusal.detail}'
-    from core.auto_start_gap import StartSlot, record_start
+    from modules.jobs.services import power_circuits
     from modules.printers.dispatch_background import attempt_token
     from modules.printers.idle_start import IdleAttempt
     source = dispatch._automatic.get()
     idle_start = isinstance(source, IdleAttempt)
-    slot = source.slot if idle_start else StartSlot()
+    if source:
+        with engine.connect() as conn:
+            if blocked := power_circuits.start_refusal(conn, job['printer_id']):
+                return False, dispatch.PowerWait(blocked.message)
+        # If another printer fills the circuit before the locked check, the
+        # committed start still costs one stagger gap.
+        from core.auto_start_gap import record_start
+        if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"],
+                            after_plate_clear=idle_start or source == "plate_clear",
+                            idle_start=idle_start):
+            return False, dispatch.StaggeredStart("Waiting for a staggered start")
 
     def before_claim(conn):
         # Preparing is itself live load. Check and publish it in one transaction,
         # before staging or network I/O, then check again at adapter entry.
-        from modules.jobs.services import power_circuits
         power_circuits.lock(conn, [job['printer_id']])
-        if source:
-            if blocked := power_circuits.start_refusal(conn, job['printer_id']):
-                return dispatch.PowerWait(blocked.message)
-            if not record_start(conn, automatic=True, printer_id=job["printer_id"], job_id=job["id"],
-                                after_plate_clear=idle_start or source == "plate_clear",
-                                idle_start=idle_start, slot=slot):
-                return dispatch.StaggeredStart("Waiting for a staggered start")
+        if source and (blocked := power_circuits.start_refusal(conn, job['printer_id'])):
+            return dispatch.PowerWait(blocked.message)
 
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
         identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds,
@@ -414,8 +418,6 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                 cleanup.append('Education reservation requires explicit reconciliation')
             if ownership_lost or not dispatch_claims.release_preparing(engine,claim.token):
                 cleanup.append('Dispatch claim requires explicit reconciliation')
-    if isinstance(result[1], dispatch.PowerWait):
-        slot.restore(engine)
     if cleanup:
         return False,result[1]+'; '+'; '.join(cleanup)
     return result
