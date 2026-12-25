@@ -116,7 +116,7 @@ export default function PrinterDetail() {
   const rack = isRackPrinter(printer)
   const online = isOnline(printer)
   const connectionHelp = !online && printer.connection_issue && (
-    <p className="col-span-full text-sm">{connectionFailureMessage(printer.connection_issue, printer.api_type ?? 'bambu', null, t)}</p>
+    <p className={foundry ? 'col-span-full text-sm' : 'mb-3 text-sm'}>{connectionFailureMessage(printer.connection_issue, printer.api_type ?? 'bambu', null, t)}</p>
   )
   const activePrint = isActivePrintState(printer)
   // Only a running job has a name; an idle printer shows no Current Job block.
@@ -161,7 +161,7 @@ export default function PrinterDetail() {
       )}
       {skipOpen && <SkipObjectsDialog key={printer.id} printerId={printer.id} onClose={() => setSkipOpen(false)} />}
 
-      {!foundry && connectionHelp && <div className="mb-3">{connectionHelp}</div>}
+      {!foundry && connectionHelp}
       <DetailPresentation foundry={foundry}>
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
