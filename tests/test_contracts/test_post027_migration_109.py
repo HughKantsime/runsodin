@@ -19,7 +19,7 @@ def through_108(engine, monkeypatch):
         skip_114(patch)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'api_tokens')
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits') and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits', 'core.schema.migrations.119_printer_connection_issue') and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
         field_tables = {"power_circuits", "power_circuit_printers", "traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)
@@ -40,9 +40,9 @@ def test_pause_schema(native_engine, monkeypatch, upgrade):
             db.exec_driver_sql("INSERT INTO print_jobs(printer_id,status,started_at) VALUES(301,'running',CURRENT_TIMESTAMP)")
     first = bootstrap.bootstrap_database(engine)
     if upgrade:
-        assert first["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits"]
+        assert first["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue"]
     else:
-        assert first["applied"][-11:] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "orm-baseline:1"]
+        assert first["applied"][-12:] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue", "orm-baseline:1"]
     with engine.begin() as db:
         migration.validate(db)
         assert not db.exec_driver_sql("SELECT * FROM printer_pause_log").first()
@@ -85,7 +85,7 @@ def test_restart_before_ledger_write(native_engine, monkeypatch):
     with engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not inspect(db).has_table(migration.TABLE)
-    assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits"]
+    assert bootstrap.bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue"]
     assert not bootstrap.bootstrap_database(engine)["applied"]
 
 

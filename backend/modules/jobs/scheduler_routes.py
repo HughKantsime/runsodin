@@ -223,16 +223,7 @@ def get_timeline(
     if should_filter_org(current_user, org):
         pq = pq.filter((Printer.org_id == org) | (Printer.org_id == None) | (Printer.shared == True))
     printers = pq.all()
-    printer_summaries = [
-        PrinterSummary(
-            id=p.id,
-            name=p.name,
-            model=p.model,
-            is_active=p.is_active,
-            loaded_colors=p.loaded_colors
-        )
-        for p in printers
-    ]
+    printer_summaries = [PrinterSummary.model_validate(p) for p in printers]
 
     # Get scheduled/printing/completed jobs in range (org-scoped)
     jq = db.query(Job).filter(

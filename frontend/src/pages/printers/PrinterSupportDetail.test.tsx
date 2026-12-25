@@ -62,3 +62,26 @@ it('shows the warning without an opt-in toggle to an organization admin on the d
   expect(screen.getByRole('note')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
 })
+
+const authHelp = 'The printer answered but did not accept the credentials. Re-enter the access code exactly as the printer screen shows it.'
+
+it.each([false, true])('explains a refused Bambu sign-in on the detail page (foundry=%s)', async foundry => {
+  state.foundry = foundry
+  vi.mocked(printers.get).mockResolvedValueOnce({
+    id: 9, name: 'Desk', api_type: 'bambu', gcode_state: 'OFFLINE', connection_issue: 'auth',
+  } as any)
+  mount()
+  const help = await screen.findByText(authHelp)
+  expect(help).toBeVisible()
+  if (!foundry) expect(screen.getByText('Nozzle Temp').closest('.grid')?.previousElementSibling).toBe(help)
+})
+
+it.each([false, true])('hides a previous sign-in failure while the printer is online (foundry=%s)', async foundry => {
+  state.foundry = foundry
+  vi.mocked(printers.get).mockResolvedValueOnce({
+    id: 9, name: 'Desk', api_type: 'bambu', gcode_state: 'IDLE', last_seen: new Date().toISOString(), connection_issue: 'auth',
+  } as any)
+  mount()
+  expect(await screen.findByText('Online')).toBeInTheDocument()
+  expect(screen.queryByText(authHelp)).toBeNull()
+})

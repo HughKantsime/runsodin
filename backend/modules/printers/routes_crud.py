@@ -319,6 +319,8 @@ def update_printer(
     from modules.organizations.services import printer_edit_warnings
     training_warnings = printer_edit_warnings(db, printer, update_data)
     changed_fields = apply_printer_updates(printer, update_data)
+    if 'api_key' in changed_fields or 'api_host' in changed_fields:
+        printer.connection_issue = printer.connection_issue_at = None
 
     log_audit(db, "printer.updated", "printer", printer_id,
               {"fields": changed_fields, "fields_mean": "changed"})

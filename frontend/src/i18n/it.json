@@ -62,6 +62,8 @@
   "printers.add": "Aggiungi stampante",
   "printers.online": "Online",
   "printers.offline": "Offline",
+  "printers.offline_auth": "Offline: accesso rifiutato",
+  "printers.offline_no_free_slot": "Offline: nessuna connessione libera",
   "printers.idle": "Inattiva",
   "printers.printing": "In stampa",
   "printers.paused": "In pausa",

@@ -4152,6 +4152,7 @@
    "camera_source": "auto",
    "camera_url": "bambu-chamber://auto",
    "chamber_temp": null,
+   "connection_issue": null,
    "created_at": "2026-12-07T02:39:09",
    "current_print_display_name": null,
    "display_state": "unknown",
@@ -4271,6 +4272,7 @@
    "camera_source": null,
    "camera_url": null,
    "chamber_temp": null,
+   "connection_issue": null,
    "created_at": "2026-12-07T02:39:09",
    "current_print_display_name": null,
    "display_state": "unknown",
@@ -4533,6 +4535,7 @@
   "farm_timezone": "UTC",
   "printers": [
    {
+    "connection_issue": null,
     "id": 9,
     "is_active": true,
     "loaded_colors": [],
@@ -4540,6 +4543,7 @@
     "name": "P1S-09"
    },
    {
+    "connection_issue": null,
     "id": 10,
     "is_active": true,
     "loaded_colors": [],
@@ -4595,6 +4599,7 @@
   "farm_timezone": "UTC",
   "printers": [
    {
+    "connection_issue": null,
     "id": 9,
     "is_active": true,
     "loaded_colors": [],
@@ -4602,6 +4607,7 @@
     "name": "P1S-09"
    },
    {
+    "connection_issue": null,
     "id": 10,
     "is_active": true,
     "loaded_colors": [],

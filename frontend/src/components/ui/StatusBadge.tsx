@@ -1,8 +1,10 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { english } from '../../i18n/translate'
 import { badgeState } from '../../utils/fleetCounts'
-import { isOnline, type ReportedState } from '../../utils/shared'
+import { isOnline, offlineLabel, type ReportedState } from '../../utils/shared'
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
+import type { Printer } from '../../types/printer'
 import { useFoundry } from '../../hooks/themePreferences'
 
 interface StatusStyle {
@@ -16,6 +18,7 @@ interface StatusBadgeProps {
   status: string
   /** Optional pre-formatted display label (used where a domain owns exact wording, e.g. order status). */
   label?: string
+  wrap?: boolean
   /** Preserve the exact pre-Foundry printer presentation in Classic. */
   classic?: ReactNode
   rawLabel?: string
@@ -77,7 +80,7 @@ const jobFinishedStates: Record<string, [string, string]> = {
   cancelled: ['neutral', 'Cancelled'], canceled: ['neutral', 'Cancelled'],
 }
 
-type BadgePrinter = ReportedState & { hms_errors?: unknown }
+type BadgePrinter = ReportedState & Pick<Printer, 'connection_issue'> & { hms_errors?: unknown }
 
 function firmwareLabel(printer: BadgePrinter) {
   const raw = printer.gcode_state?.trim()
@@ -90,11 +93,13 @@ export function printerBadgeStatus(printer: BadgePrinter, online: boolean) {
 }
 
 export function PrinterStatusBadge({ printer, classic, testId, localized }: Pick<StatusBadgeProps, 'classic' | 'testId' | 'localized'> & { printer: BadgePrinter & { last_seen?: string | null } }) {
+  const { t } = useTranslation()
   const status = badgeState(printer, isOnline(printer))
-  return <StatusBadge localized={localized} status={status} rawLabel={status === 'unknown' ? firmwareLabel(printer) : undefined} classic={classic} testId={testId} />
+  const label = status === 'offline' && printer.connection_issue ? offlineLabel(printer.connection_issue, localized ? t : english) : undefined
+  return <StatusBadge localized={localized} label={label} wrap={!!label} status={status} rawLabel={status === 'unknown' ? firmwareLabel(printer) : undefined} classic={classic} testId={testId} />
 }
 
-export default function StatusBadge({ status, label: explicitLabel, size = 'sm', variant = 'inline', classic, testId, kind, rawLabel, localized }: StatusBadgeProps) {
+export default function StatusBadge({ status, label: explicitLabel, wrap, size = 'sm', variant = 'inline', classic, testId, kind, rawLabel, localized }: StatusBadgeProps) {
   const { t, locale } = useTranslation()
   function translated(label: string) {
     if (!localized || locale === 'en') return label
@@ -115,7 +120,7 @@ export default function StatusBadge({ status, label: explicitLabel, size = 'sm',
   if (foundry) {
     const key = normalizeStatus(status || 'unknown')
     const [category, label] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={orderTone?.foundry ?? category} data-testid={testId}>{explicitLabel ?? rawLabel ?? translated(label)}</span>
+    return <span className={clsx('foundry-status', wrap && '!whitespace-normal')} data-status={orderTone?.foundry ?? category} data-testid={testId}>{explicitLabel ?? rawLabel ?? translated(label)}</span>
   }
   if (classic !== undefined) return <>{classic}</>
 

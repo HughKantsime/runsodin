@@ -36,7 +36,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Printer, Thermometer, Clock, Wifi, WifiOff, Activity } from 'lucide-react'
 import { printers, printerTelemetry, printJobs } from '../../api'
-import { durationLabel, isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerDate } from '../../utils/shared'
+import { connectionFailureMessage, durationLabel, isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerDate } from '../../utils/shared'
 import { PageHeader, Card, StatCard, StatusBadge, Button } from '../../components/ui'
 
 
@@ -115,6 +115,9 @@ export default function PrinterDetail() {
 
   const rack = isRackPrinter(printer)
   const online = isOnline(printer)
+  const connectionHelp = !online && printer.connection_issue && (
+    <p className={foundry ? 'col-span-full text-sm' : 'mb-3 text-sm'}>{connectionFailureMessage(printer.connection_issue, printer.api_type ?? 'bambu', null, t)}</p>
+  )
   const activePrint = isActivePrintState(printer)
   // Only a running job has a name; an idle printer shows no Current Job block.
   const reportedJob = printer.current_job || printer.job_name
@@ -139,6 +142,7 @@ export default function PrinterDetail() {
         <SupportLevelBadge printer={printer} />
         {foundry ? <PrinterStatusBadge localized printer={printer} /> : <StatusBadge localized status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
       </PageHeader>
+      {foundry && connectionHelp}
 
       {printer.real_print_times && <PrintTimeComparison {...printer.real_print_times} />}
       {!foundry && <PlateCleared printer={printer} />}
@@ -157,6 +161,7 @@ export default function PrinterDetail() {
       )}
       {skipOpen && <SkipObjectsDialog key={printer.id} printerId={printer.id} onClose={() => setSkipOpen(false)} />}
 
+      {!foundry && connectionHelp}
       <DetailPresentation foundry={foundry}>
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">

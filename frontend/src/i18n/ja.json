@@ -62,6 +62,8 @@
   "printers.add": "プリンターを追加",
   "printers.online": "オンライン",
   "printers.offline": "オフライン",
+  "printers.offline_auth": "オフライン：サインインが拒否されました",
+  "printers.offline_no_free_slot": "オフライン：接続の空きがありません",
   "printers.idle": "待機中",
   "printers.printing": "印刷中",
   "printers.paused": "一時停止中",

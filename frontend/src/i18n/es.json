@@ -62,6 +62,8 @@
   "printers.add": "Añadir impresora",
   "printers.online": "En línea",
   "printers.offline": "Sin conexión",
+  "printers.offline_auth": "Sin conexión: inicio de sesión rechazado",
+  "printers.offline_no_free_slot": "Sin conexión: no hay conexiones libres",
   "printers.idle": "En espera",
   "printers.printing": "Imprimiendo",
   "printers.paused": "En pausa",

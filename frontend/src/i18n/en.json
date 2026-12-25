@@ -62,6 +62,8 @@
   "printers.add": "Add Printer",
   "printers.online": "Online",
   "printers.offline": "Offline",
+  "printers.offline_auth": "Offline: sign-in refused",
+  "printers.offline_no_free_slot": "Offline: no free connection",
   "printers.idle": "Idle",
   "printers.printing": "Printing",
   "printers.paused": "Paused",

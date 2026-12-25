@@ -8,7 +8,7 @@ import SlotTile from '../foundry/SlotTile'
 import { displayName } from '../../utils/displayName'
 import { stageLabel } from '../../utils/printStage'
 import { Thermometer, Wind, Activity } from 'lucide-react'
-import { classicSlotAppearance, slotFullName, nozzleLabel, isOnline, isActivePrintState, fanSpeedDisplay } from '../../utils/shared'
+import { classicSlotAppearance, offlineLabel, slotFullName, nozzleLabel, isOnline, isActivePrintState, fanSpeedDisplay } from '../../utils/shared'
 import { SpoolRing } from '../ui'
 import PrintProgress from './PrintProgress'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -59,7 +59,7 @@ export function PrinterInfoPanel({ printer }: { printer: PrinterLike }) {
           <span className="text-sm text-[var(--brand-text-secondary)]">{t('common.status')}</span>
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${online ? 'bg-green-500' : 'bg-[var(--brand-text-muted)]'}`} />
-            <span className={`text-sm ${online ? 'text-green-400' : 'text-[var(--brand-text-muted)]'}`}>{online ? t('printers.online') : t('printers.offline')}</span>
+            <span className={`text-sm ${online ? 'text-green-400' : 'text-[var(--brand-text-muted)]'}`}>{online ? t('printers.online') : offlineLabel(printer.connection_issue, t)}</span>
           </div>
         </div>
         {stage && (

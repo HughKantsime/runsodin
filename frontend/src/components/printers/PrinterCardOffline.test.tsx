@@ -5,7 +5,7 @@ import PrinterCard from './PrinterCard'
 import FoundryPrinterCard from '../foundry/PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import type { Printer } from '../../types/printer'
-import { ActiveJobPanel, FilamentSlotsPanel } from './PrinterPanels'
+import { ActiveJobPanel, FilamentSlotsPanel, PrinterInfoPanel } from './PrinterPanels'
 import displayCases from '../../../../tests/fixtures/display_state_cases.json'
 import { printerStatusCases } from '../../test/printerStatusCases'
 import { needsYou } from '../../utils/fleetCounts'
@@ -34,6 +34,24 @@ it('shows the next opening or the outside-hours line only when unavailable', () 
  expect(screen.queryByText(/Available from|Outside available hours/)).toBeNull()
  view.rerender(card(null))
  expect(screen.queryByText(/Available from|Outside available hours/)).toBeNull()
+})
+
+it.each(['classic', 'foundry'])('shows a known issue only while offline on the %s card and panel', family => {
+ document.documentElement.dataset.themeFamily = family
+ const status = (connection_issue?: Printer['connection_issue'], gcode_state = 'OFFLINE') => {
+   const row = { ...printer, api_type: 'bambu', connection_issue, gcode_state }
+   return <><PrinterCard printer={row} {...props} /><PrinterInfoPanel printer={row} /></>
+ }
+ const view = render(status('auth'))
+ expect(screen.getAllByText('Offline: sign-in refused')).toHaveLength(2)
+ view.rerender(status('no_free_slot'))
+ expect(screen.getAllByText('Offline: no free connection')).toHaveLength(2)
+ view.rerender(status())
+ expect(screen.getByTestId('printer-status').textContent).toBe('Offline')
+ expect(screen.queryByText(/^Offline:/)).toBeNull()
+ view.rerender(status('auth', 'IDLE'))
+ expect(screen.queryByText(/^Offline:/)).toBeNull()
+ expect(screen.getByTestId('printer-status')).toHaveTextContent(family === 'foundry' ? 'Ready' : 'Online')
 })
 
 it('shows persisted offline immediately and restores after a persisted valid report', () => {
