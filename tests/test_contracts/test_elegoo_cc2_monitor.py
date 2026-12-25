@@ -143,6 +143,74 @@ def test_expired_request_never_sent(farm):
     assert 'expired' in controls.get(db, 'cc2_command:9')['error']
 
 
+@pytest.mark.parametrize('refusal', ['connack', 'reply'])
+def test_connection_issue_on_access_code_refusal_and_recovery(farm, monkeypatch, refusal):
+    db, broker, worker = farm
+    thread = worker()
+    monkeypatch.setattr(monitor, 'Session', lambda *a, **kw: broker.session(**kw))
+    monkeypatch.setattr(thread.shutdown, 'wait', lambda seconds: thread.stop())
+    if refusal == 'connack':
+        broker.connack = 5
+    else:
+        broker.codes[1002] = 1000
+    thread.run()
+    issue = text('SELECT connection_issue FROM printers WHERE id=9')
+    assert db.scalar(issue) == 'auth'
+
+    broker.connack = 0
+    broker.codes.clear()
+    broker.register = 'unknown refusal'
+    worker_thread = worker()
+    monkeypatch.setattr(worker_thread.shutdown, 'wait', lambda seconds: worker_thread.stop())
+    worker_thread.run()
+    assert db.scalar(issue) == 'auth'
+
+    broker.register = 'ok'
+    thread = worker()
+    broker.full['machine_status']['status'] = 99
+    thread.session.open()
+    assert db.scalar(issue) == 'auth'
+    broker.full['machine_status']['status'] = 2
+    thread.session.read(1002)
+    assert db.scalar(issue) is None
+
+
+def test_connection_issue_on_retried_status_refusal(farm, monkeypatch):
+    from types import SimpleNamespace
+    db, broker, worker = farm
+    thread = worker()
+    issues = []
+    issue = text('SELECT connection_issue FROM printers WHERE id=9')
+
+    def recover():
+        issues.append(db.scalar(issue))
+        broker.codes.clear()
+
+    broker.queue(lambda: broker.codes.update({1002: 1000}), delay=5)
+    broker.queue(recover, delay=17)
+    monkeypatch.setattr(monitor, 'Session', lambda *a, **kw: broker.session(**kw))
+    monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: broker.now, time=lambda: broker.now))
+    monkeypatch.setattr(thread.shutdown, 'is_set', lambda: broker.now > 26)
+    monkeypatch.setattr(monitor.monitor_events(), 'discover_camera', lambda *args: None)
+    thread.run()
+    assert issues == ['auth']
+    assert db.scalar(issue) is None
+    assert len(broker.sessions) == 1
+    assert broker.methods() == [1001, 1002, 1002, 1002]
+
+
+def test_connection_issue_clears_on_unreachable_broker(farm, monkeypatch):
+    db, broker, worker = farm
+    db.execute(text("UPDATE printers SET connection_issue='auth' WHERE id=9"))
+    db.commit()
+    thread = worker()
+    monkeypatch.setattr(monitor, 'Session', lambda *a, **kw: broker.session(**kw))
+    monkeypatch.setattr(thread.shutdown, 'wait', lambda seconds: thread.stop())
+    monkeypatch.setattr(broker, 'connect', Mock(side_effect=ConnectionRefusedError()))
+    thread.run()
+    assert db.scalar(text('SELECT connection_issue FROM printers WHERE id=9')) is None
+
+
 def test_slot_exhaustion_backs_off_and_marks_offline(farm, monkeypatch):
     from types import SimpleNamespace
     db, broker, worker = farm
@@ -166,6 +234,7 @@ def test_slot_exhaustion_backs_off_and_marks_offline(farm, monkeypatch):
     assert len(attempts) == 2 and attempts[1] - attempts[0] >= 30
     assert db.execute(text('SELECT gcode_state FROM printers WHERE id=9')).scalar_one() == 'OFFLINE'
     assert 'no free connection slot' in controls.get(db, 'cc2_refusal:9')['message']
+    assert db.scalar(text('SELECT connection_issue FROM printers WHERE id=9')) == 'no_free_slot'
 
 
 def test_probe_and_monitor_share_one_request_slot(farm, monkeypatch):

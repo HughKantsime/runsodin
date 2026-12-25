@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timezone
 
 from core.db_live import live_get_db as get_db
-from modules.printers.connection_reasons import ACTIONABLE_ISSUES
+from modules.printers.connection_reasons import ACTIONABLE_ISSUES, UNREACHABLE
 
 log = logging.getLogger(__name__)
 
@@ -27,3 +27,11 @@ def record(printer_id, reason):
 
 def clear(printer_id):
     record(printer_id, None)
+
+
+def on_failure(printer_id, reason):
+    """Keep the last actionable issue through inconclusive polls and sign-in cooldowns."""
+    if reason in ACTIONABLE_ISSUES:
+        record(printer_id, reason)
+    elif reason == UNREACHABLE:
+        clear(printer_id)

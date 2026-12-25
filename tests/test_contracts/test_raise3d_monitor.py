@@ -126,6 +126,39 @@ def test_three_failed_polls_then_recovery(world):
     assert world.row().last_seen and len(world.jobs()) == 1
 
 
+@pytest.mark.parametrize("path", [LOGIN, SYSTEM, STATE])
+def test_connection_issue_survives_login_lease_and_unknown_state(world, path):
+    accepted = world.http.routes['GET', path]
+    world.http.routes['GET', path] = Reply(200, {'status': 0}) if path == LOGIN else Reply(401, {})
+    issues = []
+    logins = []
+
+    def after(poll):
+        issues.append(world.db.scalar(text('SELECT connection_issue FROM printers WHERE id=501')))
+        logins.append(sum(r.path == LOGIN for r in world.http.requests))
+        if poll == 1:
+            world.http.routes['GET', path] = accepted
+            world.report('busy', None)
+        if poll == 4:
+            replay(world.http, 'running')
+
+    world.run(5, after)
+    assert issues == ['auth', 'auth', 'auth', 'auth', None]
+    # A refusal after a successful identity read retries the cached session once.
+    initial = 2 if path == STATE else 1
+    assert logins == [initial] * 3 + [initial + 1] * 2
+    assert world.row().gcode_state == 'PRINTING'
+
+
+@pytest.mark.parametrize("path", [STATE, JOB])
+def test_connection_issue_clears_on_unreachable_read(world, path):
+    world.db.execute(text("UPDATE printers SET connection_issue='auth' WHERE id=501"))
+    world.db.commit()
+    world.http.routes['GET', path] = TimeoutError()
+    world.run(1)
+    assert world.db.scalar(text('SELECT connection_issue FROM printers WHERE id=501')) is None
+
+
 def test_fresh_session_refusal_stays_offline_until_a_reading(world):
     world.http.routes['GET', SYSTEM] = Reply(401, {})
     readings = []

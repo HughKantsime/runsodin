@@ -30,6 +30,8 @@ from core.ws_hub import push_event
 from modules.notifications.services import monitor_events
 from modules.printers import elegoo_cc2_controls as controls
 from modules.printers.adapters.elegoo_cc2 import NO_ANSWER, NO_SLOT, Refusal, Session
+from modules.printers.connection_reasons import reason_for_exception
+from modules.printers.monitors import connection_issue
 from modules.printers.parsing.elegoo_cc2 import diagnostics, fault_list, obj, telemetry, trays, slot_map
 
 log = logging.getLogger(__name__)
@@ -75,6 +77,7 @@ class Monitor(threading.Thread):
         self.previous = self.job = self.filename = self.last_canvas = None
         self.provisional_name = None
         self.observed_session = self.canvas_slots = None
+        self._confirmed_session = None
         self.displayed = self.printing = None
         self.last_write = self.last_sample = float('-inf')
         self.observations = ObservationPublisher()
@@ -210,6 +213,9 @@ class Monitor(threading.Thread):
                 'address': connection_fingerprint(self.session.ip), 'printing': printing,
                 'slot_map': slot_map(canvas),
                 'canvas_slots': positions, 'state': display, 'firmware': version, 'status': diagnostics(raw)})
+        if state != 'UNKNOWN' and self._confirmed_session != self.session.client_id:
+            connection_issue.clear(self.pid)
+            self._confirmed_session = self.session.client_id
         self._last_firmware = observed
         self.last_canvas, self.canvas_slots = canvas, positions
         if sample:
@@ -256,13 +262,20 @@ class Monitor(threading.Thread):
                 next_control = 0
                 while not self.shutdown.is_set():
                     session.poll()
+                    if session.refresh_failure:
+                        connection_issue.on_failure(self.pid, session.refresh_failure)
+                        self._confirmed_session = None
                     now = time.monotonic()
                     if now >= next_control:
                         controls.deliver(self.pid, session, self.fingerprint)
                         next_control = now + .5
             except Refusal as exc:
                 message = str(exc)
-            except Exception:
+                if not self.shutdown.is_set():
+                    connection_issue.on_failure(self.pid, exc.reason)
+            except Exception as exc:
+                if not self.shutdown.is_set():
+                    connection_issue.on_failure(self.pid, reason_for_exception(exc))
                 log.warning('CC2 monitor could not read printer %s', self.pid)
             finally:
                 if session:

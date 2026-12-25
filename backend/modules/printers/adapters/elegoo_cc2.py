@@ -11,7 +11,7 @@ import paho.mqtt.client as mqtt
 from core.printer_presence import bed_reading
 from core.webhook_utils import device_connect_ip
 from modules.printers.elegoo_cc2_store import RequestSlot
-from modules.printers.connection_reasons import failed, reason_for_exception
+from modules.printers.connection_reasons import AUTH, UNKNOWN, failed, reason_for_exception
 from modules.printers.parsing.elegoo_cc2 import classify, merge, normalize, obj, slot_map
 
 LIMIT = 65536
@@ -308,7 +308,8 @@ class Session:
                 if type(code) != int:
                     raise Refusal(UNCONFIRMED)
                 if code:
-                    raise Refusal(f"The printer refused the request ({ERRORS.get(code, code)}).")
+                    raise Refusal(f"The printer refused the request ({ERRORS.get(code, code)}).",
+                                  AUTH if code == 1000 else UNKNOWN)
         finally:
             del self.pending[key]
 
@@ -318,6 +319,7 @@ class Session:
         self._request(method)
 
     def poll(self):
+        self.refresh_failure = None
         self.pump()
         if self.refresh:
             self.read(1002)
@@ -325,10 +327,11 @@ class Session:
             self.last_refresh_attempt = self.clock()
             try:
                 self.read(1002)
-            except Refusal:
+            except Refusal as exc:
                 # A missed status reply is retriable. Transport and heartbeat failures end the session.
                 if self.failure:
                     raise
+                self.refresh_failure = exc.reason
         if self.attributes_changed:
             self.attributes_changed = False
             self.read(1001)

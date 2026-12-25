@@ -35,6 +35,7 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers.monitors import connection_issue
 from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
@@ -94,13 +95,16 @@ class PrusaLinkMonitorThread(threading.Thread):
             self._running = False
 
     def run(self):
-        log.info(f"[{self.name}] PrusaLink monitor started for {self.host}")
+        log.info("PrusaLink monitor started for printer %s", self.printer_id)
         # Auto-discover camera on startup
         self._discover_and_save_camera()
         while self._running:
             try:
                 status = self.client.get_status()
                 if status.state == PrusaLinkState.DISCONNECTED:
+                    with self._status_lock:
+                        if not self._retired:
+                            connection_issue.on_failure(self.printer_id, self.client.last_failure)
                     # The adapter swallows transport errors and reports a default
                     # DISCONNECTED status; count it as a failed poll so OFFLINE is
                     # only persisted after MAX_CONSECUTIVE_FAILURES in a row.
@@ -152,6 +156,8 @@ class PrusaLinkMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
+            if status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.DISCONNECTED):
+                connection_issue.clear(self.printer_id)
             stage_idle(self, status, 'prusalink')
             self._process_status_locked(status)
 

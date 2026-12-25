@@ -49,6 +49,7 @@ from fastapi import HTTPException
 from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
 from modules.printers.camera_relay import _allowed_content_type
 from modules.printers.camera_urls import DifferentCameraHost, validated_discovery_url
+from modules.printers.connection_reasons import reason_for_exception, reason_for_http_status
 from modules.printers.moonraker_webcam import WebcamResult, choose_webcam, webcam_candidates
 from modules.printers.services import camera_address_refusal
 from modules.printers.parsing.moonraker import parse_status as parse_moonraker_status
@@ -233,6 +234,7 @@ class MoonrakerPrinter:
         from modules.printers.dispatch_support import is_kobra_s1
         self.is_kobra_s1 = is_kobra_s1(dict(api_type='moonraker', model=model, machine_type=machine_type))
         self.last_upload_busy = False
+        self.last_failure = None
         self.host = host
         self.port = port
         self.api_key = api_key
@@ -256,12 +258,12 @@ class MoonrakerPrinter:
         try:
             info = self._get("/server/info")
             if not info or "result" not in info:
-                log.error(f"Invalid response from {self.host}")
+                log.error("Moonraker did not return server information")
                 return False
             
             result = info["result"]
             if not result.get("klippy_connected"):
-                log.warning(f"{self.host}: Klippy not connected")
+                log.warning("Klippy not connected")
                 return False
             
             self.refresh_printer_info()
@@ -276,11 +278,11 @@ class MoonrakerPrinter:
             self._discover_webcam()
 
             self._connected = True
-            log.info(f"Connected to {self._device_type or 'Moonraker'} at {self.host}")
+            log.info("Connected to Moonraker")
             return True
             
         except Exception as e:
-            log.error(f"Failed to connect to {self.host}: {e}")
+            log.error("Moonraker connection failed (%s)", type(e).__name__)
             return False
     
     def refresh_printer_info(self):
@@ -295,7 +297,7 @@ class MoonrakerPrinter:
     def disconnect(self):
         """No persistent connection to close, just mark disconnected."""
         self._connected = False
-        log.info(f"Disconnected from {self.host}")
+        log.info("Disconnected from Moonraker")
     
     @property
     def connected(self) -> bool:
@@ -330,13 +332,13 @@ class MoonrakerPrinter:
             if self._temperature_sensors:
                 discovered.append(f"{len(self._temperature_sensors)} temp sensor(s)")
             if self._env_sensors:
-                discovered.append(f"env: {', '.join(s.split(' ', 1)[1] for s in self._env_sensors)}")
+                discovered.append(f"{len(self._env_sensors)} environment sensor(s)")
             if self._filament_sensors:
                 discovered.append(f"{len(self._filament_sensors)} filament sensor(s)")
             if discovered:
-                log.info(f"Discovered objects on {self.host}: {', '.join(discovered)}")
+                log.info("Moonraker discovered objects: %s", ", ".join(discovered))
         except Exception as e:
-            log.warning(f"Object discovery failed on {self.host}: {e}")
+            log.warning("Moonraker object discovery failed (%s)", type(e).__name__)
 
     def _cache_nozzle_diameter(self):
         """Read nozzle diameter from Klipper config (one-time on connect)."""
@@ -351,7 +353,7 @@ class MoonrakerPrinter:
                     self._nozzle_diameter = float(nozzle)
                     log.info(f"Nozzle diameter from config: {self._nozzle_diameter}mm")
         except Exception as e:
-            log.debug(f"Could not read nozzle diameter: {e}")
+            log.debug("Could not read nozzle diameter (%s)", type(e).__name__)
 
     # ==================== Status ====================
     
@@ -424,7 +426,7 @@ class MoonrakerPrinter:
                         status.feeding_slot = gate + 1
             status.nozzle_diameter = self._nozzle_diameter
         except Exception as e:
-            log.error(f"Failed to get status from {self.host}: {e}")
+            log.error("Moonraker status failed (%s)", type(e).__name__)
             status.state = MoonrakerState.DISCONNECTED
             status.internal_state = "OFFLINE"
         return status
@@ -719,16 +721,19 @@ class MoonrakerPrinter:
     
     def _get(self, path: str, timeout: int = 5, *, include_peer=False):
         from core.itar import ItarOutboundBlocked
+        self.last_failure = None
         try:
             return self._read_json(path, timeout, include_peer=include_peer)
-        except (DeviceDestinationBlocked, ItarOutboundBlocked):
+        except (DeviceDestinationBlocked, ItarOutboundBlocked) as exc:
+            self.last_failure = reason_for_exception(exc)
             # Discovery distinguishes a policy refusal from an offline printer.
             if path == "/server/webcams/list":
                 raise
         except HTTPError as exc:
+            self.last_failure = reason_for_http_status(exc.code)
             exc.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.last_failure = reason_for_exception(exc.reason if isinstance(exc, URLError) else exc)
         log.warning("Moonraker request failed")
         return None
 

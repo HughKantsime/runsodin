@@ -49,6 +49,7 @@ class Raise3DPrinter:
         self._password = api_key
         self._token = None
         self._dual = False
+        self.last_failure = None
 
     def _get(self, path, params, reads=None):
         from core.itar import enforce_request_destination
@@ -151,9 +152,11 @@ class Raise3DPrinter:
 
     def get_system(self):
         self._dual = False
+        self.last_failure = None
         try:
             return self._system()
-        except _Failure:
+        except _Failure as exc:
+            self.last_failure = exc.reason
             return None
 
     def get_diagnostics(self):
@@ -189,6 +192,7 @@ class Raise3DPrinter:
 
     def get_status(self):
         running = None
+        self.last_failure = None
         try:
             running = self._read("/printer/runningstatus")
             return parse_status(
@@ -197,6 +201,7 @@ class Raise3DPrinter:
                 self._temperature("/printer/nozzle2") if self._dual else None,
             )
         except _Failure as exc:
+            self.last_failure = exc.reason
             if exc.reason == NOT_THIS_TYPE or (running is not None and exc.reason != AUTH):
                 return Raise3DStatus(state=Raise3DState.UNKNOWN, internal_state="UNKNOWN")
             return Raise3DStatus()

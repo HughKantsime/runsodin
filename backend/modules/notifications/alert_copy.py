@@ -69,7 +69,7 @@ def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
         if metadata.get('running'):
             message += " The print may still be running. ODIN cannot see its progress."
         if issue == "auth":
-            message += " The printer refused ODIN's sign-in. Check the access code."
+            message += " The printer refused ODIN's sign-in. Check its access code or API key in ODIN."
         elif issue == "no_free_slot":
             message += " The printer has no free connection for ODIN."
         return f"{name} stopped reporting", message, metadata

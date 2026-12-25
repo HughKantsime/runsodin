@@ -164,7 +164,7 @@ def test_patch_clears_only_on_connection_changes(client, printer, change):
 
 
 @pytest.mark.parametrize("reason, advice", [
-    (AUTH, "The printer refused ODIN's sign-in. Check the access code."),
+    (AUTH, "The printer refused ODIN's sign-in. Check its access code or API key in ODIN."),
     ("no_free_slot", "The printer has no free connection for ODIN."),
 ])
 def test_offline_alert_advice(farm, local_lock, reason, advice):
