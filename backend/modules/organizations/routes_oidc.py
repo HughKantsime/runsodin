@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, parse_qs
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from core.remote_access import session_cookie_secure
+from core.remote_access import cookie_clear_secure, cookie_flags, session_cookie_secure
 from fastapi import APIRouter, Depends, HTTPException, Request
 from license_manager import feature_gate, get_license, require_feature
 from sqlalchemy import text
@@ -78,7 +78,7 @@ def _binding_cookie_paths(request: Request) -> list[str]:
 
 def _delete_binding_cookies(response, request: Request) -> None:
     for path in _binding_cookie_paths(request):
-        response.delete_cookie(OIDC_BINDING_COOKIE, path=path, secure=session_cookie_secure(request, _settings))
+        response.delete_cookie(OIDC_BINDING_COOKIE, path=path, secure=cookie_clear_secure(request))
 
 
 def _resolve_oidc_user(
@@ -512,7 +512,7 @@ async def _oidc_exchange_code(body: dict, request: Request, db: Session = Depend
     resp = JSONResponse({"access_token": access_token, "token_type": "bearer"})
     _delete_binding_cookies(resp, request)
     resp.set_cookie(key="session", value=access_token, httponly=True,
-                    secure=session_cookie_secure(request, _settings), samesite=_settings.cookie_samesite,
+                    **cookie_flags(request, _settings, _settings.cookie_samesite),
                     path="/", max_age=86400)
     return resp
 

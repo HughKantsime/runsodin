@@ -12,7 +12,7 @@ from core.config import settings
 from core.errors import OdinError
 from core.db import get_db
 from core.rate_limit import limiter
-from core.remote_access import session_cookie_secure
+from core.remote_access import cookie_clear_secure, cookie_flags
 from license_manager import feature_gate
 from modules.organizations import education_roster_store as store, education_roster_providers as provider
 from modules.organizations.routes_education_roster import private
@@ -60,8 +60,9 @@ def begin(db, connection, request, *, actor_id=None, login_hint=None, message_hi
     db.commit()
     response = JSONResponse({'authorization_url': url}) if actor_id else RedirectResponse(url, status_code=302)
     response.headers['Cache-Control'] = 'private, no-store'
-    response.set_cookie(COOKIE, oidc_state_binding(state), httponly=True, secure=session_cookie_secure(request, settings),
-                        samesite='lax' if connection['provider'] == 'google' else 'none', path='/api', max_age=600)
+    samesite = 'lax' if connection['provider'] == 'google' else 'none'
+    response.set_cookie(COOKIE, oidc_state_binding(state), httponly=True, path='/api', max_age=600,
+                        **cookie_flags(request, settings, samesite))
     return response
 
 
@@ -260,6 +261,6 @@ async def exchange(connection_id: str, body: dict, request: Request, db: Session
     db.commit()
     request.cookies[OIDC_BINDING_COOKIE] = binding
     response = await _oidc_exchange_code({'code': internal}, request, db, audit_method='classroom_' + connection['provider'])
-    response.delete_cookie(COOKIE, path='/api', secure=session_cookie_secure(request, settings))
+    response.delete_cookie(COOKIE, path='/api', secure=cookie_clear_secure(request))
     response.headers['Cache-Control'] = 'private, no-store'
     return response

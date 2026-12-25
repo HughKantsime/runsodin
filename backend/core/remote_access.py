@@ -122,17 +122,31 @@ def cors_origins(settings):
     return list(dict.fromkeys(origins))
 
 
+def _cookie_https_hint(request) -> bool:
+    # Use these hints only for the Secure flag on cookies this response sets
+    # or clears. Forging them can only make the sender's own cookie Secure. Never
+    # use these hints for identity, scheme, redirects, allowlists or audit.
+    proto = request.headers.get("x-forwarded-proto", "").partition(",")[0]
+    return proto.strip().lower() == "https" or request.headers.get("origin", "").lower().startswith("https://")
+
+
 def session_cookie_secure(request, settings) -> bool:
     if request.url.scheme == "https" or settings.cookie_secure is True:
         return True
     if settings.cookie_secure is False:
         return False
+    return _cookie_https_hint(request)
 
-    # AUTO uses these hints only for the Secure flag on cookies this response sets
-    # or clears. Forging them can only make the sender's own cookie Secure. Never
-    # use these hints for identity, scheme, redirects, allowlists or audit.
-    proto = request.headers.get("x-forwarded-proto", "").partition(",")[0]
-    return proto.strip().lower() == "https" or request.headers.get("origin", "").lower().startswith("https://")
+
+def cookie_flags(request, settings, samesite: str) -> dict:
+    # Browsers reject SameSite=None without Secure, even on plain HTTP.
+    secure = samesite.lower() == "none" or session_cookie_secure(request, settings)
+    return {"samesite": samesite, "secure": secure}
+
+
+def cookie_clear_secure(request) -> bool:
+    # A browser on plain HTTP ignores a deletion marked Secure.
+    return request.url.scheme == "https" or _cookie_https_hint(request)
 
 
 class TrustedProxySchemeMiddleware:

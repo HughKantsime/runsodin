@@ -39,8 +39,9 @@ services:
       - ODIN_TAILNET_IP=${ODIN_TAILNET_IP:-}
       # Empty trusts no proxy. With the tailscale profile, set this to tailscale.
       - ODIN_TRUSTED_PROXIES=${ODIN_TRUSTED_PROXIES:-}
-      # Secure cookies — empty = on HTTPS, including behind your own HTTPS proxy, false = never on plain HTTP, true = always.
-      - COOKIE_SECURE=${COOKIE_SECURE:-}
+      # Secure cookies: leave unset for Secure on HTTPS only. Behind your own HTTPS proxy that does not send
+      # X-Forwarded-Proto: https, set COOKIE_SECURE=true in .env. COOKIE_SECURE=false never marks them on plain HTTP.
+      - COOKIE_SECURE
       - TRUSTED_HOSTS=${TRUSTED_HOSTS:-*}
       # Set to your server's LAN IP for camera streaming (or configure in Settings > Network)
       - ODIN_HOST_IP=${ODIN_HOST_IP:-}

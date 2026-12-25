@@ -185,15 +185,20 @@ Leave `COOKIE_SECURE` unset or empty to sign in over plain HTTP on your local
 network and HTTPS through Tailscale. ODIN marks sign-in cookies Secure on HTTPS,
 including HTTPS reported by a trusted proxy. This applies to password,
 MFA and OIDC sign-in, including the OIDC binding cookie.
+The classroom sign-in binding cookie always needs HTTPS for providers other than Google.
 
-With `COOKIE_SECURE` unset or empty, ODIN also marks cookies Secure when
-the first `X-Forwarded-Proto` value is `https` or the `Origin` header starts
-with `https://`. This keeps cookies Secure behind your own HTTPS proxy without
-listing it in `ODIN_TRUSTED_PROXIES`. These hints affect only the cookie flag.
+Behind your own HTTPS proxy, leaving `COOKIE_SECURE` unset keeps cookies Secure
+on every request only if the proxy sends `X-Forwarded-Proto: https` (most do).
+Otherwise, set `COOKIE_SECURE=true`. You do not need to list the proxy in
+`ODIN_TRUSTED_PROXIES` for this. ODIN checks the first `X-Forwarded-Proto` value
+and also accepts an `Origin` starting with `https://`, but browsers do not send
+`Origin` on every request. These hints affect only the cookie flag.
 
-Set `COOKIE_SECURE=true` to always mark cookies Secure. With `COOKIE_SECURE=false`,
-ODIN ignores these hints and marks cookies Secure only on direct HTTPS or
-HTTPS reported by a trusted proxy.
+Set `COOKIE_SECURE=true` to always mark new cookies Secure. With `COOKIE_SECURE=false`,
+ODIN ignores these hints when setting cookies and marks them Secure only on direct
+HTTPS or HTTPS reported by a trusted proxy. Cookies with `SameSite=None` always
+require Secure. When clearing cookies, ODIN checks the connection and the HTTPS
+hints regardless of this setting.
 Use `COOKIE_SAMESITE=lax` for cross-origin OIDC where needed.
 
 Older installation Compose files that default to `COOKIE_SECURE=true` still pass

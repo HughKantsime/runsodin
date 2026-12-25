@@ -47,8 +47,9 @@ services:
       
       # CORS — add your domain/IP if accessing remotely
       - CORS_ORIGINS=http://localhost:8000,http://localhost:3000
-      # Secure cookies — empty = on HTTPS, including behind your own HTTPS proxy, false = never on plain HTTP, true = always.
-      - COOKIE_SECURE=${COOKIE_SECURE:-}
+      # Secure cookies: leave unset for Secure on HTTPS only. Behind your own HTTPS proxy that does not send
+      # X-Forwarded-Proto: https, set COOKIE_SECURE=true in .env. COOKIE_SECURE=false never marks them on plain HTTP.
+      - COOKIE_SECURE
       - TRUSTED_HOSTS=${TRUSTED_HOSTS:-*}
       
       # Host IP for WebRTC ICE candidates (REQUIRED for camera streaming).
