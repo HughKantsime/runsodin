@@ -161,7 +161,7 @@ export default function PrinterDetail() {
       )}
       {skipOpen && <SkipObjectsDialog key={printer.id} printerId={printer.id} onClose={() => setSkipOpen(false)} />}
 
-      {!foundry && connectionHelp}
+      {!foundry && connectionHelp && <div className="mb-3">{connectionHelp}</div>}
       <DetailPresentation foundry={foundry}>
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
