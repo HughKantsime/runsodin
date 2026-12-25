@@ -52,7 +52,88 @@ def check_match(db, job, expected):
     rows = db.execute(text("SELECT details FROM audit_logs WHERE action='job.library_name_matched' "
                            "AND entity_type='job' AND entity_id=:id"), {'id': job}).scalars().all()
     assert [json.loads(row) if isinstance(row, str) else row for row in rows] == (
-        [] if expected is None else [{'job_id': job, 'file_id': expected, 'how': 'name'}])
+        [] if expected is None else [{'job_id': job, 'how': 'name'}])
+
+
+@pytest.fixture
+def candidate_ids(review_db, monkeypatch):
+    """Observe rows returned by SQL before Python checks exact stems."""
+    execute = review_db.execute
+    lookups = []
+
+    def capture(statement, *args, **kwargs):
+        result = execute(statement, *args, **kwargs)
+        if 'SELECT f.id,f.filename,f.original_filename' in str(statement):
+            frozen = result.freeze()
+            lookups.append([row[0] for row in frozen.data])
+            return frozen()
+        return result
+
+    monkeypatch.setattr(review_db, 'execute', capture)
+    return lookups
+
+
+@both
+def test_only_stem_candidates_reach_python(review_db, candidate_ids):
+    db = review_db
+    for i in range(100, 700):
+        add_file(db, i, f'[PETG] + Pièce {i}.3mf')
+    add_file(db, 700, 'Bracket.3mf')
+    job = end(db, 'BRACKET.gcode')
+    assert candidate_ids == [[700]]
+    check_match(db, job, 700)
+
+
+@both
+def test_nested_names_and_literal_like_characters(review_db, candidate_ids):
+    db = review_db
+    add_file(db, 21, 'parts/Bracket.gcode')
+    add_file(db, 22, 'stored.3mf', original='parts/Écrou_50%!.3mf')
+    add_file(db, 23, 'ÉcrouX50%!.3mf')
+    add_file(db, 24, 'Écrou_500!.3mf')
+    add_file(db, 25, 'Écrou_50%.3mf')
+    add_file(db, 26, 'Acrou_50%!.3mf')
+    bracket = end(db, 'bracket.3mf')
+    nut = end(db, 'ÉCROU_50%!.gcode')
+    assert candidate_ids == [[21], [22, 26]]
+    check_match(db, bracket, 21)
+    check_match(db, nut, 22)
+
+
+@both
+def test_too_many_candidates_skip_match_once(review_db, candidate_ids, caplog):
+    db = review_db
+    add_file(db, 21, 'Bracket.3mf')
+    for i in range(100, 599):
+        add_file(db, i, f'Bracket spare {i}.3mf')
+    check_match(db, end(db, 'bracket.gcode'), 21)
+    add_file(db, 599, 'Bracket spare 599.3mf')
+    add_file(db, 600, 'Bracket spare 600.3mf')
+    with caplog.at_level('WARNING', logger='core.observed_jobs'):
+        job = end(db, 'BRACKET.gcode', 'Printer title')
+    assert candidate_ids == [[21, *range(100, 599)], [21, *range(100, 600)]]
+    check_match(db, job, None)
+    assert [r.message for r in caplog.records if r.name == 'core.observed_jobs'] == [
+        f'Skipped library name match for job {job}: 501 candidates']
+
+
+@both
+def test_audit_does_not_identify_later_controlled_file(review_db):
+    from core.controlled_parts import allowed
+    from modules.reporting.routes.exports import list_audit_logs
+
+    db = review_db
+    add_file(db, 21, 'Bracket.3mf', original='Private part.3mf')
+    job = end(db, 'bracket.gcode')
+    mark_controlled(SimpleNamespace(db=db), 21)
+    actor = _principal(3, 'admin', org_id=None)
+    assert not allowed(db, 'file', 21, actor)
+    result = list_audit_logs(limit=50, offset=0, action='job.library_name_matched', q=None,
+                             db=db, current_user=actor)
+    row, = result['logs']
+    assert (row['entity_type'], row['entity_id']) == ('job', job)
+    assert row['details'] == {'job_id': job, 'how': 'name'}
+    assert 'Bracket' not in json.dumps(row) and 'Private part' not in json.dumps(row)
 
 
 @both
@@ -61,7 +142,9 @@ def test_distinct_files_across_both_names(review_db):
     add_file(db, 21, 'Bracket.gcode.3mf', original='bRACKET.3mf')
     check_match(db, end(db, 'folder/BRACKET.bgcode', 'Bracket'), 21)
     add_file(db, 22, 'renamed.3mf', original='folder\\Straße_50%.gcode')
-    check_match(db, end(db, 'STRASSE_50%.3mf'), 22)
+    # A length-changing fold can miss in the SQL prefilter.
+    check_match(db, end(db, 'STRASSE_50%.3mf'), None)
+    check_match(db, end(db, 'STRAßE_50%.3mf'), 22)
     check_match(db, end(db, 'bracket.gcode', 'renamed'), None)
     add_file(db, 23, 'Bracket.3mf', org=None)
     check_match(db, end(db, 'BRACKET.gcode'), None)

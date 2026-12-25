@@ -1,5 +1,6 @@
 """Identify running prints and link observed print ends to history jobs."""
 import json
+import logging
 import re
 
 from sqlalchemy import text
@@ -14,6 +15,7 @@ from core.tenancy_mode import install_has_organizations
 from core.print_attempts import bind_print_attempt, sqlalchemy_runner
 
 
+logger = logging.getLogger(__name__)
 PROVEN_END_TRIES = 3
 
 
@@ -60,42 +62,47 @@ _LIBRARY_FILE = """
 """
 
 
+def _stem_pattern(stem):
+    # One wildcard per non-ASCII character, before casefold can expand it.
+    # Length-changing folds (ß vs ss) and locale-specific database lower()
+    # can miss a match. A miss is safer than guessing.
+    escaped = stem.replace('!', '!!').replace('%', '!%').replace('_', '!_')
+    return '%' + ''.join(c.lower() if c.isascii() else '_' for c in escaped) + '%'
+
+
 def _match_library_name(db, job_id, org_id, name, filename):
     from core.controlled_parts import file_visibility
     from core.restart_questions import reserved_name
 
     stems = []
+    patterns = []
     for value, is_path in ((name, False), (filename, True)):
-        stem = filename_stem(value).casefold()
+        raw = filename_stem(value)
+        stem = raw.casefold()
         if not stem or reserved_name(value) or reserved_name(stem):
             continue
         if (is_path and value.replace('\\', '/').casefold().startswith('metadata/')
                 and re.fullmatch(r'plate_[0-9]+', stem)):
             continue
         stems.append(stem)
+        patterns.append(_stem_pattern(raw))
     if not stems:
         return
 
     # No audience membership means every controlled file (including shared
     # paths and job marks) is excluded, in the same query as the name lookup.
     visible, params = file_visibility(None, 'f.id')
-    # SQL lower() cannot reproduce Python casefold(). Keep paths and non-ASCII
-    # names for the exact check too, even for ASCII input such as STRASSE.
-    if db.dialect.name == 'sqlite':
-        unusual = 'f.filename GLOB :special OR f.original_filename GLOB :special'
-        params['special'] = '*[^a-zA-Z0-9 ._()-]*'
-    else:
-        unusual = 'f.filename ~ :special OR f.original_filename ~ :special'
-        params['special'] = '[^a-zA-Z0-9 ._()-]'
-    prefixes = [s.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%' for s in stems]
-    params.update(org=org_id, first=prefixes[0], last=prefixes[-1])
+    params.update(org=org_id, first=patterns[0], last=patterns[-1])
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed predicates and trusted file_visibility SQL, all values bound
     rows = db.execute(text('SELECT f.id,f.filename,f.original_filename ' + _LIBRARY_FILE + """
         AND (f.org_id=:org OR f.org_id IS NULL)
-        AND (lower(ltrim(f.filename)) LIKE :first ESCAPE '!' OR lower(ltrim(f.filename)) LIKE :last ESCAPE '!'
-          OR lower(ltrim(f.original_filename)) LIKE :first ESCAPE '!'
-          OR lower(ltrim(f.original_filename)) LIKE :last ESCAPE '!'
-          OR """ + unusual + ') AND (' + visible + ')'), params)
+        AND (lower(f.filename) LIKE :first ESCAPE '!' OR lower(f.filename) LIKE :last ESCAPE '!'
+          OR lower(f.original_filename) LIKE :first ESCAPE '!'
+          OR lower(f.original_filename) LIKE :last ESCAPE '!')
+        AND (""" + visible + ') ORDER BY f.id LIMIT 501'), params).all()
+    if len(rows) == 501:
+        logger.warning('Skipped library name match for job %s: %s candidates', job_id, len(rows))
+        return
     matches = [fid for fid, current, original in rows
                if any(filename_stem(value).casefold() in stems for value in (current, original))]
     if len(matches) != 1:
@@ -104,7 +111,7 @@ def _match_library_name(db, job_id, org_id, name, filename):
                {'file': matches[0], 'job': job_id})
     db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
                     "VALUES('job.library_name_matched','job',:job,:details)"),
-               {'job': job_id, 'details': json.dumps({'job_id': job_id, 'file_id': matches[0], 'how': 'name'})})
+               {'job': job_id, 'details': json.dumps({'job_id': job_id, 'how': 'name'})})
 
 
 def visible_name_match(db, file_id, actor):
