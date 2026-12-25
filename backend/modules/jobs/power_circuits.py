@@ -134,7 +134,7 @@ def load(db, now, print_plan=None, *, exclude_job=None):
     by_id, by_printer = {}, {}
     rows = db.execute(text("""
         SELECT c.id, c.name, c.limit_watts, p.printer_id, p.print_watts, j.id AS job_id,
-               j.status, j.actual_start, j.scheduled_start, j.scheduled_end,
+               CAST(j.status AS VARCHAR(20)) AS status, j.actual_start, j.scheduled_start, j.scheduled_end,
                j.duration_hours, j.quantity, m.build_time_hours, NULL AS remaining_minutes
         FROM power_circuit_printers p JOIN power_circuits c ON c.id=p.circuit_id
         LEFT JOIN jobs j ON j.printer_id=p.printer_id AND j.status IN ('scheduled','printing','paused')
