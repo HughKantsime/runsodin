@@ -62,6 +62,8 @@
   "printers.add": "Drucker hinzufügen",
   "printers.online": "Online",
   "printers.offline": "Offline",
+  "printers.offline_auth": "Offline: Anmeldung abgelehnt",
+  "printers.offline_no_free_slot": "Offline: Keine freie Verbindung",
   "printers.idle": "Im Leerlauf",
   "printers.printing": "Druckt",
   "printers.paused": "Pausiert",

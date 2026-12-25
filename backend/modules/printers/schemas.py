@@ -3,7 +3,7 @@ modules/printers/schemas.py — Pydantic schemas for the printers domain.
 """
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal, Optional, List
 from pydantic import StrictBool, StrictInt, BaseModel, Field, ConfigDict, computed_field, field_validator, field_serializer, model_serializer, model_validator
 
@@ -320,7 +320,18 @@ class AvailabilityState(BaseModel):
     until: datetime | None
 
 
+def offline_issue(value, info):
+    from core.printer_presence import is_online
+    from modules.printers.connection_reasons import ACTIONABLE_ISSUES
+    if value in ACTIONABLE_ISSUES and not is_online(
+            info.data.get("gcode_state"), info.data.get("last_seen"), datetime.now(timezone.utc)):
+        return value
+    return None
+
+
 class PrinterResponse(PrinterBase):
+    connection_issue: Optional[str] = None
+    _offline_issue = field_validator("connection_issue")(offline_issue)
     availability: AvailabilityState | None = None
     # Older edits accepted counts above the creation limit.
     slot_count: int = 4
@@ -540,6 +551,10 @@ class PrinterSummary(BaseModel):
     model: Optional[str] = None
     is_active: bool
     loaded_colors: List[str] = []
+    gcode_state: Optional[str] = Field(None, exclude=True)
+    last_seen: Optional[datetime] = Field(None, exclude=True)
+    connection_issue: Optional[str] = None
+    _offline_issue = field_validator("connection_issue")(offline_issue)
 
 
 # ============== Nozzle Lifecycle Schemas ==============

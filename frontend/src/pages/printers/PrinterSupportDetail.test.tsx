@@ -62,3 +62,12 @@ it('shows the warning without an opt-in toggle to an organization admin on the d
   expect(screen.getByRole('note')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
 })
+
+it.each([false, true])('explains a refused Bambu sign-in on the detail page (foundry=%s)', async foundry => {
+  state.foundry = foundry
+  vi.mocked(printers.get).mockResolvedValueOnce({
+    id: 9, name: 'Desk', api_type: 'bambu', gcode_state: 'OFFLINE', connection_issue: 'auth',
+  } as any)
+  mount()
+  expect(await screen.findByText('The printer answered but did not accept the credentials. Re-enter the access code exactly as the printer screen shows it.')).toBeVisible()
+})

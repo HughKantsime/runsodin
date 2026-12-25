@@ -268,6 +268,12 @@ export function formatMMSS(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+export function offlineLabel(issue: Printer['connection_issue'], t: Translate): string {
+  if (issue === 'auth') return t('printers.offline_auth')
+  if (issue === 'no_free_slot') return t('printers.offline_no_free_slot')
+  return t('printers.offline')
+}
+
 /** Check whether a printer is online based on its last_seen timestamp. */
 export function isOnline(printer: ReportedState & { last_seen?: string | null }): boolean {
   if ((printer.display_state ?? printer.gcode_state?.trim().toLowerCase()) === 'offline') return false

@@ -23,7 +23,7 @@ def through_112(engine, monkeypatch):
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'power_circuits')
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'power_circuit_printers')
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (migration.__name__, 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits') and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits', 'core.schema.migrations.119_printer_connection_issue') and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {migration.TABLE})
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, migration.TABLE)
         assert bootstrap.bootstrap_database(engine)['applied'][-2] == 'python:112-filament-corrections'
@@ -36,9 +36,9 @@ def test_fresh_upgrade_repeat(native_engine, monkeypatch, upgrade):
         through_112(native_engine, monkeypatch)
     first = bootstrap.bootstrap_database(native_engine)
     if upgrade:
-        assert first['applied'] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits']
+        assert first['applied'] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue']
     else:
-        assert first['applied'][-7:] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'orm-baseline:1']
+        assert first['applied'][-8:] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'orm-baseline:1']
     with native_engine.begin() as db:
         migration.apply(db)
         assert migration.TABLE in canonical_tables()
@@ -70,7 +70,7 @@ def test_interrupted_upgrade(native_engine, monkeypatch):
     with native_engine.connect() as db:
         assert not _recorded(db, migration.MIGRATION_ID)
         assert not inspect(db).has_table(migration.TABLE)
-    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits']
+    assert bootstrap.bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, evidence.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue']
 
 
 @both

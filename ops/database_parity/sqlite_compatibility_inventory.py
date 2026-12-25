@@ -386,6 +386,10 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "dialect-neutral",
         "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
     ),
+    "backend/modules/printers/monitors/connection_issue.py": (
+        "dialect-neutral",
+        "Connection issue updates bind qmark parameters through the monitor's shared DBAPI adapter.",
+    ),
     "backend/modules/printers/monitors/mqtt_printer.py": (
         "dialect-neutral",
         "Qmark statements execute through the dialect-aware shared DBAPI adapter",

@@ -25,6 +25,8 @@ from typing import Dict, Optional, Any
 import core.crypto as crypto
 from modules.printers.adapters.bambu import BambuPrinter
 from modules.printers.bambu_hms_bundle import prefix_from_serial
+from modules.printers.connection_reasons import reason_for_mqtt_refusal
+from modules.printers.monitors import connection_issue
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
 from core.db_compat import sql
@@ -143,6 +145,7 @@ class PrinterMonitor:
                 client_id=f"odin_{self.printer_id}_{int(time.time())}"
             )
             if self._bambu.connect():
+                connection_issue.clear(self.printer_id)
                 log.info(f"[{self.name}] Connected")
                 try:
                     self._recover_orphaned_jobs()
@@ -153,10 +156,12 @@ class PrinterMonitor:
                     raise
                 return True
             else:
+                connection_issue.record(self.printer_id, getattr(self._bambu, "connect_failure", None))
                 log.error(f"[{self.name}] Connection failed")
                 return False
         except Exception as e:
-            log.error(f"[{self.name}] Connection error: {e}")
+            connection_issue.clear(self.printer_id)
+            log.error(f"[{self.name}] Connection error: {type(e).__name__}")
             return False
 
     def _on_firmware(self, info, generation, retained):
@@ -288,6 +293,10 @@ class PrinterMonitor:
                     if generation != self._connection_generation or self._connection_retired:
                         return
                     from modules.printers.monitors.live_state import reset_mqtt
+                    # A refusal is followed by a disconnect. Only the refusal carries a reason.
+                    if item.kind == "error":
+                        code = getattr(self._v2_adapter, "connect_refusal", None)
+                        connection_issue.record(self.printer_id, reason_for_mqtt_refusal(code))
                     # Clear attention with the OFFLINE row below.
                     reset_mqtt(self, sys.modules[__name__], clear_attention=False)
                     self._transport_offline = True
@@ -312,13 +321,17 @@ class PrinterMonitor:
             access_code=self.access_code,
         )
         self._v2_adapter = BambuTelemetryAdapter(config, emitter=emit)
+        started = False
         try:
             self._v2_adapter.start()
-            log.info(f"[{self.name}] Connected (V2)")
+            started = True
+            log.info(f"[{self.name}] Monitor started (V2)")
             self._recover_orphaned_jobs()
             return True
         except Exception as e:
-            log.error(f"[{self.name}] V2 connection error: {e}")
+            if not started:
+                connection_issue.clear(self.printer_id)
+            log.error(f"[{self.name}] V2 connection error: {type(e).__name__}")
             # The caller discards this monitor; a started session must not keep
             # holding one of the printer's MQTT slots (same as the legacy path).
             adapter, self._v2_adapter = self._v2_adapter, None
@@ -588,6 +601,12 @@ class PrinterMonitor:
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return False
+            # V2 only calls here on success. Legacy also calls on disconnect
+            # and refusal, including Paho retries after connect() has returned.
+            if self._bambu is None or self._bambu._connected:
+                connection_issue.clear(self.printer_id)
+            elif self._bambu.connect_failure:
+                connection_issue.record(self.printer_id, self._bambu.connect_failure)
             self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])

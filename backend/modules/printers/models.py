@@ -130,6 +130,10 @@ class Printer(Base):
     bed_clear_minutes = Column(Integer, nullable=True)
     wait_for_plate_clear = Column(Boolean, nullable=False, server_default=false())
     ams_reported_units = Column(Text)
+    # Migration 107 added this in SQL. Keep its position on fresh installs too.
+    plug_energy_source = Column(String(255))
+    connection_issue = Column(String(32))
+    connection_issue_at = Column(TIMESTAMP)
 
     filament_slots = relationship("FilamentSlot", back_populates="printer", cascade="all, delete-orphan", order_by="FilamentSlot.slot_number")
     jobs = relationship("Job", back_populates="printer", passive_deletes=True)

@@ -35,7 +35,7 @@ import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import PauseCause from './PauseCause'
 import { displayName } from '../../utils/displayName'
-import { isOnline, isActivePrintState, isPausedState, filamentSlotGroup, isRackPrinter, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
+import { isOnline, offlineLabel, isActivePrintState, isPausedState, filamentSlotGroup, isRackPrinter, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
 import { Button, SpoolRing } from '../ui'
 import { usePlatePicture } from '../../hooks/usePlatePicture'
 
@@ -408,7 +408,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
                       data-testid="printer-status"
                       className={stateError ? "text-[var(--status-failed)]" : online ? "text-[var(--status-completed)]" : "text-[var(--brand-text-muted)]"}
                     >
-                      {stateError ? t('common.error') : online ? t('printers.online') : t('printers.offline')}
+                      {stateError ? t('common.error') : online ? t('printers.online') : offlineLabel(printer.connection_issue, t)}
                     </span>
                   </div>
                 } />

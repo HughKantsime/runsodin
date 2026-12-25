@@ -15,7 +15,7 @@ migration = import_module('core.schema.migrations.105_pctg')
 def test_sqlite_validates_without_writing(engine):
     assert migration.CURRENT == tuple(member.value for member in FilamentType)
     first = bootstrap_database(engine)
-    assert first['applied'][-15:] == [migration.MIGRATION_ID, 'python:106-printer-availability', 'python:107-plug-energy-source', 'python:108-system-alert-type', 'python:109-printer-pause-log', 'python:110-slot-reports', 'python:111-traceability-fields', 'python:112-filament-corrections', 'python:113-plate-plans', 'python:114-ams-evidence-v2', 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'orm-baseline:1']
+    assert first['applied'][-16:] == [migration.MIGRATION_ID, 'python:106-printer-availability', 'python:107-plug-energy-source', 'python:108-system-alert-type', 'python:109-printer-pause-log', 'python:110-slot-reports', 'python:111-traceability-fields', 'python:112-filament-corrections', 'python:113-plate-plans', 'python:114-ams-evidence-v2', 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'orm-baseline:1']
     second = bootstrap_database(engine)
     assert second['applied'] == [] and second['schema_fingerprint'] == first['schema_fingerprint']
     with engine.begin() as db:

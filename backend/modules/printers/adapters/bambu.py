@@ -555,6 +555,7 @@ class BambuPrinter:
         if client is not self._client:
             return  # an abandoned client's late CONNACK
         if rc == 0:
+            self.connect_failure = None
             self._status.printer_type = ""  # Model evidence belongs to this MQTT connection.
             self._model_fresh = self._status.ams_model_fresh = False
             self._connected = True
@@ -570,6 +571,8 @@ class BambuPrinter:
             self.connect_failure = reason_for_mqtt_refusal(rc)
             self.connect_detail = f'MQTT CONNACK {rc}'
             self._status.state = PrinterState.OFFLINE
+            if self.on_connection_change:
+                self.on_connection_change()
     
     def _on_disconnect(self, client, userdata, rc):
         """MQTT disconnect callback."""
