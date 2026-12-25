@@ -13,6 +13,7 @@ One reason per job, the first that applies:
     printer_reserved        all candidates conflict with a reservation
     outside_available_hours a later opening can fit the job
     longer_than_available_hours  no candidate has a long enough window
+    circuit_limit           the assigned or pinned printer would exceed its circuit limit now
     plate_clear             waiting for the printer plate to be cleared
     dispatch_refused        the last dispatch attempt was refused (detail: the refusal in plain words)
     quiet_hours             scheduled to start after the quiet hours that are in force now (until: their end)
@@ -206,7 +207,9 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
     reservations = calendar.windows(db, printer_ids, now)
     members = calendar.memberships(db, undecided) if reservations else {}
     schedules = printer_availability.load(db, printer_ids, now, now)
-    if schedules and active_printers is None and any(may_lack_a_printer(job) for job in undecided):
+    from modules.jobs import power_circuits
+    circuits = power_circuits.live(db) if any(destinations.values()) else {}
+    if (schedules or circuits) and active_printers is None and any(may_lack_a_printer(job) for job in undecided):
         from modules.printers.models import Printer
         active_printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
         readable.update(p.id for p in active_printers if visible(p))
@@ -291,6 +294,10 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
             job.waiting_reason = reason
         elif reason := calendar_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
+        elif (circuit := circuits.get(destinations[job.id])) and circuit.refusal(destinations[job.id]):
+            job.waiting_reason = {"code": "circuit_limit"}
+            if destinations[job.id] in readable:
+                job.waiting_reason.update(circuit_name=circuit.name)
         elif job.id in plate_wait:
             printer = assigned[job.printer_id]
             name = (printer.nickname or printer.name) if visible(printer) else "the printer"

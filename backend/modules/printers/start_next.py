@@ -110,8 +110,6 @@ def start(db, printer, user, data, *, background=False):
     record = {'actor': principal(user), 'printer_id': printer_id, 'job_id': data.suggested_job_id,
               'fingerprint': data.suggestion_fingerprint, 'attestation': data.attestation or 'owner_in_app',
               'result': {'success': False, 'state': 'preparing', 'job_id': data.suggested_job_id, 'request_id': str(data.request_id)}}
-    if suggestion.get('availability_notice'):
-        record['result']['availability_notice'] = suggestion['availability_notice']
     from core.audit_actor_handoff import capture_request_actor
     actor = capture_request_actor(db) if background else None
     facts = admission_facts(db, data.suggested_job_id, printer_id)
@@ -128,7 +126,7 @@ def start(db, printer, user, data, *, background=False):
     db.rollback()
     engine = db.get_bind()
     from core.order_production import prepare_job_write, reconcile_job_write
-    from modules.jobs.services import lock_booking_job, lock_booking_printer, sqlite_writer
+    from modules.jobs.services import lock_booking_job, lock_booking_printer, power_circuits, sqlite_writer
     with engine.begin() as conn, Session(bind=conn) as claim_db:
         # On SQLite, replay and parent linkage must see the last committed writer.
         sqlite_writer(claim_db)
@@ -136,6 +134,7 @@ def start(db, printer, user, data, *, background=False):
         if prior is not None:
             return replay(prior, user, printer_id)
         parents = prepare_job_write(claim_db, [data.suggested_job_id], {'printer_id': printer_id})
+        power_circuits.lock(claim_db, [printer_id])
         locked_printer = lock_booking_printer(claim_db, printer_id)
         # Another request may have committed the key while we waited.
         prior = load(conn, key)
@@ -149,6 +148,8 @@ def start(db, printer, user, data, *, background=False):
         guard = 'start_next_claim:' + hashlib.sha256(f'{printer_id}:{data.suggestion_fingerprint}'.encode()).hexdigest()
         if not insert(conn, guard, {'request_id': str(data.request_id)}):
             raise HTTPException(409, {'message': 'This suggestion already has a start request.', 'suggestion': suggestion})
+        record['result'].update(availability_notice=suggestion.get('availability_notice'),
+                                power_notice=power_circuits.notice(conn, printer_id))
         if not insert(conn, key, record):
             return replay(load(conn, key), user, printer_id)
         if job is None or getattr(job.status, 'value', job.status) != 'pending' or job.hold or job.printer_id not in (None, printer_id):
@@ -201,8 +202,9 @@ def _finish(db, printer_id, user, data, key, record, guard):
             success, message = dispatch_job(printer_id, data.suggested_job_id)
         result = {'success': success, 'message': message, 'job_id': data.suggested_job_id,
                   'request_id': str(data.request_id), 'state': 'dispatched' if success else 'refused'}
-        if success and record['result'].get('availability_notice'):
-            result['availability_notice'] = record['result']['availability_notice']
+        if success:
+            result.update(availability_notice=record['result'].get('availability_notice'),
+                          power_notice=record['result'].get('power_notice'))
         if not success and refusal.get('code'):
             result['code'] = refusal['code']
     except Exception:

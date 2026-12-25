@@ -155,20 +155,35 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
         if refusal:
             dispatch._notify_start_outcome(job, 'gate_refused', gate_refusal=refusal, message=refusal.detail)
             return False, f'{refusal.code}: {refusal.detail}'
+    from modules.jobs.services import power_circuits
+    from modules.printers.dispatch_background import attempt_token
     from modules.printers.idle_start import IdleAttempt
     source = dispatch._automatic.get()
     idle_start = isinstance(source, IdleAttempt)
     if source:
+        with engine.connect() as conn:
+            if blocked := power_circuits.start_refusal(conn, job['printer_id']):
+                return False, dispatch.PowerWait(blocked.message)
+        # If another printer fills the circuit before the locked check, the
+        # committed start still costs one stagger gap.
         from core.auto_start_gap import record_start
         if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"],
                             after_plate_clear=idle_start or source == "plate_clear",
                             idle_start=idle_start):
             return False, dispatch.StaggeredStart("Waiting for a staggered start")
-    from modules.printers.dispatch_background import attempt_token
+
+    def before_claim(conn):
+        # Preparing is itself live load. Check and publish it in one transaction,
+        # before staging or network I/O, then check again at adapter entry.
+        power_circuits.lock(conn, [job['printer_id']])
+        if source and (blocked := power_circuits.start_refusal(conn, job['printer_id'])):
+            return dispatch.PowerWait(blocked.message)
+
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
-        identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds)
+        identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds,
+        before_claim=before_claim)
     if claim.status!='acquired':
-        return False,'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying'
+        return False,claim.reason or 'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying'
     provider=reservation=None
     adapter_called=False
     ownership_lost=False
@@ -351,7 +366,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                     held = True
                             if held:
                                 no_command = False
-                            if derived and (result[0] or not rack_options):
+                            if derived and (result[0] or not rack_options) and not isinstance(result[1], dispatch.PowerWait):
                                 result = (result[0], result[1] + '; AMS mapping derived from verified file source')
                             if filament.warning and result[0] is True:
                                 result = (result[0], result[1] + '; ' + filament.warning)

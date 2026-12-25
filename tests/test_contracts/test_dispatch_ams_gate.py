@@ -3,6 +3,7 @@ import hashlib
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 import pytest
 from sqlalchemy import text
 from modules.printers.nozzle_capability import installed_nozzles
@@ -115,18 +116,53 @@ def test_post_upload_gate_rechecks_same_attempt_after_read(setup, monkeypatch, c
         assert conn.execute(text('SELECT state FROM printer_dispatch_claims')).scalar_one() in ('adapter_entered', 'uncertain')
 
 
+def observe_power_wait(monkeypatch):
+    """Keep the real AMS, capability and outer gates so their stored refusals can be checked."""
+    from modules.printers import dispatch_capability_gate as capability
+    gates, attempts = [], []
+    create_capability = capability.create_capability_gate
+    run = dispatch._run_admitted_dispatch
+
+    def capture_gates(**kwargs):
+        checked = create_capability(**kwargs)
+        if kwargs.get('previous') is not None:  # Skip preflight.
+            gates.extend((kwargs['previous'], checked))
+        return checked
+
+    def capture_attempt(*args, **kwargs):
+        result = run(*args, **kwargs)
+        attempts.append((result, kwargs['before_start']))
+        return result
+
+    monkeypatch.setattr(capability, 'create_capability_gate', capture_gates)
+    monkeypatch.setattr(dispatch, '_run_admitted_dispatch', capture_attempt)
+    return gates, attempts
+
+
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('material_matches', [True, False])
+@pytest.mark.parametrize('material_matches,power_wait', [(True, None), (False, None), (True, 'read'), (True, 'command')])
 def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_path, monkeypatch,
-                                                               protocol, material_matches, caplog):
+                                                               protocol, material_matches, power_wait, caplog, tier_license):
     from tests.test_contracts.dispatch_test_support import configure_dispatch
     from modules.printers import dispatch_ams_gate as gate
     from modules.printers.telemetry import feature_flag
-    notify = dispatch._notify_start_outcome
+    from core import job_timeline
+    notify = Mock(wraps=dispatch._notify_start_outcome)
+    ws = dispatch._ws
     engine, path = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='bambu')
     monkeypatch.setattr(dispatch, '_notify_start_outcome', notify)
+    if power_wait:
+        from modules.printers import quiet_dispatch
+        from tests.test_contracts.test_power_circuits import NOTICE, create, outside
+        tier_license("pro")
+        create(review_db, ids=(59, 9))
+        monkeypatch.setenv("AUTO_DISPATCH", "true")
+        gates, attempts = observe_power_wait(monkeypatch)
     ws_events = []
-    monkeypatch.setattr(dispatch, '_ws', lambda *args: ws_events.append(args))
+    timeline = []
+    monkeypatch.setattr(job_timeline, 'enqueue', timeline.append)
+    monkeypatch.setattr(dispatch, '_ws', ws)
+    monkeypatch.setattr(dispatch, '_ws_push', lambda name, data: ws_events.append(data))
     from core.base import AlertType
     from modules.notifications.models import AlertPreference
     from modules.notifications import alert_dispatcher
@@ -137,6 +173,8 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
     source = Path(__file__).parents[1] / 'fixtures/telemetry/a1-petg-source-sanitized.3mf'
     payload = source.read_bytes(); path.write_bytes(payload)
     with engine.begin() as conn:
+        if power_wait:
+            conn.execute(text("UPDATE jobs SET status='completed' WHERE id=54"))
         conn.execute(text("UPDATE jobs SET payload_sha256=:sha,ams_mapping='[0]' WHERE id=53"),
                      {'sha': hashlib.sha256(payload).hexdigest()})
         conn.execute(text("UPDATE print_files SET filaments_json='[{\"slot\": 1,\"type\":\"PETG\"}]' WHERE id=52"))
@@ -148,6 +186,8 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
     events = []
     def acquired(config, **options):
         events.append('fresh_read')
+        if power_wait == 'read' and events.count('upload') == 1:
+            outside(review_db, printer=9)
         assert events[0] == 'upload'
         assert engine.pool.checkedout() == 0
         snapshot = RawAMSSnapshot(options['operation_id'], 'c'*32, 1, time.monotonic(),
@@ -160,6 +200,10 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
         events.append('upload')
         assert Path(staged) != path and Path(staged).read_bytes() == payload
         return True
+    def connect():
+        if power_wait == 'command' and events.count('upload') == 1:
+            outside(review_db, printer=9)
+        return True
     def started(*args, **options):
         events.append('start')
         assert options['ams_mapping'] == [0]
@@ -168,31 +212,65 @@ def test_actual_dispatch_upload_read_and_single_start_sequence(review_db, tmp_pa
     if protocol == 'legacy':
         from modules.printers.adapters import bambu
         monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kwargs: SimpleNamespace(
-            upload_file=uploaded, connect=lambda: True, start_print=started,
+            upload_file=uploaded, connect=connect, start_print=started,
             disconnect=lambda: events.append('cleanup')))
     else:
         from modules.printers.telemetry.bambu import ftp_upload, session
         monkeypatch.setattr(ftp_upload, 'upload_file', lambda host, code, staged, remote: uploaded(staged, remote))
         monkeypatch.setattr(session, 'BambuCommandAdapter', lambda config:SimpleNamespace(
-            start=lambda:None, is_connected=lambda:True, start_print=started, stop=lambda:None))
-    result = dispatch.dispatch_job(59, 53)
-    assert result[0] is material_matches, result
+            start=connect, is_connected=lambda:True, start_print=started, stop=lambda:None))
+    if power_wait:
+        quiet_dispatch.dispatch_after_idle(59)
+        (result, outer), = attempts
+    else:
+        result = dispatch.dispatch_job(59, 53)
+    started_print = material_matches and not power_wait
+    assert result[0] is started_print, result
+    if power_wait:
+        assert result == (False, NOTICE) and isinstance(result[1], dispatch.PowerWait)
+        ams_gate, capability_gate = gates
+        assert outer.clean_no_start is True
+        for checked in (ams_gate, capability_gate, outer):
+            assert checked.refusal.code == 'circuit_limit'
+            assert checked.refusal.detail is result[1]
+        notify.assert_not_called()
+        assert not any(e['kind'] in ('dispatch_failed', 'gate_refused') for e in timeline)
+        assert not any(e['status'] == 'failed' for e in ws_events)
+        assert ws_events[-1] == {'job_id': 53, 'status': 'busy', 'message': NOTICE}
+        assert type(ws_events[-1]['message']) is str
+        assert 'Post-upload gate refused' not in caplog.text and 'Auto-dispatch failed' not in caplog.text
+        marker = text("SELECT COUNT(*) FROM system_config WHERE key='quiet-dispatch:59'")
+        with engine.connect() as conn:
+            assert conn.scalar(marker) == 1
+            assert not conn.scalar(text("SELECT COUNT(*) FROM alerts WHERE job_id=53"))
+            assert conn.execute(text("SELECT actual_start,fail_reason,fail_notes FROM jobs WHERE id=53")).one() == (
+                None, None, None)
     if not material_matches:
         import json
         assert 'material_mismatch' in result[1]
         assert result[1].startswith('Post-upload printer and AMS checks refused print start')
-        assert any(event[1] == 'failed' and 'material_mismatch' in event[2] for event in ws_events)
+        assert any(e['status'] == 'failed' and 'material_mismatch' in e['message'] for e in ws_events)
         alert = review_db.execute(text("SELECT message,metadata_json FROM alerts WHERE job_id=53 AND alert_type='queue_failed_start'")).one()
         assert 'material_mismatch' in alert[0]
         assert json.loads(alert[1])['gate_refusal_code'] == 'material_mismatch'
         assert sum('Post-upload gate refused job_id=53 printer_id=59 code=material_mismatch' in r.message for r in caplog.records) == 1
     assert events[:2] == ['upload', 'fresh_read']
-    assert events.count('start') == (1 if material_matches else 0)
+    assert events.count('start') == int(started_print)
     with engine.connect() as conn:
         assert conn.execute(text('SELECT state FROM printer_dispatch_claims')).scalar_one_or_none() == (
-            'accepted' if material_matches else None)
+            'accepted' if started_print else None)
         assert conn.execute(text('SELECT status FROM jobs WHERE id=53')).scalar_one() == (
-            'printing' if material_matches else 'scheduled')
+            'printing' if started_print else 'scheduled')
+    if power_wait:
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE print_jobs SET status='completed' WHERE printer_id=9 AND status='running'"))
+        quiet_dispatch.retry_quiet_dispatches()
+        assert len(attempts) == 2
+        assert events.count('upload') == 2 and events.count('start') == 1
+        with engine.connect() as conn:
+            assert not conn.scalar(marker)
+            assert conn.scalar(text("SELECT status FROM jobs WHERE id=53")) == 'printing'
+            assert conn.scalar(text("SELECT state FROM printer_dispatch_claims WHERE job_id=53")) == 'accepted'
 
 
 

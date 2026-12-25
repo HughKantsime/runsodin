@@ -194,6 +194,10 @@ POST027_RAW_TABLES = {
     "python:114-ams-evidence-v2": {},  # Widens the existing tray check.
     "python:115-drop-folders": {},  # Two columns on api_tokens.
     "python:116-job-name-match": {},  # One column on jobs.
+    "python:118-power-circuits": {
+        "power_circuits": frozenset("id name limit_watts created_at updated_at updated_by".split()),
+        "power_circuit_printers": frozenset("printer_id circuit_id print_watts".split()),
+    },
     "python:117-restricted-print-names": {},  # Data repair only.
     "python:109-printer-pause-log": {
         "printer_pause_log": frozenset("id printer_id kind occurred_at gap_before print_job_id process".split()),

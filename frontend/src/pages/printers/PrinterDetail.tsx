@@ -19,6 +19,7 @@ import { useFoundry } from '../../hooks/themePreferences'
 import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
 import { displayName } from '../../utils/displayName'
+import { PrinterCircuit } from '../../components/admin/PowerCircuits'
 import AvailableHours from '../../components/printers/AvailableHours'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import PlannedMaintenance from '../../components/printers/PlannedMaintenance'
@@ -188,6 +189,7 @@ export default function PrinterDetail() {
       <MaintenanceBanner printerId={Number(id)} editable />
       <PlannedMaintenance printer={printer} />
       <PrinterMaintenanceHistory key={printer.id} printerId={printer.id} />
+      <PrinterCircuit printerId={Number(id)} />
       <AvailableHours key={`hours-${id}`} printerId={Number(id)} />
       {printer.plug_type === 'mqtt' && <PlugEnergyLine printerId={Number(id)} />}
       <PowerBlockerCard key={id} printerId={Number(id)} />

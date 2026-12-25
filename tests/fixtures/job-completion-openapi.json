@@ -178,6 +178,20 @@
           ],
           "title": "Availability Notice"
         },
+        "power_notice": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Power Notice"
+        },
         "job_id": {
           "anyOf": [
             {
@@ -257,6 +271,20 @@
             }
           ],
           "title": "Availability Notice"
+        },
+        "power_notice": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Power Notice"
         },
         "success": {
           "type": "boolean",

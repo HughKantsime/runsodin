@@ -49,7 +49,7 @@ def apply_due_hold(db, job, enabled, *, print_plan=None):
         job.not_before = start_for_due(db, job, print_plan=print_plan)
 
 
-def adjust_scheduled_start(db, job, previous, old_booking):
+def adjust_scheduled_start(db, job, previous, old_booking, *, locked_printer=None):
     """Refit a displaced booking and return its audit action, details, and event audience."""
     from core.base import JobStatus
 
@@ -60,7 +60,7 @@ def adjust_scheduled_start(db, job, previous, old_booking):
 
     from modules.jobs.scheduler import Scheduler, SchedulerConfig
     planner = Scheduler(SchedulerConfig.from_saved_settings(db))
-    fit = planner.find_replacement_slot(db, job, now_utc())
+    fit = planner.find_replacement_slot(db, job, now_utc(), locked_printer=locked_printer)
     if fit:
         job.scheduled_start = fit["start_time"]
         job.scheduled_end = fit["end_time"]

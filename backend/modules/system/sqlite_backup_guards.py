@@ -373,6 +373,7 @@ def validate_printer_tables(connection, columns):
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.schema import CreateIndex, CreateTable
     firmware = importlib.import_module('core.schema.migrations.103_printer_firmware')
+    power = importlib.import_module('core.schema.migrations.118_power_circuits')
     availability = importlib.import_module('core.schema.migrations.106_printer_availability')
     energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
     pauses = importlib.import_module('core.schema.migrations.109_printer_pause_log')
@@ -382,6 +383,8 @@ def validate_printer_tables(connection, columns):
         if not set(reports.COLUMNS).issubset(columns.get('filament_slots', ())):
             raise BackupValidationError('Backup has incomplete filament slot reports')
     for migration, table, description in (
+        (power, power.circuits, 'power circuits'),
+        (power, power.members, 'power circuit printers'),
         (energy, energy.readings, 'plug energy readings'),
         (pauses, pauses.observations, 'printer pause log'),
         (firmware, firmware.history, 'printer firmware history'),
@@ -397,12 +400,12 @@ def validate_printer_tables(connection, columns):
                                         (table.name,)).fetchone()
             if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
                 raise BackupValidationError(f'Backup has incomplete {description}')
-            if migration is pauses:
+            if migration in (pauses, power):
                 for expected_index in table.indexes:
                     index = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
                                                (expected_index.name,)).fetchone()
                     if not index or _normalized_schema_sql(index[0]) != _normalized_schema_sql(CreateIndex(expected_index).compile(dialect=dialect())):
-                        raise BackupValidationError('Backup has incomplete printer pause log index')
+                        raise BackupValidationError(f'Backup has incomplete {description} index')
 
 
 def validate_removal_confirmations(connection, columns):

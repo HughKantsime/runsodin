@@ -101,6 +101,7 @@ ENDPOINT_MATRIX = _ENDPOINTS_A + _ENDPOINTS_B + [
 
 def _resolve_path(path_template, test_data):
     subs = {
+        "{circuit_id}": "2147483647",
         "{destination_id}": "e1" * 16,
         "{printer_id}": str(test_data.get("printer_id", 1)),
         "{job_id}": str(test_data.get("job_id", 1)),
@@ -215,6 +216,9 @@ INTERACTIVE_ADMIN_OPERATIONS = {
 # tests/test_contracts/test_rbac_licensed_matrix.py runs the same table on Enterprise.
 LICENSE_GATED = {
     **PUBLIC_LICENSE_GATED,
+    ("POST", "/api/power-circuits"): "power_circuits",
+    ("PUT", "/api/power-circuits/{circuit_id}"): "power_circuits",
+    ("DELETE", "/api/power-circuits/{circuit_id}"): "power_circuits",
     **{(method, path): "plate_planner" for method, path, *_ in ENDPOINT_MATRIX
        if path.startswith("/api/plate-plans") or path == "/api/print-files/{file_id}/footprints"},
     **{("GET", path): "csv_export" for path in (
@@ -271,7 +275,7 @@ LICENSE_GATED = {
 }
 # Lowest tier carrying each feature (license_manager.TIERS); Enterprise carries every one.
 _TIER_ORDER = ("community", "pro", "education", "enterprise")
-FEATURE_MIN_TIER = {**{f: "pro" for f in ("plate_planner", "analytics", "branding", "email_notifications", "maintenance", "orders", "products",
+FEATURE_MIN_TIER = {**{f: "pro" for f in ("power_circuits", "plate_planner", "analytics", "branding", "email_notifications", "maintenance", "orders", "products",
                                          "permissions", "sso", "usage_reports", "webhooks", "csv_export")},
                     **{f: "education" for f in ("job_approval", "print_quotas", "user_groups", "term_retention")},
                     "audit_export": "enterprise", "audit_integrity": "enterprise", "siem_stream": "enterprise"}

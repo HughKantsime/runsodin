@@ -20,6 +20,7 @@ import { getApprovalSetting, setApprovalSetting } from '../../api'
 import { getEducationMode, setEducationMode } from '../../api'
 import { Button, Input, Switch } from '../ui'
 import FarmTimeZoneSetting from './FarmTimeZoneSetting'
+import PowerCircuits from './PowerCircuits'
 import AttendedHoursSetting from './AttendedHoursSetting'
 import { browserTimeZone, timeZoneChoices } from '../../utils/farmTime'
 
@@ -691,6 +692,8 @@ export default function GeneralTab() {
         </div>
         <MaterialRoutingSetting saved={configData?.scheduler_material_mode as string | undefined} />
       </div>
+
+      <PowerCircuits canEdit={isSuperadmin} />
 
       {/* Attended hours: when someone is at the printers */}
       <AttendedHoursSetting config={configData} />

@@ -49,3 +49,14 @@ Delegated mapping audits include the location, variation, item and variation nam
 Refused setup requests from an authenticated token record the token ID, product ID and reason in the audit log. Repeated refusals for the same token, product and reason are recorded at most once per minute.
 
 Without permission to read Square connection status, the reply includes the new or current revision and only the requested product's mapping IDs and stock tracking result. Repeating the same mapping skips the Square read, so the tracking result is unknown (`null`). A baseline reply includes its count, time and version. Sessions and tokens that can read the connection still receive the full reply.
+
+## Power circuits
+
+On Pro, Education and Enterprise, ODIN adds up the watts you enter. It does not measure the circuit and is not a breaker.
+
+- `GET /api/power-circuits` requires `read:printers`. Each circuit shows its full current load and only the printers you can see.
+- `POST /api/power-circuits` creates a circuit.
+- `PUT /api/power-circuits/{circuit_id}` replaces the circuit name, limit and entire printer list.
+- `DELETE /api/power-circuits/{circuit_id}` removes the circuit and leaves its printers in ODIN.
+
+Writes require `write:printers` and an administrator account. With organizations, only the platform administrator can make changes. For POST and PUT, send `name`, `limit_watts` and a `printers` array with `printer_id` and `print_watts` for each printer.

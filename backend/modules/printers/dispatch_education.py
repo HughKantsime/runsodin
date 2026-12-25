@@ -181,6 +181,8 @@ def _confirm_education_dispatch(provider, reservation: dict) -> dict:
 
     try:
         with Session(engine) as db:
+            from modules.jobs.services import power_circuits
+            power_circuits.lock(db, [int(reservation["printer_id"])])
             result = provider.confirm_dispatch_started(
                 db,
                 claim_id=reservation["claim_id"],

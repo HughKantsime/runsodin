@@ -467,3 +467,7 @@ Use a folder ODIN owns on the local file system of its data volume. ODIN picks u
 ## Print history names (117)
 
 `python:117-restricted-print-names` corrects names recorded from a single restricted library match on SQLite and PostgreSQL. It keeps operator edits and linked files intact. Each correction records only the job ID in the audit log. The schema, ORM baseline and backup format stay at 116.
+
+## Power circuits (118)
+
+`python:118-power-circuits` creates `power_circuits` and `power_circuit_printers` on SQLite and PostgreSQL. Circuit names are unique ignoring case. Each printer can belong to one circuit. Deleting either the printer or the circuit removes the membership. Both tables start empty and are included in backup and restore. No printer columns or ORM baseline change.

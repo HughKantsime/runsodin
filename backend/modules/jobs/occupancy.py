@@ -3,18 +3,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, text
-from sqlalchemy.engine import Row
+from sqlalchemy.engine import Connection, Row
 
 from core import printer_availability, printer_reservations as calendar
 from core.base import JobStatus
-from modules.jobs import not_before, real_print_times
+from modules.jobs import not_before, power_circuits, real_print_times
 from modules.jobs.models import Job
 from modules.printers.models import Printer
 
 
 def sqlite_writer(db):
     # pysqlite does not start a transaction for SELECT or an outer SAVEPOINT.
-    if db.get_bind().dialect.name == "sqlite" and not db.connection().connection.driver_connection.in_transaction:
+    conn = db if isinstance(db, Connection) else db.connection()
+    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
         db.execute(text("BEGIN IMMEDIATE"))
 
 
@@ -24,12 +25,20 @@ def lock_booking_job(db, job_id):
 
 
 def lock_booking_printer(db, printer_id, *, skip_locked=False):
-    # Interactive bookings wait for the printer before locking the job. The
-    # planner can already hold the job, but SKIP LOCKED never waits for our
-    # printer, so those two locks cannot form a wait cycle.
+    # Take the destination before the job. Planners skip busy destinations.
     sqlite_writer(db)
     return (db.query(Printer).filter_by(id=printer_id).populate_existing()
             .with_for_update(skip_locked=skip_locked).first())
+
+
+def lock_replacement_printer(db, printer_id):
+    """Keep a schedule edit's fast busy refusal when the planner owns the printer."""
+    printer = lock_booking_printer(db, printer_id, skip_locked=True)
+    if printer is None and db.query(Printer.id).filter_by(id=printer_id, is_active=True).first():
+        from fastapi import HTTPException
+        db.rollback()
+        raise HTTPException(409, "The schedule is being updated. Try again in a moment.")
+    return printer
 
 
 @dataclass
@@ -41,7 +50,7 @@ class Conflict:
 
 
 def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_end=None,
-                     earliest_end=None, ready_at=None, schedules=None):
+                     earliest_end=None, ready_at=None, schedules=None, circuits=None, print_start=None):
     """Check a half-open interval. A planner may extend it for setup or bed clearing."""
     start = calendar.utc(start)
     end = calendar.utc(end)
@@ -59,6 +68,12 @@ def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_e
     refused = printer_availability.refusal(schedules.get(printer_id), start, reservation_end)
     if refused:
         return Conflict(calendar.utc(refused.until) if refused.until else None)
+
+    if circuits is None:
+        circuits = power_circuits.load(db, not_before.now_utc(), exclude_job=job.id)
+    circuit = circuits.get(printer_id)
+    if circuit and (blocked := circuit.refusal(printer_id, print_start or start, reservation_end)):
+        return Conflict(blocked.until)
 
     # SQLite stores both offset-bearing text and ORM timestamps. Include ties in
     # its coarse SQL prefilter and compare exact instants below.
@@ -85,6 +100,7 @@ def booking_conflict(db, job, printer_id, start, end: datetime, *, reservation_e
 
 def immediate_booking(db, job_id, printer_id):
     """Record the interval of an operator-confirmed Education start."""
+    power_circuits.lock(db, [printer_id])
     if lock_booking_printer(db, printer_id) is None:
         return None
     job = lock_booking_job(db, job_id)
