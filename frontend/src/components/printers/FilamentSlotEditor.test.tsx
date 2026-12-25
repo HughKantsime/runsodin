@@ -76,7 +76,7 @@ it('clamps material to two lines and truncates the preset to one with full title
  const material = 'Support for PLA and PETG with a very long material name'
  const preset = 'BambuPETGVeryLongUnbrokenPresetNameForNarrowCards'
  render(<FilamentSlotEditor slot={{ ...slot, color: material, preset: `preset: ${preset}`, remaining: null }} allFilaments={[]} spools={[]} printerId={1} onSave={vi.fn()} />)
- for (const text of [material, 'Remaining unknown']) {
+ for (const text of [material, 'No spool assigned']) {
   const label = screen.getByTitle(text)
   expect(label).toHaveTextContent(text)
   expect(label).toHaveClass('line-clamp-2', 'overflow-hidden', 'w-full', 'min-w-0', '[overflow-wrap:anywhere]')

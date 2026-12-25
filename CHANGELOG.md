@@ -38,6 +38,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A tray holding filament without an assigned spool now says “No spool assigned”. When you assign a spool, you can charge earlier prints from that tray to it.
 - On a phone, the bottom bar and the More menu now hide pages your role cannot open, as the sidebar does.
 - The dashboard and Floor now show **Next visit list** only when your plan includes it.
 - The **More** menu on phones now hides Orders in Education mode and follows the same rules as the sidebar.

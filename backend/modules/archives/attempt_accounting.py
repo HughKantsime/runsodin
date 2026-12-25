@@ -604,18 +604,25 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
                     identity = state.get('hold_id', state.get('id'))
                 elif state.get('confirmation_id') and item.get('observation_state') and item['observation_state'] != state.get('id'):
                     identity = state['confirmation_id']
-            item['identity_state'] = identity
-            if identity:
+            # An unbound start can use its own observation only once confirmed.
+            # Without that evidence it remains unbound, not a pending change.
+            observation = item.get('observation_state')
+            lookup = identity
+            if not lookup and item.get('spool_id') is None and isinstance(observation, str):
+                lookup = observation
+            if lookup:
                 confirmed = execute(connection, 'SELECT c.spool_id,s.org_id FROM tray_confirmations c JOIN spools s ON s.id=c.spool_id '
                                     'JOIN filament_slots fs ON fs.id=c.slot_id WHERE c.state_id=? AND fs.printer_id=? AND fs.slot_number=?',
-                                    (identity, printer_id, item.get('slot_number'))).fetchone()
+                                    (lookup, printer_id, item.get('slot_number'))).fetchone()
                 if confirmed:
+                    identity = lookup
                     item['captured_spool_id'] = item['spool_id']
                     item['captured_spool_org_id'] = item.get('spool_org_id')
                     item['spool_id'], item['spool_org_id'] = confirmed
-                else:
+                elif identity:
                     pending.append(identity)
-            elif item.get('spool_id') is None:
+            item['identity_state'] = identity
+            if not identity and item.get('spool_id') is None:
                 pending.append(None)
         if pending:
             entries = [dict(spool_id=None, slot_number=item.get('slot_number'), identity_state=item.get('identity_state'),
