@@ -319,6 +319,16 @@ def validate_drop_folders(connection, columns):
             raise BackupValidationError('Backup has incomplete drop folder settings')
 
 
+def validate_job_name_match(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module('core.schema.migrations.116_job_name_match')
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or migration.COLUMN in columns.get('jobs', ()):
+        if not migration.sqlite_shape(connection.execute):
+            raise BackupValidationError('Backup has an invalid job name match column')
+
+
 def validate_ams_trays(connection, columns):
     from modules.system.backup_service import BackupValidationError
     migration = importlib.import_module('core.schema.migrations.114_ams_evidence_v2')

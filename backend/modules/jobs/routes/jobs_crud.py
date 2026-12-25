@@ -413,9 +413,11 @@ def get_job(
         raise HTTPException(status_code=404, detail="Job not found")
     from core.controlled_parts import assert_access
     assert_access(db, 'job', job_id, current_user)
+    from core.observed_jobs import visible_name_match
     from modules.jobs.ams_mapping import detail_view
     from modules.jobs.pinning import can_operate_move_printer, move_printer_ids
     detail = detail_view(db, job, current_user)
+    detail["name_match"] = visible_name_match(db, job.name_matched_file_id, current_user)
     if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
         detail["move_printer_ids"] = move_printer_ids(db, job, current_user)
     if manual_printer_id is not None:

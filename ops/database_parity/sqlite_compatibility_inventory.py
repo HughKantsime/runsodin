@@ -78,6 +78,7 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/core/schema/migrations/068_maintenance_intervals.py": (
         "sqlite-provider-only", "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs."),
     "backend/core/schema/migrations/051_roster_sync.py": ("sqlite-provider-only", "SQLite writer promotion is dialect guarded; PostgreSQL follows D2 temporary shape validation after retained memberships and classes."),
+    "backend/core/schema/migrations/116_job_name_match.py": ("sqlite-provider-only", "SQLite checks the nullable job column and absence of a foreign key with PRAGMA. PostgreSQL uses reflection."),
     "backend/core/schema/migrations/115_drop_folders.py": ("sqlite-provider-only", "SQLite checks the folder columns and unique index using table_xinfo and sqlite_master. PostgreSQL uses reflection and pg_indexes."),
     "backend/core/schema/migrations/114_ams_evidence_v2.py": ("sqlite-provider-only", "SQLite verifies the tray DDL, foreign keys and integrity and preserves indexes and triggers during replacement. PostgreSQL alters only the check."),
     "backend/core/schema/migrations/113_plate_plans.py": ("sqlite-provider-only", "SQLite checks the plate plan table and organization index in sqlite_master."),

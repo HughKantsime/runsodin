@@ -1,5 +1,11 @@
 # API tokens
 
+## Job details
+
+`GET /api/jobs/{job_id}` includes `name_match` when exactly one available library file matched a print started at the printer by name. ODIN did not see the file that printed. A match contains `file_id`, `file_name`, `model_id` and `model_name`. Both model fields can be `null`.
+
+The value is `null` if there was no match, the file is no longer available or you cannot view it. A token needs `read:models` access to see the match. Job lists omit this field.
+
 ## Print records
 
 With `read:jobs`, you can read `GET /api/print-jobs`, `GET /api/print-jobs/{job_id}` and `GET /api/print-jobs/unlinked`. Each visible print record includes two fields for pauses. The elapsed time in `duration_minutes` on the list and detail routes still includes pauses.

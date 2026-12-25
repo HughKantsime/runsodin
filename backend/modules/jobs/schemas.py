@@ -326,7 +326,16 @@ class FilePrintRecord(PrintCounts):
     on_this_printer: Optional[PrintCounts]
 
 
+class LibraryNameMatch(BaseModel):
+    file_id: int
+    file_name: str
+    model_id: Optional[int]
+    model_name: Optional[str]
+
+
 class JobDetailResponse(JobResponse):
+    name_match: Optional[LibraryNameMatch] = Field(
+        default=None, description="A library file matched by name only. ODIN did not see the file that printed.")
     file_print_record: Optional[FilePrintRecord] = None
     manual_print_id: Optional[int] = None
     manual_print_name: Optional[str] = None

@@ -68,6 +68,8 @@ class Job(Base):
     # What to print
     model_id = Column(Integer, ForeignKey("models.id", ondelete="SET NULL"), nullable=True)
     model_revision_id = Column(Integer, nullable=True)
+    # Unverified library hint only. Never use this to select a payload.
+    name_matched_file_id = Column(Integer, nullable=True)
     # Exact archived payload and print options; legacy jobs retain model lookup.
     print_file_id = Column(Integer, nullable=True)
     payload_sha256 = Column(String(64), nullable=True)

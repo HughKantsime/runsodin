@@ -631,6 +631,7 @@
   "jobs.showing_tab_other": "En esta pestaña: {shown} (trabajos cargados: {loaded} de {total})",
   "jobs.showing_tab_many": "En esta pestaña: {shown} (trabajos cargados: {loaded} de {total})",
   "jobs.more": "Cargar más",
+  "jobs.name_match": "El nombre coincide con {file}. ODIN no vio el archivo que se imprimió.",
   "jobs.missing": "No se encontró el trabajo {id} o no tienes acceso.",
   "jobs.rack": "Comprobando ranuras del bastidor…",
   "jobs.no_preview": "Vista previa de ranuras no disponible.",

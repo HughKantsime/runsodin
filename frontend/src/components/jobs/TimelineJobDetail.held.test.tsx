@@ -1,6 +1,7 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import BlockDetail from './TimelineJobDetail'
 import { applyTheme } from '../../hooks/themePreferences'
 
@@ -37,4 +38,19 @@ it('shows the recorded printer name when a printer is deleted with its timeline 
   const client = new QueryClient()
   render(<QueryClientProvider client={client}><BlockDetail block={{ mqtt_job_id: 1, printer_name: 'Press' }} /></QueryClientProvider>)
   expect(await screen.findByText('Printer: Press (deleted)')).toBeVisible()
+})
+
+it.each([22, null])('shows an unverified name match until access is lost (model %s)', async model_id => {
+  const job = { id: 1, display_name: 'Bracket', status: 'completed' }
+  api.get.mockResolvedValue({ ...job, name_match: { file_id: 7, file_name: 'Part.3mf', model_id, model_name: model_id ? 'Part' : null } })
+  const client = new QueryClient()
+  render(<MemoryRouter><QueryClientProvider client={client}><BlockDetail block={{ job_id: 1 }} /></QueryClientProvider></MemoryRouter>)
+  const line = await screen.findByText(/ODIN did not see/)
+  expect(line).toHaveTextContent('Matched to Part.3mf by name. ODIN did not see the file that printed.')
+  const link = screen.queryByRole('link', { name: 'Part.3mf' })
+  if (model_id) expect(link).toHaveAttribute('href', '/models?model=22')
+  else expect(link).toBeNull()
+  client.setQueryData(['job', 1], { ...job, name_match: null })
+  await waitFor(() => expect(line).not.toBeInTheDocument())
+  expect(screen.queryByText('Part.3mf')).toBeNull()
 })
