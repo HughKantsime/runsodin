@@ -32,7 +32,7 @@ it('fails on every stale generated file and missing native assets', () => {
     expect(readFileSync(path, 'utf8')).toBe('stale') // Check is read-only.
     writeFileSync(path, before)
   }
-  rmSync(join(scratch, String(files.at(-1))))
+  rmSync(join(scratch, String(files[files.length - 1])))
   expect(generate('--check').status).toBe(1)
 })
 it('detects obsolete native outputs left by a removed token', () => {

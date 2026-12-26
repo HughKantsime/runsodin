@@ -60,7 +60,7 @@ it('F05-5.4-04 uploads an in-memory profile file through Import and offers its a
   const view = await library(); const file = new File(['{"name":"Fixture","type":"process"}'], 'fixture.json', { type: 'application/json' })
   const input = view.container.querySelector('input[type="file"]') as HTMLInputElement
   expect(input).toHaveAttribute('accept','.json,.ini,.cfg,.3mf'); await userEvent.upload(input,file)
-  await waitFor(() => expect(api.import).toHaveBeenCalledWith(file)); await waitFor(() => expect(screen.getByRole('button', { name: 'Import', exact: true })).toBeEnabled())
+  await waitFor(() => expect(api.import).toHaveBeenCalledWith(file)); await waitFor(() => expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled())
   expect(screen.getAllByTitle('Download')[0]).toHaveAttribute('href','/api/profiles/81/export')
 })
 it('F05-5.4-04 displays stored profile tags and history affordance', async () => {
@@ -74,7 +74,7 @@ it('F05-5.4-04 CLAIM GAP: operator has a control to edit or add profile tags', a
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })
 it.each([['Printer','printer'],['Filament','filament'],['Process','process']])('F05-5.4-06 %s category sends its existing category value %s', async (label, category) => {
-  await library(); fireEvent.click(screen.getByRole('button', { name: label, exact: true }))
+  await library(); fireEvent.click(screen.getByRole('button', { name: label }))
   await waitFor(() => expect(api.list).toHaveBeenCalledWith({ slicer: '', category, search: undefined, page: 1, printer_id: undefined }))
 })
 it('F05-5.4-07 slicer and text search issue exact filter requests and reset pagination', async () => {

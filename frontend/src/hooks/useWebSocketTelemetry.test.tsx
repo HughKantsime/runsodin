@@ -64,6 +64,7 @@ it('updates list and detail attention with the state and falls back for older fr
    }
  }
 })
+type TelemetryFields = Partial<Record<'remaining_min' | 'current_layer' | 'total_layers' | 'progress' | 'speed_level' | 'speed_percent', number>>
 it.each([
  [{ remaining_min: 0 }, { progress_percent: 37, remaining_minutes: 0 }],
  [{ current_layer: 0 }, { progress_percent: 37, remaining_minutes: 125, current_layer: 0 }],
@@ -71,7 +72,7 @@ it.each([
  [{ progress: 0 }, { progress_percent: 0, remaining_minutes: 125 }],
  [{ speed_level: 4, speed_percent: 166 }, { progress_percent: 37, remaining_minutes: 125 }],
  [{ speed_percent: 0 }, { progress_percent: 37, remaining_minutes: 125 }],
-])('applies partial telemetry to the running job without altering other jobs', async (fields, expected) => {
+])('applies partial telemetry to the running job without altering other jobs', async (fields: TelemetryFields, expected) => {
  let socket: any
  class Socket {
   onmessage: any

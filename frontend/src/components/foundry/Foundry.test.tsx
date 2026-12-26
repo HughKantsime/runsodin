@@ -435,7 +435,7 @@ it('slot choices show the full name without nesting a second button', () => {
 
 it('slot stylesheet keeps compact materials at 92px and wraps full names on expand', () => {
   const rules: Record<string, Record<string, string>> = {}
-  postcss.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../foundry.css'), 'utf8')).walkRules(rule => {
+  postcss.parse(fs.readFileSync(path.resolve((import.meta as ImportMeta & { dirname: string }).dirname, '../../foundry.css'), 'utf8')).walkRules(rule => {
     if (!rule.selector.includes('.f-slot')) return
     const declarations: Record<string, string> = {}
     rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value })

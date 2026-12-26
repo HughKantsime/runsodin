@@ -10,7 +10,7 @@ import toast from 'react-hot-toast'
 function mount(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})}><Profiles/></QueryClientProvider>)}
 beforeEach(()=>{vi.clearAllMocks();state.role='operator';state.unavailable=false;state.fileFormat='json';state.createdBy=3;state.apply.mockImplementation(async()=>state.outcome)})
 afterEach(cleanup)
-async function apply(){mount();await screen.findByText('Synthetic temperature');fireEvent.click(screen.getByTitle('Apply to printer'));fireEvent.change(screen.getByRole('combobox',{name:'Apply to printer'}),{target:{value:'9'}});fireEvent.click(screen.getAllByRole('button',{name:'Apply',exact:true}).at(-1)!);await waitFor(()=>expect(state.apply).toHaveBeenCalledWith(101,9))}
+async function apply(){mount();await screen.findByText('Synthetic temperature');fireEvent.click(screen.getByTitle('Apply to printer'));fireEvent.change(screen.getByRole('combobox',{name:'Apply to printer'}),{target:{value:'9'}});const buttons=screen.getAllByRole('button',{name:'Apply'});fireEvent.click(buttons[buttons.length - 1]);await waitFor(()=>expect(state.apply).toHaveBeenCalledWith(101,9))}
 
 test.each([{applied:false,outcome:'failed',commands_sent:0,commands_failed:2},{applied:false,outcome:'partial',commands_sent:1,commands_failed:1}])('failed or partial outcome never announces success (%s)',async result=>{
  state.outcome=result;await apply();await waitFor(()=>expect(toast.error).toHaveBeenCalled());expect(toast.success).not.toHaveBeenCalled();expect(screen.getByRole('heading',{name:'Apply "Synthetic temperature"'})).toBeInTheDocument()
@@ -26,7 +26,7 @@ test('viewer cannot import delete or send printer commands',async()=>{
 })
 
 test('unavailable profiles show an error and recover on explicit retry',async()=>{
- state.unavailable=true;mount();await screen.findByText('Unable to load profiles');expect(screen.queryByText('No profiles yet')).not.toBeInTheDocument();state.unavailable=false;fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));await screen.findByText('Synthetic temperature');expect(screen.queryByText('Unable to load profiles')).not.toBeInTheDocument()
+ state.unavailable=true;mount();await screen.findByText('Unable to load profiles');expect(screen.queryByText('No profiles yet')).not.toBeInTheDocument();state.unavailable=false;fireEvent.click(screen.getByRole('button',{name:'Retry'}));await screen.findByText('Synthetic temperature');expect(screen.queryByText('Unable to load profiles')).not.toBeInTheDocument()
 })
 
 

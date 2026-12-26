@@ -131,7 +131,7 @@ it('canceling a correction sends no PATCH', async () => {
 it('F04-4.2-08 quick schedule invokes preset by ID and create form saves a named normalized preset', async () => {
   await queue(); fireEvent.click(screen.getByTitle('Schedule: Fixture preset part')); await waitFor(() => expect(api.schedule.mock.calls[0][0]).toBe(20))
   fireEvent.click(screen.getByRole('button', { name: 'New Job' })); fireEvent.change(field('Model (optional)'), { target: { value: '9' } }); fireEvent.change(field('Printer Tags (optional)'), { target: { value: ' Lab, Production, ' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save Preset' })); fireEvent.change(screen.getByPlaceholderText('Preset name'), { target: { value: ' Fixture two hours ' } }); fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Preset' })); fireEvent.change(screen.getByPlaceholderText('Preset name'), { target: { value: ' Fixture two hours ' } }); fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.preset.mock.calls[0][0]).toEqual({ name: 'Fixture two hours', model_id: 9, item_name: 'Fixture model', priority: 3, duration_hours: 2, colors_required: 'black', required_tags: ['Lab','Production'], notes: null }))
 })
 it('F04-4.8-01 timeline renders assigned job blocks on each actual printer row', async () => {

@@ -49,7 +49,7 @@ beforeAll(async () => {
     // Keyframe percentages are not element selectors (opacity is tested below).
     if (rule.parent?.type === 'atrule' && rule.parent.name.endsWith('keyframes')) return
     let layer = false
-    for (let p = rule.parent; p; p = p.parent) if (p.type === 'atrule' && p.name === 'layer') layer = true
+    for (let p: postcss.AnyNode = rule.parent; p; p = p.parent) if (p.type === 'atrule' && p.name === 'layer') layer = true
     ;(layer ? layered : overrides).push(rule)
   })
   rules = [...layered, ...overrides]
@@ -65,9 +65,9 @@ function theme(mode: 'dark' | 'light', family = 'fjord') {
     if (rule.selector.includes('::')) return '' // Only element colors are under test.
     const declarations = rule.nodes.filter(n => n.type === 'decl' && ['color', 'background-color', 'opacity', 'fill'].includes(n.prop))
       .map(n => { const d = n as postcss.Declaration; return `${d.prop}:${resolve(d.value)}${d.important ? ' !important' : ''}` })
-    return declarations.length ? `${rule.selector.replaceAll(':hover', '.test-hover')} {${declarations.join(';')}}` : ''
+    return declarations.length ? `${rule.selector.replace(/:hover/g, '.test-hover')} {${declarations.join(';')}}` : ''
   }).join('\n')
-  const resolved = postcss.parse(transform({ code: Buffer.from(css), targets: { chrome: 100 << 16 } }).code.toString())
+  const resolved = postcss.parse(transform({ filename: 'resolved.css', code: Buffer.from(css), targets: { chrome: 100 << 16 } }).code.toString())
   const renderedRules: string[] = []
   resolved.walkRules(rule => {
     // Lightning CSS emits sRGB fallbacks before wide-gamut declarations, which
@@ -183,8 +183,8 @@ it('normalizes resolved colors without attaching a probe to the full stylesheet'
     expect(append.mock.calls.length).toBe(0)
   } finally { append.mockRestore(); el.remove() }
 })
-const base = { id: 1, name: 'Test printer', is_active: true, api_type: 'bambu', gcode_state: 'IDLE', last_seen: new Date().toISOString(), filament_slots: [], tags: [], maintenance: { state: 'ok' } }
-const cardProps = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn() }
+const base = { id: 1, name: 'Test printer', is_active: true, api_type: 'bambu', gcode_state: 'IDLE', last_seen: new Date().toISOString(), filament_slots: [], tags: [], maintenance: { state: 'ok' } } satisfies Partial<React.ComponentProps<typeof PrinterCard>['printer']> as unknown as React.ComponentProps<typeof PrinterCard>['printer']
+const cardProps = { onSyncAms: vi.fn(), allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn() }
 function mount(ui: React.ReactNode, seed: Array<[unknown[], unknown]> = []) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
   for (const [key, data] of seed) client.setQueryData(key, data)

@@ -46,7 +46,7 @@ async function admin(){
  fireEvent.click(screen.getByRole('button',{name:'Create Account'}))
  await screen.findByRole('heading',{name:'Pick a Tier'})
 }
-async function ready(){await admin();fireEvent.click(screen.getByText('Community (free)'));fireEvent.click(screen.getByRole('button',{name:'Start with Community'}));expect(screen.getByRole('heading',{name:'Add a Printer'})).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:/Skip.*add printers later/}));await screen.findByRole('heading',{name:'Network Configuration'});fireEvent.click(screen.getByRole('button',{name:'Skip',exact:true}));expect(screen.getByRole('heading',{name:"You're all set!"})).toBeInTheDocument()}
+async function ready(){await admin();fireEvent.click(screen.getByText('Community (free)'));fireEvent.click(screen.getByRole('button',{name:'Start with Community'}));expect(screen.getByRole('heading',{name:'Add a Printer'})).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:/Skip.*add printers later/}));await screen.findByRole('heading',{name:'Network Configuration'});fireEvent.click(screen.getByRole('button',{name:'Skip'}));expect(screen.getByRole('heading',{name:"You're all set!"})).toBeInTheDocument()}
 test('F22-22.1-06 required admin fields block requests; Back returns welcome',()=>{
  mount();fireEvent.click(screen.getByRole('button',{name:'Get Started'}));fireEvent.click(screen.getByRole('button',{name:'Create Account'}))
  expect(screen.getByText('Username is required')).toBeInTheDocument();expect(sent()).toEqual([])
@@ -125,7 +125,7 @@ test('wizard sends the backend PrusaLink schema for both connection test and cre
  mount(); await admin()
  fireEvent.click(screen.getByText('Community (free)'))
  fireEvent.click(screen.getByRole('button',{name:'Start with Community'}))
- fireEvent.click(screen.getByRole('button',{name:'Prusa',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Prusa'}))
  fireEvent.change(screen.getByRole('combobox'),{target:{value:'MK4'}})
  fireEvent.change(screen.getByPlaceholderText('e.g. X1C - Left Shelf'),{target:{value:payload.name}})
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'),{target:{value:payload.api_host}})
@@ -136,7 +136,7 @@ test('wizard sends the backend PrusaLink schema for both connection test and cre
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/printers/test-connection',expect.objectContaining({method:'POST',credentials:'include'})))
  expect(JSON.parse(String(vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/printers/test-connection')![1]?.body))).toEqual({api_type:payload.api_type,api_host:payload.api_host,api_key:payload.api_key,serial:null,access_code:null})
  expect(vi.mocked(fetch).mock.calls.some(([url])=>url==='/api/setup/test-printer')).toBe(false)
- fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Add Printer'}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/setup/printer',expect.objectContaining({body:JSON.stringify(payload)})))
 })
 
@@ -150,7 +150,7 @@ test('wizard packs Bambu credentials for creation and keeps separate probe crede
  fireEvent.change(screen.getByPlaceholderText('8-character code from printer'),{target:{value:'fixture-code'}})
  fireEvent.click(screen.getByRole('button',{name:'Test Connection'}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/printers/test-connection',expect.objectContaining({body:expect.any(String)})))
- fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Add Printer'}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/setup/printer',expect.objectContaining({body:expect.any(String)})))
  const probe=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/printers/test-connection')!
  expect(JSON.parse(String(probe[1]?.body))).toEqual({api_type:'bambu',api_host:'192.0.2.45',serial:'FIXTURE-SERIAL',access_code:'fixture-code'})
@@ -173,7 +173,7 @@ test.each([4, 8, 0, 5, 9])('wizard shows both tray counts and saves the standard
  fireEvent.click(screen.getByRole('button',{name:'Test Connection'}))
  expect(await screen.findByText(/^Connected!/)).toHaveTextContent(`${standard} AMS slots, 1 AMS HT`)
  fireEvent.change(screen.getByRole('option',{name:'H2D'}).closest('select')!,{target:{value:'H2D'}})
- fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Add Printer'}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/setup/printer',expect.objectContaining({body:expect.any(String)})))
  const created=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/setup/printer')!
  expect(JSON.parse(String(created[1]?.body)).slot_count).toBe(standard === 8 ? 8 : 4)
@@ -292,7 +292,7 @@ test.each([
  mount(); await admin()
  fireEvent.click(screen.getByText('Community (free)'))
  fireEvent.click(screen.getByRole('button',{name:'Start with Community'}))
- fireEvent.click(screen.getByRole('button',{name:'Prusa',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Prusa'}))
  for (const model of models) fireEvent.change(screen.getByRole('combobox'), { target: { value: model } })
  fireEvent.change(screen.getByPlaceholderText('e.g. X1C - Left Shelf'), { target: { value: 'Fixture Prusa' } })
  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
@@ -301,7 +301,7 @@ test.each([
    ? { ok: true, json: async () => ({ success: true, ams_slots: 8 }) } as Response : original(url, opts))
  fireEvent.click(screen.getByRole('button',{name:'Test Connection'}))
  await screen.findByText(/^Connected!/)
- fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Add Printer'}))
  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/setup/printer', expect.anything()))
  const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
  expect(JSON.parse(String(created[1]?.body)).slot_count).toBe(slots)

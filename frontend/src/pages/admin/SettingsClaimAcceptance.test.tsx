@@ -43,35 +43,35 @@ function mount() {
 }
 test('F16-16.7-02 Simple and Advanced persist mode, preserve other config and update Vigil visibility', async () => {
  mount()
- await screen.findByRole('button',{name:'Vigil AI',exact:true})
+ await screen.findByRole('button',{name:'Vigil AI'})
  fireEvent.click(screen.getByRole('button',{name:/^Simple /}))
  await waitFor(() => expect(api.update).toHaveBeenCalledWith({ui_mode:'simple'}))
- await waitFor(() => expect(screen.queryByRole('button',{name:'Vigil AI',exact:true})).not.toBeInTheDocument())
+ await waitFor(() => expect(screen.queryByRole('button',{name:'Vigil AI'})).not.toBeInTheDocument())
  fireEvent.click(screen.getByRole('button',{name:/^Advanced /}))
  await waitFor(() => expect(api.update).toHaveBeenCalledWith({ui_mode:'advanced'}))
- await screen.findByRole('button',{name:'Vigil AI',exact:true})
+ await screen.findByRole('button',{name:'Vigil AI'})
 })
 test.each([['Notifications','Notifications boundary'],['Integrations','Integrations boundary'],['Branding','Branding boundary'],['Vigil AI','Vigil boundary'],['System','System boundary']])('F16-16.7-03 %s tab mounts its assigned section', async (label, content) => {
  mount()
- await screen.findByRole('button',{name:'Vigil AI',exact:true})
- fireEvent.click(screen.getByRole('button',{name:label,exact:true}))
+ await screen.findByRole('button',{name:'Vigil AI'})
+ fireEvent.click(screen.getByRole('button',{name:label}))
  expect(screen.getByText(content)).toBeInTheDocument()
  expect(screen.queryByRole('heading',{name:'Interface Mode'})).not.toBeInTheDocument()
 })
 test('F16-16.7-03 Access accordion mounts default Users then toggles Permissions', async () => {
  mount()
- fireEvent.click(screen.getByRole('button',{name:'Access',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Access'}))
  expect(screen.getByText('Users boundary')).toBeInTheDocument()
  expect(screen.queryByText('Permissions boundary')).not.toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:'Permissions',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Permissions'}))
  expect(screen.getByText('Permissions boundary')).toBeInTheDocument()
- fireEvent.click(screen.getByRole('button',{name:'Permissions',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Permissions'}))
  expect(screen.queryByText('Permissions boundary')).not.toBeInTheDocument()
 })
 test('F16-16.7-03 Community prevents opening Pro Integrations and Branding', async () => {
  api.pro = false; mount()
  for (const label of ['Integrations','Branding']) {
-  fireEvent.click(screen.getByRole('button',{name:label,exact:true}))
+  fireEvent.click(screen.getByRole('button',{name:label}))
   expect(screen.getByRole('heading',{name:'Interface Mode'})).toBeInTheDocument()
  }
 })
@@ -101,9 +101,9 @@ test('F20-20.1-04 Pro license mounts the Pro Access sections', async () => {
 test.each(['advanced', 'simple'])('F16-16.7-01 %s exposes the tabs documented in FEATURES.md §16.7', async mode => {
  api.mode = mode
  mount()
- if (mode === 'advanced') await screen.findByRole('button',{name:'Vigil AI',exact:true})
+ if (mode === 'advanced') await screen.findByRole('button',{name:'Vigil AI'})
  // TabBar is the first direct flex group; isolate navigation from form controls.
- const general = screen.getByRole('button',{name:'General',exact:true})
+ const general = screen.getByRole('button',{name:'General'})
  const expected = ['General', 'Filaments', 'Notifications', 'Access', 'Integrations',
   ...(mode === 'advanced' ? ['Vigil AI'] : []), 'Branding', 'License', 'System', 'Logs']
  await waitFor(() => expect(Array.from(general.parentElement!.querySelectorAll('button'), button => button.textContent)).toEqual(expected))

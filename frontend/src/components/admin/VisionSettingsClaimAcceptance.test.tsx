@@ -53,15 +53,15 @@ test('F03-3.3-03 global configuration loads and Save sends changed fields while 
  expect(screen.getByRole('checkbox',{name:'Enable Vigil AI globally'})).not.toBeChecked()
  fireEvent.click(screen.getByRole('checkbox',{name:'Enable Vigil AI globally'}))
  fireEvent.change(screen.getAllByRole('slider')[0],{target:{value:'60'}})
- fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Save'}))
  await waitFor(()=>expect(api.set).toHaveBeenCalledExactlyOnceWith({enabled:true,retention_days:60,collect_training_data:0}))
  expect(await screen.findByText('Settings saved')).toBeInTheDocument()
 })
 test('F03-3.3-03 failed Save reports failure and enables retry without success',async()=>{
  api.set.mockRejectedValue(new Error('Synthetic rejected'));await mount()
- fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Save'}))
  await screen.findByText('Save failed')
- expect(screen.getByRole('button',{name:'Save',exact:true})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'Save'})).toBeEnabled()
  expect(screen.queryByText('Settings saved')).not.toBeInTheDocument()
 })
 test('F03-3.3-02 per-printer settings requested only for camera-configured printer',async()=>{
@@ -71,10 +71,10 @@ test('F03-3.3-02 per-printer settings requested only for camera-configured print
 })
 test('F03-3.3-02 disabling printer sends numeric flag and hides sensitivity controls after response',async()=>{
  await mount();const card=printerCard()
- fireEvent.click(within(card).getByRole('checkbox',{name:'Enabled',exact:true}))
+ fireEvent.click(within(card).getByRole('checkbox',{name:'Enabled'}))
  await waitFor(()=>expect(api.printerSet).toHaveBeenCalledExactlyOnceWith(9,{enabled:0}))
  await waitFor(()=>expect(within(card).queryByRole('slider')).not.toBeInTheDocument())
- expect(within(card).getByRole('checkbox',{name:'Enabled',exact:true})).not.toBeChecked()
+ expect(within(card).getByRole('checkbox',{name:'Enabled'})).not.toBeChecked()
 })
 test('F03-3.3-02 sensitivity slider sends numeric threshold for correct printer and updates display',async()=>{
  await mount();const card=printerCard()
@@ -85,8 +85,8 @@ test('F03-3.3-02 sensitivity slider sends numeric threshold for correct printer 
 test('F03-3.3-02 rejected printer update leaves server-provided enabled state',async()=>{
  vi.spyOn(console,'error').mockImplementation(()=>{})
  api.printerSet.mockRejectedValue(new Error('Synthetic rejected'));await mount();const card=printerCard()
- fireEvent.click(within(card).getByRole('checkbox',{name:'Enabled',exact:true}))
+ fireEvent.click(within(card).getByRole('checkbox',{name:'Enabled'}))
  await waitFor(()=>expect(api.printerSet).toHaveBeenCalledExactlyOnceWith(9,{enabled:0}))
- expect(within(card).getByRole('checkbox',{name:'Enabled',exact:true})).toBeChecked()
+ expect(within(card).getByRole('checkbox',{name:'Enabled'})).toBeChecked()
  expect(within(card).getAllByRole('slider')).toHaveLength(3)
 })

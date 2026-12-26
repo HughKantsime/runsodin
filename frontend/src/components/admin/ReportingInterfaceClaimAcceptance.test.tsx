@@ -34,7 +34,7 @@ test('F10-10.4-02 EnergyWidget aggregates daily consumption from actual job reco
  expect(screen.getByText('EUR 1.20')).toBeInTheDocument()
 })
 test.each([['Jobs','/export/jobs','jobs_export.csv'],['Models','/export/models','models_export.csv'],['Spools','/export/spools','spools_export.csv'],['Filament Usage','/export/filament-usage','filament_usage_export.csv']])('F10-10.6-02 System export %s forwards exact endpoint and filename',async(label,path,filename)=>{
- system();fireEvent.click(screen.getByRole('button',{name:label,exact:true}))
+ system();fireEvent.click(screen.getByRole('button',{name:label}))
  await waitFor(()=>expect(api.download).toHaveBeenCalledExactlyOnceWith(path,filename))
 })
 test('F10-10.7-03 real SystemTab chargeback report displays user totals and date-range requests',async()=>{

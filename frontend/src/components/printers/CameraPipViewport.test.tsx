@@ -15,5 +15,6 @@ test('mobile player leaves fixed bottom navigation uncovered after open and resi
 test('hidden desktop bottom navigation does not reduce usable viewport',()=>{
  vi.stubGlobal('innerWidth',1280);vi.stubGlobal('innerHeight',800)
  render(<><nav className="fixed" style={{display:'none'}}>Hidden navigation</nav><CameraPipPlayer camera={{id:9,name:'Synthetic',camera_enabled:true,has_camera:true,display_order:0}} onClose={()=>{}}/></>)
- const player=screen.getAllByRole('region').at(-1)!;expect(parseFloat(player.style.top)+parseFloat(player.style.height)).toBe(780)
+ const players=screen.getAllByRole('region')
+ const player=players[players.length - 1];expect(parseFloat(player.style.top)+parseFloat(player.style.height)).toBe(780)
 })

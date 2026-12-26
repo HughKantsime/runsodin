@@ -147,7 +147,7 @@ it('editing an imported unknown type retains OTHER; the six newly recognised mat
     expect(screen.getAllByRole('option').some(option => (option as HTMLOptionElement).value === label)).toBe(true)
   }
   // PPS-CF was already a choice before the other five; what it stores is unchanged.
-  expect(screen.getByRole('option', { name: 'PPS-CF', exact: true })).toHaveValue('PPS_CF')
+  expect(screen.getByRole('option', { name: 'PPS-CF' })).toHaveValue('PPS_CF')
   fireEvent.submit(view.container.ownerDocument.querySelector('form')!)
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ material: 'OTHER' }))
 })

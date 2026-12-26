@@ -195,7 +195,7 @@ it('matches exact URL alternatives including literal commas and an unset lot', a
 
 function chooseOption(label: string, name: string) {
   const select = screen.getByRole('combobox', { name: label })
-  const option = within(select).getByRole('option', { name, exact: true }) as HTMLOptionElement
+  const option = within(select).getByRole('option', { name }) as HTMLOptionElement
   fireEvent.change(select, { target: { value: option.value } })
 }
 

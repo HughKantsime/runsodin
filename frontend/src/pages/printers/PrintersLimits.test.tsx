@@ -24,6 +24,6 @@ it.each<[string, number | null, number, boolean]>([
   await waitFor(() => expect(licenseApi.get).toHaveBeenCalledWith())
   await waitFor(() => {
     if (blocked) expect(screen.getByRole('button', { name: `Add Printer (limit: ${cap})` })).toBeInTheDocument()
-    else expect(screen.getByRole('button', { name: 'Add Printer', exact: true })).toBeInTheDocument()
+    else expect(screen.getByRole('button', { name: 'Add Printer' })).toBeInTheDocument()
   })
 })

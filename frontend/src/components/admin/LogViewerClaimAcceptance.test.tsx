@@ -30,7 +30,7 @@ test('F16-16.8-01/06 static fetch renders lines; source change fetches and refre
 })
 test.each(['DEBUG', 'INFO', 'WARNING', 'ERROR'])('F16-16.8-03 %s level is sent on Refresh', async level => {
   await mount()
-  fireEvent.click(screen.getByRole('button', { name: level, exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: level }))
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await waitFor(() => expect(logs.get).toHaveBeenLastCalledWith('backend', 500, level, null))
 })

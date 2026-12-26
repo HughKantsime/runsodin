@@ -57,7 +57,7 @@ describe.each(ZONES)('a job due Nov 20, seen from %s', zone => {
     expect(screen.getByText('1d overdue')).toHaveClass('text-red-400')
     expect(screen.getByRole('row')).toHaveClass('bg-red-950/30', 'border-l-red-500')
     view.unmount()
-    wrap(<JobCardList jobs={[job()]} isLoading={false} emptyText="" selectedIds={new Set()} onToggleSelect={vi.fn()} onSelectAll={vi.fn()} allSelected={false} onAction={vi.fn()} />)
+    wrap(<JobCardList jobs={[job()]} printers={[]} isLoading={false} emptyText="" selectedIds={new Set()} onToggleSelect={vi.fn()} onSelectAll={vi.fn()} allSelected={false} onAction={vi.fn()} />)
     expect(screen.getByTestId('job-card')).toHaveClass('bg-red-950/30')
   })
 

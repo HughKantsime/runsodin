@@ -16,7 +16,7 @@ afterEach(()=>{cleanup();client?.clear()})
 it('edit saves actual PA and explicit zero threshold through update API',async()=>{
  show();await screen.findByText('SPL-OWNED');fireEvent.click(screen.getByTitle('Edit spool'))
  expect(screen.getByLabelText('PA Profile')).toHaveValue('K0.042');expect(screen.getByLabelText('Low-stock threshold (g)')).toHaveValue(0)
- fireEvent.change(screen.getByLabelText('PA Profile'),{target:{value:'K0.055'}});fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}))
+ fireEvent.change(screen.getByLabelText('PA Profile'),{target:{value:'K0.055'}});fireEvent.click(screen.getByRole('button',{name:'Save'}))
  await waitFor(()=>expect(api.update).toHaveBeenCalledWith(expect.objectContaining({id:1,pa_profile:'K0.055',low_stock_threshold_g:0})))
 })
 it('selected batch action opens genuine sheet URLs covering selections larger than a page',async()=>{
@@ -33,7 +33,7 @@ it('edit refuses a threshold above the database integer limit before a request',
  const input=screen.getByLabelText('Low-stock threshold (g)')
  expect(input).toHaveAttribute('max','2147483647')
  fireEvent.change(input,{target:{value:'2147483648'}})
- fireEvent.submit(screen.getByRole('button',{name:'Save',exact:true}).closest('form')!)
+ fireEvent.submit(screen.getByRole('button',{name:'Save'}).closest('form')!)
  expect(api.update).not.toHaveBeenCalled()
  expect(screen.getByText('Low-stock threshold must be a whole number from 0 to 2147483647.')).toBeInTheDocument()
 })
