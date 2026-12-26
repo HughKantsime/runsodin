@@ -14,7 +14,7 @@ import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Save, RefreshCw, Database, Clock, Plug, CheckCircle, XCircle, Settings as SettingsIcon, Zap, Wifi, ExternalLink } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { config as configApi, pricingConfig, fetchAPI, users as usersApi } from '../../api'
+import { config as configApi, pricingConfig, fetchAPI, users as usersApi, type StatsData } from '../../api'
 import { useLicense } from '../../LicenseContext'
 import { getApprovalSetting, setApprovalSetting } from '../../api'
 import { getEducationMode, setEducationMode } from '../../api'
@@ -33,7 +33,7 @@ function ApprovalToggle() {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: (enabled) => setApprovalSetting(enabled),
+    mutationFn: (enabled: boolean) => setApprovalSetting(enabled),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["approval-setting"] }),
     onError: (err: any) => toast.error(t('general.toggle_approval_failed_error', { error: err?.message || t('common.unknown_error') })),
   })
@@ -71,7 +71,7 @@ function EducationModeToggle() {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: (enabled) => setEducationMode(enabled),
+    mutationFn: (enabled: boolean) => setEducationMode(enabled),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["education-mode"] })
     },
@@ -265,7 +265,7 @@ export default function GeneralTab() {
   const [saved, setSaved] = useState(false)
   const [uiMode, setUiMode] = useState('advanced')
 
-  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI('/stats') })
+  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<StatsData>('/stats') })
   const { data: configData } = useQuery({ queryKey: ['config'], queryFn: configApi.get })
   const { data: usersData } = useQuery({ queryKey: ['users-count'], queryFn: usersApi.list, enabled: !lic.isPro })
 

@@ -71,8 +71,10 @@ export interface EducationMetrics {
   total_jobs_completed: number;
   total_jobs_failed: number;
   total_print_hours: number | null;
+  total_print_hours_unavailable_reason?: 'numeric_overflow';
   estimated_print_hours: number | null;
   estimated_filament_grams: number | null;
+  estimated_filament_grams_unavailable_reason?: 'numeric_overflow';
   unknown_actual_hours_jobs: number;
   unknown_estimated_hours_jobs: number;
   unknown_filament_estimate_jobs: number;
@@ -105,30 +107,31 @@ export interface ReportSchedule {
   id: number;
   name: string;
   report_type: string;
-  schedule: string;
+  frequency: string;
   recipients: string[];
-  enabled: boolean;
+  is_active: boolean;
   last_run_at: string | null;
   created_at: string;
-  updated_at: string;
+  next_run_at: string | null;
   [key: string]: unknown;
 }
 
 export interface ReportScheduleCreate {
   name: string;
   report_type: string;
-  schedule: string;
-  recipients?: string[];
-  enabled?: boolean;
+  frequency?: string;
+  recipients: string[];
+  is_active?: boolean;
+  filters?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
 export interface ReportScheduleUpdate {
   name?: string;
   report_type?: string;
-  schedule?: string;
+  frequency?: string;
   recipients?: string[];
-  enabled?: boolean;
+  is_active?: boolean;
   [key: string]: unknown;
 }
 
@@ -178,8 +181,8 @@ export const educationReports = {
 // Scheduled Reports
 export const reportSchedules = {
   list: (): Promise<ReportSchedule[]> => fetchAPI('/report-schedules'),
-  create: (data: ReportScheduleCreate): Promise<ReportSchedule> => fetchAPI('/report-schedules', { method: 'POST', body: JSON.stringify(data) }),
-  update: (id: number, data: ReportScheduleUpdate): Promise<ReportSchedule> => fetchAPI(`/report-schedules/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
-  delete: (id: number): Promise<void> => fetchAPI(`/report-schedules/${id}`, { method: 'DELETE' }),
-  runNow: (id: number): Promise<unknown> => fetchAPI(`/report-schedules/${id}/run`, { method: 'POST' }),
+  create: (data: ReportScheduleCreate): Promise<{ id: number; status: 'ok' }> => fetchAPI('/report-schedules', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: number, data: ReportScheduleUpdate): Promise<{ status: 'ok' }> => fetchAPI(`/report-schedules/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: number): Promise<{ status: 'ok' }> => fetchAPI(`/report-schedules/${id}`, { method: 'DELETE' }),
+  runNow: (id: number): Promise<{ status: 'sent' }> => fetchAPI(`/report-schedules/${id}/run`, { method: 'POST' }),
 }

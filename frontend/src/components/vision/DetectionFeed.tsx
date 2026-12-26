@@ -3,7 +3,7 @@ import type { Translate } from '../../i18n/translate'
 import { detectionLabel } from './visionLabels'
 import { useQuery } from '@tanstack/react-query'
 import { Eye, AlertTriangle } from 'lucide-react'
-import { vision } from '../../api'
+import { vision, type VisionDetectionListParams } from '../../api'
 import { useNavigate } from 'react-router-dom'
 
 const TYPE_META = {
@@ -32,7 +32,7 @@ function timeAgo(dateStr: string, t: Translate) {
 export default function DetectionFeed({ printerId, limit = 5 }: { printerId?: number; limit?: number }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const params = { limit, status: 'pending' }
+  const params: VisionDetectionListParams = { limit, status: 'pending' }
   if (printerId) params.printer_id = printerId
 
   const { data } = useQuery({

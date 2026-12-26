@@ -5,6 +5,7 @@ import { useId, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { useLicense } from '../../LicenseContext'
+import type { GroupCreate, GroupUpdate } from '../../types'
 import { groups, users as usersApi } from '../../api'
 import { Plus, Edit2, Trash2, Users, X, FolderOpen, RefreshCw } from 'lucide-react'
 
@@ -88,19 +89,19 @@ export default function GroupManager() {
   const mutErr = (label) => (err) => toast.error(`${label}: ${err?.message || t('common.unknown_error')}`)
 
   const createGroup = useMutation({
-    mutationFn: (data) => groups.create(data),
+    mutationFn: (data: GroupCreate) => groups.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['groups'] }); setShowModal(false) },
     onError: mutErr(t('group.create_group_failed')),
   })
 
   const updateGroup = useMutation({
-    mutationFn: ({ id, ...data }) => groups.update(id, data),
+    mutationFn: ({ id, ...data }: { id: number } & GroupUpdate) => groups.update(id, data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['groups'] }); setShowModal(false); setEditingGroup(null) },
     onError: mutErr(t('group.update_group_failed')),
   })
 
   const deleteGroup = useMutation({
-    mutationFn: (id) => groups.delete(id),
+    mutationFn: (id: number) => groups.delete(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['groups'] }),
     onError: mutErr(t('group.delete_group_failed')),
   })

@@ -182,7 +182,9 @@ export default function ModelViewer({ modelId, fileId, modelName, onClose }: { m
         const meshUrl = fileId
           ? `/print-files/${fileId}/mesh`
           : `/models/${modelId}/mesh`
-        const meshData = await fetchAPI(meshUrl)
+        const meshData = await fetchAPI<{
+          vertices: number[]; triangles: number[]; vertex_count: number; triangle_count: number
+        }>(meshUrl)
         if (cancelled) return
         
         if (!meshData || !meshData.vertices || !meshData.triangles) {

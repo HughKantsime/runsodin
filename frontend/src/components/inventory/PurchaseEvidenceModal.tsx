@@ -57,10 +57,11 @@ function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
   if (!currentAudience()) return null
   if (isPending) return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.loading')}</p>
   if (isError) return <div className="text-xs text-[var(--brand-text-muted)]"><p>{t('purchase.unavailable')}</p><button type="button" onClick={() => { if (currentAudience()) void refetch() }}>{t('purchase.retry')}</button></div>
-  if (!evidence || evidence.state === 'unavailable') return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.unavailable')}</p>
+  const unavailable = !evidence || evidence.state === 'unavailable'
+  if (unavailable) return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.unavailable')}</p>
   if (!evidence.can_write) return <p className="text-xs text-[var(--brand-text-muted)]">{evidence.state === 'recorded' ? t('purchase.summary', { currency: evidence.currency, price: evidence.price_decimal, weight: evidence.net_weight_g_decimal }) : t('purchase.unknown')}</p>
   const save = async (purchase: PurchaseInput | null) => {
-    if (!evidence || evidence.state === 'unavailable' || !evidence.can_write || pending || needsReload || !currentAudience()) return
+    if (unavailable || !evidence.can_write || pending || needsReload || !currentAudience()) return
     setPending(true); setError('')
     try {
       await spools.update({ id: spool.id, purchase_evidence: purchase, expected_purchase_revision: evidence.revision })

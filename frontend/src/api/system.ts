@@ -33,6 +33,10 @@ export interface AttendedHoursWindowSummary {
 }
 
 export interface AppConfig {
+  spoolman_url?: string | null;
+  blackout_start?: string;
+  blackout_end?: string;
+  blackout_timezone?: string | null;
   spoolman_usage_reporting?: 'legacy' | 'all' | 'manual_only' | 'none';
   scheduler_auto_plan?: boolean;
   scheduler_skip_offline_hours?: number;
@@ -58,7 +62,8 @@ export interface RemoteAccess {
 }
 
 export interface NetworkConfig {
-  [key: string]: unknown;
+  detected_ip: string;
+  configured_ip: string;
 }
 
 export interface BackupEntry {
@@ -173,8 +178,8 @@ export const config = {
     fetchAPI(kind === 'visits' ? '/config/attended-hours/visits/remove' : '/config/attended-hours/absences/remove', { method: 'POST', body: JSON.stringify(entry) }),
   getRemoteAccess: (signal?: AbortSignal): Promise<RemoteAccess> => fetchAPI('/settings/remote-access', { signal, quiet: true }),
   getNetwork: (): Promise<NetworkConfig> => fetchAPI('/setup/network'),
-  saveNetwork: (data: NetworkConfig): Promise<NetworkConfig> => fetchAPI('/setup/network', { method: 'POST', body: JSON.stringify(data) }),
-  testSpoolman: (): Promise<unknown> => fetchAPI('/spoolman/test'),
+  saveNetwork: (data: { host_ip: string }): Promise<{ success: boolean; host_ip: string }> => fetchAPI('/setup/network', { method: 'POST', body: JSON.stringify(data) }),
+  testSpoolman: (): Promise<{ success: boolean; message: string }> => fetchAPI('/spoolman/test'),
 }
 
 // Backups

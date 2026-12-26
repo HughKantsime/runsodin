@@ -205,7 +205,7 @@ export default function PrintLog() {
                     [t('quota.user'), item.user_name || '--'],
                     [t('jobs.duration'), formatDuration(item.actual_duration_seconds)],
                     [t('slot.filament'), <ArchiveFilament archive={item} format={grams} />],
-                    ...(item.recording_note ? [[t('printHistory.recording'), item.recording_note]] : []),
+                    ...(item.recording_note ? [[t('printHistory.recording'), item.recording_note] satisfies [string, string]] : []),
                   ]}
                 />
               ))}

@@ -268,12 +268,15 @@ export interface PrintJob {
   printer_id: number | null;
   printer_name: string;
   job_id: number | null;
-  file_name: string | null;
+  filename: string | null;
+  job_name: string | null;
   status: string;
   progress: number;
   started_at: string | null;
   completed_at: string | null;
   duration_seconds: number | null;
+  print_duration_seconds: number | null;
+  duration_minutes: number | null;
   filament_used_g: number | null;
   [key: string]: unknown;
 }

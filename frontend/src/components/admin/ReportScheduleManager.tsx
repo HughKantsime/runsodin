@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, Calendar, X, Pause, Play, Zap } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { reportSchedules, orgs } from '../../api'
+import { reportSchedules, orgs, type ReportScheduleCreate } from '../../api'
 import { useLicense } from '../../LicenseContext'
 import RequiresLicense from '../shared/RequiresLicense'
 
@@ -51,25 +51,25 @@ export default function ReportScheduleManager() {
   })
 
   const createSchedule = useMutation({
-    mutationFn: (data) => reportSchedules.create(data),
+    mutationFn: (data: ReportScheduleCreate) => reportSchedules.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['report-schedules'] }); setShowCreate(false); setForm(emptyForm) },
     onError: (err) => toast.error(t('reportSchedule.create_schedule_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   const deleteSchedule = useMutation({
-    mutationFn: (id) => reportSchedules.delete(id),
+    mutationFn: (id: number) => reportSchedules.delete(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['report-schedules'] }),
     onError: (err) => toast.error(t('reportSchedule.delete_schedule_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   const toggleSchedule = useMutation({
-    mutationFn: ({ id, is_active }) => reportSchedules.update(id, { is_active }),
+    mutationFn: ({ id, is_active }: { id: number; is_active: boolean }) => reportSchedules.update(id, { is_active }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['report-schedules'] }),
     onError: (err) => toast.error(t('reportSchedule.toggle_schedule_failed_message', { message: err?.message || t('common.unknown_error') })),
   })
 
   const runNow = useMutation({
-    mutationFn: (id) => reportSchedules.runNow(id),
+    mutationFn: (id: number) => reportSchedules.runNow(id),
     onSuccess: () => toast.success(t('reportSchedule.report_sent')),
     onError: (err) => toast.error(t('reportSchedule.failed_to_send_report_error', { error: err.message })),
   })

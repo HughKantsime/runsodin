@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, Users, UserPlus, Printer, Building2, X, Settings, Save } from 'lucide-react'
 import toast from 'react-hot-toast'
+import type { OrgCreate } from '../../types'
 import { orgs } from '../../api'
 import { canDo } from '../../permissions'
 import { Button, Input } from '../ui'
@@ -41,19 +42,19 @@ export default function OrgManager() {
     toast.error(`${label}: ${err?.message || t('common.unknown_error')}`)
 
   const createOrg = useMutation({
-    mutationFn: (data) => orgs.create(data),
+    mutationFn: (data: OrgCreate) => orgs.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['orgs'] }); setShowCreate(false); setName('') },
     onError: mutErr(t('org.create_organization_failed')),
   })
 
   const deleteOrg = useMutation({
-    mutationFn: (id) => orgs.delete(id),
+    mutationFn: (id: number) => orgs.delete(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['orgs'] }),
     onError: mutErr(t('org.delete_organization_failed')),
   })
 
   const addMember = useMutation({
-    mutationFn: ({ orgId, userId }) => orgs.addMember(orgId, userId),
+    mutationFn: ({ orgId, userId }: { orgId: number; userId: number }) => orgs.addMember(orgId, userId),
     onSuccess: () => Promise.all([
       queryClient.invalidateQueries({ queryKey: ['orgs'] }),
       queryClient.invalidateQueries({ queryKey: ['org-member-candidates'] }),
@@ -62,7 +63,7 @@ export default function OrgManager() {
   })
 
   const assignPrinter = useMutation({
-    mutationFn: ({ orgId, printerId }) => orgs.assignPrinter(orgId, printerId),
+    mutationFn: ({ orgId, printerId }: { orgId: number; printerId: number }) => orgs.assignPrinter(orgId, printerId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['orgs'] }),
     onError: mutErr(t('org.assign_printer_failed')),
   })

@@ -21,7 +21,7 @@ const SEVERITY_STYLES = {
 function timeAgo(dateStr: string, t: Translate) {
   const now = new Date()
   const date = parseServerDate(dateStr)
-  const seconds = Math.floor((now - date) / 1000)
+  const seconds = Math.floor((now.getTime() - date.getTime()) / 1000)
   if (seconds < 60) return t('age.now')
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return t.locale === 'en' ? `${minutes}m ago` : t('age.minutes', { count: minutes })

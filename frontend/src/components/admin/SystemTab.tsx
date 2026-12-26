@@ -1,3 +1,4 @@
+import type { StatsData } from '../../api/reporting'
 import { useTranslation } from '../../contexts/I18nContext'
 import SliceFactsBackfill from './SliceFactsBackfill'
 import UpdateSettings from './UpdateSettings'
@@ -131,7 +132,7 @@ function PrivacyDataCard() {
 
   const getCurrentUserId = async () => {
     try {
-      const me = await fetchAPI('/auth/me')
+      const me = await fetchAPI<{ id?: number }>('/auth/me')
       return me?.id || null
     } catch {
       return null
@@ -328,7 +329,7 @@ export default function SystemTab() {
     if (window.location.hash === '#backups') document.getElementById('backups')?.scrollIntoView?.()
   }, [])
 
-  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI('/stats') })
+  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<StatsData>('/stats') })
   const { data: backups, isLoading: backupsLoading } = useQuery({
     queryKey: ['backups'],
     queryFn: backupsApi.list
@@ -399,8 +400,8 @@ export default function SystemTab() {
             <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('system.active_jobs')}</div>
           </div>
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
-            <div className="text-xl md:text-2xl font-bold">{statsData?.jobs?.completed || 0}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('jobs.completed')}</div>
+            <div className="text-xl md:text-2xl font-bold">{statsData?.jobs?.completed_today || 0}</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('dashboard.completed_today')}</div>
           </div>
         </div>
       </Card>

@@ -227,7 +227,7 @@ export const modelRevisions = {
     if (!res.ok) throw new RequestFallback(t => t('library.revision_failed'))
     return res.json()
   },
-  revert: (modelId: number, revNumber: number): Promise<unknown> => fetchAPI(`/models/${modelId}/revisions/${revNumber}/revert`, { method: 'POST' }),
+  revert: (modelId: number, revNumber: number): Promise<{ revision_number: number; reverted_from: number }> => fetchAPI(`/models/${modelId}/revisions/${revNumber}/revert`, { method: 'POST' }),
 }
 
 // Model Cost Calculator
