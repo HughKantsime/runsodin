@@ -10,12 +10,12 @@ from modules.printers.services import RETIRED_PRINTER_ID_KEY
 
 
 def _clear_printer_config(db, printer_id):
-    from core import dispatch_recovery_identity, monitor_observations, printer_display_facts, printer_live_values, restart_questions
+    from core import dispatch_recovery_identity, monitor_observations, printer_camera_health, printer_display_facts, printer_live_values, restart_questions
     from modules.printers.quiet_dispatch import deferred_key
 
     dispatch_recovery_identity.clear(db, printer_id)
     restart_questions.clear(db, printer_id)
-    keys = [printer_live_values.cache_key(printer_id), monitor_observations.cache_key(printer_id),
+    keys = [printer_camera_health.cache_key(printer_id), printer_live_values.cache_key(printer_id), monitor_observations.cache_key(printer_id),
             printer_display_facts.cache_key(printer_id), deferred_key(printer_id),
             f'printer.first_layer_fired.{printer_id}',
             f'pause_episode:{printer_id}', f'pause_reminder:{printer_id}',

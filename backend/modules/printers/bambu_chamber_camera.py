@@ -6,11 +6,13 @@ import logging
 import socket
 import ssl
 import struct
+from time import monotonic
 
 from fastapi.responses import StreamingResponse
 
-from core.itar import enforce_host_destination
-from core.webhook_utils import device_connect_ip
+from core import printer_camera_health
+from core.itar import ItarOutboundBlocked, enforce_host_destination
+from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved, device_connect_ip
 from modules.printers.printer_models import BAMBU_CHAMBER_CAMERA_MODELS, bambu_model_name
 
 log = logging.getLogger("odin.camera_relay")
@@ -58,7 +60,19 @@ class InvalidFrame(ValueError):
     pass
 
 
-async def frames(source):
+@dataclass
+class _Attempt:
+    connected: bool = False
+
+    def failure(self, exc):
+        if isinstance(exc, DeviceHostUnresolved):
+            return "unreachable"
+        if isinstance(exc, (ItarOutboundBlocked, DeviceDestinationBlocked)):
+            return "blocked"
+        return "no_picture" if self.connected or isinstance(exc, InvalidFrame) else "unreachable"
+
+
+async def frames(source, attempt=None):
     """Connect to the policy-approved literal, authenticate, then yield bounded JPEGs."""
     address = await asyncio.wait_for(
         asyncio.to_thread(device_connect_ip, source.host, PORT), CONNECT_TIMEOUT)
@@ -76,6 +90,8 @@ async def frames(source):
         reader, writer = await asyncio.wait_for(asyncio.open_connection(
             sock=sock, ssl=context, server_hostname="", ssl_handshake_timeout=HANDSHAKE_TIMEOUT),
             HANDSHAKE_TIMEOUT)
+        if attempt is not None:
+            attempt.connected = True
         writer.write(struct.pack("<IIII", 0x40, 0x3000, 0, 0)
                      + b"bblp".ljust(32, b"\0") + source.access_code.encode().ljust(32, b"\0"))
         await asyncio.wait_for(writer.drain(), READ_TIMEOUT)
@@ -108,13 +124,27 @@ class _Hub:
         self.users = 0
         self.stopped = False
         self.expiry = None
+        self.last_state = None
+        self.last_write = 0
         self.task = asyncio.create_task(self._run())
+
+    async def _record(self, state):
+        now = monotonic()
+        if state == self.last_state and (state == "ok" or now - self.last_write <= 30):
+            return
+        try:
+            if await asyncio.to_thread(printer_camera_health.save, self.printer_id, state):
+                self.last_state, self.last_write = state, now
+        except Exception:
+            log.warning("Could not save camera health")
 
     async def _run(self):
         backoff = 1
         try:
             while True:
-                stream = frames(self.source)
+                attempt = _Attempt()
+                stream = frames(self.source, attempt)
+                first = True
                 try:
                     async for frame in stream:
                         async with self.condition:
@@ -122,12 +152,18 @@ class _Hub:
                             self.sequence += 1
                             self.condition.notify_all()
                         backoff = 1
+                        if first:
+                            first = False
+                            await self._record("ok")
+                    failure = "no_picture"
                 except Exception as exc:
+                    failure = attempt.failure(exc)
                     log.warning("Chamber camera printer %s: %s", self.printer_id, type(exc).__name__)
                 finally:
                     await stream.aclose()
                     async with self.condition:
                         self.latest = None
+                await self._record(failure)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, MAX_BACKOFF)
         finally:

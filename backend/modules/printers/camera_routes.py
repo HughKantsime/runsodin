@@ -40,11 +40,12 @@ from modules.printers.go2rtc_access import go2rtc_target
 from modules.printers.controlled_camera import frame_guard as _controlled_frame_guard
 
 from modules.archives.services import timelapse_poster_fields
-from . import timelapse_leftovers, timelapse_poster_routes
+from . import routes_camera_health, timelapse_leftovers, timelapse_poster_routes
 from .timelapse_request_authority import selected_evidence, recording_version
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
+router.include_router(routes_camera_health.router)
 router.include_router(timelapse_leftovers.router)
 router.include_router(timelapse_poster_routes.router)
 TIMELAPSE_ROOT="/data/timelapses"
@@ -400,16 +401,7 @@ def toggle_camera(
 @router.get("/cameras/{printer_id}/stream", tags=["Cameras"])
 def get_camera_stream(printer_id: int, db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:printers"))):
     """Get go2rtc stream info for a printer camera."""
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
-    if not printer:
-        raise HTTPException(status_code=404, detail="Printer not found")
-    if not check_org_access(current_user, printer.org_id) and not printer.shared:
-        raise HTTPException(status_code=404, detail="Printer not found")
-
-    if not printer.is_active or not printer.camera_enabled:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    from core.controlled_parts import assert_access
-    assert_access(db, 'printer', printer_id, current_user)
+    printer = routes_camera_health.camera_printer(db, printer_id, current_user)
     camera_url = get_camera_url(printer)
     if not camera_url:
         raise HTTPException(status_code=404, detail="Camera not found")

@@ -1593,6 +1593,8 @@
   "camera.image": "Camera snapshot",
   "camera.mjpeg": "Live video (MJPEG) over this connection",
   "camera.stream": "Connecting to live video (MJPEG)…",
+  "camera.no_picture": "ODIN reached the camera, but it sent no picture.",
+  "camera.no_picture_code_hint": "Check the printer's access code under Edit Printer.",
   "camera.no_images": "Camera snapshots unavailable. Check the camera connection.",
   "camera.fallback": "Live video unavailable on this connection. Showing snapshots every 5 seconds.",
   "badge.active": "active",

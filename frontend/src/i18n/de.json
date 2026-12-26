@@ -1593,6 +1593,8 @@
   "camera.image": "Kamera-Einzelbild",
   "camera.mjpeg": "Livevideo (MJPEG) über diese Verbindung",
   "camera.stream": "Verbindung zum Livevideo (MJPEG) wird hergestellt…",
+  "camera.no_picture": "ODIN hat die Kamera erreicht, aber sie hat kein Bild gesendet.",
+  "camera.no_picture_code_hint": "Prüfe den Zugangscode des Druckers unter „Drucker bearbeiten“.",
   "camera.no_images": "Keine Einzelbilder verfügbar. Kameraverbindung prüfen.",
   "camera.fallback": "Kein Livevideo über diese Verbindung verfügbar. Alle 5 Sekunden wird ein Einzelbild angezeigt.",
   "badge.active": "Aktiv",

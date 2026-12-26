@@ -19,7 +19,7 @@ function availableViewport() {
 
 export default function CameraPipPlayer({ camera, onClose, warning }: { camera: Camera; onClose: () => void; warning?: boolean }) {
   const { t } = useTranslation()
-  const { stalled, videoRef, fallback, status, retry } = useCameraPicture(camera.id)
+  const { stalled, videoRef, fallbackProps, noPicture, status, retry } = useCameraPicture(camera.id)
   const [small, setSmall] = useState(false)
   const [viewport, setViewport] = useState(availableViewport)
   const width = Math.min(small ? 240 : 320, viewport.width)
@@ -53,9 +53,9 @@ export default function CameraPipPlayer({ camera, onClose, warning }: { camera: 
       </div>
     </header>
     <video ref={videoRef} autoPlay playsInline muted aria-label={t('cameraView.camera_stream')} className="h-full w-full object-contain" />
-      <CameraFallback cameraId={camera.id} active={!!fallback} />
-    <div role="status" className="absolute bottom-0 left-0 right-0 bg-black/80 p-1 text-xs">
-      {stalled || (status === 'live' ? t('camera.live') : status === 'connecting' ? t('camera.connecting') : status === 'disconnected' ? t('setupPrinter.disconnected') : t('cameraView.stream_unavailable'))}
+    <CameraFallback {...fallbackProps} hideUnavailable={!!noPicture} />
+    <div role="status" className={`absolute bottom-0 left-0 right-0 bg-black/80 p-1 text-xs ${noPicture ? 'z-20' : ''}`}>
+      {noPicture || stalled || (status === 'live' ? t('camera.live') : status === 'connecting' ? t('camera.connecting') : status === 'disconnected' ? t('setupPrinter.disconnected') : t('cameraView.stream_unavailable'))}
       {(status === 'error' || status === 'disconnected') && <button onClick={retry} className="ml-2 underline">{t('cameraView.retry_stream')}</button>}
       {warning && <span className="block">{t('cameraView.camera_list_unavailable_access_changes_have')}</span>}
     </div>

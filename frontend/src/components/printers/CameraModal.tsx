@@ -36,7 +36,7 @@ type ViewSize = 'small' | 'large' | 'fullscreen'
 
 export default function CameraModal({ printer, onClose }: CameraModalProps) {
   const { t } = useTranslation()
-  const { stalled, videoRef, fallback, status, retry: startWebRTC } = useCameraPicture(printer?.id, { enabled: !!printer })
+  const { stalled, videoRef, fallbackProps, noPicture, status, retry: startWebRTC } = useCameraPicture(printer?.id, { enabled: !!printer })
   const [size, setSize] = useState<ViewSize>('small')
 
   // Fetch fresh telemetry so the prop doesn't go stale
@@ -87,7 +87,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
           aria-label={t('cameraView.live_camera_feed_for_name', { name: cameraLabel(p) })}
           className="w-full h-full object-contain"
         />
-      <CameraFallback cameraId={printer.id} active={!!fallback} />
+      <CameraFallback {...fallbackProps} />
         {status === 'connecting' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
             <Video size={32} className="text-[var(--brand-text-muted)] animate-pulse" />
@@ -96,7 +96,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
         )}
         {(status === 'error' || status === 'disconnected') && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-            <div className="text-red-400 text-sm">{t('cameraView.connection_lost')}</div>
+            <div className="text-red-400 text-sm">{noPicture || t('cameraView.connection_lost')}</div>
             <button
               onClick={startWebRTC}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-surface)] rounded-lg text-sm text-[var(--brand-text-secondary)] transition-colors"

@@ -236,7 +236,12 @@ async function reviewScreens(locale: 'de' | 'ja' | 'it', width: number) {
   const subscribe = vi.fn()
   vi.mocked(usePushNotifications).mockReturnValue({ isSupported: true, isSubscribed: false, permission: 'default', loading: false, subscribe } as any)
   const stalled = t('camera.stalled', { time: '09:41:08' })
-  vi.spyOn(picture, 'default').mockReturnValue({ videoRef: { current: null }, status: 'live', retry: noop, fallback: false, stalled })
+  vi.spyOn(picture, 'default').mockReturnValue({
+    videoRef: { current: null }, status: 'live', retry: noop, fallback: false, stalled,
+    health: 'ok', noPicture: null, failed: false,
+    image: { transport: 'mjpeg', live: false, loaded: false, failed: false },
+    fallbackProps: { cameraId: camera.id, active: false, onState: noop, noPicture: null },
+  })
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
   const job = { id: 1, status: 'pending', item_name: 'Bracket', priority: 1, hold: true, quantity: 1, is_locked: false }
   const spool = { id: 7, filament_name: 'Sky', filament_brand: 'Test', filament_material: 'PLA', color_name: 'Sky', color_hex: '13579B',

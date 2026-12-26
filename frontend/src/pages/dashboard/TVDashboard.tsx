@@ -18,12 +18,12 @@ const CARDS_PER_PAGE = 12
 
 function TVCameraStream({ cameraId }: { cameraId: number }) {
   const { t } = useTranslation()
-  const { videoRef, fallback, status, stalled } = useCameraPicture(cameraId)
+  const { videoRef, fallbackProps, noPicture, status, stalled } = useCameraPicture(cameraId)
 
   return (
     <div className="relative w-full h-full bg-black">
       <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
-      <CameraFallback cameraId={cameraId} active={!!fallback} />
+      <CameraFallback {...fallbackProps} />
       {status === 'connecting' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-[var(--brand-text-muted)] text-xs animate-pulse">{t('cameraView.connecting')}</div>
@@ -31,7 +31,7 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
       )}
       {status === 'error' && (
         <div className="absolute inset-0 flex items-center justify-center">
-          <VideoOff size={24} className="text-[var(--brand-text-muted)]" />
+          {noPicture ? <span className="p-2 text-center text-xs text-white">{noPicture}</span> : <VideoOff size={24} className="text-[var(--brand-text-muted)]" />}
         </div>
       )}
       {stalled && <span role="status" className="absolute top-1.5 left-1.5 bg-black/80 text-white text-xs p-1">{stalled}</span>}

@@ -41,7 +41,7 @@ function AiIndicator({ printerId }) {
 
 function WebRTCPlayer({ cameraId, className }) {
   const { t } = useTranslation()
-  const { stalled, videoRef, fallback, status, retry: handleRetry } = useCameraPicture(cameraId)
+  const { stalled, videoRef, fallbackProps, noPicture, status, retry: handleRetry } = useCameraPicture(cameraId)
 
   const handleSnapshot = () => {
     const video = videoRef.current
@@ -60,7 +60,7 @@ function WebRTCPlayer({ cameraId, className }) {
   return (
     <div className={`relative bg-black group ${className || ''}`}>
       <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
-      <CameraFallback cameraId={cameraId} active={!!fallback} />
+      <CameraFallback {...fallbackProps} />
       {stalled && <span role="status" className="absolute top-3 left-3 bg-black/80 text-white text-xs p-1">{stalled}</span>}
       {status === 'connecting' && (
         <div className="absolute inset-0 flex items-center justify-center">
@@ -69,7 +69,7 @@ function WebRTCPlayer({ cameraId, className }) {
       )}
       {(status === 'error' || status === 'disconnected') && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-          <VideoOff size={48} className="text-[var(--brand-text-muted)]" />
+          {noPicture ? <span className="p-2 text-center text-xs text-white">{noPicture}</span> : <VideoOff size={48} className="text-[var(--brand-text-muted)]" />}
           <button
             onClick={handleRetry}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-card-bg)] hover:bg-[var(--brand-surface)] rounded-lg text-sm text-[var(--brand-text-secondary)] transition-colors"

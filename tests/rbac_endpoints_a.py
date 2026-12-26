@@ -271,6 +271,7 @@ ENDPOINTS = [
     # =========================================================================
     ("GET",  "/api/cameras", _api_read(), None, "List cameras"),
     ("PATCH", "/api/cameras/{printer_id}/toggle", _op_write(), None, "Toggle camera"),
+    ("GET",  "/api/cameras/{printer_id}/health", _api_read(), None, "Camera health"),
     ("GET",  "/api/cameras/{printer_id}/stream", _api_read(), None, "Camera stream"),
 
     # =========================================================================
