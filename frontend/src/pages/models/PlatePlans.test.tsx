@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as client from '../../api/client'
-import { platePlans, type PlatePlan } from '../../api/platePlans'
+import { platePlans, type Plate, type PlatePlan } from '../../api/platePlans'
 import OrgContext from '../../contexts/OrgContext'
 import ProGate from '../../components/shared/ProGate'
 import Models from './Models'
@@ -274,6 +274,67 @@ it('numbers shallow and narrow parts to match the table without shrinking their 
   ])
   const cells = screen.getByRole('table').querySelectorAll('tbody td:first-child')
   expect([...cells].map(cell => cell.textContent)).toEqual(['1. Enclosure', '2. Clip', '3. Clip'])
+})
+
+function drawPlate(placements: Partial<Plate['placements'][number]>[]) {
+  plan.bed_x_mm = 240 // Font size 10, character width 6, two-line depth 26.
+  plan.layout[0].placements = placements.map((part, index) => ({
+    key: '11:1', copy: index + 1, x: 20, y: 20, w: 2, d: 2, rotated: false, ...part,
+  }))
+  mount(detail)
+  return screen.findByRole('img', { name: 'Plate 1' })
+}
+
+it('shows a name at exactly four characters wide and 2.6 lines deep, and numbers just below either limit', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 60, w: 23.99, d: 26 }, { x: 100, w: 24, d: 25.99 }])
+  const labels = [...svg.querySelectorAll('text')]
+  expect([...labels[0].querySelectorAll('tspan')].map(line => line.textContent)).toEqual(['Clip', '#1'])
+  expect(labels.slice(1).map(label => label.textContent)).toEqual(['2', '3'])
+})
+
+it('includes the ellipsis within the name character limit', async () => {
+  plan.items[0].name = 'Enclosure'
+  const svg = await drawPlate([{ w: 30, d: 26 }])
+  expect(svg.querySelector('tspan')?.textContent).toBe('Encl…')
+})
+
+it('requires room for all five characters of the rotated copy 10 line', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26, copy: 10, rotated: true }])
+  expect(svg.querySelector('text')?.textContent).toBe('1')
+  expect(svg.querySelector('title')).toHaveTextContent('1. Clip #10 ↻')
+})
+
+it('keeps three-digit numbers inside opposite corners of the bed, including the stroke', async () => {
+  const parts = Array.from({ length: 99 }, (_, i) => ({ x: 20 + i % 11 * 18, y: 20 + Math.floor(i / 11) * 16 }))
+  const svg = await drawPlate([...parts, { x: 0, y: 178 }, { x: 238, y: 0 }])
+  const labels = [...svg.querySelectorAll('text')]
+  const halfWidth = 9 + 10 / 6
+  const halfHeight = 5 + 10 / 6
+  for (const [number, x, y] of [[100, halfWidth, halfHeight], [101, 240 - halfWidth, 180 - halfHeight]]) {
+    const label = labels.find(node => node.textContent === String(number))!
+    expect(Number(label.getAttribute('x'))).toBeCloseTo(x)
+    expect(Number(label.getAttribute('y'))).toBeCloseTo(y)
+  }
+})
+
+it('omits an overlapping number but keeps both rectangles, tooltips and numbered table rows', async () => {
+  const svg = await drawPlate([{ x: 20 }, { x: 23 }])
+  expect([...svg.querySelectorAll('text')].map(label => label.textContent)).toEqual(['1'])
+  expect(svg.querySelectorAll('rect')).toHaveLength(2)
+  expect([...svg.querySelectorAll('g > title')].map(title => title.textContent)).toEqual(['1. Clip #1', '2. Clip #2'])
+  const table = within(screen.getByRole('table'))
+  expect(table.getByRole('row', { name: '1. Clip 1 No' })).toBeVisible()
+  expect(table.getByRole('row', { name: '2. Clip 2 No' })).toBeVisible()
+})
+
+it('skips numbers that reach an earlier named part but always draws later names', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 45 }, { x: 77 }, { x: 80, w: 24, d: 26 }])
+  expect([...svg.querySelectorAll('text')].map(label => label.textContent)).toEqual(['Clip#1', '3', 'Clip#4'])
+})
+
+it('paints all part rectangles before any name or number label', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 60 }])
+  expect([...svg.querySelectorAll('rect, text')].map(node => node.localName)).toEqual(['rect', 'rect', 'text', 'text'])
 })
 
 it('plots bed units from the lower left, lists each copy and downloads the revision through the helper', async () => {
