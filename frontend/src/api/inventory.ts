@@ -309,7 +309,10 @@ export const spools = {
     fetchAPI(`/spools/${id}/tags`, { method: 'POST', body: JSON.stringify(data) }),
   unlinkTag: (id: number, uid: string): Promise<{ success: boolean; uid: string }> =>
     fetchAPI(`/spools/${id}/tags/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
-  scanAssign: (qrCode: string, printerId: number, slot: number): Promise<unknown> => fetchAPI('/spools/scan-assign', {
+  scanAssign: (qrCode: string, printerId: number, slot: number): Promise<{
+    success: boolean; message: string; spool_id?: number | null; spool_name?: string | null;
+    printer_name?: string | null; slot?: number | null;
+  }> => fetchAPI('/spools/scan-assign', {
     method: 'POST',
     body: JSON.stringify({ qr_code: qrCode, printer_id: printerId, slot: slot }),
   }),

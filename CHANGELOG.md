@@ -45,6 +45,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The printer page now shows the printer's model and address under its name, and its address in the details card. Both were always blank.
 - On a phone, the Open attended hours and Connect a slicer links are now large enough to tap, and the Foundry theme's filament labels on printer cards are easier to read.
 - The installer and updater now reliably detect busy ports and running ODIN containers, even on systems with long lists of connections or containers.
 - A new install opened over plain HTTP from another computer on your network now keeps you signed in. The session cookie is marked Secure automatically on HTTPS; set COOKIE_SECURE=true to force it everywhere, for example behind your own HTTPS proxy.

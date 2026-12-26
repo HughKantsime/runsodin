@@ -36,6 +36,12 @@ export function printerReport(det: VisionDetection) {
   } catch { return null }
 }
 
+export interface GlobalVisionSettings {
+  enabled: boolean;
+  retention_days: number;
+  max_threads?: number;
+}
+
 export interface VisionSettings {
   printer_id: number;
   enabled: number;
@@ -115,8 +121,8 @@ export const vision = {
   // success with an `actions` array describing what was a no-op).
   dismissAndResume: (id: number): Promise<{ detection_id: number; status: string; actions: string[] }> =>
     fetchAPI(`/vision/detections/${id}/dismiss-and-resume`, { method: 'POST' }),
-  getSettings: (): Promise<VisionSettings> => fetchAPI('/vision/settings'),
-  updateSettings: (data: Partial<VisionSettings>): Promise<VisionSettings> => fetchAPI('/vision/settings', { method: 'PATCH', body: JSON.stringify(data) }),
+  getSettings: (): Promise<GlobalVisionSettings> => fetchAPI('/vision/settings'),
+  updateSettings: (data: Partial<GlobalVisionSettings>): Promise<Partial<GlobalVisionSettings>> => fetchAPI('/vision/settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getPrinterSettings: (id: number): Promise<VisionSettings> => fetchAPI(`/printers/${id}/vision`),
   updatePrinterSettings: (id: number, data: Partial<VisionSettings>): Promise<VisionSettings> => fetchAPI(`/printers/${id}/vision`, { method: 'PATCH', body: JSON.stringify(data) }),
   getModels: (): Promise<VisionModel[]> => fetchAPI('/vision/models'),

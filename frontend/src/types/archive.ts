@@ -38,6 +38,7 @@ export interface Archive {
   filament_used_g: number | null;
   colors_used: string[];
   notes: string | null;
+  recording_note?: string | null;
   tags: string[];
   completed_at: string | null;
   created_at: string;

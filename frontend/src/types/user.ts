@@ -163,6 +163,7 @@ export interface OrgSettings {
 
 export interface Group {
   id: number;
+  owner_username: string | null;
   name: string;
   description: string | null;
   org_id: number | null;
@@ -175,11 +176,12 @@ export interface Group {
 export interface GroupCreate {
   name: string;
   description?: string;
-  org_id?: number;
+  owner_id?: number | null;
 }
 
 export interface GroupUpdate {
   name?: string;
+  owner_id?: number | null;
   description?: string;
 }
 
@@ -243,7 +245,8 @@ export interface QuotaUpdate {
 
 export interface IpAllowlistConfig {
   enabled: boolean;
-  allowed_ips: string[];
+  cidrs: string[];
+  mode: string;
 }
 
 // ---- Audit Logs ----

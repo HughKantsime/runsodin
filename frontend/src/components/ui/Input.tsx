@@ -3,7 +3,7 @@ import { forwardRef, useId, type InputHTMLAttributes } from 'react'
 import { type LucideIcon } from 'lucide-react'
 import clsx from 'clsx'
 
-interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label?: string
   error?: string
   icon?: LucideIcon

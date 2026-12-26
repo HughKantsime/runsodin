@@ -18,6 +18,7 @@ import PrinterNumber from '../../components/ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
+import type { PrintJob } from '../../types'
 import { displayName } from '../../utils/displayName'
 import { PrinterCircuit } from '../../components/admin/PowerCircuits'
 import AvailableHours from '../../components/printers/AvailableHours'
@@ -120,13 +121,13 @@ export default function PrinterDetail() {
   )
   const activePrint = isActivePrintState(printer)
   // Only a running job has a name; an idle printer shows no Current Job block.
-  const reportedJob = printer.current_job || printer.job_name
-  const currentJobName = printer.current_print_display_name || reportedJob
-    ? displayName({ display_name: printer.current_print_display_name, job_name: reportedJob }, t('common.unnamed_print')) : null
-  const nozzleTemp = printer.nozzle_temp ?? printer.temperatures?.nozzle ?? null
-  const bedTemp = printer.bed_temp ?? printer.temperatures?.bed ?? null
+  const currentJobName = printer.current_print_display_name
+    ? displayName({ display_name: printer.current_print_display_name }, t('common.unnamed_print')) : null
+  const nozzleTemp = printer.nozzle_temp ?? null
+  const bedTemp = printer.bed_temp ?? null
   const etaMinutes = printer.mc_remaining_time
-  const jobList = Array.isArray(recentJobs) ? recentJobs : recentJobs?.items || []
+  // D89: file_name, name and duration are not sent by the server, see report.
+  const jobList: (PrintJob & { file_name?: string; name?: string; duration?: number })[] = recentJobs || []
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto [overflow-wrap:anywhere]">
@@ -138,7 +139,7 @@ export default function PrinterDetail() {
       </div>
 
       {/* Header */}
-      <PageHeader icon={Printer} title={printer.name} helpLabel={t('detail.help_title')} subtitle={`${printer.type || t('common.printer')} ${printer.ip ? '@ ' + printer.ip : ''}`}>
+      <PageHeader icon={Printer} title={printer.name} helpLabel={t('detail.help_title')} subtitle={`${printer.model || t('common.printer')}${printer.api_host ? ' @ ' + printer.api_host : ''}`}>
         <SupportLevelBadge printer={printer} />
         {foundry ? <PrinterStatusBadge localized printer={printer} /> : <StatusBadge localized status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
       </PageHeader>
@@ -248,12 +249,6 @@ export default function PrinterDetail() {
                     <PrinterNumber as="span" style={{ color: 'var(--brand-text-primary)' }}>{point.fan_speed}%</PrinterNumber>
                   </div>
                 )}
-                {point.speed != null && (
-                  <div className="flex flex-wrap gap-1 justify-between">
-                    <span style={{ color: 'var(--brand-text-muted)' }}>{t('detail.speed')}</span>
-                    <PrinterNumber as="span" style={{ color: 'var(--brand-text-primary)' }}>{point.speed}%</PrinterNumber>
-                  </div>
-                )}
               </div>
             ))}
           </div>
@@ -274,28 +269,16 @@ export default function PrinterDetail() {
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.name}</dd>
             </>
           )}
-          {printer.type && (
-            <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('common.type')}</dt>
-              <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.type}</dd>
-            </>
-          )}
-          {printer.ip && (
+          {printer.api_host && (
             <>
               <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.ip')}</dt>
-              <dd className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{printer.ip}</dd>
+              <dd className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{printer.api_host}</dd>
             </>
           )}
           {printer.model && (
             <>
               <dt style={{ color: 'var(--brand-text-muted)' }}>{t('printers.model')}</dt>
               <dd style={{ color: 'var(--brand-text-primary)' }}>{printer.model}</dd>
-            </>
-          )}
-          {printer.serial && (
-            <>
-              <dt style={{ color: 'var(--brand-text-muted)' }}>{t('detail.serial')}</dt>
-              <dd className="font-mono" style={{ color: 'var(--brand-text-primary)' }}>{printer.serial}</dd>
             </>
           )}
           {printer.firmware_version && (

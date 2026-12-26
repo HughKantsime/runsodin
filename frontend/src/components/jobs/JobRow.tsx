@@ -3,7 +3,7 @@ import { useTranslation } from '../../contexts/I18nContext'
 import { waitingLine } from './waitingLine'
 import StopPrintLink from './StopPrintLink'
 import ManualRun from './ManualRun'
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import OutcomeCorrection from './OutcomeCorrection'
 import JobCost from './JobCost'
@@ -13,7 +13,7 @@ import FilamentCheckPanel from './FilamentCheckPanel'
 import CheckTarget from '../ui/CheckTarget'
 import { displayName } from '../../utils/displayName'
 import PageState from '../ui/PageState'
-import { CheckCircle, XCircle, Trash2, AlertTriangle, Calendar, Pencil, GripVertical, ShoppingCart, MessageSquare, RefreshCw, Send, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
+import { type LucideProps, CheckCircle, XCircle, Trash2, AlertTriangle, Calendar, Pencil, GripVertical, ShoppingCart, MessageSquare, RefreshCw, Send, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
 import { format } from 'date-fns'
 import clsx from 'clsx'
 import { resolveColor } from '../../utils/colorMap'
@@ -22,6 +22,9 @@ import { useLicense } from '../../LicenseContext'
 import { formatHours, formatServerDay, parseServerDate, serverDayOffset } from '../../utils/shared'
 import { formatExpectedFinish } from '../../utils/attendedHours'
 import { Button, StatusBadge } from '../ui'
+
+// Lucide forwards the title attribute to the SVG.
+const DragGrip: ComponentType<LucideProps & { title: string }> = GripVertical
 
 function scheduledTime(value: string, locale?: string) {
   const date = parseServerDate(value)
@@ -377,7 +380,7 @@ export default function JobRow({ job, onAction, dragProps, isSelected, onToggleS
       <td className="px-2 py-3 w-10">
         <div className="flex items-center gap-1">
           {dragProps && (
-            <GripVertical size={14} className="text-[var(--brand-text-muted)] shrink-0 cursor-grab" title={t('jobs.drag')} />
+            <DragGrip size={14} className="text-[var(--brand-text-muted)] shrink-0 cursor-grab" title={t('jobs.drag')} />
           )}
           <CheckTarget><input type="checkbox" checked={isSelected} onChange={() => onToggleSelect(job.id)} className="h-6 w-6 shrink-0 rounded border-[var(--brand-text-muted)]" aria-label={t('jobs.select', { name: displayName(job, t('common.unnamed_print')) })} /></CheckTarget>
           {job.queue_position != null && ['pending', 'scheduled'].includes(job.status) && (
@@ -418,7 +421,7 @@ export default function JobRow({ job, onAction, dragProps, isSelected, onToggleS
       <td className="px-3 md:px-4 py-3 text-sm text-[var(--brand-text-secondary)] hidden md:table-cell">
         <span className="font-mono">{formatHours(job.duration_hours)}</span>
         {job.actual_start && job.actual_end && (() => {
-          const actualH = (parseServerDate(job.actual_end) - parseServerDate(job.actual_start)) / 3600000
+          const actualH = (parseServerDate(job.actual_end).getTime() - parseServerDate(job.actual_start).getTime()) / 3600000
           return (
             <span className="block text-xs text-[var(--brand-text-muted)] font-mono" title={t('jobs.actual_duration')}>
               {t('jobs.actual', { time: formatHours(actualH) })}

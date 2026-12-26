@@ -3,11 +3,12 @@ import Button from '../ui/Button'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { Shield, Plus, Trash2, Save, Loader2, AlertTriangle } from 'lucide-react'
+import type { IpAllowlistConfig } from '../../types'
 import { ipAllowlist } from '../../api'
 
 export default function IPAllowlistSettings() {
   const { t } = useTranslation()
-  const [config, setConfig] = useState({ enabled: false, cidrs: [], mode: 'api_and_ui' })
+  const [config, setConfig] = useState<IpAllowlistConfig | null>({ enabled: false, cidrs: [], mode: 'api_and_ui' })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [newCidr, setNewCidr] = useState('')

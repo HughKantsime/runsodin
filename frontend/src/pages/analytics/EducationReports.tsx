@@ -97,7 +97,7 @@ export default function EducationReports() {
 
   const exportCSV = () => {
     if (!users.length) return
-    const rows = [['Username', 'Email', 'Role', 'Jobs Submitted', 'Approved', 'Rejected', 'Completed', 'Failed', 'Actual Print Hours', 'Estimated Filament (g)', 'Time Accuracy %', 'Cost', 'Approval Rate %', 'Success Rate %', 'Last Activity', 'Unknown Actual Hours Jobs', 'Unknown Filament Estimate Jobs', 'Accuracy Samples', 'Unknown Accuracy Jobs', 'Hours Unavailable Reason', 'Filament Unavailable Reason']]
+    const rows: (string | number | null)[][] = [['Username', 'Email', 'Role', 'Jobs Submitted', 'Approved', 'Rejected', 'Completed', 'Failed', 'Actual Print Hours', 'Estimated Filament (g)', 'Time Accuracy %', 'Cost', 'Approval Rate %', 'Success Rate %', 'Last Activity', 'Unknown Actual Hours Jobs', 'Unknown Filament Estimate Jobs', 'Accuracy Samples', 'Unknown Accuracy Jobs', 'Hours Unavailable Reason', 'Filament Unavailable Reason']]
     users.forEach(u => {
       rows.push([u.username, u.email, u.role, u.total_jobs_submitted, u.total_jobs_approved, u.total_jobs_rejected, u.total_jobs_completed, u.total_jobs_failed, u.total_print_hours ?? '', u.estimated_filament_grams ?? '', u.accuracy ?? '', estimatedCost(u), u.approval_rate, u.success_rate, u.last_activity || '', u.unknown_actual_hours_jobs ?? '', u.unknown_filament_estimate_jobs ?? '', u.accuracy_samples ?? '', u.unknown_accuracy_jobs ?? '', u.total_print_hours_unavailable_reason || '', u.estimated_filament_grams_unavailable_reason || ''])
     })

@@ -12,13 +12,13 @@ vi.mock('../../permissions', async original => ({ ...await original(), canAccess
 vi.mock('../../api/client', async original => ({ ...await original(), fetchAPI }))
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers() })
 
-function mount(role = 'admin', licensed = true, allowed = true) {
+function mount(role = 'admin', licensed = true, allowed = true, fields: { model?: string; api_host?: string } = {}) {
   canAccessPage.mockImplementation(page => allowed && page === 'maintenance')
   actor.role = role
   hasFeature.mockImplementation(feature => licensed && feature === 'maintenance')
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(['auth', 'me'], actor)
-  client.setQueryData(['printer', '4'], { id: 4, name: 'West', api_type: 'moonraker', gcode_state: 'IDLE' })
+  client.setQueryData(['printer', '4'], { id: 4, name: 'West', api_type: 'moonraker', gcode_state: 'IDLE', ...fields })
   client.setQueryData(['printer-maintenance', 4], { state: 'ok' })
   client.setQueryData(['dispatch-recovery', 4], { state: 'no_retained_claim', release_available: false })
   client.setQueryData(['config'], { farm_timezone_effective: { zone: 'Asia/Tokyo' } })
@@ -26,6 +26,26 @@ function mount(role = 'admin', licensed = true, allowed = true) {
     <Routes><Route path="/printers/:id" element={<PrinterDetail />} /></Routes>
   </MemoryRouter></QueryClientProvider>)
 }
+
+it('shows the model and address under the name and the address in the details card', () => {
+  fetchAPI.mockResolvedValue([])
+  mount('viewer', false, false, { model: 'Voron 2.4', api_host: 'printer.local' })
+  expect(screen.getByRole('heading', { name: 'West' }).nextElementSibling).toHaveTextContent(/^Voron 2\.4 @ printer\.local$/)
+  expect(screen.getByText('IP Address', { selector: 'dt' }).nextElementSibling).toHaveTextContent(/^printer\.local$/)
+})
+
+it('omits the separator and address row when no address is configured', () => {
+  fetchAPI.mockResolvedValue([])
+  mount('viewer', false, false, { model: 'Voron 2.4' })
+  expect(screen.getByRole('heading', { name: 'West' }).nextElementSibling).toHaveTextContent(/^Voron 2\.4$/)
+  expect(screen.queryByText('IP Address')).toBeNull()
+})
+
+it('falls back to Printer when the model is missing', () => {
+  fetchAPI.mockResolvedValue([])
+  mount('viewer', false, false, { api_host: 'printer.local' })
+  expect(screen.getByRole('heading', { name: 'West' }).nextElementSibling).toHaveTextContent(/^Printer @ printer\.local$/)
+})
 
 it('plans maintenance next to the hold, lists every planned window of this printer and cancels one', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })

@@ -268,7 +268,8 @@ export interface PrintJob {
   printer_id: number | null;
   printer_name: string;
   job_id: number | null;
-  file_name: string | null;
+  filename: string | null;
+  job_name: string | null;
   status: string;
   progress: number;
   started_at: string | null;

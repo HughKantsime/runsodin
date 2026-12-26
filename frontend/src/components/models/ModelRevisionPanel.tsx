@@ -33,7 +33,7 @@ export default function ModelRevisionPanel({ modelId, modelName, onClose }: { mo
   })
 
   const revertRevision = useMutation({
-    mutationFn: (revNumber) => modelRevisions.revert(modelId, revNumber),
+    mutationFn: (revNumber: number) => modelRevisions.revert(modelId, revNumber),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['model-revisions', modelId] }),
     onError: (err: any) => toast.error(t('library.revert_revision_failed_error', { error: requestMessage(err, t) || t('common.unknown_error') })),
   })

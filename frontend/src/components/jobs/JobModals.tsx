@@ -39,7 +39,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
     model_id: '',
     model_revision_id: '',
     priority: 3,
-    quantity: 1,
+    quantity: 1 as number | string,
     duration_hours: '',
     colors_required: '',
     notes: '',

@@ -47,7 +47,7 @@ export default function SubmissionUploadModal({
   const signature = `${open}:${audience}:${liveAudience}:${revision?.id ?? ''}`
   const previous = useRef(signature)
   const pendingAttempt = useRef<number | null>(null)
-  const token = useRef<{ file: File; center: number; audience: string; value: string } | null>(null)
+  const token = useRef<{ file: File; center: number; audience: string; value: ReturnType<Crypto['randomUUID']> } | null>(null)
   const latest = useRef({ open, audience, centers })
   latest.current = { open, audience, centers }
   if (previous.current !== signature) {

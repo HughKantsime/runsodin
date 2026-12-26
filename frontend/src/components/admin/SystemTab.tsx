@@ -1,3 +1,4 @@
+import type { StatsData } from '../../api/reporting'
 import { useTranslation } from '../../contexts/I18nContext'
 import SliceFactsBackfill from './SliceFactsBackfill'
 import UpdateSettings from './UpdateSettings'
@@ -131,7 +132,7 @@ function PrivacyDataCard() {
 
   const getCurrentUserId = async () => {
     try {
-      const me = await fetchAPI('/auth/me')
+      const me = await fetchAPI<{ id?: number }>('/auth/me')
       return me?.id || null
     } catch {
       return null
@@ -328,7 +329,9 @@ export default function SystemTab() {
     if (window.location.hash === '#backups') document.getElementById('backups')?.scrollIntoView?.()
   }, [])
 
-  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI('/stats') })
+  // D89: jobs.completed is not sent by the server, see report.
+  type SystemStats = StatsData & { jobs: { completed?: number } }
+  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<SystemStats>('/stats') })
   const { data: backups, isLoading: backupsLoading } = useQuery({
     queryKey: ['backups'],
     queryFn: backupsApi.list
