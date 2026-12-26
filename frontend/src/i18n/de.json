@@ -4494,6 +4494,7 @@
   "setupPrinter.allow_this_odin_server_in_moonraker": "Diesen ODIN-Server in moonraker.conf unter trusted_clients zulassen.",
   "setupPrinter.re_enter_the_prusalink_api_key": "PrusaLink-API-Schlüssel oder Benutzername|Passwort aus den Druckereinstellungen erneut eingeben.",
   "setupPrinter.create_a_new_application_key_in": "In OctoPrint unter Einstellungen → Anwendungsschlüssel einen neuen Schlüssel erstellen und hier einfügen.",
+  "setupPrinter.create_a_new_application_key_detail": "In OctoPrint unter Einstellungen → Anwendungsschlüssel einen neuen Schlüssel erstellen und anschließend unter „Drucker bearbeiten“ eingeben.",
   "setupPrinter.check_the_credentials_and_test_again": "Zugangsdaten prüfen und erneut testen.",
   "setupPrinter.the_printer_has_no_free_connection": "Kein freier Verbindungsplatz am Drucker. Elegoo-Slicer oder ein anderes Programm schließen und erneut versuchen.",
   "setupPrinter.the_printer_answered_but_did_not": "Der Drucker hat geantwortet, aber die Zugangsdaten abgelehnt. {value}",

@@ -4494,6 +4494,7 @@
   "setupPrinter.allow_this_odin_server_in_moonraker": "moonraker.confのtrusted_clientsでこのODINサーバーを許可してください。",
   "setupPrinter.re_enter_the_prusalink_api_key": "プリンター設定のPrusaLink APIキーまたはユーザー名|パスワードを再入力してください。",
   "setupPrinter.create_a_new_application_key_in": "OctoPrintの「設定」→「Application Keys」で新しいアプリケーションキーを作成し、ここに貼り付けてください。",
+  "setupPrinter.create_a_new_application_key_detail": "OctoPrintの「設定」→「Application Keys」で新しいアプリケーションキーを作成し、「プリンターを編集」で入力してください。",
   "setupPrinter.check_the_credentials_and_test_again": "認証情報を確認し再テストしてください。",
   "setupPrinter.the_printer_has_no_free_connection": "プリンターの接続枠に空きがありません。Elegooスライサーなどを閉じて再試行してください。",
   "setupPrinter.the_printer_answered_but_did_not": "プリンターは応答しましたが、認証情報を受け付けませんでした。{value}",

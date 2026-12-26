@@ -399,12 +399,14 @@ export function connectionFailureHelp(apiType: string, t: Translate = english): 
 export const CONNECTION_FAILURE_REASONS = ['unreachable', 'auth', 'not_this_type', 'blocked_address', 'control_disabled', 'no_free_slot', 'unknown'] as const
 export type ConnectionFailureReason = typeof CONNECTION_FAILURE_REASONS[number]
 
-function connectionAuthFix(apiType: string, t: Translate = english): string {
+function connectionAuthFix(apiType: string, t: Translate, place: 'form' | 'detail'): string {
   if (apiType === 'elegoo_cc2') return t('setupPrinter.check_the_access_code_on_the')
   if (apiType === 'bambu') return t('setupPrinter.re_enter_the_access_code_exactly')
   if (apiType === 'moonraker') return t('setupPrinter.allow_this_odin_server_in_moonraker')
   if (apiType === 'prusalink') return t('setupPrinter.re_enter_the_prusalink_api_key')
-  if (apiType === 'octoprint') return t('setupPrinter.create_a_new_application_key_in')
+  if (apiType === 'octoprint') return place === 'detail'
+    ? t('setupPrinter.create_a_new_application_key_detail')
+    : t('setupPrinter.create_a_new_application_key_in')
   return t('setupPrinter.check_the_credentials_and_test_again')
 }
 
@@ -414,7 +416,7 @@ function connectionAuthFix(apiType: string, t: Translate = english): string {
  * "unknown" (or a server that sends no reason) keeps the server's sentence and the per-type checklist.
  * Raise3D always sends the same fixed retry message for "unknown", so we translate that text directly.
  */
-export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null, t: Translate = english): string {
+export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null, t: Translate = english, place: 'form' | 'detail' = 'form'): string {
   if (apiType === 'raise3d') {
     if (reason === 'auth') return t('setupPrinter.raise3d_rejected')
     if (reason === 'not_this_type') return t('setupPrinter.raise3d_wrong_type')
@@ -429,7 +431,7 @@ export function connectionFailureMessage(reason: unknown, apiType: string, serve
         ? t('setupPrinter.unreachable_moonraker')
         : t('setupPrinter.unreachable_printer')
     case 'auth':
-      return t('setupPrinter.the_printer_answered_but_did_not', { value: connectionAuthFix(apiType, t) })
+      return t('setupPrinter.the_printer_answered_but_did_not', { value: connectionAuthFix(apiType, t, place) })
     case 'not_this_type':
       return t('setupPrinter.something_answered_at_that_address_but')
     case 'blocked_address':

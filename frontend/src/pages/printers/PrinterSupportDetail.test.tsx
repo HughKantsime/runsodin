@@ -68,6 +68,7 @@ const authHelp = 'The printer answered but did not accept the credentials. Re-en
 for (const foundry of [false, true]) {
   it.each([
     ['bambu', 'auth', authHelp],
+    ['octoprint', 'auth', 'The printer answered but did not accept the credentials. Create a new application key in OctoPrint (Settings, Application Keys), then enter it under Edit Printer.'],
     ['moonraker', 'auth', 'The printer answered but did not accept the credentials. Allow this ODIN server in moonraker.conf (trusted_clients).'],
     ['prusalink', 'auth', "The printer answered but did not accept the credentials. Re-enter the PrusaLink API key or username|password from the printer's settings."],
     ['raise3d', 'auth', 'Raise3D rejected the access password. Check Developer > Access password on the printer.'],

@@ -32,6 +32,7 @@ from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers.monitors import connection_issue
 from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
@@ -81,6 +82,7 @@ class OctoPrintMonitorThread(threading.Thread):
         self._offline_written = False  # OFFLINE is in the row now (distinct from the heartbeat flag)
         self._gap_state = None
         self._unread_polls = 0
+        self._issue_clear_pending = True
         self._status_lock = threading.RLock()
         self._retired = False
 
@@ -96,6 +98,11 @@ class OctoPrintMonitorThread(threading.Thread):
         while self._running:
             try:
                 status = self.client.get_status()
+                if self.client.last_failure:
+                    with self._status_lock:
+                        if not self._retired:
+                            self._issue_clear_pending = True
+                            connection_issue.on_failure(self.printer_id, self.client.last_failure)
                 if status.state == OctoPrintState.DISCONNECTED:
                     # No usable answer: count it as a failed poll so OFFLINE is only
                     # persisted after MAX_CONSECUTIVE_FAILURES in a row.
@@ -157,6 +164,9 @@ class OctoPrintMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
+            if self._issue_clear_pending and getattr(status, 'state', OctoPrintState.UNKNOWN) not in (
+                    OctoPrintState.UNKNOWN, OctoPrintState.OFFLINE, OctoPrintState.DISCONNECTED):
+                self._issue_clear_pending = not connection_issue.clear(self.printer_id)
             stage_idle(self, status, 'octoprint')
             self._process_status_locked(status)
 

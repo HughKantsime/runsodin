@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import PrinterModal, { KNOWN_PRINTER_BEDS } from './PrinterModal'
 import coverage from '../../utils/bambuModels.json'
 import { PRINTER_TYPE_OPTIONS } from '../../utils/supportLevels'
-import { DUAL_NOZZLE_MODELS, DUAL_NOZZLE_NAMES, dualNozzleModelName, isDualNozzle, isH3C } from '../../utils/shared'
+import { DUAL_NOZZLE_MODELS, DUAL_NOZZLE_NAMES, connectionFailureMessage, dualNozzleModelName, isDualNozzle, isH3C } from '../../utils/shared'
 
 const api = vi.hoisted(() => ({ testConnection: vi.fn() }))
 vi.mock('../../api', () => ({ printers: api, getPlugConfig: vi.fn().mockResolvedValue(null) }))
@@ -43,6 +43,17 @@ it.each([
   expect(message.textContent).not.toContain(SERIAL)
   expect(message.textContent).not.toContain(CODE)
   expect(message.textContent).not.toContain('Failed to connect')
+})
+
+it('asks for the new OctoPrint key here in Add Printer and under Edit Printer on the detail page', async () => {
+  api.testConnection.mockResolvedValueOnce({ success: false, reason: 'auth' })
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} />)
+  fireEvent.change(screen.getByRole('option', { name: /OctoPrint/ }).closest('select')!, { target: { value: 'octoprint' } })
+  fireEvent.change(screen.getByPlaceholderText('e.g., 192.168.1.100'), { target: { value: HOST } })
+  fireEvent.change(screen.getByPlaceholderText('OctoPrint application key'), { target: { value: CODE } })
+  test()
+  expect(await failure()).toHaveTextContent('Create a new application key in OctoPrint (Settings, Application Keys) and paste it here.')
+  expect(connectionFailureMessage('auth', 'octoprint', null, undefined, 'detail')).toContain('then enter it under Edit Printer.')
 })
 
 it.each(['unknown', undefined])('reason %s keeps the server sentence and the checklist', async reason => {

@@ -4494,6 +4494,7 @@
   "setupPrinter.allow_this_odin_server_in_moonraker": "Autorizza questo server ODIN in moonraker.conf (trusted_clients).",
   "setupPrinter.re_enter_the_prusalink_api_key": "Reinserisci la chiave API PrusaLink o utente|password dalle impostazioni della stampante.",
   "setupPrinter.create_a_new_application_key_in": "Crea una nuova chiave applicazione in OctoPrint (Impostazioni, Chiavi applicazione) e incollala qui.",
+  "setupPrinter.create_a_new_application_key_detail": "Crea una nuova chiave applicazione in OctoPrint (Impostazioni, Chiavi applicazione), poi inseriscila in «Modifica stampante».",
   "setupPrinter.check_the_credentials_and_test_again": "Verifica le credenziali e riprova.",
   "setupPrinter.the_printer_has_no_free_connection": "Nessuna connessione libera sulla stampante. Chiudi lo slicer Elegoo o un altro strumento e riprova.",
   "setupPrinter.the_printer_answered_but_did_not": "La stampante ha risposto ma non ha accettato le credenziali. {value}",
