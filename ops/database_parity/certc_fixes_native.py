@@ -185,7 +185,7 @@ assert probe_daemon._max_threads() == 16
 assert client.patch('/api/vision/settings', json={'max_threads': 2}).status_code == 200
 assert probe_daemon._max_threads() == 2
 status = client.get('/api/vision/monitor-status').json()
-assert status == {'max_threads': 2, 'reported': True, 'active_threads': 1, 'capped': True, 'capped_count': 1, 'capped_printer_ids': [9]}, status
+assert status == {'max_threads': 2, 'reported': True, 'active_threads': 1, 'capped': True, 'capped_count': 1, 'capped_printer_ids': [9], 'frozen_printer_ids': []}, status
 with engine.connect() as c:
     assert c.execute(text("SELECT count(*) FROM system_config WHERE key='vision_monitor_status'")).scalar_one() == 1
 print('vision monitor-status JSON upsert and cap report ok', flush=True)
