@@ -117,6 +117,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
     border: 1px solid #5a564c; background: transparent; color: var(--foundry-text-primary);
   }
   :is(button, a)[class~="text-[var(--brand-primary)]"] { color: var(--foundry-action-primary); }
+  [data-foundry-page="/models"] a[href="/calculator"] { text-decoration: underline; }
   :is(span, small)[class*="rounded"]:not(.f-swatch) { border-radius: 6px; }
 
   button.emergency-controls-toggle {

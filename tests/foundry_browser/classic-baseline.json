@@ -50,7 +50,7 @@
     "frontend/src/components/ui/TabBar.tsx": "6671c60966fd47c2bd5c40f894ad866cf6b9111837e06ef2448ef8759c3221de",
     "frontend/src/components/ui/Textarea.tsx": "921af889b57978d451b3f918db7794dc101d647b8f1a838a23891775d8e0079b",
     "frontend/src/components/ui/index.ts": "5376e84a86966f795e14ff2eea75d947bd5d44c482164f5e27ae6eecd1b997eb",
-    "frontend/src/index.css": "fd0c1459a73fcf360fef297b554de4ebf6f7160b93398a9e76c3afdf13fb7b08",
+    "frontend/src/index.css": "1e4dfe02168b7c7325c2fbeff1d4de1ee554d83e1c857e98a6e0d3d2d978ddd3",
     "frontend/src/pages/admin/Admin.tsx": "5a0a45680dda259874d89454fca8d0e02e21aee537fb04a1f3214ff53f80fd09",
     "frontend/src/pages/admin/AuditLogs.tsx": "ee95667fdd7e797a448767ef32a7a98c10d72cdc313e5d3c97ada58f013ccc3d",
     "frontend/src/pages/admin/Branding.tsx": "298ad20c3474da7c401258f6f3ffc75e4ad262e2c5e14323e9ae1412156cf186",

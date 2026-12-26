@@ -123,6 +123,7 @@ it('opens the list from Models and confirms deletion before showing the empty st
   fireEvent.click(screen.getByRole('link', { name: 'Plate plans' }))
   expect(await screen.findByRole('heading', { name: /Plate plans Experimental/ })).toBeVisible()
   expect(await screen.findByText('West')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Clips' })).toHaveClass('phone-link')
   expect(screen.getByText('Plates · 1')).toHaveTextContent('Copies · 2')
   expect(screen.getByText('Sliced 0 of 1 plates')).toBeVisible()
   expect(screen.getByText(/Last changed/)).toBeVisible()
@@ -255,11 +256,33 @@ it('edits a linked plan with several sources and keeps selected copies when a fi
   })
 })
 
+it('keeps both Foundry label lines at 13px while fitting the original bed coordinates', async () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    mount(detail)
+    const svg = await screen.findByRole('img', { name: 'Plate 1' })
+    const label = svg.querySelector('text')!
+    const font = Number(label.getAttribute('font-size'))
+    expect(font).toBeGreaterThanOrEqual(13)
+    const scale = Number(label.getAttribute('transform')?.match(/^scale\((.+)\)$/)?.[1])
+    expect(font * scale).toBeCloseTo(5)
+    const lines = [...label.querySelectorAll('tspan')]
+    expect(lines.map(line => line.textContent)).toEqual(['Clip', '#1'])
+    for (const line of lines) expect(Number(line.getAttribute('x')) * scale).toBeCloseTo(20)
+    expect(Number(lines[0].getAttribute('y')) * scale).toBeCloseTo(164.5)
+    expect(Number(lines[1].getAttribute('y')) * scale).toBeCloseTo(170)
+  } finally {
+    delete document.documentElement.dataset.themeFamily
+  }
+})
+
 it('plots bed units from the lower left, lists each copy and downloads the revision through the helper', async () => {
   const download = vi.spyOn(client, 'downloadBlob').mockResolvedValue(undefined)
   mount(detail)
   const svg = await screen.findByRole('img', { name: 'Plate 1' })
   expect(svg).toHaveAttribute('viewBox', '0 0 250 180')
+  expect(svg.querySelector('text')).toHaveAttribute('font-size', '5')
+  expect(svg.querySelector('text')).not.toHaveAttribute('transform')
   expect([...svg.querySelectorAll('rect')].map(r => ['x', 'y', 'width', 'height'].map(k => Number(r.getAttribute(k))))).toEqual([[5, 155, 30, 20], [40, 135, 20, 30]])
   expect(svg).toHaveTextContent('#2 ↻')
   const table = screen.getByRole('table')

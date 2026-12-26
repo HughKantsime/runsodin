@@ -35,6 +35,19 @@ it.each(['frontend/src/foundry.css', 'frontend/src/foundry-pages.css'])('%s cann
   }
 })
 
+it('always underlines the pricing link on the Foundry Models page', () => {
+  expect(read('frontend/src/foundry-pages.css')).toMatch(/\[data-foundry-page="\/models"\] a\[href="\/calculator"\]\s*\{[^}]*text-decoration: underline/)
+})
+
+it('gives phone links a 44px box through 768px in every theme', () => {
+  const rules: Record<string, string> = {}
+  postcss.parse(read('frontend/src/index.css')).walkRules('.phone-link', rule => {
+    expect(rule.parent).toMatchObject({ type: 'atrule', name: 'media', params: '(max-width: 768px)' })
+    rule.walkDecls(decl => { rules[decl.prop] = decl.value })
+  })
+  expect(rules).toMatchObject({ display: 'inline-flex', 'min-width': '44px', 'min-height': '44px' })
+})
+
 it('uses the required primitive radii, minimum type, mono numbers and phone layouts', () => {
   const css = read('frontend/src/foundry-pages.css')
   expect(css).toMatch(/\[data-foundry-ui="card"\][^{]*\{[^}]*border-radius: 12px/)

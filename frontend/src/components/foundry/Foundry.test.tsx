@@ -444,6 +444,7 @@ it('slot stylesheet keeps compact materials at 92px and wraps full names on expa
   expect(rules['.f-slot-label']).toMatchObject({ display: '-webkit-box', '-webkit-line-clamp': '2', 'overflow-wrap': 'anywhere' })
   expect(rules['.f-slot[data-expanded="true"] .f-slot-label']).toMatchObject({ '-webkit-line-clamp': 'unset' })
   expect(rules['.f-slot[data-variant="compact"]']).toMatchObject({ height: '92px' })
+  expect(rules['.f-slot[data-variant="compact"] .f-slot-label']).toMatchObject({ 'font-size': '13px' })
   for (const [selector, declarations] of Object.entries(rules)) {
     if (selector.includes('.f-slot-label') && !selector.includes('compact')) expect(declarations['white-space']).not.toBe('nowrap')
   }

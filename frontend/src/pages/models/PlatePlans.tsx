@@ -8,6 +8,7 @@ import { Button, EmptyState } from '../../components/ui'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useOrg } from '../../contexts/OrgContext'
+import { useFoundry } from '../../hooks/themePreferences'
 import { canDo } from '../../permissions'
 import { formatDate } from '../../utils/shared'
 import { displayName } from '../../utils/displayName'
@@ -37,7 +38,7 @@ function PlanList({ create }: { create: () => void }) {
     {add}
     {list.data.map(plan => <article key={plan.id} className={panel + ' grid items-center gap-3 md:grid-cols-[2fr_3fr_auto]'}>
       <div>
-        <h2 className="font-semibold text-base"><Link className="underline" to={`/plate-plans/${plan.id}`}>{plan.name}</Link></h2>
+        <h2 className="font-semibold text-base"><Link className="phone-link underline" to={`/plate-plans/${plan.id}`}>{plan.name}</Link></h2>
         <p>{plan.printer_available ? fleet.data?.find(p => p.id === plan.printer_id)?.name ?? plan.printer_model : t('plans.rebuildForPrinter')}</p>
       </div>
       <div>
@@ -56,6 +57,7 @@ function PlanList({ create }: { create: () => void }) {
 
 function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
   const { t } = useTranslation()
+  const foundry = useFoundry()
   const items = new Map(plan.items.map(item => [`${item.print_file_id}:${item.object}`, item]))
   const rows = plate.placements.map(p => ({ ...p, item: items.get(p.key) }))
   const title = t('library.plate_number', { number: plate.plate })
@@ -65,13 +67,18 @@ function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
       {rows.map(({ key, copy, item, rotated, x, y, w, d }) => {
         const top = plan.bed_y_mm - y - d
         const font = Math.min(plan.bed_x_mm / 24, d / 3, w / 6)
+        // Keep Foundry type at least 13px in local SVG units. Convert back to
+        // bed units without moving the baselines or shrinking the drawn text.
+        const fontSize = foundry ? Math.max(13, font) : font
+        const scale = font / fontSize
+        const center = (x + w / 2) / scale
         const limit = Math.max(1, Math.floor(w / font) - 1)
         const name = item.name.length > limit ? item.name.slice(0, limit - 1) + '…' : item.name
         return <g key={key + ':' + copy}>
           <rect x={x} y={top} width={w} height={d} fill="var(--brand-primary)" fillOpacity=".18" stroke="var(--brand-primary)" vectorEffect="non-scaling-stroke" />
-          <text textAnchor="middle" fontSize={font} fill="var(--brand-text-primary)">
-            <tspan x={x + w / 2} y={top + d / 2 - font * .1}>{name}</tspan>
-            <tspan x={x + w / 2} y={top + d / 2 + font}>#{copy}{rotated && ' ↻'}</tspan>
+          <text textAnchor="middle" fontSize={fontSize} transform={scale === 1 ? undefined : `scale(${scale})`} fill="var(--brand-text-primary)">
+            <tspan x={center} y={(top + d / 2 - font * .1) / scale}>{name}</tspan>
+            <tspan x={center} y={(top + d / 2 + font) / scale}>#{copy}{rotated && ' ↻'}</tspan>
           </text>
         </g>
       })}
