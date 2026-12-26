@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from core.outbound_http import pinned_async_request
 from core.db import get_db
 from core.dependencies import log_audit
+from core.itar import ItarOutboundBlocked
 from core.rbac import require_superadmin
 from core.config import settings
 from license_manager import (
@@ -24,7 +25,7 @@ from modules.system.license_refresh import (
     FILE_REQUIRED_STATUSES, earlier_end_date, ends_within_clock_allowance, read_last_refresh, record_last_refresh, refresh_status_from, server_end_date,
 )
 from modules.system.routes_health import _fetch_license_challenge
-from .license_portal import require_license_portal
+from .license_portal import LicenseServerItarBlocked, require_license_portal
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -93,6 +94,9 @@ async def reactivate_license(
                 **({"current_expires_at": current_license.expires_at} if current_license.expires_at else {}),
             },
         )
+    except ItarOutboundBlocked as exc:
+        log.warning("License server call refused in ITAR mode (%s): %s", "reactivate", exc)
+        raise LicenseServerItarBlocked()
     except Exception as e:
         log.error("License reactivation failed — could not reach license server: %s", e)
         raise HTTPException(status_code=502, detail="Could not reach license server.")

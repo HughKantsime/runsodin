@@ -2,6 +2,16 @@
 from fastapi import HTTPException
 from core.itar import license_portal_off
 
+ITAR_LICENSE_SERVER_BLOCKED = (
+    "ITAR mode is on and the license server address points outside your network, "
+    "so O.D.I.N. did not contact it. Check LICENSE_SERVER_URL and its DNS record."
+)
+
+
+class LicenseServerItarBlocked(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=502, detail=ITAR_LICENSE_SERVER_BLOCKED)
+
 
 def require_license_portal():
     if license_portal_off():
