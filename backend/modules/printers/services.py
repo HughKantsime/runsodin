@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from modules.printers.telemetry.bambu.ams_evidence_transactions import AMSMaterialUnavailable
 from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used by core AMS mapping.
 from modules.printers.firmware import recent_firmware_changes
-from modules.printers.mqtt_energy import settings_changed as refresh_plug_energy, start_listener as start_plug_energy
 from modules.printers.moonraker_webcam import moonraker_for_printer
 from modules.printers.bambu_slots import stored_unreported_slots, unreported_slots
 from modules.printers.printer_models import (
@@ -669,6 +668,18 @@ def slicer_needs_mapping(db, printer, source_count):
 def first_layer_support(db, actor):
     from modules.printers.layer_support import visible_support
     return visible_support(db, actor)
+
+
+def start_plug_energy():
+    # Imported on use: the listener pulls in notifications and sign-in code, which printer
+    # adapters (they import this module) must not need at import time.
+    from modules.printers.mqtt_energy import start_listener
+    return start_listener()
+
+
+def refresh_plug_energy():
+    from modules.printers.mqtt_energy import settings_changed
+    return settings_changed()
 
 
 def camera_address_refusal(validation_error):
