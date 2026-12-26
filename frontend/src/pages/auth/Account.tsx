@@ -26,7 +26,7 @@ export default function Account() {
         onChanged={() => setSessionVersion(version => version + 1)} />}
       <Card><MFASetup principalKey={user?.id} /></Card>
       <Card>
-        <Link to="?tab=slicer" className="font-medium text-[var(--brand-text-primary)] underline">{t('slicerSetup.connect')}</Link>
+        <Link to="?tab=slicer" className="phone-link font-medium text-[var(--brand-text-primary)] underline">{t('slicerSetup.connect')}</Link>
       </Card>
       <Card><APITokenManager user={user} /></Card>
       <Card><SessionManager key={sessionVersion} /></Card>

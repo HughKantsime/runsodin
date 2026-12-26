@@ -87,7 +87,7 @@ export default function Visit() {
       : !data ? <p role="status">{t('service.loading_visit_list')}</p>
       : !visit ? <Card>{data.reason} {phone
         ? t('service.on_an_ipad_or_computer_go')
-        : <Link className="underline" to="/settings?tab=general#settings-attended-hours">{t('service.open_attended_hours')}</Link>}</Card>
+        : <Link className="phone-link underline" to="/settings?tab=general#settings-attended-hours">{t('service.open_attended_hours')}</Link>}</Card>
       : <div key={visit.start} className="space-y-4">
         <Card className="space-y-2">
           <h2 className="font-display text-lg font-semibold">{t('service.bring')}</h2>

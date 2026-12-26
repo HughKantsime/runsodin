@@ -123,6 +123,7 @@ it('opens the list from Models and confirms deletion before showing the empty st
   fireEvent.click(screen.getByRole('link', { name: 'Plate plans' }))
   expect(await screen.findByRole('heading', { name: /Plate plans Experimental/ })).toBeVisible()
   expect(await screen.findByText('West')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Clips' })).toHaveClass('phone-link')
   expect(screen.getByText('Plates · 1')).toHaveTextContent('Copies · 2')
   expect(screen.getByText('Sliced 0 of 1 plates')).toBeVisible()
   expect(screen.getByText(/Last changed/)).toBeVisible()

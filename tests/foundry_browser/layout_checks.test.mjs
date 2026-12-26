@@ -27,6 +27,21 @@ test('finds clipped banner actions and camera chips even with no document overfl
   assert.equal(result.rightOverflow.length, 2)
   f.close()
 })
+test('text inside a scaled drawing is judged at the size it is drawn on screen', () => {
+  const f = fixture('<span id="up">Scaled up</span><span id="down">Scaled down</span><span id="turned">Turned</span><span id="none">No matrix</span><span id="plain">Plain</span>')
+  const set = (id, size, matrix) => {
+    const el = f.window.document.getElementById(id)
+    el.style.fontSize = size
+    if (matrix !== undefined) el.getScreenCTM = () => matrix
+  }
+  set('up', '8px', { a: 2, b: 0, c: 0, d: 2 }) // drawn at 16 px
+  set('down', '20px', { a: .5, b: 0, c: 0, d: .5 }) // drawn at 10 px
+  set('turned', '10px', { a: 0, b: 1.5, c: -1.5, d: 0 }) // a quarter turn, drawn at 15 px
+  set('none', '12px', null) // no matrix: the computed size counts
+  set('plain', '12px')
+  assert.deepEqual([...f.check().smallText], ['span Scaled down', 'span No matrix', 'span Plain'])
+  f.close()
+})
 test('allows actual content inside an in-viewport horizontal scroller', () => {
   const f = fixture('<div id="scroll" style="overflow-x:auto" data-width="350"><table data-width="920"><tbody><tr><td data-left="900">Job</td></tr></tbody></table></div>')
   const scroller = f.window.document.getElementById('scroll')

@@ -37,7 +37,7 @@ function PlanList({ create }: { create: () => void }) {
     {add}
     {list.data.map(plan => <article key={plan.id} className={panel + ' grid items-center gap-3 md:grid-cols-[2fr_3fr_auto]'}>
       <div>
-        <h2 className="font-semibold text-base"><Link className="underline" to={`/plate-plans/${plan.id}`}>{plan.name}</Link></h2>
+        <h2 className="font-semibold text-base"><Link className="phone-link underline" to={`/plate-plans/${plan.id}`}>{plan.name}</Link></h2>
         <p>{plan.printer_available ? fleet.data?.find(p => p.id === plan.printer_id)?.name ?? plan.printer_model : t('plans.rebuildForPrinter')}</p>
       </div>
       <div>

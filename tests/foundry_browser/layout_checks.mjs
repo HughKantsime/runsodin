@@ -10,7 +10,13 @@ export function inspectFoundryLayout() {
   }
   const describe = el => `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 80)}`
   const elements = [...document.querySelectorAll('[data-foundry-page] *')]
-  const smallText = elements.filter(el => visible(el) && [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim()) && parseFloat(getComputedStyle(el).fontSize) < 13).map(describe)
+  // SVG text is sized in the drawing's own units: judge the size it is drawn at on screen.
+  const drawnSize = el => {
+    const size = parseFloat(getComputedStyle(el).fontSize)
+    const matrix = typeof el.getScreenCTM === 'function' ? el.getScreenCTM() : null
+    return matrix ? size * Math.hypot(matrix.c, matrix.d) : size
+  }
+  const smallText = elements.filter(el => visible(el) && [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim()) && drawnSize(el) < 13).map(describe)
   // Native checkboxes can be 18px while their actual clickable labels are 44px.
   const targetSize = el => {
     const candidates = [el, ...Array.from(el.labels || [])].filter(visible)

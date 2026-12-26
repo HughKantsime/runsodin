@@ -123,7 +123,9 @@ it('offers no writes to a viewer and links to attended hours without a window', 
   expect(api.suggestion).not.toHaveBeenCalled()
   api.visit.mockResolvedValue({ ...visit, visit: null, reason: 'Attended hours are off.' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-  expect(await screen.findByRole('link', { name: 'Open attended hours' })).toHaveAttribute('href', '/settings?tab=general#settings-attended-hours')
+  const hours = await screen.findByRole('link', { name: 'Open attended hours' })
+  expect(hours).toHaveAttribute('href', '/settings?tab=general#settings-attended-hours')
+  expect(hours).toHaveClass('phone-link')
 })
 
 it('keeps the new confirmation visible on a queue change and reloads the visit after success', async () => {
