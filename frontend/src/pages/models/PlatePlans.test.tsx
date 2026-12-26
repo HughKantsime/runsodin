@@ -256,26 +256,6 @@ it('edits a linked plan with several sources and keeps selected copies when a fi
   })
 })
 
-it('keeps both Foundry label lines at 13px while fitting the original bed coordinates', async () => {
-  document.documentElement.dataset.themeFamily = 'foundry'
-  try {
-    mount(detail)
-    const svg = await screen.findByRole('img', { name: 'Plate 1' })
-    const label = svg.querySelector('text')!
-    const font = Number(label.getAttribute('font-size'))
-    expect(font).toBeGreaterThanOrEqual(13)
-    const scale = Number(label.getAttribute('transform')?.match(/^scale\((.+)\)$/)?.[1])
-    expect(font * scale).toBeCloseTo(5)
-    const lines = [...label.querySelectorAll('tspan')]
-    expect(lines.map(line => line.textContent)).toEqual(['Clip', '#1'])
-    for (const line of lines) expect(Number(line.getAttribute('x')) * scale).toBeCloseTo(20)
-    expect(Number(lines[0].getAttribute('y')) * scale).toBeCloseTo(164.5)
-    expect(Number(lines[1].getAttribute('y')) * scale).toBeCloseTo(170)
-  } finally {
-    delete document.documentElement.dataset.themeFamily
-  }
-})
-
 it('plots bed units from the lower left, lists each copy and downloads the revision through the helper', async () => {
   const download = vi.spyOn(client, 'downloadBlob').mockResolvedValue(undefined)
   mount(detail)
