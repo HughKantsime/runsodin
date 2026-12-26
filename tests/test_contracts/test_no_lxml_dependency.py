@@ -48,6 +48,7 @@ pdf.add_font("Invoice", "", sys.argv[1])
 pdf.add_page()
 pdf.set_font("Invoice", size=12)
 pdf.cell(text="Invoice 123")
+assert not any(name == "lxml" or name.startswith("lxml.") for name in sys.modules)
 sys.stdout.buffer.write(pdf.output())
 """
     font = BACKEND / "modules/orders/fonts/NotoSans-Regular.ttf"
