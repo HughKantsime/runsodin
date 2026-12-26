@@ -4494,6 +4494,7 @@
   "setupPrinter.allow_this_odin_server_in_moonraker": "Permite este servidor ODIN en moonraker.conf (trusted_clients).",
   "setupPrinter.re_enter_the_prusalink_api_key": "Vuelve a introducir la clave API de PrusaLink o usuario|contraseña de los ajustes de la impresora.",
   "setupPrinter.create_a_new_application_key_in": "Crea una nueva clave de aplicación en OctoPrint (Ajustes, Claves de aplicación) y pégala aquí.",
+  "setupPrinter.create_a_new_application_key_detail": "Crea una nueva clave de aplicación en OctoPrint (Ajustes, Claves de aplicación) y luego introdúcela en «Editar impresora».",
   "setupPrinter.check_the_credentials_and_test_again": "Comprueba las credenciales y repite la prueba.",
   "setupPrinter.the_printer_has_no_free_connection": "La impresora no tiene conexiones libres. Cierra el laminador Elegoo u otra herramienta y reinténtalo.",
   "setupPrinter.the_printer_answered_but_did_not": "La impresora respondió, pero no aceptó las credenciales. {value}",

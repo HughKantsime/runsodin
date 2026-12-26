@@ -32,6 +32,7 @@ import requests
 
 # One pinning policy for every HTTP device adapter: reuse it, never fork it.
 from modules.printers.adapters.prusalink import _PinnedRequests, remote_basename, start_confirmed
+from modules.printers.connection_reasons import UNREACHABLE, reason_for_exception, reason_for_http_status
 from modules.printers.parsing.octoprint import parse_job, parse_printer
 
 _http = _PinnedRequests()
@@ -129,7 +130,7 @@ def _json_object(reply) -> Optional[dict]:
 
 
 class OctoPrintPrinter:
-    """Client for one OctoPrint server. Stateless: every call is one HTTP request."""
+    """Client for one OctoPrint server. Only the printer status poll updates last_failure."""
 
     def __init__(self, host: str, port: int = 80, api_key: str = ""):
         self.host = host
@@ -137,11 +138,12 @@ class OctoPrintPrinter:
         self.api_key = api_key if isinstance(api_key, str) and _KEY.fullmatch(api_key) else ""
         self.base_url = _origin(host, port)
         self.timeout = 10
+        self.last_failure = None
 
     # ------------------------------------------------------------------
     # transport
     # ------------------------------------------------------------------
-    def _call(self, verb: str, path: str, *, raise_unknown: bool = False, **kwargs):
+    def _call(self, verb: str, path: str, *, raise_unknown: bool = False, status_poll: bool = False, **kwargs):
         """One device request, or None when it cannot or must not be made.
 
         Needs a key and a valid origin; passes the ITAR destination check; goes through the
@@ -163,10 +165,19 @@ class OctoPrintPrinter:
             if reply is not None:
                 return reply
         except requests.exceptions.Timeout:
+            if status_poll:
+                self.last_failure = UNREACHABLE
             log.debug("OctoPrint timeout: %s", self.host)
-        except requests.exceptions.RequestException:
+        except requests.exceptions.RequestException as exc:
+            if status_poll:
+                if isinstance(exc, requests.exceptions.ConnectionError):
+                    self.last_failure = reason_for_exception(exc.__cause__) if exc.__cause__ else UNREACHABLE
+                else:
+                    self.last_failure = reason_for_exception(exc)
             log.debug("OctoPrint connection failed: %s", self.host)
         except Exception as exc:
+            if status_poll:
+                self.last_failure = reason_for_exception(exc)
             log.warning("OctoPrint request error: %s", type(exc).__name__)
         if raise_unknown:
             raise OctoPrintOutcomeUnknown("no answer after the request was sent")
@@ -184,11 +195,14 @@ class OctoPrintPrinter:
 
     def get_status(self) -> OctoPrintStatus:
         """GET /api/printer (state flags, temperatures) then GET /api/job (file, progress)."""
-        reply = self._call("get", "/api/printer")
+        self.last_failure = None
+        reply = self._call("get", "/api/printer", status_poll=True)
         if reply is None:
             return OctoPrintStatus()
         if reply.status_code == 409:
             return OctoPrintStatus(state=OctoPrintState.OFFLINE, internal_state="OFFLINE")
+        if reply.status_code != 200:
+            self.last_failure = reason_for_http_status(reply.status_code)
         body = _json_object(reply) if reply.status_code == 200 else None
         if body is None:
             if reply.status_code in (401, 403):

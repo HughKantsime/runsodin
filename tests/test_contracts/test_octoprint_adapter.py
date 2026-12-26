@@ -128,6 +128,57 @@ def test_not_operational_is_offline_and_reads_no_job(octo):
     assert [r.path for r in octo.requests] == ['/api/printer']
 
 
+@pytest.mark.parametrize('code', [500, 502, 503])
+def test_a_server_error_is_never_a_sign_in_failure(octo, code):
+    printer = client()
+    octo.routes['GET', '/api/printer'] = Reply(code)
+    assert printer.get_status().state is OctoPrintState.UNKNOWN
+    assert printer.last_failure == 'unknown'
+
+
+def test_a_missing_key_sends_no_request_and_gives_no_reason(octo):
+    printer = OctoPrintPrinter(HOST, api_key='')
+    printer.last_failure = 'auth'
+    assert printer.get_status().state is OctoPrintState.DISCONNECTED
+    assert printer.last_failure is None and octo.requests == []
+
+
+@pytest.mark.parametrize('code', [401, 403])
+def test_last_failure_tracks_only_the_printer_status_request(octo, code):
+    printer = client()
+    octo.routes['GET', '/api/printer'] = Reply(code)
+    status = printer.get_status()
+    assert status.state is OctoPrintState.UNKNOWN and status.internal_state == 'UNKNOWN'
+    assert printer.last_failure == 'auth'
+
+    octo.routes['POST', '/api/job'] = Reply(204)
+    assert printer.pause_print()
+    assert printer.last_failure == 'auth'
+    octo.routes['GET', '/api/printer'] = Reply(409)
+    assert printer.get_status().state is OctoPrintState.OFFLINE
+    assert printer.last_failure is None
+
+    octo.routes['GET', '/api/printer'] = Reply(code)
+    printer.get_status()
+    octo.routes['GET', '/api/printer'] = Reply(200, printer_body(flags(operational=True, ready=True)))
+    octo.routes['GET', '/api/job'] = requests.exceptions.Timeout()
+    assert printer.get_status().state is OctoPrintState.IDLE
+    assert printer.last_failure is None
+
+
+@pytest.mark.parametrize('failure', [requests.exceptions.Timeout(), requests.exceptions.ConnectionError()])
+def test_last_failure_distinguishes_unreachable_from_blocked(octo, failure):
+    from core.webhook_utils import DeviceDestinationBlocked
+
+    printer = client()
+    octo.routes['GET', '/api/printer'] = failure
+    assert printer.get_status().state is OctoPrintState.DISCONNECTED
+    assert printer.last_failure == 'unreachable'
+    octo.routes['GET', '/api/printer'] = DeviceDestinationBlocked('blocked')
+    assert printer.get_status().state is OctoPrintState.DISCONNECTED
+    assert printer.last_failure == 'blocked_address'
+
+
 @pytest.mark.parametrize('reply', [
     Reply(500, {'error': 'x'}), Reply(404, {}), Reply(401, {}), Reply(403, {}), Reply(204, raw=b''),
     Reply(200, raw=b'{'), Reply(200, raw=b'[]'), Reply(200, raw=b'null'),

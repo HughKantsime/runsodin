@@ -2,6 +2,7 @@
 transcripts built from OctoPrint's public REST API documentation (no OctoPrint code)."""
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 import requests
@@ -214,6 +215,69 @@ def test_offline_and_unknown_are_recorded_without_last_seen_or_job_events(world)
     r = row(world.db, 'gcode_state,last_seen')
     assert r['gcode_state'] == 'PRINTING' and not str(r['last_seen']).startswith('2026-01-01')
     assert [j[0] for j in jobs(world.db)] == ['running']  # the gap did not start a second print
+
+
+@pytest.mark.parametrize('code', [401, 403])
+def test_connection_issue_survives_409_until_a_confirmed_reading(world, monkeypatch, code):
+    from modules.printers.monitors import connection_issue
+    issues = Mock(wraps=connection_issue)
+    monkeypatch.setattr(world.module, 'connection_issue', issues, raising=False)
+    world.run(2)
+    seen = row(world.db, 'last_seen')['last_seen']
+    world.http.routes['GET', '/api/printer'] = Reply(code)
+    world.run(1)
+    assert row(world.db, 'gcode_state,last_seen,connection_issue') == {
+        'gcode_state': 'UNKNOWN', 'last_seen': seen, 'connection_issue': 'auth'}
+    assert world.monitor._consecutive_failures == 0
+    world.http.routes['GET', '/api/printer'] = Reply(409)
+    world.run(1)
+    assert row(world.db, 'gcode_state,connection_issue') == {'gcode_state': 'OFFLINE', 'connection_issue': 'auth'}
+    world.http.routes['GET', '/api/printer'] = Reply(200, printer_body(PRINTING))
+    world.run(1)
+    assert row(world.db, 'connection_issue')['connection_issue'] is None
+    assert issues.mock_calls == [call.clear(501), call.on_failure(501, 'auth'), call.clear(501)]
+    issues.reset_mock()
+    world.run(5)
+    assert issues.mock_calls == []
+
+
+def test_connection_issue_retries_failed_clear_on_next_reading(world, monkeypatch):
+    from modules.printers.monitors import connection_issue
+    world.db.execute(text("UPDATE printers SET connection_issue='auth' WHERE id=501"))
+    world.db.commit()
+    get_db = Mock(side_effect=[RuntimeError(), connection_issue.get_db()])
+    monkeypatch.setattr(connection_issue, 'get_db', get_db)
+    observed = []
+    world.run(3, before_poll=lambda _: observed.append(row(world.db, 'connection_issue')['connection_issue']))
+    assert observed == ['auth', None, None]
+    assert get_db.call_count == 2
+
+
+def test_connection_issue_clears_on_timeout_before_offline_threshold(world):
+    world.db.execute(text("UPDATE printers SET connection_issue='auth' WHERE id=501"))
+    world.db.commit()
+    world.http.routes['GET', '/api/printer'] = requests.exceptions.Timeout()
+    world.run(1)
+    assert row(world.db, 'gcode_state,connection_issue') == {'gcode_state': 'IDLE', 'connection_issue': None}
+    assert world.monitor._consecutive_failures == 1
+
+
+@pytest.mark.parametrize('late_reply', [Reply(403), Reply(200, printer_body(IDLE))], ids=['refusal', 'recovery'])
+def test_connection_issue_ignores_in_flight_poll_after_retirement(world, monkeypatch, late_reply):
+    from modules.printers.monitors import connection_issue
+    issues = Mock(wraps=connection_issue)
+    monkeypatch.setattr(world.module, 'connection_issue', issues, raising=False)
+    world.http.routes['GET', '/api/printer'] = Reply(401)
+    world.run(1)
+
+    def retire(request):
+        world.monitor.stop()
+        return late_reply
+
+    world.http.routes['GET', '/api/printer'] = retire
+    world.run(1)
+    assert issues.mock_calls == [call.on_failure(501, 'auth')]
+    assert row(world.db, 'gcode_state,connection_issue') == {'gcode_state': 'UNKNOWN', 'connection_issue': 'auth'}
 
 
 def test_no_answer_persists_offline_after_five_failed_polls(world):
