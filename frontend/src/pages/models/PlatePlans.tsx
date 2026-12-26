@@ -57,22 +57,28 @@ function PlanList({ create }: { create: () => void }) {
 function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
   const { t } = useTranslation()
   const items = new Map(plan.items.map(item => [`${item.print_file_id}:${item.object}`, item]))
-  const rows = plate.placements.map(p => ({ ...p, item: items.get(p.key) }))
+  const rows = plate.placements.map((p, index) => ({ ...p, item: items.get(p.key), number: index + 1 }))
+  const font = plan.bed_x_mm / 24
   const title = t('library.plate_number', { number: plate.plate })
   return <div className="grid items-start gap-4 lg:grid-cols-2">
     <svg role="img" aria-label={title} viewBox={`0 0 ${plan.bed_x_mm} ${plan.bed_y_mm}`}
       className="mx-auto w-full max-w-md border border-[var(--brand-card-border)] bg-[var(--brand-surface)]">
-      {rows.map(({ key, copy, item, rotated, x, y, w, d }) => {
+      {rows.map(({ key, copy, item, rotated, x, y, w, d, number }) => {
         const top = plan.bed_y_mm - y - d
-        const font = Math.min(plan.bed_x_mm / 24, d / 3, w / 6)
-        const limit = Math.max(1, Math.floor(w / font) - 1)
-        const name = item.name.length > limit ? item.name.slice(0, limit - 1) + '…' : item.name
+        const limit = Math.floor(w / (.6 * font))
+        const showName = d >= 2.6 * font && limit >= 4
+        const copyLabel = `#${copy}${rotated ? ' ↻' : ''}`
         return <g key={key + ':' + copy}>
+          <title>{`${number}. ${item.name} ${copyLabel}`}</title>
           <rect x={x} y={top} width={w} height={d} fill="var(--brand-primary)" fillOpacity=".18" stroke="var(--brand-primary)" vectorEffect="non-scaling-stroke" />
-          <text textAnchor="middle" fontSize={font} fill="var(--brand-text-primary)">
-            <tspan x={x + w / 2} y={top + d / 2 - font * .1}>{name}</tspan>
-            <tspan x={x + w / 2} y={top + d / 2 + font}>#{copy}{rotated && ' ↻'}</tspan>
-          </text>
+          {showName ? <text textAnchor="middle" fontSize={font} fill="var(--brand-text-primary)">
+            <tspan x={x + w / 2} y={top + d / 2 - font * .1}>
+              {item.name.length > limit ? item.name.slice(0, limit - 1) + '…' : item.name}
+            </tspan>
+            <tspan x={x + w / 2} y={top + d / 2 + font}>{copyLabel}</tspan>
+          </text> : <text x={x + w / 2} y={top + d / 2} textAnchor="middle" dominantBaseline="central"
+            fontSize={font} fill="var(--brand-text-primary)" paintOrder="stroke" stroke="var(--brand-surface)"
+            strokeWidth={font / 6} strokeLinejoin="round">{number}</text>}
         </g>
       })}
     </svg>
@@ -82,8 +88,11 @@ function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
         <th scope="col">{t('plans.copy')}</th>
         <th scope="col">{t('plans.rotated')}</th>
       </tr></thead>
-      <tbody>{rows.map(({ key, copy, item, rotated }) => <tr key={key + ':' + copy} className="border-t border-[var(--brand-card-border)]">
-        <td className="py-2 pr-2">{item.name}{!item.available && <strong className="block">{t('plans.deleted')}</strong>}</td>
+      <tbody>{rows.map(({ key, copy, item, rotated, number }) => <tr key={key + ':' + copy} className="border-t border-[var(--brand-card-border)]">
+        <td className="py-2 pr-2">
+          <span className="text-[var(--brand-text-secondary)]">{number}.</span> {item.name}
+          {!item.available && <strong className="block">{t('plans.deleted')}</strong>}
+        </td>
         <td>{copy}</td><td>{rotated ? t('common.yes') : t('common.no')}</td>
       </tr>)}</tbody>
     </table>

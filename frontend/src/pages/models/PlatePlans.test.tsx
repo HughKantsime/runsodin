@@ -256,16 +256,36 @@ it('edits a linked plan with several sources and keeps selected copies when a fi
   })
 })
 
+it('numbers shallow and narrow parts to match the table without shrinking their labels', async () => {
+  plan.items.push({ ...box, object: '2', name: 'Enclosure', w: 80, d: 120, available: true, count: 1, print_file_id: 11 })
+  plan.layout[0].placements.unshift({ key: '11:2', copy: 1, x: 5, y: 50, w: 120, d: 80, rotated: true })
+  mount(detail)
+  const svg = await screen.findByRole('img', { name: 'Plate 1' })
+  const labels = [...svg.querySelectorAll('text')]
+  expect(labels.slice(1).map(label => label.textContent)).toEqual(['2', '3'])
+  expect([...labels[0].querySelectorAll('tspan')].map(line => line.textContent)).toEqual(['Enclosure', '#1 ↻'])
+  for (const label of labels) expect(Number(label.getAttribute('font-size'))).toBe(plan.bed_x_mm / 24)
+  for (const label of labels.slice(1)) {
+    expect(label).toHaveAttribute('paint-order', 'stroke')
+    expect(label).toHaveAttribute('stroke', 'var(--brand-surface)')
+  }
+  expect([...svg.querySelectorAll('g > title')].map(title => title.textContent)).toEqual([
+    '1. Enclosure #1 ↻', '2. Clip #1', '3. Clip #2 ↻',
+  ])
+  const cells = screen.getByRole('table').querySelectorAll('tbody td:first-child')
+  expect([...cells].map(cell => cell.textContent)).toEqual(['1. Enclosure', '2. Clip', '3. Clip'])
+})
+
 it('plots bed units from the lower left, lists each copy and downloads the revision through the helper', async () => {
   const download = vi.spyOn(client, 'downloadBlob').mockResolvedValue(undefined)
   mount(detail)
   const svg = await screen.findByRole('img', { name: 'Plate 1' })
   expect(svg).toHaveAttribute('viewBox', '0 0 250 180')
   expect([...svg.querySelectorAll('rect')].map(r => ['x', 'y', 'width', 'height'].map(k => Number(r.getAttribute(k))))).toEqual([[5, 155, 30, 20], [40, 135, 20, 30]])
-  expect(svg).toHaveTextContent('#2 ↻')
+  expect(svg.querySelectorAll('title')[1]).toHaveTextContent('2. Clip #2 ↻')
   const table = screen.getByRole('table')
   expect(within(table).getAllByRole('columnheader').every(h => h.getAttribute('scope') === 'col')).toBe(true)
-  expect(within(table).getByRole('row', { name: 'Clip 2 Yes' })).toBeVisible()
+  expect(within(table).getByRole('row', { name: '2. Clip 2 Yes' })).toBeVisible()
   click('Download project (.3mf)')
   await waitFor(() => expect(download).toHaveBeenCalledWith(detail + '/plates/1/project.3mf', 'odin-plan-0123abcd-r3-plate-1.3mf'))
   expect(screen.getByText(/Keep the start.*odin-plan-0123abcd-r3-plate-1/)).toBeVisible()
