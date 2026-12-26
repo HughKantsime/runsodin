@@ -183,7 +183,7 @@ it('normalizes resolved colors without attaching a probe to the full stylesheet'
     expect(append.mock.calls.length).toBe(0)
   } finally { append.mockRestore(); el.remove() }
 })
-const base = { id: 1, name: 'Test printer', is_active: true, api_type: 'bambu', gcode_state: 'IDLE', last_seen: new Date().toISOString(), filament_slots: [], tags: [], maintenance: { state: 'ok' } } as unknown as React.ComponentProps<typeof PrinterCard>['printer']
+const base = { id: 1, name: 'Test printer', is_active: true, api_type: 'bambu', gcode_state: 'IDLE', last_seen: new Date().toISOString(), filament_slots: [], tags: [], maintenance: { state: 'ok' } } satisfies Partial<React.ComponentProps<typeof PrinterCard>['printer']> as unknown as React.ComponentProps<typeof PrinterCard>['printer']
 const cardProps = { onSyncAms: vi.fn(), allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn() }
 function mount(ui: React.ReactNode, seed: Array<[unknown[], unknown]> = []) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
