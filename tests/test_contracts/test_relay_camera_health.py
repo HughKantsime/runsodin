@@ -1,6 +1,8 @@
 """Relay health with a synthetic HTTP transport and a camera socket double."""
 import asyncio
+import threading
 from contextlib import closing
+from hashlib import blake2b
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
@@ -139,12 +141,99 @@ def test_cache_lifetime_and_idle_removal(monkeypatch):
         assert reply.call_count == 2
         elapsed += 300
         await asyncio.sleep(0.001)  # Let the worker evict it without another request.
-        assert 9 not in relay._cache
+        assert not relay._cache
 
     asyncio.run(run())
 
 
-def test_one_check_per_printer_and_four_per_worker(monkeypatch):
+def test_changed_source_bypasses_cached_result(monkeypatch):
+    relay = fake_relay(monkeypatch, None)
+    frame = AsyncMock(side_effect=["ok", "unknown"])
+    monkeypatch.setattr(relay, "_frame_state", frame)
+    changed = SOURCE + "/other"
+
+    async def run():
+        assert await relay.check(9, SOURCE) == "ok"
+        assert await relay.check(9, changed) == "unknown"
+        assert await relay.check(9, SOURCE) == "ok"
+        assert frame.await_count == 2
+        assert set(relay._cache) == {(9, blake2b(url.encode(), digest_size=8).digest())
+                                    for url in (SOURCE, changed)}
+
+    asyncio.run(run())
+
+
+def test_changed_source_does_not_wait_for_pending_check(monkeypatch):
+    relay = fake_relay(monkeypatch, None)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def frame(printer_id):
+        if started.is_set():
+            return "ok"
+        started.set()
+        await release.wait()
+        return "unknown"
+
+    monkeypatch.setattr(relay, "_frame_state", frame)
+
+    async def run():
+        first = asyncio.create_task(relay.check(9, SOURCE))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert await asyncio.wait_for(relay.check(9, SOURCE + "/other"), 0.5) == "ok"
+            assert not first.done()
+        finally:
+            release.set()
+        assert await first == "unknown"
+
+    asyncio.run(run())
+
+
+def test_timed_out_lookups_hold_slots_until_threads_finish(monkeypatch):
+    relay = fake_relay(monkeypatch, None)
+    monkeypatch.setattr(relay, "_frame_state", AsyncMock(return_value=None))
+    gates = {f"camera{i}.test": threading.Event() for i in range(4)}
+    calls = []
+
+    def resolve(host, port):
+        calls.append(host)
+        if host in gates:
+            assert gates[host].wait(5)
+        raise DeviceHostUnresolved("unresolved")
+
+    monkeypatch.setattr(relay, "device_connect_ip", resolve)
+
+    async def run():
+        try:
+            checks = [relay.check(i, f"rtsp://{host}/live") for i, host in enumerate(gates)]
+            assert await asyncio.gather(*checks) == ["unreachable"] * 4
+            assert not relay._pending
+            assert sorted(calls) == sorted(gates)
+            assert await asyncio.wait_for(relay.check(4, SOURCE), 0.5) == "unknown"
+            assert len(calls) == 4
+
+            gates["camera0.test"].set()
+            async with asyncio.timeout(2):
+                while (state := await relay._camera_port(SOURCE)) == "unknown":
+                    await asyncio.sleep(0.001)
+            assert state == "unreachable"
+            assert calls[4:] == ["camera.test"]
+        finally:
+            for gate in gates.values():
+                gate.set()
+
+    asyncio.run(run())
+
+
+def test_camera_deadlines():
+    from modules.printers import relay_camera_health as relay
+    assert relay.FRAME_TIMEOUT == 4
+    assert relay.LOOKUP_TIMEOUT == 1
+    assert relay.CONNECT_TIMEOUT == 1.5
+    assert relay.FRAME_TIMEOUT + relay.LOOKUP_TIMEOUT + relay.CONNECT_TIMEOUT < 7
+
+
+def test_one_check_per_printer_source_and_four_per_worker(monkeypatch):
     started, release = asyncio.Event(), asyncio.Event()
     calls = []
 

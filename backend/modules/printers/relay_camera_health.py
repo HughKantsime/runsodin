@@ -1,7 +1,8 @@
 """Short-lived, per-worker health checks for RTSP cameras served by go2rtc."""
 import asyncio
 import socket
-from contextvars import Context
+from contextvars import Context, copy_context
+from hashlib import blake2b
 
 import httpx
 
@@ -14,11 +15,14 @@ from modules.printers.route_utils import mjpeg_stream_name
 from modules.printers.routes_camera_snapshot import MAX_FRAME_BYTES
 
 FRAME_TIMEOUT = 4
+LOOKUP_TIMEOUT = 1
+CONNECT_TIMEOUT = 1.5
 CACHE_SECONDS = 8
 IDLE_SECONDS = 300
 MAX_CHECKS = 4
 _cache = {}
 _pending = {}
+_lookups = set()
 
 
 async def _frame_state(printer_id):
@@ -62,19 +66,31 @@ async def _frame_state(printer_id):
     return None
 
 
+def _lookup_finished(future):
+    _lookups.discard(future)
+    if not future.cancelled():
+        future.exception()  # Retrieve failures even if the caller timed out.
+
+
 async def _camera_port(source_url):
+    if len(_lookups) >= MAX_CHECKS:
+        return "unknown"
     endpoint = _url_endpoint(source_url)
     if not endpoint or not endpoint[1] or endpoint[0] not in ("rtsp", "rtsps"):
         return "unknown"
     _, host, port = endpoint
     try:
-        # Leave room for the TCP connect inside the web client's eight-second wait.
-        address = await asyncio.wait_for(asyncio.to_thread(device_connect_ip, host, port), 1.5)
+        # A deadline stops the wait, but the resolver thread still occupies a slot.
+        loop = asyncio.get_running_loop()
+        lookup = loop.run_in_executor(None, copy_context().run, device_connect_ip, host, port)
+        _lookups.add(lookup)
+        lookup.add_done_callback(_lookup_finished, context=Context())
+        address = await asyncio.wait_for(asyncio.shield(lookup), LOOKUP_TIMEOUT)
         enforce_host_destination(address, scheme="camera")
         family = socket.AF_INET6 if ":" in address else socket.AF_INET
         with socket.socket(family, socket.SOCK_STREAM) as sock:
             sock.setblocking(False)
-            await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, (address, port)), 2)
+            await asyncio.wait_for(loop.sock_connect(sock, (address, port)), CONNECT_TIMEOUT)
         return "no_picture"
     except (DeviceHostUnresolved, OSError):
         return "unreachable"
@@ -82,37 +98,38 @@ async def _camera_port(source_url):
         return "blocked"
 
 
-def _remember(printer_id, state, valid_until):
+def _remember(key, state, valid_until):
     # Keep only the result, without retaining a request context or the source.
     expiry = asyncio.get_running_loop().call_later(
-        IDLE_SECONDS, _cache.pop, printer_id, None, context=Context())
-    _cache[printer_id] = (state, valid_until, expiry)
+        IDLE_SECONDS, _cache.pop, key, None, context=Context())
+    _cache[key] = (state, valid_until, expiry)
 
 
-async def _run(printer_id, source_url):
+async def _run(key, source_url):
     try:
-        state = await _frame_state(printer_id)
+        state = await _frame_state(key[0])
         if state is None:
             state = await _camera_port(source_url)
-        _remember(printer_id, state, asyncio.get_running_loop().time() + CACHE_SECONDS)
+        _remember(key, state, asyncio.get_running_loop().time() + CACHE_SECONDS)
         return state
     finally:
-        _pending.pop(printer_id, None)
+        _pending.pop(key, None)
 
 
 async def check(printer_id, source_url) -> str:
     # Admission runs without yielding on the worker's event loop. A disconnected
     # caller must not cancel the shared check or release its slot prematurely.
-    cached = _cache.pop(printer_id, None)
+    key = (printer_id, blake2b(source_url.encode(), digest_size=8).digest())
+    cached = _cache.pop(key, None)
     if cached:
         state, valid_until, expiry = cached
         expiry.cancel()
         if asyncio.get_running_loop().time() < valid_until:
-            _remember(printer_id, state, valid_until)
+            _remember(key, state, valid_until)
             return state
-    task = _pending.get(printer_id)
+    task = _pending.get(key)
     if task is None:
         if len(_pending) >= MAX_CHECKS:
             return "unknown"
-        task = _pending[printer_id] = asyncio.create_task(_run(printer_id, source_url))
+        task = _pending[key] = asyncio.create_task(_run(key, source_url))
     return await asyncio.shield(task)
