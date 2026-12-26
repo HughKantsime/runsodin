@@ -1,4 +1,7 @@
 """Vigil decision safety with synthetic frames, not model accuracy certification."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 import numpy as np
 from tests.test_contracts.test_education_review_workflow import review_db
@@ -84,6 +87,136 @@ def test_confirmation_cooldown_and_first_layer(vision, monkeypatch):
     assert not thread._should_trigger("first_layer")
     thread._last_alert["first_layer"] = 940
     assert thread._should_trigger("first_layer")
+
+
+@pytest.fixture
+def first_layer(vision, monkeypatch):
+    from modules.notifications import event_dispatcher
+    thread, model, module = vision
+    thread.update_layer(1, 23, "RUNNING")
+    model.has_model = lambda name: name == "first_layer"
+    case = SimpleNamespace(thread=thread, model=model, now=1000, alert=Mock(), pause=Mock(),
+                           save=Mock(return_value="synthetic.jpg"), insert=Mock(side_effect=[101, 102]))
+    monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: case.now, monotonic=lambda: case.now))
+    monkeypatch.setattr(module.frame_storage, "save_detection_frame", case.save)
+    monkeypatch.setattr(thread, "_insert_detection", case.insert)
+    monkeypatch.setattr(event_dispatcher, "dispatch_alert", case.alert)
+    monkeypatch.setattr(module, "ws_push", Mock())
+    monkeypatch.setattr(thread, "_auto_pause", case.pause)
+    return case
+
+
+def test_first_layer_single_frame_alerts_without_pause(first_layer):
+    case = first_layer
+    case.thread._capture_and_analyze()
+    case.alert.assert_called_once()
+    assert case.alert.call_args.kwargs["metadata"]["detection_id"] == 101
+    case.pause.assert_not_called()
+
+
+@pytest.mark.parametrize("interval", [10, 61])
+def test_first_layer_next_positive_pauses_once_for_original_record(first_layer, interval):
+    case = first_layer
+    case.thread._capture_and_analyze()
+    case.alert.assert_called_once()
+    case.pause.assert_not_called()
+    case.now += interval
+    case.model.confidence = 0.60
+    case.thread._capture_and_analyze()
+    case.pause.assert_called_once_with(101)
+    case.save.assert_called_once()
+    case.insert.assert_called_once()
+    case.alert.assert_called_once()
+
+
+def test_first_layer_negative_starts_over_after_cooldown(first_layer):
+    case = first_layer
+    case.thread._capture_and_analyze()
+    case.model.confidence = 0.59
+    case.thread._capture_and_analyze()
+    case.alert.assert_called_once()
+    case.model.confidence = 0.9
+    case.now += 60
+    case.thread._capture_and_analyze()
+    assert case.alert.call_count == 2
+    case.pause.assert_not_called()
+    case.thread._capture_and_analyze()
+    case.pause.assert_called_once_with(102)
+
+
+def test_first_layer_positive_during_cooldown_counts_for_next_alert(first_layer):
+    case = first_layer
+    case.thread._capture_and_analyze()
+    case.model.confidence = 0.1
+    case.thread._capture_and_analyze()
+    case.now += 59
+    case.model.confidence = 0.9
+    case.thread._capture_and_analyze()
+    case.now += 1
+    case.thread._capture_and_analyze()
+    assert case.alert.call_count == 2
+    case.pause.assert_called_once_with(102)
+
+
+@pytest.mark.parametrize("change", ["job", "paused", "layer", "auto_pause", "stale", "rejected", "reload"])
+def test_first_layer_pending_pause_expires(first_layer, change, monkeypatch):
+    case = first_layer
+    thread = case.thread
+    thread._capture_and_analyze()
+    if change == "job":
+        thread.update_layer(1, 24, "RUNNING")
+    elif change == "paused":
+        thread.update_layer(1, 23, "PAUSED")
+        thread.update_layer(1, 23, "RUNNING")
+    elif change == "layer":
+        thread.update_layer(4, 23, "RUNNING")
+        thread.update_layer(1, 23, "RUNNING")
+    elif change == "auto_pause":
+        thread.update_settings(dict(thread.settings, auto_pause=0))
+        thread.update_settings(dict(thread.settings, auto_pause=1))
+    elif change == "reload":
+        thread._history_generations["first_layer"] = 0
+    else:
+        # The early currency check and the decision guard both ask the model.
+        results = [False] if change == "stale" else [True, False]
+        with monkeypatch.context() as patch:
+            patch.setattr(case.model, "observation_current", Mock(side_effect=results))
+            thread._capture_and_analyze()
+    thread._capture_and_analyze()
+    assert case.alert.call_count == (2 if change == "job" else 1)
+    case.pause.assert_not_called()
+
+
+def test_first_layer_auto_pause_off_does_not_arm_a_later_pause(first_layer):
+    case = first_layer
+    case.thread.settings["auto_pause"] = 0
+    case.thread._capture_and_analyze()
+    case.alert.assert_called_once()
+    case.thread.update_settings(dict(case.thread.settings, auto_pause=1))
+    case.thread._capture_and_analyze()
+    case.pause.assert_not_called()
+    case.model.confidence = 0.1
+    case.thread._capture_and_analyze()
+    case.model.confidence = 0.9
+    case.now += 60
+    case.thread._capture_and_analyze()
+    assert case.alert.call_count == 2
+    case.pause.assert_not_called()
+
+
+def test_first_layer_repeat_neither_confirms_nor_cancels(first_layer, monkeypatch):
+    case = first_layer
+    digests = iter([b"a", b"a", b"b"])
+    def capture():
+        case.thread._capture_digest = next(digests)
+        return np.zeros((32, 32, 3), dtype=np.uint8)
+    monkeypatch.setattr(case.thread, "_capture_frame", capture)
+    case.thread._capture_and_analyze()
+    case.thread._capture_and_analyze()
+    case.pause.assert_not_called()
+    case.thread._capture_and_analyze()
+    case.pause.assert_called_once_with(101)
+    case.alert.assert_called_once()
 
 
 def test_print_state_transition_clears_failure_confirmation(vision):
