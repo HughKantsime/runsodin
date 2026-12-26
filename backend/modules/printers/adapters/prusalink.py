@@ -55,6 +55,9 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, Optional
 from enum import Enum
 
+from modules.printers.connection_reasons import (
+    AUTH, BLOCKED_ADDRESS, UNREACHABLE, reason_for_exception, reason_for_http_status,
+)
 from modules.printers.parsing.prusalink import map_state, parse_legacy_status, parse_v1_status
 
 log = logging.getLogger(__name__)
@@ -164,12 +167,14 @@ class PrusaLinkPrinter:
         self.api_key = api_key
         self.base_url = f"http://{host}:{port}"
         self.timeout = 10
+        self.last_failure = None
 
     def _get(self, path: str) -> Optional[Dict]:
         """Make authenticated GET request to PrusaLink."""
         return self._get_json(path)
 
     def _get_json(self, path: str, *, not_found=None):
+        self.last_failure = None
         url = f"{self.base_url}{path}"
         headers = {}
 
@@ -180,6 +185,7 @@ class PrusaLinkPrinter:
             from core.itar import enforce_request_destination, ItarOutboundBlocked
             enforce_request_destination(url)
         except ItarOutboundBlocked as exc:
+            self.last_failure = BLOCKED_ADDRESS
             log.warning("prusalink: ITAR blocked %s: %s", url, exc)
             return None
 
@@ -203,19 +209,25 @@ class PrusaLinkPrinter:
             elif resp.status_code == 204:
                 return {}  # No content (e.g., no active job)
             elif resp.status_code == 401:
+                self.last_failure = AUTH
                 log.warning(f"PrusaLink auth failed for {self.host}")
                 return None
             else:
+                self.last_failure = reason_for_http_status(resp.status_code)
                 log.warning(f"PrusaLink {path} returned {resp.status_code}")
                 return None
 
         except requests.exceptions.Timeout:
+            self.last_failure = UNREACHABLE
             log.debug(f"PrusaLink timeout: {self.host}")
             return None
-        except requests.exceptions.ConnectionError:
+        except requests.exceptions.ConnectionError as exc:
+            # The pinned client wraps destination policy refusals as connection errors.
+            self.last_failure = reason_for_exception(exc.__cause__) if exc.__cause__ else UNREACHABLE
             log.debug(f"PrusaLink connection failed: {self.host}")
             return None
         except Exception as e:
+            self.last_failure = reason_for_exception(e)
             log.warning(f"PrusaLink request error: {e}")
             return None
 
@@ -247,8 +259,12 @@ class PrusaLinkPrinter:
         data = self._get("/api/v1/status")
 
         if data is None:
-            # Fallback to legacy endpoints
-            return self._get_status_legacy()
+            # A legacy fallback must not mask a refusal from the primary endpoint.
+            first_failure = self.last_failure
+            status = self._get_status_legacy()
+            if first_failure == AUTH:
+                self.last_failure = AUTH
+            return status
 
         self._apply_parsed(status, parse_v1_status(data))
         return status

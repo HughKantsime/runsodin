@@ -10,7 +10,8 @@ import json
 import sys
 import threading
 from types import SimpleNamespace
-from urllib.error import URLError
+from unittest.mock import Mock, call
+from urllib.error import HTTPError, URLError
 
 import pytest
 from sqlalchemy import text
@@ -177,6 +178,59 @@ def moonraker(proto, monkeypatch):
     return SimpleNamespace(monitor=monitor, http=http, poll=poll, module=module)
 
 
+@pytest.mark.parametrize("phase", ["connect", "reconnect", "poll"])
+def test_moonraker_connection_issue(proto, moonraker, monkeypatch, phase):
+    from modules.printers.adapters import moonraker as adapter
+
+    def issue():
+        return row(proto.db, 401, "connection_issue")["connection_issue"]
+
+    monitor = moonraker.monitor
+    with monkeypatch.context() as patch:
+        transport = Mock(side_effect=HTTPError("", 403, "Forbidden", {}, None))
+        patch.setattr(adapter, "urlopen", transport)
+        if phase == "connect":
+            assert not monitor.connect()
+        elif phase == "reconnect":
+            patch.setattr(moonraker.module.time, "sleep", lambda _: setattr(monitor, "_running", False))
+            monitor._handle_disconnect()
+        else:
+            moonraker.poll()
+        assert issue() == "auth"
+        transport.side_effect = HTTPError("", 500, "Unknown", {}, None)
+        moonraker.poll()
+        assert issue() == "auth"
+        transport.side_effect = URLError(ConnectionRefusedError())
+        moonraker.poll()
+        assert issue() is None
+        transport.side_effect = HTTPError("", 401, "Unauthorized", {}, None)
+        moonraker.poll()
+        assert issue() == "auth"
+    moonraker.http.status = moonraker_status(state="unknown")
+    moonraker.poll()
+    assert issue() == "auth"
+    moonraker.http.status = moonraker_status()
+    moonraker.poll()
+    assert issue() is None
+
+
+def test_moonraker_healthy_polls_skip_connection_issue(proto, moonraker, monkeypatch):
+    from modules.printers.adapters import moonraker as adapter
+
+    issues = Mock(wraps=moonraker.module.connection_issue)
+    monkeypatch.setattr(moonraker.module, "connection_issue", issues)
+    moonraker.poll(times=4, step=11)
+    assert issues.mock_calls == [call.clear(401)]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "urlopen", Mock(side_effect=HTTPError("", 401, "Unauthorized", {}, None)))
+        moonraker.poll(times=2)
+    moonraker.poll(times=4, step=11)
+    assert len(telemetry(proto.events, 401)) == 8
+    assert issues.mock_calls == [call.clear(401), call.on_failure(401, "auth"),
+                                 call.on_failure(401, "auth"), call.clear(401)]
+
+
 def test_moonraker_rest_poll_persists_temps_progress_state_fan(proto, moonraker):
     moonraker.poll()
     r = row(proto.db, 401, "bed_temp,bed_target_temp,nozzle_temp,nozzle_target_temp,gcode_state,fan_speed,last_seen,nozzle_diameter")
@@ -333,6 +387,44 @@ def prusalink(proto, monkeypatch):
         monitor._running = True
         monitor.run()
     return SimpleNamespace(monitor=monitor, http=http, run=run, module=module)
+
+
+@pytest.mark.parametrize("codes", [(401, 404), (404, 403), (403, 200, 204)])
+def test_prusalink_connection_issue(proto, prusalink, monkeypatch, codes):
+    import requests
+    from tests.support.device_http import route_device_requests
+
+    def issue():
+        return row(proto.db, 402, "connection_issue")["connection_issue"]
+
+    http = prusalink.http
+    monkeypatch.setattr(prusalink.monitor, "_discover_and_save_camera", lambda: None)
+    refused = [http._reply(code, {}) for code in codes]
+    replies = Mock(side_effect=[
+        *refused, http._reply(500), http._reply(500),
+        requests.Timeout(), requests.ConnectionError(),
+        *refused, http._reply(200, prusa_status("UNKNOWN")), http._reply(200, prusa_status()),
+    ])
+    route_device_requests(monkeypatch, get=replies)
+    issues = []
+    prusalink.run(6, before_poll=lambda _: issues.append(issue()))
+    assert issues == ["auth", "auth", None, "auth", "auth", None]
+    assert replies.call_count == 2 * len(codes) + 6
+
+
+def test_prusalink_healthy_polls_skip_connection_issue(proto, prusalink, monkeypatch):
+    from tests.support.device_http import route_device_requests
+
+    issues = Mock(wraps=prusalink.module.connection_issue)
+    monkeypatch.setattr(prusalink.module, "connection_issue", issues)
+    monkeypatch.setattr(prusalink.monitor, "_discover_and_save_camera", lambda: None)
+    ok = prusalink.http._reply(200, prusa_status())
+    refused = [prusalink.http._reply(401), prusalink.http._reply(404)]
+    route_device_requests(monkeypatch, get=Mock(side_effect=[ok] * 4 + refused * 2 + [ok] * 4))
+    prusalink.run(10)
+    assert len(telemetry(proto.events, 402)) == 8
+    assert issues.mock_calls == [call.clear(402), call.on_failure(402, "auth"),
+                                 call.on_failure(402, "auth"), call.clear(402)]
 
 
 def test_prusalink_v1_status_poll_persists_temps_progress_state(proto, prusalink):

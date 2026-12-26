@@ -65,16 +65,25 @@ it('shows the warning without an opt-in toggle to an organization admin on the d
 
 const authHelp = 'The printer answered but did not accept the credentials. Re-enter the access code exactly as the printer screen shows it.'
 
-it.each([false, true])('explains a refused Bambu sign-in on the detail page (foundry=%s)', async foundry => {
-  state.foundry = foundry
-  vi.mocked(printers.get).mockResolvedValueOnce({
-    id: 9, name: 'Desk', api_type: 'bambu', gcode_state: 'OFFLINE', connection_issue: 'auth',
-  } as any)
-  mount()
-  const help = await screen.findByText(authHelp)
-  expect(help).toBeVisible()
-  if (!foundry) expect(screen.getByText('Nozzle Temp').closest('.grid')?.previousElementSibling).toBe(help)
-})
+for (const foundry of [false, true]) {
+  it.each([
+    ['bambu', 'auth', authHelp],
+    ['moonraker', 'auth', 'The printer answered but did not accept the credentials. Allow this ODIN server in moonraker.conf (trusted_clients).'],
+    ['prusalink', 'auth', "The printer answered but did not accept the credentials. Re-enter the PrusaLink API key or username|password from the printer's settings."],
+    ['raise3d', 'auth', 'Raise3D rejected the access password. Check Developer > Access password on the printer.'],
+    ['elegoo_cc2', 'auth', 'The printer answered but did not accept the credentials. Check the access code on the LAN Only screen.'],
+    ['elegoo_cc2', 'no_free_slot', 'The printer has no free connection slot. Close the Elegoo slicer or another tool and try again.'],
+  ])(`explains %s %s on the detail page (foundry=${foundry})`, async (api_type, connection_issue, message) => {
+    state.foundry = foundry
+    vi.mocked(printers.get).mockResolvedValueOnce({
+      id: 9, name: 'Desk', api_type, gcode_state: 'OFFLINE', connection_issue,
+    } as any)
+    mount()
+    const help = await screen.findByText(message)
+    expect(help).toBeVisible()
+    if (!foundry) expect(screen.getByText('Nozzle Temp').closest('.grid')?.previousElementSibling).toBe(help)
+  })
+}
 
 it.each([false, true])('hides a previous sign-in failure while the printer is online (foundry=%s)', async foundry => {
   state.foundry = foundry

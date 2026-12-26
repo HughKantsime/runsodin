@@ -25,6 +25,7 @@ if __name__ == "__main__":
     setup_logging()
 
 from modules.printers.monitors.live_state import interrupt, stage_idle
+from modules.printers.monitors import connection_issue
 from modules.printers import firmware
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
@@ -96,6 +97,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._marked_offline = False
+        self._issue_clear_pending = True
         self._consecutive_failures = 0
         self._status_lock = threading.RLock()
         self._retired = False
@@ -121,6 +123,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         """Connect to the printer and start polling thread."""
         with self._status_lock:
             self._retired = False
+            self._issue_clear_pending = True
         if self.printer.connect():
             # Auto-discover camera URL and save to DB
             self._discover_and_save_camera()
@@ -133,7 +136,14 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             )
             self._thread.start()
             return True
+        self._connection_failed()
         return False
+
+    def _connection_failed(self):
+        with self._status_lock:
+            if not self._retired:
+                self._issue_clear_pending = True
+                connection_issue.on_failure(self.printer_id, self.printer.last_failure)
 
     def _discover_and_save_camera(self):
         """Save discovered webcam URL to DB via printer_events."""
@@ -169,6 +179,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 observed_at = datetime.now(timezone.utc)
                 status = self.printer.get_status()
                 if status.state == MoonrakerState.DISCONNECTED:
+                    self._connection_failed()
                     self._klippy_unavailable = True
                     self._observe_control(status, observed_at=observed_at)
                     # The adapter swallows transport errors and returns a default
@@ -220,6 +231,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     # Recover job tracking state after reconnect
                     self._recover_after_reconnect()
                     return
+                self._connection_failed()
             except Exception as e:
                 log.debug(f"Reconnect attempt failed: {e}")
             log.warning(f"[{self.name}] Reconnect failed, retrying...")
@@ -270,6 +282,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         with self._status_lock:
             if self._retired:
                 return
+            if self._issue_clear_pending and getattr(status, 'state', MoonrakerState.UNKNOWN) not in (MoonrakerState.UNKNOWN, MoonrakerState.DISCONNECTED):
+                self._issue_clear_pending = not connection_issue.clear(self.printer_id)
             stage_idle(self, status, 'moonraker')
             tracked = self._current_job_db_id
             filename = self._last_filename

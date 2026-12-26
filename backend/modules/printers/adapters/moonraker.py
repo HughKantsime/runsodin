@@ -49,6 +49,7 @@ from fastapi import HTTPException
 from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
 from modules.printers.camera_relay import _allowed_content_type
 from modules.printers.camera_urls import DifferentCameraHost, validated_discovery_url
+from modules.printers.connection_reasons import reason_for_exception, reason_for_http_status
 from modules.printers.moonraker_webcam import WebcamResult, choose_webcam, webcam_candidates
 from modules.printers.services import camera_address_refusal
 from modules.printers.parsing.moonraker import parse_status as parse_moonraker_status
@@ -233,6 +234,7 @@ class MoonrakerPrinter:
         from modules.printers.dispatch_support import is_kobra_s1
         self.is_kobra_s1 = is_kobra_s1(dict(api_type='moonraker', model=model, machine_type=machine_type))
         self.last_upload_busy = False
+        self.last_failure = None
         self.host = host
         self.port = port
         self.api_key = api_key
@@ -719,16 +721,19 @@ class MoonrakerPrinter:
     
     def _get(self, path: str, timeout: int = 5, *, include_peer=False):
         from core.itar import ItarOutboundBlocked
+        self.last_failure = None
         try:
             return self._read_json(path, timeout, include_peer=include_peer)
-        except (DeviceDestinationBlocked, ItarOutboundBlocked):
+        except (DeviceDestinationBlocked, ItarOutboundBlocked) as exc:
+            self.last_failure = reason_for_exception(exc)
             # Discovery distinguishes a policy refusal from an offline printer.
             if path == "/server/webcams/list":
                 raise
         except HTTPError as exc:
+            self.last_failure = reason_for_http_status(exc.code)
             exc.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.last_failure = reason_for_exception(exc.reason if isinstance(exc, URLError) else exc)
         log.warning("Moonraker request failed")
         return None
 

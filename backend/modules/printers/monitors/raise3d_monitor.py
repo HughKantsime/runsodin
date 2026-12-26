@@ -25,6 +25,7 @@ from core.ws_hub import push_event as ws_push
 from modules.notifications.services import monitor_events, republish_telemetry
 from modules.printers import firmware
 from modules.printers.adapters.raise3d import Raise3DPrinter, Raise3DState
+from modules.printers.monitors import connection_issue
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class Raise3DMonitorThread(threading.Thread):
         self._last_progress_write = 0
         self._last_telemetry_insert = 0
         self._marked_offline = False
+        self._issue_clear_pending = True
         self._offline_written = False  # OFFLINE is in the row now (distinct from the heartbeat flag)
         self._gap_state = None
         self._status_lock = threading.RLock()
@@ -75,6 +77,12 @@ class Raise3DMonitorThread(threading.Thread):
                     if self._retired:
                         break
                 status = self.client.get_status()
+                # A later read in a partial poll can fail and return UNKNOWN.
+                if self.client.last_failure:
+                    with self._status_lock:
+                        if not self._retired:
+                            self._issue_clear_pending = True
+                            connection_issue.on_failure(self.printer_id, self.client.last_failure)
                 if status.state == Raise3DState.DISCONNECTED:
                     raise ConnectionError()
                 self._process_status(status)
@@ -99,6 +107,9 @@ class Raise3DMonitorThread(threading.Thread):
                 firmware.reset(self)
                 if info:
                     firmware.identity(self, info["firmware_version"])
+                else:
+                    self._issue_clear_pending = True
+                    connection_issue.on_failure(self.printer_id, self.client.last_failure)
         return info is not None
 
     def _persist_state(self, gstate: str, stage: str) -> bool:
@@ -136,6 +147,8 @@ class Raise3DMonitorThread(threading.Thread):
                     self._marked_offline = True  # the next real reading writes its heartbeat at once
                     self._offline_written = False
             return
+        if self._issue_clear_pending:
+            self._issue_clear_pending = not connection_issue.clear(self.printer_id)
         self._gap_state = None
 
         # Reuse the shared physical-print identity across pauses, lost polls and restarts.
