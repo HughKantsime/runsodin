@@ -364,11 +364,16 @@ def _leaked_test_doubles():
             if not callable(value) or not _test_defined(value):
                 continue
             original = value
+            seen = {id(value)}
             while True:  # the same target patched twice: follow back to the pre-test value
                 installed = _INSTALLED.get(id(original))
                 if installed is None or installed[0] is not original:
                     break
                 original = installed[1]
+                if id(original) in seen:  # patches that point at each other: report, never loop
+                    original = value
+                    break
+                seen.add(id(original))
             if original is not value and not (callable(original) and _test_defined(original)):
                 namespace[attr] = original
                 continue

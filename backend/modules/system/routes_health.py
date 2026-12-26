@@ -33,7 +33,7 @@ from modules.system.db_guardian_status import guardian_health
 from modules.system.schemas import HealthCheck
 from core.config import settings
 from core.itar import license_portal_off
-from .license_portal import require_license_portal
+from .license_portal import LicenseServerItarBlocked, require_license_portal
 from license_manager import (
     get_license, save_license_file, verify_license_text, normalize_license_upload, get_installation_id,
     get_device_keypair, sign_license_challenge, require_license_mutation_enabled, install_portal_license,
@@ -141,9 +141,10 @@ async def _probe_license_server() -> dict:
         if not reachable:
             detail = "all probe paths failed"
     except ItarOutboundBlocked as exc:
+        log.warning("License server call refused in ITAR mode (%s): %s", "probe", exc)
         cached.update({
             "reachable": False,
-            "detail": f"blocked by ITAR: {exc}",
+            "detail": "blocked in ITAR mode: the license server address points outside your network",
             "checked_at": now,
         })
         return {**cached, "cached": False}
@@ -315,11 +316,8 @@ async def _fetch_license_challenge(license_server_url: str, installation_id: str
             params={"installation_id": installation_id}, timeout=15,
         )
     except ItarOutboundBlocked as exc:
-        log.error("License challenge refused under ITAR: %s", exc)
-        raise HTTPException(
-            status_code=502,
-            detail="License server destination blocked by ITAR mode.",
-        )
+        log.warning("License server call refused in ITAR mode (%s): %s", "challenge", exc)
+        raise LicenseServerItarBlocked()
     except Exception as e:
         log.error("License challenge fetch failed: %s", e)
         raise HTTPException(status_code=502, detail="Could not reach license server.")
@@ -368,6 +366,8 @@ async def activate_license(
             nonce = await _fetch_license_challenge(license_server_url, installation_id)
             proof = {"nonce": nonce,
                      "bootstrap_signature": sign_license_challenge("activate-bootstrap", request.key, installation_id, nonce)}
+        except LicenseServerItarBlocked:
+            raise
         except Exception as exc:
             if bound_requested:
                 raise HTTPException(status_code=502, detail={"code": "PROOF_REQUIRED", "message": "Device binding needs a fresh portal challenge. Check connectivity or use offline activation. Your installed license is unchanged."}) from exc
@@ -387,8 +387,9 @@ async def activate_license(
                     **proof,
                 },
             )
-        except ItarOutboundBlocked as ite:
-            raise HTTPException(status_code=502, detail=f"License server blocked by ITAR: {ite}")
+        except ItarOutboundBlocked as exc:
+            log.warning("License server call refused in ITAR mode (%s): %s", "activate", exc)
+            raise LicenseServerItarBlocked()
         except Exception as e:
             log.error("License activation failed — could not reach license server: %s", e)
             raise HTTPException(status_code=502, detail="Could not reach license server. Check network connectivity and LICENSE_SERVER_URL.")
@@ -468,8 +469,9 @@ async def request_pro_trial(
         resp = await pinned_async_request(
             "POST", f"{license_server_url}/api/v1/trial", json={"request": trial_request}, timeout=15,
         )
-    except ItarOutboundBlocked as ite:
-        raise HTTPException(status_code=502, detail=f"License server blocked by ITAR: {ite}")
+    except ItarOutboundBlocked as exc:
+        log.warning("License server call refused in ITAR mode (%s): %s", "trial", exc)
+        raise LicenseServerItarBlocked()
     except Exception as e:
         log.error("Trial request failed — could not reach license server: %s", type(e).__name__)
         raise HTTPException(status_code=502, detail="Could not reach the license server. Use the request code instead.")
@@ -586,8 +588,9 @@ async def unactivate_license(
                 "signature": signature,
             },
         )
-    except ItarOutboundBlocked as ite:
-        raise HTTPException(status_code=502, detail=f"License server blocked by ITAR: {ite}")
+    except ItarOutboundBlocked as exc:
+        log.warning("License server call refused in ITAR mode (%s): %s", "unactivate", exc)
+        raise LicenseServerItarBlocked()
     except Exception as e:
         log.error("License unactivation failed — could not reach license server: %s", e)
         raise HTTPException(status_code=502, detail="Could not reach license server.")
