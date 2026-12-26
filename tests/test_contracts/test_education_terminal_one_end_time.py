@@ -83,4 +83,5 @@ def test_terminal_reads_database_clock_only_when_needed(admitted_education, ende
         if ended_at is not None:
             assert str(actual_end) == str(ended_at)
         elif engine.dialect.name == 'sqlite':
-            datetime.strptime(actual_end, '%Y-%m-%d %H:%M:%S')
+            form = '%Y-%m-%d %H:%M:%S'  # exactly what CURRENT_TIMESTAMP stores, zero padded
+            assert datetime.strptime(actual_end, form).strftime(form) == actual_end
