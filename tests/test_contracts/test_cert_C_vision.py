@@ -617,7 +617,8 @@ def test_vision_threads_are_capped_logged_and_reported(daemon, camera_printers, 
     assert set(instance._threads) == {9, 10, 31}
     assert 'Vision thread cap 3 reached' in caplog.text and '[32]' in caplog.text
     status = client.get('/api/vision/monitor-status').json()
-    assert status == {'max_threads': 3, 'reported': True, 'active_threads': 3, 'capped': True, 'capped_count': 1, 'capped_printer_ids': [32]}
+    assert status == {'max_threads': 3, 'reported': True, 'active_threads': 3, 'capped': True,
+                      'capped_count': 1, 'capped_printer_ids': [32], 'frozen_printer_ids': []}
     # A freed slot goes to the waiting printer on the next scan.
     camera_printers.execute(text("UPDATE printers SET gcode_state='IDLE' WHERE id=10"))
     camera_printers.commit()

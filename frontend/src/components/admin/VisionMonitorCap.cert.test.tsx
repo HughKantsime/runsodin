@@ -1,5 +1,5 @@
 // Cert C (final review MEDIUM-3) — vision settings show the concurrent-thread cap and save a new limit.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import VisionSettingsTab from './VisionSettingsTab'
 
@@ -8,6 +8,20 @@ vi.mock('../../api', () => ({ vision: { getSettings: api.get, updateSettings: ap
 vi.mock('../../permissions', () => ({ getCurrentUser: () => ({ id: 1, role: 'admin', group_id: 2 }) }))
 vi.mock('./VisionModelUpload', () => ({ default: () => null }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+it('shows a frozen camera warning only on the affected printer', async () => {
+  api.get.mockResolvedValue({ enabled: true, retention_days: 30 })
+  api.status.mockResolvedValue({ capped: false, frozen_printer_ids: [42] })
+  api.list.mockResolvedValue([
+    { id: 41, name: 'North', camera_url: 'rtsp://north' },
+    { id: 42, name: 'South', camera_url: 'rtsp://south' },
+  ])
+  render(<VisionSettingsTab />)
+  const warning = 'Camera frozen: Vigil is not watching this printer'
+  const south = await screen.findByText('South')
+  expect(within(south.closest('div.rounded-md') as HTMLElement).getByText(warning)).toBeInTheDocument()
+  expect(screen.getAllByText(warning)).toHaveLength(1)
+})
 
 it('shows that the cap is reached and saves a raised limit', async () => {
   api.get.mockResolvedValue({ enabled: true, retention_days: 30 })

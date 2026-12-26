@@ -7793,6 +7793,7 @@
   "vis.ids": " (IDs {ids})",
   "vis.per_printer_detection_settings": "Erkennung pro Drucker",
   "vis.built_in_camera_auto": "integrierte Kamera (automatisch)",
+  "vis.camera_frozen": "Kamerabild eingefroren: Vigil überwacht diesen Drucker nicht",
   "vis.spaghetti_detection_threshold": "Erkennungsschwelle für Spaghetti-Fehler",
   "vis.first_layer_detection_threshold": "Erkennungsschwelle für die erste Schicht",
   "vis.detachment_detection_threshold": "Erkennungsschwelle für die Ablösung des Drucks",

@@ -463,7 +463,7 @@ async def get_vision_monitor_status(
     current_user: dict = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
-    """Concurrent vision-thread cap as last reported by the monitor daemon.
+    """Concurrent vision-thread cap and frozen cameras last reported by the monitor daemon.
 
     capped_printer_ids lists printers that want monitoring but wait for a free slot
     (limited to printers the caller can see; capped_count is install-wide).
@@ -480,19 +480,26 @@ async def get_vision_monitor_status(
     status = _json(db.query(SystemConfig).filter(SystemConfig.key == "vision_monitor_status").first())
     configured = settings.get("max_threads")
     configured = configured if type(configured) is int and 1 <= configured <= 256 else 16
-    capped = [pid for pid in status.get("capped_printer_ids", []) if type(pid) is int]
-    visible = []
-    if capped:
-        for printer in db.query(Printer).filter(Printer.id.in_(capped)).all():
+
+    def printer_ids(key):
+        ids = status.get(key)
+        return [pid for pid in ids if type(pid) is int] if isinstance(ids, list) else []
+
+    capped = printer_ids("capped_printer_ids")
+    frozen = printer_ids("frozen_printer_ids")
+    visible = set()
+    if capped or frozen:
+        for printer in db.query(Printer).filter(Printer.id.in_(capped + frozen)).all():
             if check_org_access(current_user, printer.org_id):
-                visible.append(printer.id)
+                visible.add(printer.id)
     return {
         "max_threads": configured,
         "reported": bool(status),
         "active_threads": status.get("active_threads"),
         "capped": bool(capped),
         "capped_count": len(capped),
-        "capped_printer_ids": sorted(visible),
+        "capped_printer_ids": sorted(visible.intersection(capped)),
+        "frozen_printer_ids": sorted(visible.intersection(frozen)),
     }
 
 
