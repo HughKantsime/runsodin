@@ -434,9 +434,13 @@ def terminal_monitor_observation(
             )
             if submission_changed.rowcount != 1:
                 raise owner._MonitorTransitionMiss
+            # Recovery compares both end times exactly, and SQLite's clock can tick between writes.
+            end_time = ended_at  # own name: the helpers above read ended_at and must keep the caller's value
+            if end_time is None:
+                end_time = adapter.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
             job_changed = transition_result(adapter.executor, context["job_id"], terminal_status, "education",
                 from_states=("printing",),
-                extra_fields={"actual_end": Expr("COALESCE(:ended_at,CURRENT_TIMESTAMP)", ended_at=ended_at)},
+                extra_fields={"actual_end": Expr("COALESCE(:ended_at,CURRENT_TIMESTAMP)", ended_at=end_time)},
                 where="charged_to_org_id=:org_id AND printer_id=:printer_id",
                 params={"org_id": context["org_id"], "printer_id": printer_id})
             if job_changed.rowcount != 1:
@@ -457,7 +461,7 @@ def terminal_monitor_observation(
                 {
                     **context,
                     "status": terminal_status,
-                    "ended_at": ended_at,
+                    "ended_at": end_time,
                     "error_code": sanitized_error,
                     "printer_id": printer_id,
                 },
