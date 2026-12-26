@@ -8,13 +8,17 @@ alert is false, giving false alerts per 100 print hours (hours = frames x interv
 
 The rule is MIRRORED from backend/modules/vision/detection_thread.py (it is a method on
 the capture thread, not a pure function, and that module needs the whole backend):
-  best >= threshold -> detected      detection_thread.py:229-230
-  history of the last 3 frames       detection_thread.py:318-324  (_update_history)
+  best >= threshold -> detected      detection_thread.py:280-281
+  history of the last 3 frames       detection_thread.py:283, :425-431  (_update_history)
   first_layer: 1 frame; others: 2 of the last 3, needing 3 in history
-                                     detection_thread.py:326-343  (_should_trigger)
-  cooldown ALERT_COOLDOWN = 60 s     detection_thread.py:37, :329-332
-  history cleared after an alert     detection_thread.py:237
-  auto-pause gates                   detection_thread.py:45-46, :603-609
+                                     detection_thread.py:433-450  (_should_trigger)
+  cooldown ALERT_COOLDOWN = 60 s     detection_thread.py:39, :436-439, :455
+  history cleared after an alert     detection_thread.py:295-298
+  first_layer pause: previous positive or wait for the next frame
+                                     detection_thread.py:524-533  (_on_detection)
+  next frame stays in history but cannot alert while resolving a pending pause
+                                     detection_thread.py:283-293  (_capture_and_analyze)
+  auto-pause gates at pause time     detection_thread.py:47-48, :271-275, :782-790
 tests/test_contracts/test_vigil_eval_tools.py pins these constants against that file.
 
 Not modelled: print state and layer gating, job changes, and the printer actually
@@ -29,31 +33,41 @@ from pathlib import Path
 
 import vigil_common as common
 
-ALERT_COOLDOWN = 60                 # detection_thread.py:37
-HISTORY_WINDOW = 3                  # detection_thread.py:323
-REQUIRED_OF_WINDOW = 2              # detection_thread.py:343
-AUTO_PAUSE_GRACE_SECONDS = 60       # detection_thread.py:45
-AUTO_PAUSE_MIN_FRAMES = 3           # detection_thread.py:46
-THRESHOLDS = {'spaghetti': 0.65, 'first_layer': 0.60, 'detachment': 0.70}   # detection_thread.py:196,199,202
+ALERT_COOLDOWN = 60                 # detection_thread.py:39
+HISTORY_WINDOW = 3                  # detection_thread.py:430
+REQUIRED_OF_WINDOW = 2              # detection_thread.py:450
+AUTO_PAUSE_GRACE_SECONDS = 60       # detection_thread.py:47
+AUTO_PAUSE_MIN_FRAMES = 3           # detection_thread.py:48
+THRESHOLDS = {'spaghetti': 0.65, 'first_layer': 0.60, 'detachment': 0.70}   # detection_thread.py:244,248,253
 
 
 def simulate(confidences, detection_type, threshold, interval_sec):
     """confidences: best detection confidence per frame, None when nothing was detected."""
     history, last_alert, alerts = [], None, []
+    pending = None
     for index, conf in enumerate(confidences):
         now = index * interval_sec
-        history.append(conf is not None and conf >= threshold)
+        can_pause = index + 1 >= AUTO_PAUSE_MIN_FRAMES and now >= AUTO_PAUSE_GRACE_SECONDS
+        above = conf is not None and conf >= threshold
+        history.append(above)
         if len(history) > HISTORY_WINDOW:
             history.pop(0)
+        if pending is not None:
+            pending['would_pause'] = above and can_pause
+            pending = None
+            continue
         if last_alert is not None and now - last_alert < ALERT_COOLDOWN:
             continue
         if detection_type == 'first_layer':
-            fire = len(history) >= 1 and history[-1]
+            fire = above
         else:
             fire = len(history) >= HISTORY_WINDOW and sum(history[-HISTORY_WINDOW:]) >= REQUIRED_OF_WINDOW
         if fire:
-            alerts.append({'index': index, 't_sec': now, 'confidence': conf,
-                           'would_pause': index + 1 >= AUTO_PAUSE_MIN_FRAMES and now >= AUTO_PAUSE_GRACE_SECONDS})
+            alert = {'index': index, 't_sec': now, 'confidence': conf, 'would_pause': can_pause}
+            if detection_type == 'first_layer' and (len(history) < 2 or not history[-2]):
+                alert['would_pause'] = False
+                pending = alert
+            alerts.append(alert)
             history.clear()
             last_alert = now
     return alerts
