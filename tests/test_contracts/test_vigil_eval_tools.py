@@ -13,6 +13,7 @@ import re
 import socket
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -296,10 +297,15 @@ def test_benchmark_local_shared_session_and_report(tiny_model, monkeypatch, caps
     # After warm-up every caller count processes the same 17 frames, once each.
     # Three warm-up runs, then per caller count: one untimed run per caller thread plus the 17 timed frames.
     assert len(inputs) == 3 + sum(17 + r['callers'] for r in report['results'])
-    expected = set(inputs[3:20])
-    assert len(expected) == 17
-    for start in range(3, len(inputs), 17):
-        assert set(inputs[start:start + 17]) == expected
+    frames = inputs[4:21]  # one caller: its warm-up (frame 0), then frames 0..16 in order
+    assert len(set(frames)) == 17 and inputs[3] == frames[0]
+    start = 3
+    for row in report['results']:
+        block = inputs[start:start + 17 + row['callers']]
+        # Caller n warms up on frame n; the timed frames are each processed exactly once.
+        assert Counter(block) == Counter(frames) + Counter(frames[:row['callers']])
+        start += len(block)
+    assert start == len(inputs)
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == len(report['results'])
     for line, row in zip(lines, report['results']):
