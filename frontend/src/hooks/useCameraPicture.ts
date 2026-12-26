@@ -60,7 +60,7 @@ function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
     if (pollingId === cameraId) return
     if (failed) { setPollingId(cameraId); return }
     setPollingId(null)
-    const timer = setTimeout(() => setPollingId(cameraId), 8000)
+    const timer = setTimeout(() => setPollingId(cameraId), 9000)
     return () => clearTimeout(timer)
   }, [cameraId, waiting, failed, pollingId])
 
@@ -70,20 +70,27 @@ function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
     if (!polling) return
     let controller: AbortController | undefined
     let timer: ReturnType<typeof setInterval>
+    let deadline: ReturnType<typeof setTimeout>
     const poll = async () => {
-      if (document.hidden) return
-      controller?.abort()
+      if (document.hidden || controller) return
       controller = new AbortController()
       const { signal } = controller
+      deadline = setTimeout(() => {
+        controller?.abort()
+        setHealth('unknown')
+      }, 8000)
       try {
         const response = await fetch(`/api/cameras/${cameraId}/health`, { credentials: 'include', signal })
         const state = response.ok ? (await response.json()).state : 'unknown'
         if (!signal.aborted) setHealth(['ok', 'no_picture', 'blocked', 'unreachable'].includes(state) ? state : 'unknown')
       } catch {
         if (!signal.aborted) setHealth('unknown')
+      } finally {
+        clearTimeout(deadline)
+        controller = undefined
       }
     }
-    const stop = () => { clearInterval(timer); controller?.abort() }
+    const stop = () => { clearInterval(timer); clearTimeout(deadline); controller?.abort() }
     const visibility = () => {
       stop()
       if (!document.hidden) {
@@ -123,12 +130,16 @@ export default function useCameraPicture(cameraId: number, options?: Parameters<
     video.addEventListener('timeupdate', progress)
     return () => video.removeEventListener('timeupdate', progress)
   }, [cameraId, status, videoRef, last])
-  const [image, setImage] = useState(initialFallback)
-  useEffect(() => { if (!fallback) setImage(initialFallback) }, [cameraId, fallback])
-  const failed = fallback ? image.failed : status === 'error' || status === 'disconnected'
-  const showing = fallback ? image.loaded : status === 'live'
+  const [picture, setPicture] = useState({ cameraId, image: initialFallback })
+  const onState = useCallback((image: FallbackState) => setPicture({ cameraId, image }), [cameraId])
+  useEffect(() => { setPicture({ cameraId, image: initialFallback }) }, [cameraId, fallback])
+  // The stream hook resets in an effect, so its status can also belong to the previous camera.
+  const current = picture.cameraId === cameraId
+  const image = current ? picture.image : initialFallback
+  const failed = current && (fallback ? image.failed : status === 'error' || status === 'disconnected')
+  const showing = current && (fallback ? image.loaded : status === 'live')
   const health = useCameraHealth(cameraId, !!cameraId && options?.enabled !== false && !showing, failed)
   const noPicture = health === 'no_picture' ? t('camera.no_picture') + ' ' + t('camera.no_picture_code_hint') : null
-  const fallbackProps = { cameraId, active: !!fallback, onState: setImage, noPicture }
+  const fallbackProps = { cameraId, active: !!fallback, onState, noPicture }
   return { ...stream, stalled: fallback ? null : stalled, health, noPicture, fallbackProps, image, failed }
 }

@@ -168,6 +168,14 @@ def test_camera_health_store_and_expiry(camera_db, state):
     assert camera_db.get(SystemConfig, "printer.camera_health.9") is None
 
 
+def test_camera_health_cannot_recreate_config_for_missing_printer(camera_db):
+    from core import printer_camera_health as health
+    from core.models import SystemConfig
+    assert camera_db.scalar(text("SELECT id FROM printers WHERE id=9999")) is None
+    assert health.save(9999, "no_picture") is False
+    assert camera_db.get(SystemConfig, health.cache_key(9999)) is None
+
+
 def test_camera_health_bad_data_and_database_error(camera_db, monkeypatch, caplog):
     from core import printer_camera_health as health
     from core.models import SystemConfig

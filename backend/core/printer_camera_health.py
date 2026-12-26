@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import column, literal, select, table
 from sqlalchemy.dialects import postgresql, sqlite
 
 from core.db import current_engine
@@ -24,10 +24,15 @@ def save(printer_id, state):
         with current_engine().begin() as conn:
             dialect = postgresql if conn.dialect.name == "postgresql" else sqlite
             config = SystemConfig.__table__
-            insert = dialect.insert(config).values(key=cache_key(printer_id), value=value)
-            conn.execute(insert.on_conflict_do_update(
+            printers = table("printers", column("id"))
+            # Serialize with printer deletion on PostgreSQL. SQLite locks writes itself.
+            source = (select(literal(cache_key(printer_id)), literal(value, type_=config.c.value.type))
+                      .select_from(printers).where(printers.c.id == printer_id)
+                      .with_for_update(read=True, key_share=True))
+            insert = dialect.insert(config).from_select(["key", "value"], source)
+            result = conn.execute(insert.on_conflict_do_update(
                 index_elements=[config.c.key], set_={"value": insert.excluded.value}))
-        return True
+            return result.rowcount == 1
     except Exception:
         log.warning("Could not save camera health")
         return False

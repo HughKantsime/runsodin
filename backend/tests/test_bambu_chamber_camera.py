@@ -2,8 +2,10 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
+import socket
 import ssl
 import struct
+import threading
 
 import pytest
 from cryptography import x509
@@ -24,7 +26,7 @@ def isolate_health(monkeypatch):
 
 
 @pytest.fixture
-def fake_printer(tmp_path, monkeypatch, isolate_health):
+def printer_tls(tmp_path):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-printer")])
     now = datetime.now(timezone.utc)
@@ -39,6 +41,11 @@ def fake_printer(tmp_path, monkeypatch, isolate_health):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert_path, key_path)
+    return context
+
+
+@pytest.fixture
+def fake_printer(printer_tls, monkeypatch, isolate_health):
     monkeypatch.setattr(chamber, "IDLE_GRACE", 0.05)
     monkeypatch.setattr(chamber, "FRAME_TIMEOUT", 1)
     policy_calls = []
@@ -86,7 +93,7 @@ def fake_printer(tmp_path, monkeypatch, isolate_health):
                     await writer.wait_closed()
                 tasks.discard(asyncio.current_task())
         server = await asyncio.start_server(handle, "127.0.0.1", 0,
-                                            ssl=None if mode == "handshake" else context)
+                                            ssl=None if mode == "handshake" else printer_tls)
         monkeypatch.setattr(chamber, "PORT", server.sockets[0].getsockname()[1])
         try:
             yield auth, closed, policy_calls
@@ -476,6 +483,50 @@ def test_hub_health_phase(monkeypatch, mode, expected):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("late_frame", [False, True])
+def test_silent_tls_peer_marks_once_before_read_timeout(printer_tls, monkeypatch, late_frame):
+    from types import SimpleNamespace
+    writes = []
+    monkeypatch.setattr(chamber.printer_camera_health, "save", lambda *args: writes.append(args))
+    monkeypatch.setattr(chamber, "FIRST_FRAME_WAIT", 0.1, raising=False)
+    monkeypatch.setattr(chamber, "READ_TIMEOUT", 0.3)
+    monkeypatch.setattr(chamber, "device_connect_ip", lambda *args: "127.0.0.1")
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        # Use a connected pair so both ends do real TLS without a listening port.
+        client, peer = socket.socketpair()
+        monkeypatch.setattr(chamber, "socket", SimpleNamespace(
+            socket=lambda *args: client, AF_INET=socket.AF_INET, SOCK_STREAM=socket.SOCK_STREAM))
+
+        async def connected(sock, address):
+            assert sock is client
+
+        monkeypatch.setattr(loop, "sock_connect", connected)
+        reader = asyncio.StreamReader()
+        hub = chamber._Hub(7, SOURCE)
+        transport = None
+        try:
+            async with asyncio.timeout(2):
+                transport, _ = await loop.connect_accepted_socket(
+                    lambda: asyncio.StreamReaderProtocol(reader), peer, ssl=printer_tls)
+                await reader.readexactly(80)
+                await asyncio.sleep(0.2)  # Ten scaled seconds after authentication.
+                assert writes == [(7, "no_picture")]
+                if late_frame:
+                    transport.write(struct.pack("<IIII", len(JPEG), 0, 0, 0) + JPEG)
+                    assert await hub.next_frame(0) == (1, JPEG)
+                    await eventually(lambda: len(writes) >= 2)
+                    assert writes == [(7, "no_picture"), (7, "ok")]
+        finally:
+            await hub.close()
+            if transport is not None:
+                transport.abort()
+            else:
+                peer.close()
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("write_error", [False, True])
 def test_hub_health_first_frame_only(monkeypatch, write_error):
     from core import printer_camera_health
@@ -497,19 +548,22 @@ def test_hub_health_first_frame_only(monkeypatch, write_error):
     async def run():
         hub = chamber._Hub(7, SOURCE)
         try:
-            await eventually(lambda: hub.sequence == 100)
+            await eventually(lambda: hub.sequence == 100 and writes)
             assert hub.latest == JPEG and writes == [(7, "ok")]
         finally:
             await hub.close()
     asyncio.run(run())
 
 
-def test_hub_health_refresh_and_recovery(monkeypatch):
+@pytest.mark.parametrize("outcome", ["success", "false", "error"])
+def test_hub_health_refresh_and_recovery(monkeypatch, outcome):
     from core import printer_camera_health
     writes, clock = [], [0]
     def save(*args):
         writes.append((*args, clock[0]))
-        return True
+        if outcome == "error":
+            raise RuntimeError()
+        return outcome == "success"
 
     monkeypatch.setattr(printer_camera_health, "save", save)
     monkeypatch.setattr(chamber, "monotonic", lambda: clock[0])
@@ -526,6 +580,10 @@ def test_hub_health_refresh_and_recovery(monkeypatch):
         ticks = iter([10, 30, 31, 32])
 
         async def backoff(delay):
+            # Advance the clock only once the expected background save has run.
+            if clock[0] in (0, 31):
+                while not writes or writes[-1][-1] != clock[0]:
+                    await real_sleep(0.001)
             clock[0] = next(ticks)
             await real_sleep(0)
 
@@ -540,3 +598,43 @@ def test_hub_health_refresh_and_recovery(monkeypatch):
             await hub.close()
     asyncio.run(run())
     assert writes == [(7, "unreachable", 0), (7, "unreachable", 31), (7, "ok", 32)]
+
+
+def test_slow_health_save_does_not_hold_frames_reconnect_or_close(monkeypatch):
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    writes = []
+
+    def save(_, state):
+        writes.append(state)
+        started.set()
+        release.wait(5)
+        finished.set()
+        return True
+
+    async def run():
+        disconnect, reconnected = asyncio.Event(), asyncio.Event()
+
+        async def stream(source, attempt):
+            if disconnect.is_set():
+                reconnected.set()
+                await asyncio.Event().wait()
+            yield JPEG
+            await eventually(started.is_set)
+            yield JPEG + b"2"
+            await disconnect.wait()
+            raise ConnectionError()
+
+        monkeypatch.setattr(chamber.printer_camera_health, "save", save)
+        monkeypatch.setattr(chamber, "frames", stream)
+        hub = chamber._Hub(7, SOURCE)
+        try:
+            await eventually(started.is_set)
+            assert await asyncio.wait_for(hub.next_frame(1), 1) == (2, JPEG + b"2")
+            disconnect.set()
+            await asyncio.wait_for(reconnected.wait(), 2)
+            await asyncio.wait_for(hub.close(), 0.5)
+            assert writes == ["ok"] and not finished.is_set()
+        finally:
+            release.set()
+            await hub.close()
+    asyncio.run(run())
