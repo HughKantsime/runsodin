@@ -911,9 +911,11 @@ def _ledger_statement_order(engine, action):
     SQLite's statement trace sees SQLAlchemy and raw DBAPI (archive) paths alike.
     """
     from sqlalchemy import event
-    seen, traced = [], []
+    seen, active = [], [True]
 
     def record(statement):
+        if not active[0]:
+            return
         flat = " ".join(statement.split())
         if flat.startswith("UPDATE spools SET id = id") or flat.startswith("UPDATE spools SET id=id"):
             seen.append("lock spool")
@@ -922,14 +924,14 @@ def _ledger_statement_order(engine, action):
 
     def checkout(dbapi_connection, record_, proxy):
         dbapi_connection.set_trace_callback(record)
-        traced.append(dbapi_connection)
     event.listen(engine, "checkout", checkout)
     try:
         action()
     finally:
         event.remove(engine, "checkout", checkout)
-        for connection in traced:
-            connection.set_trace_callback(None)
+        # Disable, never detach: set_trace_callback(None) from this thread can deadlock with
+        # completion's background thread while it runs a statement on a traced connection.
+        active[0] = False
     return seen
 
 
