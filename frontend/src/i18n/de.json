@@ -7795,6 +7795,8 @@
   "vis.per_printer_detection_settings": "Erkennung pro Drucker",
   "vis.built_in_camera_auto": "integrierte Kamera (automatisch)",
   "vis.camera_frozen": "Kamerabild eingefroren: Vigil überwacht diesen Drucker nicht",
+  "vis.detection_time": "Die Erkennung dauert auf diesem Server etwa {ms} ms pro Bild.",
+  "vis.slow_detection": "Die Erkennung dauert auf diesem Server länger als die Hälfte des Aufnahmeintervalls dieses Druckers. Verlängern Sie das Intervall oder überwachen Sie weniger Drucker.",
   "vis.spaghetti_detection_threshold": "Erkennungsschwelle für Spaghetti-Fehler",
   "vis.first_layer_detection_threshold": "Erkennungsschwelle für die erste Schicht",
   "vis.detachment_detection_threshold": "Erkennungsschwelle für die Ablösung des Drucks",

@@ -7795,6 +7795,8 @@
   "vis.per_printer_detection_settings": "Per-Printer Detection Settings",
   "vis.built_in_camera_auto": "built-in camera (auto)",
   "vis.camera_frozen": "Camera frozen: Vigil is not watching this printer",
+  "vis.detection_time": "Detection takes about {ms} ms per picture on this server.",
+  "vis.slow_detection": "Detection takes more than half of this printer's capture interval on this server. Raise the interval or watch fewer printers.",
   "vis.spaghetti_detection_threshold": "Spaghetti detection threshold",
   "vis.first_layer_detection_threshold": "First layer detection threshold",
   "vis.detachment_detection_threshold": "Detachment detection threshold",

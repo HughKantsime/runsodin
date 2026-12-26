@@ -134,6 +134,12 @@ export default function VisionSettingsTab() {
             </p>
           )}
 
+          {typeof monitorStatus?.detection_ms === 'number' && (
+            <p className="text-sm text-[var(--brand-text-muted)]">
+              {t('vis.detection_time', { ms: monitorStatus.detection_ms })}
+            </p>
+          )}
+
           <div className="flex items-center gap-2">
             <button onClick={saveGlobal} disabled={saving} className={clsx(
               'px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm font-medium transition-colors disabled:opacity-50',
@@ -175,6 +181,11 @@ export default function VisionSettingsTab() {
                 {monitorStatus?.frozen_printer_ids?.includes(p.id) && (
                   <p role="alert" className={clsx('mb-2 text-sm', classicMode === 'light' ? 'text-amber-700' : 'text-amber-400')}>
                     {t('vis.camera_frozen')}
+                  </p>
+                )}
+                {monitorStatus?.slow_printer_ids?.includes(p.id) && (
+                  <p role="alert" className={clsx('mb-2 text-sm', classicMode === 'light' ? 'text-amber-700' : 'text-amber-400')}>
+                    {t('vis.slow_detection')}
                   </p>
                 )}
                 {vs.enabled !== 0 && (
