@@ -1,14 +1,21 @@
-import { usePictureAge } from '../../hooks/useCameraPicture'
+import { usePictureAge, type FallbackState } from '../../hooks/useCameraPicture'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Same-origin cookies and camera RBAC protect both fallback transports. */
-export type FallbackState = { transport: 'mjpeg' | 'snapshot'; live: boolean; failed: boolean }
-export default function CameraFallback({ cameraId, displayId, active, onState, hideUnavailable = false }: { cameraId: number; displayId?: number; active: boolean; hideUnavailable?: boolean; onState?: (state: FallbackState) => void }) {
-  return active && cameraId ? <FallbackStream key={cameraId} cameraId={cameraId} displayId={displayId} onState={onState} hideUnavailable={hideUnavailable} /> : null
+type Props = {
+  cameraId: number
+  displayId?: number
+  active: boolean
+  hideUnavailable?: boolean
+  onState?: (state: FallbackState) => void
+  noPicture?: string | null
+}
+export default function CameraFallback({ active, ...props }: Props) {
+  return active && props.cameraId ? <FallbackStream key={props.cameraId} {...props} /> : null
 }
 
-function FallbackStream({ cameraId, displayId, onState, hideUnavailable }: { cameraId: number; displayId?: number; hideUnavailable: boolean; onState?: (state: FallbackState) => void }) {
+function FallbackStream({ cameraId, displayId, onState, hideUnavailable = false, noPicture }: Omit<Props, 'active'>) {
   const { t } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
@@ -21,9 +28,10 @@ function FallbackStream({ cameraId, displayId, onState, hideUnavailable }: { cam
   const [failed, setFailed] = useState(false)
   const endStream = useCallback(() => {
     if (live) reset(Date.now())
+    setLoaded(false)
     setMode('snapshot')
   }, [live, reset])
-  useEffect(() => { onState?.({ transport: mode, live: mode === 'mjpeg' && live && !failed, failed }) }, [mode, live, failed, onState])
+  useEffect(() => { onState?.({ transport: mode, live: mode === 'mjpeg' && live && !failed, loaded, failed }) }, [mode, live, loaded, failed, onState])
   useEffect(() => {
     if (mode === 'mjpeg') {
       // A multipart image can stay still indefinitely without another load event.
@@ -59,7 +67,7 @@ function FallbackStream({ cameraId, displayId, onState, hideUnavailable }: { cam
         setRefreshing(false); setLoaded(false); setFailed(true)
       }} />}
     {(!hideUnavailable || (stalled && !failed)) && <p role="status" className="absolute bottom-0 inset-x-0 bg-black/80 text-white text-xs p-2">
-      {mode === 'mjpeg' ? (live ? t('camera.mjpeg') : t('camera.stream'))
+      {noPicture && !loaded ? noPicture : mode === 'mjpeg' ? (live ? t('camera.mjpeg') : t('camera.stream'))
         : failed ? t('camera.no_images') : stalled || t('camera.fallback')}
     </p>}
   </div>

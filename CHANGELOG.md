@@ -26,6 +26,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- A Bambu chamber camera (P1P, P1S, A1, A1 Mini) that ODIN can reach but that sends no picture now says so, instead of telling you to check the camera connection.
 - The Shopify panel now explains that Shopify limits most apps to the last 60 days of orders.
 - Teachers can now verify ASA Aero, ASA-CF, PCTG, PET-CF, PPA-CF, PPS-CF and TPU for AMS when reading Bambu AMS slots. Education still blocks abrasive materials at approval. If a material cannot be verified, the message identifies the slot.
 - On the Foundry Timeline, you can now drag a pending or scheduled job to a different time or printer.

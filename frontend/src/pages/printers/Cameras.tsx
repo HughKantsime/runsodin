@@ -44,7 +44,7 @@ function AiIndicator({ printerId }) {
 
 function CameraCard({ camera, onExpand, onPip }) {
   const { t } = useTranslation()
-  const { stalled, videoRef, fallback, status, retry: handleRetry } = useCameraPicture(camera.id)
+  const { stalled, videoRef, fallbackProps, noPicture, status, retry: handleRetry } = useCameraPicture(camera.id)
 
   const dotColor = !stalled && status === 'live' ? 'bg-green-500' : status === 'connecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'
 
@@ -52,7 +52,7 @@ function CameraCard({ camera, onExpand, onPip }) {
     <div className="bg-[var(--brand-card-bg)] rounded-md overflow-hidden group" style={{ boxShadow: 'var(--brand-card-shadow)' }}>
       <div className="relative aspect-video bg-black">
         <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
-      <CameraFallback cameraId={camera.id} active={!!fallback} />
+      <CameraFallback {...fallbackProps} />
         {status === 'connecting' && (
           <div className="absolute inset-0 flex items-center justify-center">
             <div className="text-[var(--brand-text-muted)] text-sm animate-pulse">{t('cameraView.connecting')}</div>
@@ -60,7 +60,7 @@ function CameraCard({ camera, onExpand, onPip }) {
         )}
         {(status === 'error' || status === 'disconnected') && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-            <VideoOff size={32} className="text-[var(--brand-text-muted)]" />
+            {noPicture ? <span className="p-2 text-center text-xs text-white">{noPicture}</span> : <VideoOff size={32} className="text-[var(--brand-text-muted)]" />}
             <button
               onClick={handleRetry}
               className="flex items-center gap-1.5 px-3 py-1 bg-[var(--brand-surface)] hover:bg-[var(--brand-surface)] rounded-lg text-xs text-[var(--brand-text-secondary)] transition-colors"
@@ -383,7 +383,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
     return () => clearTimeout(timer)
   }, [delay])
 
-  const { stalled, videoRef, fallback, status, retry } = useCameraPicture(camera.id, {
+  const { stalled, videoRef, fallbackProps, noPicture, status, retry } = useCameraPicture(camera.id, {
     maxRetries: 0, // infinite retries for control room
     enabled: ready,
   })
@@ -391,7 +391,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
   return (
     <>
       <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
-      <CameraFallback cameraId={camera.id} active={!!fallback} />
+      <CameraFallback {...fallbackProps} />
       {stalled && <span role="status" className="absolute bottom-2 left-2 bg-black/80 text-white text-xs p-1">{stalled}</span>}
       {(!ready || status === 'connecting') && (
         <div className="absolute inset-0 flex items-center justify-center">
@@ -401,7 +401,7 @@ function ControlRoomCamera({ camera, delay = 0 }) {
       {(status === 'error' || status === 'disconnected') && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
           <VideoOff size={32} className="text-[var(--brand-text-muted)]" />
-          <span className="text-xs text-[var(--brand-text-muted)]">{t('cameraView.reconnecting')}</span>
+          <span className="text-xs text-[var(--brand-text-muted)]">{noPicture || t('cameraView.reconnecting')}</span>
         </div>
       )}
       {!stalled && status === 'live' && (

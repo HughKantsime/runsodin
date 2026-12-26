@@ -433,8 +433,8 @@ PAGE_SHARED: dict[str, str] = {
     "models": "GET /api/models also feeds Upload, scheduling and orders",
     "spools": "GET /api/spools also feeds printer slot assignment. GET /api/filaments/open-catalogue serves Settings and inventory with viewer access.",
     # GET /api/cameras/{printer_id}/snapshot and /mjpeg share viewer + read:printers
-    # checks. Like /stream, neither is an ACTION_ROUTES permission-matrix action.
-    "cameras": "camera endpoints also feed printer cards and the TV dashboard",
+    # checks with /stream and /health. These reads have no separate ACTION_ROUTES permission.
+    "cameras": "Camera endpoints, including GET /api/cameras/{printer_id}/health, also feed printer cards and the TV dashboard",
     "calculator": "GET /api/pricing-config and model cost also feed models and orders",
     "upload": "the page only writes (upload.upload / upload.schedule / upload.delete)",
     "maintenance": "GET /api/maintenance/status also feeds the dashboard widget",

@@ -1593,6 +1593,8 @@
   "camera.image": "Istantanea della fotocamera",
   "camera.mjpeg": "Video in diretta (MJPEG) su questa connessione",
   "camera.stream": "Connessione al video in diretta (MJPEG)…",
+  "camera.no_picture": "ODIN ha raggiunto la fotocamera, ma non ha ricevuto immagini.",
+  "camera.no_picture_code_hint": "Controlla il codice di accesso della stampante in «Modifica stampante».",
   "camera.no_images": "Istantanee non disponibili. Controlla la connessione della fotocamera.",
   "camera.fallback": "Video in diretta non disponibile su questa connessione. Viene mostrata un’istantanea ogni 5 secondi.",
   "badge.active": "Attiva",
