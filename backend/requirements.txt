@@ -33,7 +33,6 @@ websocket-client==1.9.2
 jsonschema==4.25.1
 
 # .3mf parsing
-lxml==6.1.0  # CVE-2026-41066 — XXE/local-file-read; 6.1.0 defaults parsers to resolve_entities='internal'
 defusedxml==0.7.1
 
 # Push notifications
