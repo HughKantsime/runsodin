@@ -104,6 +104,7 @@ class PrinterVisionThread(threading.Thread):
         }
         # Alert cooldown tracking: detection_type -> last alert timestamp
         self._last_alert: Dict[str, float] = {}
+        self._pending_first_layer_pause = None  # (print job id, detection id) survives the alert reset
         self._analyzed_frames = 0
         self._first_analysis_at = None
         self._last_frame_digest = None
@@ -122,16 +123,42 @@ class PrinterVisionThread(threading.Thread):
 
     def stop(self):
         self._running = False
+        self._pending_first_layer_pause = None
         self._wake.set()
+
+    def _clear_confirmation(self, kind: str):
+        self._history[kind].clear()
+        if kind == 'first_layer':
+            self._pending_first_layer_pause = None
+
+    @staticmethod
+    def _in_first_layer_range(layer: Optional[int]) -> bool:
+        return layer is not None and 0 <= layer <= 3
+
+    def _first_layer_pause_allowed(self, job_id: Optional[int]) -> bool:
+        # The monitor can advance the layer or change settings during inference or alert delivery.
+        return (self.settings.get('auto_pause', 0) and self.settings.get('first_layer_enabled', 1)
+                and job_id is not None and job_id == self.print_job_id
+                and getattr(self, '_running', True) and is_printing_state(self.gcode_state)
+                and self._in_first_layer_range(self.current_layer))
 
     def update_settings(self, settings: dict):
         """Apply persisted settings to the running thread; a new interval takes effect now."""
         previous = capture_interval(self.settings.get('capture_interval_sec'))
+        threshold = self.settings.get('first_layer_threshold', 0.60)
         self.settings = settings
+        if not settings.get('first_layer_enabled', 1):
+            self._clear_confirmation('first_layer')
+        elif not settings.get('auto_pause', 0) or settings.get('first_layer_threshold', 0.60) != threshold:
+            # A picture judged against the old threshold cannot count toward a pause.
+            self._pending_first_layer_pause = None
         if capture_interval(settings.get('capture_interval_sec')) != previous:
             self._wake.set()
 
     def update_layer(self, layer: Optional[int], job_id: Optional[int], gcode_state: Optional[str] = None):
+        if (job_id != self.print_job_id or not is_printing_state(gcode_state)
+                or not self._in_first_layer_range(layer)):
+            self._clear_confirmation('first_layer')
         if job_id != self.print_job_id:
             self._analyzed_frames = 0
             self._first_analysis_at = None
@@ -208,7 +235,7 @@ class PrinterVisionThread(threading.Thread):
             generation, state = self.engine.configuration_state(kind)
             if (self._history_generations.get(kind) != generation
                     or state == 'unavailable'):
-                self._history[kind].clear()
+                self._clear_confirmation(kind)
             self._history_generations[kind] = generation
 
         # Determine which detections to run based on layer
@@ -216,8 +243,11 @@ class PrinterVisionThread(threading.Thread):
         if is_printing_state(self.gcode_state) and self.settings.get('spaghetti_enabled', 1) and self.engine.has_model('spaghetti'):
             checks.append(('spaghetti', self.settings.get('spaghetti_threshold', 0.65)))
 
-        if is_printing_state(self.gcode_state) and self.settings.get('first_layer_enabled', 1) and layer is not None and 0 <= layer <= 3 and self.engine.has_model('first_layer'):
+        if (is_printing_state(self.gcode_state) and self.settings.get('first_layer_enabled', 1)
+                and self._in_first_layer_range(layer) and self.engine.has_model('first_layer')):
             checks.append(('first_layer', self.settings.get('first_layer_threshold', 0.60)))
+        else:
+            self._clear_confirmation('first_layer')
 
         if is_printing_state(self.gcode_state) and self.settings.get('detachment_enabled', 1) and layer is not None and layer > 5 and self.engine.has_model('detachment'):
             checks.append(('detachment', self.settings.get('detachment_threshold', 0.70)))
@@ -227,14 +257,14 @@ class PrinterVisionThread(threading.Thread):
                 break
             observation = self.engine.infer_observation(detection_type, frame)
             if not self.engine.observation_current(detection_type, observation):
-                self._history[detection_type].clear()
+                self._clear_confirmation(detection_type)
                 continue
             detections = observation.detections
             if not is_printing_state(self.gcode_state):
                 break
             with self.engine.decision_guard(detection_type, observation) as admitted:
                 if not admitted:
-                    self._history[detection_type].clear()
+                    self._clear_confirmation(detection_type)
                     continue
                 if self.print_job_id != analyzed_job:
                     break
@@ -244,13 +274,23 @@ class PrinterVisionThread(threading.Thread):
                     self._analyzed_frames += 1
                     counted_frame = True
                 if self._history_generations.get(detection_type) != observation.generation:
-                    self._history[detection_type].clear()
+                    self._clear_confirmation(detection_type)
                 self._history_generations[detection_type] = observation.generation
                 # Get best detection above threshold
                 best = max(detections, key=lambda d: d['confidence'], default=None)
                 above = best is not None and best['confidence'] >= threshold
 
                 self._update_history(detection_type, above)
+
+                # Resolve the original alert once, even if the next new picture took
+                # longer than the cooldown. Keep this observation for the next alert.
+                if detection_type == 'first_layer':
+                    pending = getattr(self, '_pending_first_layer_pause', None)
+                    self._pending_first_layer_pause = None
+                    if pending and pending[0] == analyzed_job and self._first_layer_pause_allowed(analyzed_job):
+                        if above:
+                            self._auto_pause(pending[1])
+                        continue
 
                 if self._should_trigger(detection_type):
                     self._on_detection(detection_type, best, frame)
@@ -481,8 +521,18 @@ class PrinterVisionThread(threading.Thread):
         })
 
         # Auto-pause if enabled
-        if (self.settings.get('auto_pause', 0)
-                and detection_type in ('spaghetti', 'first_layer', 'detachment')
+        if detection_type == 'first_layer':
+            job = getattr(self, '_frame_job', self.print_job_id)
+            history = self._history['first_layer'][-2:]
+            if not history or not self._first_layer_pause_allowed(job):
+                return
+            # A previous positive can still be in history if cooldown held back its alert.
+            if len(history) < 2 or not history[-2]:
+                self._pending_first_layer_pause = (job, detection_id)
+                return
+            self._auto_pause(detection_id)
+        elif (self.settings.get('auto_pause', 0)
+                and detection_type in ('spaghetti', 'detachment')
                 and is_printing_state(self.gcode_state)):
             self._auto_pause(detection_id)
 

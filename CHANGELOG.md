@@ -27,6 +27,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Vigil now pauses a print for a first-layer problem only when two camera pictures in a row show it. The alert still comes on the first picture.
 - A camera that ODIN can reach but that sends no picture now says so, instead of telling you to check the camera connection.
 - The Shopify panel now explains that Shopify limits most apps to the last 60 days of orders.
 - Teachers can now verify ASA Aero, ASA-CF, PCTG, PET-CF, PPA-CF, PPS-CF and TPU for AMS when reading Bambu AMS slots. Education still blocks abrasive materials at approval. If a material cannot be verified, the message identifies the slot.
