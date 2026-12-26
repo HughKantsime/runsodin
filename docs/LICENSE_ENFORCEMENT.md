@@ -112,11 +112,13 @@ seat or printer enforcement. B2 hardware admission/attempt tracking and B3
 stream revocation/UI are prerequisites to rollout. A paid
 lapse gets the same lock as a trial lapse (Shane, 2026-11-08);
 `ODIN_LICENSE_PAID_LAPSE_ENABLED=false` is an explicit off switch. Restricted
-recovery sessions and explicit Community-downgrade enforcement are hard disabled
-pending their decisions. Until Shane decides the restricted-session policy, a
+recovery sessions and explicit Community-downgrade enforcement are approved
+(Shane, 2026-11-08) but not built yet, so both stay hard disabled
+(`RESTRICTED_RECOVERY_ENABLED` and `COMMUNITY_DOWNGRADE_ENABLED` in
+`backend/core/license_lock.py`). Until the restricted recovery session is built, a
 signed zero-seat license keeps the designated active local recovery superadmin
 authorized, including login and license replacement. Other users remain locked.
-Full access for that recovery principal is deliberate until Shane decides restricted recovery.
+Full access for that recovery principal is deliberate until restricted recovery is built.
 This temporary safety exception does not allocate a seat or enable restricted
 recovery sessions.
 

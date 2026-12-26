@@ -887,7 +887,7 @@ def snapshot(db, *, request=None, cycle=None, fresh=False):
 def user_allowed(policy, user_id):
     return (not policy.enforcing or user_id in policy.users
             # Deliberate full-access recovery exception, including at zero seats.
-            # Keep until Shane decides restricted recovery sessions (review item 1).
+            # Keep until restricted recovery sessions are built (approved 2026-11-08; review item 1).
             # recovery_exception is set from proof (or kept from the last proven state
             # while frozen); cached caps never open it.
             or policy.entitlement.get('recovery_exception') is True
