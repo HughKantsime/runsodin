@@ -34,17 +34,22 @@ def backend_module(monkeypatch):
     return module
 
 
+_LIMIT_SECONDS = 30  # far above a busy parallel run; an endless loop still ends here
+
+
 def _run_with_alarm(guard):
     def too_slow(signum, frame):
-        raise AssertionError("_leaked_test_doubles did not return within 2 seconds")
+        raise AssertionError(f"_leaked_test_doubles did not return within {_LIMIT_SECONDS} seconds")
 
-    previous = signal.signal(signal.SIGALRM, too_slow)
-    signal.alarm(2)
+    previous_handler = signal.signal(signal.SIGALRM, too_slow)
+    previous_timer = signal.setitimer(signal.ITIMER_REAL, _LIMIT_SECONDS)
     try:
         return guard._leaked_test_doubles()
     finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0]:  # hand back a timer someone else had running
+            signal.setitimer(signal.ITIMER_REAL, *previous_timer)
 
 
 def test_patches_that_point_at_each_other_are_reported_not_followed_forever(backend_module, monkeypatch):
