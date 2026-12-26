@@ -8,7 +8,7 @@ from modules.printers.connection_reasons import ACTIONABLE_ISSUES, UNREACHABLE
 log = logging.getLogger(__name__)
 
 
-def record(printer_id, reason):
+def record(printer_id, reason) -> bool:
     try:
         with get_db() as conn:
             if reason in ACTIONABLE_ISSUES:
@@ -21,17 +21,20 @@ def record(printer_id, reason):
                     "UPDATE printers SET connection_issue=NULL, connection_issue_at=NULL "
                     "WHERE id=? AND connection_issue IS NOT NULL", (printer_id,))
             conn.commit()
+        return True
     except Exception:
         log.warning("Could not update the printer connection issue")
+        return False
 
 
-def clear(printer_id):
-    record(printer_id, None)
+def clear(printer_id) -> bool:
+    return record(printer_id, None)
 
 
-def on_failure(printer_id, reason):
+def on_failure(printer_id, reason) -> bool:
     """Keep the last actionable issue through inconclusive polls and sign-in cooldowns."""
     if reason in ACTIONABLE_ISSUES:
-        record(printer_id, reason)
-    elif reason == UNREACHABLE:
-        clear(printer_id)
+        return record(printer_id, reason)
+    if reason == UNREACHABLE:
+        return clear(printer_id)
+    return True

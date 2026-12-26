@@ -38,16 +38,16 @@ def test_record_only_changes_and_clear(printer, caplog):
                             WHEN NEW.connection_issue IS OLD.connection_issue
                             BEGIN SELECT RAISE(ABORT, 'repeat'); END"""))
     printer.commit()
-    connection_issue.record(199, AUTH)
+    assert connection_issue.record(199, AUTH) is True
     reason, at = stored(printer)
     assert reason == AUTH and at
-    connection_issue.record(199, AUTH)
+    assert connection_issue.record(199, AUTH) is True
     assert stored(printer) == (AUTH, at)
     connection_issue.record(199, "no_free_slot")
     assert stored(printer)[0] == "no_free_slot"
-    connection_issue.clear(199)
+    assert connection_issue.clear(199) is True
     assert stored(printer) == (None, None)
-    connection_issue.clear(199)
+    assert connection_issue.clear(199) is True
     assert not caplog.records
     connection_issue.record(199, AUTH)
     connection_issue.record(199, "unreachable")
@@ -61,7 +61,10 @@ def test_database_error_is_safe(monkeypatch, caplog):
         raise RuntimeError("private details")
 
     monkeypatch.setattr(connection_issue, "get_db", broken)
-    connection_issue.record(199, AUTH)
+    assert connection_issue.record(199, AUTH) is False
+    assert connection_issue.on_failure(199, AUTH) is False
+    assert connection_issue.on_failure(199, "unreachable") is False
+    assert connection_issue.on_failure(199, "unknown") is True
     assert caplog.records and caplog.records[-1].levelname == "WARNING"
     assert "private details" not in caplog.text
 

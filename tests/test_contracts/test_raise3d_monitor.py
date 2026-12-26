@@ -178,6 +178,18 @@ def test_raise3d_healthy_polls_skip_connection_issue(world, monkeypatch):
                                  call.on_failure(501, 'auth'), call.clear(501)]
 
 
+def test_raise3d_retries_failed_clear_once(world, monkeypatch):
+    world.db.execute(text("UPDATE printers SET connection_issue='auth' WHERE id=501"))
+    world.db.commit()
+    get_db = Mock(side_effect=[RuntimeError(), module.connection_issue.get_db()])
+    monkeypatch.setattr(module.connection_issue, 'get_db', get_db)
+    issues = []
+    world.run(3, lambda _: issues.append(world.db.scalar(text('SELECT connection_issue FROM printers WHERE id=501'))))
+    assert world.states == ['PRINTING'] * 3
+    assert issues == ['auth', None, None]
+    assert get_db.call_count == 2
+
+
 def test_fresh_session_refusal_stays_offline_until_a_reading(world):
     world.http.routes['GET', SYSTEM] = Reply(401, {})
     readings = []

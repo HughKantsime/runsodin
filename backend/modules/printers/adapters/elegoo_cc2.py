@@ -71,6 +71,7 @@ class Session:
         self.slot_factory = slot_factory
         self.client = None
         self.bed_reading = None
+        self.refresh_failure = None
         self.sequence = 0
         self.request_lock = threading.Lock()
 

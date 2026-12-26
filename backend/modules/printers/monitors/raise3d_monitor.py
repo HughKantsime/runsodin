@@ -148,8 +148,7 @@ class Raise3DMonitorThread(threading.Thread):
                     self._offline_written = False
             return
         if self._issue_clear_pending:
-            connection_issue.clear(self.printer_id)
-            self._issue_clear_pending = False
+            self._issue_clear_pending = not connection_issue.clear(self.printer_id)
         self._gap_state = None
 
         # Reuse the shared physical-print identity across pauses, lost polls and restarts.
