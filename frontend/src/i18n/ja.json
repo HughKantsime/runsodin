@@ -7793,6 +7793,7 @@
   "vis.ids": "（ID {ids}）",
   "vis.per_printer_detection_settings": "プリンター別の検出設定",
   "vis.built_in_camera_auto": "内蔵カメラ（自動）",
+  "vis.camera_frozen": "カメラの映像が止まっています。Vigil はこのプリンターを監視していません",
   "vis.spaghetti_detection_threshold": "スパゲッティ状の造形不良の検出しきい値",
   "vis.first_layer_detection_threshold": "最初のレイヤーの検出しきい値",
   "vis.detachment_detection_threshold": "印刷物の剥がれの検出しきい値",

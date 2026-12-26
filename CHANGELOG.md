@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Vigil no longer counts a repeated camera picture as a new look at the print. If a camera keeps sending the same picture, ODIN alerts you that Vigil is not watching the print.
 - A printer that refuses ODIN's access code or API key, or has no free connection for ODIN, now shows why on its card and detail page instead of only Offline.
 - When time-of-day electricity prices are set, the job editor can find the cheapest time to start a waiting job and set it as the job’s “Not before” time. The planner still decides the actual start.
 - Power circuits: on Pro, Education and Enterprise an administrator can record which printers share a circuit, its limit in watts and each printer's draw. The planner and automatic starts then keep the printers printing on a circuit under that limit, and a waiting job says so. ODIN adds up the watts you enter; it does not measure the circuit and is not a breaker.

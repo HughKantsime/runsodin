@@ -4,7 +4,7 @@ import { detectionCode, modelReadiness } from '../vision/visionLabels'
 import { useState, useEffect } from 'react'
 import { Save, Eye, CheckCircle } from 'lucide-react'
 import clsx from 'clsx'
-import { vision, printers } from '../../api'
+import { vision, printers, type VisionMonitorStatus } from '../../api'
 import ModelUpload from './VisionModelUpload'
 import VisionTrainingCrop from './VisionTrainingCrop'
 import { getCurrentUser } from '../../permissions'
@@ -13,7 +13,7 @@ export default function VisionSettingsTab() {
   const { t } = useTranslation()
   const classicMode = useClassicMode()
   const [globalSettings, setGlobalSettings] = useState<{ enabled: boolean; retention_days: number; max_threads?: number }>({ enabled: true, retention_days: 30 })
-  const [monitorStatus, setMonitorStatus] = useState(null)
+  const [monitorStatus, setMonitorStatus] = useState<VisionMonitorStatus | null>(null)
   const [printerSettings, setPrinterSettings] = useState([])
   const [models, setModels] = useState([])
   const [saving, setSaving] = useState(false)
@@ -172,6 +172,11 @@ export default function VisionSettingsTab() {
                     {t('cameraView.enabled')}
                   </label>
                 </div>
+                {monitorStatus?.frozen_printer_ids?.includes(p.id) && (
+                  <p role="alert" className={clsx('mb-2 text-sm', classicMode === 'light' ? 'text-amber-700' : 'text-amber-400')}>
+                    {t('vis.camera_frozen')}
+                  </p>
+                )}
                 {vs.enabled !== 0 && (
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                     {/* Spaghetti */}

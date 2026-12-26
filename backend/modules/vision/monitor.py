@@ -147,8 +147,11 @@ class VisionMonitorDaemon:
         return max_vision_threads(self._global_settings().get('max_threads'))
 
     def _publish_monitor_status(self, max_threads: int, waiting: list) -> None:
-        """Record the thread cap state for GET /api/vision/monitor-status (written on change only)."""
-        status = {'max_threads': max_threads, 'active_threads': len(self._threads), 'capped_printer_ids': waiting}
+        """Record the thread cap and frozen cameras for GET /api/vision/monitor-status on change."""
+        frozen = sorted(pid for pid, thread in self._threads.items()
+                        if getattr(thread, 'camera_frozen', False) and thread.is_alive())
+        status = {'max_threads': max_threads, 'active_threads': len(self._threads),
+                  'capped_printer_ids': waiting, 'frozen_printer_ids': frozen}
         if status == getattr(self, '_last_status', None):
             return
         try:

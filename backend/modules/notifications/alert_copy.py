@@ -73,7 +73,7 @@ def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
         elif issue == "no_free_slot":
             message += " The printer has no free connection for ODIN."
         return f"{name} stopped reporting", message, metadata
-    if kind == 'printer_error' and (metadata or {}).get('kind') == 'control_timeout':
+    if kind == 'printer_error' and (metadata or {}).get('kind') in ('control_timeout', 'camera_frozen'):
         return title, message, metadata
     if kind == 'print_paused' and (metadata or {}).get('kind') == 'pause_reminder':
         return title, message, metadata

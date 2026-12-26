@@ -6,6 +6,7 @@ manages confirmation buffers, and dispatches alerts on confirmed detections.
 Frame storage delegated to frame_storage module.
 """
 
+import hashlib
 import json
 import logging
 import threading
@@ -45,6 +46,8 @@ MAX_CAPTURE_INTERVAL = 86400  # same bound as PATCH /api/printers/{id}/vision
 PROCESS_STARTED_AT = time.time()
 AUTO_PAUSE_GRACE_SECONDS = 60
 AUTO_PAUSE_MIN_FRAMES = 3
+FROZEN_FRAMES = 6
+FROZEN_SECONDS = 60
 
 
 DEFAULT_MAX_VISION_THREADS = 16
@@ -103,6 +106,12 @@ class PrinterVisionThread(threading.Thread):
         self._last_alert: Dict[str, float] = {}
         self._analyzed_frames = 0
         self._first_analysis_at = None
+        self._last_frame_digest = None
+        self._last_new_frame_at = None
+        self._repeat_job = None
+        self._repeated_frames = 0
+        self.camera_frozen = False
+        self._frozen_alert_job = None
         # Training capture: sampling clock, the previous tick's frame, and the post-detection burst.
         self._sampler = training_capture.TrainingSampler()
         self._previous_frame = None        # (job id, frame) of the last tick, only while collecting
@@ -169,8 +178,11 @@ class PrinterVisionThread(threading.Thread):
         # capture began: otherwise a picture of print A could be judged, and saved, under
         # print B's rules (controlled work, exclusions).
         job_at_capture = self.print_job_id
+        self._capture_digest = None  # A decoded frame alone supplies no evidence of a repeat.
         frame = self._capture_frame()
         if frame is None or self.print_job_id != job_at_capture:
+            return
+        if self._capture_digest is not None and self._repeated_frame(self._capture_digest, job_at_capture):
             return
 
         layer = self.current_layer
@@ -312,6 +324,7 @@ class PrinterVisionThread(threading.Thread):
     def _capture_frame(self) -> Optional[np.ndarray]:
         """Fetch a JPEG frame from go2rtc snapshot API."""
         import httpx
+        self._capture_digest = None
         try:
             # The address is checked for each frame (loopback in the single container;
             # ODIN_GO2RTC_API_URL otherwise), never once at import.
@@ -322,10 +335,52 @@ class PrinterVisionThread(threading.Thread):
                 return None
             img_array = np.frombuffer(resp.content, dtype=np.uint8)
             frame = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+            if frame is not None:
+                self._capture_digest = hashlib.blake2b(resp.content, digest_size=16).digest()
             return frame
         except Exception as e:
             log.debug(f"[{self.printer_name}] Frame capture failed: {e}")
             return None
+
+    def _repeated_frame(self, digest: bytes, job_at_capture: Optional[int]) -> bool:
+        now = time.monotonic()
+        new_picture = digest != getattr(self, '_last_frame_digest', None)
+        if new_picture or getattr(self, '_last_new_frame_at', None) is None:
+            self._last_new_frame_at = now
+        if new_picture:
+            self._last_frame_digest = digest
+            self._repeated_frames = 0
+            self.camera_frozen = False
+            return False
+
+        # Picture age follows the camera, but only this job's repeats count toward its warning.
+        if job_at_capture != getattr(self, '_repeat_job', None):
+            self._repeat_job = job_at_capture
+            self._repeated_frames = 0
+        self._repeated_frames = getattr(self, '_repeated_frames', 0) + 1
+        self.camera_frozen = (self._repeated_frames >= FROZEN_FRAMES
+                              and now - self._last_new_frame_at >= FROZEN_SECONDS)
+        if (self.camera_frozen and job_at_capture is not None and job_at_capture == self.print_job_id
+                and is_printing_state(self.gcode_state)
+                and job_at_capture != getattr(self, '_frozen_alert_job', None)):
+            self._frozen_alert_job = job_at_capture
+            self._alert_camera_frozen()
+        return True
+
+    def _alert_camera_frozen(self):
+        try:
+            from core.base import AlertType, AlertSeverity
+            from modules.notifications.services import monitor_events
+            monitor_events().dispatch_alert(
+                alert_type=AlertType.PRINTER_ERROR,
+                severity=AlertSeverity.WARNING,
+                title=f"{self.printer_name}: the camera is sending the same picture",
+                message="Vigil is not watching this print. Check the camera.",
+                printer_id=self.printer_id,
+                metadata={"kind": "camera_frozen"},
+            )
+        except Exception:
+            log.warning(f"[{self.printer_name}] Frozen camera alert failed", exc_info=True)
 
     def _update_history(self, detection_type: str, detected: bool):
         """Maintain sliding window of recent detection results."""
