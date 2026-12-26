@@ -1,0 +1,56 @@
+"""Keep lxml out of the server and exercise PDF generation without it."""
+import ast
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+BACKEND = Path(__file__).resolve().parents[2] / "backend"
+
+
+def test_requirements_do_not_include_lxml():
+    requirements = (BACKEND / "requirements.txt").read_text(encoding="utf-8")
+    assert not re.search(r"^[ \t]*lxml(?![\w.-])", requirements, re.MULTILINE | re.IGNORECASE)
+
+
+def test_backend_does_not_import_lxml():
+    for path in BACKEND.rglob("*.py"):
+        relative = path.relative_to(BACKEND)
+        if relative.as_posix().startswith("core/schema/preserved"):
+            continue
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                assert name.split(".")[0] != "lxml", f"{relative}:{node.lineno} imports {name}"
+
+
+def test_pdf_with_bundled_font_without_lxml():
+    program = """
+import importlib.abc
+import sys
+
+class BlockLxml(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "lxml" or fullname.startswith("lxml."):
+            raise ImportError(fullname)
+
+sys.meta_path.insert(0, BlockLxml())
+from fpdf import FPDF
+
+pdf = FPDF()
+pdf.add_font("Invoice", "", sys.argv[1])
+pdf.add_page()
+pdf.set_font("Invoice", size=12)
+pdf.cell(text="Invoice 123")
+sys.stdout.buffer.write(pdf.output())
+"""
+    font = BACKEND / "modules/orders/fonts/NotoSans-Regular.ttf"
+    result = subprocess.run([sys.executable, "-c", program, font], capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert result.stdout.startswith(b"%PDF")
