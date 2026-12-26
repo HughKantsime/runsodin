@@ -293,6 +293,32 @@ def _allowed_content_type(value: str) -> bool:
     return kind.startswith("multipart/") or kind.startswith("image/")
 
 
+def _http_failure_state(exc):
+    """Only a failed lookup or connection attempt proves the camera was unreachable."""
+    import requests
+    from urllib3.exceptions import NewConnectionError
+    from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
+
+    if isinstance(exc, DeviceDestinationBlocked):
+        return "unreachable" if isinstance(exc, DeviceHostUnresolved) else "blocked"
+    if exc.response is not None or isinstance(exc, requests.exceptions.SSLError):
+        return "no_picture"
+    if isinstance(exc, requests.ConnectTimeout):
+        return "unreachable"
+    if isinstance(exc, requests.ConnectionError):
+        pending = [exc]
+        seen = set()
+        while pending:
+            error = pending.pop()
+            # NameResolutionError is a subclass of NewConnectionError.
+            if isinstance(error, NewConnectionError):
+                return "unreachable"
+            if isinstance(error, BaseException) and id(error) not in seen:
+                seen.add(id(error))
+                pending.extend((*error.args, error.__cause__, error.__context__, getattr(error, "reason", None)))
+    return "no_picture"
+
+
 @router.get(RELAY_PATH)
 def camera_source(printer_id: int, token: str, request: Request):
     if not _is_local_peer(request) or not hmac.compare_digest(token, relay_token(printer_id)):
@@ -308,16 +334,11 @@ def camera_source(printer_id: int, token: str, request: Request):
                                      headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
     import requests
     from core.printer_camera_health import record_http
-    from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved, device_request
+    from core.webhook_utils import DeviceDestinationBlocked, device_request
     try:
         upstream = device_request("GET", url, stream=True, timeout=(5, 30))
     except (DeviceDestinationBlocked, requests.RequestException) as exc:
-        if isinstance(exc, DeviceDestinationBlocked):
-            state = "unreachable" if isinstance(exc, DeviceHostUnresolved) else "blocked"
-        else:
-            # With redirects disabled requests can raise with the 3xx response attached.
-            state = "no_picture" if exc.response is not None else "unreachable"
-        record_http(printer_id, state)
+        record_http(printer_id, _http_failure_state(exc))
         log.warning("Camera relay fetch refused or failed for printer %s", printer_id)
         raise HTTPException(status_code=502)
     content_type = upstream.headers.get("Content-Type", "")

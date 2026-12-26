@@ -1,6 +1,9 @@
 """HTTP camera relay and saved health, with no camera or relay sockets."""
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from http.client import RemoteDisconnected
+import socket
+import threading
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
@@ -8,6 +11,7 @@ import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from urllib3.exceptions import MaxRetryError, NameResolutionError, NewConnectionError, ProtocolError, ReadTimeoutError
 
 from core import printer_camera_health as health, webhook_utils
 from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
@@ -21,6 +25,7 @@ MULTIPART = "multipart/x-mixed-replace; boundary=frame"
 
 @pytest.fixture
 def relay(monkeypatch):
+    assert health.flush_http(2)
     fetch, save = Mock(), Mock()
     monkeypatch.setattr(webhook_utils, "device_request", fetch)
     monkeypatch.setattr(health, "save", save)
@@ -34,6 +39,7 @@ def relay(monkeypatch):
             return client.get(f"/internal/camera-source/{pid}/fixture", follow_redirects=False)
 
         yield get, fetch, save
+        assert health.flush_http(2)
 
 
 def upstream(status=200, content_type="image/jpeg", chunks=(JPEG,)):
@@ -64,16 +70,82 @@ def assert_stream(response, content_type, body):
 @pytest.mark.parametrize("error,state", [
     (DeviceDestinationBlocked(), "blocked"),
     (DeviceHostUnresolved(), "unreachable"),
-    (requests.ConnectionError(), "unreachable"),
+    (requests.ConnectionError(), "no_picture"),
     (requests.ConnectTimeout(), "unreachable"),
-    (requests.ReadTimeout(), "unreachable"),
+    (requests.ReadTimeout(), "no_picture"),
+    (requests.ConnectionError(MaxRetryError(None, URL, NewConnectionError(None, "refused"))), "unreachable"),
+    (requests.ConnectionError(NameResolutionError("camera.test", None, socket.gaierror())), "unreachable"),
+    (requests.ConnectionError(ProtocolError("Connection aborted.", RemoteDisconnected())), "no_picture"),
+    (requests.exceptions.SSLError(), "no_picture"),
+    (requests.ConnectTimeout(response=upstream(504)), "no_picture"),
     (requests.TooManyRedirects(response=upstream(302)), "no_picture"),
-], ids=["blocked", "dns", "connection", "connect-timeout", "header-timeout", "redirect"])
+], ids=["blocked", "dns", "connection", "connect-timeout", "header-timeout", "refused", "resolution",
+        "disconnected", "tls", "timeout-with-response", "redirect"])
 def test_fetch_error(relay, error, state):
     get, fetch, save = relay
     fetch.side_effect = error
     assert_refused(get())
+    assert health.flush_http(2)
     save.assert_called_once_with(9, state)
+
+
+def test_stalled_redirect_body(relay):
+    get, fetch, save = relay
+    response = requests.Response()
+    response.status_code = 302
+    response.headers["Location"] = URL
+    response.raw = Mock()
+    response.raw.stream.side_effect = ReadTimeoutError(None, URL, "stalled")
+    with requests.Session() as session, pytest.raises(requests.ConnectionError) as error:
+        session.max_redirects = 0
+        next(session.resolve_redirects(response, requests.Request("GET", URL).prepare(), yield_requests=True))
+    assert error.value.response is None
+    fetch.side_effect = error.value
+    assert_refused(get())
+    assert health.flush_http(2)
+    save.assert_called_once_with(9, "no_picture")
+
+
+def test_slow_save_does_not_delay_response(relay):
+    get, fetch, save = relay
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def slow_save(pid, state):
+        started.set()
+        release.wait(3)
+        finished.set()
+
+    save.side_effect = slow_save
+    fetch.return_value = upstream()
+    try:
+        assert_stream(get(), "image/jpeg", JPEG)
+        assert started.wait(2) and not finished.is_set()
+        assert not health.flush_http(0)
+    finally:
+        release.set()
+    assert health.flush_http(2) and finished.is_set()
+    save.assert_called_once_with(9, "ok")
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+def test_one_daemon_saves_in_order_after_each_attempt(relay, fail_first):
+    _, _, save = relay
+    writers = []
+    saved = []
+
+    def write(pid, state):
+        writers.append(threading.current_thread())
+        if fail_first and state == "no_picture":
+            raise RuntimeError("unavailable")
+        saved.append(state)
+
+    save.side_effect = write
+    health.record_http(9, "no_picture")
+    health.record_http(9, "ok")
+    assert health.flush_http(2)
+    assert save.call_args_list == [call(9, "no_picture"), call(9, "ok")]
+    assert saved == (["ok"] if fail_first else ["no_picture", "ok"])
+    assert writers[0] is writers[1] and writers[0].daemon
 
 
 @pytest.mark.parametrize("answer", [
@@ -87,6 +159,7 @@ def test_unusable_answer(relay, answer):
     fetch.return_value = answer
     assert_refused(get())
     answer.close.assert_called_once_with()
+    assert health.flush_http(2)
     save.assert_called_once_with(9, "no_picture")
 
 
@@ -102,11 +175,13 @@ def test_good_picture_recorded_before_forwarding_only(relay, content_type, first
     def chunks(size):
         stream = original(size)
         yield next(stream)
+        assert health.flush_http(2)
         save.assert_called_once_with(9, "ok")
         yield from stream
 
     answer.iter_content = chunks
     assert_stream(get(), content_type, first + JPEG)
+    assert health.flush_http(2)
     save.assert_called_once_with(9, "ok")
     answer.close.assert_called_once_with()
 
@@ -122,6 +197,7 @@ def test_throttle_per_printer_even_if_save_fails(relay, monkeypatch, failure):
     clock.return_value += 29
     assert_stream(get(), "image/jpeg", JPEG)
     assert_stream(get(10), "image/jpeg", JPEG)
+    assert health.flush_http(2)
     assert save.call_args_list == [call(9, "ok"), call(10, "ok")]
     clock.return_value += 1
     assert_stream(get(), "image/jpeg", JPEG)
@@ -130,6 +206,7 @@ def test_throttle_per_printer_even_if_save_fails(relay, monkeypatch, failure):
     assert_refused(get())
     fetch.return_value = upstream()
     assert_stream(get(), "image/jpeg", JPEG)
+    assert health.flush_http(2)
     assert save.call_args_list == [call(9, "ok"), call(10, "ok"), call(9, "ok"),
                                    call(9, "no_picture"), call(9, "ok")]
 
@@ -146,9 +223,11 @@ def test_only_http_fetches_recorded_by_relay(relay, monkeypatch):
     monkeypatch.setattr(chamber.chamber_hub, "multipart", multipart)
     assert_stream(get(), f"multipart/x-mixed-replace; boundary={chamber.BOUNDARY}", JPEG)
     fetch.assert_not_called()
+    assert health.flush_http(2)
     save.assert_not_called()
     fetch.return_value = upstream()
     assert_stream(get(10), "image/jpeg", JPEG)
+    assert health.flush_http(2)
     save.assert_called_once_with(10, "ok")
 
 
