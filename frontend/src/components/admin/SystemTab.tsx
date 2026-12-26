@@ -329,9 +329,7 @@ export default function SystemTab() {
     if (window.location.hash === '#backups') document.getElementById('backups')?.scrollIntoView?.()
   }, [])
 
-  // D89: jobs.completed is not sent by the server, see report.
-  type SystemStats = StatsData & { jobs: { completed?: number } }
-  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<SystemStats>('/stats') })
+  const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<StatsData>('/stats') })
   const { data: backups, isLoading: backupsLoading } = useQuery({
     queryKey: ['backups'],
     queryFn: backupsApi.list
@@ -402,8 +400,8 @@ export default function SystemTab() {
             <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('system.active_jobs')}</div>
           </div>
           <div className="bg-[var(--brand-input-bg)] rounded-md p-3 md:p-4">
-            <div className="text-xl md:text-2xl font-bold">{statsData?.jobs?.completed || 0}</div>
-            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('jobs.completed')}</div>
+            <div className="text-xl md:text-2xl font-bold">{statsData?.jobs?.completed_today || 0}</div>
+            <div className="text-xs md:text-sm text-[var(--brand-text-secondary)]">{t('dashboard.completed_today')}</div>
           </div>
         </div>
       </Card>

@@ -45,6 +45,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Settings, System: the job tile now shows how many jobs finished today. It always read zero.
+- The printer page's recent prints now show how long each print took.
 - The printer page now shows the printer's model and address under its name, and its address in the details card. Both were always blank.
 - On a phone, the Open attended hours and Connect a slicer links are now large enough to tap, and the Foundry theme's filament labels on printer cards are easier to read.
 - The installer and updater now reliably detect busy ports and running ODIN containers, even on systems with long lists of connections or containers.

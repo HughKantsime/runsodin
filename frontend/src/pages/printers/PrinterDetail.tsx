@@ -46,6 +46,13 @@ function formatDuration(seconds: number, t: Translate) {
   return durationLabel(Math.floor(seconds / 60), t)
 }
 
+function recentPrintDuration(job: PrintJob, t: Translate) {
+  const { print_duration_seconds: seconds, duration_minutes: minutes } = job
+  if (typeof seconds === 'number' && seconds > 0) return ` \u2022 ${formatDuration(seconds, t)}`
+  if (typeof minutes === 'number' && minutes > 0) return ` \u2022 ${formatDuration(minutes * 60, t)}`
+  return ''
+}
+
 function formatEta(minutes: number, age: string, t: Translate) {
   if (minutes == null || minutes < 0) return '--' + age
   const rounded = Math.round(minutes)
@@ -126,8 +133,7 @@ export default function PrinterDetail() {
   const nozzleTemp = printer.nozzle_temp ?? null
   const bedTemp = printer.bed_temp ?? null
   const etaMinutes = printer.mc_remaining_time
-  // D89: file_name, name and duration are not sent by the server, see report.
-  const jobList: (PrintJob & { file_name?: string; name?: string; duration?: number })[] = recentJobs || []
+  const jobList = recentJobs || []
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto [overflow-wrap:anywhere]">
@@ -313,11 +319,11 @@ export default function PrinterDetail() {
               >
                 <div className="flex-1 min-w-0">
                   <p className="text-sm truncate" style={{ color: 'var(--brand-text-primary)' }}>
-                    {job.display_name || job.job_name || job.file_name || job.name || t('common.untitled')}
+                    {job.display_name || job.job_name || job.filename || t('common.untitled')}
                   </p>
                   <p className="text-xs" style={{ color: 'var(--brand-text-muted)' }}>
                     {job.started_at ? parseServerDate(job.started_at).toLocaleDateString(formatLocale) : ''}
-                    {job.duration ? ` \u2022 ${formatDuration(job.duration, t)}` : ''}
+                    {recentPrintDuration(job, t)}
                   </p>
                 </div>
                 <PrintFailureControl outcomeAnswer={job.outcome_answer} outcomeAllowed={job.outcome_answer_allowed} canCorrect={job.failure_correction_allowed} printId={job.id} status={job.status} endedAt={job.ended_at} correction={job.failure_correction} />

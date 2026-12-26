@@ -275,6 +275,8 @@ export interface PrintJob {
   started_at: string | null;
   completed_at: string | null;
   duration_seconds: number | null;
+  print_duration_seconds: number | null;
+  duration_minutes: number | null;
   filament_used_g: number | null;
   [key: string]: unknown;
 }

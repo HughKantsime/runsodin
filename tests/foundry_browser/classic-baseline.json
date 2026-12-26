@@ -12,7 +12,7 @@
     "frontend/src/components/admin/OrgManager.tsx": "f8766f11fb5bf0d59ecc861e7978b835623f633a00baf6083cea356830c79fa2",
     "frontend/src/components/admin/QuotaManager.tsx": "9cc2bddd2751a90fa912c8cd876e83a2033b80d40d8db22bbd043bea48ad8902",
     "frontend/src/components/admin/SystemNoticesBanner.tsx": "d4ae0f2edb656a969c26aacf18c1adc82aed99f173189545d2da11d75522a004",
-    "frontend/src/components/admin/SystemTab.tsx": "7b711b98095e3b4b084cc42aedc6450f9cafe9f883ce48e98386019e6e96a582",
+    "frontend/src/components/admin/SystemTab.tsx": "2c3996e90e125cf18454aba80296c949f7670943b9fd7e68761acca9c84c674c",
     "frontend/src/components/admin/WebhookSettings.tsx": "12b4f2e9e25a9b5f1d5d6c4450ee5f7e008c00dff2d61ad0c873a593d8b19833",
     "frontend/src/components/auth/APITokenManager.tsx": "e9c503fd80bd64d561da892039b44952f171f4e51cb80ebf580468778fb50a90",
     "frontend/src/components/auth/OIDCBootstrap.tsx": "e34f9f60cb2898feaf2e703d48d5987a41acaa2b1a638306b5e08e297419f73c",
@@ -80,7 +80,7 @@
     "frontend/src/pages/printers/CameraDetail.tsx": "efafba9415fb4333d50a488d5820684871a740395506711ed87460e71cfb89a5",
     "frontend/src/pages/printers/Cameras.tsx": "88e7e7ed984f9bced1d113039207212e6f921612a5733faef3ef9ec23071512d",
     "frontend/src/pages/printers/Maintenance.tsx": "adfd68c3808f8be0184614fbcce65b6811ba5f2d657ce47c7566c2de11e63acb",
-    "frontend/src/pages/printers/PrinterDetail.tsx": "43787a4cbc17fa306bf43f366592d8cfc59e71bf3b7972786cc9c00b7177ab14",
+    "frontend/src/pages/printers/PrinterDetail.tsx": "5bb97718e603be3569fefd7c76097e3ae2459758958df994e056d78cea0dd838",
     "frontend/src/pages/printers/Printers.tsx": "67f3feefc74bc9a80170671148d455fc0f3f354f710e7677a5ddc73c5ffae1ac",
     "frontend/src/pages/vision/Detections.tsx": "42d8e0df6aa50b891c091be29c01057409af531a9df2526a775723cfe687f521"
   },

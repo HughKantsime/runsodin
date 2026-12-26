@@ -12,7 +12,10 @@ const QUARANTINED = {
 }
 const api = vi.hoisted(() => ({ list: vi.fn(), stage: vi.fn(), remove: vi.fn(), download: vi.fn() }))
 vi.mock('../../api', () => ({
-  fetchAPI: vi.fn().mockResolvedValue({}), config: { getNetwork: vi.fn().mockResolvedValue({}) },
+  fetchAPI: vi.fn(async (url: string) => url === '/stats'
+    ? { jobs: { pending: 1, scheduled: 0, printing: 0, completed_today: 7 } }
+    : {}),
+  config: { getNetwork: vi.fn().mockResolvedValue({}) },
   backups: { list: api.list, stage: api.stage, remove: api.remove, download: api.download, create: vi.fn() },
   chargebacks: { report: vi.fn().mockResolvedValue([]) }, reportSchedules: { list: vi.fn().mockResolvedValue([]) },
   downloadBlob: vi.fn(), getEnergyRate: vi.fn().mockResolvedValue({ energy_cost_per_kwh: 0.2 }), setEnergyRate: vi.fn(),
@@ -36,6 +39,12 @@ function system() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(<QueryClientProvider client={client}><SystemTab /></QueryClientProvider>)
 }
+
+test('shows the number of jobs completed today from /stats', async () => {
+  system()
+  const label = screen.getByText('Completed Today')
+  await waitFor(() => expect(label.previousElementSibling).toHaveTextContent(/^7$/))
+})
 
 test('a quarantined restore is listed with its reason and can be staged again', async () => {
   system()

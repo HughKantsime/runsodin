@@ -47,6 +47,28 @@ it('falls back to Printer when the model is missing', () => {
   expect(screen.getByRole('heading', { name: 'West' }).nextElementSibling).toHaveTextContent(/^Printer @ printer\.local$/)
 })
 
+it.each([
+  { print_duration_seconds: 5400, duration_minutes: 95, expected: '• 1h 30m' },
+  { print_duration_seconds: null, duration_minutes: 30, expected: '• 30m' },
+  { print_duration_seconds: 0, duration_minutes: 30, expected: '• 30m' },
+  { print_duration_seconds: null, duration_minutes: null, expected: '' },
+])('shows the recent print duration for $print_duration_seconds seconds and $duration_minutes minutes', async ({ expected, ...duration }) => {
+  fetchAPI.mockImplementation(async url => url.startsWith('/print-jobs?') ? [
+    { id: 1, status: 'completed', display_name: 'Bracket', job_name: 'Part', ...duration },
+  ] : [])
+  mount('viewer', false, false)
+  const name = await screen.findByText('Bracket')
+  expect(name.nextElementSibling?.textContent?.trim()).toBe(expected)
+})
+
+it('shows the filename when a recent print has no display or job name', async () => {
+  fetchAPI.mockImplementation(async url => url.startsWith('/print-jobs?') ? [
+    { id: 1, status: 'completed', filename: 'bracket.gcode' },
+  ] : [])
+  mount('viewer', false, false)
+  expect(await screen.findByText('bracket.gcode')).toBeVisible()
+})
+
 it('plans maintenance next to the hold, lists every planned window of this printer and cancels one', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2099-07-02T10:00:00Z'))
