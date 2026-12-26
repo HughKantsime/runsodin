@@ -47,6 +47,7 @@ PROCESS_STARTED_AT = time.time()
 AUTO_PAUSE_GRACE_SECONDS = 60
 AUTO_PAUSE_MIN_FRAMES = 3
 FROZEN_FRAMES = 6
+FROZEN_SECONDS = 60
 
 
 DEFAULT_MAX_VISION_THREADS = 16
@@ -106,9 +107,11 @@ class PrinterVisionThread(threading.Thread):
         self._analyzed_frames = 0
         self._first_analysis_at = None
         self._last_frame_digest = None
+        self._last_new_frame_at = None
+        self._repeat_job = None
         self._repeated_frames = 0
         self.camera_frozen = False
-        self._frozen_alert_sent = False
+        self._frozen_alert_job = None
         # Training capture: sampling clock, the previous tick's frame, and the post-detection burst.
         self._sampler = training_capture.TrainingSampler()
         self._previous_frame = None        # (job id, frame) of the last tick, only while collecting
@@ -132,10 +135,6 @@ class PrinterVisionThread(threading.Thread):
         if job_id != self.print_job_id:
             self._analyzed_frames = 0
             self._first_analysis_at = None
-            # Keep the last JPEG digest so a stuck camera can't seed the next print.
-            self._repeated_frames = 0
-            self.camera_frozen = False
-            self._frozen_alert_sent = False
             self._last_alert.clear()
             self._reset_training_capture()
             for history in self._history.values():
@@ -183,7 +182,7 @@ class PrinterVisionThread(threading.Thread):
         frame = self._capture_frame()
         if frame is None or self.print_job_id != job_at_capture:
             return
-        if self._capture_digest is not None and self._repeated_frame(self._capture_digest):
+        if self._capture_digest is not None and self._repeated_frame(self._capture_digest, job_at_capture):
             return
 
         layer = self.current_layer
@@ -343,20 +342,29 @@ class PrinterVisionThread(threading.Thread):
             log.debug(f"[{self.printer_name}] Frame capture failed: {e}")
             return None
 
-    def _repeated_frame(self, digest: bytes) -> bool:
-        if digest != getattr(self, '_last_frame_digest', None):
+    def _repeated_frame(self, digest: bytes, job_at_capture: Optional[int]) -> bool:
+        now = time.monotonic()
+        new_picture = digest != getattr(self, '_last_frame_digest', None)
+        if new_picture or getattr(self, '_last_new_frame_at', None) is None:
+            self._last_new_frame_at = now
+        if new_picture:
             self._last_frame_digest = digest
             self._repeated_frames = 0
             self.camera_frozen = False
             return False
 
+        # Picture age follows the camera, but only this job's repeats count toward its warning.
+        if job_at_capture != getattr(self, '_repeat_job', None):
+            self._repeat_job = job_at_capture
+            self._repeated_frames = 0
         self._repeated_frames = getattr(self, '_repeated_frames', 0) + 1
-        if self._repeated_frames == FROZEN_FRAMES:
-            self.camera_frozen = True
-            if (self.print_job_id is not None and is_printing_state(self.gcode_state)
-                    and not getattr(self, '_frozen_alert_sent', False)):
-                self._frozen_alert_sent = True
-                self._alert_camera_frozen()
+        self.camera_frozen = (self._repeated_frames >= FROZEN_FRAMES
+                              and now - self._last_new_frame_at >= FROZEN_SECONDS)
+        if (self.camera_frozen and job_at_capture is not None and job_at_capture == self.print_job_id
+                and is_printing_state(self.gcode_state)
+                and job_at_capture != getattr(self, '_frozen_alert_job', None)):
+            self._frozen_alert_job = job_at_capture
+            self._alert_camera_frozen()
         return True
 
     def _alert_camera_frozen(self):

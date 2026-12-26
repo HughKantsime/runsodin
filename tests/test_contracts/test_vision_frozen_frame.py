@@ -32,8 +32,13 @@ def camera(vision, monkeypatch):
     alert = Mock()
     monkeypatch.setattr(event_dispatcher, 'dispatch_alert', alert)
 
-    def capture(count=1):
+    now = 0.0
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now, time=module.time.time))
+
+    def capture(count=1, interval=10):
+        nonlocal now
         for _ in range(count):
+            now += interval
             thread._capture_and_analyze()
 
     return SimpleNamespace(thread=thread, model=model, module=module, response=response,
@@ -82,6 +87,75 @@ def test_repeats_cannot_meet_pause_minimum_after_grace(camera, monkeypatch):
     assert camera.thread._analyzed_frames == 1
 
 
+def test_fast_repeats_wait_a_full_minute(camera):
+    camera.capture(interval=1)
+    camera.capture(6, interval=1)
+    assert not camera.thread.camera_frozen
+    camera.alert.assert_not_called()
+    camera.capture(53, interval=1)
+    assert not camera.thread.camera_frozen
+    camera.alert.assert_not_called()
+    camera.capture(interval=1)
+    assert camera.thread.camera_frozen
+    camera.alert.assert_called_once()
+
+
+def test_picture_refreshing_every_30_seconds_never_freezes(camera):
+    for second in range(301):
+        if second % 30 == 0:
+            camera.response.content = jpeg(100 + second // 30)
+        camera.capture(interval=1)
+        assert not camera.thread.camera_frozen
+    camera.alert.assert_not_called()
+    assert camera.thread._analyzed_frames == 11
+
+
+def test_default_interval_freezes_at_six_repeats_and_new_picture_restarts_timer(camera):
+    camera.capture(6)  # first picture and five repeats at 10-second intervals
+    assert not camera.thread.camera_frozen
+    camera.alert.assert_not_called()
+    camera.capture()
+    assert camera.thread.camera_frozen
+    camera.alert.assert_called_once()
+
+    camera.response.content = jpeg(130)
+    camera.capture()
+    camera.capture(5)
+    camera.capture(interval=9)  # sixth repeat just short of a minute
+    assert not camera.thread.camera_frozen
+    camera.capture(interval=1)
+    assert camera.thread.camera_frozen
+    camera.alert.assert_called_once()
+
+
+def test_freeze_during_pause_alerts_on_first_repeat_after_resume(camera):
+    thread = camera.thread
+    camera.capture(6)
+    thread.update_layer(10, thread.print_job_id, 'PAUSED')
+    camera.capture(3)
+    assert thread.camera_frozen
+    camera.alert.assert_not_called()
+    thread.update_layer(10, thread.print_job_id, 'RUNNING')
+    camera.capture()
+    camera.alert.assert_called_once()
+    camera.capture(3)
+    camera.alert.assert_called_once()
+
+
+def test_job_change_without_layer_update_counts_repeats_for_new_job(camera):
+    camera.capture(8)
+    camera.alert.assert_called_once()
+    camera.thread.print_job_id = 24
+    camera.capture(5, interval=1)
+    assert not camera.thread.camera_frozen
+    camera.alert.assert_called_once()
+    camera.capture(interval=1)
+    assert camera.thread.camera_frozen
+    assert camera.alert.call_count == 2
+    camera.capture(6)
+    assert camera.alert.call_count == 2
+
+
 def test_freeze_recovery_and_one_warning_per_print(camera):
     thread = camera.thread
     camera.capture(6)  # first picture plus five repeats
@@ -119,6 +193,11 @@ def test_idle_freeze_skips_plate_check_and_warning(camera, monkeypatch):
     plate.assert_called_once()
     assert thread.camera_frozen
     camera.alert.assert_not_called()
+    thread.update_layer(1, 24, 'PRINTING')
+    camera.capture(5, interval=1)
+    camera.alert.assert_not_called()
+    camera.capture(interval=1)
+    camera.alert.assert_called_once()
 
 
 def test_unlinked_print_has_freeze_status_without_warning(camera):
