@@ -245,6 +245,7 @@ ITAR_FILES = (
     # go2rtc_access.go2rtc_target (tests/test_contracts/test_itar_go2rtc_destinations.py)
     "modules/archives/timelapse_capture.py", "modules/printers/camera_routes.py",
     "modules/printers/mjpeg_relay.py", "modules/printers/routes_camera_snapshot.py",
+    "modules/printers/relay_camera_health.py",  # go2rtc target, then guarded camera TCP only
     "modules/vision/detection_thread.py",
     # one frame for a printer-reported detection: address and client settings from go2rtc_access
     "modules/vision/printer_native.py",

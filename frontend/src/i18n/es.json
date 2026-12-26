@@ -1595,6 +1595,7 @@
   "camera.stream": "Conectando al vídeo en directo (MJPEG)…",
   "camera.no_picture": "ODIN se conectó a la cámara, pero esta no envió ninguna imagen.",
   "camera.no_picture_code_hint": "Comprueba el código de acceso de la impresora en «Editar impresora».",
+  "camera.no_picture_liveview_hint": "Comprueba también en la impresora que la vista en directo a través de la red local esté activada.",
   "camera.no_images": "Capturas no disponibles. Comprueba la conexión de la cámara.",
   "camera.fallback": "No hay vídeo en directo en esta conexión. Se muestran capturas cada 5 segundos.",
   "badge.active": "Activa",

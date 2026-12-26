@@ -210,6 +210,13 @@ def _snapshot(monkeypatch):
     assert response.body == JPEG
 
 
+def _relay_health(monkeypatch):
+    from modules.printers import relay_camera_health
+    monkeypatch.setattr(relay_camera_health, "_cache", {})
+    monkeypatch.setattr(relay_camera_health, "device_connect_ip", lambda *a: pytest.fail("healthy relay"))
+    assert asyncio.run(relay_camera_health.check(9, "rtsp://camera.test/")) == "ok"
+
+
 def _mjpeg(monkeypatch):
     from modules.printers import mjpeg_relay
 
@@ -231,6 +238,7 @@ CALLERS = {
     "modules/archives/timelapse_capture.py": (_timelapse_frame, ["/api/frame.jpeg"], [True]),
     "modules/printers/camera_routes.py": (_webrtc, ["/api/streams", "/api/webrtc"], [True, True]),
     "modules/printers/routes_camera_snapshot.py": (_snapshot, ["/api/frame.jpeg"], [False]),
+    "modules/printers/relay_camera_health.py": (_relay_health, ["/api/frame.jpeg"], [False]),
     "modules/printers/mjpeg_relay.py": (_mjpeg, ["/api/streams", "/api/stream.mjpeg"], [False, False]),
 }
 ADDRESS_READERS = {"go2rtc_target", "go2rtc_api_url", "go2rtc_client_kwargs"}

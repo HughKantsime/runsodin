@@ -15,6 +15,22 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
+test('each no-picture response replaces the previous advice', async () => {
+  const base = 'ODIN reached the camera, but it sent no picture.'
+  const code = base + " Check the printer's access code under Edit Printer."
+  const live = code + ' Also check on the printer that live view over the local network is switched on.'
+  stream.status = 'error'
+  request.mockResolvedValueOnce({ ok: true, json: async () => ({ state: 'no_picture', hint: 'access_code' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ state: 'no_picture', hint: 'liveview' }) })
+  const { result } = renderHook(() => useCameraPicture(9))
+  await advance(0)
+  expect(result.current.noPicture).toBe(code)
+  await advance(10000)
+  expect(result.current.noPicture).toBe(live)
+  await advance(10000)
+  expect(result.current.noPicture).toBe(base)
+})
+
 test('health starts at nine seconds, repeats every ten, and stops on recovery and unmount', async () => {
   const { result, rerender, unmount } = renderHook(() => useCameraPicture(9))
   await advance(8999)
