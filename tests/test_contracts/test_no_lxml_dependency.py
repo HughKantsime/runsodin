@@ -10,7 +10,8 @@ BACKEND = Path(__file__).resolve().parents[2] / "backend"
 
 def test_requirements_do_not_include_lxml():
     requirements = (BACKEND / "requirements.txt").read_text(encoding="utf-8")
-    assert not re.search(r"^[ \t]*lxml(?![\w.-])", requirements, re.MULTILINE | re.IGNORECASE)
+    # Any requirement line that names lxml, however it is written (a pin, a path, a URL), not a comment.
+    assert not re.search(r"^[^#\n]*\blxml\b", requirements, re.MULTILINE | re.IGNORECASE)
 
 
 def test_backend_does_not_import_lxml():
@@ -18,16 +19,24 @@ def test_backend_does_not_import_lxml():
         relative = path.relative_to(BACKEND)
         if relative.as_posix().startswith("core/schema/preserved"):
             continue
+        # A developer's virtualenv under backend/ is not ODIN code.
+        if {"site-packages", ".venv", "venv", "node_modules"} & set(relative.parts):
+            continue
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 names = [node.module]
+            elif (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+                  and isinstance(node.args[0].value, str)
+                  and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__")):
+                names = [node.args[0].value]
             else:
                 continue
             for name in names:
-                assert name.split(".")[0] != "lxml", f"{relative}:{node.lineno} imports {name}"
+                # Also catches defusedxml.lxml and importlib.import_module("lxml.etree").
+                assert "lxml" not in name.split("."), f"{relative}:{node.lineno} imports {name}"
 
 
 def test_pdf_with_bundled_font_without_lxml():
