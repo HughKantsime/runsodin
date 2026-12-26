@@ -11,7 +11,9 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Dict, List, Optional
 
 import cv2
@@ -107,6 +109,7 @@ class PrinterVisionThread(threading.Thread):
         self._pending_first_layer_pause = None  # (print job id, detection id) survives the alert reset
         self._analyzed_frames = 0
         self._first_analysis_at = None
+        self.detection_times_ms = deque(maxlen=50)
         self._last_frame_digest = None
         self._last_new_frame_at = None
         self._repeat_job = None
@@ -156,10 +159,11 @@ class PrinterVisionThread(threading.Thread):
             self._wake.set()
 
     def update_layer(self, layer: Optional[int], job_id: Optional[int], gcode_state: Optional[str] = None):
-        if (job_id != self.print_job_id or not is_printing_state(gcode_state)
+        job_changed = job_id != self.print_job_id
+        if (job_changed or not is_printing_state(gcode_state)
                 or not self._in_first_layer_range(layer)):
             self._clear_confirmation('first_layer')
-        if job_id != self.print_job_id:
+        if job_changed:
             self._analyzed_frames = 0
             self._first_analysis_at = None
             self._last_alert.clear()
@@ -168,6 +172,9 @@ class PrinterVisionThread(threading.Thread):
                 history.clear()
         self.current_layer = layer
         self.print_job_id = job_id
+        if job_changed:
+            # A picture already in flight can only append to the old job's window.
+            self.detection_times_ms = deque(maxlen=50)
         if gcode_state != self.gcode_state:
             for history in self._history.values():
                 history.clear()
@@ -205,6 +212,7 @@ class PrinterVisionThread(threading.Thread):
         # capture began: otherwise a picture of print A could be judged, and saved, under
         # print B's rules (controlled work, exclusions).
         job_at_capture = self.print_job_id
+        window = self.detection_times_ms
         self._capture_digest = None  # A decoded frame alone supplies no evidence of a repeat.
         frame = self._capture_frame()
         if frame is None or self.print_job_id != job_at_capture:
@@ -252,10 +260,20 @@ class PrinterVisionThread(threading.Thread):
         if is_printing_state(self.gcode_state) and self.settings.get('detachment_enabled', 1) and layer is not None and layer > 5 and self.engine.has_model('detachment'):
             checks.append(('detachment', self.settings.get('detachment_threshold', 0.70)))
 
+        # Include waits inside the engine, but exclude capture, training and alert delivery.
+        elapsed = 0.0
+
+        def infer(kind):
+            nonlocal elapsed
+            started = perf_counter()
+            observation = self.engine.infer_observation(kind, frame)
+            elapsed += perf_counter() - started
+            return observation
+
         for detection_type, threshold in checks:
             if not is_printing_state(self.gcode_state):
                 break
-            observation = self.engine.infer_observation(detection_type, frame)
+            observation = infer(detection_type)
             if not self.engine.observation_current(detection_type, observation):
                 self._clear_confirmation(detection_type)
                 continue
@@ -301,7 +319,7 @@ class PrinterVisionThread(threading.Thread):
         if (self.settings.get('build_plate_empty_enabled', 0)
                 and is_idle_state(self.gcode_state)):
             threshold = self.settings.get('build_plate_empty_threshold', 0.70)
-            plate = self._detect_build_plate_empty(frame)
+            plate = self._detect_build_plate_empty(frame, infer)
             if plate is None:
                 self._history['build_plate_empty'].clear()
                 return
@@ -310,6 +328,8 @@ class PrinterVisionThread(threading.Thread):
                 if not admitted:
                     self._history['build_plate_empty'].clear()
                     return
+                if observation is not None:
+                    counted_frame = True
                 admitted_generation = observation.generation if observation is not None else generation
                 if self._history_generations.get('build_plate_empty') != admitted_generation:
                     self._history['build_plate_empty'].clear()
@@ -322,7 +342,10 @@ class PrinterVisionThread(threading.Thread):
                     self._on_detection('build_plate_empty', det, frame)
                     self._history['build_plate_empty'].clear()
 
-    def _detect_build_plate_empty(self, frame: np.ndarray) -> tuple:
+        if counted_frame and self.print_job_id == analyzed_job:
+            window.append(elapsed * 1000)
+
+    def _detect_build_plate_empty(self, frame: np.ndarray, infer) -> tuple:
         """Heuristic baseline for empty plate detection (Option B).
 
         Crops to center 60% of frame and checks color uniformity.
@@ -333,7 +356,7 @@ class PrinterVisionThread(threading.Thread):
         if state == 'unavailable':
             return None
         if state == 'ready':
-            observation = self.engine.infer_observation('build_plate_empty', frame)
+            observation = infer('build_plate_empty')
             if not self.engine.observation_current('build_plate_empty', observation):
                 return None
             best = max(observation.detections, key=lambda d: d['confidence'], default=None)

@@ -176,16 +176,17 @@ frame_storage.cleanup_old_frames(str(frames))
 assert not (frames / '9' / 'aged.jpg').exists()
 with engine.connect() as c:
     assert c.execute(text('SELECT frame_path FROM vision_detections WHERE id=7701')).scalar_one() is None
-probe_daemon._threads = {1: None, 2: None}
+from threading import Thread
+probe_daemon._threads = {1: Thread(), 2: Thread()}
 probe_daemon._publish_monitor_status(2, [9])   # insert
-probe_daemon._threads = {1: None}
+del probe_daemon._threads[2]
 probe_daemon._publish_monitor_status(2, [])    # update in place
 probe_daemon._publish_monitor_status(2, [9])
 assert probe_daemon._max_threads() == 16
 assert client.patch('/api/vision/settings', json={'max_threads': 2}).status_code == 200
 assert probe_daemon._max_threads() == 2
 status = client.get('/api/vision/monitor-status').json()
-assert status == {'max_threads': 2, 'reported': True, 'active_threads': 1, 'capped': True, 'capped_count': 1, 'capped_printer_ids': [9], 'frozen_printer_ids': []}, status
+assert status == {'max_threads': 2, 'reported': True, 'active_threads': 1, 'capped': True, 'capped_count': 1, 'capped_printer_ids': [9], 'frozen_printer_ids': [], 'detection_ms': None, 'slow_printer_ids': []}, status
 with engine.connect() as c:
     assert c.execute(text("SELECT count(*) FROM system_config WHERE key='vision_monitor_status'")).scalar_one() == 1
 print('vision monitor-status JSON upsert and cap report ok', flush=True)

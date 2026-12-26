@@ -7795,6 +7795,8 @@
   "vis.per_printer_detection_settings": "Detección por impresora",
   "vis.built_in_camera_auto": "cámara integrada (automática)",
   "vis.camera_frozen": "Imagen congelada: Vigil no está supervisando esta impresora",
+  "vis.detection_time": "La detección tarda unos {ms} ms por imagen en este servidor.",
+  "vis.slow_detection": "En este servidor, la detección tarda más que el intervalo de captura de esta impresora. Aumenta el intervalo o supervisa menos impresoras.",
   "vis.spaghetti_detection_threshold": "Umbral de detección del efecto espagueti",
   "vis.first_layer_detection_threshold": "Umbral de detección de la primera capa",
   "vis.detachment_detection_threshold": "Umbral de detección del desprendimiento de la impresión",

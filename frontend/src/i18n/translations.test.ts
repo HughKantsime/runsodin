@@ -26,6 +26,17 @@ const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? [
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
 
+it('translates Vigil detection time and the slow printer warning in every catalogue', () => {
+  for (const catalog of Object.values(catalogs)) {
+    expect(catalog['vis.detection_time']).toContain('{ms}')
+    expect(catalog['vis.slow_detection']).toBeTruthy()
+    if (catalog !== en) {
+      expect(catalog['vis.detection_time']).not.toBe(en['vis.detection_time'])
+      expect(catalog['vis.slow_detection']).not.toBe(en['vis.slow_detection'])
+    }
+  }
+})
+
 it('uses the same Raise3D menu name in the label, setup hint and connection error', () => {
   expect(de['setupPrinter.raise3d_label']).toBe('Raise3D (Remote Access API)')
   for (const catalog of Object.values(catalogs)) {

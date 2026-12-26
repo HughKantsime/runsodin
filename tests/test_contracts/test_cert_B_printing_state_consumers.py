@@ -34,6 +34,8 @@ def test_vision_monitor_watches_printing_printers_of_every_protocol(fleet, monke
             self.printer_id, self.gcode_state = printer_id, gcode_state
         def start(self):
             started[self.printer_id] = self.gcode_state
+        def is_alive(self):
+            return False
     monkeypatch.setattr(monitor, "engine", fleet.get_bind())
     monkeypatch.setattr(monitor, "PrinterVisionThread", Recorder)
     daemon = monitor.VisionMonitorDaemon.__new__(monitor.VisionMonitorDaemon)
@@ -85,7 +87,7 @@ def test_build_plate_empty_check_runs_when_idle_on_every_protocol(state, checks)
                                  current_layer=0, print_job_id=None, gcode_state=state)
     thread._capture_frame = lambda: object()
     called = []
-    thread._detect_build_plate_empty = lambda frame: called.append(frame) or None
+    thread._detect_build_plate_empty = lambda frame, infer: called.append(frame) or None
     thread._capture_and_analyze()
     assert bool(called) is checks
 

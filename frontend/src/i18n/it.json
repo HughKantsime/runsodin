@@ -7795,6 +7795,8 @@
   "vis.per_printer_detection_settings": "Rilevamento per stampante",
   "vis.built_in_camera_auto": "videocamera integrata (automatica)",
   "vis.camera_frozen": "Immagine bloccata: Vigil non sta monitorando questa stampante",
+  "vis.detection_time": "Su questo server il rilevamento richiede circa {ms} ms per immagine.",
+  "vis.slow_detection": "Su questo server il rilevamento richiede più tempo dell’intervallo di acquisizione di questa stampante. Aumenta l’intervallo o monitora meno stampanti.",
   "vis.spaghetti_detection_threshold": "Soglia di rilevamento dell’effetto spaghetti",
   "vis.first_layer_detection_threshold": "Soglia di rilevamento del primo strato",
   "vis.detachment_detection_threshold": "Soglia di rilevamento del distacco della stampa",

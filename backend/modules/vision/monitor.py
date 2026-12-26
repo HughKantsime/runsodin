@@ -56,6 +56,7 @@ SCAN_INTERVAL = 15          # seconds between main loop scans
 MODEL_RELOAD_INTERVAL = 60  # seconds between model reload checks
 FRAME_CLEANUP_INTERVAL = 3600  # hourly frame cleanup
 THREAD_JOIN_TIMEOUT = 5     # seconds to wait for a stopped thread to exit
+DETECTION_STATUS_INTERVAL = 300  # seconds between writes for timing changes alone
 
 
 class VisionMonitorDaemon:
@@ -147,13 +148,29 @@ class VisionMonitorDaemon:
         return max_vision_threads(self._global_settings().get('max_threads'))
 
     def _publish_monitor_status(self, max_threads: int, waiting: list) -> None:
-        """Record the thread cap and frozen cameras for GET /api/vision/monitor-status on change."""
-        frozen = sorted(pid for pid, thread in self._threads.items()
-                        if getattr(thread, 'camera_frozen', False) and thread.is_alive())
+        """Publish the thread cap, frozen cameras and detection times on change."""
+        frozen, slow, samples = [], [], []
+        for pid, thread in self._threads.items():
+            if not thread.is_alive():
+                continue
+            if thread.camera_frozen:
+                frozen.append(pid)
+            window = tuple(thread.detection_times_ms)
+            samples.extend(window)
+            if len(window) >= 10:
+                interval = capture_interval(thread.settings.get('capture_interval_sec'))
+                if np.percentile(window, 95) > interval * 500:
+                    slow.append(pid)
+
         status = {'max_threads': max_threads, 'active_threads': len(self._threads),
-                  'capped_printer_ids': waiting, 'frozen_printer_ids': frozen}
-        if status == getattr(self, '_last_status', None):
-            return
+                  'capped_printer_ids': waiting, 'frozen_printer_ids': sorted(frozen),
+                  'slow_printer_ids': sorted(slow)}
+        detection_ms = round(float(np.median(samples))) if len(samples) >= 5 else None
+        last = getattr(self, '_last_status', None)
+        if last is not None and all(last[key] == value for key, value in status.items()):
+            if detection_ms == last['detection_ms'] or time.monotonic() - self._last_status_at < DETECTION_STATUS_INTERVAL:
+                return
+        status['detection_ms'] = detection_ms
         try:
             payload = json.dumps(status)
             with engine.begin() as conn:
@@ -163,6 +180,7 @@ class VisionMonitorDaemon:
                     conn.execute(text("INSERT INTO system_config (key, value) VALUES ('vision_monitor_status', :v)"),
                                  {'v': payload})
             self._last_status = status
+            self._last_status_at = time.monotonic()
         except Exception as e:
             log.error(f"Failed to publish vision monitor status: {e}")
 

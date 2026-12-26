@@ -90,7 +90,17 @@ export interface VisionDetectionListParams {
   [key: string]: unknown;
 }
 
-export interface VisionMonitorStatus { max_threads: number; reported: boolean; active_threads: number | null; capped: boolean; capped_count: number; capped_printer_ids: number[]; frozen_printer_ids: number[] }
+export interface VisionMonitorStatus {
+  max_threads: number;
+  reported: boolean;
+  active_threads: number | null;
+  capped: boolean;
+  capped_count: number;
+  capped_printer_ids: number[];
+  frozen_printer_ids: number[];
+  detection_ms: number | null;
+  slow_printer_ids: number[];
+}
 
 export const vision = {
   monitorStatus: (): Promise<VisionMonitorStatus> => fetchAPI('/vision/monitor-status'),

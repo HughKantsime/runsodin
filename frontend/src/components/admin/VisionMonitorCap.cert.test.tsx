@@ -9,6 +9,28 @@ vi.mock('../../permissions', () => ({ getCurrentUser: () => ({ id: 1, role: 'adm
 vi.mock('./VisionModelUpload', () => ({ default: () => null }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
+it('shows the server time and warns only on the slow printer, then hides both when unreported', async () => {
+  api.get.mockResolvedValue({ enabled: true, retention_days: 30 })
+  api.list.mockResolvedValue([
+    { id: 41, name: 'North', camera_url: 'rtsp://north' },
+    { id: 42, name: 'South', camera_url: 'rtsp://south' },
+  ])
+  api.status.mockResolvedValueOnce({ capped: false, detection_ms: 125, slow_printer_ids: [42] })
+  const panel = render(<VisionSettingsTab />)
+  const south = await screen.findByText('South')
+  expect(screen.getByText('Detection takes about 125 ms per picture on this server.')).toBeInTheDocument()
+  const warning = screen.getByRole('alert')
+  expect(warning).toHaveTextContent("Detection is slower than this printer's capture interval on this server. Raise the interval or watch fewer printers.")
+  expect(south.closest('div.rounded-md')).toContainElement(warning)
+  panel.unmount()
+
+  api.status.mockResolvedValueOnce({ capped: false, detection_ms: null, slow_printer_ids: [] })
+  render(<VisionSettingsTab />)
+  await screen.findByText('South')
+  expect(screen.queryByText(/Detection takes about/)).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 it('shows a frozen camera warning only on the affected printer', async () => {
   api.get.mockResolvedValue({ enabled: true, retention_days: 30 })
   api.status.mockResolvedValue({ capped: false, frozen_printer_ids: [42] })

@@ -205,9 +205,11 @@
     "capped": false,
     "capped_count": 0,
     "capped_printer_ids": [],
+    "detection_ms": null,
     "frozen_printer_ids": [],
     "max_threads": 16,
-    "reported": false
+    "reported": false,
+    "slow_printer_ids": []
   },
   "GET /api/vision/printers": [
     {
