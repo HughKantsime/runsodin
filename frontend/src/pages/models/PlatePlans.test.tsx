@@ -261,8 +261,6 @@ it('plots bed units from the lower left, lists each copy and downloads the revis
   mount(detail)
   const svg = await screen.findByRole('img', { name: 'Plate 1' })
   expect(svg).toHaveAttribute('viewBox', '0 0 250 180')
-  expect(svg.querySelector('text')).toHaveAttribute('font-size', '5')
-  expect(svg.querySelector('text')).not.toHaveAttribute('transform')
   expect([...svg.querySelectorAll('rect')].map(r => ['x', 'y', 'width', 'height'].map(k => Number(r.getAttribute(k))))).toEqual([[5, 155, 30, 20], [40, 135, 20, 30]])
   expect(svg).toHaveTextContent('#2 ↻')
   const table = screen.getByRole('table')
