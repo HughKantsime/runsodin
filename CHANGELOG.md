@@ -42,6 +42,7 @@ All notable changes to O.D.I.N. are documented here.
 - The printers list reads its settings once per request instead of five times.
 - ODIN on SQLite keeps its database connections open between requests instead of opening one per request; every page and API call is faster.
 - A busy server can answer faster by handling a few requests at a time and queuing the rest. Camera streams, downloads and slow printer commands keep running while other requests get a turn.
+- API: cancelling a job that is already printing is still refused, and the reply now says to stop the print on its printer instead.
 
 ### Fixed
 

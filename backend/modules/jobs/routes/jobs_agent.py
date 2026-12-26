@@ -90,9 +90,15 @@ def cancel_job(
     assert_generic_job_mutation_allowed(db, job_id)
     # Awaiting-approval (submitted) work cancels too, as in bulk cancel (bulk_actions.py).
     if job.status not in [JobStatus.PENDING, JobStatus.SCHEDULED, JobStatus.SUBMITTED]:
+        if job.status in (JobStatus.PRINTING, JobStatus.PAUSED):
+            detail = ("This job is printing. Stop the print on its printer to end it; "
+                      "a job that is printing cannot be cancelled.")
+        else:
+            status = job.status.value if job.status is not None else "unknown"
+            detail = f"Only a job that is waiting to print can be cancelled. This job is {status}."
         raise OdinError(
             ErrorCode.invalid_state_transition,
-            f"Can only cancel pending or scheduled jobs (current: {job.status})",
+            detail,
             status=400,
             retriable=False,
         )

@@ -80,10 +80,10 @@
   "worst_performers": []
  },
  "cancel_printing_response": {
-  "detail": "Can only cancel pending or scheduled jobs (current: JobStatus.PRINTING)",
+  "detail": "This job is printing. Stop the print on its printer to end it; a job that is printing cannot be cancelled.",
   "error": {
    "code": "invalid_state_transition",
-   "detail": "Can only cancel pending or scheduled jobs (current: JobStatus.PRINTING)",
+   "detail": "This job is printing. Stop the print on its printer to end it; a job that is printing cannot be cancelled.",
    "retriable": false
   }
  },
