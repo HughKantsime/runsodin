@@ -158,7 +158,8 @@ def test_first_layer_positive_during_cooldown_counts_for_next_alert(first_layer)
     case.pause.assert_called_once_with(102)
 
 
-@pytest.mark.parametrize("change", ["job", "paused", "layer", "auto_pause", "stale", "rejected", "reload"])
+@pytest.mark.parametrize("change", ["job", "paused", "layer", "auto_pause", "threshold", "stale", "rejected",
+                                    "reload"])
 def test_first_layer_pending_pause_expires(first_layer, change, monkeypatch):
     case = first_layer
     thread = case.thread
@@ -174,6 +175,9 @@ def test_first_layer_pending_pause_expires(first_layer, change, monkeypatch):
     elif change == "auto_pause":
         thread.update_settings(dict(thread.settings, auto_pause=0))
         thread.update_settings(dict(thread.settings, auto_pause=1))
+    elif change == "threshold":
+        # The first picture was judged against the old threshold: it cannot count toward a pause.
+        thread.update_settings(dict(thread.settings, first_layer_threshold=0.61))
     elif change == "reload":
         thread._history_generations["first_layer"] = 0
     else:

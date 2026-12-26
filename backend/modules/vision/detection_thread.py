@@ -145,10 +145,12 @@ class PrinterVisionThread(threading.Thread):
     def update_settings(self, settings: dict):
         """Apply persisted settings to the running thread; a new interval takes effect now."""
         previous = capture_interval(self.settings.get('capture_interval_sec'))
+        threshold = self.settings.get('first_layer_threshold', 0.60)
         self.settings = settings
         if not settings.get('first_layer_enabled', 1):
             self._clear_confirmation('first_layer')
-        elif not settings.get('auto_pause', 0):
+        elif not settings.get('auto_pause', 0) or settings.get('first_layer_threshold', 0.60) != threshold:
+            # A picture judged against the old threshold cannot count toward a pause.
             self._pending_first_layer_pause = None
         if capture_interval(settings.get('capture_interval_sec')) != previous:
             self._wake.set()
