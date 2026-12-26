@@ -85,6 +85,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         self._last_progress = 0.0
         self._last_telemetry_insert = 0
         self._marked_offline = False
+        self._issue_clear_pending = True
         self._status_lock = threading.RLock()
         self._retired = False
 
@@ -95,7 +96,7 @@ class PrusaLinkMonitorThread(threading.Thread):
             self._running = False
 
     def run(self):
-        log.info("PrusaLink monitor started for printer %s", self.printer_id)
+        log.info(f"[{self.name}] PrusaLink monitor started for {self.host}")
         # Auto-discover camera on startup
         self._discover_and_save_camera()
         while self._running:
@@ -104,6 +105,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                 if status.state == PrusaLinkState.DISCONNECTED:
                     with self._status_lock:
                         if not self._retired:
+                            self._issue_clear_pending = True
                             connection_issue.on_failure(self.printer_id, self.client.last_failure)
                     # The adapter swallows transport errors and reports a default
                     # DISCONNECTED status; count it as a failed poll so OFFLINE is
@@ -156,8 +158,9 @@ class PrusaLinkMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
-            if status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.DISCONNECTED):
+            if self._issue_clear_pending and status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.DISCONNECTED):
                 connection_issue.clear(self.printer_id)
+                self._issue_clear_pending = False
             stage_idle(self, status, 'prusalink')
             self._process_status_locked(status)
 

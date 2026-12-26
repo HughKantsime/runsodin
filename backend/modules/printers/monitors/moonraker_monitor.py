@@ -97,6 +97,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._marked_offline = False
+        self._issue_clear_pending = True
         self._consecutive_failures = 0
         self._status_lock = threading.RLock()
         self._retired = False
@@ -122,6 +123,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         """Connect to the printer and start polling thread."""
         with self._status_lock:
             self._retired = False
+            self._issue_clear_pending = True
         if self.printer.connect():
             # Auto-discover camera URL and save to DB
             self._discover_and_save_camera()
@@ -140,6 +142,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
     def _connection_failed(self):
         with self._status_lock:
             if not self._retired:
+                self._issue_clear_pending = True
                 connection_issue.on_failure(self.printer_id, self.printer.last_failure)
 
     def _discover_and_save_camera(self):
@@ -279,8 +282,9 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         with self._status_lock:
             if self._retired:
                 return
-            if status.state not in (MoonrakerState.UNKNOWN, MoonrakerState.DISCONNECTED):
+            if self._issue_clear_pending and status.state not in (MoonrakerState.UNKNOWN, MoonrakerState.DISCONNECTED):
                 connection_issue.clear(self.printer_id)
+                self._issue_clear_pending = False
             stage_idle(self, status, 'moonraker')
             tracked = self._current_job_db_id
             filename = self._last_filename

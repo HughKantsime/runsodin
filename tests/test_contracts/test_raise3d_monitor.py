@@ -2,6 +2,7 @@
 import json
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 from sqlalchemy import text
@@ -157,6 +158,24 @@ def test_connection_issue_clears_on_unreachable_read(world, path):
     world.http.routes['GET', path] = TimeoutError()
     world.run(1)
     assert world.db.scalar(text('SELECT connection_issue FROM printers WHERE id=501')) is None
+
+
+def test_raise3d_healthy_polls_skip_connection_issue(world, monkeypatch):
+    issues = Mock(wraps=module.connection_issue)
+    monkeypatch.setattr(module, 'connection_issue', issues)
+
+    def after(poll):
+        if poll == 4:
+            world.http.routes['GET', STATE] = Reply(401, {})
+        if poll in (5, 6):
+            world.http.now += 30  # let the failed sign-in lease expire
+        if poll == 6:
+            replay(world.http, 'running')
+
+    world.run(10, after)
+    assert world.states == ['PRINTING'] * 8
+    assert issues.mock_calls == [call.clear(501), call.on_failure(501, 'auth'),
+                                 call.on_failure(501, 'auth'), call.clear(501)]
 
 
 def test_fresh_session_refusal_stays_offline_until_a_reading(world):

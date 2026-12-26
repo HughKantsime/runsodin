@@ -258,12 +258,12 @@ class MoonrakerPrinter:
         try:
             info = self._get("/server/info")
             if not info or "result" not in info:
-                log.error("Moonraker did not return server information")
+                log.error(f"Invalid response from {self.host}")
                 return False
             
             result = info["result"]
             if not result.get("klippy_connected"):
-                log.warning("Klippy not connected")
+                log.warning(f"{self.host}: Klippy not connected")
                 return False
             
             self.refresh_printer_info()
@@ -278,11 +278,11 @@ class MoonrakerPrinter:
             self._discover_webcam()
 
             self._connected = True
-            log.info("Connected to Moonraker")
+            log.info(f"Connected to {self._device_type or 'Moonraker'} at {self.host}")
             return True
             
         except Exception as e:
-            log.error("Moonraker connection failed (%s)", type(e).__name__)
+            log.error(f"Failed to connect to {self.host}: {e}")
             return False
     
     def refresh_printer_info(self):
@@ -297,7 +297,7 @@ class MoonrakerPrinter:
     def disconnect(self):
         """No persistent connection to close, just mark disconnected."""
         self._connected = False
-        log.info("Disconnected from Moonraker")
+        log.info(f"Disconnected from {self.host}")
     
     @property
     def connected(self) -> bool:
@@ -332,13 +332,13 @@ class MoonrakerPrinter:
             if self._temperature_sensors:
                 discovered.append(f"{len(self._temperature_sensors)} temp sensor(s)")
             if self._env_sensors:
-                discovered.append(f"{len(self._env_sensors)} environment sensor(s)")
+                discovered.append(f"env: {', '.join(s.split(' ', 1)[1] for s in self._env_sensors)}")
             if self._filament_sensors:
                 discovered.append(f"{len(self._filament_sensors)} filament sensor(s)")
             if discovered:
-                log.info("Moonraker discovered objects: %s", ", ".join(discovered))
+                log.info(f"Discovered objects on {self.host}: {', '.join(discovered)}")
         except Exception as e:
-            log.warning("Moonraker object discovery failed (%s)", type(e).__name__)
+            log.warning(f"Object discovery failed on {self.host}: {e}")
 
     def _cache_nozzle_diameter(self):
         """Read nozzle diameter from Klipper config (one-time on connect)."""
@@ -353,7 +353,7 @@ class MoonrakerPrinter:
                     self._nozzle_diameter = float(nozzle)
                     log.info(f"Nozzle diameter from config: {self._nozzle_diameter}mm")
         except Exception as e:
-            log.debug("Could not read nozzle diameter (%s)", type(e).__name__)
+            log.debug(f"Could not read nozzle diameter: {e}")
 
     # ==================== Status ====================
     
@@ -426,7 +426,7 @@ class MoonrakerPrinter:
                         status.feeding_slot = gate + 1
             status.nozzle_diameter = self._nozzle_diameter
         except Exception as e:
-            log.error("Moonraker status failed (%s)", type(e).__name__)
+            log.error(f"Failed to get status from {self.host}: {e}")
             status.state = MoonrakerState.DISCONNECTED
             status.internal_state = "OFFLINE"
         return status

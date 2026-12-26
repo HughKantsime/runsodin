@@ -10,7 +10,7 @@ import json
 import sys
 import threading
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -214,6 +214,23 @@ def test_moonraker_connection_issue(proto, moonraker, monkeypatch, phase):
     assert issue() is None
 
 
+def test_moonraker_healthy_polls_skip_connection_issue(proto, moonraker, monkeypatch):
+    from modules.printers.adapters import moonraker as adapter
+
+    issues = Mock(wraps=moonraker.module.connection_issue)
+    monkeypatch.setattr(moonraker.module, "connection_issue", issues)
+    moonraker.poll(times=4, step=11)
+    assert issues.mock_calls == [call.clear(401)]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "urlopen", Mock(side_effect=HTTPError("", 401, "Unauthorized", {}, None)))
+        moonraker.poll(times=2)
+    moonraker.poll(times=4, step=11)
+    assert len(telemetry(proto.events, 401)) == 8
+    assert issues.mock_calls == [call.clear(401), call.on_failure(401, "auth"),
+                                 call.on_failure(401, "auth"), call.clear(401)]
+
+
 def test_moonraker_rest_poll_persists_temps_progress_state_fan(proto, moonraker):
     moonraker.poll()
     r = row(proto.db, 401, "bed_temp,bed_target_temp,nozzle_temp,nozzle_target_temp,gcode_state,fan_speed,last_seen,nozzle_diameter")
@@ -393,6 +410,21 @@ def test_prusalink_connection_issue(proto, prusalink, monkeypatch, codes):
     prusalink.run(6, before_poll=lambda _: issues.append(issue()))
     assert issues == ["auth", "auth", None, "auth", "auth", None]
     assert replies.call_count == 2 * len(codes) + 6
+
+
+def test_prusalink_healthy_polls_skip_connection_issue(proto, prusalink, monkeypatch):
+    from tests.support.device_http import route_device_requests
+
+    issues = Mock(wraps=prusalink.module.connection_issue)
+    monkeypatch.setattr(prusalink.module, "connection_issue", issues)
+    monkeypatch.setattr(prusalink.monitor, "_discover_and_save_camera", lambda: None)
+    ok = prusalink.http._reply(200, prusa_status())
+    refused = [prusalink.http._reply(401), prusalink.http._reply(404)]
+    route_device_requests(monkeypatch, get=Mock(side_effect=[ok] * 4 + refused * 2 + [ok] * 4))
+    prusalink.run(10)
+    assert len(telemetry(proto.events, 402)) == 8
+    assert issues.mock_calls == [call.clear(402), call.on_failure(402, "auth"),
+                                 call.on_failure(402, "auth"), call.clear(402)]
 
 
 def test_prusalink_v1_status_poll_persists_temps_progress_state(proto, prusalink):

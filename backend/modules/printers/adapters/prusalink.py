@@ -184,9 +184,9 @@ class PrusaLinkPrinter:
         try:
             from core.itar import enforce_request_destination, ItarOutboundBlocked
             enforce_request_destination(url)
-        except ItarOutboundBlocked:
+        except ItarOutboundBlocked as exc:
             self.last_failure = BLOCKED_ADDRESS
-            log.warning("PrusaLink request blocked by ITAR")
+            log.warning("prusalink: ITAR blocked %s: %s", url, exc)
             return None
 
         try:
@@ -208,23 +208,27 @@ class PrusaLinkPrinter:
                 return not_found
             elif resp.status_code == 204:
                 return {}  # No content (e.g., no active job)
+            elif resp.status_code == 401:
+                self.last_failure = AUTH
+                log.warning(f"PrusaLink auth failed for {self.host}")
+                return None
             else:
                 self.last_failure = reason_for_http_status(resp.status_code)
-                log.warning("PrusaLink request returned %s", resp.status_code)
+                log.warning(f"PrusaLink {path} returned {resp.status_code}")
                 return None
 
         except requests.exceptions.Timeout:
             self.last_failure = UNREACHABLE
-            log.debug("PrusaLink request timed out")
+            log.debug(f"PrusaLink timeout: {self.host}")
             return None
         except requests.exceptions.ConnectionError as exc:
             # The pinned client wraps destination policy refusals as connection errors.
             self.last_failure = reason_for_exception(exc.__cause__) if exc.__cause__ else UNREACHABLE
-            log.debug("PrusaLink connection failed")
+            log.debug(f"PrusaLink connection failed: {self.host}")
             return None
         except Exception as e:
             self.last_failure = reason_for_exception(e)
-            log.warning("PrusaLink request failed (%s)", type(e).__name__)
+            log.warning(f"PrusaLink request error: {e}")
             return None
 
     def get_version(self) -> Optional[Dict]:
