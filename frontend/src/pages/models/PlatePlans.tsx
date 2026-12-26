@@ -54,27 +54,59 @@ function PlanList({ create }: { create: () => void }) {
   </div>
 }
 
+function layoutPlate(plate: Plate, plan: PlatePlan) {
+  const items = new Map(plan.items.map(item => [`${item.print_file_id}:${item.object}`, item]))
+  const font = plan.bed_x_mm / 24
+  const charWidth = .6 * font
+  const placed: { left: number; right: number; top: number; bottom: number }[] = []
+  const rows = plate.placements.map((part, index) => {
+    const { key, copy, rotated, x, y, w, d } = part
+    const item = items.get(key)
+    const number = index + 1
+    const top = plan.bed_y_mm - y - d
+    const copyLabel = `#${copy}${rotated ? ' ↻' : ''}`
+    const row = { ...part, item, number, top, copyLabel }
+    const limit = Math.floor(w / charWidth)
+    if (d >= 2.6 * font && limit >= Math.max(4, copyLabel.length)) {
+      placed.push({ left: x, right: x + w, top, bottom: top + d })
+      const name = item.name.length > limit ? item.name.slice(0, limit - 1) + '…' : item.name
+      return { ...row, label: { x: x + w / 2, y: top + d / 2, name } }
+    }
+
+    const halfWidth = String(number).length * charWidth / 2 + font / 6
+    const halfHeight = font / 2 + font / 6
+    const cx = Math.max(halfWidth, Math.min(x + w / 2, plan.bed_x_mm - halfWidth))
+    const cy = Math.max(halfHeight, Math.min(top + d / 2, plan.bed_y_mm - halfHeight))
+    const box = { left: cx - halfWidth, right: cx + halfWidth, top: cy - halfHeight, bottom: cy + halfHeight }
+    const overlaps = placed.some(b => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)
+    if (!overlaps) placed.push(box)
+    return { ...row, label: overlaps ? null : { x: cx, y: cy, name: null } }
+  })
+  return { font, rows }
+}
+
 function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
   const { t } = useTranslation()
-  const items = new Map(plan.items.map(item => [`${item.print_file_id}:${item.object}`, item]))
-  const rows = plate.placements.map(p => ({ ...p, item: items.get(p.key) }))
+  const { font, rows } = layoutPlate(plate, plan)
   const title = t('library.plate_number', { number: plate.plate })
   return <div className="grid items-start gap-4 lg:grid-cols-2">
     <svg role="img" aria-label={title} viewBox={`0 0 ${plan.bed_x_mm} ${plan.bed_y_mm}`}
       className="mx-auto w-full max-w-md border border-[var(--brand-card-border)] bg-[var(--brand-surface)]">
-      {rows.map(({ key, copy, item, rotated, x, y, w, d }) => {
-        const top = plan.bed_y_mm - y - d
-        const font = Math.min(plan.bed_x_mm / 24, d / 3, w / 6)
-        const limit = Math.max(1, Math.floor(w / font) - 1)
-        const name = item.name.length > limit ? item.name.slice(0, limit - 1) + '…' : item.name
-        return <g key={key + ':' + copy}>
-          <rect x={x} y={top} width={w} height={d} fill="var(--brand-primary)" fillOpacity=".18" stroke="var(--brand-primary)" vectorEffect="non-scaling-stroke" />
-          <text textAnchor="middle" fontSize={font} fill="var(--brand-text-primary)">
-            <tspan x={x + w / 2} y={top + d / 2 - font * .1}>{name}</tspan>
-            <tspan x={x + w / 2} y={top + d / 2 + font}>#{copy}{rotated && ' ↻'}</tspan>
-          </text>
-        </g>
-      })}
+      {rows.map(({ key, copy, item, copyLabel, x, top, w, d, number }) => <g key={key + ':' + copy}>
+        <title>{`${number}. ${item.name} ${copyLabel}`}</title>
+        <rect x={x} y={top} width={w} height={d} fill="var(--brand-primary)" fillOpacity=".18" stroke="var(--brand-primary)" vectorEffect="non-scaling-stroke" />
+      </g>)}
+      <g pointerEvents="none" textAnchor="middle" fill="var(--brand-text-primary)">
+        {rows.map(({ number, label, copyLabel }) => {
+          if (!label) return null
+          const { x, y, name } = label
+          return name !== null ? <text key={number} fontSize={font}>
+            <tspan x={x} y={y - font * .1}>{name}</tspan>
+            <tspan x={x} y={y + font}>{copyLabel}</tspan>
+          </text> : <text key={number} x={x} y={y} dominantBaseline="central" fontSize={font}
+            paintOrder="stroke" stroke="var(--brand-surface)" strokeWidth={font / 6} strokeLinejoin="round">{number}</text>
+        })}
+      </g>
     </svg>
     <table className="w-full table-fixed text-left text-sm" aria-label={title}>
       <thead><tr>
@@ -82,8 +114,11 @@ function Layout({ plate, plan }: { plate: Plate; plan: PlatePlan }) {
         <th scope="col">{t('plans.copy')}</th>
         <th scope="col">{t('plans.rotated')}</th>
       </tr></thead>
-      <tbody>{rows.map(({ key, copy, item, rotated }) => <tr key={key + ':' + copy} className="border-t border-[var(--brand-card-border)]">
-        <td className="py-2 pr-2">{item.name}{!item.available && <strong className="block">{t('plans.deleted')}</strong>}</td>
+      <tbody>{rows.map(({ key, copy, item, rotated, number }) => <tr key={key + ':' + copy} className="border-t border-[var(--brand-card-border)]">
+        <td className="py-2 pr-2">
+          <span className="text-[var(--brand-text-secondary)]">{number}.</span> {item.name}
+          {!item.available && <strong className="block">{t('plans.deleted')}</strong>}
+        </td>
         <td>{copy}</td><td>{rotated ? t('common.yes') : t('common.no')}</td>
       </tr>)}</tbody>
     </table>

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as client from '../../api/client'
-import { platePlans, type PlatePlan } from '../../api/platePlans'
+import { platePlans, type Plate, type PlatePlan } from '../../api/platePlans'
 import OrgContext from '../../contexts/OrgContext'
 import ProGate from '../../components/shared/ProGate'
 import Models from './Models'
@@ -256,16 +256,97 @@ it('edits a linked plan with several sources and keeps selected copies when a fi
   })
 })
 
+it('numbers shallow and narrow parts to match the table without shrinking their labels', async () => {
+  plan.items.push({ ...box, object: '2', name: 'Enclosure', w: 80, d: 120, available: true, count: 1, print_file_id: 11 })
+  plan.layout[0].placements.unshift({ key: '11:2', copy: 1, x: 5, y: 50, w: 120, d: 80, rotated: true })
+  mount(detail)
+  const svg = await screen.findByRole('img', { name: 'Plate 1' })
+  const labels = [...svg.querySelectorAll('text')]
+  expect(labels.slice(1).map(label => label.textContent)).toEqual(['2', '3'])
+  expect([...labels[0].querySelectorAll('tspan')].map(line => line.textContent)).toEqual(['Enclosure', '#1 ↻'])
+  for (const label of labels) expect(Number(label.getAttribute('font-size'))).toBe(plan.bed_x_mm / 24)
+  for (const label of labels.slice(1)) {
+    expect(label).toHaveAttribute('paint-order', 'stroke')
+    expect(label).toHaveAttribute('stroke', 'var(--brand-surface)')
+  }
+  expect([...svg.querySelectorAll('g > title')].map(title => title.textContent)).toEqual([
+    '1. Enclosure #1 ↻', '2. Clip #1', '3. Clip #2 ↻',
+  ])
+  const cells = screen.getByRole('table').querySelectorAll('tbody td:first-child')
+  expect([...cells].map(cell => cell.textContent)).toEqual(['1. Enclosure', '2. Clip', '3. Clip'])
+})
+
+function drawPlate(placements: Partial<Plate['placements'][number]>[]) {
+  plan.bed_x_mm = 240 // Font size 10, character width 6, two-line depth 26.
+  plan.layout[0].placements = placements.map((part, index) => ({
+    key: '11:1', copy: index + 1, x: 20, y: 20, w: 2, d: 2, rotated: false, ...part,
+  }))
+  mount(detail)
+  return screen.findByRole('img', { name: 'Plate 1' })
+}
+
+it('shows a name at exactly four characters wide and 2.6 lines deep, and numbers just below either limit', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 60, w: 23.99, d: 26 }, { x: 100, w: 24, d: 25.99 }])
+  const labels = [...svg.querySelectorAll('text')]
+  expect([...labels[0].querySelectorAll('tspan')].map(line => line.textContent)).toEqual(['Clip', '#1'])
+  expect(labels.slice(1).map(label => label.textContent)).toEqual(['2', '3'])
+})
+
+it('includes the ellipsis within the name character limit', async () => {
+  plan.items[0].name = 'Enclosure'
+  const svg = await drawPlate([{ w: 30, d: 26 }])
+  expect(svg.querySelector('tspan')?.textContent).toBe('Encl…')
+})
+
+it('requires room for all five characters of the rotated copy 10 line', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26, copy: 10, rotated: true }])
+  expect(svg.querySelector('text')?.textContent).toBe('1')
+  expect(svg.querySelector('title')).toHaveTextContent('1. Clip #10 ↻')
+})
+
+it('keeps three-digit numbers inside opposite corners of the bed, including the stroke', async () => {
+  const parts = Array.from({ length: 99 }, (_, i) => ({ x: 20 + i % 11 * 18, y: 20 + Math.floor(i / 11) * 16 }))
+  const svg = await drawPlate([...parts, { x: 0, y: 178 }, { x: 238, y: 0 }])
+  const labels = [...svg.querySelectorAll('text')]
+  const halfWidth = 9 + 10 / 6
+  const halfHeight = 5 + 10 / 6
+  for (const [number, x, y] of [[100, halfWidth, halfHeight], [101, 240 - halfWidth, 180 - halfHeight]]) {
+    const label = labels.find(node => node.textContent === String(number))!
+    expect(Number(label.getAttribute('x'))).toBeCloseTo(x)
+    expect(Number(label.getAttribute('y'))).toBeCloseTo(y)
+  }
+})
+
+it('omits an overlapping number but keeps both rectangles, tooltips and numbered table rows', async () => {
+  const svg = await drawPlate([{ x: 20 }, { x: 23 }])
+  expect([...svg.querySelectorAll('text')].map(label => label.textContent)).toEqual(['1'])
+  expect(svg.querySelectorAll('rect')).toHaveLength(2)
+  expect([...svg.querySelectorAll('g > title')].map(title => title.textContent)).toEqual(['1. Clip #1', '2. Clip #2'])
+  const table = within(screen.getByRole('table'))
+  expect(table.getByRole('row', { name: '1. Clip 1 No' })).toBeVisible()
+  expect(table.getByRole('row', { name: '2. Clip 2 No' })).toBeVisible()
+})
+
+it('skips numbers that reach an earlier named part but always draws later names', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 45 }, { x: 77 }, { x: 80, w: 24, d: 26 }])
+  expect([...svg.querySelectorAll('text')].map(label => label.textContent)).toEqual(['Clip#1', '3', 'Clip#4'])
+})
+
+it('paints all part rectangles before any name or number label', async () => {
+  const svg = await drawPlate([{ w: 24, d: 26 }, { x: 60 }])
+  expect([...svg.querySelectorAll('rect, text')].map(node => node.localName)).toEqual(['rect', 'rect', 'text', 'text'])
+})
+
 it('plots bed units from the lower left, lists each copy and downloads the revision through the helper', async () => {
   const download = vi.spyOn(client, 'downloadBlob').mockResolvedValue(undefined)
   mount(detail)
   const svg = await screen.findByRole('img', { name: 'Plate 1' })
   expect(svg).toHaveAttribute('viewBox', '0 0 250 180')
   expect([...svg.querySelectorAll('rect')].map(r => ['x', 'y', 'width', 'height'].map(k => Number(r.getAttribute(k))))).toEqual([[5, 155, 30, 20], [40, 135, 20, 30]])
-  expect(svg).toHaveTextContent('#2 ↻')
+  expect(svg.querySelectorAll('title')[1]).toHaveTextContent('2. Clip #2 ↻')
   const table = screen.getByRole('table')
   expect(within(table).getAllByRole('columnheader').every(h => h.getAttribute('scope') === 'col')).toBe(true)
-  expect(within(table).getByRole('row', { name: 'Clip 2 Yes' })).toBeVisible()
+  expect(within(table).getByRole('row', { name: '2. Clip 2 Yes' })).toBeVisible()
   click('Download project (.3mf)')
   await waitFor(() => expect(download).toHaveBeenCalledWith(detail + '/plates/1/project.3mf', 'odin-plan-0123abcd-r3-plate-1.3mf'))
   expect(screen.getByText(/Keep the start.*odin-plan-0123abcd-r3-plate-1/)).toBeVisible()
