@@ -10,9 +10,9 @@ the backend environment: inference_engine.py imports core.db at module level):
   postprocess_obico     <- VisionInferenceEngine._postprocess_obico inference_engine.py:257-291
   postprocess_yolov8    <- VisionInferenceEngine._postprocess_yolov8 inference_engine.py:293-333
   nms                   <- VisionInferenceEngine._nms               inference_engine.py:335-368
-  load_model            <- VisionInferenceEngine.reload_models      inference_engine.py:105-146
+  load_session/load_model <- VisionInferenceEngine.reload_models    inference_engine.py:105-146
   detect                <- VisionInferenceEngine.infer_observation  inference_engine.py:213-221
-  read_frame            <- PrinterVisionThread._capture_frame       detection_thread.py:311-312
+  read_frame            <- PrinterVisionThread._capture_frame       detection_thread.py:376-377
 Product code that is IMPORTED (loaded by file path, it only needs json and numpy):
   OutputContract        backend/modules/vision/output_contract.py
 Tests pin the mirrored constants against the product source text.
@@ -29,6 +29,7 @@ CLASS_NAMES = ['spaghetti', 'first_layer', 'detachment', 'build_plate_empty']
 CONFIDENCE_FLOOR = 0.3      # inference_engine.py:273 and :315
 NMS_IOU = 0.45              # inference_engine.py:289 and :331
 MAX_MODEL_BYTES = 500 * 1024 * 1024   # inference_engine.py:111
+INTRA_OP_NUM_THREADS = 2              # inference_engine.py:124
 MAX_FRAME_BYTES = 64 * 1024 * 1024
 MANIFEST_VERSION = 1
 IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png')
@@ -146,7 +147,7 @@ def resolve_frame(root, relative):
 
 
 def read_frame(path):
-    """Decode like PrinterVisionThread._capture_frame (detection_thread.py:311-312): BGR."""
+    """Decode like PrinterVisionThread._capture_frame (detection_thread.py:376-377): BGR."""
     import cv2
     import numpy as np
     path = Path(path)
@@ -177,23 +178,16 @@ class Model:
         self.contract = contract
 
 
-def load_model(path, contract_path=None):
-    """Mirror of VisionInferenceEngine.reload_models (inference_engine.py:105-146).
-
-    The registry row is replaced by the file itself: input size comes from the model's
-    input shape, and the optional contract file holds the same JSON as
-    vision_models.metadata_json. Without it the legacy Obico boxes/confs layout is
-    required, exactly as in the product.
-    """
+def load_session(path, threads=INTRA_OP_NUM_THREADS):
+    """Mirror inference_engine.py:105-133, taking input size from the model's input shape."""
     import onnxruntime as ort
-    oc = contract_module()
     with open(path, 'rb') as source:
         model_bytes = source.read(MAX_MODEL_BYTES + 1)
     if len(model_bytes) > MAX_MODEL_BYTES:
         raise ToolError('Model exceeds size limit')
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = threads
     session = ort.InferenceSession(model_bytes, options, providers=['CPUExecutionProvider'])
     inputs = session.get_inputs()
     if len(inputs) != 1:
@@ -203,7 +197,17 @@ def load_model(path, contract_path=None):
     if (image.type != 'tensor(float)' or len(shape) != 4 or shape[0] != 1 or shape[1] != 3
             or type(shape[2]) is not int or shape[2] != shape[3] or not 16 <= shape[2] <= 4096):
         raise ToolError('Unsupported image input contract')
-    size = shape[2]
+    return session, shape[2]
+
+
+def load_model(path, contract_path=None):
+    """Mirror the output contract checks in inference_engine.py:134-146.
+
+    The optional contract file holds the same JSON as vision_models.metadata_json.
+    Without it the legacy Obico boxes/confs layout is required, exactly as in the product.
+    """
+    session, size = load_session(path)
+    oc = contract_module()
     try:
         if contract_path:
             metadata = Path(contract_path).read_text(encoding='utf-8')

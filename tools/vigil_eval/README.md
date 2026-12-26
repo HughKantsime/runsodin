@@ -74,6 +74,31 @@ auto-pauses that would have fired, with frame names, and `false_pauses_per_100_h
 (hours = frames x interval). Use consecutive captures: a stratified evaluation
 manifest is not a sequence.
 
+For `first_layer`, one positive frame raises an alert. A pause needs a positive
+frame immediately before or after it. The next frame can confirm a pending pause
+without raising a second alert. Replay checks the three-frame minimum and 60 s
+grace period when the pause would happen.
+
+## 4. Benchmark CPU performance
+
+```
+python tools/vigil_eval/benchmark.py --model model.onnx --frames 200 \
+    --callers 1,2,4,8,16 --interval 10 --json benchmark.json
+```
+
+Each row measures 200 synthetic camera frames split across the specified number of
+callers sharing one ONNX session. The defaults are 1280 × 720 pixels and two CPU
+threads per operation. Use `--width`, `--height`, `--threads` and `--seed` to change
+them or the synthetic image. Allow at least one frame per caller. Omit `--json`
+for console output only.
+
+Median and 95th-percentile times include preprocessing and inference after warm-up.
+The tool warns when the 95th percentile exceeds half the capture interval. It
+estimates how many printers one server can watch by multiplying total frames per
+second by the interval in seconds and rounding down. This estimate excludes camera
+capture, output decoding and other server work. **For a customer's server, run
+the tool on that server.**
+
 ## Comparing two models
 
 Run `score.py` (and `replay.py`) once per model with the same manifest, frames root and
