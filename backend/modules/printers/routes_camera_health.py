@@ -28,6 +28,8 @@ def _health_inputs(db, printer_id, current_user):
     source = get_camera_url(printer) if printer.camera_enabled else None
     if source == CHAMBER_CAMERA_SOURCE:
         return printer_camera_health.read(printer_id, db), "access_code", None
+    if source and source.startswith(("http://", "https://")):
+        return printer_camera_health.read(printer_id, db), None, None
     if not source or not source.startswith(("rtsp://", "rtsps://")):
         return "unknown", None, None
     hint = "liveview" if printer.api_type == "bambu" and not printer.camera_url else None

@@ -1,6 +1,9 @@
-"""Last chamber camera result shared by API workers."""
+"""Last chamber or HTTP camera result shared by API workers."""
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import logging
+import threading
+from time import monotonic
 
 from sqlalchemy import column, literal, select, table
 from sqlalchemy.dialects import postgresql, sqlite
@@ -10,10 +13,30 @@ from core.models import SystemConfig
 
 log = logging.getLogger("odin.camera_relay")
 STATES = ("ok", "no_picture", "unreachable", "blocked")
+_http_writes = OrderedDict()
+_http_lock = threading.Lock()
 
 
 def cache_key(printer_id):
     return f"printer.camera_health.{printer_id}"
+
+
+def record_http(printer_id, state):
+    """Reserve the write before trying it so concurrent fetches and failed saves are throttled."""
+    try:
+        with _http_lock:
+            now = monotonic()
+            previous = _http_writes.get(printer_id)
+            if previous and previous[0] == state and now - previous[1] < 30:
+                _http_writes.move_to_end(printer_id)
+                return
+            _http_writes[printer_id] = (state, now)
+            _http_writes.move_to_end(printer_id)
+            if len(_http_writes) > 4096:
+                _http_writes.popitem(last=False)
+        save(printer_id, state)
+    except Exception:
+        log.warning("Could not save camera health")
 
 
 def save(printer_id, state):

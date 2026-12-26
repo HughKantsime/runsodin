@@ -307,21 +307,29 @@ def camera_source(printer_id: int, token: str, request: Request):
                                      media_type=f"multipart/x-mixed-replace; boundary={BOUNDARY}",
                                      headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
     import requests
-    from core.webhook_utils import DeviceDestinationBlocked, device_request
+    from core.printer_camera_health import record_http
+    from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved, device_request
     try:
         upstream = device_request("GET", url, stream=True, timeout=(5, 30))
-    except (DeviceDestinationBlocked, requests.RequestException):
+    except (DeviceDestinationBlocked, requests.RequestException) as exc:
+        if isinstance(exc, DeviceDestinationBlocked):
+            state = "unreachable" if isinstance(exc, DeviceHostUnresolved) else "blocked"
+        else:
+            # With redirects disabled requests can raise with the 3xx response attached.
+            state = "no_picture" if exc.response is not None else "unreachable"
+        record_http(printer_id, state)
         log.warning("Camera relay fetch refused or failed for printer %s", printer_id)
         raise HTTPException(status_code=502)
     content_type = upstream.headers.get("Content-Type", "")
     if upstream.status_code != 200 or not _allowed_content_type(content_type):
         # Redirects (3xx) and anything else are never passed on.
         upstream.close()
+        record_http(printer_id, "no_picture")
         raise HTTPException(status_code=502)
 
-    chunks = upstream.iter_content(_CHUNK)
     head = b""
     try:
+        chunks = upstream.iter_content(_CHUNK)
         while len(head) < _SNIFF_BYTES:
             chunk = next(chunks, None)
             if chunk is None:
@@ -331,11 +339,14 @@ def camera_source(printer_id: int, token: str, request: Request):
                 break
     except requests.RequestException:
         upstream.close()
+        record_http(printer_id, "no_picture")
         raise HTTPException(status_code=502)
     if not _body_matches(content_type, head):
         upstream.close()
+        record_http(printer_id, "no_picture")
         log.warning("Camera relay refused printer %s: body is not the declared MJPEG/JPEG", printer_id)
         raise HTTPException(status_code=502)
+    record_http(printer_id, "ok")
 
     def body():
         try:
