@@ -204,6 +204,27 @@ def test_scoped_cancel_and_token_audit(cancel_client,held):
     assert json.loads(db.execute(text("SELECT details FROM audit_logs WHERE action='job.cancelled'")).scalar_one())['actor_token_id'] == 77
 
 
+@pytest.mark.parametrize('status', ['printing', 'paused', 'completed', 'failed', 'cancelled', 'rejected', None])
+def test_cancel_refusal_message(cancel_client, status):
+    client, _, _, db, *_ = cancel_client
+    db.execute(text('UPDATE jobs SET status=:status WHERE id=401'), {'status': status})
+    db.commit()
+    response = client.post('/jobs/401/cancel')
+    assert response.status_code == 400, response.text
+    if status in ('printing', 'paused'):
+        detail = ('This job is printing. Stop the print on its printer to end it; '
+                  'a job that is printing cannot be cancelled.')
+    else:
+        detail = f"Only a job that is waiting to print can be cancelled. This job is {status or 'unknown'}."
+    body = response.json()
+    assert body['detail'] == detail
+    assert body['error']['detail'] == detail
+    assert body['error']['code'] == 'invalid_state_transition'
+    assert body['error']['retriable'] is False
+    assert 'JobStatus.' not in response.text
+    assert db.execute(text('SELECT status FROM jobs WHERE id=401')).scalar_one() == status
+
+
 @pytest.mark.parametrize('reason',['receipt','claim','bound','education','scheduled','printing','foreign','read_scope','viewer'])
 def test_scoped_cancel_refusals(cancel_client,reason):
     client,user,_,db,*_ = cancel_client
