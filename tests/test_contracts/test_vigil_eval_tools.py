@@ -294,7 +294,8 @@ def test_benchmark_local_shared_session_and_report(tiny_model, monkeypatch, caps
     assert report['interval_sec'] == 10
     assert [r['callers'] for r in report['results']] == [1, 2, 4, 8, 16]
     # After warm-up every caller count processes the same 17 frames, once each.
-    assert len(inputs) == 3 + 17 * len(report['results'])
+    # Three warm-up runs, then per caller count: one untimed run per caller thread plus the 17 timed frames.
+    assert len(inputs) == 3 + sum(17 + r['callers'] for r in report['results'])
     expected = set(inputs[3:20])
     assert len(expected) == 17
     for start in range(3, len(inputs), 17):
