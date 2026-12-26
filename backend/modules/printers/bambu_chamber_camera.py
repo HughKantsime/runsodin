@@ -20,7 +20,9 @@ PORT = 6000
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 CONNECT_TIMEOUT = 5
 HANDSHAKE_TIMEOUT = 5
-FIRST_FRAME_WAIT = 5
+# Three seconds: the mark must be stored before the web first asks, 9 s after a view opens
+# (the relay takes 3 to 4.5 s to connect). A late first frame still records ok.
+FIRST_FRAME_WAIT = 3
 READ_TIMEOUT = 15
 FRAME_TIMEOUT = 30
 IDLE_GRACE = 5
