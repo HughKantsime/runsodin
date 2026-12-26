@@ -282,7 +282,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
         with self._status_lock:
             if self._retired:
                 return
-            if self._issue_clear_pending and status.state not in (MoonrakerState.UNKNOWN, MoonrakerState.DISCONNECTED):
+            if self._issue_clear_pending and getattr(status, 'state', MoonrakerState.UNKNOWN) not in (MoonrakerState.UNKNOWN, MoonrakerState.DISCONNECTED):
                 self._issue_clear_pending = not connection_issue.clear(self.printer_id)
             stage_idle(self, status, 'moonraker')
             tracked = self._current_job_db_id

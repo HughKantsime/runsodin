@@ -158,7 +158,7 @@ class PrusaLinkMonitorThread(threading.Thread):
         with self._status_lock:
             if self._retired:
                 return
-            if self._issue_clear_pending and status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.DISCONNECTED):
+            if self._issue_clear_pending and getattr(status, 'state', PrusaLinkState.UNKNOWN) not in (PrusaLinkState.UNKNOWN, PrusaLinkState.DISCONNECTED):
                 self._issue_clear_pending = not connection_issue.clear(self.printer_id)
             stage_idle(self, status, 'prusalink')
             self._process_status_locked(status)
