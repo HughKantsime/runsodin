@@ -47,6 +47,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Education: releasing a held print after it ended could be refused with 'requires refreshed evidence' when the print's end was recorded across a second boundary. The end time is now recorded once.
 - Settings, System: the job tile now shows how many jobs finished today. It always read zero.
 - The printer page's Recent Jobs list now shows how long each print took.
 - The printer page now shows the printer's model and address under its name, and its address in the details card. Both were always blank.
