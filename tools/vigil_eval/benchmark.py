@@ -58,7 +58,8 @@ def measure(infer, frames, callers, interval):
 
     def run_caller(offset):
         samples = []
-        ready.wait(timeout=30)
+        infer(offset)  # untimed: this thread's first inference carries one-off set-up cost
+        ready.wait(timeout=120)
         start = time.perf_counter()
         for index in range(offset, frames, callers):
             before = time.perf_counter()
