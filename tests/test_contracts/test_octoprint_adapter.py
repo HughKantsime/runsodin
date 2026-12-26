@@ -128,6 +128,21 @@ def test_not_operational_is_offline_and_reads_no_job(octo):
     assert [r.path for r in octo.requests] == ['/api/printer']
 
 
+@pytest.mark.parametrize('code', [500, 502, 503])
+def test_a_server_error_is_never_a_sign_in_failure(octo, code):
+    printer = client()
+    octo.routes['GET', '/api/printer'] = Reply(code)
+    assert printer.get_status().state is OctoPrintState.UNKNOWN
+    assert printer.last_failure == 'unknown'
+
+
+def test_a_missing_key_sends_no_request_and_gives_no_reason(octo):
+    printer = OctoPrintPrinter(HOST, api_key='')
+    printer.last_failure = 'auth'
+    assert printer.get_status().state is OctoPrintState.DISCONNECTED
+    assert printer.last_failure is None and octo.requests == []
+
+
 @pytest.mark.parametrize('code', [401, 403])
 def test_last_failure_tracks_only_the_printer_status_request(octo, code):
     printer = client()
