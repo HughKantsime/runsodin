@@ -26,7 +26,7 @@ it('deletes through the confirmation UI and displays warnings from an empty 204 
   fireEvent.click(screen.getByRole('button', { name: 'Delete printer' }))
   expect(screen.getByText(/its print history will be kept/i)).toBeInTheDocument()
   expect(fetchMock).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
   expect(await screen.findByText(warning)).toBeInTheDocument()
   expect(fetchMock).toHaveBeenCalledWith('/api/printers/11', expect.objectContaining({ method: 'DELETE', credentials: 'include' }))
   await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['printers'] }))

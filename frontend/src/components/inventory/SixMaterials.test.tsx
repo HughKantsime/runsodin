@@ -33,7 +33,7 @@ for (const theme of ['classic', 'foundry']) {
     vi.stubGlobal('innerWidth', 390)
     const onSave = vi.fn()
     render(<div style={{ width: 390 }}><FilamentSlotEditor printerId={1}
-      slot={{ id: 1, slot_number: 1, material_type: 'ASA', color_hex: '123456' }}
+      slot={{ id: 1, slot_number: 1, material_type: 'ASA', color_hex: '123456', remaining: null, assigned_spool_id: null, spool_confirmed: null }}
       allFilaments={[{ id:'lib_5', source:'library', brand:'Fixture', name:label, display_name:`Fixture ${label}`, material, color_hex:'123456' }]}
       spools={[]} onSave={onSave} /></div>)
     fireEvent.click(screen.getByTestId('filament-slot'))

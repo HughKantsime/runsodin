@@ -6,7 +6,7 @@ import { classicSource, digest } from '../../../../tests/foundry_browser/classic
 import baseline from '../../../../tests/foundry_browser/classic-baseline.json'
 import routes from '../../../../tests/foundry_browser/routes.json'
 
-const root = path.resolve(import.meta.dirname, '../../../..')
+const root = path.resolve((import.meta as ImportMeta & { dirname: string }).dirname, '../../../..')
 const source = fs.readFileSync(path.join(root, 'frontend/src/App.tsx'), 'utf8')
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8')
 

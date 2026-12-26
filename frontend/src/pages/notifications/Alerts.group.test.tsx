@@ -99,6 +99,7 @@ test('a group action that finishes after the filter changed reloads the list on 
   release()
   await waitFor(() => expect(api.dismiss).toHaveBeenCalledTimes(3))
   await waitFor(() => expect(vi.mocked(api.list).mock.calls.length).toBe(before + 1))
-  const last = vi.mocked(api.list).mock.calls.at(-1)![0] as any
+  const calls = vi.mocked(api.list).mock.calls
+  const last = calls[calls.length - 1][0]
   expect(last.offset).toBe(0)
 })

@@ -15,7 +15,7 @@ test('actual support adapter downloads returned ZIP bytes and releases URL', asy
   expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/admin/support-bundle', { credentials: 'include' })
   expect(create).toHaveBeenCalledExactlyOnceWith(blob)
   expect(click).toHaveBeenCalledOnce()
-  expect(click.mock.instances[0].download).toMatch(/^odin-support-bundle-\d{4}-\d{2}-\d{2}\.zip$/)
+  expect((click.mock.instances[0] as HTMLAnchorElement).download).toMatch(/^odin-support-bundle-\d{4}-\d{2}-\d{2}\.zip$/)
   expect(release).toHaveBeenCalledExactlyOnceWith('blob:owned-support-bundle')
 })
 

@@ -183,7 +183,7 @@ it('keeps global order statistics when the visible status filter changes',async(
  await screen.findAllByText('Synthetic global shipped')
  const value=(text:string)=>screen.getAllByText(text,{exact:true}).find(element=>element.tagName==='SPAN')!.parentElement!.nextElementSibling!.textContent
  expect(value('Total Orders')).toBe('3');expect(value('Revenue')).toBe('EUR 12.99')
- fireEvent.change(screen.getByRole('option',{name:'Pending',exact:true}).closest('select')!,{target:{value:'pending'}})
+ fireEvent.change(screen.getByRole('option',{name:'Pending'}).closest('select')!,{target:{value:'pending'}})
  await waitFor(()=>expect(screen.queryAllByText('Synthetic global shipped')).toHaveLength(0))
  expect(screen.getAllByText('Synthetic global pending').length).toBeGreaterThan(0)
  expect(value('Total Orders')).toBe('3');expect(value('Revenue')).toBe('EUR 12.99')

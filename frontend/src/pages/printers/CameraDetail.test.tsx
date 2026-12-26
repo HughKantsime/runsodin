@@ -43,7 +43,7 @@ test('fullscreen toggle requests browser fullscreen on the stream container and 
  Object.defineProperty(document,'exitFullscreen',{configurable:true,value:exit})
  Object.defineProperty(document,'fullscreenElement',{configurable:true,value:null})
  try {
-  mount();fireEvent.click(screen.getByTitle('Toggle fullscreen'));expect(enter).toHaveBeenCalledOnce();expect(enter.mock.instances[0].querySelector('video')).not.toBeNull()
+  mount();fireEvent.click(screen.getByTitle('Toggle fullscreen'));expect(enter).toHaveBeenCalledOnce();expect((enter.mock.instances[0] as HTMLElement).querySelector('video')).not.toBeNull()
   Object.defineProperty(document,'fullscreenElement',{configurable:true,value:document.querySelector('video')!.parentElement});fireEvent(document,new Event('fullscreenchange'));fireEvent.click(screen.getByTitle('Toggle fullscreen'));expect(exit).toHaveBeenCalledOnce()
  } finally { delete (HTMLElement.prototype as any).requestFullscreen;delete (document as any).exitFullscreen;delete (document as any).fullscreenElement }
 })

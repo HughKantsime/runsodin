@@ -48,6 +48,6 @@ test('paused display never falls back to a stale last error', () => {
 
 test('printer card renders current pause cause', () => {
   const printer:any={id:9,name:'Synthetic',api_type:'bambu',gcode_state:'PAUSE',print_stage:'Paused: AMS runout',filament_slots:[],tags:[],last_seen:new Date().toISOString()}
-  render(<QueryClientProvider client={new QueryClient()}><PrinterCard printer={printer} onEdit={vi.fn()} onDelete={vi.fn()} onToggleActive={vi.fn()} onSyncAms={vi.fn()} /></QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient()}><PrinterCard printer={printer} allFilaments={[]} spools={[]} onUpdateSlot={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onToggleActive={vi.fn()} onSyncAms={vi.fn()} /></QueryClientProvider>)
   expect(screen.getByText('Paused: AMS runout')).toBeInTheDocument()
 })

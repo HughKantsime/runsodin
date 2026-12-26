@@ -31,7 +31,7 @@ beforeEach(() => {
     if (url === '/api/config/pause-reminders') {
       if (init?.method === 'PUT') {
         puts.push(JSON.parse(String(init.body)))
-        return saveError ? json({ detail: 'repeat_hours must be 0 (no repeat) or between 1 and 168.' }, 422) : json(puts.at(-1))
+        return saveError ? json({ detail: 'repeat_hours must be 0 (no repeat) or between 1 and 168.' }, 422) : json(puts[puts.length - 1])
       }
       return loadError ? json({ detail: 'Unavailable' }, 500) : json(stored)
     }

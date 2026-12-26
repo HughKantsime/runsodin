@@ -26,7 +26,7 @@ async function manualCode(code = ' acceptance ', onAssigned = vi.fn()) {
   fireEvent.change(screen.getByPlaceholderText('SPL-XXXXXXXX'), { target: { value: code } }); fireEvent.click(screen.getByRole('button', { name: 'Look Up' }))
   await screen.findByText('SPL-ACCEPTANCE')
 }
-function selectSlot(slot = '3') { fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } }); fireEvent.click(screen.getByRole('button', { name: slot, exact: true })) }
+function selectSlot(slot = '3') { fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } }); fireEvent.click(screen.getByRole('button', { name: slot })) }
 beforeEach(() => {
   vi.clearAllMocks(); api.list.mockImplementation(async ({ status }) => status ? data.filter(s => s.status === status) : data)
   api.lookup.mockResolvedValue(lookup); api.printers.mockResolvedValue([printer, { ...printer, id: 6, name: 'Inactive printer', is_active: false }]); api.assign.mockResolvedValue({ success: true, message: 'Assigned acceptance spool' })
@@ -43,7 +43,7 @@ it('F06-6.1-02 renders active count, remaining weight, loaded count and actionab
   const sort = screen.getAllByRole('combobox').find(el => el.querySelector('option[value="remaining"]'))!; expect(sort).toHaveValue('remaining')
 })
 it('F06-6.1-02 CLAIM GAP: total spool stat includes archived inventory when viewing All', async () => {
-  await inventory(); fireEvent.click(screen.getByRole('button', { name: 'All', exact: true })); await screen.findByText('SPL-ARCHIVED'); expect(card('Total Spools')).toHaveTextContent('3')
+  await inventory(); fireEvent.click(screen.getByRole('button', { name: 'All' })); await screen.findByText('SPL-ARCHIVED'); expect(card('Total Spools')).toHaveTextContent('3')
 })
 it('F06-6.2-02 renders individual spool label endpoint link', async () => {
   await inventory(); const links = [screen.getByRole('link', { name: 'Print label for Low spool' }), screen.getByRole('link', { name: 'Print label for Loaded spool' })]; expect(links.map(a => a.getAttribute('href'))).toEqual(expect.arrayContaining(['/api/spools/1/label','/api/spools/2/label']))
@@ -69,8 +69,8 @@ it('F06-6.2-03 camera rejection shows manual fallback without claiming a success
 })
 it('F06-6.2-04 scanning reveals printer/slot assignment and submits exact identifiers', async () => {
   const onAssigned = vi.fn(); await manualCode('acceptance', onAssigned); const assign = screen.getByRole('button', { name: 'Assign to Slot' }); expect(assign).toBeDisabled(); expect(screen.queryByRole('option', { name: 'Inactive printer' })).not.toBeInTheDocument()
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } }); expect(assign).toBeDisabled(); for (const n of ['1','2','3','4']) expect(screen.getByRole('button', { name: n, exact: true })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '3', exact: true })); fireEvent.click(assign); await screen.findByText('Assigned acceptance spool'); expect(api.assign).toHaveBeenCalledWith('SPL-ACCEPTANCE', 5, 3); expect(onAssigned).toHaveBeenCalledWith({ success: true, message: 'Assigned acceptance spool' })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } }); expect(assign).toBeDisabled(); for (const n of ['1','2','3','4']) expect(screen.getByRole('button', { name: n })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '3' })); fireEvent.click(assign); await screen.findByText('Assigned acceptance spool'); expect(api.assign).toHaveBeenCalledWith('SPL-ACCEPTANCE', 5, 3); expect(onAssigned).toHaveBeenCalledWith({ success: true, message: 'Assigned acceptance spool' })
 })
 it('F06-6.2-04 assignment rejection remains visible and does not signal completion', async () => {
   api.assign.mockRejectedValue(new Error('Offline')); await manualCode(); selectSlot('1'); fireEvent.click(screen.getByRole('button', { name: 'Assign to Slot' }))

@@ -36,7 +36,7 @@ test('F04-4.7-02 PrintLog export preserves returned actual-duration CSV column a
 })
 test('F12-12.7-03 actual Modal icon-only close is named and invokes closure',()=>{
  const close=vi.fn();render(<Modal isOpen title='Synthetic named close' onClose={close}><p>Body</p></Modal>)
- fireEvent.click(screen.getByRole('button',{name:'Close',exact:true}));expect(close).toHaveBeenCalledOnce()
+ fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(close).toHaveBeenCalledOnce()
 })
 test('F12-12.7-03 actual job DetailDrawer icon-only close has accessible name',()=>{
  render(<DetailDrawer open title='Synthetic job drawer' onClose={vi.fn()}><p>Body</p></DetailDrawer>)

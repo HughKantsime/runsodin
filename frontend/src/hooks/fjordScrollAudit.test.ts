@@ -28,7 +28,7 @@ it('scans overlapping viewports of main through the bottom, retaining offscreen 
   })
   expect(page.locator).toHaveBeenCalledWith('main')
   expect(positions).toEqual([0, 80, 160, 240, 250])
-  expect(scans.at(-1)).toEqual({ scrollTop: 250, result: { violations: [{ id: 'color-contrast' }] } })
+  expect(scans[scans.length - 1]).toEqual({ scrollTop: 250, result: { violations: [{ id: 'color-contrast' }] } })
   expect(main.scrollTop).toBe(75)
 })
 it('scans short pages once and restores main when analysis fails', async () => {

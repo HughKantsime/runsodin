@@ -41,31 +41,31 @@ it('F09-9.1-02 actual list/detail show customer, order reference and Product lin
   expect(within(linked).getByRole('link', { name: 'Fixture gear' })).toHaveAttribute('href', '/jobs?job=21')
 })
 it('F09-9.1-02 create sends customer/reference and numeric Product quantity/price', async () => {
-  api.role = 'operator'; await ready(); fireEvent.click(screen.getByRole('button', { name: 'New Order', exact: true })); fireEvent.change(field('Customer Name'), { target: { value: 'New customer' } }); fireEvent.change(field('Order Number'), { target: { value: 'NEW-REF' } })
+  api.role = 'operator'; await ready(); fireEvent.click(screen.getByRole('button', { name: 'New Order' })); fireEvent.change(field('Customer Name'), { target: { value: 'New customer' } }); fireEvent.change(field('Order Number'), { target: { value: 'NEW-REF' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add Item' })); const select = within(dialog()).getByRole('option', { name: /Fixture gear/ }).closest('select')!; fireEvent.change(select, { target: { value: '11' } })
   fireEvent.change(within(dialog()).getByPlaceholderText('Qty'), { target: { value: '3' } }); fireEvent.click(screen.getByRole('button', { name: 'Create Order' }))
   await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ customer_name: 'New customer', order_number: 'NEW-REF', items: [{ product_id: 11, quantity: 3, unit_price: 10 }] })))
 })
 it('F09-9.1-02 realistic customer-name typing preserves input focus and complete text', async () => {
-  await ready(); fireEvent.click(screen.getByRole('button', { name: 'New Order', exact: true })); const input = field('Customer Name'); await userEvent.type(input,'New customer')
+  await ready(); fireEvent.click(screen.getByRole('button', { name: 'New Order' })); const input = field('Customer Name'); await userEvent.type(input,'New customer')
   expect(input).toHaveFocus(); expect(input).toHaveValue('New customer')
 })
 it('F09-9.1-03 inline edit loads full data and submits metadata plus update/add/remove Product items', async () => {
   await edit(); expect(field('Customer Name')).toHaveValue('Fixture customer'); expect(field('Order Number')).toHaveValue('ORDER-FIXTURE')
   fireEvent.change(field('Customer Name'), { target: { value: 'Edited customer' } }); fireEvent.change(field('Order Number'), { target: { value: 'EDITED-REF' } }); fireEvent.change(within(dialog()).getAllByPlaceholderText('Qty')[0], { target: { value: '4' } })
-  fireEvent.click(within(dialog()).getAllByRole('button', { name: /Remove item/ })[1]); fireEvent.click(screen.getByRole('button', { name: 'Add Item' })); const selects = within(dialog()).getAllByRole('combobox').filter(el => el.querySelector('option[value="13"]')); fireEvent.change(selects.at(-1)!, { target: { value: '13' } })
+  fireEvent.click(within(dialog()).getAllByRole('button', { name: /Remove item/ })[1]); fireEvent.click(screen.getByRole('button', { name: 'Add Item' })); const selects = within(dialog()).getAllByRole('combobox').filter(el => el.querySelector('option[value="13"]')); fireEvent.change(selects[selects.length - 1]!, { target: { value: '13' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); await waitFor(() => expect(api.update).toHaveBeenCalledWith(71,expect.objectContaining({ customer_name: 'Edited customer', order_number: 'EDITED-REF' })))
   await waitFor(() => expect(api.updateItem).toHaveBeenCalledWith(71,100,{ quantity: 4, unit_price: 10 })); expect(api.addItem).toHaveBeenCalledWith(71,{ product_id: 13, quantity: 1, unit_price: 4 }); expect(api.removeItem).toHaveBeenCalledWith(71,101)
 })
 it('F09-9.1-03 canceling edit sends no metadata or item mutation', async () => {
-  await edit(); fireEvent.change(field('Customer Name'), { target: { value: 'Discard me' } }); fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
+  await edit(); fireEvent.change(field('Customer Name'), { target: { value: 'Discard me' } }); fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(api.update).not.toHaveBeenCalled(); expect(api.updateItem).not.toHaveBeenCalled(); expect(api.addItem).not.toHaveBeenCalled(); expect(api.removeItem).not.toHaveBeenCalled()
 })
 it('F09-9.1-03 realistic order-reference edit preserves focus and full value', async () => {
   await edit(); const input = field('Order Number'); await userEvent.clear(input); await userEvent.type(input,'EDITED-REF'); expect(input).toHaveFocus(); expect(input).toHaveValue('EDITED-REF')
 })
 it.each(['operator','admin'])('F09-9.5-01 %s marks fulfilled order shipped with exact tracking number', async role => {
-  api.role = role; await shipping(); fireEvent.change(field('Tracking Number'), { target: { value: 'TRACK-FIXTURE' } }); fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped', exact: true }))
+  api.role = role; await shipping(); fireEvent.change(field('Tracking Number'), { target: { value: 'TRACK-FIXTURE' } }); fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped' }))
   await waitFor(() => expect(api.ship).toHaveBeenCalledWith(71,{ tracking_number: 'TRACK-FIXTURE' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })
 it('F09-9.5-01 viewer has no shipping action while retaining readable order details', async () => {
@@ -73,7 +73,7 @@ it('F09-9.5-01 viewer has no shipping action while retaining readable order deta
   expect(within(dialog()).queryByRole('button', { name: 'Mark Shipped' })).not.toBeInTheDocument(); expect(api.ship).not.toHaveBeenCalled()
 })
 it('F09-9.5-01 cancel sends no shipping mutation and failure keeps tracking dialog available', async () => {
-  await shipping(); fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel', exact: true })); expect(api.ship).not.toHaveBeenCalled()
+  await shipping(); fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' })); expect(api.ship).not.toHaveBeenCalled()
   api.ship.mockRejectedValue(new Error('Fixture failure')); fireEvent.click(screen.getAllByTitle('Mark Shipped')[0]); fireEvent.change(field('Tracking Number'), { target: { value: 'RETAIN-ME' } }); fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped' }))
   await waitFor(() => expect(api.ship).toHaveBeenCalled()); expect(screen.getByRole('dialog', { name: 'Mark as Shipped' })).toBeInTheDocument(); expect(field('Tracking Number')).toHaveValue('RETAIN-ME')
 })
@@ -88,21 +88,21 @@ it('F09-9.5-01 pending shipping cannot submit the same shipment twice', async ()
 
 it('F09-9.5-01 a committed shipment remains closed when refreshing its details fails', async () => {
   await ready(); fireEvent.click(screen.getAllByTitle('View Details')[0]); await screen.findByRole('dialog', { name: 'Order ORDER-FIXTURE' })
-  fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped', exact: true })); await screen.findByRole('dialog', { name: 'Mark as Shipped' })
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped' })); await screen.findByRole('dialog', { name: 'Mark as Shipped' })
   api.get.mockRejectedValueOnce(new Error('Read failure after shipment'))
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Mark as Shipped' })).getByRole('button', { name: 'Mark Shipped', exact: true }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Mark as Shipped' })).getByRole('button', { name: 'Mark Shipped' }))
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
   expect(screen.queryByRole('dialog', { name: 'Mark as Shipped' })).not.toBeInTheDocument()
   expect(api.ship).toHaveBeenCalledTimes(1)
   expect(screen.queryByTitle('Mark Shipped')).not.toBeInTheDocument()
-  expect(within(screen.getByRole('dialog', { name: 'Order ORDER-FIXTURE' })).queryByRole('button', { name: 'Mark Shipped', exact: true })).not.toBeInTheDocument()
+  expect(within(screen.getByRole('dialog', { name: 'Order ORDER-FIXTURE' })).queryByRole('button', { name: 'Mark Shipped' })).not.toBeInTheDocument()
 })
 
 it('F09-9.5-01 failed list refresh preserves committed shipping status and tracking', async () => {
   await shipping(); fireEvent.change(field('Tracking Number'), { target: { value: 'COMMITTED-TRACK' } })
   api.ship.mockResolvedValueOnce({ ...order, status: 'shipped', tracking_number: 'COMMITTED-TRACK' })
   api.list.mockRejectedValueOnce(new Error('Owned list refresh failure'))
-  fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped', exact: true }))
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Mark Shipped' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mark as Shipped' })).not.toBeInTheDocument())
   expect(screen.queryByTitle('Mark Shipped')).not.toBeInTheDocument()
   expect(api.ship).toHaveBeenCalledTimes(1)

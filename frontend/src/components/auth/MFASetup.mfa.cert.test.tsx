@@ -123,6 +123,6 @@ it.each(['disable', 'regenerate'])('submits a spaced authenticator code to %s as
   if (action === 'regenerate') fireEvent.click(screen.getByText('Regenerate recovery codes'))
   fireEvent.change(screen.getByLabelText(/Enter an authenticator/), {target: {value: ' 123 456 '}})
   fireEvent.click(screen.getByRole('button', {name: action === 'disable' ? 'Disable MFA' : 'Generate new codes'}))
-  expect(calls.at(-1)?.body).toEqual({code: '123456'})
+  expect(calls[calls.length - 1]?.body).toEqual({code: '123456'})
   await screen.findByRole('alert')
 })

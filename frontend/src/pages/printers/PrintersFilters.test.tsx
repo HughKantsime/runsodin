@@ -49,7 +49,7 @@ it('shows a running Bambu printer under Printing and only the idle printer under
 })
 it('preserves card-size preference and filter choices across remount', () => {
  const view = page()
- fireEvent.click(screen.getByRole('button', { name: 'XL', exact: true }))
+ fireEvent.click(screen.getByRole('button', { name: 'XL' }))
  expect(localStorage.getItem('printerCardSize')).toBe('XL')
  fireEvent.change(screen.getByPlaceholderText('Search printers...'), { target: { value: 'Alpha' } })
  expect(sessionStorage.getItem('printers_search')).toBe('Alpha')
@@ -57,5 +57,5 @@ it('preserves card-size preference and filter choices across remount', () => {
  page()
  expect(screen.getByPlaceholderText('Search printers...')).toHaveValue('Alpha')
  expect(names()).toEqual(['Alpha'])
- expect(screen.getByRole('button', { name: 'XL', exact: true }).className).toContain('bg-[var(--brand-primary)]')
+ expect(screen.getByRole('button', { name: 'XL' }).className).toContain('bg-[var(--brand-primary)]')
 })

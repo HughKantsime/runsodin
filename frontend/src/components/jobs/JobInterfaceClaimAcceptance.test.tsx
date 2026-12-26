@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import FailureReasonModal from './FailureReasonModal'
+import type { RecentTerminalJob } from '../../types'
 import RecentlyCompleted from './RecentlyCompleted'
 import JobRow from './JobRow'
 import { EditJobModal } from './JobModals'
@@ -45,7 +46,7 @@ test('F04-4.3-03 overdue pending job row declares red warning tint',()=>{
 test.each(['completed','cancelled','failed'])('F04-4.3-03 overdue %s terminal job is not tinted as at risk',status=>{
  row({status});expect(screen.getByRole('row')).not.toHaveClass('bg-red-950/30')
 })
-const recentJobs=Array.from({length:10},(_,i)=>({id:i,item_name:`Synthetic recent ${i}`,status:i%2?'failed':'completed',actual_end:`2026-10-${String(i+1).padStart(2,'0')}T12:00:00Z`,printer_name:'Synthetic printer',model_name:null,duration_seconds:7200,fail_reason:i%2?'nozzle_clog':null,thumbnail_data:'data:image/png;base64,iVBORw0KGgo='})).reverse().slice(0,8)
+const recentJobs=Array.from({length:10},(_,i): RecentTerminalJob =>({id:i,item_name:`Synthetic recent ${i}`,status:i%2?'failed':'completed',actual_end:`2026-10-${String(i+1).padStart(2,'0')}T12:00:00Z`,printer_name:'Synthetic printer',model_name:null,duration_seconds:7200,fail_reason:i%2?'nozzle_clog':null,thumbnail_data:'data:image/png;base64,iVBORw0KGgo='})).reverse().slice(0,8)
 test('F04-4.9-01 server-projected newest eight outcomes render actual durations/failure reasons',()=>{
  render(<RecentlyCompleted jobs={recentJobs}/>)
  const names=screen.getAllByText(/^Synthetic recent/).map(n=>n.textContent)

@@ -4,6 +4,7 @@ import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { EducationUsageReport } from '../../api/reporting'
 import EducationReports from './EducationReports'
 
 const api=vi.hoisted(()=>({get:vi.fn()}))
@@ -87,7 +88,7 @@ it('exports escaped formula-safe cells and preserves incomplete metric qualifier
 
 
 it('prices users and resource groups as labeled estimates in the org currency', async () => {
-  const body = data()
+  const body: { [K in 'users' | 'by_printer' | 'by_model']: Partial<EducationUsageReport[K][number]>[] } = data()
   body.users[0] = { ...body.users[0], total_cost: 5, currency: 'EUR', unknown_cost_jobs: 1 }
   body.by_printer = [{ id: 9, name: 'Synthetic printer', available: true, total_jobs_submitted: 2, total_print_hours: 2, accuracy: 100, total_cost: 5, currency: 'EUR', unknown_cost_jobs: 0 }]
   body.by_model = [{ id: 3, name: 'Synthetic model', available: true, total_jobs_submitted: 1, total_print_hours: 2, accuracy: 100, total_cost: 3, currency: null, unknown_cost_jobs: 0 }]

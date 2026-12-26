@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { SearchResponse } from '../../api/search'
 import GlobalSearch from '../shared/GlobalSearch'
 import MobileBottomNav from '../ui/MobileBottomNav'
 import Sidebar from './Sidebar'
@@ -27,7 +28,7 @@ const printers = [
   { id: 2, name: 'Idle', gcode_state: 'IDLE', last_seen: new Date().toISOString() },
   { id: 3, name: 'Offline', gcode_state: 'OFFLINE', last_seen: new Date().toISOString() },
 ]
-const results = {
+const results: Pick<SearchResponse, 'models' | 'jobs' | 'spools' | 'printers'> = {
   models: [{ id: 11, name: 'Gear model', qr_code: 'GEAR-M' }],
   jobs: [{ id: 12, name: 'Gear job', status: 'completed' }],
   spools: [{ id: 13, name: 'Gear spool', qr_code: 'GEAR-S' }],

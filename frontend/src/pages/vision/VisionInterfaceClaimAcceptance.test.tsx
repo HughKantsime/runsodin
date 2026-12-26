@@ -46,7 +46,7 @@ test('F03-3.2-03 frame viewer overlays bbox using loaded image natural coordinat
 test.each([['Confirm Issue','confirmed'],['Dismiss','dismissed']])('F03-3.2-04 frame %s reviews exact detection and closes viewer',async(label,status)=>{
  await loaded();fireEvent.click(screen.getByRole('img',{name:'Detection thumbnail'}))
  // Dismiss also appears as an inline quick action; choose the viewer action.
- const buttons=screen.getAllByRole('button',{name:label,exact:true})
+ const buttons=screen.getAllByRole('button',{name:label})
  fireEvent.click(buttons[buttons.length-1])
  await waitFor(()=>expect(api.review).toHaveBeenCalledExactlyOnceWith(17,status))
  await waitFor(()=>expect(screen.queryByRole('img',{name:'Detection frame'})).not.toBeInTheDocument())
@@ -55,7 +55,7 @@ test('F03-3.2-04 denied review permission hides review actions while retaining v
  api.allowed=false;await loaded();fireEvent.click(screen.getByRole('img',{name:'Detection thumbnail'}))
  expect(screen.getByRole('img',{name:'Detection frame'})).toBeInTheDocument()
  expect(screen.queryByRole('button',{name:'Confirm Issue'})).not.toBeInTheDocument()
- expect(screen.queryByRole('button',{name:'Dismiss',exact:true})).not.toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Dismiss'})).not.toBeInTheDocument()
  expect(api.review).not.toHaveBeenCalled()
 })
 

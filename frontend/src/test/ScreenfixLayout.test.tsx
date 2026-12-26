@@ -193,7 +193,7 @@ it.each(['classic', 'foundry'].flatMap(family => [390, 1440].flatMap(width => [f
   '$family modal geometry matches 27d98a59 at $width (alert=$alert)', async ({ family, width, alert }) => {
   const page = await pageFor(<div className={family === 'foundry' ? 'f-page' : undefined}><Modal isOpen onClose={noop} title="Filament name" alert={alert}>Body</Modal></div>, width, family)
   try {
-    const geometry = await page.getByLabel('Close', { exact: true }).evaluate((button, sheet) => {
+    const geometry = await page.getByLabel('Close', { exact: true }).evaluate((button: HTMLButtonElement, sheet) => {
       const header = button.parentElement!
       const measure = () => {
         const origin = header.parentElement!.getBoundingClientRect()

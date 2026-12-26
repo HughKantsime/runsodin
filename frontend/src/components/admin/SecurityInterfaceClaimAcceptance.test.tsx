@@ -76,7 +76,7 @@ test('F11-11.8-04 clearing numeric quota sends null',async()=>{
 test('F12-12.7-05 group Name label is associated with its input',async()=>{
  mountGroup();await screen.findByText('Synthetic class')
  fireEvent.click(screen.getByRole('button',{name:'New Group'}))
- expect(within(screen.getByRole('dialog')).queryByRole('textbox',{name:'Name',exact:true})).toBeInTheDocument()
+ expect(within(screen.getByRole('dialog')).queryByRole('textbox',{name:'Name'})).toBeInTheDocument()
 })
 
 test('a group can be renamed when its current owner is outside the available choices',async()=>{

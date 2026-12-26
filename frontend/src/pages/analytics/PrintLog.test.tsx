@@ -8,7 +8,7 @@ const state=vi.hoisted(()=>({data:undefined as any,loading:false,error:false,ref
 vi.mock('@tanstack/react-query',()=>({useQuery:({queryKey}:any)=>queryKey[0]==='print-log'?{data:state.data,isLoading:state.loading,isError:state.error,refetch:state.refetch}:{data:[]}}))
 const originalCreate=Object.getOwnPropertyDescriptor(URL,'createObjectURL')
 const originalRevoke=Object.getOwnPropertyDescriptor(URL,'revokeObjectURL')
-const create=vi.fn(()=> 'blob:synthetic');const revoke=vi.fn()
+const create=vi.fn((_blob: Blob)=> 'blob:synthetic');const revoke=vi.fn()
 function mount(url='/print-log'){return render(<MemoryRouter initialEntries={[url]}><PrintLog/></MemoryRouter>)}
 beforeEach(()=>{state.data=undefined;state.loading=false;state.error=false;state.refetch.mockReset();create.mockClear();revoke.mockClear();Object.defineProperty(URL,'createObjectURL',{configurable:true,value:create});Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:revoke})})
 afterEach(()=>{cleanup();vi.restoreAllMocks();if(originalCreate)Object.defineProperty(URL,'createObjectURL',originalCreate);else delete (URL as any).createObjectURL;if(originalRevoke)Object.defineProperty(URL,'revokeObjectURL',originalRevoke);else delete (URL as any).revokeObjectURL})
