@@ -13,10 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 CODE = """
 import importlib, pkgutil, sys
 import modules.printers.adapters as package
-for info in pkgutil.iter_modules(package.__path__):
-    importlib.import_module("modules.printers.adapters." + info.name)
+for info in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
+    importlib.import_module(info.name)
 import modules.printers.services
-assert "core.auth" not in sys.modules, "an adapter or the printer services module imports core.auth"
+if "core.auth" in sys.modules:
+    sys.exit("an adapter or the printer services module imports core.auth")
 """
 
 
