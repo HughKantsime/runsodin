@@ -171,10 +171,10 @@ class PrinterVisionThread(threading.Thread):
             for history in self._history.values():
                 history.clear()
         self.current_layer = layer
-        self.print_job_id = job_id
         if job_changed:
-            # A picture already in flight can only append to the old job's window.
+            # A capture that sees the new job ID must also see its new timing window.
             self.detection_times_ms = deque(maxlen=50)
+        self.print_job_id = job_id
         if gcode_state != self.gcode_state:
             for history in self._history.values():
                 history.clear()

@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Settings, Vigil now shows how long detection takes per picture on your server, and marks a printer when detection is slower than its capture interval.
+- Settings, Vigil now shows how long detection takes per picture on your server, and marks a printer when detection takes more than half its capture interval.
 - Vigil no longer counts a repeated camera picture as a new look at the print. If a camera keeps sending the same picture, ODIN alerts you that Vigil is not watching the print.
 - A printer that refuses ODIN's access code or API key, or has no free connection for ODIN, now shows why on its card and detail page instead of only Offline.
 - When time-of-day electricity prices are set, the job editor can find the cheapest time to start a waiting job and set it as the job’s “Not before” time. The planner still decides the actual start.

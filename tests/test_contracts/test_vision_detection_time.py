@@ -58,6 +58,23 @@ def test_last_fifty_pictures_belong_to_one_job(vision, monkeypatch):
     assert not thread.detection_times_ms
 
 
+def test_job_change_installs_empty_window_before_new_job_id(vision, monkeypatch):
+    thread, _, _ = vision
+    thread.detection_times_ms.append(125)
+    installed = []
+    original_setattr = type(thread).__setattr__
+
+    def record_window(self, name, value):
+        original_setattr(self, name, value)
+        if self is thread and name == 'detection_times_ms':
+            installed.append((self.print_job_id, list(value)))
+
+    monkeypatch.setattr(type(thread), '__setattr__', record_window)
+    thread.update_layer(1, 24, 'RUNNING')
+    assert installed == [(23, [])]
+    assert thread.print_job_id == 24
+
+
 def test_job_change_during_detection_does_not_seed_next_window(vision, monkeypatch):
     thread, _, _ = vision
     monkeypatch.setattr(thread, '_on_detection', lambda *args: thread.update_layer(1, 24, 'RUNNING'))

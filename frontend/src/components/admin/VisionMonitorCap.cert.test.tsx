@@ -20,7 +20,7 @@ it('shows the server time and warns only on the slow printer, then hides both wh
   const south = await screen.findByText('South')
   expect(screen.getByText('Detection takes about 125 ms per picture on this server.')).toBeInTheDocument()
   const warning = screen.getByRole('alert')
-  expect(warning).toHaveTextContent("Detection is slower than this printer's capture interval on this server. Raise the interval or watch fewer printers.")
+  expect(warning).toHaveTextContent("Detection takes more than half of this printer's capture interval on this server. Raise the interval or watch fewer printers.")
   expect(south.closest('div.rounded-md')).toContainElement(warning)
   panel.unmount()
 
