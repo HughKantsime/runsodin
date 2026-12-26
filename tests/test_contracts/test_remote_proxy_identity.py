@@ -108,7 +108,10 @@ def test_hostname_proxy_resolution_cache_recreation_and_failure(monkeypatch, kin
         await check("172.20.0.5")
         assert len(calls) == 4
 
-    asyncio.run(scenario())
+    # The loop methods this test replaces are only honoured by the standard loop: a test that started
+    # uvicorn earlier in this process leaves uvloop as the default.
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(scenario())
 
 
 @pytest.mark.parametrize("failure", ["unresolvable", "empty", "timeout"])

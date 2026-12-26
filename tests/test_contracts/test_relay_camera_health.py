@@ -143,7 +143,10 @@ def test_cache_lifetime_and_idle_removal(monkeypatch):
         await asyncio.sleep(0.001)  # Let the worker evict it without another request.
         assert not relay._cache
 
-    asyncio.run(run())
+    # The patched clock only drives the standard loop's timers: a test that started uvicorn earlier
+    # in this process leaves uvloop as the default, whose timers ignore loop.time.
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(run())
 
 
 def test_changed_source_bypasses_cached_result(monkeypatch):
