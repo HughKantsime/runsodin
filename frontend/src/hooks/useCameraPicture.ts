@@ -50,10 +50,12 @@ export function usePictureAge(target: RefObject<Element | null>, enabled: boolea
 export type FallbackState = { transport: 'mjpeg' | 'snapshot'; live: boolean; loaded: boolean; failed: boolean }
 const initialFallback: FallbackState = { transport: 'mjpeg', live: false, loaded: false, failed: false }
 type CameraHealth = 'ok' | 'no_picture' | 'blocked' | 'unreachable' | 'unknown'
+type HealthReport = { state: CameraHealth; hint?: 'access_code' | 'liveview' }
+const unknownHealth: HealthReport = { state: 'unknown' }
 
 function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
   const [pollingId, setPollingId] = useState<number | null>(null)
-  const [health, setHealth] = useState<CameraHealth>('unknown')
+  const [health, setHealth] = useState(unknownHealth)
   // Once started, keep the same cadence across transport changes and automatic retries.
   useEffect(() => {
     if (!waiting) { setPollingId(null); return }
@@ -66,7 +68,7 @@ function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
 
   const polling = waiting && pollingId === cameraId
   useEffect(() => {
-    setHealth('unknown')
+    setHealth(unknownHealth)
     if (!polling) return
     let controller: AbortController | undefined
     let timer: ReturnType<typeof setInterval>
@@ -77,14 +79,15 @@ function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
       const { signal } = controller
       deadline = setTimeout(() => {
         controller?.abort()
-        setHealth('unknown')
+        setHealth(unknownHealth)
       }, 8000)
       try {
         const response = await fetch(`/api/cameras/${cameraId}/health`, { credentials: 'include', signal })
-        const state = response.ok ? (await response.json()).state : 'unknown'
-        if (!signal.aborted) setHealth(['ok', 'no_picture', 'blocked', 'unreachable'].includes(state) ? state : 'unknown')
+        const { state, hint } = response.ok ? await response.json() : unknownHealth
+        if (!signal.aborted) setHealth(['ok', 'no_picture', 'blocked', 'unreachable'].includes(state)
+          ? { state, hint } : unknownHealth)
       } catch {
-        if (!signal.aborted) setHealth('unknown')
+        if (!signal.aborted) setHealth(unknownHealth)
       } finally {
         clearTimeout(deadline)
         controller = undefined
@@ -105,7 +108,7 @@ function useCameraHealth(cameraId: number, waiting: boolean, failed: boolean) {
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [cameraId, polling])
-  return polling ? health : 'unknown'
+  return polling ? health : unknownHealth
 }
 
 export default function useCameraPicture(cameraId: number, options?: Parameters<typeof useWebRTC>[1]) {
@@ -138,8 +141,13 @@ export default function useCameraPicture(cameraId: number, options?: Parameters<
   const image = current ? picture.image : initialFallback
   const failed = current && (fallback ? image.failed : status === 'error' || status === 'disconnected')
   const showing = current && (fallback ? image.loaded : status === 'live')
-  const health = useCameraHealth(cameraId, !!cameraId && options?.enabled !== false && !showing, failed)
-  const noPicture = health === 'no_picture' ? t('camera.no_picture') + ' ' + t('camera.no_picture_code_hint') : null
+  const { state: health, hint } = useCameraHealth(cameraId, !!cameraId && options?.enabled !== false && !showing, failed)
+  let noPicture = null
+  if (health === 'no_picture') {
+    noPicture = t('camera.no_picture')
+    if (hint === 'access_code' || hint === 'liveview') noPicture += ' ' + t('camera.no_picture_code_hint')
+    if (hint === 'liveview') noPicture += ' ' + t('camera.no_picture_liveview_hint')
+  }
   const fallbackProps = { cameraId, active: !!fallback, onState, noPicture }
   return { ...stream, stalled: fallback ? null : stalled, health, noPicture, fallbackProps, image, failed }
 }

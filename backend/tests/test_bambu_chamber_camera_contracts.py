@@ -195,7 +195,7 @@ def test_camera_health_bad_data_and_database_error(camera_db, monkeypatch, caplo
     assert caplog.records and "test detail" not in caplog.text
 
 
-def test_camera_health_local_only(cert_client, camera_db, monkeypatch):
+def test_chamber_camera_health_local_only(cert_client, camera_db, monkeypatch):
     from core import printer_camera_health as health, webhook_utils
     from modules.printers import camera_routes
 
@@ -214,8 +214,8 @@ def test_camera_health_local_only(cert_client, camera_db, monkeypatch):
         assert response.status_code == 200
         return response.json()
 
-    assert get() == {"state": "no_picture"}
-    for change in ["camera_enabled=0", "camera_enabled=1,model='X1C'",
+    assert get() == {"state": "no_picture", "hint": "access_code"}
+    for change in ["camera_enabled=0", "camera_enabled=1,model='unknown'",
                    "model='P1S',camera_url='http://192.0.2.9/image'"]:
         camera_db.execute(text(f"UPDATE printers SET {change} WHERE id=9"))
         camera_db.commit()

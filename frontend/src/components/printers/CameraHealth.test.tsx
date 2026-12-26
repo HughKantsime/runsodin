@@ -14,15 +14,18 @@ const camera = { id: 9, name: 'Synthetic', camera_enabled: true, camera_url: 'au
 const stream = vi.hoisted(() => ({ status: 'mjpeg', fallback: true, videoRef: { current: null }, retry: vi.fn() }))
 vi.mock('../../hooks/useWebRTC', () => ({ default: () => stream }))
 vi.mock('../../hooks/useCameraList', () => ({ default: () => ({ ready: true, data: [camera] }) }))
-const message = "ODIN reached the camera, but it sent no picture. Check the printer's access code under Edit Printer."
+const base = 'ODIN reached the camera, but it sent no picture.'
+const message = base + " Check the printer's access code under Edit Printer."
 const snapshots = 'Camera snapshots unavailable. Check the camera connection.'
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 let state: string
+let hint: string | undefined
 let client: QueryClient
 const health = vi.fn()
 beforeEach(() => {
   vi.useFakeTimers()
   state = 'no_picture'
+  hint = 'access_code'
   stream.status = 'mjpeg'
   stream.fallback = true
   client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
@@ -32,7 +35,7 @@ beforeEach(() => {
   health.mockClear()
   vi.stubGlobal('fetch', vi.fn(async url => {
     if (String(url).endsWith('/health')) health(url)
-    return { ok: true, json: async () => ({ state }) }
+    return { ok: true, json: async () => ({ state, hint }) }
   }))
 })
 afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -75,6 +78,21 @@ test.each([
   const calls = health.mock.calls.length
   await advance(20000)
   expect(health).toHaveBeenCalledTimes(calls)
+})
+
+test('the fallback shows only the advice for this camera', async () => {
+  hint = undefined
+  show(<CameraFeed camera={camera} />)
+  fireEvent.error(document.querySelector('img')!)
+  fireEvent.error(document.querySelector('img')!)
+  await advance(0)
+  expect(screen.getByText(base)).toBeVisible()
+  hint = 'liveview'
+  await advance(10000)
+  expect(screen.getByText(message + ' Also check on the printer that live view over the local network is switched on.')).toBeVisible()
+  hint = 'access_code'
+  await advance(10000)
+  expect(screen.getByText(message)).toBeVisible()
 })
 
 test('a loaded MJPEG stops health until the picture is lost', async () => {

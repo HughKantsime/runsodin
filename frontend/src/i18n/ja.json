@@ -1595,6 +1595,7 @@
   "camera.stream": "ライブ映像（MJPEG）に接続中…",
   "camera.no_picture": "ODIN はカメラに接続できましたが、映像が届きませんでした。",
   "camera.no_picture_code_hint": "「プリンターを編集」でプリンターのアクセスコードを確認してください。",
+  "camera.no_picture_liveview_hint": "プリンターで、ローカルネットワーク経由のライブ表示がオンになっていることも確認してください。",
   "camera.no_images": "静止画を取得できません。カメラの接続を確認してください。",
   "camera.fallback": "この接続ではライブ映像を利用できません。5秒ごとに静止画を表示します。",
   "badge.active": "稼働中",
