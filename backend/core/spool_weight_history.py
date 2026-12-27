@@ -44,3 +44,25 @@ def record_bound_runout(conn, printer_id, slot):
         ) IS DISTINCT FROM 'runout'""", (row[0], printer_id, row[0]))
     if inserted.rowcount:
         _prune(qmark_runner(conn), row[0])
+
+
+def ams_balance_at_start(run, spool_id, printer_id, started_at):
+    """Use the last reading through the UTC start, or the first later one if history is short."""
+    from core.db_compat import as_utc_datetime
+
+    rows = run("""SELECT recorded_at,grams FROM spool_weight_readings
+        WHERE spool_id=:spool AND printer_id=:printer AND kind='ams' ORDER BY id""",
+        dict(spool=spool_id, printer=printer_id)).fetchall()
+    before = after = None
+    for recorded_at, grams in rows:
+        try:
+            at = as_utc_datetime(recorded_at)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if at <= started_at:
+            if before is None or at >= before[0]:
+                before = (at, grams)
+        elif after is None or at < after[0]:
+            after = (at, grams)
+    reading = before or after
+    return reading[1] if reading else None

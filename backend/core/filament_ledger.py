@@ -16,6 +16,7 @@ from typing import Mapping, Optional
 from uuid import uuid4
 
 from core.spool_weight_changes import spool_weight_savepoint, weight_changed
+from core.spool_weight_history import ams_balance_at_start
 from core.spool_seals import break_spool_seal
 from core.system_config_values import config_text
 from core.spoolman_settings import queue_spoolman_usage
@@ -365,9 +366,22 @@ def _lock_spools(run, spool_ids) -> set:
             if getattr(run("UPDATE spools SET id = id WHERE id = :id", {"id": spool_id}), "rowcount", 0) == 1}
 
 
-def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_unknown_balance=False):
+def _measured_print_start(started_at, measured_at):
+    """Keep microseconds here, even when the print started on a whole second."""
+    from core.db_compat import as_utc_datetime
+    try:
+        start = as_utc_datetime(started_at)
+        return start if as_utc_datetime(measured_at) >= start else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_unknown_balance=False,
+            print_start=None):
     """Read and decrement one locked spool. Confirmed usage may retain an unknown balance."""
-    row = run("SELECT remaining_weight_g, spoolman_spool_id FROM spools WHERE id = :id", {"id": spool_id}).fetchone()
+    row = run("""SELECT remaining_weight_g, spoolman_spool_id, remaining_measured_g,
+        remaining_measured_printer_id, remaining_measured_at FROM spools WHERE id = :id""",
+        {"id": spool_id}).fetchone()
     before = row[0] if row else None
     try:
         invalid_balance = before is not None and not math.isfinite(float(before))
@@ -378,8 +392,17 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
     before = float(before) if before is not None else None
     remaining, shortfall = None, 0
     if before is not None:
-        net = Decimal(str(before)) - Decimal(str(grams))
-        remaining, shortfall = float(max(0, net)), float(max(0, -net))
+        # An unchanged AMS balance may already reflect part or all of this print.
+        basis = before
+        measured_g, measured_printer, measured_at = row[2:]
+        if print_start is not None and before == measured_g and print_start[0] == measured_printer:
+            start = _measured_print_start(print_start[1], measured_at)
+            if start is not None:
+                initial = ams_balance_at_start(run, spool_id, measured_printer, start)
+                if initial is not None and initial > before:
+                    basis = initial
+        net = Decimal(str(basis)) - Decimal(str(grams))
+        remaining, shortfall = max(0.0, min(before, float(net))), float(max(0, -net))
         run("UPDATE spools SET remaining_weight_g = :g WHERE id = :id", {"g": remaining, "id": spool_id})
     at = _now()
     # Freeze attribution at charge time. A later job reassignment must not move its grams.
@@ -593,7 +616,8 @@ def record_print_usage(run, print_job_id, *, source, grams_by_spool, allow_unkno
     if source not in SOURCES:
         raise ValueError('Unknown filament ledger source')
     from core.interfaces.filament_ownership import uses_external_filament_accounting
-    physical = run('SELECT scheduled_job_id,printer_id FROM print_jobs WHERE id=:id', {'id': print_job_id}).fetchone()
+    physical = run('SELECT scheduled_job_id,printer_id,started_at FROM print_jobs WHERE id=:id',
+                   {'id': print_job_id}).fetchone()
     if physical is None:
         return LedgerResult('nothing_deducted', 'missing_physical_print')
     if uses_external_filament_accounting(physical[1]):
@@ -621,7 +645,8 @@ def record_print_usage(run, print_job_id, *, source, grams_by_spool, allow_unkno
             if spool not in locked:
                 continue
             entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id, source=source,
-                            notes=f'auto:{source}: {notes}'[:NOTES_MAX], allow_unknown_balance=allow_unknown_balance)
+                            notes=f'auto:{source}: {notes}'[:NOTES_MAX], allow_unknown_balance=allow_unknown_balance,
+                            print_start=(physical[1], physical[2]))
             if entry is None:
                 continue
             row = dict(usage_id=entry.pop('_usage_id'), used_at=entry.pop('_used_at'), spool_id=spool, grams=grams)
