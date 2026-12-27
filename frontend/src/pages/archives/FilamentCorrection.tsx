@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { archives } from '../../api'
 import { Button } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
-import { requestMessage } from '../../i18n/requestError'
+import { reasonText, refusalMessage, refusalText } from '../../i18n/accountingCause'
 import type { Archive } from '../../types'
 import { formatDate } from '../../utils/shared'
 
@@ -25,7 +25,8 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
   const lines = preview.data?.spools ?? []
   const corrected = lines.filter(line => line.correction)
   const editable = lines.filter(line => line.can_correct)
-  const undoReason = corrected.find(line => line.correction?.undo_reason)?.correction?.undo_reason
+  const blocked = corrected.find(line => line.correction?.undo_reason)?.correction
+  const undoReason = blocked?.undo_reason && refusalText(t, blocked.undo_reason_text, blocked.undo_reason_params, blocked.undo_reason)
   const formatGrams = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2, useGrouping: false }).format
   const formatLimit = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 6, useGrouping: false }).format
   const errors: Record<number, string> = {}
@@ -65,7 +66,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
         .map(key => client.invalidateQueries({ queryKey: [key] })))
       onRefresh(await archives.get(id))
     } catch (err) {
-      setError(saved || !(err instanceof Error) ? t('archive.reload_this_print_before_trying_again') : requestMessage(err, t))
+      setError(saved || !(err instanceof Error) ? t('archive.reload_this_print_before_trying_again') : refusalMessage(err, t))
     } finally {
       await preview.refetch()
       setBusy(false)
@@ -91,7 +92,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
         <Button className={action} variant="secondary" disabled={busy || preview.isFetching || preview.isError} onClick={() => save(true)}>{t('piece.undo')}</Button>}
     </> : !editable.length ? lines.map(line => <div key={line.spool_id}>
       <p className="font-medium">{t('archive.correction_spool', { spool_id: line.spool_id })}</p>
-      <p>{line.reason || preview.data?.reason}</p>
+      <p>{reasonText(t, line) || reasonText(t, preview.data)}</p>
     </div>) : !editing ?
       <Button className={action} variant="secondary" disabled={busy || preview.isFetching} onClick={() => setEditing(true)}>{t('archive.correct_filament')}</Button> :
       <form className="min-w-0 space-y-3 rounded-md border border-[var(--brand-card-border)] p-3"
@@ -105,7 +106,7 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
             <input className={field} inputMode="decimal" disabled={busy} value={grams[line.spool_id] ?? ''}
               aria-invalid={!!errors[line.spool_id]} aria-describedby={errors[line.spool_id] ? `grams-${id}-${line.spool_id}` : undefined}
               onChange={event => setGrams({ ...grams, [line.spool_id]: event.target.value })} />
-          </label> : <p>{line.reason}</p>}
+          </label> : <p>{reasonText(t, line)}</p>}
           {errors[line.spool_id] && <p role="alert" id={`grams-${id}-${line.spool_id}`}>{errors[line.spool_id]}</p>}
         </div>)}
         {lines.every(line => line.can_correct && line.minimum_g === 0) && <Button type="button" variant="secondary" className={action} disabled={busy}

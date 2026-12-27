@@ -15,6 +15,7 @@ from core.filament_ledger import InvalidSettlementEvidence
 from core.rbac import require_action, require_role, require_scope
 from core.order_production import ProductionLinkageChanged
 from modules.archives.access import archive_visibility
+from modules.archives.refusal_texts import sentence, shared_sentence
 from modules.archives.filament_settlement import Settlement, archive_row, settle
 from modules.archives.archive_queries import ARCHIVE_PRINTER_NAME
 from modules.archives.settlement_data import preview, archive_batch, queue_rows, not_settleable
@@ -28,7 +29,7 @@ class SettlementRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
-                raise HTTPException(422, dict(code='invalid_request', message='Check the spool and manual-use selections. Grams must be numbers greater than zero and at most 10000; each selection must be unique and within the allowed limit.')) from exc
+                raise HTTPException(422, dict(code='invalid_request', **sentence('invalid_settlement'))) from exc
         return handle
 
 
@@ -148,19 +149,19 @@ def settle_filament(archive_id: int, body: Settlement,
         return result
     except ProductionLinkageChanged:
         db.rollback()
-        raise HTTPException(409, dict(code='linkage_changed', message='The job linked to this print changed. Refresh and try again.')) from None
+        raise HTTPException(409, dict(code='linkage_changed', **sentence('linkage_changed'))) from None
     except InvalidSettlementEvidence as exc:
         db.rollback()
-        raise HTTPException(409, dict(code='unreadable_usage', message=str(exc))) from None
+        raise HTTPException(409, dict(code='unreadable_usage', **shared_sentence(str(exc)))) from None
     except OperationalError as exc:
         db.rollback()
         if getattr(exc.orig, 'sqlstate', None) in ('55P03', '40P01') or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517):
-            raise HTTPException(409, dict(code='busy', message='Filament records are busy. Refresh and try again.')) from None
+            raise HTTPException(409, dict(code='busy', **sentence('busy'))) from None
         raise
     except HTTPException as exc:
         db.rollback()
         if exc.status_code in (404, 409, 422) and not isinstance(exc.detail, dict):
-            exc.detail = dict(code='settlement_refused', message=exc.detail)
+            exc.detail = dict(code='settlement_refused', **shared_sentence(exc.detail))
         raise
     except Exception:
         db.rollback()

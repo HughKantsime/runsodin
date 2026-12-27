@@ -2,8 +2,9 @@ import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
-import { badgeText, causeText } from './accountingCause'
+import { badgeText, causeText, refusalText } from './accountingCause'
 import badges from '../../../tests/fixtures/accounting_badges.json'
+import refusals from '../../../tests/fixtures/filament_refusals.json'
 import causes from '../../../tests/fixtures/accounting_causes.json'
 import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLabel } from '../components/orders/orderValues'
 import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
@@ -28,9 +29,32 @@ const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? [
 // Capture dynamic translation calls for the usage check below.
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
+const refusalKeys = Object.keys(refusals).map(text => refusalText(keyOnly, text, {}, ''))
 const badgeKeys = Object.entries(badges).map(([text, label]) => badgeText(keyOnly, text, label))
 const causeKeys = Object.entries(causes).flatMap(([text, pair]) =>
   Object.values(causeText(keyOnly, { text, ...pair })))
+
+it('matches every filament refusal and its parameters to the server', () => {
+  for (const [text, { template, params }] of Object.entries(refusals)) {
+    const key = `archive.refusal.${text}`
+    expect(en[key], key).toBe(template)
+    for (const catalog of Object.values(catalogs)) {
+      expect(catalog[key], key).toBeTruthy()
+      expect(placeholders(catalog[key]), key).toEqual(params.map(name => `{${name}}`))
+    }
+  }
+})
+
+it('keeps button names in filament instructions consistent with each screen', () => {
+  for (const catalog of Object.values(catalogs)) {
+    for (const [text, label] of [
+      ['reconciliation_required', 'archive.another_roll_took_over'], ['reconciliation_required', 'archive.keep_as_recorded'],
+      ['already_deducted', 'archive.keep_the_existing_deduction'], ['deduction_evidence', 'archive.keep_the_existing_deduction'],
+      ['remove_entries', 'archive.deduct_filament'], ['lower_only', 'spools.use'],
+      ...['unknown_print_time', 'unknown_balance_time', 'spool_added', 'balance_set_after_print'].map(text => [text, 'archive.no_further_deduction']),
+    ]) expect(catalog[`archive.refusal.${text}`]).toContain(catalog[label])
+  }
+})
 
 it('matches each archive badge to the server verbatim', () => {
   for (const [text, label] of Object.entries(badges)) {
@@ -291,7 +315,7 @@ it('keeps translated labels out of stored values, identifiers and comparisons', 
 })
 
 it('resolves all literal translation calls and uses every new key', () => {
-  const used = new Set([...stageKeys, ...causeKeys, ...badgeKeys])
+  const used = new Set([...stageKeys, ...causeKeys, ...badgeKeys, ...refusalKeys])
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue

@@ -1,0 +1,347 @@
+{
+  "imported": {
+    "template": "Imported history has no print to settle.",
+    "params": []
+  },
+  "education": {
+    "template": "This print belongs to an Education submission. Its filament is not settled here.",
+    "params": []
+  },
+  "unreadable_start": {
+    "template": "This print's start records cannot be read. An administrator must review them before its filament can be settled.",
+    "params": []
+  },
+  "missing_print": {
+    "template": "This archive has no physical print record. An administrator must review it before its filament can be settled.",
+    "params": []
+  },
+  "records_disagree": {
+    "template": "This print's job, file or organisation records disagree. An administrator must review it before its filament can be settled.",
+    "params": []
+  },
+  "hidden_usage": {
+    "template": "Part of this print's filament is on a spool you cannot see. Someone with access to it must settle this print.",
+    "params": []
+  },
+  "not_unresolved": {
+    "template": "This print's filament is already settled. Nothing was changed.",
+    "params": []
+  },
+  "reconciliation_required": {
+    "template": "The spool had less filament than this print used. Open the print and choose Another roll took over or Keep as recorded.",
+    "params": []
+  },
+  "invalid_settlement": {
+    "template": "Check the spool and manual-use selections. Grams must be numbers greater than zero and at most 10000; each selection must be unique and within the allowed limit.",
+    "params": []
+  },
+  "already_deducted": {
+    "template": "Filament for this print was already deducted. Choose 'Keep the existing deduction' to close it.",
+    "params": []
+  },
+  "deduction_evidence": {
+    "template": "Filament for this print was already deducted ({grams} g, {used_at}). Choose 'Keep the existing deduction' to close it.",
+    "params": [
+      "grams",
+      "used_at"
+    ]
+  },
+  "no_existing": {
+    "template": "No existing deduction was found. Name a spool or choose a reason for no deduction.",
+    "params": []
+  },
+  "unknown_manual_usage": {
+    "template": "A selected manual-use row is no longer available for this print. Reload the print and review its manual use again.",
+    "params": []
+  },
+  "manual_usage_unreviewed": {
+    "template": "Manual use was recorded against this job. Say for each row whether it was this print's filament.",
+    "params": []
+  },
+  "remove_entries": {
+    "template": "Remove the spool entries to choose no further deduction, or choose Deduct filament.",
+    "params": []
+  },
+  "choose_spool": {
+    "template": "Name at least one spool, or choose a reason for no deduction",
+    "params": []
+  },
+  "confirm_balances": {
+    "template": "Only confirm balances for the spools used by this print",
+    "params": []
+  },
+  "inaccessible_spool": {
+    "template": "This spool is not available for this print. Choose a spool in the same organisation that you can access.",
+    "params": []
+  },
+  "manual_total": {
+    "template": "Name the spool and total grams for every manual use counted for this print",
+    "params": []
+  },
+  "manual_usage_exceeds": {
+    "template": "The manual use you counted already took more from spool {spool_id} than this print used. Untick a row or correct the grams.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "unknown_print_time": {
+    "template": "Spool {spool_id}: The print time is unknown, so ODIN cannot tell whether its balance already includes this use. Choose 'No further deduction', or confirm you want to deduct anyway.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "unknown_balance_time": {
+    "template": "Spool {spool_id}: The balance time cannot be read, so ODIN cannot tell whether its balance already includes this use. Choose 'No further deduction', or confirm you want to deduct anyway.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "spool_added": {
+    "template": "Spool {spool_id}: This spool was added after this print ended. Choose 'No further deduction', or confirm you want to deduct anyway.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "balance_set_after_print": {
+    "template": "Spool {spool_id}: Its balance was set during or after this print and may already include this use. Choose 'No further deduction', or confirm you want to deduct anyway.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "linkage_changed": {
+    "template": "The job linked to this print changed. Refresh and try again.",
+    "params": []
+  },
+  "busy": {
+    "template": "Filament records are busy. Refresh and try again.",
+    "params": []
+  },
+  "print_changed": {
+    "template": "The print changed. Reload it and try again.",
+    "params": []
+  },
+  "not_flagged": {
+    "template": "This print is not waiting for a spool balance review. Nothing was changed.",
+    "params": []
+  },
+  "unreadable_usage": {
+    "template": "The recorded filament use could not be read.",
+    "params": []
+  },
+  "no_shortfall": {
+    "template": "This spool has no shortfall recorded for this print.",
+    "params": []
+  },
+  "spool_unavailable": {
+    "template": "Choose another spool.",
+    "params": []
+  },
+  "spool_in_print": {
+    "template": "This spool already has filament recorded for this print.",
+    "params": []
+  },
+  "corrected": {
+    "template": "Undo the correction on this print first.",
+    "params": []
+  },
+  "no_deduction": {
+    "template": "The deduction recorded for this spool could not be found.",
+    "params": []
+  },
+  "unknown_balance": {
+    "template": "Weigh this spool first, then try again.",
+    "params": []
+  },
+  "invalid_correction": {
+    "template": "Choose each spool once, enter zero or a positive number of grams and add a note of up to 1000 characters.",
+    "params": []
+  },
+  "shortfall": {
+    "template": "This spool ran out during the print, so ODIN does not know how much it really gave.",
+    "params": []
+  },
+  "settle_first": {
+    "template": "Nothing was taken from a spool for this print yet. Settle its filament first.",
+    "params": []
+  },
+  "recorded_only": {
+    "template": "Only prints with recorded filament use can be corrected.",
+    "params": []
+  },
+  "printer_changed": {
+    "template": "The printer on this record has changed.",
+    "params": []
+  },
+  "delivered": {
+    "template": "The delivered record for this job is locked.",
+    "params": []
+  },
+  "spool_not_found": {
+    "template": "Spool not found.",
+    "params": []
+  },
+  "no_automatic": {
+    "template": "There is no automatic deduction for this spool on this print.",
+    "params": []
+  },
+  "nothing_deducted": {
+    "template": "No filament was deducted from this spool.",
+    "params": []
+  },
+  "unused_spool": {
+    "template": "Choose a spool that was used for this print.",
+    "params": []
+  },
+  "correction_changed": {
+    "template": "The correction changed. Reload this print and try again.",
+    "params": []
+  },
+  "manual_floor": {
+    "template": "{grams} g of this print's use was entered by hand on the spool and cannot be lowered here.",
+    "params": [
+      "grams"
+    ]
+  },
+  "duplicate_usage": {
+    "template": "This print has different filament records with the same number. An administrator must review them before its filament can be settled.",
+    "params": []
+  },
+  "missing_usage": {
+    "template": "A selected filament record is no longer available. Reload the print and review its filament use.",
+    "params": []
+  },
+  "claimed_usage": {
+    "template": "This filament use already belongs to another print. Reload the print and review its filament use.",
+    "params": []
+  },
+  "backfill_claimed": {
+    "template": "Filament use belongs to another print",
+    "params": []
+  },
+  "missing_spool": {
+    "template": "A selected spool is no longer available. Reload the print and choose a spool.",
+    "params": []
+  },
+  "invalid_balance": {
+    "template": "Spool {spool_id} has an invalid balance. Correct or weigh the spool, then try again.",
+    "params": [
+      "spool_id"
+    ]
+  },
+  "standing": {
+    "template": "A correction already stands for this print. Undo it first.",
+    "params": []
+  },
+  "lower_only": {
+    "template": "ODIN can only lower a recorded amount here. To record extra use, use 'Use filament' on the spool.",
+    "params": []
+  },
+  "unavailable": {
+    "template": "This spool was archived, merged or deleted.",
+    "params": []
+  },
+  "spoolman": {
+    "template": "Stock for this spool is kept in Spoolman.",
+    "params": []
+  },
+  "deduction_only": {
+    "template": "Only a deduction recorded for this print can be corrected.",
+    "params": []
+  },
+  "undo_stock": {
+    "template": "There is not enough filament left on this spool to undo the correction.",
+    "params": []
+  },
+  "no_correction": {
+    "template": "There is no correction to undo.",
+    "params": []
+  },
+  "deduction_changed": {
+    "template": "The deduction changed since it was corrected.",
+    "params": []
+  },
+  "balance_unchanged": {
+    "template": "The correction left the balance unchanged.",
+    "params": []
+  },
+  "balance_unknown": {
+    "template": "The spool balance is unknown.",
+    "params": []
+  },
+  "newer_balance": {
+    "template": "A newer balance was kept.",
+    "params": []
+  },
+  "balance_updated": {
+    "template": "The spool balance was updated.",
+    "params": []
+  },
+  "external": {
+    "template": "Filament data for this printer is managed by Filament Ledger",
+    "params": []
+  },
+  "archive_not_found": {
+    "template": "Archive not found",
+    "params": []
+  },
+  "print_not_found": {
+    "template": "Print not found",
+    "params": []
+  },
+  "education_workflow": {
+    "template": "This print must be managed through its Education workflow.",
+    "params": []
+  },
+  "education_job": {
+    "template": "This job belongs to Education. Use the Education workflow; an unresolved printer command must be reconciled before further action.",
+    "params": []
+  },
+  "education_unavailable": {
+    "template": "Education policy unavailable",
+    "params": []
+  },
+  "finish_print": {
+    "template": "Finish this print before correcting its filament.",
+    "params": []
+  },
+  "missing_archive": {
+    "template": "This print has no archive yet. Try again after its archive is recorded.",
+    "params": []
+  },
+  "archive_disagrees": {
+    "template": "The print and its archive disagree. Resolve their history before making a correction.",
+    "params": []
+  },
+  "print_confirmation": {
+    "template": "Resolve the open print confirmation on this printer first.",
+    "params": []
+  },
+  "printer_start": {
+    "template": "Resolve the pending print start on this printer first.",
+    "params": []
+  },
+  "job_start": {
+    "template": "Resolve the pending print start for this job first.",
+    "params": []
+  },
+  "finish_job": {
+    "template": "Finish or resolve the linked job before correcting this print.",
+    "params": []
+  },
+  "print_linkage": {
+    "template": "The print linkage changed. Reload before correcting this print.",
+    "params": []
+  },
+  "order_missing": {
+    "template": "Production order no longer exists",
+    "params": []
+  },
+  "order_unavailable": {
+    "template": "Order production service unavailable",
+    "params": []
+  },
+  "unscoped_job": {
+    "template": "This job belongs to no organization. Ask a platform administrator to change it.",
+    "params": []
+  }
+}

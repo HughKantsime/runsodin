@@ -11,6 +11,7 @@ from core.tenancy_mode import install_has_organizations
 from core.print_attempts import sqlalchemy_runner, moment
 from core.system_config_values import config_text
 from .accounting_causes import describe
+from .refusal_texts import fields, sentence, shared_sentence
 
 
 def decoded(value, fallback):
@@ -32,19 +33,19 @@ def physical_print(db, archive):
 
 def not_settleable(db, archive, physical, has_org=None):
     if archive.get('ownership_source') == 'project_import' or archive.get('accounting_reason') == 'project_import':
-        return 'Imported history has no print to settle.'
+        return sentence('imported')
     snapshot = decoded(physical['spool_snapshot'], {}) if physical else {}
     owner = snapshot.get('content_owner')
     if (archive.get('education_submission_id') is not None
             or isinstance(owner, dict) and owner.get('education_submission_id') is not None):
-        return 'This print belongs to an Education submission. Its filament is not settled here.'
+        return sentence('education')
     if physical and malformed_snapshot(snapshot):
-        return "This print's start records cannot be read. An administrator must review them before its filament can be settled."
+        return sentence('unreadable_start')
     if not physical:
-        return 'This archive has no physical print record. An administrator must review it before its filament can be settled.'
+        return sentence('missing_print')
     if archive.get('ownership_state') == 'known' or not (install_has_organizations(db) if has_org is None else has_org):
         return None
-    return "This print's job, file or organisation records disagree. An administrator must review it before its filament can be settled."
+    return sentence('records_disagree')
 
 
 def malformed_snapshot(snapshot):
@@ -58,19 +59,16 @@ def malformed_snapshot(snapshot):
     return False
 
 
-HIDDEN_USAGE = "Part of this print's filament is on a spool you cannot see. Someone with access to it must settle this print."
-
-
 def move_refusal(archive, unavailable):
     if (archive.get('accounting_state'), archive.get('accounting_reason')) not in (
             ('reconciliation_required', 'inventory_shortfall'), ('accounted', 'operator_accepted_shortfall')):
-        return 'not_flagged', 'This print is not waiting for a spool balance review. Nothing was changed.'
+        return 'not_flagged', sentence('not_flagged')
     try:
         ensure_local_filament_management(archive['printer_id'])
     except HTTPException as exc:
         if exc.status_code != 409:
             raise
-        return 'shortfall_refused', exc.detail
+        return 'shortfall_refused', shared_sentence(exc.detail)
     if unavailable:
         return 'not_settleable', unavailable
     return None
@@ -98,14 +96,14 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
     state = archive.get('accounting_state')
     shortfall = state == 'reconciliation_required' and archive.get('accounting_reason') == 'inventory_shortfall'
     if refusal:
-        cause = dict(code='not_settleable', title=refusal, next_step='')
+        cause = dict(code='not_settleable', title=refusal['message'], text=refusal['text'], next_step='')
     else:
         # A shortfall already has deduction evidence. Keep its review instructions visible.
         cause = describe('attempt_usage_without_archive' if prior and not shortfall else archive.get('accounting_reason'), archive.get('ownership_source'))
     settleable = refusal is None and state == 'unresolved'
     if settleable:
         badge_text, badge = 'needs_settling', 'Needs its filament settled'
-    elif state in ('unresolved', 'reconciliation_required') and refusal and ('records' in refusal or 'record.' in refusal):
+    elif state in ('unresolved', 'reconciliation_required') and refusal and refusal['text'] in ('unreadable_start', 'missing_print', 'records_disagree'):
         badge_text, badge = 'records_disagree', 'Records disagree'
     else:
         badge_text, badge = None, None
@@ -113,7 +111,7 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
                 shortfall_movable=move_refusal(archive, refusal) is None and any(
                     item.get('inventory_shortfall_g', 0) > 0 for item in move_entries(archive).values()),
                 shortfall_closable=refusal is None and shortfall,
-                not_settleable=refusal, accounting_cause=cause,
+                **fields('not_settleable', refusal), accounting_cause=cause,
                 accounting_badge=badge, accounting_badge_text=badge_text)
 
 
@@ -384,7 +382,7 @@ def preview(db, archive, user, entered_spool_ids=()):
         except (TypeError, ValueError):
             invalid = True
         if invalid:
-            refusal = f"Spool {spool['id']} has an invalid balance. Correct or weigh the spool, then try again."
+            refusal = sentence('invalid_balance', spool_id=spool['id'])
             remaining = None
         suggested.append(dict(slot_number=item.get('slot_number'), spool_id=spool['id'],
                               spool_label=f"Spool {spool['id']}" + (f" · {spool['color_name']}" if spool['color_name'] else ''), grams=grams,
@@ -395,16 +393,16 @@ def preview(db, archive, user, entered_spool_ids=()):
         manual = ledger.manual_rows_for_print(run, job_id, archive['print_job_id']) if physical else []
         existing = ledger.existing_rows_for_print(run, job_id, archive['print_job_id']) if physical else []
     except ledger.InvalidSettlementEvidence as exc:
-        refusal = str(exc)
+        refusal = shared_sentence(str(exc))
         manual, existing = [], []
     if any(readable_spool(db, r['spool_id'], user) is None for r in manual + existing):
-        refusal = HIDDEN_USAGE
+        refusal = sentence('hidden_usage')
         manual = []
     return dict(archive_id=archive['id'], job_id=job_id, accounting_state=archive['accounting_state'],
                 accounting_reason=archive['accounting_reason'],
                 cause=accounting_status(db, archive, physical, prior)['accounting_cause'],
                 settleable=refusal is None and archive['accounting_state'] == 'unresolved',
-                not_settleable=refusal or ("This print's filament is already settled. Nothing was changed." if archive['accounting_state'] != 'unresolved' else None),
+                **fields('not_settleable', refusal or (sentence('not_unresolved') if archive['accounting_state'] != 'unresolved' else None)),
                 grams=dict(measured=measured, sliced_estimate=plan.get('estimated_total')),
                 suggested=suggested, manual_usage=manual, prior_usage=prior,
                 balance_set_after_print=later_balances(db, archive,

@@ -3,7 +3,19 @@
 import type { FilamentSlot, NozzleSide } from './printer';
 import type { PaginatedResponse } from './common';
 
-export interface Archive {
+export type RefusalParams = Record<string, string | number>
+interface SettlementRefusal {
+  not_settleable?: string | null
+  not_settleable_text?: string | null
+  not_settleable_params?: RefusalParams | null
+}
+export interface FilamentReason {
+  reason: string | null
+  reason_text?: string | null
+  reason_params?: RefusalParams | null
+}
+
+export interface Archive extends SettlementRefusal {
   materials?: { material: string; grams: number | null }[];
   material?: string | null;
   material_source?: 'spool' | 'file' | 'job' | null;
@@ -216,12 +228,11 @@ export interface AccountingCause { code: string; text?: string; title: string; n
 type AmountSource = 'measured' | 'sliced_estimate' | 'unknown'
 type SpoolLink = 'start_snapshot' | 'confirmed_later' | 'change_pending' | 'not_known'
 
-export interface ShortfallOptions {
+export interface ShortfallOptions extends FilamentReason {
   archive_id: number
   entries: { spool_id: number; grams_used: number; shortfall_g: number }[]
   suggested: { spool_id: number; fell_g: number; first_g: number; last_g: number }[]
   movable: boolean
-  reason: string | null
 }
 
 export interface SettlementLine {
@@ -236,7 +247,7 @@ export interface SettlementQueueRow extends Pick<SettlementPreview, 'archive_id'
 }
 export interface SettlementQueue { rows: SettlementQueueRow[]; total?: number; next_after: string | null }
 
-export interface SettlementPreview {
+export interface SettlementPreview extends SettlementRefusal {
   archive_id: number; job_id: number | null; accounting_state: string; accounting_reason: string | null;
   cause: AccountingCause; settleable: boolean; not_settleable: string | null;
   grams: { measured: number | null; sliced_estimate: number | null };
@@ -254,16 +265,14 @@ export interface FilamentSettlement {
 export interface AccountingSummary { unresolved: number; by_cause: { code: string; text?: string; title: string; count: number }[]; oldest_completed_at: string | null }
 
 
-export interface CorrectionPreview {
+export interface CorrectionPreview extends FilamentReason {
   archive_id: number
-  reason: string | null
-  spools: {
+  spools: (FilamentReason & {
     spool_id: number
     grams_recorded: number
     minimum_g: number
     grams_used: number
     can_correct: boolean
-    reason: string | null
     correction: null | {
       by: string | null
       at: string
@@ -271,11 +280,13 @@ export interface CorrectionPreview {
       grams_corrected: number
       balance_changed: boolean
       undo_reason: string | null
+      undo_reason_text?: string | null
+      undo_reason_params?: RefusalParams | null
     }
-  }[]
+  })[]
 }
 
 export interface CorrectionResult {
   archive_id: number
-  spools: { spool_id: number; grams_recorded: number; grams_corrected: number; returned_g: number; balance_changed: boolean; reason: string }[]
+  spools: (FilamentReason & { spool_id: number; grams_recorded: number; grams_corrected: number; returned_g: number; balance_changed: boolean; reason: string })[]
 }

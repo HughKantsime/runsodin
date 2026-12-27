@@ -1,5 +1,4 @@
-import { requestMessage } from '../../i18n/requestError'
-import { causeText } from '../../i18n/accountingCause'
+import { causeText, refusalMessage, refusalText } from '../../i18n/accountingCause'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
@@ -91,12 +90,8 @@ export default function SettlementForm(props: Props) {
       else {
         const network = !(err as { status?: number })?.status
         setUncertain(network)
-        setError(network ? t('archive.odin_could_not_confirm_the_result') : err instanceof Error ? requestMessage(err, t) : t('archive.could_not_settle_filament_reload_this'))
-        if ('onSettled' in props) {
-          const detail = (err as { detail?: { code?: string; message?: string } })?.detail
-          if (detail?.code && detail.message) setError(`${detail.code} · ${detail.message}`)
-          return
-        }
+        setError(network ? t('archive.odin_could_not_confirm_the_result') : err instanceof Error ? refusalMessage(err, t, queue) : t('archive.could_not_settle_filament_reload_this'))
+        if ('onSettled' in props) return
         await result.refetch()
         try { props.onRefresh(await archives.get(id)) } catch { setUncertain(true); props.onRefresh(null) }
         await queryClient.invalidateQueries({ queryKey: ['archives'] })
@@ -121,7 +116,7 @@ export default function SettlementForm(props: Props) {
 
     {loadingPreview ? <p role="status">{t('archive.loading_filament_details')}</p> : result.isError ? <p role="alert">{t('archive.could_not_load_filament_details')} <button onClick={() => result.refetch()}>{t('common.retry')}</button></p> : data && <>
       {!queue && <><p>{cause.title}</p><p>{cause.next}</p></>}
-      {!data.settleable ? <p role="alert">{data.not_settleable}</p> : <>
+      {!data.settleable ? <p role="alert">{refusalText(t, data.not_settleable_text, data.not_settleable_params, data.not_settleable ?? '')}</p> : <>
         {data.job_id == null && <p>{t('archive.manual_use_cannot_be_matched_to')}</p>}
         {data.prior_usage ? <p>{t('archive.keep_the_existing_deduction')}</p> : <>
           <label className="block">{t('archive.deduction')}<select className={inputClass} value={reason} onChange={e => { setReason(e.target.value as NoDeduction | ''); if (queue) setOverrides([]) }}>

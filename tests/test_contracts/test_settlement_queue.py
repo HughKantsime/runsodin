@@ -297,7 +297,8 @@ def test_original_preview_snapshot_and_balance_cases(case, monkeypatch):
             dict(material_plan=dict(allocations=[None], estimated_total=75)))))
     refusal = "This print's start records cannot be read. An administrator must review them before its filament can be settled."
     assert original_fields(case) == dict(expected, settleable=False, not_settleable=refusal,
-                                         cause=dict(code='not_settleable', title=refusal, next_step=''))
+                                         not_settleable_text='unreadable_start', not_settleable_params={},
+                                         cause=dict(code='not_settleable', text='unreadable_start', title=refusal, next_step=''))
     with case[1].begin() as db:
         db.execute(text("INSERT INTO spools(id,filament_id,remaining_weight_g,created_at) "
                         "VALUES(991241,991240,500,'2020-01-01')"))

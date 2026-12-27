@@ -47,6 +47,7 @@ def test_settlement_correction_exact_undo_and_audit(charged):
     assert all(s['can_correct'] for s in preview(case).json()['spools'])
     response = correct(case, 0, extra=[dict(spool_id=7100, grams_used=12.5)])
     assert response.status_code == 200, response.text
+    assert all(s['reason_text'] == 'balance_updated' and s['reason_params'] == {} for s in response.json()['spools'])
     assert [s['returned_g'] for s in response.json()['spools']] == [40, 7.5]
     assert original(case)[1] == 12.5
     lines = json.loads(original(case)[0])
@@ -204,6 +205,9 @@ def test_refusals(charged, sql, reason):
     assert not line['can_correct'] and reason in line['reason']
     response = correct(charged)
     assert response.status_code == 409 and reason in response.text
+    assert line['reason_params'] == {}
+    assert response.json()['detail'] == dict(code='correction_refused', message=line['reason'],
+                                             text=line['reason_text'], params={})
     assert not query(charged, 'SELECT id FROM filament_corrections')
 
 
@@ -224,6 +228,7 @@ def test_atomic_undo_when_second_spool_is_short(charged):
     write(charged, 'UPDATE spools SET remaining_weight_g=1 WHERE id=7100')
     response = undo(charged)
     assert response.status_code == 409 and 'not enough' in response.text
+    assert response.json()['detail']['text'] == 'undo_stock'
     assert query(charged, 'SELECT weight_used_g FROM spool_usage') == [(0,), (0,)]
     assert query(charged, 'SELECT remaining_weight_g FROM spools WHERE id=7099') == [(1000,)]
     assert original(charged)[1] == 0
@@ -277,7 +282,8 @@ def test_undo_restores_original_manual_share_and_archive_total(settlement_case):
     assert (line['grams_recorded'], line['minimum_g']) == (40, 10)
     response = correct(case, 9.99)
     assert response.status_code == 422
-    assert response.json()['detail'] == "10 g of this print's use was entered by hand on the spool and cannot be lowered here."
+    assert response.json()['detail'] == dict(code='correction_refused', text='manual_floor', params={'grams': '10'},
+        message="10 g of this print's use was entered by hand on the spool and cannot be lowered here.")
     assert original(case) == before
     assert correct(case, 25).json()['spools'][0]['returned_g'] == 15
     line = preview(case).json()['spools'][0]
@@ -334,9 +340,12 @@ def test_unexplained_difference_refused(charged, deducted):
     assert bad['reason'] == 'The recorded filament use could not be read.'
     assert good['can_correct'] and good['reason'] is None
     response = correct(charged)
-    assert response.status_code == 409 and response.json()['detail'] == bad['reason']
+    assert response.status_code == 409
+    assert response.json()['detail'] == dict(code='correction_refused', text='unreadable_usage',
+                                             params={}, message=bad['reason'])
     write(charged, "UPDATE jobs SET status='printing' WHERE id=7099")
     blocked = preview(charged).json()
+    assert blocked['reason_text'] == 'finish_job' and blocked['reason_params'] == {}
     assert 'linked job' in blocked['reason'] and blocked['spools'][0]['reason'] == bad['reason']
     assert blocked['spools'][1]['reason'] == blocked['reason']
 
@@ -349,6 +358,7 @@ def test_unreadable_amount_does_not_break_preview_or_allow_undo(charged):
     response = preview(charged)
     assert response.status_code == 200
     line = response.json()['spools'][0]
+    assert line['correction']['undo_reason_text'] == 'unreadable_usage' and line['correction']['undo_reason_params'] == {}
     assert line['reason'] == line['correction']['undo_reason'] == 'The recorded filament use could not be read.'
     assert undo(charged).status_code == 409
 
