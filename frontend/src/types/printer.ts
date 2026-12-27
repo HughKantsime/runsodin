@@ -105,7 +105,8 @@ export interface Printer {
   unavailable_controls?: PrintControlAction[];
   training_warnings?: string[];
   feeding_slot?: number | null;
-  feeding_state?: 'ams_slot' | 'external_spool' | 'none' | 'unknown';
+  /** With 'unsupported', ODIN does not show the feeding slot for this printer model. */
+  feeding_state?: 'ams_slot' | 'external_spool' | 'none' | 'unknown' | 'unsupported';
   feeding_observed_at?: string | null;
   ams_drying?: Array<AmsDryingReading & { unit: number; label?: string | null }>;
   ams_humidity?: { level: number | null; percent: number | null };

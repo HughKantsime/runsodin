@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render as rtlRender, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PrinterCard from './PrinterCard'
+import FeedingNotice from './FeedingNotice'
 import FoundryPrinterCard from '../foundry/PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import type { Printer } from '../../types/printer'
@@ -22,6 +23,12 @@ const printer = {
  last_seen: '2026-10-11T11:59:59Z',
 }
 const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
+
+it.each(['RUNNING', 'PAUSE'])('shows no feeding notice for a P3C during %s', gcode_state => {
+ const report = { api_type: 'bambu', model: 'P3C', gcode_state, filament_slots: [{ slot_number: 1 }],
+   feeding_state: 'unsupported' as const, feeding_slot: null, feeding_observed_at: null }
+ expect(render(<FeedingNotice printer={report} />).container).toBeEmptyDOMElement()
+})
 
 describe.each(['classic', 'foundry'])('%s feeding status', family => {
  const missing = 'Feeding slot not reported by this printer'
@@ -257,6 +264,7 @@ it('shows all nine synced Foundry positions before a nozzle report', () => {
 it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in %s', family => {
  const synthetic = {
    id: 9, name: 'Synthetic', model: 'P3C', api_type: 'bambu', support_level: 'experimental',
+   gcode_state: 'RUNNING', feeding_state: 'unsupported' as const, feeding_slot: null, feeding_observed_at: null,
    ams_humidity: { level: 2, percent: 36 },
    ams_drying: [{ unit: 0, status: 'drying' as const, minutes_left: 200, target_temp_c: 65, filament: 'PETG' }],
    installed_nozzles: Array.from({ length: 7 }, (_, i) => ({
@@ -268,6 +276,8 @@ it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in
  render(family === 'classic' ? <PrinterCard printer={rackPrinter} {...props} /> : <MemoryRouter><FoundryPrinterCard printer={rackPrinter as Printer} /></MemoryRouter>)
  const rack = screen.getByRole('region', { name: 'Nozzle rack' })
  const rows = rack.querySelectorAll('li')
+ expect(screen.queryByText('Feeding slot not reported by this printer')).toBeNull()
+ expect(screen.queryByText('Feeding now')).toBeNull()
  expect(rows).toHaveLength(7)
  rows.forEach((row, i) => {
    expect(row).toHaveTextContent(`Position ${i + 1}`)

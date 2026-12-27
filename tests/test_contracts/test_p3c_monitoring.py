@@ -75,7 +75,8 @@ def test_synthetic_monitor_and_views(v2_offline_monitor, offline_store, token_cl
     assert (detail['nozzle_temp'], detail['nozzle_target_temp']) == (215, 220)
     assert offline_store.execute(text('SELECT humidity,humidity_percent FROM ams_telemetry WHERE printer_id=199')).all() == [(2, 36)]
     assert monitor._display_facts['feeding_slot']['value'] is None
-    assert detail['feeding_slot'] is None
+    assert detail['feeding_state'] == 'unsupported'
+    assert detail['feeding_slot'] is None and detail['feeding_observed_at'] is None
     assert detail['ams_humidity'] == {'level': 2, 'percent': 36}
     monitor._last_heartbeat = monitor._last_ams_slot_sync = 0
     monitor._on_status(SimpleNamespace(raw_data={'print': {
@@ -513,6 +514,38 @@ def test_synthetic_first_partial_packet_cannot_save_a_runout_slot(v2_offline_mon
         'gcode_state': 'PAUSE', 'stg_cur': 6, 'ams': {'tray_now': '3'}}}))
     assert monitor._feeding_slot is None
     assert monitor._display_facts['feeding_slot']['value'] is None
+
+
+@pytest.mark.parametrize('reported', [False, True])
+def test_only_p3c_withholds_feeding_status(v2_offline_monitor, offline_store, reported):
+    from core.printer_display_facts import read_facts
+    from modules.printers.models import Printer
+    from modules.printers.schemas import PrinterResponse
+    from modules.printers.telemetry.events import ConnectionEvent
+
+    # A monitor can record a slot before the printer is identified as a P3C.
+    if reported:
+        monitor, emit, _ = v2_offline_monitor
+        emit[0](ConnectionEvent('monitor-199', 2000, 'connected'))
+        monitor._on_status(SimpleNamespace(raw_data={'print': {'gcode_state': 'RUNNING', 'ams': {'tray_now': '4'}}}))
+    row = offline_store.get(Printer, 199)
+    if reported:
+        facts = read_facts(offline_store, [row])[199]
+        row.feeding_slot = facts['feeding_slot']
+        row.feeding_state = facts['feeding_state']
+        row.feeding_observed_at = facts['feeding_observed_at']
+        assert row.feeding_slot == 5 and row.feeding_observed_at is not None
+
+    for model in ('P1S', 'H3C', 'P3C'):
+        row.model = model
+        mapping = {name: getattr(row, name) for name in PrinterResponse.model_fields if hasattr(row, name)}
+        for source in (row, mapping):
+            wire = PrinterResponse.model_validate(source).model_dump()
+            if model == 'P3C':
+                assert wire['feeding_state'] == 'unsupported'
+                assert wire['feeding_slot'] is None and wire['feeding_observed_at'] is None
+            else:
+                assert wire['feeding_state'] == ('ams_slot' if reported else 'unknown')
 
 
 def test_synthetic_stored_p3c_skips_prefix_and_hides_old_feeder(offline_store, monkeypatch):
