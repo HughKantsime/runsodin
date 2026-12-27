@@ -43,6 +43,8 @@ describe.each(['classic', 'foundry'])('%s feeding status', family => {
      expect(tiles[1]).toHaveAttribute('data-slot-state', 'feeding')
    } else {
      expect(screen.getByText('Feeding now').parentElement).toHaveTextContent('PETG')
+     view.rerender(ui('ams_slot', 'RUNNING', 'moonraker'))
+     expect(screen.getByText('Feeding now').parentElement).toHaveTextContent('PETG')
    }
    view.rerender(ui('external_spool'))
    expect(screen.getByText(external)).toBeVisible()

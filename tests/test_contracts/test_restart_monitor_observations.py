@@ -253,6 +253,45 @@ def test_interruption_without_database_access_starts_a_new_watch_immediately(sto
         assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 102, 102)
 
 
+def test_mqtt_reset_only_clears_memory(monkeypatch):
+    from unittest.mock import Mock
+    from modules.printers.monitors import live_state, mqtt_printer
+
+    get_db = Mock()
+    monkeypatch.setattr(mqtt_printer, 'get_db', get_db)
+    monitor = SimpleNamespace(printer_id=9, _connection_generation=2, _display_session='old',
+                              _feeding_slot=2, _display_facts={'feeding_slot': {'value': 2}})
+    live_state.reset_mqtt(monitor)
+    get_db.assert_not_called()
+    assert monitor._display_session is None and monitor._feeding_slot is None
+    assert monitor._display_facts == {}
+
+
+def test_empty_session_replaces_slot_with_status_and_does_no_later_sql(store):
+    import json
+    from contextlib import closing
+    from modules.printers.monitors.mqtt_status import _commit_heartbeat
+
+    engine, _ = store
+    monitor = SimpleNamespace(printer_id=9, _display_session='new', _display_facts={})
+    with closing(engine.raw_connection()) as conn:
+        conn.execute('CREATE TABLE printers(id INTEGER, created_at TEXT, gcode_state TEXT)')
+        conn.execute("INSERT INTO printers VALUES(9, 'fixture', 'OFFLINE')")
+        conn.execute("INSERT INTO system_config VALUES('printer.display_facts.9', 'old')")
+        conn.commit()
+        statements = []
+        conn.driver_connection.set_trace_callback(lambda sql: statements.append(sql.split()[0]))
+        conn.execute("UPDATE printers SET gcode_state='IDLE'")
+        _commit_heartbeat(monitor, conn, SimpleNamespace())
+        assert statements.index('INSERT') < statements.index('COMMIT')
+        entry = json.loads(conn.execute('SELECT value FROM system_config').fetchone()[0])
+        assert entry['session'] == 'new' and entry['facts'] == {}
+        statements.clear()
+        _commit_heartbeat(monitor, conn, SimpleNamespace())
+        assert not statements
+        conn.driver_connection.set_trace_callback(None)
+
+
 @pytest.mark.parametrize('action', ['stop', 'disconnect', 'failed_poll', 'mqtt_disconnect'])
 def test_watch_interruption_statement_count(store, monkeypatch, action):
     from contextlib import closing
@@ -274,7 +313,7 @@ def test_watch_interruption_statement_count(store, monkeypatch, action):
         elif action == 'mqtt_disconnect':
             owner._connection_generation = 2
             runtime = SimpleNamespace(get_db=lambda: closing(engine.raw_connection()))
-            live_state.reset_mqtt(owner, runtime)
+            live_state.invalidate_mqtt(owner, runtime)
         else:
             def fail():
                 owner._running = False

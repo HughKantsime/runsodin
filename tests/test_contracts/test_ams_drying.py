@@ -183,10 +183,10 @@ def test_a_presence_change_without_a_unit_list_clears_a_fault(inventory, offline
 def test_a_unit_removed_while_the_printer_was_off_clears_its_fault(inventory, offline_store, v2_offline_monitor):
     from modules.printers.monitors.live_state import reset_mqtt
     send, view, _ = inventory
-    monitor, _, runtime = v2_offline_monitor
+    monitor, _, _ = v2_offline_monitor
     units = [{'id': '0', 'info': '03', 'humidity': '2'}, {'id': '1', 'info': '63', 'humidity': '3'}]
     send({'fun2': '20', 'ams': {'ams_exist_bits': '3', 'ams': units}})
-    reset_mqtt(monitor, runtime)
+    reset_mqtt(monitor)
     # A report that names one of two attached units proves nothing about the other.
     send({'fun2': '20', 'ams': {'ams_exist_bits': '3', 'ams': units[:1]}}, 2035)
     assert view()['ams_drying'][0]['unit'] == 1
@@ -215,12 +215,12 @@ def test_fault_without_climate_readings_is_ended_by_off(inventory, offline_store
 def test_reconnect_confirms_or_ends_a_stored_fault(inventory, offline_store, v2_offline_monitor, after):
     from modules.printers.monitors.live_state import reset_mqtt
     send, view, _ = inventory
-    monitor, _, runtime = v2_offline_monitor
+    monitor, _, _ = v2_offline_monitor
     unit = {'id': '0', 'humidity_raw': '0', 'temp': '0.0'}
     send({'fun2': '20', 'ams': {'ams': [{**unit, 'info': '63'}]}})
     count = len(readings(offline_store))
     for _ in range(2):  # A second drop before the first report changes nothing.
-        reset_mqtt(monitor, runtime)
+        reset_mqtt(monitor)
     assert 'fun2' not in monitor._state and not monitor._ams_inputs and monitor._ams_present is None
     send({'mc_percent': 0}, 2035)
     send({'fun2': '20', 'ams': {'ams': [{**unit, 'info': after}]}}, 2036)

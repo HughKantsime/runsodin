@@ -893,7 +893,7 @@ def test_bambu_connection_and_report_fences(review_db, loss):
     at = idle_start.now_utc().timestamp()
     assert watched_idle(review_db, 9, target, "IDLE", at, at)
     if loss == "disconnect":
-        live_state.reset_mqtt(monitor, runtime, clear_attention=False)
+        live_state.invalidate_mqtt(monitor, runtime, clear_attention=False)
     elif loss == "retained":
         live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=True), {"gcode_state": "IDLE"})
     elif loss == "pause":

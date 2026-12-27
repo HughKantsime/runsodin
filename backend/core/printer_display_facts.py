@@ -97,17 +97,6 @@ def restore_ht(conn, monitor):
     monitor._display_facts = {'ht_trays': ht} if ht else {}
 
 
-def clear_stored_feeding(conn, printer_id):
-    """A quick reconnect must not revive a recent slot. Keep HT labels and other readings."""
-    key = cache_key(printer_id)
-    row = conn.execute('SELECT value FROM system_config WHERE key=?', (key,)).fetchone()
-    if not row:
-        return
-    entry = json.loads(row[0]) if isinstance(row[0], str) else row[0]
-    if entry.get('protocol', 'bambu') == 'bambu' and entry.get('facts', {}).pop('feeding_slot', None) is not None:
-        conn.execute('UPDATE system_config SET value=? WHERE key=?', (json.dumps(entry), key))
-
-
 def observe(monitor, packet, *, retained=False):
     """Merge individual observations, so partial reports cannot refresh old facts."""
     if retained:
@@ -171,16 +160,20 @@ def observe(monitor, packet, *, retained=False):
 
 
 def persist(conn, monitor):
-    facts = getattr(monitor, '_display_facts', None)
-    if not facts:
-        return
+    """Return the session to remember only after the caller commits."""
+    facts = getattr(monitor, '_display_facts', None) or {}
+    session = getattr(monitor, '_display_session', None)
+    # An empty first report must still supersede the previous connection's slot.
+    if not facts and session == getattr(monitor, '_persisted_display_session', None):
+        return session
     row = conn.execute('SELECT created_at FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()
     if row:
         value = json.dumps({'printer_created_at': str(row[0]), 'facts': facts,
-                            'session': getattr(monitor, '_display_session', None),
+                            'session': session,
                             'session_seen_at': datetime.now(timezone.utc).timestamp()})
         conn.execute('INSERT INTO system_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                      (cache_key(monitor.printer_id), value))
+        return session
 
 
 ATTENTION_PREFIX = 'printer.attention.'
@@ -264,14 +257,12 @@ def reported_ht_slots(db, printer_id):
 
 
 def _current_fact(key, fact, entry, kind, now):
-    age = now - fact['at']
-    if 0 <= age <= MAX_AGE_SECONDS:
-        return True
-    session = entry.get('session')
-    seen = entry.get('session_seen_at')
-    return (kind == 'bambu' and key == 'feeding_slot' and age > MAX_AGE_SECONDS
-            and isinstance(session, str) and session and session == fact.get('session')
-            and type(seen) in (int, float) and 0 <= now - seen <= MAX_AGE_SECONDS)
+    if kind == 'bambu' and key == 'feeding_slot' and ('session' in entry or 'session_seen_at' in entry):
+        session = fact.get('session')
+        seen = entry.get('session_seen_at')
+        return (isinstance(session, str) and bool(session) and session == entry.get('session')
+                and type(seen) in (int, float) and 0 <= now - seen <= MAX_AGE_SECONDS)
+    return 0 <= now - fact['at'] <= MAX_AGE_SECONDS
 
 
 def read_facts(db, printers, *, protocol=None, settings=None):
@@ -303,11 +294,11 @@ def read_facts(db, printers, *, protocol=None, settings=None):
                 current.pop('feeding_slot', None)
             else:
                 current.pop('ams_humidity', None)
-            if kind == 'bambu' and 'feeding_slot' in current:
+            if 'feeding_slot' in current:
                 fact = entry['facts']['feeding_slot']
-                state = 'ams_slot' if current['feeding_slot'] is not None else {
-                    254: 'external_spool', 255: 'none',
-                }.get(fact.get('raw'), 'unknown')
+                state = 'ams_slot' if current['feeding_slot'] is not None else 'unknown'
+                if kind == 'bambu' and state == 'unknown':
+                    state = {254: 'external_spool', 255: 'none'}.get(fact.get('raw'), 'unknown')
                 current['feeding_state'] = state
                 if state != 'unknown':
                     current['feeding_observed_at'] = datetime.fromtimestamp(fact['at'], timezone.utc)

@@ -24,7 +24,7 @@ ODIN applies observations as they arrive, so the last pause can still change the
 `GET /api/printers` and `GET /api/printers/{id}` include the following fields with `read:printers` access. ODIN reports the feeding slot only when the printer reports it.
 
 - `feeding_slot` is the slot number, starting at 1, or `null` when no slot is known.
-- On Bambu printers, `feeding_state` is `ams_slot` for a reported slot, `external_spool` for the external spool, `none` for no tray loaded, or `unknown` when there is no current report. Other printers return `unknown` for this field.
+- `feeding_state` is `ams_slot` for any printer that reports a feeding slot. Bambu printers can also report `external_spool` for the external spool or `none` for no tray loaded. Without a current report, the state is `unknown`.
 - `feeding_observed_at` is the UTC time ODIN received the report, or `null` for `unknown`. A Bambu printer may send the slot only when it changes. The time stays the same while the connection remains active and the printer sends other readings.
 
 Recorded A1, X1C and H2D reports include the tray reading. On the P1S, we have seen the reading in a full report at connection time. We have yet to verify it during a print.

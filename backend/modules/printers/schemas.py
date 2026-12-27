@@ -382,7 +382,8 @@ class PrinterResponse(PrinterBase):
     feeding_slot: Optional[int] = Field(default=None, description=(
         "ODIN reports the feeding slot only when the printer reports it. Slot numbers start at 1."))
     feeding_state: Literal['ams_slot', 'external_spool', 'none', 'unknown'] = Field(default='unknown', description=(
-        "The Bambu printer reports a slot, the external spool, or no loaded tray. Unknown means no current report."))
+        "Any printer that reports a feeding slot shows ams_slot. Bambu printers can also report external_spool "
+        "for the external spool or none for no loaded tray. Unknown means no current report."))
     feeding_observed_at: Optional[datetime] = Field(default=None, description=(
         "UTC time when ODIN received the feeding report, or null when the feeding state is unknown."))
     ams_drying: Optional[list[AmsDrying]] = None
