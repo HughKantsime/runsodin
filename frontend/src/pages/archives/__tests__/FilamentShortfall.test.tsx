@@ -191,7 +191,7 @@ test('offers the suggested rolls first, lets the operator choose a shortfall and
   expect(options[2]).toHaveTextContent('#17 Blue')
   expect(modal.getByRole('button', { name: 'Move 30 g' })).toBeDisabled()
   fireEvent.change(modal.getByRole('combobox', { name: 'Roll that ran out' }), { target: { value: '15' } })
-  expect(modal.getByText("ODIN moves the missing 1.5 g from spool 15 to the roll you choose. That roll's balance is lowered, unless it was weighed or measured after this print. Spool 15 keeps the amount it really gave. You can still correct either amount afterwards.")).toBeVisible()
+  expect(modal.getByText("ODIN moves the missing 1.5 g from spool 15 to the roll you choose. That roll's balance is lowered, unless it was weighed, edited or measured after this print. Spool 15 keeps the amount it really gave. You can still correct either amount afterwards.")).toBeVisible()
   const confirm = modal.getByRole('button', { name: 'Move 1.5 g' })
   expect(confirm).toBeDisabled()
   fireEvent.change(target, { target: { value: '18' } })
@@ -222,7 +222,7 @@ test.each([closed, flagged])('explains a kept balance only under the affected sp
   mount({ ...archive, consumption: [
     { spool_id: 15, grams_used: 1 }, { spool_id: 18, grams_used: 1.5, balance_kept: true },
   ] })
-  const kept = screen.getByText('Balance kept: this roll was weighed or measured after the print.')
+  const kept = screen.getByText('Balance kept: this roll was weighed, edited or measured after the print.')
   expect(kept).toBeVisible()
   expect(screen.getByText('1.5 g from spool 18')).toContainElement(kept)
 })
@@ -233,6 +233,20 @@ test('requires settlement permission to move a flagged or previously accepted sh
   mount({ ...closed, shortfall_movable: true })
   expect(screen.queryByRole('button', { name: moveName })).toBeNull()
   expect(api).not.toHaveBeenCalled()
+})
+
+test.each([
+  { movable: false, entries: choices.entries, reason: 'This print cannot be moved.' },
+  { movable: true, entries: [], reason: null },
+])('focuses the options alert when movable is $movable and no move is possible', async result => {
+  mount(movable)
+  api.mockResolvedValueOnce(Response.json({ ...choices, ...result })).mockResolvedValueOnce(Response.json([]))
+  fireEvent.click(screen.getByRole('button', { name: moveName }))
+  const modal = within(screen.getByRole('dialog', { name: moveName }))
+  const alert = await modal.findByRole('alert')
+  expect(alert).toHaveTextContent(result.reason ?? 'Reload this print before trying again.')
+  expect(alert).toHaveFocus()
+  expect(modal.queryByRole('combobox')).toBeNull()
 })
 
 test('focuses a move refusal and requires a fresh read before trying again', async () => {

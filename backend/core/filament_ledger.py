@@ -1048,20 +1048,22 @@ def undo_correction(run, correction_id, *, user_id):
 @spool_weight_savepoint()
 def move_print_shortfall(run, print_job_id, from_spool_id, to_spool_id, grams):
     """Split a claimed print's charge. The missing grams never left the first spool."""
+    from core.db_compat import as_utc_datetime
+
     if (from_spool_id == to_spool_id or type(grams) not in (float, int) or not 0 < grams < math.inf
             or len(_lock_spools(run, [from_spool_id, to_spool_id])) != 2):
         raise CorrectionConflict(UNAVAILABLE)
     run('SAVEPOINT move_shortfall', {})
     try:
-        physical = run('SELECT scheduled_job_id,printer_id,started_at FROM print_jobs WHERE id=:id',
+        physical = run('SELECT scheduled_job_id,printer_id,started_at,ended_at FROM print_jobs WHERE id=:id',
                        dict(id=print_job_id)).fetchone()
         rows = run('SELECT id,weight_used_g,used_at,notes FROM spool_usage WHERE print_job_id=:pid AND spool_id=:spool',
                    dict(pid=print_job_id, spool=from_spool_id)).fetchall()
         charges = [(uid, weight, at) for uid, weight, at, notes in rows if row_kind(notes) == 'ledger']
         if not physical or len(charges) != 1:
             raise CorrectionConflict(UNAVAILABLE)
-        uid, weight, used_at = charges[0]
-        if used_at is None or type(weight) not in (float, int) or not grams <= weight < math.inf:
+        uid, weight, charged_at = charges[0]
+        if charged_at is None or type(weight) not in (float, int) or not grams <= weight < math.inf:
             raise CorrectionConflict(UNAVAILABLE)
         if run('SELECT 1 FROM filament_corrections WHERE usage_id=:id AND undone_at IS NULL',
                dict(id=uid)).fetchone():
@@ -1070,7 +1072,11 @@ def move_print_shortfall(run, print_job_id, from_spool_id, to_spool_id, grams):
             FROM spools WHERE id=:id""", dict(id=to_spool_id)).fetchone()
         if not target or target[0] is None:
             return None
-        # Both parts of the charge predate any replacement balance, even on a late move.
+        # A balance taken between the print and a late settlement already reflects the print.
+        try:
+            used_at = as_utc_datetime(physical[3]).replace(tzinfo=None)
+        except (TypeError, ValueError, OverflowError):
+            used_at = charged_at
         keep = _replaced(run, to_spool_id, used_at, *target[1:])
         lowered = float(Decimal(str(weight)) - Decimal(str(grams)))
         run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=lowered, id=uid))

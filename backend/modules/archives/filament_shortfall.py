@@ -16,6 +16,8 @@ from core.rbac import check_org_access
 from .filament_settlement import archive_row, refuse
 from .settlement_data import HIDDEN_USAGE, decoded, move_entries, move_refusal, not_settleable, physical_print, readable_spool
 
+SUGGESTION_READING_LIMIT = 5000
+
 
 class ShortfallAcceptance(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -154,9 +156,11 @@ def _suggestions(db, physical, used, org, user):
     except (TypeError, ValueError, OverflowError):
         return []
     readings = db.execute(text("""SELECT r.spool_id,r.recorded_at,r.grams,s.org_id
-        FROM spool_weight_readings r JOIN spools s ON s.id=r.spool_id
-        WHERE r.kind='ams' AND r.printer_id=:printer AND s.spoolman_spool_id IS NULL
-        AND (s.status IS NULL OR s.status<>'archived') ORDER BY r.id"""), dict(printer=physical['printer_id']))
+        FROM (SELECT id,spool_id,recorded_at,grams FROM spool_weight_readings
+              WHERE kind='ams' AND printer_id=:printer ORDER BY id DESC LIMIT :reading_limit) r
+        JOIN spools s ON s.id=r.spool_id
+        WHERE s.spoolman_spool_id IS NULL AND (s.status IS NULL OR s.status<>'archived')
+        ORDER BY r.id"""), dict(printer=physical['printer_id'], reading_limit=SUGGESTION_READING_LIMIT))
     windows = {}
     for spool, recorded, grams, owner in readings:
         if spool in used or owner not in (None, org) or not check_org_access(user, owner):

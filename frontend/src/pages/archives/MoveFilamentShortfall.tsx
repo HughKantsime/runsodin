@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { archives, spools } from '../../api'
 import { Button, Input, Modal } from '../../components/ui'
@@ -25,6 +25,8 @@ export default function MoveFilamentShortfall(props: ShortfallProps) {
   const rolls = useQuery({ queryKey: ['settlement-spools'], queryFn: () => spools.list(), retry: false })
   const entries = options.data?.entries ?? []
   const from = entries.find(item => item.spool_id === source) ?? entries[0]
+  const refused = options.isSuccess && (!options.data.movable || !from)
+  useEffect(() => { if (refused) alert.current?.focus() }, [refused, alert])
   const amount = from ? grams.format(from.shortfall_g) : ''
   const used = new Set(archive.consumption?.map(item => item.spool_id))
   const available = (rolls.data ?? []).filter(roll => roll.id !== from?.spool_id && !used.has(roll.id)
@@ -43,20 +45,21 @@ export default function MoveFilamentShortfall(props: ShortfallProps) {
     }))
   }
   const onClose = () => {
-    if (options.data && (!options.data.movable || !from)) props.onClose(true)
+    if (refused) props.onClose(true)
     else close()
   }
 
   return <Modal isOpen onClose={onClose} closeDisabled={busy} title={t('archive.another_roll_took_over')}>
     <div className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
-      {options.isError || rolls.isError ? <div role="alert">
+      {refused ? <p ref={alert} tabIndex={-1} role="alert">
+        {options.data.reason || t('archive.reload_this_print_before_trying_again')}
+      </p> : options.isError || rolls.isError ? <div role="alert">
         {t(options.isError ? 'archive.could_not_load_filament_details' : 'archive.could_not_load_spools')}
         <Button variant="secondary" className="min-h-11" onClick={() => {
           if (options.isError) void options.refetch()
           if (rolls.isError) void rolls.refetch()
         }}>{t('common.retry')}</Button>
-      </div> : options.isLoading || rolls.isLoading ? <p role="status">{t('archive.loading_filament_details')}</p>
-        : !options.data?.movable || !from ? <p role="alert">{options.data?.reason || t('archive.reload_this_print_before_trying_again')}</p>
+      </div> : options.isPending || rolls.isPending ? <p role="status">{t('archive.loading_filament_details')}</p>
         : <>
           {entries.map(item => <p key={item.spool_id}>{t('archive.shortfall_line', {
             spool_id: item.spool_id, grams: grams.format(item.grams_used), shortfall: grams.format(item.shortfall_g),
