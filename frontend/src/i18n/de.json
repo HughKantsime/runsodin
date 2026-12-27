@@ -4230,7 +4230,7 @@
   "archive.cause.started_at_printer.title": "Der Druck wurde direkt am Drucker gestartet und nicht über einen ODIN-Auftrag",
   "archive.cause.started_at_printer.next": "Diesen Druck abrechnen",
   "archive.cause.already_deducted.title": "Das Filament wurde bereits auf anderem Weg abgezogen",
-  "archive.cause.already_deducted.next": "Wählen Sie beim Abrechnen „Bestehenden Abzug beibehalten“",
+  "archive.cause.already_deducted.next": "Filament abrechnen: Der bestehende Abzug bleibt erhalten",
   "archive.cause.controlled_reprint.title": "Der Filamentverbrauch für diesen kontrollierten Nachdruck muss manuell abgerechnet werden",
   "archive.cause.controlled_reprint.next": "Diesen Druck abrechnen",
   "archive.cause.not_whole_print.title": "ODIN hat nur einen Teil des Drucks erfasst",

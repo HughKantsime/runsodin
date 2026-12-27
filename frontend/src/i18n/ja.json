@@ -4230,7 +4230,7 @@
   "archive.cause.started_at_printer.title": "この印刷は ODIN のジョブからではなく、プリンター本体で開始されました",
   "archive.cause.started_at_printer.next": "この印刷を精算",
   "archive.cause.already_deducted.title": "フィラメントは別の方法ですでに差し引かれています",
-  "archive.cause.already_deducted.next": "「既存の差し引きを維持」を選んでください",
+  "archive.cause.already_deducted.next": "フィラメントを精算：既存の差し引きは維持されます",
   "archive.cause.controlled_reprint.title": "この管理対象の再印刷では、フィラメントの使用量を手動で精算する必要があります",
   "archive.cause.controlled_reprint.next": "この印刷を精算",
   "archive.cause.not_whole_print.title": "ODIN は印刷の一部しか記録できませんでした",

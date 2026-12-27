@@ -4230,7 +4230,7 @@
   "archive.cause.started_at_printer.title": "La stampa è stata avviata dalla stampante e non da un lavoro di ODIN",
   "archive.cause.started_at_printer.next": "Contabilizza questa stampa",
   "archive.cause.already_deducted.title": "Il filamento è già stato detratto in un altro modo",
-  "archive.cause.already_deducted.next": "Scegli «Mantieni la detrazione esistente»",
+  "archive.cause.already_deducted.next": "Contabilizza filamento: la detrazione esistente viene mantenuta",
   "archive.cause.controlled_reprint.title": "Il consumo di filamento di questa ristampa controllata va contabilizzato a mano",
   "archive.cause.controlled_reprint.next": "Contabilizza questa stampa",
   "archive.cause.not_whole_print.title": "ODIN ha rilevato solo una parte della stampa",

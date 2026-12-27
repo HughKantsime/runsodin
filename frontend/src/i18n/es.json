@@ -4230,7 +4230,7 @@
   "archive.cause.started_at_printer.title": "La impresión se inició en la impresora y no desde un trabajo de ODIN",
   "archive.cause.started_at_printer.next": "Ajustar el consumo de filamento de esta impresión",
   "archive.cause.already_deducted.title": "El filamento ya se descontó de otra forma",
-  "archive.cause.already_deducted.next": "Selecciona «Mantener el descuento existente»",
+  "archive.cause.already_deducted.next": "Ajustar consumo de filamento: se mantiene el descuento existente",
   "archive.cause.controlled_reprint.title": "Hay que ajustar a mano el consumo de filamento de esta reimpresión controlada",
   "archive.cause.controlled_reprint.next": "Ajustar el consumo de filamento de esta impresión",
   "archive.cause.not_whole_print.title": "ODIN solo registró una parte de la impresión",
