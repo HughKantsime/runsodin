@@ -55,7 +55,9 @@ def telemetry(engine):
     from core.db_live import live_get_db
     from modules.printers.monitors.mqtt_status import handle_status
     monitor = SimpleNamespace(
-        _lock=RLock(), _connection_retired=False, _connection_generation=1,
+        # A connected monitor has been reset for its generation; without this the first report
+        # counts as a new connection and the reset drops the slot the same report carried.
+        _lock=RLock(), _connection_retired=False, _connection_generation=1, _live_mqtt_generation=1,
         _state={}, _current_job_id=129, _pending_running_state=None,
         _pending_hms_terminal=None, _status_received=Event(), _last_gcode_state='RUNNING',
         _transport_offline=False, _last_heartbeat=100, _last_progress_update=100, _last_spool_check=100,
