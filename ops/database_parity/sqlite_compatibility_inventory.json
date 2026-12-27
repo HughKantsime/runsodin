@@ -1066,7 +1066,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 94,
+      "line": 97,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1074,7 +1074,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 169,
+      "line": 172,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1082,7 +1082,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 174,
+      "line": 177,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1090,7 +1090,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 183,
+      "line": 186,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1098,7 +1098,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 207,
+      "line": 210,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1106,7 +1106,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 223,
+      "line": 226,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
