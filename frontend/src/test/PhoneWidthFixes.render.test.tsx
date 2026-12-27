@@ -251,6 +251,7 @@ async function reviewScreens(locale: 'de' | 'ja' | 'it', width: number) {
   client.setQueryData(['stats'], { jobs: {} })
   client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
   client.setQueryData(['printers'], [camera])
+  client.setQueryData(['printers', 'active'], [camera])
   client.setQueryData(['cameras', 1, null, 'admin', null], [camera])
   client.setQueryData(['dash-alert-summary'], { total: 40, maintenance_overdue: 0 })
   client.setQueryData(['alert-summary'], { total: 3, print_failed: 0, spool_low: 3, maintenance_overdue: 0 })

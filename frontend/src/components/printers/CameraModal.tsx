@@ -41,7 +41,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
 
   // Fetch fresh telemetry so the prop doesn't go stale
   const { data: freshPrinter } = useQuery({
-    queryKey: ['printers'],
+    queryKey: ['printers', 'active'],
     queryFn: () => printersApi.list(true),
     refetchInterval: 15000,
     enabled: !!printer,

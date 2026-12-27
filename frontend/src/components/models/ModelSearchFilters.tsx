@@ -23,7 +23,7 @@ export default function ModelSearchFilters({ value, onChange, resultCount }: { v
     plates_min: value.plates_min?.toString() ?? '', plates_max: value.plates_max?.toString() ?? '',
     printed_on_printer: value.printed_on_printer?.toString() ?? '',
   })
-  const { data: printerList } = useQuery({ queryKey: ['printers'], queryFn: () => printers.list(true), enabled: open })
+  const { data: printerList } = useQuery({ queryKey: ['printers', 'active'], queryFn: () => printers.list(true), enabled: open })
   const count = activeFilterCount(value)
   const set = (key: keyof typeof draft) => (e: { target: { value: string } }) => {
     setDraft(prev => ({ ...prev, [key]: e.target.value }))

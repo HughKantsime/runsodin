@@ -64,7 +64,7 @@ export default function CostCenterManager({
   })
   const userQuery = useQuery({ queryKey: ['users'], queryFn: users.list })
   const printerQuery = useQuery({
-    queryKey: ['printers', selected?.org_id],
+    queryKey: ['printers', 'active', selected?.org_id],
     queryFn: () => printers.list(true, '', selected!.org_id),
     enabled: !!selected,
   })

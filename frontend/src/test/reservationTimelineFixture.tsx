@@ -24,7 +24,7 @@ async function mount() {
       booking(3, 3, 'All week', 0, 7 * 1440)],
   }
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-  client.setQueryData(['printers'], printers)
+  client.setQueryData(['printers', 'active'], printers)
   client.setQueryData(['printers', 'active', 2, null], printers)
   client.setQueryData(['timeline', iso(0), 7], data)
   client.setQueryData(['timeline', 'foundry', +start, 12], data)

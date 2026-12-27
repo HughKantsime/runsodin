@@ -348,7 +348,7 @@ export default function Upload() {
   const review = batch.rows.find(row => row.id === reviewId)
   const [uploadProgress, setUploadProgress] = useState(null)
   const [targetPrinter, setTargetPrinter] = useState('')
-  const { data: uploadPrinters = [] } = useQuery({ queryKey: ['printers'], queryFn: () => printers.list(true) })
+  const { data: uploadPrinters = [] } = useQuery({ queryKey: ['printers', 'active'], queryFn: () => printers.list(true) })
 
   // Sellable pieces (checked objects) persist as models.quantity_per_bed for a NEW model only.
   // The server stores the default checked count; toggles re-save, coalesced into one PATCH,
