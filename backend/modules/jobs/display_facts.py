@@ -8,11 +8,14 @@ from core.printer_display_facts import read_facts, may_read, nozzle_side
 
 def _recovery_printers(db, printers, actor):
     """Only point an admin to a retained claim within their recovery authority."""
+    from sqlalchemy import column, func, table
     from core.controlled_parts import allowed
-    from core.dispatch_claim_schema import PrinterDispatchClaim
+    from core.dispatch_claim_schema import PrinterDispatchClaim as Claim
+    from core.dispatch_receipt_schema import DispatchAttemptReceipt as Receipt
     from core.dispatch_recovery import capture, authorized
     from core.rbac import is_scoped_token, token_scope_granted
     from core.rbac_policy import action_roles
+    from modules.jobs.models import Job
     if not printers or actor.get('role') != 'admin':
         return set()
     if is_scoped_token(actor) and not all(token_scope_granted(actor.get('_token_scopes', []), scope)
@@ -23,7 +26,18 @@ def _recovery_printers(db, printers, actor):
         with db.begin_nested():
             if actor.get('group_id') is not None and 'admin' not in action_roles(db, 'printers.dispatch_recovery'):
                 return set()
-            claimed = db.query(PrinterDispatchClaim.printer_id).filter(PrinterDispatchClaim.printer_id.in_(printers)).all()
+            # Accepted claims stay in place until the monitor sees the print end.
+            prints = table('print_jobs', column('id'), column('printer_id'), column('scheduled_job_id'),
+                           column('ended_at'), column('status'))
+            active_print = (db.query(Receipt.claim_token)
+                            .join(prints, prints.c.id == Receipt.observed_print_job_id)
+                            .join(Job, Job.id == prints.c.scheduled_job_id)
+                            .filter(Claim.state == 'accepted', Receipt.claim_token == Claim.token,
+                                    Job.id == Claim.job_id, Job.hold.is_not(True),
+                                    prints.c.printer_id == Claim.printer_id, prints.c.ended_at.is_(None),
+                                    func.lower(prints.c.status).not_in(('completed', 'cancelled', 'failed')))
+                            .exists())
+            claimed = db.query(Claim.printer_id).filter(Claim.printer_id.in_(printers), ~active_print).all()
     except Exception:
         return set()
     result = set()
