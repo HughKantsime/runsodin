@@ -43,7 +43,7 @@
     "frontend/src/components/ui/DialogSurface.tsx": "aa398c148b20a404c1881d27ee67e36faac262f71b2d023fd6067b8cdc2809e1",
     "frontend/src/components/ui/EmptyState.tsx": "2e8e3dfe1e78fa5ccdb630837a994f1ac1d31b59d78f48acdcc64f2bc4c64c0e",
     "frontend/src/components/ui/Input.tsx": "18009d3b7d1ec722715ad06d38c1c32b955b1fd50ab609732f4760b06d482192",
-    "frontend/src/components/ui/Modal.tsx": "a8b191e9c51929f05de3ec7392839462bca24c6b96657f678820bc1d38177d9d",
+    "frontend/src/components/ui/Modal.tsx": "da798ba81025673c6db623215f857eea63999f9b805c1c266e6ef8e4e739ce5b",
     "frontend/src/components/ui/SearchInput.tsx": "8459d5f478951fbfb1665178c8008644028b8ffe19c1bbdc98fb30c4d1fb59e7",
     "frontend/src/components/ui/Select.tsx": "22ec04c819b71c5a5cedfadcbcc0a6b6a562378225d91d1018503a20fdb86d80",
     "frontend/src/components/ui/StatCard.tsx": "583ef42ee015ea29ea3d1ffc04972adf90880ef9147ba52f939de84ac3a7211d",

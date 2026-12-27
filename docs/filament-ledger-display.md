@@ -263,7 +263,9 @@ authorized printer responses.
 | Conflicting job, file or organization records | Administrator review |
 | ODIN did not see the whole print | Settle with the grams used |
 | Another deduction already exists | Keep the existing deduction |
-| Inventory shortfall | Weigh the spool |
+| Inventory shortfall | Check the spool, then keep the print as recorded |
 | Other missing attribution | Settle the print |
+
+**Keep as recorded** closes the review without changing any spool balance, recorded filament use or cost.
 
 The complete reason vocabulary and customer text live in `modules/archives/accounting_causes.py`; a source census covers accounting and project-import reasons. Archive list and detail include the cause. `GET /archives/accounting-summary?days=30` uses the same archive and Education audience as the archive list. Preview and settlement are `/archives/{id}/filament-settlement` and `/archives/{id}/settle-filament`; the write requires `archives.settle_filament` and `write:spools`.

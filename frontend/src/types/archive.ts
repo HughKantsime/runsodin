@@ -8,11 +8,13 @@ export interface Archive {
   material?: string | null;
   material_source?: 'spool' | 'file' | 'job' | null;
   accounting_state?: string;
+  accounting_reason?: string | null;
   settleable?: boolean;
+  shortfall_closable?: boolean;
   accounting_badge?: string | null;
   accounting_cause?: AccountingCause;
   accounting_settled?: { by: string | null; at: string } | null;
-  consumption?: { spool_id: number | null; grams_used: number | null; grams_recorded?: number; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
+  consumption?: { spool_id: number | null; grams_used: number | null; inventory_shortfall_g?: number; grams_recorded?: number; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
   print_job_id?: number;
   outcome_answer?: import('./job').OutcomeAnswer | null;
   outcome_answer_allowed?: boolean;

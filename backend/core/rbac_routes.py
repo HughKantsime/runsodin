@@ -252,7 +252,10 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
         ("DELETE", "/api/plate-plans/{plan_id}/plates/{n}/sliced"),
     ],
-    "archives.settle_filament": [("POST", "/api/archives/{archive_id}/settle-filament")],
+    "archives.settle_filament": [
+        ("POST", "/api/archives/{archive_id}/settle-filament"),
+        ("POST", "/api/archives/{archive_id}/accept-filament-shortfall"),
+    ],
     "spools.edit": [
         ("PUT", "/api/spools/locations/order"),
         ("POST", "/api/spools/locations/rename"),

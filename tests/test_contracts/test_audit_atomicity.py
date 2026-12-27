@@ -560,11 +560,13 @@ def test_print_failure_caller_owned_audit_protocol(mutation):
      "        db.commit()\n        return result"),
     ("modules/archives/filament_settlement.py", "settle", "modules/archives/routes/filament_settlement.py",
      "        db.commit()\n        return result"),
+    ("modules/archives/filament_shortfall.py", "accept_shortfall", "modules/archives/routes/filament_shortfall.py",
+     "        db.commit()\n        return result"),
     ("modules/printers/plate_clear.py", "record_plate_clear", "modules/printers/routes_controls.py",
      '        db.commit()\n        return {"success": True, "message": "Plate clear recorded"'),
     ("modules/printers/plate_clear.py", "record_plate_clear", "modules/printers/routes_controls.py",
      "    db.commit()\n    if changed is None:"),
-], ids=["correction", "settlement", "plate-without-queue", "plate-with-queue"])
+], ids=["correction", "settlement", "shortfall", "plate-without-queue", "plate-with-queue"])
 def test_caller_owned_audit_needs_each_route_commit(service, helper, route, commit):
     from tests.test_contracts.release_audit_contract import caller_owned_audit_is_atomic
     sources = {path: (BACKEND_DIR / path).read_text() for path in (service, route)}
