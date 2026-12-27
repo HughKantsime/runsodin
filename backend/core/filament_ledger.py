@@ -1042,3 +1042,44 @@ def undo_correction(run, correction_id, *, user_id):
     run('UPDATE filament_corrections SET undone_at=:at,undone_by_user_id=:actor WHERE id=:id',
         dict(key, at=_now(), actor=user_id))
     return dict(result, grams_recorded=saved[0], grams_corrected=saved[1])
+
+
+@spool_weight_savepoint()
+def move_print_shortfall(run, print_job_id, from_spool_id, to_spool_id, grams):
+    """Split a claimed print's charge. The missing grams never left the first spool."""
+    if (from_spool_id == to_spool_id or type(grams) not in (float, int) or not 0 < grams < math.inf
+            or len(_lock_spools(run, [from_spool_id, to_spool_id])) != 2):
+        raise CorrectionConflict(UNAVAILABLE)
+    run('SAVEPOINT move_shortfall', {})
+    try:
+        physical = run('SELECT scheduled_job_id,printer_id,started_at FROM print_jobs WHERE id=:id',
+                       dict(id=print_job_id)).fetchone()
+        rows = run('SELECT id,weight_used_g,notes FROM spool_usage WHERE print_job_id=:pid AND spool_id=:spool',
+                   dict(pid=print_job_id, spool=from_spool_id)).fetchall()
+        charges = [(uid, weight) for uid, weight, notes in rows if row_kind(notes) == 'ledger']
+        if not physical or len(charges) != 1:
+            raise CorrectionConflict(UNAVAILABLE)
+        uid, weight = charges[0]
+        if type(weight) not in (float, int) or not grams <= weight < math.inf:
+            raise CorrectionConflict(UNAVAILABLE)
+        if run('SELECT 1 FROM filament_corrections WHERE usage_id=:id AND undone_at IS NULL',
+               dict(id=uid)).fetchone():
+            raise CorrectionConflict(STANDING)
+        lowered = float(Decimal(str(weight)) - Decimal(str(grams)))
+        run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=lowered, id=uid))
+        job_id = physical[0] if job_link_is_live(run, print_job_id, physical[0]) else None
+        entry = _deduct(run, to_spool_id, grams, job_id=job_id, print_job_id=print_job_id, source='archive',
+                        notes=f'auto:archive: shortfall moved from spool {from_spool_id}',
+                        allow_unknown_balance=False, print_start=(physical[1], physical[2]))
+        if entry is None:
+            run('ROLLBACK TO SAVEPOINT move_shortfall', {})
+            return None
+        row = dict(usage_id=entry['_usage_id'], used_at=entry['_used_at'], spool_id=to_spool_id, grams=grams)
+        if not _append_evidence(run, print_key(run, print_job_id), kind='usage', source='archive', row=row):
+            raise CorrectionConflict(UNAVAILABLE)
+        return lowered, entry
+    except Exception:
+        run('ROLLBACK TO SAVEPOINT move_shortfall', {})
+        raise
+    finally:
+        run('RELEASE SAVEPOINT move_shortfall', {})

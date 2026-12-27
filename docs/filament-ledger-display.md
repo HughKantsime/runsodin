@@ -263,9 +263,11 @@ authorized printer responses.
 | Conflicting job, file or organization records | Administrator review |
 | ODIN did not see the whole print | Settle with the grams used |
 | Another deduction already exists | Keep the existing deduction |
-| Inventory shortfall | Check the spool, then keep the print as recorded |
+| Inventory shortfall | Choose the roll that took over or keep the print as recorded |
 | Other missing attribution | Settle the print |
 
-**Keep as recorded** closes the review without changing any spool balance, recorded filament use or cost.
+**Another roll took over** moves the missing grams to a roll you choose. ODIN suggests rolls whose AMS reading fell on this printer during the print. Check which roll actually fed the printer before confirming. The first roll keeps its balance, and the print total stays the same. If the next roll also ran out, move the remaining grams again. Once all the missing grams are accounted for, you can correct either amount. There is no undo for a move.
+
+**Keep as recorded** closes the review without changing any spool balance, recorded filament use or cost. You can still choose **Another roll took over** later. You cannot lower either amount while the print still has missing grams.
 
 The complete reason vocabulary and customer text live in `modules/archives/accounting_causes.py`; a source census covers accounting and project-import reasons. Archive list and detail include the cause. `GET /archives/accounting-summary?days=30` uses the same archive and Education audience as the archive list. Preview and settlement are `/archives/{id}/filament-settlement` and `/archives/{id}/settle-filament`; the write requires `archives.settle_filament` and `write:spools`.

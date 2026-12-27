@@ -5,9 +5,9 @@ import { useTranslation } from '../../contexts/I18nContext'
 import { requestMessage } from '../../i18n/requestError'
 import type { Archive } from '../../types'
 
-type Props = { archive: Archive; onCommitted: () => void; onSaved: (value: Archive) => void; onClose: (reload: boolean) => void }
+export type ShortfallProps = { archive: Archive; onCommitted: () => void; onSaved: (value: Archive) => void; onClose: (reload: boolean) => void }
 
-export default function FilamentShortfall({ archive, onCommitted, onSaved, onClose }: Props) {
+export function useShortfallAction({ archive, onCommitted, onSaved, onClose }: ShortfallProps) {
   const { t } = useTranslation()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -18,13 +18,13 @@ export default function FilamentShortfall({ archive, onCommitted, onSaved, onClo
   useEffect(() => { if (error) alert.current?.focus() }, [error])
   const grams = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 6, useGrouping: false })
   const close = () => onClose(reload)
-  const save = async () => {
+  const submit = async (action: () => Promise<unknown>) => {
     if (busy || reload) return
     setBusy(true)
     setError('')
     let committed = false
     try {
-      await archives.acceptFilamentShortfall(archive.id, note)
+      await action()
       committed = true
       onCommitted()
       onSaved(await archives.get(archive.id))
@@ -39,6 +39,14 @@ export default function FilamentShortfall({ archive, onCommitted, onSaved, onClo
     }
   }
 
+  return { note, setNote, busy, error, reload, alert, grams, close, submit }
+}
+
+export default function FilamentShortfall(props: ShortfallProps) {
+  const { t } = useTranslation()
+  const { archive } = props
+  const { note, setNote, busy, error, reload, alert, grams, close, submit } = useShortfallAction(props)
+  const save = () => submit(() => archives.acceptFilamentShortfall(archive.id, note))
   return <Modal isOpen onClose={close} closeDisabled={busy} title={t('archive.keep_as_recorded')}>
     <div className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
       {archive.consumption?.map((item, i) => item.spool_id != null && <p key={i}>{t('archive.shortfall_line', {

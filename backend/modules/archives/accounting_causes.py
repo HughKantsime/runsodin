@@ -13,7 +13,7 @@ missing_or_invalid_start_snapshot missing_physical_print missing_scheduled_job m
 no_bound_spool non_successful_attempt_quantity_unconfirmed non_successful_material_distribution_unknown nothing_deducted
 project_import spool_change_pending spool_identity_changed spool_owner_changed tray_evidence_incomplete
 unknown_material_quantity unknown_spool_balance operator_settled operator_settled_no_deduction operator_accepted_existing
-operator_accepted_shortfall missing_price missing_net_weight invalid_price invalid_net_weight'''.split())
+operator_accepted_shortfall operator_moved_shortfall missing_price missing_net_weight invalid_price invalid_net_weight'''.split())
 CAUSES = dict.fromkeys(REASONS, DEFAULT)
 for reasons, title, next_step in [
     ('no_bound_spool', 'No spool was bound to the slot this print used', 'Bind spools on the Printers page; settle this print'),
@@ -29,7 +29,7 @@ for reasons, title, next_step in [
     ('controlled_reprint_not_measured', 'Filament use for a controlled reprint needs to be settled by hand', 'Settle this print'),
     ('rack_feed_unverified', 'The printer can feed filament from outside the observed tray', 'Settle this print'),
     ('single_filament_slot_unverified', 'ODIN could not confirm that this printer had just one filament slot', 'Settle this print'),
-    ('inventory_shortfall', 'The spool had less filament than the print used', 'Check the spool, then keep the print as recorded'),
+    ('inventory_shortfall', 'The spool had less filament than the print used', 'Check which roll finished the print, or keep it as recorded'),
 ]:
     for reason in reasons.split():
         CAUSES[reason] = (title, next_step)

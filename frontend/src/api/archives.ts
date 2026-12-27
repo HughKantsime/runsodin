@@ -3,7 +3,7 @@ import { fetchAPI, downloadBlob, downloadBlobWithHeaders } from './client'
 import type {
   Archive,
   CorrectionPreview, CorrectionResult,
-  SettlementQueue, SettlementPreview, FilamentSettlement, AccountingSummary,
+  SettlementQueue, ShortfallOptions, SettlementPreview, FilamentSettlement, AccountingSummary,
   ArchiveUpdate,
   ArchiveListParams,
   ArchiveLogParams,
@@ -37,6 +37,10 @@ export const archives = {
   undoFilamentCorrection: (id: number): Promise<CorrectionResult> =>
     fetchAPI(`/archives/${id}/undo-filament-correction`, { method: 'POST' }),
   settleFilament: (id: number, data: FilamentSettlement): Promise<{ deductions: { spool_id: number; remaining_unknown: boolean }[] }> => fetchAPI(`/archives/${id}/settle-filament`, { method: 'POST', body: JSON.stringify(data) }),
+  filamentShortfallOptions: (id: number): Promise<ShortfallOptions> =>
+    fetchAPI(`/archives/${id}/filament-shortfall-options`, { quiet: true }),
+  moveFilamentShortfall: (id: number, data: { from_spool_id: number; to_spool_id: number; note: string }): Promise<{ archive_id: number; accounting_state: string; accounting_reason: string }> =>
+    fetchAPI(`/archives/${id}/move-filament-shortfall`, { method: 'POST', body: JSON.stringify(data), quiet: true }),
   acceptFilamentShortfall: (id: number, note?: string): Promise<{ archive_id: number; accounting_state: 'accounted'; accounting_reason: 'operator_accepted_shortfall' }> =>
     fetchAPI(`/archives/${id}/accept-filament-shortfall`, { method: 'POST', body: JSON.stringify({ note }), quiet: true }),
   list: (params: ArchiveListParams = {}): Promise<PaginatedResponse<Archive> & { farm_timezone?: string }> => {

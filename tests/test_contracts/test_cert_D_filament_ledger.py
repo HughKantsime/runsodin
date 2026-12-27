@@ -598,6 +598,7 @@ def test_census_no_filament_stock_writer_outside_the_ledger(target):
             (LEDGER, "record_ams_measurement", "sql insert"): 1,  # zero-gram override history
             (LEDGER, "_append_evidence", "sql update"): 1,
             (LEDGER, "_change_deduction", "sql update"): 1,
+            (LEDGER, "move_print_shortfall", "sql update"): 1,
         }
     assert any(w.path == LEDGER for w in writes)  # the ledger itself is seen
 
@@ -1536,7 +1537,7 @@ def test_census_every_physical_deduction_writes_evidence():
                 continue
             physical_writers.add(function.name)
             assert any(node.func.id == '_append_evidence' for node in calls), function.name
-    assert physical_writers == {'record_print_usage', 'record_settlement'}
+    assert physical_writers == {'record_print_usage', 'record_settlement', 'move_print_shortfall'}
 
 
 @pytest.mark.parametrize('broken', [False, True])

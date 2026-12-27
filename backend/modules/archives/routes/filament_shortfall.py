@@ -1,13 +1,13 @@
-"""Operator acceptance of a recorded spool shortfall."""
+"""Operator review of a recorded spool shortfall."""
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.order_production import ProductionLinkageChanged
-from core.rbac import require_action
+from core.rbac import require_action, require_scope
 from core.spool_weight_changes import notify_after_spool_session_commit
-from modules.archives.filament_shortfall import ShortfallAcceptance, accept_shortfall
+from modules.archives.filament_shortfall import ShortfallAcceptance, ShortfallMove, accept_shortfall, move_shortfall, shortfall_options
 
 router = APIRouter()
 
@@ -16,8 +16,29 @@ router = APIRouter()
 @notify_after_spool_session_commit
 def accept_filament_shortfall(archive_id: int, body: ShortfallAcceptance,
     user=Depends(require_action('archives.settle_filament', scope='write:spools')), db: Session=Depends(get_db)):
+    return _save(db, archive_id, body, user)
+
+
+@router.get('/archives/{archive_id}/filament-shortfall-options', tags=['Archives'],
+            dependencies=[Depends(require_scope('read:spools'))])
+def filament_shortfall_options(archive_id: int,
+    user=Depends(require_action('archives.settle_filament', scope='read:jobs')), db: Session=Depends(get_db)):
+    return shortfall_options(db, archive_id, user)
+
+
+@router.post('/archives/{archive_id}/move-filament-shortfall', tags=['Archives'])
+@notify_after_spool_session_commit
+def move_filament_shortfall(archive_id: int, body: ShortfallMove,
+    user=Depends(require_action('archives.settle_filament', scope='write:spools')), db: Session=Depends(get_db)):
+    return _save(db, archive_id, body, user)
+
+
+def _save(db, archive_id, body, user):
     try:
-        result = accept_shortfall(db, archive_id, body, user)
+        if isinstance(body, ShortfallMove):
+            result = move_shortfall(db, archive_id, body, user)
+        else:
+            result = accept_shortfall(db, archive_id, body, user)
         db.commit()
         return result
     except ProductionLinkageChanged:

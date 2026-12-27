@@ -73,7 +73,7 @@ def settle(db, identifier, body, user):
                     else 'UPDATE print_archives SET id=id WHERE id=:id'), {'id': identifier})
     archive = archive_row(db, identifier, user)
     if archive['accounting_state'] == 'reconciliation_required':
-        refuse('reconciliation_required', 'The spool had less filament than this print used. Open the print and choose Keep as recorded.')
+        refuse('reconciliation_required', 'The spool had less filament than this print used. Open the print and choose Another roll took over or Keep as recorded.')
     if archive['accounting_state'] != 'unresolved':
         refuse('not_unresolved', "This print's filament is already settled. Nothing was changed.")
     ensure_local_filament_management(archive['printer_id'])
