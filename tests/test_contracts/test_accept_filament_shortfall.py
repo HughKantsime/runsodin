@@ -168,12 +168,23 @@ def test_invalid_body(flagged, body):
     assert detail(flagged)['shortfall_closable'] is True
 
 
-def test_lower_after_acceptance(flagged):
+def test_correction_stays_refused_after_acceptance(flagged):
     assert accept(flagged).status_code == 200
-    response = flagged[0].post(f'/archives/{flagged[2]}/correct-filament', json=dict(
-        spools=[dict(spool_id=991240, grams_used=10)], note='Checked the amount used'))
-    assert response.status_code == 200, response.text
-    assert query(flagged, 'SELECT weight_used_g FROM spool_usage WHERE spool_id=991240') == [(10,)]
+    before = records(flagged)
+    consumption = query(flagged, 'SELECT consumption_json FROM print_archives')
+    path = f'/archives/{flagged[2]}'
+    client = flagged[0]
+    for response in (
+        client.get(f'{path}/filament-correction'),
+        client.post(f'{path}/correct-filament', json=dict(
+            spools=[dict(spool_id=991240, grams_used=10)], note='Checked the amount used')),
+        client.post(f'{path}/undo-filament-correction'),
+    ):
+        assert response.status_code == 409, response.text
+        assert response.json()['detail'] == 'This spool ran out during the print, so ODIN does not know how much it really gave.'
+    assert records(flagged) == before
+    assert query(flagged, 'SELECT consumption_json FROM print_archives') == consumption
+    assert not query(flagged, 'SELECT id FROM filament_corrections')
 
 
 def test_settle_points_to_review(flagged):

@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Archive } from '../../../types'
 import FilamentAccounting from '../FilamentSettlement'
 
-const permission = vi.hoisted(() => ({ allowed: true }))
-vi.mock('../../../permissions', () => ({ canDo: (action: string) => permission.allowed && action === 'archives.settle_filament' }))
+const permission = vi.hoisted(() => ({ allowed: true, correct: false }))
+vi.mock('../../../permissions', () => ({ canDo: (action: string) =>
+  action === 'archives.settle_filament' ? permission.allowed : action === 'archives.correct_filament' && permission.correct }))
 
 const flagged = {
   id: 9, accounting_state: 'reconciliation_required', shortfall_closable: true,
@@ -31,10 +32,22 @@ function open() {
 
 beforeEach(() => {
   permission.allowed = true
+  permission.correct = false
   api.mockReset()
   vi.stubGlobal('fetch', api)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+test('a closed shortfall explains why correction is unavailable without showing a load error', async () => {
+  permission.correct = true
+  const message = 'This spool ran out during the print, so ODIN does not know how much it really gave.'
+  api.mockResolvedValueOnce(Response.json({ detail: message }, { status: 409 }))
+  mount(closed)
+  expect(await screen.findByText(message)).toBeVisible()
+  expect(api).toHaveBeenCalledWith('/api/archives/9/filament-correction', expect.anything())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
 
 test.each([
   ['accounted', true, true],

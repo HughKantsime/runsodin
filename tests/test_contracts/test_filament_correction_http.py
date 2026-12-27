@@ -161,6 +161,23 @@ def test_unresolved_and_shortfall(settlement_case):
     assert response.status_code == 409 and 'ran out' in response.text
 
 
+def test_missing_and_zero_shortfalls_allow_correction(charged):
+    entries = json.loads(original(charged)[0])
+    del entries[0]['inventory_shortfall_g']
+    assert entries[1]['inventory_shortfall_g'] == 0
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    assert all(line['can_correct'] for line in preview(charged).json()['spools'])
+    assert correct(charged, extra=[dict(spool_id=7100, grams_used=5)]).status_code == 200
+
+
+def test_shortfall_on_another_spool_blocks_the_whole_print(charged):
+    entries = json.loads(original(charged)[0])
+    entries[1]['inventory_shortfall_g'] = 0.5
+    write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
+    assert preview(charged).status_code == 409
+    assert correct(charged).status_code == 409
+
+
 @pytest.mark.parametrize('sql,reason', [
     ("UPDATE spools SET status='archived' WHERE id=7099", 'archived, merged or deleted'),
     ("DELETE FROM spools WHERE id=7099", 'archived, merged or deleted'),

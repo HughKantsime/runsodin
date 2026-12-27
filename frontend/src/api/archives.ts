@@ -31,7 +31,7 @@ export const archives = {
     const q = new URLSearchParams(); spoolIds.forEach(id => q.append('spool_id', String(id)))
     return fetchAPI(`/archives/${id}/filament-settlement?${q}`)
   },
-  filamentCorrection: (id: number): Promise<CorrectionPreview> => fetchAPI(`/archives/${id}/filament-correction`),
+  filamentCorrection: (id: number): Promise<CorrectionPreview> => fetchAPI(`/archives/${id}/filament-correction`, { quiet: true }),
   correctFilament: (id: number, data: { spools: { spool_id: number; grams_used: number }[]; note: string }): Promise<CorrectionResult> =>
     fetchAPI(`/archives/${id}/correct-filament`, { method: 'POST', body: JSON.stringify(data) }),
   undoFilamentCorrection: (id: number): Promise<CorrectionResult> =>

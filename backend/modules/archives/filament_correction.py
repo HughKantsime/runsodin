@@ -17,7 +17,12 @@ from .filament_settlement import archive_row
 from .settlement_data import decoded, not_settleable, physical_print, readable_spool
 
 UNREADABLE = 'The recorded filament use could not be read.'
+SHORTFALL = 'This spool ran out during the print, so ODIN does not know how much it really gave.'
 GRAM_STEP = Decimal('0.000001')
+
+
+class _RecordedShortfall(HTTPException):
+    """The whole print is blocked, including the correction preview."""
 
 
 class SpoolChange(BaseModel):
@@ -43,9 +48,14 @@ def _check(db, archive, user, *, lock):
     if archive['accounting_state'] == 'unresolved':
         raise HTTPException(409, 'Nothing was taken from a spool for this print yet. Settle its filament first.')
     if archive['accounting_state'] == 'reconciliation_required':
-        raise HTTPException(409, 'This spool ran out during the print, so ODIN does not know how much it really gave.')
+        raise HTTPException(409, SHORTFALL)
     if archive['accounting_state'] != 'accounted':
         raise HTTPException(409, 'Only prints with recorded filament use can be corrected.')
+    # A correction would return grams that were never taken from the spool.
+    for item in decoded(archive['consumption_json'], []):
+        shortfall = item.get('inventory_shortfall_g') if isinstance(item, dict) else None
+        if _valid_amount(shortfall) and shortfall > 0:
+            raise _RecordedShortfall(409, SHORTFALL)
     reason = not_settleable(db, archive, physical_print(db, archive))
     if reason:
         raise HTTPException(409, reason)
@@ -139,7 +149,7 @@ def preview(db, identifier, user):
     try:
         _check(db, archive, user, lock=False)
     except HTTPException as exc:
-        if exc.status_code != 409:
+        if exc.status_code != 409 or isinstance(exc, _RecordedShortfall):
             raise
         refusal = exc.detail
     standing, usage, _, lines = _records(db, archive)
