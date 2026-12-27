@@ -11,7 +11,7 @@ import { displayName } from '../../utils/displayName'
 import { isPrintingState } from '../../utils/shared'
 import { useDensity } from './DensityToggle'
 
-export default function PrinterRows({ printers, prints = [], queue = [], now, showRecovery = true }: { printers: Printer[]; showRecovery?: boolean; prints?: PrintJob[]; queue?: Job[]; now?: number }) {
+export default function PrinterRows({ printers, prints = [], queue = [], now, showRecovery = false }: { printers: Printer[]; showRecovery?: boolean; prints?: PrintJob[]; queue?: Job[]; now?: number }) {
   const { t } = useTranslation()
   return <div className="f-table-scroll"><Table className="f-table"><caption className="sr-only">{t('floor.fleet')}</caption><thead><tr>{[t('common.printer'), t('floor.state'), t('common.job'), t('printers.progress'), t('floor.temps')].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>
     {printers.map(printer => { const job = activePrint(printer, prints); const next = nextJob(printer, queue)
@@ -23,7 +23,7 @@ export function Fleet({ printers, prints = [], queue = [], alerts = [], now }: {
   const [density] = useDensity()
   return <div data-density={density} className="f-fleet"><div className="f-comfortable f-card-grid">{printers.map(printer => {
     const job = activePrint(printer, prints)
-    return <PrinterCard showRecovery={false} key={printer.id} printer={printer} job={job} next={nextJob(printer, queue)} now={now}
+    return <PrinterCard key={printer.id} printer={printer} job={job} next={nextJob(printer, queue)} now={now}
       alertMessage={currentFaultAlert(alerts, printer.id, job)?.message ?? null} />
-  })}</div><div className="f-compact"><PrinterRows showRecovery={false} printers={printers} prints={prints} queue={queue} now={now} /></div></div>
+  })}</div><div className="f-compact"><PrinterRows printers={printers} prints={prints} queue={queue} now={now} /></div></div>
 }

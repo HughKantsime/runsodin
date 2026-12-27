@@ -1,4 +1,6 @@
 """Only point administrators to unresolved starts they can inspect."""
+import logging
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -51,7 +53,8 @@ def listed(client):
 
 
 def check_notes(client, expected):
-    for printer_id, row in listed(client).items():
+    rows = listed(client)
+    for printer_id, row in rows.items():
         detail = client.get(f'/printers/{printer_id}')
         assert detail.status_code == 200
         for payload in (row, detail.json()):
@@ -59,6 +62,7 @@ def check_notes(client, expected):
                 assert payload[FLAG] is True
             else:
                 assert FLAG not in payload
+    return rows
 
 
 def test_only_unresolved_start_on_list_and_detail(db, client):
@@ -123,6 +127,7 @@ def test_failed_hint_preserves_printers(db, client, monkeypatch, failure):
 
     add_print_claim(db, 9, 991)
     add_print_claim(db, 10, 992)
+    baseline = listed(client)
 
     def fail(*args):
         raise RuntimeError('Recovery unavailable')
@@ -147,4 +152,49 @@ def test_failed_hint_preserves_printers(db, client, monkeypatch, failure):
         monkeypatch.setattr(dispatch_recovery, 'capture', capture)
     else:
         monkeypatch.setattr(rbac_policy, 'action_roles', policy)
-    check_notes(client, {10} if failure == 'claim-database' else set())
+    rows = check_notes(client, {10} if failure == 'claim-database' else set())
+    check_other_facts(rows, baseline)
+
+
+def check_other_facts(rows, baseline):
+    for printer_id, row in rows.items():
+        assert row['org_write_allowed'] == baseline[printer_id]['org_write_allowed']
+        assert row['plate_clear'] is not None
+
+
+def test_failed_batch_read_preserves_printers(db, client):
+    add_print_claim(db, 9, 991)
+    add_print_claim(db, 10, 992)
+    baseline = listed(client)
+    assert all(row[FLAG] for row in baseline.values())
+    engine = db.get_bind()
+    failed_reads = []
+
+    def fail_batch(conn, cursor, statement, parameters, context, many):
+        if 'FROM printer_dispatch_claims' in statement and 'printer_dispatch_claims.printer_id IN' in statement:
+            failed_reads.append(statement)
+            cursor.execute('SELECT * FROM missing_hint_relation')
+
+    event.listen(engine, 'before_cursor_execute', fail_batch)
+    try:
+        rows = listed(client)
+    finally:
+        event.remove(engine, 'before_cursor_execute', fail_batch)
+    assert len(failed_reads) == 1
+    assert all(FLAG not in row for row in rows.values())
+    check_other_facts(rows, baseline)
+
+
+def test_unexpected_recovery_error_warns_once(client, monkeypatch, caplog):
+    def fail(*args):
+        raise RuntimeError('Recovery unavailable')
+
+    monkeypatch.setattr(display_facts, 'recovery_printers', fail)
+    with caplog.at_level(logging.WARNING, logger='odin.printers'):
+        listed(client)
+    message = 'Unresolved-start note could not be worked out; the printer list continues without it'
+    records = [record for record in caplog.records if record.getMessage() == message]
+    assert len(records) == 1
+    assert records[0].name == 'odin.printers'
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info[0] is RuntimeError

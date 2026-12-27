@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import FoundryPrinterCard from '../foundry/PrinterCard'
 import NeedsYouBanner from '../foundry/NeedsYouBanner'
 import PrinterRows, { Fleet } from '../foundry/PrinterRows'
+import { ManagedPrinter, ManagedRows, PrinterDetailOverview } from '../foundry/PrinterSurfaces'
 import faultSource from './FaultActions.tsx?raw'
 
 const state = vi.hoisted(() => ({ user: { id: 3, username: 'synthetic', role: 'operator', group_id: 1 } as any, allowed: true, alertsPage: false, alerts: vi.fn(), prints: vi.fn(), fetch: vi.fn(), lights: vi.fn(), speed: vi.fn() }))
@@ -28,15 +29,24 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it.each(['Classic', 'Foundry', 'Foundry row'])('%s links an admin to recovery on the printer', card => {
+it.each(['Classic', 'Foundry', 'Foundry row', 'Foundry detail'])('%s links an admin to recovery on the printer', card => {
  state.user.role = 'admin'
  const target = { ...printer, dispatch_needs_recovery: true }
  render(<MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
-   : card === 'Foundry' ? <FoundryPrinterCard printer={target as any} />
-   : <PrinterRows printers={[target as any]} />}</MemoryRouter>)
+   : card === 'Foundry' ? <ManagedPrinter printer={target as any}>{null}</ManagedPrinter>
+   : card === 'Foundry row' ? <ManagedRows printers={[target as any]} />
+   : <PrinterDetailOverview printer={target as any} />}</MemoryRouter>)
  const link = screen.getByRole('link', { name: 'Dispatch recovery panel' })
  expect(link).toHaveAttribute('href', '/printers/199#dispatch-recovery')
  expect(link.closest('details')).toBeNull()
+})
+
+it.each(['card', 'rows'])('hides recovery by default on standalone Foundry %s', surface => {
+ state.user.role = 'admin'
+ const target = { ...printer, dispatch_needs_recovery: true }
+ render(<MemoryRouter>{surface === 'card' ? <FoundryPrinterCard printer={target as any} />
+   : <PrinterRows printers={[target as any]} />}</MemoryRouter>)
+ expect(screen.queryByText('Dispatch recovery panel')).toBeNull()
 })
 
 it('keeps recovery off Foundry dashboard cards and rows', () => {

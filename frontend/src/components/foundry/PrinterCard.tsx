@@ -67,7 +67,7 @@ export function NextJobLabel({ job }: { job: Job }) {
   </>
 }
 
-export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, showRecovery = true, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; showRecovery?: boolean; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
+export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, showRecovery = false, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; showRecovery?: boolean; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const { t, formatLocale } = useTranslation()
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isRackPrinter(printer)

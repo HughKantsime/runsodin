@@ -4,12 +4,15 @@ This bounded, expiring cache contains only observed display values, never raw
 packets or dispatch authority. No schema changes or printer reads are needed.
 """
 import json
+import logging
 import math
 from datetime import datetime, timezone
 from datetime import timedelta
 from sqlalchemy import bindparam, text
 
 from core.request_settings import stored_json
+
+logger = logging.getLogger('odin.printers')
 
 MAX_AGE_SECONDS = 300
 
@@ -395,7 +398,10 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
     try:
         recovery = recovery_printers(db, ids, actor)
     except Exception:
-        # A missing hint must never prevent the rest of the printer list from loading.
+        logger.warning(
+            'Unresolved-start note could not be worked out; the printer list continues without it',
+            exc_info=True,
+        )
         recovery = set()
     drying = active_drying(db, printers)
     facts = read_facts(db, printers, settings=settings)

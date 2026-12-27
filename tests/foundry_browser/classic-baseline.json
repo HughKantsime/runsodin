@@ -17,7 +17,7 @@
     "frontend/src/components/auth/APITokenManager.tsx": "e9c503fd80bd64d561da892039b44952f171f4e51cb80ebf580468778fb50a90",
     "frontend/src/components/auth/OIDCBootstrap.tsx": "e34f9f60cb2898feaf2e703d48d5987a41acaa2b1a638306b5e08e297419f73c",
     "frontend/src/components/auth/RoleGate.tsx": "d45c2ba15a34de8999278dd52364bc3817040ec6239d5701fcab12781ad823b7",
-    "frontend/src/components/foundry/PrinterRows.tsx": "a086ad16664c2b6dfea0fc6857e3917a8a8c4b3f22ea9c9b40726792cdd8e09a",
+    "frontend/src/components/foundry/PrinterRows.tsx": "4ec2d87b94f6ad102adafaff9537f9d3f48c2cd4b6d264c82c01ced6da5b7e03",
     "frontend/src/components/inventory/BulkReceive.tsx": "b1a3d43e12b8557668755cf81148e297bae520ac8b12dc867c0d99b143671878",
     "frontend/src/components/inventory/FilamentLibraryView.tsx": "a237d9dd8561eefebdc38cdea3acd2c509e7d8707090e0ee4fd81b11f6f0d474",
     "frontend/src/components/inventory/SpoolmanLinkConflicts.tsx": "e140e3be12702ea36f48fd4a4816a1e7a6d0fb7b8998d87d344e8072495aae62",
