@@ -29,6 +29,47 @@ def monitor_database(inventory, monkeypatch):
         monkeypatch.setattr(module, 'IS_POSTGRES', inventory.dialect.name == 'postgresql')
 
 
+def test_heartbeat_commits_status_before_first_and_later_display_writes(inventory, monkeypatch):
+    from core.db_utils import _ConnectionAdapter
+    from core.printer_display_facts import cache_key
+    from modules.printers.monitors import mqtt_printer
+
+    monitor = mqtt_printer.PrinterMonitor(1, 'Test', '127.0.0.1', 'synthetic', '')
+    monitor._camera_discovered = True
+    monitor._on_state_change = lambda *args: None
+    monkeypatch.setattr(mqtt_printer, 'ws_push', lambda *args: None)
+    monkeypatch.setattr(mqtt_printer, 'mqtt_republish', None)
+    monitor._display_facts = {}  # Already initialized before this reconnect.
+    assert monitor._reset_live_connection(monitor._connection_generation)
+    trace = []
+    execute, commit = _ConnectionAdapter.execute, _ConnectionAdapter.commit
+
+    def record(conn, statement, parameters=None):
+        trace.append((conn, statement, parameters or ()))
+        return execute(conn, statement, parameters)
+
+    def committed(conn):
+        commit(conn)
+        trace.append((conn, 'COMMIT', ()))
+
+    monkeypatch.setattr(_ConnectionAdapter, 'execute', record)
+    monkeypatch.setattr(_ConnectionAdapter, 'commit', committed)
+    for packet, writes_cache in [({}, True), ({}, False), ({'ams': {'tray_now': 1}}, True)]:
+        trace.clear()
+        monitor._last_heartbeat = 0
+        monitor._on_status(SimpleNamespace(raw_data={'print': {'gcode_state': 'IDLE', **packet}}))
+        status, = [i for i, (_, sql, _) in enumerate(trace) if sql.startswith('UPDATE printers SET last_seen=')]
+        # Later AMS telemetry may also commit on this connection.
+        commits = [i for i, (conn, sql, _) in enumerate(trace)
+                   if i > status and conn is trace[status][0] and sql == 'COMMIT']
+        cache = [i for i, (_, sql, params) in enumerate(trace)
+                 if sql.startswith('SELECT created_at FROM printers') or cache_key(1) in params]
+        assert len(commits) >= 2
+        assert cache == list(range(commits[0] + 1, commits[1]))
+        assert [trace[i][1].split()[0] for i in cache] == (['SELECT', 'INSERT'] if writes_cache else [])
+        assert monitor._persisted_display_session == monitor._display_session
+
+
 def stored_trays(engine):
     found = rows(engine, "SELECT slot FROM print_attempt_evidence WHERE print_job_id=129 AND kind='tray' ORDER BY slot")
     return [[slot for (slot,) in found]] if found else []

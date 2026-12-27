@@ -267,31 +267,6 @@ def test_mqtt_reset_only_clears_memory(monkeypatch):
     assert monitor._display_facts == {}
 
 
-def test_empty_session_replaces_slot_with_status_and_does_no_later_sql(store):
-    import json
-    from contextlib import closing
-    from modules.printers.monitors.mqtt_status import _commit_heartbeat
-
-    engine, _ = store
-    monitor = SimpleNamespace(printer_id=9, _display_session='new', _display_facts={})
-    with closing(engine.raw_connection()) as conn:
-        conn.execute('CREATE TABLE printers(id INTEGER, created_at TEXT, gcode_state TEXT)')
-        conn.execute("INSERT INTO printers VALUES(9, 'fixture', 'OFFLINE')")
-        conn.execute("INSERT INTO system_config VALUES('printer.display_facts.9', 'old')")
-        conn.commit()
-        statements = []
-        conn.driver_connection.set_trace_callback(lambda sql: statements.append(sql.split()[0]))
-        conn.execute("UPDATE printers SET gcode_state='IDLE'")
-        _commit_heartbeat(monitor, conn, SimpleNamespace())
-        assert statements.index('INSERT') < statements.index('COMMIT')
-        entry = json.loads(conn.execute('SELECT value FROM system_config').fetchone()[0])
-        assert entry['session'] == 'new' and entry['facts'] == {}
-        statements.clear()
-        _commit_heartbeat(monitor, conn, SimpleNamespace())
-        assert not statements
-        conn.driver_connection.set_trace_callback(None)
-
-
 @pytest.mark.parametrize('action', ['stop', 'disconnect', 'failed_poll', 'mqtt_disconnect'])
 def test_watch_interruption_statement_count(store, monkeypatch, action):
     from contextlib import closing
@@ -305,15 +280,18 @@ def test_watch_interruption_statement_count(store, monkeypatch, action):
     source.publish(engine.begin, 9, 'IDLE', idle_target='printer')
     statements = []
     with closing(engine.raw_connection()) as conn:
-        conn.driver_connection.set_trace_callback(lambda sql: statements.append(sql.split()[0]))
+        conn.driver_connection.set_trace_callback(statements.append)
         if action == 'stop':
             owner.stop()
         elif action == 'disconnect':
             owner.client.disconnect()
         elif action == 'mqtt_disconnect':
             owner._connection_generation = 2
+            owner._display_session = 'old'
+            owner._display_facts = {'feeding_slot': {'value': 2}}
             runtime = SimpleNamespace(get_db=lambda: closing(engine.raw_connection()))
             live_state.invalidate_mqtt(owner, runtime)
+            assert not any('printer.display_facts.' in sql for sql in statements)
         else:
             def fail():
                 owner._running = False
@@ -326,7 +304,8 @@ def test_watch_interruption_statement_count(store, monkeypatch, action):
         conn.driver_connection.set_trace_callback(None)
     # MQTT already cleared attention and wrote UNKNOWN before idle starts existed.
     expected = ['DELETE', 'INSERT'] if action == 'mqtt_disconnect' else []
-    assert [s for s in statements if s not in ('BEGIN', 'COMMIT', 'ROLLBACK')] == expected
+    operations = [s.split()[0] for s in statements]
+    assert [op for op in operations if op not in ('BEGIN', 'COMMIT', 'ROLLBACK')] == expected
     assert source._watch is None
 
 

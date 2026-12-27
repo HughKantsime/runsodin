@@ -588,27 +588,57 @@ def test_first_session_write_supersedes_recent_slot_even_when_only_fact(board, o
     assert get_printer(client, headers)['feeding_slot'] == 2
 
 
-def test_empty_session_write_retries_after_optional_cache_failure(board, offline_store, monkeypatch):
+@pytest.mark.parametrize('failure', ['write', 'commit', 'rollback'])
+def test_empty_session_write_retries_after_optional_cache_failure(board, offline_store, monkeypatch, failure):
     from core import printer_display_facts as display
     monitor, client, issue = board
     headers = issue(['read:printers'])
     report(monitor, ams={'tray_now': 1})
+    old = get_printer(client, headers)
+    assert old['feeding_slot'] == 2
     assert monitor._reset_live_connection(monitor._connection_generation)
     assert monitor._display_facts == {}
     persist = display.persist
+    pending, rollbacks = [], []
+
+    def fail():
+        raise RuntimeError('cache unavailable')
 
     def fail_after_write(conn, owner):
-        persist(conn, owner)
-        raise RuntimeError('cache unavailable')
+        pending.append((owner._pending_bed, owner._pending_nozzle_diameter, owner._pending_right_nozzle))
+        session = persist(conn, owner)
+        rollback = conn.rollback
+
+        def rollback_cache():
+            rollbacks.append(True)
+            if failure == 'rollback':
+                raise RuntimeError('rollback unavailable')
+            rollback()
+
+        conn.rollback = rollback_cache
+        if failure == 'commit':
+            conn.commit = fail
+            return session
+        fail()
 
     with monkeypatch.context() as patch:
         patch.setattr(display, 'persist', fail_after_write)
-        report(monitor, gcode_state='FINISH')
-    assert get_printer(client, headers)['gcode_state'] == 'FINISH'
-    assert monitor._persisted_display_session != monitor._display_session
+        report(monitor, gcode_state='FINISH', bed_temper=37, nozzle_diameter=0.6, nozzle_temper_1=190)
+    assert pending == [(None, None, {})]
+    assert rollbacks == [True]
+    assert monitor._last_heartbeat == 2000  # Even a failed rollback must let the heartbeat finish.
+    assert monitor._persisted_display_session is None
+    row = offline_store.execute(text('SELECT gcode_state,bed_temp,nozzle_diameter,nozzle_1_temp FROM printers WHERE id=199')).one()
+    assert tuple(row) == ('FINISH', 37, 0.6, 190)
+    data = get_printer(client, headers)
+    assert data['gcode_state'] == 'FINISH'
+    # Accepted limit: the old slot is visible until retry, at most 300 s from the last cached heartbeat.
+    assert data['feeding_state'] == 'ams_slot' and data['feeding_slot'] == 2
+    assert data['feeding_observed_at'] == old['feeding_observed_at']
     report(monitor)
     assert monitor._persisted_display_session == monitor._display_session
-    assert get_printer(client, headers)['feeding_slot'] is None
+    data = get_printer(client, headers)
+    assert data['feeding_state'] == 'unknown' and data['feeding_slot'] is None and data['feeding_observed_at'] is None
 
 
 @pytest.mark.parametrize('condition', ['offline','retained','retired'])

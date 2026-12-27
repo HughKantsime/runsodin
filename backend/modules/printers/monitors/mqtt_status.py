@@ -138,31 +138,6 @@ def _write_units(self, conn, now, current, retry_through=None):
             change.write(run, self.printer_id)
 
 
-def _commit_heartbeat(self, conn, runtime):
-    from core.printer_display_facts import persist as persist_display_facts
-    # Publish the new session with the first online row. A savepoint keeps
-    # the display cache optional. Later polls retain the separate cache write.
-    changed = getattr(self, '_display_session', None) != getattr(self, '_persisted_display_session', None)
-    if changed:
-        conn.execute('SAVEPOINT display_facts')
-    else:
-        conn.commit()
-    try:
-        session = persist_display_facts(conn, self)
-        if not changed:
-            conn.commit()
-    except Exception as e:
-        if changed:
-            conn.execute('ROLLBACK TO SAVEPOINT display_facts')
-        else:
-            conn.rollback()
-        session = None
-        runtime.log.debug(f"[{self.name}] Display facts cache write failed: {e}")
-    if changed:
-        conn.commit()
-    self._persisted_display_session = session
-
-
 def handle_status(self, status, generation, runtime):
     """Handle incoming MQTT status update."""
     import modules.notifications.event_dispatcher as printer_events
@@ -633,7 +608,7 @@ def handle_status(self, status, generation, runtime):
                         raise AttentionUpdateFailed from exc
                     _write_units(self, conn, runtime.time.time(), staged, retry_through)
                     observed = firmware.heartbeat(conn, self)
-                    _commit_heartbeat(self, conn, runtime)
+                    conn.commit()
                     self._last_firmware = observed
                     self._pending_unit_reports = []
                     self._unit_retry_through = None
@@ -644,6 +619,20 @@ def handle_status(self, status, generation, runtime):
                     self._pending_rack_filaments = unconfirmed_filaments
                     self._pending_right_nozzle = {}
                     self._pending_bed = None
+                    # Foundry's display cache is optional: write it after the
+                    # status commit so a cache failure can't roll that back.
+                    try:
+                        from core.printer_display_facts import persist as persist_display_facts
+                        session = persist_display_facts(conn, self)
+                        conn.commit()
+                        self._persisted_display_session = session
+                    except Exception as e:
+                        self._persisted_display_session = None
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                        runtime.log.debug(f"[{self.name}] Display facts cache write failed: {e}")
 
                     # Auto-detect printer model from MQTT — write once, never overwrite a user-set value.
                     # print.printer_type when present, else the ota product_name
