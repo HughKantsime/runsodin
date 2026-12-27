@@ -49,7 +49,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Bambu printer status now updates even if ODIN can’t save the feeding slot after a reconnect.
 - The slot a print is feeding from no longer disappears from the printer card a few minutes into a print on Bambu printers that report it only when it changes (seen on the A1 and the P1S). When a printer does not report it, the card now says so instead of showing nothing.
 - Archives and the settle queue: the explanation of why a print needs its filament settled, the next step, the badge in the archive list, and the messages shown when a print cannot be settled were shown in English in every language. They are now translated.
 - Filament: on a spool the AMS is measuring, a finished print's filament was subtracted from a balance the AMS readings had already lowered. A print could be flagged 'The spool had less filament than the print used' when the spool had enough, and a roll that ran out showed the whole print as missing. O.D.I.N. now counts the print's filament from the spool's balance at the start of the print.
