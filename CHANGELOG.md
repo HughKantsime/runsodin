@@ -98,7 +98,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We haven’t yet printed one of these files from ODIN.
+- ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We have printed one of these files from ODIN, on our own H3C.
 
 ## [2.13.0] - 2026-12-21
 
