@@ -52,17 +52,25 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
       }
     },
   }
+
+  function consumptionLine(item: NonNullable<Archive['consumption']>[number], i: number) {
+    const description = item.spool_id != null && item.grams_used != null
+      ? item.deducted_now_g != null && item.shortfall_moved_to == null && shown.accounting_reason !== 'operator_accepted_shortfall'
+        ? t('archive.value_g_from_spool_spool_id', { value: item.grams_used.toFixed(1), spool_id: item.spool_id, number: item.deducted_now_g.toFixed(1) })
+        : t('archive.value_g_from_spool_spool_id_2', { value: item.grams_used.toFixed(1), spool_id: item.spool_id })
+      : item.reason === 'usage_listed_on_another_archive' ? t('archive.the_existing_deduction_is_listed_on') : item.reason === 'accept_existing' ? t('archive.no_further_deduction_existing_deduction_kept') : deductionOptions(t).find(([value]) => value === item.reason)?.[1] ?? item.reason ?? t('archive.no_further_deduction')
+    return <p key={i}>{description}{item.remaining_unknown ? t('archive.unknown_balance') : ''}
+      {item.balance_kept && <span className="block">{t('archive.move_shortfall_balance_kept')}</span>}
+    </p>
+  }
+
   return <>
     {editing === 'settle' && <Modal isOpen onClose={() => { if (!busy) setEditing(null) }} title={t('archive.settle_filament')}><SettlementForm id={archive.id} onBusy={setBusy} onCancel={() => setEditing(null)} onRefresh={value => { if (value) setUpdated(value); setReloadRequired(value === null) }} onSaved={saved} /></Modal>}
     {editing === 'shortfall' && <FilamentShortfall {...shortfallProps} />}
     {editing === 'move' && <MoveFilamentShortfall {...shortfallProps} />}
     {!needsAttention && shown.accounting_settled && <div ref={settledStatus} tabIndex={-1} className="mb-4 text-sm" role="status">
       <p>{shown.accounting_settled.by ? t('archive.filament_settled_by_by_on_time', { by: shown.accounting_settled.by, time: formatDate(shown.accounting_settled.at, formatLocale) }) : t('archive.filament_settled_on_time', { time: formatDate(shown.accounting_settled.at, formatLocale) })}</p>
-      {shown.consumption?.map((item, i) => <p key={i}>{item.spool_id != null && item.grams_used != null
-        ? item.deducted_now_g != null && item.shortfall_moved_to == null && shown.accounting_reason !== 'operator_accepted_shortfall'
-          ? t('archive.value_g_from_spool_spool_id', { value: item.grams_used.toFixed(1), spool_id: item.spool_id, number: item.deducted_now_g.toFixed(1) })
-          : t('archive.value_g_from_spool_spool_id_2', { value: item.grams_used.toFixed(1), spool_id: item.spool_id })
-        : item.reason === 'usage_listed_on_another_archive' ? t('archive.the_existing_deduction_is_listed_on') : item.reason === 'accept_existing' ? t('archive.no_further_deduction_existing_deduction_kept') : deductionOptions(t).find(([value]) => value === item.reason)?.[1] ?? item.reason ?? t('archive.no_further_deduction')}{item.remaining_unknown ? t('archive.unknown_balance') : ''}</p>)}
+      {shown.consumption?.map(consumptionLine)}
     </div>}
     {shown.accounting_state === 'accounted' && canDo('archives.correct_filament') &&
       <FilamentCorrection key={archive.id} id={archive.id} onRefresh={setUpdated} />}
@@ -70,6 +78,7 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
       {needsAttention && <>
         <p>{shown.accounting_cause?.title || t('archive.this_print_needs_its_filament_settled')}</p>
         <p>{shown.accounting_cause?.next_step || t('archive.settle_this_print')}</p>
+        {shown.consumption?.filter(item => item.balance_kept).map(consumptionLine)}
         {shown.consumption?.filter(item => item.slot_number != null).map((item, i) => <p key={i}>{t('archive.slot_slot_number_value', { slot_number: item.slot_number, value: item.grams_used != null ? `${item.grams_used.toFixed(1)} g` : t('jobs.quantity') })}{item.measured_grams !== undefined && ` ${item.measured_grams === null ? t('archive.from_sliced_no_ams') : t('archive.from_sliced_ams_value', { value: item.measured_grams.toFixed(1) })}`}</p>)}
       </>}
       {reloadRequired && <><p>{t('archive.reload_this_print_before_trying_again')}</p><Button onClick={async () => { try { setUpdated(await archives.get(archive.id)); setReloadRequired(false) } catch { /* Keep the reload requirement until a fresh read succeeds. */ } }}>{t('archive.reload_this_print')}</Button></>}

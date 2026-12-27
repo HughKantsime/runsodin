@@ -66,6 +66,12 @@ def balances(case):
     return query(case, 'SELECT id,remaining_weight_g FROM spools ORDER BY id')
 
 
+def move_audit(case):
+    audit, = query(case, """SELECT details FROM audit_logs WHERE action='archive.filament_shortfall_moved'
+        AND entity_type='print_archive' AND entity_id=:id""", dict(id=case[2]))
+    return json.loads(audit.details) if isinstance(audit.details, str) else audit.details
+
+
 def test_ams_move_keeps_total_claim_and_both_materials(measured):
     case = measured
     assert detail(case)['shortfall_movable']
@@ -74,10 +80,11 @@ def test_ams_move_keeps_total_claim_and_both_materials(measured):
     response = move(case, note='  Replaced roll  ')
     assert response.status_code == 200, response.text
     assert response.json() == dict(archive_id=case[2], accounting_state='accounted',
-                                   accounting_reason='operator_moved_shortfall')
+                                   accounting_reason='operator_moved_shortfall', balance_changed=True)
     assert balances(case) == [(A, 0), (B, 823.81)]
     rows = query(case, 'SELECT * FROM spool_usage ORDER BY spool_id')
     assert [(r.spool_id, r.weight_used_g, r.print_job_id) for r in rows] == [(A, 350, A), (B, 166.19, A)]
+    assert rows[1].used_at == rows[0].used_at
     assert ledger.row_kind(rows[1].notes) == 'ledger' and str(A) in rows[1].notes
     assert query(case, 'SELECT COUNT(*) FROM print_filament_evidence WHERE claim=1') == [(1,)]
     assert query(case, """SELECT usage_id,grams FROM print_filament_evidence
@@ -95,19 +102,59 @@ def test_ams_move_keeps_total_claim_and_both_materials(measured):
                          counted_usage_ids=[], remaining_unknown=False, **actor)
     assert second == dict(spool_id=B, grams_used=166.19, quantity_provenance='operator_moved_shortfall',
                           inventory_shortfall_g=0, remaining_unknown=False, shortfall_moved_from=A, **actor)
-    audit, = query(case, """SELECT details FROM audit_logs WHERE action='archive.filament_shortfall_moved'
-        AND entity_type='print_archive' AND entity_id=:id""", dict(id=case[2]))
-    data = json.loads(audit.details) if isinstance(audit.details, str) else audit.details
-    assert data == {'from': A, 'to': B, 'grams': 166.19, 'note': 'Replaced roll', 'state': 'accounted'}
+    assert move_audit(case) == {'from': A, 'to': B, 'grams': 166.19, 'note': 'Replaced roll',
+                                'state': 'accounted', 'balance_changed': True}
     before = snapshot(case)
     assert move(case).json()['detail']['code'] == 'not_flagged'
     assert snapshot(case) == before
 
 
+@pytest.mark.parametrize('reading,balance', [('weighed', 600), ('edited', 550), ('ams', 120)])
+def test_move_correction_and_undo_keep_newer_balance(charged, monkeypatch, reading, balance):
+    case = charged
+    charged_at = query(case, 'SELECT used_at FROM spool_usage')[0][0]
+    with case[1].begin() as db:
+        run = sqlalchemy_runner(db)
+        if reading == 'ams':
+            assert ledger.record_ams_measurement(run, B, balance, A)
+        elif reading == 'edited':
+            ledger.record_balance_edit(run, B, balance)
+        else:
+            ledger.record_weighed_spool(run, B, balance)
+    changes = []
+    monkeypatch.setattr(ledger, 'weight_changed', lambda *args: changes.append(args))
+    response = move(case)
+    assert response.status_code == 200, response.text
+    assert not changes
+    assert response.json()['balance_changed'] is False
+    assert move_audit(case)['balance_changed'] is False
+    assert balances(case) == [(A, 0), (B, balance)]
+    usage = query(case, """SELECT u.weight_used_g,u.used_at,e.used_at FROM spool_usage u
+        JOIN print_filament_evidence e ON e.usage_id=u.id WHERE u.print_job_id=991240 AND u.spool_id=991241""")
+    assert usage == [(166.19, charged_at, charged_at)]
+    shown = detail(case)
+    assert shown['accounting_state'] == 'accounted'
+    first, second = shown['consumption']
+    assert 'balance_kept' not in first
+    assert second['spool_id'] == B and second['balance_kept'] is True and second['inventory_shortfall_g'] == 0
+    response = correct(case, 100, B)
+    assert response.status_code == 200, response.text
+    change, = response.json()['spools']
+    assert change['reason'] == 'A newer balance was kept.'
+    assert not change['balance_changed'] and change['returned_g'] == 0
+    assert balances(case) == [(A, 0), (B, balance)]
+    assert detail(case)['consumption'][1]['grams_used'] == 100
+    response = undo(case)
+    assert response.status_code == 200, response.text
+    assert response.json()['spools'][0]['balance_changed'] is False
+    assert balances(case) == [(A, 0), (B, balance)]
+    assert detail(case)['consumption'] == shown['consumption']
+
+
 def test_weighed_roll_after_keep_and_cost_reader(case):
     prepare_rolls(case)
-    write(case, """INSERT INTO jobs(id,item_name,printer_id,status,quantity,hold,created_at)
-        VALUES(991240,'Fixture',991240,'failed',1,FALSE,'2026-10-01')""")
+    write(case, """INSERT INTO jobs(id,item_name,printer_id,status,quantity,hold,created_at,charged_to_org_id,submitted_by)
+        VALUES(991240,'Fixture',991240,'failed',1,FALSE,'2026-10-01',1,991240)""")
     write(case, 'UPDATE print_jobs SET scheduled_job_id=991240')
     with case[1].begin() as db:
         run = sqlalchemy_runner(db)
@@ -120,15 +167,21 @@ def test_weighed_roll_after_keep_and_cost_reader(case):
         accounting_reason='inventory_shortfall',consumption_json=:entries""", dict(entries=json.dumps(entries)))
     assert accept(case).status_code == 200
     assert detail(case)['shortfall_movable']
-    assert move(case).json()['accounting_reason'] == 'operator_moved_shortfall'
+    result = move(case).json()
+    assert result['accounting_reason'] == 'operator_moved_shortfall' and result['balance_changed'] is True
     assert balances(case) == [(A, 0), (B, 333.81)]
-    assert query(case, 'SELECT job_id FROM spool_usage WHERE spool_id=991241 AND print_job_id=991240') == [(A,)]
+    rows = query(case, 'SELECT job_id,used_at FROM spool_usage WHERE print_job_id=991240 ORDER BY spool_id')
+    assert rows[1].job_id == A and rows[1].used_at == rows[0].used_at
     with case[1].connect() as db:
         usage = load_attempts(db, [A])[A][0]['usage']
         traced = rendered_usage(db, dict(id=A, charged_to_org_id=1), dict(attempt=0))
         assert [(r['material'], r['weight_used_g']) for r in traced] == [('PLA', 350), ('PETG', 166.19)]
     assert [(row['spool_id'], row['grams']) for row in usage] == [(A, 350), (B, 166.19)]
     assert usage[1]['provenance'] == 'operator_moved_shortfall'
+    response = correct(case, 100, B)
+    assert response.status_code == 200, response.text
+    assert response.json()['spools'][0]['returned_g'] == 66.19
+    assert balances(case) == [(A, 0), (B, 400)]
 
 
 def test_multiple_shortfalls_keep_other_entries_and_show_latest_actor(case):
@@ -214,7 +267,8 @@ def test_options_use_peak_sort_limit_and_scope(charged):
     ('same', 'spool_unavailable'), ('deleted', 'spool_unavailable'), ('hidden', 'spool_unavailable'),
     ('archived', 'spool_unavailable'), ('source_link', 'spoolman'), ('target_link', 'spoolman'),
     ('in_print', 'spool_in_print'), ('in_ledger', 'spool_in_print'),
-    ('unknown', 'unknown_balance'), ('corrected', 'corrected'),
+    ('unknown', 'unknown_balance'), ('corrected', 'corrected'), ('missing_charge', 'no_deduction'),
+    ('missing_charge_time', 'no_deduction'),
 ])
 def test_refusal_is_atomic(charged, monkeypatch, change, code):
     from core.config import settings
@@ -231,6 +285,8 @@ def test_refusal_is_atomic(charged, monkeypatch, change, code):
         'in_ledger': """INSERT INTO spool_usage(spool_id,print_job_id,weight_used_g,notes,used_at)
             VALUES(991241,991240,7,'auto:archive: existing','2026-10-11 14:00:00')""",
         'unknown': 'UPDATE spools SET remaining_weight_g=NULL WHERE id=991241',
+        'missing_charge': "UPDATE spool_usage SET notes='manual: other'",
+        'missing_charge_time': 'UPDATE spool_usage SET used_at=NULL',
     }
     if change in statements:
         write(case, statements[change])
@@ -253,6 +309,8 @@ def test_refusal_is_atomic(charged, monkeypatch, change, code):
     response = move(case, C if change == 'missing_entry' else A, A if change == 'same' else B)
     assert response.status_code == 409, response.text
     assert response.json()['detail']['code'] == code
+    if change == 'missing_charge':
+        assert response.json()['detail']['message'] == 'The deduction recorded for this spool could not be found.'
     if change in ('not_flagged', 'external', 'education'):
         assert detail(case)['shortfall_movable'] is False
         shown = options(case).json()

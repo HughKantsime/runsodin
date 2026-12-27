@@ -120,10 +120,10 @@ def move_shortfall(db, identifier, body, user):
     except ledger.CorrectionConflict as exc:
         if str(exc) == ledger.STANDING:
             refuse('corrected', 'Undo the correction on this print first.')
-        refuse('no_shortfall', 'This spool has no shortfall recorded for this print.')
+        refuse('no_deduction', 'The deduction recorded for this spool could not be found.')
     if result is None:
         refuse('unknown_balance', 'Weigh this spool first, then try again.')
-    lowered, deduction = result
+    lowered, deduction, balance_changed = result
     actor = _actor(user)
     # A settlement can include manual use in addition to the automatic charge.
     if 'deducted_now_g' in item:
@@ -133,6 +133,8 @@ def move_shortfall(db, identifier, body, user):
     entries[target] = dict(spool_id=target, grams_used=grams, quantity_provenance='operator_moved_shortfall',
                            inventory_shortfall_g=deduction['shortfall_g'], remaining_unknown=False,
                            shortfall_moved_from=source, **actor)
+    if not balance_changed:
+        entries[target]['balance_kept'] = True
     state, reason = 'accounted', 'operator_moved_shortfall'
     if any(row.get('inventory_shortfall_g', 0) > 0 for row in entries.values()):
         state, reason = 'reconciliation_required', 'inventory_shortfall'
@@ -141,8 +143,9 @@ def move_shortfall(db, identifier, body, user):
                        consumption_json=:consumption WHERE id=:id"""),
                dict(state=state, reason=reason, consumption=consumption, id=identifier))
     log_audit(db, 'archive.filament_shortfall_moved', 'print_archive', identifier,
-              {'from': source, 'to': target, 'grams': grams, 'note': body.note, 'state': state})
-    return dict(archive_id=identifier, accounting_state=state, accounting_reason=reason)
+              {'from': source, 'to': target, 'grams': grams, 'note': body.note, 'state': state,
+               'balance_changed': balance_changed})
+    return dict(archive_id=identifier, accounting_state=state, accounting_reason=reason, balance_changed=balance_changed)
 
 
 def _suggestions(db, physical, used, org, user):

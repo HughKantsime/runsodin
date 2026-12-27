@@ -191,7 +191,7 @@ test('offers the suggested rolls first, lets the operator choose a shortfall and
   expect(options[2]).toHaveTextContent('#17 Blue')
   expect(modal.getByRole('button', { name: 'Move 30 g' })).toBeDisabled()
   fireEvent.change(modal.getByRole('combobox', { name: 'Roll that ran out' }), { target: { value: '15' } })
-  expect(modal.getByText(/ODIN moves the missing 1.5 g from spool 15/)).toBeVisible()
+  expect(modal.getByText("ODIN moves the missing 1.5 g from spool 15 to the roll you choose. That roll's balance is lowered, unless it was weighed or measured after this print. Spool 15 keeps the amount it really gave. You can still correct either amount afterwards.")).toBeVisible()
   const confirm = modal.getByRole('button', { name: 'Move 1.5 g' })
   expect(confirm).toBeDisabled()
   fireEvent.change(target, { target: { value: '18' } })
@@ -211,10 +211,20 @@ test('offers the suggested rolls first, lets the operator choose a shortfall and
   finish(Response.json({ archive_id: 9 }))
   expect(await screen.findByText('1.5 g from spool 18')).toBeVisible()
   expect(screen.getByText('1.0 g from spool 15')).toBeVisible()
+  expect(screen.queryByText(/Balance kept:/)).toBeNull()
   expect(screen.getByRole('status')).toHaveFocus()
   expect(screen.queryByRole('button', { name: moveName })).toBeNull()
   view.unmount()
   expect(view.invalidate).toHaveBeenCalledWith({ queryKey: ['archives'] })
+})
+
+test.each([closed, flagged])('explains a kept balance only under the affected spool when $accounting_state', archive => {
+  mount({ ...archive, consumption: [
+    { spool_id: 15, grams_used: 1 }, { spool_id: 18, grams_used: 1.5, balance_kept: true },
+  ] })
+  const kept = screen.getByText('Balance kept: this roll was weighed or measured after the print.')
+  expect(kept).toBeVisible()
+  expect(screen.getByText('1.5 g from spool 18')).toContainElement(kept)
 })
 
 test('requires settlement permission to move a flagged or previously accepted shortfall', () => {
