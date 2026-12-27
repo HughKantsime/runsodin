@@ -13,6 +13,7 @@ export interface Archive {
   shortfall_closable?: boolean;
   shortfall_movable?: boolean;
   accounting_badge?: string | null;
+  accounting_badge_text?: string | null;
   accounting_cause?: AccountingCause;
   accounting_settled?: { by: string | null; at: string } | null;
   consumption?: { spool_id: number | null; grams_used: number | null; inventory_shortfall_g?: number; shortfall_moved_g?: number; shortfall_moved_from?: number; shortfall_moved_to?: number; balance_kept?: boolean; grams_recorded?: number; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];

@@ -2,7 +2,8 @@ import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
-import { causeText } from './accountingCause'
+import { badgeText, causeText } from './accountingCause'
+import badges from '../../../tests/fixtures/accounting_badges.json'
 import causes from '../../../tests/fixtures/accounting_causes.json'
 import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLabel } from '../components/orders/orderValues'
 import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
@@ -24,11 +25,18 @@ const keys = Object.keys(en)
 const plural = /_(one|other|many)$/
 const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? []
 
-// Stage and cause keys are looked up dynamically. Capture the actual calls for the usage check below.
+// Capture dynamic translation calls for the usage check below.
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
+const badgeKeys = Object.entries(badges).map(([text, label]) => badgeText(keyOnly, text, label))
 const causeKeys = Object.entries(causes).flatMap(([text, pair]) =>
   Object.values(causeText(keyOnly, { text, ...pair })))
+
+it('matches each archive badge to the server verbatim', () => {
+  for (const [text, label] of Object.entries(badges)) {
+    expect(en[`archive.badge.${text}`], text).toBe(label)
+  }
+})
 
 it('matches every accounting explanation and next step to the server verbatim', () => {
   for (const [text, pair] of Object.entries(causes)) {
@@ -283,7 +291,7 @@ it('keeps translated labels out of stored values, identifiers and comparisons', 
 })
 
 it('resolves all literal translation calls and uses every new key', () => {
-  const used = new Set([...stageKeys, ...causeKeys])
+  const used = new Set([...stageKeys, ...causeKeys, ...badgeKeys])
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue

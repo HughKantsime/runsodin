@@ -3,6 +3,8 @@ import { renderWithCurrency as render } from '../../test/renderWithCurrency'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import ArchivesPage from './Archives'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import { fetchAPI } from '../../api/client'
 vi.mock('../../api/client', () => ({ fetchAPI: vi.fn() }))
 vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: 1 }) }))
@@ -13,7 +15,7 @@ vi.mock('@tanstack/react-query',()=>({
 }))
 function mount(){return render(<MemoryRouter><ArchivesPage/></MemoryRouter>)}
 beforeEach(()=>{state.data=undefined;state.loading=false;state.error=false;state.compare=undefined;state.refetch.mockReset()})
-afterEach(()=>cleanup())
+afterEach(() => { cleanup(); localStorage.removeItem('odin-locale') })
 test('successful empty archive result displays honest empty state',()=>{
  state.data={items:[],total:0};mount();expect(screen.getByText('No archived prints yet')).toBeInTheDocument()
 })
@@ -66,6 +68,26 @@ test('unresolved rows show a settlement badge and a filament filter', () => {
  expect(screen.getByText('Needs its filament settled')).toBeInTheDocument()
  fireEvent.change(screen.getByLabelText('Filter by filament accounting'),{target:{value:'unresolved'}})
  expect(screen.getByLabelText('Filter by filament accounting')).toHaveValue('unresolved')
+})
+
+test.each([
+  ['needs_settling', 'Needs its filament settled', 'Filament muss noch abgerechnet werden'],
+  ['records_disagree', 'Records disagree', 'Angaben stimmen nicht überein'],
+  ['future_badge', 'Check the spool', 'Check the spool'],
+  [undefined, 'Records disagree', 'Records disagree'],
+])('German archive list shows the badge for %s', async (text, label, expected) => {
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  state.data = { items: [{ ...archivedPrint(40), accounting_badge: label, accounting_badge_text: text }], total: 1 }
+  render(<I18nProvider localOnly><MemoryRouter><ArchivesPage /></MemoryRouter></I18nProvider>)
+  expect(screen.getByText(expected)).toBeVisible()
+})
+
+test('an archive without a badge hides even a known badge identifier', () => {
+  state.data = { items: [{ ...archivedPrint(40), accounting_badge: null, accounting_badge_text: 'needs_settling' }], total: 1 }
+  mount()
+  expect(screen.getByText('Synthetic measurement')).toBeVisible()
+  expect(screen.queryByText('Needs its filament settled')).not.toBeInTheDocument()
 })
 
 test.each(['import', 'education', 'records', 'reconciliation'])('%s has no actionable filament badge', kind => {

@@ -4216,6 +4216,8 @@
   "archive.save_correction": "Korrektur speichern",
   "archive.corrected_total": "korrigierte Menge",
   "archive.settle_filament": "Filament abrechnen",
+  "archive.badge.needs_settling": "Filament muss noch abgerechnet werden",
+  "archive.badge.records_disagree": "Angaben stimmen nicht überein",
   "archive.filament_settled_by_by_on_time": "Filament abgerechnet von {by}, Datum: {time}:",
   "archive.filament_settled_on_time": "Filament abgerechnet, Datum: {time}:",
   "archive.value_g_from_spool_spool_id": "{value} g von Spule {spool_id}, jetzt {number} g abgezogen",

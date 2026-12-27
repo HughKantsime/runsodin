@@ -1,4 +1,5 @@
 import { requestMessage } from '../../i18n/requestError'
+import { badgeText } from '../../i18n/accountingCause'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import { jobStatusLabel } from '../../components/jobs/jobUtils'
@@ -762,5 +763,7 @@ export default function ArchivesPage() {
 }
 
 function AccountingBadge({ item }: { item: ArchiveDto }) {
-  return item.accounting_badge ? <span className="text-xs text-amber-500">{item.accounting_badge}</span> : null
+  const { t } = useTranslation()
+  if (!item.accounting_badge) return null
+  return <span className="text-xs text-amber-500">{badgeText(t, item.accounting_badge_text, item.accounting_badge)}</span>
 }

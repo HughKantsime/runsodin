@@ -111,6 +111,22 @@ def test_each_sentence_pair_has_one_identifier_and_matches_web_fixture():
     assert pairs == json.loads(fixture.read_text())
 
 
+def test_archive_list_badges_match_web_fixture(settlement_case):
+    def badge():
+        item = settlement_case[0].get('/archives').json()['items'][0]
+        return item['accounting_badge_text'], item['accounting_badge']
+
+    needs = badge()
+    write(settlement_case, 'UPDATE print_archives SET print_job_id=NULL')
+    records = badge()
+    assert needs[0] == 'needs_settling'
+    assert records[0] == 'records_disagree'
+    fixture = Path(__file__).parents[1] / 'fixtures/accounting_badges.json'
+    assert dict([needs, records]) == json.loads(fixture.read_text())
+    write(settlement_case, "UPDATE print_archives SET accounting_state='accounted'")
+    assert badge() == (None, None)
+
+
 def test_list_filter_and_summary_window_visibility_and_education(settlement_case):
     case = settlement_case
     now = datetime.utcnow()

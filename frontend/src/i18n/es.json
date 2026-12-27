@@ -4216,6 +4216,8 @@
   "archive.save_correction": "Guardar corrección",
   "archive.corrected_total": "cantidad corregida",
   "archive.settle_filament": "Ajustar consumo de filamento",
+  "archive.badge.needs_settling": "Falta ajustar el consumo de filamento",
+  "archive.badge.records_disagree": "Los datos no coinciden",
   "archive.filament_settled_by_by_on_time": "Consumo ajustado por {by}, fecha: {time}:",
   "archive.filament_settled_on_time": "Consumo ajustado, fecha: {time}:",
   "archive.value_g_from_spool_spool_id": "{value} g de la bobina {spool_id}, se descuentan {number} g ahora",

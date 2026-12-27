@@ -4216,6 +4216,8 @@
   "archive.save_correction": "修正を保存",
   "archive.corrected_total": "修正後の使用量",
   "archive.settle_filament": "フィラメントを精算",
+  "archive.badge.needs_settling": "フィラメントの精算が必要です",
+  "archive.badge.records_disagree": "記録に食い違いがあります",
   "archive.filament_settled_by_by_on_time": "フィラメント精算者：{by}、日時：{time}：",
   "archive.filament_settled_on_time": "フィラメント精算日時：{time}：",
   "archive.value_g_from_spool_spool_id": "スプール{spool_id}から{value} g使用、今回{number} g差し引き",
