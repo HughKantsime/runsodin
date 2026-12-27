@@ -114,12 +114,36 @@ test('shows the server refusal and requires a reload on dismissal', async () => 
   fireEvent.click(modal.getByRole('button', { name }))
   expect(await modal.findByRole('alert')).toHaveTextContent(message)
   expect(modal.getByRole('button', { name })).toBeDisabled()
+  expect(modal.getByRole('alert')).toHaveFocus()
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(screen.getByText('Reload this print before trying again.')).toBeVisible()
   expect(screen.getByRole('status')).toHaveFocus()
   expect(screen.queryByRole('button', { name })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Reload this print' }))
   expect(await screen.findByRole('button', { name })).toBeEnabled()
+})
+
+test('a failed refresh after acceptance still refreshes the review list on dismissal', async () => {
+  api.mockResolvedValueOnce(Response.json({ archive_id: 9 })).mockRejectedValueOnce(new Error('Offline'))
+  const view = mount()
+  const modal = open()
+  fireEvent.click(modal.getByRole('button', { name }))
+  expect(await modal.findByRole('alert')).toHaveTextContent('Filament was settled')
+  fireEvent.click(modal.getByRole('button', { name: 'Cancel' }))
+  expect(view.invalidate).not.toHaveBeenCalled()
+  view.unmount()  // the operator closes the print without pressing Reload
+  expect(view.invalidate).toHaveBeenCalledWith({ queryKey: ['archives'] })
+})
+
+test('a refusal before anything was stored does not refresh the review list', async () => {
+  api.mockResolvedValueOnce(Response.json({ detail: { code: 'busy', message: 'Filament records are busy.' } }, { status: 409 }))
+  const view = mount()
+  const modal = open()
+  fireEvent.click(modal.getByRole('button', { name }))
+  await modal.findByRole('alert')
+  fireEvent.click(modal.getByRole('button', { name: 'Cancel' }))
+  view.unmount()
+  expect(view.invalidate).not.toHaveBeenCalled()
 })
 
 test('a failed refresh after acceptance offers reload without another POST', async () => {

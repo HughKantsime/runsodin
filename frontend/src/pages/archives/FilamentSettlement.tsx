@@ -23,7 +23,9 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
   useEffect(() => { if (!editing && reloadRequired) attentionStatus.current?.focus() }, [editing, reloadRequired])
   useEffect(() => { if (!editing && !reloadRequired && updated?.accounting_settled) settledStatus.current?.focus() }, [editing, reloadRequired, updated])
   // The filtered list owns the detail panel. Refresh on dismissal so the settled line stays visible.
-  const reviewClosed = updated?.accounting_reason === 'operator_accepted_shortfall'
+  // Set as soon as the close is stored, also when re-reading the print fails afterwards.
+  const [shortfallClosed, setShortfallClosed] = useState(false)
+  const reviewClosed = shortfallClosed || updated?.accounting_reason === 'operator_accepted_shortfall'
   useEffect(() => {
     if (reviewClosed) return () => { void queryClient.invalidateQueries({ queryKey: ['archives'] }) }
   }, [queryClient, reviewClosed])
@@ -33,7 +35,7 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
   const saved = (value: Archive) => { setUpdated(value); setReloadRequired(false); setEditing(null) }
   return <>
     {editing === 'settle' && <Modal isOpen onClose={() => { if (!busy) setEditing(null) }} title={t('archive.settle_filament')}><SettlementForm id={archive.id} onBusy={setBusy} onCancel={() => setEditing(null)} onRefresh={value => { if (value) setUpdated(value); setReloadRequired(value === null) }} onSaved={saved} /></Modal>}
-    {editing === 'shortfall' && <FilamentShortfall archive={shown} onSaved={saved}
+    {editing === 'shortfall' && <FilamentShortfall archive={shown} onCommitted={() => setShortfallClosed(true)} onSaved={saved}
       onClose={reload => { setReloadRequired(reload); setEditing(null) }} />}
     {shown.accounting_settled && <div ref={settledStatus} tabIndex={-1} className="mb-4 text-sm" role="status">
       <p>{shown.accounting_settled.by ? t('archive.filament_settled_by_by_on_time', { by: shown.accounting_settled.by, time: formatDate(shown.accounting_settled.at, formatLocale) }) : t('archive.filament_settled_on_time', { time: formatDate(shown.accounting_settled.at, formatLocale) })}</p>

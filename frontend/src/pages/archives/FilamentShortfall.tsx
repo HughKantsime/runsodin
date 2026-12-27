@@ -1,18 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { archives } from '../../api'
 import { Button, Input, Modal } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
 import { requestMessage } from '../../i18n/requestError'
 import type { Archive } from '../../types'
 
-type Props = { archive: Archive; onSaved: (value: Archive) => void; onClose: (reload: boolean) => void }
+type Props = { archive: Archive; onCommitted: () => void; onSaved: (value: Archive) => void; onClose: (reload: boolean) => void }
 
-export default function FilamentShortfall({ archive, onSaved, onClose }: Props) {
+export default function FilamentShortfall({ archive, onCommitted, onSaved, onClose }: Props) {
   const { t } = useTranslation()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(false)
+  const alert = useRef<HTMLParagraphElement>(null)
+  // The pressed button is disabled after a refusal: give the message the focus it lost.
+  useEffect(() => { if (error) alert.current?.focus() }, [error])
   const grams = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 6, useGrouping: false })
   const close = () => onClose(reload)
   const save = async () => {
@@ -23,6 +26,7 @@ export default function FilamentShortfall({ archive, onSaved, onClose }: Props) 
     try {
       await archives.acceptFilamentShortfall(archive.id, note)
       committed = true
+      onCommitted()
       onSaved(await archives.get(archive.id))
     } catch (err) {
       const status = (err as { status?: number })?.status
@@ -44,7 +48,7 @@ export default function FilamentShortfall({ archive, onSaved, onClose }: Props) 
       <p>{t('archive.keep_as_recorded_explanation')}</p>
       <Input label={t('failure.note')} className="min-h-11 min-w-0 max-w-full" maxLength={200} disabled={busy || reload}
         value={note} onChange={e => setNote(e.target.value)} />
-      {error && <p role="alert">{error}</p>}
+      {error && <p ref={alert} tabIndex={-1} role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" className="min-h-11" disabled={busy} onClick={close}>{t('common.cancel')}</Button>
         <Button className="min-h-11" disabled={busy || reload} onClick={save}>{t('archive.keep_as_recorded')}</Button>
