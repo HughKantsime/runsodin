@@ -16,6 +16,7 @@ it('retains H2D observations across omitted packets and applies measured zero to
  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
  const other = { id: 200, h2d_nozzles: { nozzle_1: { temp: 55, target: 60 } } }
  client.setQueryData(['printers'], [{ id: 199, h2d_nozzles: { nozzle_1: { temp: 190, target: 200 } } }, other])
+ client.setQueryData(['printers', 'active'], [{ id: 199 }])
  const wrapper = ({ children }: any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
  renderHook(() => useWebSocket(), { wrapper })
  await waitFor(() => expect(socket?.onmessage).toBeTypeOf('function'))
@@ -28,9 +29,11 @@ it('retains H2D observations across omitted packets and applies measured zero to
  expect(updated[0].external_spools.left.remain_percent).toBeNull()
  expect(updated[0].external_spools.right.remain_percent).toBe(0)
  expect(updated[1]).toEqual(other)
+ expect(client.getQueryData(['printers', 'active'])).toMatchObject([{ id: 199, h2d_nozzles: updated[0].h2d_nozzles }])
  expect(client.getQueryState(['printers'])?.isInvalidated).toBe(false)
  receive({ ams_drying_changed: true })
  expect(client.getQueryState(['printers'])?.isInvalidated).toBe(true)
+ expect(client.getQueryState(['printers', 'active'])?.isInvalidated).toBe(true)
 })
 it('updates list and detail attention with the state and falls back for older frames', async () => {
  let socket: any

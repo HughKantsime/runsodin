@@ -433,7 +433,7 @@ it('rechecks a cached plan printer missing from the active list and waits for a 
   plan.layout[0].sliced_print_file_id = 12
   plan.printer_id = 9
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30000 } } })
-  qc.setQueryData(['printers'], [{ id: 9, name: 'North', is_active: true }])
+  qc.setQueryData(['printers', 'active'], [{ id: 9, name: 'North', is_active: true }])
   mount(detail, null, qc)
   fireEvent.click(await screen.findByRole('link', { name: 'Queue this file' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Schedule Print' }))

@@ -148,6 +148,20 @@ it('uses the reassigned printer for a refusal when an older query still has the 
   client.clear()
 })
 
+it('finds a rack printer in the full list when the active list omits it', async () => {
+  const client = new QueryClient()
+  const active = { id: 10, model: 'X1C' }
+  client.setQueryData(['printers', 'active'], [active])
+  client.setQueryData(['printers'], [active, { id: 9, model: 'H3C' }])
+  vi.mocked(jobs.dispatch).mockRejectedValue(new Error('ams_mapping_required: Choose filament.'))
+  const wrapper = ({children}: any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const { result } = renderHook(() => useJobMutations(), { wrapper })
+  act(() => result.current.dispatchJob.mutate({ id: 53, printer_id: 9 }))
+  await waitFor(() => expect(result.current.dispatchJob.isError).toBe(true))
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('choose a filament position'), { duration: 15000 })
+  client.clear()
+})
+
 const rackJob = { id: 53, printer_id: 9, ams_preview: { rack_mapping: [] } }
 const regularJob = { id: 53, printer_id: 10, printer: { model: 'X1C' } }
 it.each([

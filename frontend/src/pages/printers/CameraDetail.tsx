@@ -112,7 +112,7 @@ function ClassicCameraDetail() {
   const printerId = parseInt(id)
 
   const { data: printerList, isLoading, isError, refetch } = useQuery({
-    queryKey: ['printers'],
+    queryKey: ['printers', 'active'],
     queryFn: () => printers.list(true),
     refetchInterval: 15000,
   })

@@ -29,7 +29,7 @@ beforeEach(() => {
   stream.status = 'mjpeg'
   stream.fallback = true
   client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
-  client.setQueryData(['printers'], [camera])
+  client.setQueryData(['printers', 'active'], [camera])
   client.setQueryData(['alert-summary-tv'], { total: 0 })
   client.setQueryData(['vision-settings', 9], { enabled: false })
   health.mockClear()

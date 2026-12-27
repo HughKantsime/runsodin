@@ -155,7 +155,7 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
 
   // Data
   const { data: printerList, isLoading: printersLoading, isError: printersError, refetch: retryPrinters } = useQuery({
-    queryKey: ['printers'],
+    queryKey: ['printers', 'active'],
     queryFn: (): ReturnType<typeof printersApi.list> => display
       ? displayData(display, '/printers?active_only=true') : printersApi.list(true),
     refetchInterval: 15000,

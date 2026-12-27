@@ -33,7 +33,7 @@ class RequestStub extends EventTarget {
 function Location() { return <span data-testid="location">{useLocation().pathname}</span> }
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity }, mutations: { retry: false } } })
-  client.setQueryData(['printers'], [{ id: 7, name: 'Printer', is_active: true }])
+  client.setQueryData(['printers', 'active'], [{ id: 7, name: 'Printer', is_active: true }])
   client.setQueryData(['library-folders', undefined, undefined], { folders: [{ id: 1, name: 'Files', online: false }] })
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/upload']}>
     <Upload /><Location />

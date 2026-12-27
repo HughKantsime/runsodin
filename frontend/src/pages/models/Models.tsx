@@ -162,7 +162,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling,
   const { t } = useTranslation()
   const canChooseControls = canDo('jobs.create') || submitForApproval
   const { data: printersData, isFetching: checkingPrinters, error: printerError } = useQuery({
-    queryKey: ['printers'],
+    queryKey: ['printers', 'active'],
     queryFn: () => printers.list(true),
     ...(model?.fileId && { staleTime: 0 }),
     enabled: isOpen && canChooseControls

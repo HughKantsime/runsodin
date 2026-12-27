@@ -249,7 +249,7 @@ for (const mode of ['dark', 'light'] as const) {
     token(label, '--status-completed'); token(label.previousElementSibling!, '--status-completed', 'background-color')
   })
   it('retains ready for TV idle dot and label in Fjord ' + mode, () => {
-    theme(mode); mount(<TVDashboard />, [[['printers'], [base]], [['alert-summary-tv'], { unread_count: 0 }]])
+    theme(mode); mount(<TVDashboard />, [[['printers', 'active'], [base]], [['alert-summary-tv'], { unread_count: 0 }]])
     const label = screen.getByTestId('tv-printer-status')
     token(label, '--fjord-status-ready'); token(label.previousElementSibling!, '--fjord-status-ready', 'background-color')
   })

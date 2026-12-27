@@ -287,7 +287,7 @@ function ClassicTimeline() {
   const selectedBlock = detail.selected
 
   const { data: printersData } = useQuery({
-    queryKey: ['printers'],
+    queryKey: ['printers', 'active'],
     queryFn: () => printers.list(true),
   })
 
