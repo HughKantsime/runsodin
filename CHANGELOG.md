@@ -49,6 +49,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Jobs: an administrator saw "This printer has an unresolved start" on every print that ODIN had started and that was printing normally. The note now shows only when a start really is unresolved.
 - Jobs, Spools and Profiles could leave out printers that are not active for up to 30 seconds after you opened Upload, Timeline or a camera view, and those screens could for the same time offer a printer that is not active. Each screen now always gets its own list.
 - The slot a print is feeding from no longer disappears from the printer card a few minutes into a print on Bambu printers that report it only when it changes (seen on the A1; the P1S reports the same way). When a printer does not report it, the card now says so instead of showing nothing.
 - Archives and the settle queue: the explanation of why a print needs its filament settled, the next step, the badge in the archive list, and the messages shown when a print cannot be settled were shown in English in every language. They are now translated.
@@ -86,6 +87,7 @@ All notable changes to O.D.I.N. are documented here.
 - If a recording is busy for a moment, playback and downloads on the Recordings page now wait and try again automatically. The editor preview, the player for edited recordings, and the student portfolio player do the same.
 - Playing or downloading a recording no longer fails now and then while printers are recording a timelapse.
 - ODIN keeps answering other requests when a printer, smart plug, camera, mail server or webhook is unreachable. This covers stopping, pausing and resuming prints, clearing errors, changing print or fan speed, testing Bambu connections, syncing AMS slots, applying Klipper profiles, saving or checking smart plugs, setting up the network, opening cameras, sending welcome emails, password resets and reports, saving or testing webhooks, and testing push notifications. Other pages also stay responsive during training data exports, multi-plate slicer uploads and repeated Education requests.
+- ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We have printed one of these files from ODIN, on our own H3C.
 
 ### Security
 
@@ -98,7 +100,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We have printed one of these files from ODIN, on our own H3C.
+- ODIN now accepts H3C files sliced with Bambu Studio's mixed colours and checks the real filaments as before. We haven’t yet printed one of these files from ODIN.
 
 ## [2.13.0] - 2026-12-21
 

@@ -729,6 +729,85 @@ def test_failed_recovery_hint_preserves_job_list_and_detail(db, bom_client, monk
     assert response.status_code == 200 and not response.json().get('printer_has_dispatch_claim')
 
 
+def add_print_claim(db, printer, job, state='accepted', held=False):
+    from core.dispatch_claims import acquire
+    add_job(db, job, 'scheduled', printer_id=printer, hold=held, is_locked=False)
+    claim = acquire(db.get_bind(), printer, job, str(printer - 9)*64, 'b'*64, 'c'*64, 1)
+    assert claim.status == 'acquired'
+    run(db, 'UPDATE printer_dispatch_claims SET state=:state WHERE token=:token', state=state, token=claim.token)
+    run(db, "UPDATE jobs SET status='printing' WHERE id=:job", job=job)
+    return claim.token
+
+
+def add_observed_print(db, *, state='accepted', held=False, receipt=True, observed=901,
+                       status='running', ended=False, print_job=991, print_printer=9, receipt_token=None):
+    from core.dispatch_receipt_schema import DispatchAttemptReceipt
+    token = add_print_claim(db, 9, 991, state, held)
+    if held is None:
+        run(db, 'UPDATE jobs SET hold=NULL WHERE id=991')
+    if receipt:
+        db.add(DispatchAttemptReceipt(claim_token=receipt_token or token, printer_id=9, job_id=991,
+                                     configuration_key='b'*64, prepared_power_key='d'*64,
+                                     observed_filename_key='e'*64, observed_print_job_id=observed))
+    run(db, "INSERT INTO print_jobs(id,printer_id,scheduled_job_id,job_name,status,started_at,ended_at) "
+            "VALUES(901,:printer,:job,'gear.gcode',:status,:start,:end)",
+        printer=print_printer, job=print_job, status=status, start=stamp(utcnow() - timedelta(minutes=5)),
+        end=stamp(utcnow()) if ended else None)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize('changes,expected', [
+    pytest.param({}, False, id='running'),
+    pytest.param({'status': 'completed'}, True, id='completed'),
+    pytest.param({'status': 'FAILED'}, True, id='failed'),
+    pytest.param({'status': 'cancelled'}, True, id='cancelled'),
+    pytest.param({'ended': True}, True, id='ended'),
+    pytest.param({'receipt': False}, True, id='no-receipt'),
+    pytest.param({'observed': None}, True, id='unbound'),
+    pytest.param({'observed': 902}, True, id='missing-print'),
+    pytest.param({'print_job': 13}, True, id='other-job'),
+    pytest.param({'print_printer': 10}, True, id='other-printer'),
+    pytest.param({'held': True}, True, id='held'),
+    # jobs.hold is nullable: an unset hold is not a hold.
+    pytest.param({'held': None}, False, id='hold-unset'),
+    # A receipt from another attempt (another token) says nothing about this claim.
+    pytest.param({'receipt_token': 'f'*32}, True, id='other-attempt-receipt'),
+    pytest.param({'state': 'uncertain'}, True, id='uncertain'),
+    pytest.param({'state': 'adapter_entered'}, True, id='adapter-entered'),
+])
+def test_recovery_hint_for_observed_print(native_engine, changes, expected):  # noqa: F811
+    from modules.jobs.routes.jobs_crud import get_job
+    with review_session(native_engine) as db:
+        add_observed_print(db, **changes)
+        detail = get_job(991, current_user={**OPERATOR, 'role': 'admin'}, _agent_scope={}, db=db)
+        assert detail.get('printer_has_dispatch_claim', False) is expected
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_recovery_hint_list_only_captures_unresolved_printer(native_engine, monkeypatch):  # noqa: F811
+    from core import dispatch_recovery
+    from modules.jobs.routes.jobs_crud import list_jobs
+    captured = []
+    original = dispatch_recovery.capture
+
+    def capture(db, printer_id, *args, **kwargs):
+        captured.append(printer_id)
+        return original(db, printer_id, *args, **kwargs)
+
+    monkeypatch.setattr(dispatch_recovery, 'capture', capture)
+    with review_session(native_engine) as db:
+        add_observed_print(db)
+        add_print_claim(db, 10, 992)
+
+        def hints(actor):
+            rows = list_jobs(status=None, limit=500, response=Response(), current_user=actor, _agent_scope={}, db=db)
+            return {row.id: row.printer_has_dispatch_claim for row in rows if row.id >= 900}
+
+        assert hints({**OPERATOR, 'role': 'admin'}) == {991: False, 992: True}
+        assert hints(OPERATOR) == {991: False, 992: False}
+        assert captured == [10]
+
+
 @pytest.mark.parametrize('empty_ams', [False, True])
 def test_waiting_reason_counts_externally_fed_material_as_loaded(db, empty_ams):
     """An externally fed rack position (empty AMS tray, printer reading present) is loaded with
