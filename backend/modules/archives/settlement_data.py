@@ -63,11 +63,14 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
     physical = physical if physical is not None or has_org is not None else physical_print(db, archive)
     refusal = not_settleable(db, archive, physical, has_org)
     state = archive.get('accounting_state')
+    shortfall = state == 'reconciliation_required' and archive.get('accounting_reason') == 'inventory_shortfall'
     if refusal:
         cause = dict(code='not_settleable', title=refusal, next_step='')
     else:
-        cause = describe('attempt_usage_without_archive' if prior else archive.get('accounting_reason'), archive.get('ownership_source'))
+        # A shortfall already has deduction evidence. Keep its review instructions visible.
+        cause = describe('attempt_usage_without_archive' if prior and not shortfall else archive.get('accounting_reason'), archive.get('ownership_source'))
     return dict(settleable=refusal is None and state == 'unresolved',
+                shortfall_closable=refusal is None and shortfall,
                 not_settleable=refusal, accounting_cause=cause,
                 accounting_badge=('Needs its filament settled' if refusal is None and state == 'unresolved' else
                                   'Records disagree' if state in ('unresolved', 'reconciliation_required') and refusal and ('records' in refusal or 'record.' in refusal) else None))

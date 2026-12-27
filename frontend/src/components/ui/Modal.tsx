@@ -10,6 +10,7 @@ type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 interface ModalProps {
   isOpen: boolean
   onClose: () => void
+  closeDisabled?: boolean
   title?: string
   closeLabel?: string
   size?: ModalSize
@@ -31,6 +32,7 @@ const SIZE_CLASSES: Record<string, string> = {
 export default function Modal({
   isOpen,
   onClose,
+  closeDisabled = false,
   title,
   closeLabel,
   size = 'lg',
@@ -54,7 +56,7 @@ export default function Modal({
   }, [onClose])
 
   // Focus in, trap, Escape and focus restore (shared with page-local dialogs).
-  useDialogFocus(modalRef, isOpen, () => onCloseRef.current())
+  useDialogFocus(modalRef, isOpen, () => { if (!closeDisabled) onCloseRef.current() })
 
   // Body scroll lock
   useEffect(() => {
@@ -84,7 +86,7 @@ export default function Modal({
       role={alert ? 'alertdialog' : 'dialog'}
       aria-modal="true"
       aria-labelledby={title ? titleId : undefined}
-      onClick={onClose}
+      onClick={closeDisabled ? undefined : onClose}
     >
       <div
         data-foundry-ui={foundry ? 'modal' : undefined}
@@ -105,6 +107,7 @@ export default function Modal({
               </h2>
             ) : <span />}
             <button
+              disabled={closeDisabled}
               onClick={onClose}
               className={sheet
                 ? 'text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] -mr-2 min-h-11 min-w-11 flex items-center justify-center'

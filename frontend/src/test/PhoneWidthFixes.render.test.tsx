@@ -455,6 +455,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     }
   })
 
+  it.each(['classic', 'foundry', 'fjord'])('fits the shortfall review at 320 px in %s', async family => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 } })
+    document.documentElement.dataset.themeFamily = family
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const locale of ['en', 'de', 'es', 'it', 'ja'] as const) {
+        localStorage.setItem('odin-locale', locale)
+        const title = translator(locale)('archive.keep_as_recorded')
+        const archive = { id: 1, accounting_state: 'reconciliation_required', shortfall_closable: true,
+          consumption: [{ spool_id: 1234567, grams_used: 1234.567, inventory_shortfall_g: 123.4 }] }
+        const view = mount(<I18nProvider localOnly><FilamentAccounting archive={archive as any} /></I18nProvider>)
+        fireEvent.click(screen.getByRole('button', { name: title }))
+        await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+        const dialog = page.getByRole('dialog', { name: title })
+        expect(await dialog.getByRole('button', { name: title }).isVisible(), locale).toBe(true)
+        expect(await dialog.evaluate(el => [el, ...el.querySelectorAll('div')].every(node => node.scrollWidth <= node.clientWidth)), locale).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
+        view.unmount()
+      }
+    } finally {
+      localStorage.removeItem('odin-locale')
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
   it.each([390, 1280])('settlement queue and actions fit at %i px', async width => {
     const page = await browser.newPage({ viewport: { width, height: 844 } })
     try {

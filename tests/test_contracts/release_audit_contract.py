@@ -35,6 +35,9 @@ PROTOCOLS = {
     ('modules/archives/filament_settlement.py', 'settle'): {
         'modules/archives/routes/filament_settlement.py': ('settle', {'settle_filament'}),
     },
+    ('modules/archives/filament_shortfall.py', 'accept_shortfall'): {
+        'modules/archives/routes/filament_shortfall.py': ('accept_shortfall', {'accept_filament_shortfall'}),
+    },
     ('modules/printers/plate_clear.py', 'record_plate_clear'): {
         'modules/printers/routes_controls.py': ('record_plate_clear', {'plate_cleared'}),
     },

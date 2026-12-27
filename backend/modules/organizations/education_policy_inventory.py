@@ -158,6 +158,7 @@ POLICY_INVENTORY = (
     _entry("core.filament_evidence_backfill", "backfill/_print", "physical print/job/usage/archive", "retain evidence", "database setup only before workers; no stock writes or audience changes; missing or unreadable evidence requires settlement review", (), "test_print_filament_evidence.py", "excluded_internal"),
     _entry("archives.filament_correction", "preview/change", "archive/physical print/job/spools", "correct or undo", "archive and job access, Education exclusion and locked physical print", ("ledger", "audit"), "test_filament_correction_http.py", "guarded"),
     _entry("archives.filament_settlement", "settle", "archive/physical print/manual use/spools", "settle", "archive visibility and no Education marker, including superadmin; locked physical job linkage", ("ledger", "audit", "outbox"), "test_archive_filament_settlement.py", "guarded"),
+    _entry("archives.filament_shortfall", "accept_shortfall", "archive/physical print/spools", "close spool balance review", "archive visibility, readable spools and no Education marker, including superadmin; locked physical print", ("audit",), "test_accept_filament_shortfall.py", "guarded"),
     _entry("archives.settlement_data", "preview/queue_rows", "archive/physical print/manual use/spools", "read", "visible spools for previews; settlement requires spool write access; Education settlement refused", (), "test_archive_filament_settlement.py", "guarded"),
     _entry("archives.routes.filament_settlement", "accounting_summary/settlement_queue", "archive/job/file/printer", "read", "same archive visibility and Education audience as archive list", (), "tests/test_contracts/test_settlement_queue.py", "guarded"),
     _entry("archives.attempt_accounting", "capture_attempt_spools/account_archive", "physical attempt/job/file/spool", "capture/account", "trusted archive persistence; fileless printer starts require a single-install, non-Education history link and measured spool evidence", ("spool usage", "filament delivery outbox"), "test_archive_ownership_accounting_boundary.py", "guarded"),
@@ -312,6 +313,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "core/schema/migrations/117_restricted_print_names.py",
     "modules/archives/timelapse_archive.py",  # Includes job policies via shared visibility SQL.
     "modules/archives/filament_settlement.py",
+    "modules/archives/filament_shortfall.py",
     "modules/archives/filament_correction.py",
     "modules/archives/settlement_data.py",
     "modules/archives/routes/filament_settlement.py",

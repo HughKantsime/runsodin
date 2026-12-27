@@ -241,7 +241,7 @@ def test_batch_prior_matches_live_ledger(settlement_case, kind):
         assert print_evidence(run, [7099])[7099][0] == ('final' if evidence_kind in ('closed', 'usage') else 'ask')
 
 
-@pytest.mark.parametrize('kind,phrase', [('missing_print', 'physical print record'), ('reconciliation', 'Weigh the spool')])
+@pytest.mark.parametrize('kind,phrase', [('missing_print', 'physical print record'), ('reconciliation', 'Open the print and choose Keep as recorded.')])
 def test_non_settleable_refusal_explains_the_actual_problem(settlement_case, kind, phrase):
     case = settlement_case
     clause = 'print_job_id=NULL' if kind == 'missing_print' else "accounting_state='reconciliation_required',accounting_reason='inventory_shortfall'"
