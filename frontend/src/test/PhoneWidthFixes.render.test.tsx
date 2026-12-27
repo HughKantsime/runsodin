@@ -1974,6 +1974,32 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it.each(['classic', 'foundry'])('%s feeding notices wrap below the slots at 320px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const [feeding_state, message] of [['unknown', 'Feeding slot not reported by this printer'], ['external_spool', 'Feeding from the external spool']]) {
+        const printer = { id: 3, name: 'Printer', api_type: 'bambu', gcode_state: 'PAUSE', feeding_state,
+          filament_slots: [{ id: 1, slot_number: 1, filament_type: 'PLA' }], tags: [] }
+        const card = family === 'foundry' ? <PrinterCard printer={printer as any} />
+          : <ClassicPrinterCard printer={printer as any} allFilaments={[]} spools={[]} onDelete={noop}
+              onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />
+        const view = mount(<>{card}<FilamentSlotsPanel printer={printer as any} /></>)
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body class="p-4">${view.container.innerHTML}</body></html>`)
+        const lines = page.getByText(message, { exact: true })
+        expect(await lines.count()).toBe(2)
+        for (const line of await lines.all()) {
+          expect(await line.isVisible()).toBe(true)
+          expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+            el.getBoundingClientRect().top >= el.previousElementSibling!.getBoundingClientRect().bottom - 1)).toBe(true)
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        view.unmount()
+      }
+    } finally { await page.close() }
+  })
+
   it.each(['classic', 'foundry'])('%s AMS drying readings fit at 320px', async family => {
     document.documentElement.dataset.themeFamily = family
     const printer = { id: 3, name: 'Printer', api_type: 'bambu', gcode_state: 'IDLE', filament_slots: [], tags: [],

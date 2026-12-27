@@ -379,7 +379,13 @@ class PrinterResponse(PrinterBase):
         except (ValueError, KeyError, TypeError):
             return '[]' if self.api_type == 'bambu' else value
 
-    feeding_slot: Optional[int] = None
+    feeding_slot: Optional[int] = Field(default=None, description=(
+        "ODIN reports the feeding slot only when the printer reports it. Slot numbers start at 1."))
+    feeding_state: Literal['ams_slot', 'external_spool', 'none', 'unknown'] = Field(default='unknown', description=(
+        "Any printer that reports a feeding slot shows ams_slot. Bambu printers can also report external_spool "
+        "for the external spool or none for no loaded tray. Unknown means no current report."))
+    feeding_observed_at: Optional[datetime] = Field(default=None, description=(
+        "UTC time when ODIN received the feeding report, or null when the feeding state is unknown."))
     ams_drying: Optional[list[AmsDrying]] = None
     ams_humidity: Optional[dict[str, int | None]] = None
     chamber_temp: Optional[float] = None
@@ -469,7 +475,7 @@ class PrinterResponse(PrinterBase):
         if isinstance(data, Mapping):
             from modules.printers.printer_models import is_p3c
             if is_p3c(data):
-                data = {**data, 'model': 'P3C', 'feeding_slot': None}
+                data = {**data, 'model': 'P3C', 'feeding_slot': None, 'feeding_state': 'unknown', 'feeding_observed_at': None}
             state = data.get('gcode_state')
             if (data.get('api_type') == 'bambu' and isinstance(state, str) and state.upper() == 'FAILED'
                     and 'state_needs_attention' not in data):
@@ -484,7 +490,8 @@ class PrinterResponse(PrinterBase):
         from modules.printers.printer_models import BAMBU_MODEL_COVERAGE, printer_rack, printer_prefix, is_rack_printer
         layout = printer_rack(data)
         if layout and layout.model == 'P3C':
-            values.update(feeding_slot=None, hms_model_prefix=BAMBU_MODEL_COVERAGE['identity'][layout.model][3])
+            values.update(feeding_slot=None, feeding_state='unknown', feeding_observed_at=None,
+                          hms_model_prefix=BAMBU_MODEL_COVERAGE['identity'][layout.model][3])
         elif data.api_type == 'bambu':
             values['hms_model_prefix'] = printer_prefix(data)
         rack = bool(layout) or is_rack_printer(data)

@@ -22,6 +22,50 @@ const printer = {
  last_seen: '2026-10-11T11:59:59Z',
 }
 const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
+
+describe.each(['classic', 'foundry'])('%s feeding status', family => {
+ const missing = 'Feeding slot not reported by this printer'
+ const external = 'Feeding from the external spool'
+ const slots = [1, 2].map(id => ({ id, slot_number: id, filament_type: id === 1 ? 'PLA' : 'PETG', remaining: 80 }))
+
+ it.each(['card', 'panel'])('uses the reported source on the %s', surface => {
+   document.documentElement.dataset.themeFamily = family
+   function ui(feeding_state?: Printer['feeding_state'], gcode_state = 'RUNNING', api_type = 'bambu', filament_slots = slots) {
+     const row = { ...printer, api_type, gcode_state, filament_slots, feeding_state, feeding_slot: feeding_state === 'ams_slot' ? 2 : null }
+     if (surface === 'panel') return <FilamentSlotsPanel printer={row} />
+     return family === 'classic' ? <PrinterCard printer={row} {...props} />
+       : <MemoryRouter><FoundryPrinterCard printer={row as Printer} /></MemoryRouter>
+   }
+   const view = render(ui('ams_slot'))
+   if (family === 'foundry') {
+     const tiles = view.container.querySelectorAll('[data-slot-state]')
+     expect(tiles[0]).not.toHaveAttribute('data-slot-state', 'feeding')
+     expect(tiles[1]).toHaveAttribute('data-slot-state', 'feeding')
+   } else {
+     expect(screen.getByText('Feeding now').parentElement).toHaveTextContent('PETG')
+     view.rerender(ui('ams_slot', 'RUNNING', 'moonraker'))
+     expect(screen.getByText('Feeding now').parentElement).toHaveTextContent('PETG')
+   }
+   view.rerender(ui('external_spool'))
+   expect(screen.getByText(external)).toBeVisible()
+   expect(screen.queryByText('Feeding now')).toBeNull()
+   expect(view.container.querySelector('[data-slot-state="feeding"]')).toBeNull()
+   for (const word of ['RUNNING', 'PAUSE']) {
+     view.rerender(ui('unknown', word))
+     expect(screen.getByText(missing)).toHaveAttribute('title', 'ODIN shows the feeding slot only when the printer reports it')
+     expect(screen.queryByText(external)).toBeNull()
+   }
+   for (const quiet of [ui('none'), ui(), ui('unknown', 'IDLE'), ui('unknown', 'OFFLINE'),
+     ui('unknown', 'RUNNING', 'moonraker'), ui('unknown', 'PAUSE', 'bambu', []), ui('external_spool', 'IDLE', 'bambu', [])]) {
+     view.rerender(quiet)
+     expect(screen.queryByText(missing)).toBeNull()
+     expect(screen.queryByText(external)).toBeNull()
+     expect(screen.queryByText('Feeding now')).toBeNull()
+     expect(view.container.querySelector('[data-slot-state="feeding"]')).toBeNull()
+   }
+ })
+})
+
 it('shows the next opening or the outside-hours line only when unavailable', () => {
  const card = (availability: Printer['availability']) => <PrinterCard printer={{ ...printer, availability }} {...props} />
  const opening = new Date()

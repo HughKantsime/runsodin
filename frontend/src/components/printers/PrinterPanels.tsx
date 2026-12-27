@@ -1,6 +1,7 @@
 import { requestMessage } from '../../i18n/requestError'
 import { useTranslation } from '../../contexts/I18nContext'
 import AmsDrying from './AmsDrying'
+import FeedingNotice, { FeedingLabel } from './FeedingNotice'
 import PrinterGramReading from '../inventory/PrinterGramReading'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -125,15 +126,16 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
   const foundry = useFoundry()
   const slots = printer.filament_slots || []
   const drying = <AmsDrying t={t} units={printer.ams_drying} />
+  const notice = <FeedingNotice printer={printer} />
   if (rackDetail) {
-    if (printer.filament_source !== 'filament-ledger') return <>{drying}<RackSlotEditors printer={printer} /></>
+    if (printer.filament_source !== 'filament-ledger') return <>{drying}<RackSlotEditors printer={printer} />{notice}</>
     return <>{drying}<InstalledNozzles rack humidity={printer.ams_humidity} slots={slots} nozzles={printer.installed_nozzles}
       feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
-      renderSlot={slot => <SlotTile slot={slot} label={t('slot.position', { number: slot.slot_number })} />} /></>
+      renderSlot={slot => <SlotTile slot={slot} label={t('slot.position', { number: slot.slot_number })} />} />{notice}</>
   }
   if (!slots.length) return drying
   if (foundry) return <>{drying}<section aria-label={t('slot.filament')} className="f-slots">{slots.map(slot => <SlotTile key={slot.slot_number} slot={slot} apiType={printer.api_type}
-    state={printer.feeding_slot === slot.slot_number ? 'feeding' : undefined} />)}</section></>
+    state={printer.feeding_slot === slot.slot_number ? 'feeding' : undefined} />)}</section>{notice}</>
 
   return (
     <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
@@ -150,6 +152,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
             ) : <>
             <SpoolRing color={appearance.color} material={slot.material_type || slot.type} level={slot.remaining ?? null} empty={appearance.empty} size={20} />
             <span title={name} className="text-sm text-[var(--brand-text-secondary)] flex-1 min-w-0 break-words">{name}</span>
+            {printer.feeding_state === 'ams_slot' && printer.feeding_slot === slot.slot_number && <FeedingLabel />}
             {slot.reported_by_printer === false && <span className="basis-full text-xs">{t('slot.name', { number: slot.slot_number })} · {t('slot.missing')}</span>}
             {slot.nozzle && <span className="text-xs">{nozzleLabel(slot.nozzle, t)}</span>}
             {slot.printer_reading && slot.remaining_weight == null && <span className="text-xs">{t('slot.balance_unknown')}</span>}
@@ -165,6 +168,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
           </div>
         )})}
       </div>
+      {notice}
     </div>
   )
 }

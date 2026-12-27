@@ -1,5 +1,6 @@
 """Foundry display facts from real monitor ingestion and scoped HTTP responses."""
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -23,6 +24,7 @@ def test_firmware_display_state(case):
 
 @pytest.fixture
 def board(v2_offline_monitor, offline_store, token_client):
+    from modules.printers.telemetry.events import ConnectionEvent
     from modules.printers.routes_crud import router as printers
     from modules.jobs.routes.jobs_crud import router as jobs
     client, issue = token_client
@@ -32,6 +34,7 @@ def board(v2_offline_monitor, offline_store, token_client):
     offline_store.execute(text("UPDATE printers SET model='H2D',machine_type='H2D' WHERE id=199"))
     offline_store.execute(text("INSERT INTO jobs(id,item_name,printer_id,charged_to_org_id,status,ams_mapping) VALUES(701,'Next print',199,1,'pending','[0,4]')"))
     offline_store.commit()
+    v2_offline_monitor[1][0](ConnectionEvent('monitor-199', 2000, 'connected'))
     return v2_offline_monitor[0], client, issue
 
 
@@ -139,6 +142,7 @@ def test_schema_serializes_display_state_with_legacy_nulls():
         'id': 1, 'name': 'Fixture', 'created_at': None, 'updated_at': '2026-11-26T12:00:00Z',
         'gcode_state': 'STANDBY', 'tags': None, 'shared': None, 'timelapse_enabled': None,
     }).model_dump()
+    assert row['feeding_state'] == 'unknown' and row['feeding_observed_at'] is None
     assert row['display_state'] == 'ready'
     assert row['tags'] == [] and row['shared'] is False and row['timelapse_enabled'] is False
 
@@ -301,18 +305,30 @@ def test_monitor_feeding_chamber_binding_and_timeline_to_http(board, offline_sto
     assert data['chamber_temp'] == 38
     assert data['plate_clear_confirmed_at'].startswith('2026-11-04T18:31:00')
     listed = next(p for p in client.get('/printers', headers=headers).json() if p['id'] == 199)
-    assert {k: listed[k] for k in ('feeding_slot','chamber_temp','plate_clear_confirmed_at')} == {k: data[k] for k in ('feeding_slot','chamber_temp','plate_clear_confirmed_at')}
+    assert data['feeding_state'] == 'ams_slot'
+    assert datetime.fromisoformat(data['feeding_observed_at']).tzinfo == timezone.utc
+    for key in ('feeding_slot', 'feeding_state', 'feeding_observed_at', 'chamber_temp', 'plate_clear_confirmed_at'):
+        assert listed[key] == data[key]
+    restricted = issue(['read:jobs'])
+    for path in ('/printers', '/printers/199'):
+        response = client.get(path, headers=restricted)
+        assert response.status_code == 403
+        assert 'feeding_state' not in response.text and 'feeding_observed_at' not in response.text
     expected = [{'source_index': 0, 'slot_number': 1, 'nozzle': 'left'}, {'source_index': 1, 'slot_number': 5, 'nozzle': 'right'}]
     assert client.get('/jobs/701', headers=headers).json()['ams_slot_nozzles'] == expected
     assert next(j for j in client.get('/jobs', headers=headers).json() if j['id'] == 701)['ams_slot_nozzles'] == expected
 
 
-@pytest.mark.parametrize('tray,expected', [('0',1),('15',16),('128',17),('135',24),('254',None),('255',None),('-1',None),('16',None),(True,None),('bad',None)])
+@pytest.mark.parametrize('tray,expected', [('0',1),('15',16),*[(str(n), n - 128 + 17) for n in range(128, 136)],('254',None),('255',None),('-1',None),('16',None),(True,None),('bad',None)])
 def test_reported_tray_identity_and_unload(board, tray, expected):
     monitor, client, issue = board
     report(monitor, ams={'tray_now': '4'})
     report(monitor, ams={'tray_now': tray})
-    assert get_printer(client, issue(['read:printers']))['feeding_slot'] == expected
+    data = get_printer(client, issue(['read:printers']))
+    assert data['feeding_slot'] == expected
+    state = 'ams_slot' if expected else {'254': 'external_spool', '255': 'none'}.get(tray, 'unknown')
+    assert data['feeding_state'] == state
+    assert (data['feeding_observed_at'] is None) == (state == 'unknown')
 
 
 RACK_CAPTURE = json.loads((Path(__file__).parents[1] / 'fixtures/telemetry/h3c-external-feed-capture-2026-12-08.json').read_bytes())
@@ -338,7 +354,9 @@ def test_captured_rack_feed_shows_the_mounted_position_not_tray_now(board, offli
         report(monitor, gcode_state=row['gcode_state'], stg_cur=row['stg_cur'], ams={'tray_now': row['tray_now']},
                device={'extruder': {'state': row['extruder_state'], 'info': row['extruder_info']}})
         assert monitor._identified_h3c
-        shown.append(get_printer(client, issue(['read:printers']))['feeding_slot'])
+        data = get_printer(client, issue(['read:printers']))
+        assert data['feeding_state'] == 'ams_slot'
+        shown.append(data['feeding_slot'])
     assert [row['tray_now'] for row in RACK_CAPTURE['feed']] == ['255'] * 6 + ['0']
     assert shown == [3] * 4 + [8] * 3
 
@@ -393,7 +411,8 @@ def test_moonraker_reads_only_recent_matching_feeding_slot(condition):
              'facts': {'feeding_slot': {'value': 2, 'at': now}, 'chamber_temp': {'value': 38, 'at': now}}}
     expected = {}
     if condition == 'fresh':
-        expected = {'feeding_slot': 2}
+        expected = {'feeding_slot': 2, 'feeding_state': 'ams_slot',
+                    'feeding_observed_at': datetime.fromtimestamp(now, timezone.utc)}
     elif condition == 'stale':
         entry['facts']['feeding_slot']['at'] -= 301
     elif condition == 'offline':
@@ -405,25 +424,221 @@ def test_moonraker_reads_only_recent_matching_feeding_slot(condition):
     elif condition == 'bambu':
         printer.api_type = 'bambu'
         del entry['protocol']
-        expected = {'feeding_slot': 2, 'chamber_temp': 38}
+        expected = {'feeding_slot': 2, 'chamber_temp': 38, 'feeding_state': 'ams_slot',
+                    'feeding_observed_at': datetime.fromtimestamp(now, timezone.utc)}
     facts = read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)})
     assert facts.get(9, {}) == expected
 
 
-def test_partial_packets_preserve_fact_timestamps_and_expiry(board, offline_store):
-    from core.printer_display_facts import cache_key
-    monitor, client, issue = board
-    report(monitor, chamber_temper=38, ams={'tray_now':'4'})
-    old = json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key':cache_key(199)}).scalar_one())
-    report(monitor, ams={'humidity':'3'})
-    current = json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key':cache_key(199)}).scalar_one())
-    assert current == old
-    for fact in old['facts'].values():
-        fact['at'] -= 301
-    offline_store.execute(text('UPDATE system_config SET value=:value WHERE key=:key'), {'key':cache_key(199),'value':json.dumps(old)})
+@pytest.mark.parametrize('slot', [2, None])
+def test_moonraker_feeding_report_on_list_and_detail(board, offline_store, monkeypatch, slot):
+    from modules.printers.monitors import moonraker_monitor
+    _, client, issue = board
+    offline_store.execute(text("UPDATE printers SET api_type='moonraker', model='Kobra S1', machine_type=NULL WHERE id=199"))
     offline_store.commit()
-    data = get_printer(client, issue(['read:printers']))
-    assert data['feeding_slot'] is None and data['chamber_temp'] is None
+    monkeypatch.setattr(moonraker_monitor, 'engine', offline_store.get_bind())
+    monitor = moonraker_monitor.MoonrakerMonitor(199, 'Fixture', '192.0.2.1')
+    now = datetime.now(timezone.utc)
+    monitor._store_feeding_slot(slot, now.timestamp())
+    headers = issue(['read:printers'])
+    listed = next(p for p in client.get('/printers', headers=headers).json() if p['id'] == 199)
+    for data in (listed, get_printer(client, headers)):
+        assert data['feeding_slot'] == slot
+        if slot is None:
+            assert data['feeding_state'] == 'unknown' and data['feeding_observed_at'] is None
+        else:
+            assert data['feeding_state'] == 'ams_slot'
+            assert datetime.fromisoformat(data['feeding_observed_at']) == now
+
+
+def test_partial_packets_preserve_fact_timestamps_and_expiry(board, offline_store, monkeypatch):
+    from core import printer_display_facts as display
+    monitor, client, issue = board
+    headers = issue(['read:printers'])
+    now = datetime.now(timezone.utc).timestamp()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(display, 'datetime', Clock)
+    def stored():
+        return json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'),
+                                                {'key': display.cache_key(199)}).scalar_one())
+
+    report(monitor, chamber_temper=38, ams={'tray_now': '4', 'ams': []})
+    old = stored()
+    assert old['session'] and old['facts']['feeding_slot'] == {
+        'at': old['session_seen_at'], 'value': 5, 'session': old['session'], 'raw': 4}
+    for _ in range(31):
+        now += 10
+        report(monitor, ams={'humidity': '3'})
+    current = stored()
+    assert current['facts'] == old['facts']
+    assert current['session_seen_at'] == old['session_seen_at'] + 310
+    data = get_printer(client, headers)
+    assert data['feeding_slot'] == 5 and data['feeding_state'] == 'ams_slot'
+    assert datetime.fromisoformat(data['feeding_observed_at']).timestamp() == old['session_seen_at']
+    assert data['chamber_temp'] is None
+    printer = SimpleNamespace(id=199, api_type='bambu', gcode_state='RUNNING', created_at=old['printer_created_at'])
+    assert 'slot_extruders' not in display.read_facts(offline_store, [printer])[199]
+    now += 301
+    data = get_printer(client, headers)
+    assert data['feeding_slot'] is None and data['feeding_state'] == 'unknown' and data['feeding_observed_at'] is None
+
+
+def test_clock_step_back_recovers_on_next_heartbeat(board, v2_offline_monitor, monkeypatch):
+    from core import printer_display_facts as display
+    monitor, client, issue = board
+    headers = issue(['read:printers'])
+    now = datetime.now(timezone.utc).timestamp()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(display, 'datetime', Clock)
+    monkeypatch.setattr(v2_offline_monitor[2].time, 'time', lambda: now)
+    report(monitor, ams={'tray_now': 1}, chamber_temper=38)
+    observed = get_printer(client, headers)['feeding_observed_at']
+    now -= 3600
+    assert get_printer(client, headers)['feeding_slot'] is None
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'mc_percent': 5}}))
+    data = get_printer(client, headers)
+    assert data['feeding_slot'] == 2 and data['feeding_observed_at'] == observed
+    assert data['chamber_temp'] is None
+
+
+@pytest.mark.parametrize('session,seen_age', [('old', 0), ('', 0), (None, 0), ('new', 301), ('new', -60)])
+def test_recent_slot_still_requires_a_current_session(session, seen_age):
+    from core.printer_display_facts import cache_key, read_facts
+    now = datetime.now(timezone.utc).timestamp()
+    printer = SimpleNamespace(id=9, api_type='bambu', gcode_state='RUNNING', created_at='2026-01-01')
+    entry = {'printer_created_at': printer.created_at, 'session': 'new' if session == 'old' else session,
+             'session_seen_at': now - seen_age, 'facts': {'feeding_slot': {'value': 2, 'at': now, 'session': session}}}
+    assert 'feeding_slot' not in read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)})[9]
+
+
+@pytest.mark.parametrize('change', ['legacy', 'different_session', 'recreated'])
+def test_old_slot_needs_a_matching_session_and_printer(change):
+    from core.printer_display_facts import cache_key, read_facts
+    now = datetime.now(timezone.utc).timestamp()
+    printer = SimpleNamespace(id=9, api_type='bambu', gcode_state='RUNNING', created_at='2026-01-01')
+    fact = {'value': 2, 'at': now - 301}
+    entry = {'printer_created_at': printer.created_at, 'facts': {'feeding_slot': fact}}
+    if change != 'legacy':
+        entry.update(session='new', session_seen_at=now)
+        fact['session'] = 'old' if change == 'different_session' else 'new'
+    if change == 'recreated':
+        printer.created_at = '2026-01-02'
+    assert 'feeding_slot' not in read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)}).get(9, {})
+
+
+@pytest.mark.parametrize('change', ['disconnected', 'connected', 'retired', 'legacy', 'replacement'])
+def test_first_session_write_supersedes_recent_slot_even_when_only_fact(board, offline_store, v2_offline_monitor, change):
+    from core.printer_display_facts import cache_key
+    from modules.printers.telemetry.events import ConnectionEvent
+    monitor, client, issue = board
+    emit = v2_offline_monitor[1][0]
+    headers = issue(['read:printers'])
+    report(monitor, ams={'tray_now': '0'})
+    first = monitor._display_session
+    assert get_printer(client, headers)['feeding_state'] == 'ams_slot'
+    if change in ('retired', 'replacement'):
+        monitor.disconnect()
+    elif change == 'legacy':
+        monitor._bambu = SimpleNamespace(_connected=False, connect_failure=None)
+        monitor._reset_live_connection(monitor._connection_generation)
+    else:
+        emit(ConnectionEvent('monitor-199', 2001, change))
+    assert 'feeding_slot' not in monitor._display_facts
+
+    def stored():
+        return json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'),
+                                                {'key': cache_key(199)}).scalar_one())
+
+    assert stored()['facts']['feeding_slot']['value'] == 1
+    if change == 'disconnected':
+        data = get_printer(client, headers)
+        assert data['gcode_state'] == 'OFFLINE' and data['feeding_slot'] is None
+    if change == 'replacement':
+        monitor = v2_offline_monitor[2].PrinterMonitor(199, 'Replacement', '127.0.0.1', 'synthetic', '')
+        monitor._camera_discovered = True
+        monitor._recover_orphaned_jobs = lambda: None
+        monitor._on_state_change = lambda *args: None
+    if change in ('retired', 'replacement'):
+        assert monitor._connect_v2()
+        emit = v2_offline_monitor[1][-1]
+    if change == 'legacy':
+        monitor._bambu._connected = True
+        monitor._reset_live_connection(monitor._connection_generation)
+    elif change != 'connected':
+        emit(ConnectionEvent('monitor-199', 2002, 'connected'))
+    assert monitor._display_session and monitor._display_session != first
+    if change == 'disconnected':
+        assert get_printer(client, headers)['feeding_slot'] is None
+    report(monitor)
+    entry = stored()
+    assert entry['session'] == monitor._display_session and entry['facts'] == {}
+    data = get_printer(client, headers)
+    assert data['feeding_state'] == 'unknown' and data['feeding_slot'] is None and data['feeding_observed_at'] is None
+    report(monitor, ams={'tray_now': 1})
+    assert get_printer(client, headers)['feeding_slot'] == 2
+
+
+@pytest.mark.parametrize('failure', ['write', 'commit', 'rollback'])
+def test_empty_session_write_retries_after_optional_cache_failure(board, offline_store, monkeypatch, failure):
+    from core import printer_display_facts as display
+    monitor, client, issue = board
+    headers = issue(['read:printers'])
+    report(monitor, ams={'tray_now': 1})
+    old = get_printer(client, headers)
+    assert old['feeding_slot'] == 2
+    assert monitor._reset_live_connection(monitor._connection_generation)
+    assert monitor._display_facts == {}
+    persist = display.persist
+    pending, rollbacks = [], []
+
+    def fail():
+        raise RuntimeError('cache unavailable')
+
+    def fail_after_write(conn, owner):
+        pending.append((owner._pending_bed, owner._pending_nozzle_diameter, owner._pending_right_nozzle))
+        session = persist(conn, owner)
+        rollback = conn.rollback
+
+        def rollback_cache():
+            rollbacks.append(True)
+            if failure == 'rollback':
+                raise RuntimeError('rollback unavailable')
+            rollback()
+
+        conn.rollback = rollback_cache
+        if failure == 'commit':
+            conn.commit = fail
+            return session
+        fail()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(display, 'persist', fail_after_write)
+        report(monitor, gcode_state='FINISH', bed_temper=37, nozzle_diameter=0.6, nozzle_temper_1=190)
+    assert pending == [(None, None, {})]
+    assert rollbacks == [True]
+    assert monitor._last_heartbeat == 2000  # Even a failed rollback must let the heartbeat finish.
+    assert monitor._persisted_display_session is None
+    row = offline_store.execute(text('SELECT gcode_state,bed_temp,nozzle_diameter,nozzle_1_temp FROM printers WHERE id=199')).one()
+    assert tuple(row) == ('FINISH', 37, 0.6, 190)
+    data = get_printer(client, headers)
+    assert data['gcode_state'] == 'FINISH'
+    # Accepted limit: the old slot is visible until retry, at most 300 s from the last cached heartbeat.
+    assert data['feeding_state'] == 'ams_slot' and data['feeding_slot'] == 2
+    assert data['feeding_observed_at'] == old['feeding_observed_at']
+    report(monitor)
+    assert monitor._persisted_display_session == monitor._display_session
+    data = get_printer(client, headers)
+    assert data['feeding_state'] == 'unknown' and data['feeding_slot'] is None and data['feeding_observed_at'] is None
 
 
 @pytest.mark.parametrize('condition', ['offline','retained','retired'])
@@ -436,6 +651,7 @@ def test_untrusted_or_offline_reports_do_not_show_live_facts(board, offline_stor
         offline_store.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=199")); offline_store.commit()
     data = get_printer(client, issue(['read:printers']))
     assert data['feeding_slot'] is None and data['chamber_temp'] is None
+    assert data['feeding_state'] == 'unknown' and data['feeding_observed_at'] is None
 
 
 @pytest.mark.parametrize('path', ['/printers','/printers/199','/jobs','/jobs/701'])

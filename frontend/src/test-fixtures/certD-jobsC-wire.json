@@ -4256,7 +4256,9 @@
    "unidentified_rack": false,
    "unproven_controls": [],
    "updated_at": "2026-12-07T02:39:09",
-   "wait_for_plate_clear": false
+   "wait_for_plate_clear": false,
+   "feeding_state": "unknown",
+   "feeding_observed_at": null
   },
   {
    "ace_status": null,
@@ -4376,7 +4378,9 @@
    "unidentified_rack": false,
    "unproven_controls": [],
    "updated_at": "2026-12-07T02:39:09",
-   "wait_for_plate_clear": false
+   "wait_for_plate_clear": false,
+   "feeding_state": "unknown",
+   "feeding_observed_at": null
   }
  ],
  "recent_terminal": [

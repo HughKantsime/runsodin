@@ -14,7 +14,10 @@ Additional assertions beyond pure snapshot matching:
 from __future__ import annotations
 
 import json
+import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +51,50 @@ def _transitions_as_json(result):
 
 
 # ---------- Snapshot tests ----------
+
+def test_a1_feeding_slot_survives_deltas_until_reported_unload(monkeypatch):
+    from core import printer_display_facts as display
+    from modules.printers.monitors.mqtt_status import HEARTBEAT_INTERVAL
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(display, 'datetime', Clock)
+    monitor = SimpleNamespace(printer_id=1, _display_session='a1')
+    printer = SimpleNamespace(id=1, api_type='bambu', created_at='fixture', gcode_state='RUNNING')
+    conn = sqlite3.connect(':memory:')
+    conn.executescript("CREATE TABLE printers(id INTEGER, created_at TEXT); INSERT INTO printers VALUES(1,'fixture');"
+                       "CREATE TABLE system_config(key TEXT PRIMARY KEY, value TEXT);")
+    loaded = last_write = None
+    for line in (FIXTURES / 'bambu-a1-happy-path.jsonl').read_text().splitlines():
+        row = json.loads(line)
+        now = row['ts']
+        packet = row.get('payload', {}).get('print')
+        if not packet:
+            continue
+        tray = packet.get('ams', {}).get('tray_now')
+        if loaded is None:
+            if tray != '0':
+                continue
+            loaded = now
+        display.observe(monitor, packet)
+        if last_write is None or now - last_write >= HEARTBEAT_INTERVAL or tray == '255':
+            display.persist(conn, monitor)
+            last_write = now
+        settings = dict(conn.execute('SELECT key, value FROM system_config'))
+        facts = display.read_facts(None, [printer], settings=settings)[1]
+        if tray == '255':
+            assert now - loaded > 3600
+            assert facts['feeding_state'] == 'none' and facts['feeding_slot'] is None
+            break
+        assert facts['feeding_state'] == 'ams_slot' and facts['feeding_slot'] == 1
+        assert facts['feeding_observed_at'] == datetime.fromtimestamp(loaded, timezone.utc)
+    else:
+        pytest.fail('Expected an A1 tray load followed by an unload')
+    conn.close()
+
 
 class TestStateTimelineSnapshot:
     """Each fixture must replay to match its committed expected.json."""

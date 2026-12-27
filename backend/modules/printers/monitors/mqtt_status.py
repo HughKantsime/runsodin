@@ -515,7 +515,7 @@ def handle_status(self, status, generation, runtime):
         gstate = self._state.get('gcode_state')
         error = getattr(self, '_display_print_error', None) if not self._state_retained else None
         attention = (gstate == 'FAILED', error)
-        regular_heartbeat_due = self._transport_offline or runtime.time.time() - getattr(self, '_last_heartbeat', 0) >= HEARTBEAT_INTERVAL
+        regular_heartbeat_due = self._transport_offline or not 0 <= runtime.time.time() - getattr(self, '_last_heartbeat', 0) < HEARTBEAT_INTERVAL
         # Publish a new P3C identity before another process can dispatch on stale settings.
         new_p3c = fresh and layout and layout.model == 'P3C' and layout != previous_layout
         heartbeat_due = new_p3c or regular_heartbeat_due or attention != getattr(self, '_heartbeat_attention', (False, None))
@@ -623,10 +623,15 @@ def handle_status(self, status, generation, runtime):
                     # status commit so a cache failure can't roll that back.
                     try:
                         from core.printer_display_facts import persist as persist_display_facts
-                        persist_display_facts(conn, self)
+                        session = persist_display_facts(conn, self)
                         conn.commit()
+                        self._persisted_display_session = session
                     except Exception as e:
-                        conn.rollback()
+                        self._persisted_display_session = None
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
                         runtime.log.debug(f"[{self.name}] Display facts cache write failed: {e}")
 
                     # Auto-detect printer model from MQTT — write once, never overwrite a user-set value.

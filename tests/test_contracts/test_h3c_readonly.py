@@ -659,7 +659,7 @@ def test_mounted_tool_overrides_lagging_source(capture):
 def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store, token_client, monkeypatch, lists):
     from modules.printers import routes_crud
     from modules.printers.telemetry.bambu.raw import BambuPrintSection
-    from modules.printers.telemetry.events import BambuReportEvent
+    from modules.printers.telemetry.events import BambuReportEvent, ConnectionEvent
     from modules.printers import routes_ams_env, routes_integrations, routes_status
     from modules.printers.telemetry import feature_flag
     capture['gcode_state'] = 'RUNNING'
@@ -675,6 +675,7 @@ def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store
     offline_store.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,color_hex) "
                                "VALUES(199,1,'PETG','112233')"))
     offline_store.commit()
+    emit[0](ConnectionEvent('monitor-199', 2000, 'connected'))
     emit[0](BambuReportEvent('monitor-199', 2000, BambuPrintSection.model_validate(capture), False))
     client, issue = token_client
     client.app.include_router(routes_crud.router)

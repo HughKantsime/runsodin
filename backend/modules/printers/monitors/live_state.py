@@ -71,7 +71,7 @@ def stage_idle(owner, status, protocol):
     owner._idle_target = connection_fingerprint(protocol, host, port, getattr(client, 'mainboard_id', None))
 
 
-def reset_mqtt(monitor, runtime, *, clear_attention=True):
+def reset_mqtt(monitor):
     """Caller holds the monitor lock; merged telemetry is never a new seed."""
     from modules.printers import firmware
     firmware.reset(monitor)
@@ -90,10 +90,17 @@ def reset_mqtt(monitor, runtime, *, clear_attention=True):
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
     monitor._feeding_slot = None
+    monitor._display_session = None
+    getattr(monitor, '_display_facts', {}).pop('feeding_slot', None)
     monitor._live_mqtt_state = None
     monitor._start_witnessed = False
     monitor._pending_bed = None
     monitor._live_mqtt_generation = monitor._connection_generation
+
+
+def invalidate_mqtt(monitor, runtime, *, clear_attention=True):
+    """End the idle watch and invalidate persisted dispatch and attention evidence."""
+    reset_mqtt(monitor)
     if clear_attention:
         from core.printer_display_facts import remove_attention
         try:
@@ -168,7 +175,7 @@ def stage_mqtt(monitor, status, raw):
 
 def observe_mqtt(monitor, status, raw, runtime):
     if getattr(monitor, '_live_mqtt_generation', None) != monitor._connection_generation:
-        reset_mqtt(monitor, runtime)
+        invalidate_mqtt(monitor, runtime)
     if not stage_mqtt(monitor, status, raw):
         return
     state = getattr(monitor, '_live_mqtt_state', None)
