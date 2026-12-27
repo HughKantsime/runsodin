@@ -75,7 +75,7 @@ def test_accept_preserves_records_and_closes_review(case, monkeypatch):
     shown = detail(case)
     assert shown['shortfall_closable'] is True
     assert shown['accounting_cause'] == describe('inventory_shortfall')
-    assert shown['accounting_cause']['next_step'] == 'Check the spool, then keep the print as recorded'
+    assert shown['accounting_cause']['next_step'] == 'Check which roll finished the print, or keep it as recorded'
     assert 'operator_accepted_shortfall' in REASONS
 
     case[3].update(_auth_kind='user_api_token', _token_id=42, _token_scopes=['write:spools', 'read:jobs'])
@@ -197,7 +197,7 @@ def test_settle_points_to_review(flagged):
     response = post(flagged, no_deduction='accept_existing')
     assert response.status_code == 409
     assert response.json()['detail'] == dict(code='reconciliation_required', message=(
-        'The spool had less filament than this print used. Open the print and choose Keep as recorded.'))
+        'The spool had less filament than this print used. Open the print and choose Another roll took over or Keep as recorded.'))
 
 
 def test_busy_audit_rolls_back_acceptance(flagged, monkeypatch):

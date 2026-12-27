@@ -2,8 +2,10 @@
 import json
 import math
 from collections import defaultdict
+from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 from core import filament_ledger as ledger
+from core.interfaces.filament_ownership import ensure_local_filament_management
 from core.rbac import check_org_access, require_org_write
 from core.tenancy_mode import install_has_organizations
 from core.print_attempts import sqlalchemy_runner, moment
@@ -59,6 +61,37 @@ def malformed_snapshot(snapshot):
 HIDDEN_USAGE = "Part of this print's filament is on a spool you cannot see. Someone with access to it must settle this print."
 
 
+def move_refusal(archive, unavailable):
+    if (archive.get('accounting_state'), archive.get('accounting_reason')) not in (
+            ('reconciliation_required', 'inventory_shortfall'), ('accounted', 'operator_accepted_shortfall')):
+        return 'not_flagged', 'This print is not waiting for a spool balance review. Nothing was changed.'
+    try:
+        ensure_local_filament_management(archive['printer_id'])
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        return 'shortfall_refused', exc.detail
+    if unavailable:
+        return 'not_settleable', unavailable
+    return None
+
+
+def move_entries(archive):
+    """Only a readable, unambiguous per-spool breakdown can be split."""
+    entries = {}
+    for item in decoded(archive.get('consumption_json'), []):
+        if not isinstance(item, dict):
+            return {}
+        spool = item.get('spool_id')
+        grams = _quantity(item.get('grams_used'))
+        missing = _quantity(item.get('inventory_shortfall_g', 0))
+        if (type(spool) is not int or spool in entries or grams is None
+                or missing is None or missing > grams):
+            return {}
+        entries[spool] = item
+    return entries
+
+
 def accounting_status(db, archive, physical=None, prior=None, has_org=None):
     physical = physical if physical is not None or has_org is not None else physical_print(db, archive)
     refusal = not_settleable(db, archive, physical, has_org)
@@ -70,6 +103,8 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
         # A shortfall already has deduction evidence. Keep its review instructions visible.
         cause = describe('attempt_usage_without_archive' if prior and not shortfall else archive.get('accounting_reason'), archive.get('ownership_source'))
     return dict(settleable=refusal is None and state == 'unresolved',
+                shortfall_movable=move_refusal(archive, refusal) is None and any(
+                    item.get('inventory_shortfall_g', 0) > 0 for item in move_entries(archive).values()),
                 shortfall_closable=refusal is None and shortfall,
                 not_settleable=refusal, accounting_cause=cause,
                 accounting_badge=('Needs its filament settled' if refusal is None and state == 'unresolved' else
@@ -372,7 +407,8 @@ def preview(db, archive, user, entered_spool_ids=()):
 
 def annotate_settled(db, payload, user):
     entries = payload.get('consumption', [])
-    settled = next((item for item in entries if item.get('settled_at')), None)
+    settled = max((item for item in entries if item.get('settled_at')),
+                  key=lambda item: item['settled_at'], default=None)
     payload['accounting_settled'] = None
     if settled:
         actor = db.execute(text('SELECT username,group_id FROM users WHERE id=:id'),

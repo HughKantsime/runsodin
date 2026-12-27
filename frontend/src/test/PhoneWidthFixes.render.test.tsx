@@ -463,17 +463,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.route('**/*', route => route.abort())
       for (const locale of ['en', 'de', 'es', 'it', 'ja'] as const) {
         localStorage.setItem('odin-locale', locale)
-        const title = translator(locale)('archive.keep_as_recorded')
-        const archive = { id: 1, accounting_state: 'reconciliation_required', shortfall_closable: true,
-          consumption: [{ spool_id: 1234567, grams_used: 1234.567, inventory_shortfall_g: 123.4 }] }
-        const view = mount(<I18nProvider localOnly><FilamentAccounting archive={archive as any} /></I18nProvider>)
-        fireEvent.click(screen.getByRole('button', { name: title }))
-        await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
-        const dialog = page.getByRole('dialog', { name: title })
-        expect(await dialog.getByRole('button', { name: title }).isVisible(), locale).toBe(true)
-        expect(await dialog.evaluate(el => [el, ...el.querySelectorAll('div')].every(node => node.scrollWidth <= node.clientWidth)), locale).toBe(true)
-        expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
-        view.unmount()
+        const t = translator(locale)
+        const archive = { id: 1, accounting_state: 'reconciliation_required', shortfall_closable: true, shortfall_movable: true,
+          consumption: [{ spool_id: 1234567, grams_used: 1234.567, inventory_shortfall_g: 123.4 },
+            { spool_id: 9876543, grams_used: 1000, inventory_shortfall_g: 90 }] }
+        const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+        client.setQueryData(['settlement-spools'], [{ id: 17, filament_name: 'LongFilamentName'.repeat(12) }])
+        client.setQueryData(['filament-shortfall-options', 1], { movable: true,
+          entries: archive.consumption.map(row => ({ ...row, shortfall_g: row.inventory_shortfall_g })),
+          suggested: [{ spool_id: 17, fell_g: 123.4 }] })
+        for (const action of ['archive.keep_as_recorded', 'archive.another_roll_took_over']) {
+          const title = t(action)
+          const view = mount(<I18nProvider localOnly><FilamentAccounting archive={archive as any} /></I18nProvider>, client)
+          fireEvent.click(screen.getByRole('button', { name: title }))
+          await page.setContent(`<!doctype html><html lang="${locale}" data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+          const dialog = page.getByRole('dialog', { name: title })
+          const confirm = action === 'archive.keep_as_recorded' ? title : t('archive.move_grams', { grams: (123.4).toLocaleString(locale) })
+          expect(await dialog.getByRole('button', { name: confirm }).isVisible(), locale).toBe(true)
+          expect(await dialog.evaluate(el => [el, ...el.querySelectorAll('div')].every(node => node.scrollWidth <= node.clientWidth)), locale).toBe(true)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), locale).toBeLessThanOrEqual(320)
+          view.unmount()
+        }
       }
     } finally {
       localStorage.removeItem('odin-locale')

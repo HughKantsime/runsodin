@@ -377,8 +377,8 @@ def _measured_print_start(started_at, measured_at):
 
 
 def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_unknown_balance=False,
-            print_start=None):
-    """Read and decrement one locked spool. Confirmed usage may retain an unknown balance."""
+            print_start=None, used_at=None, keep_balance=False):
+    """Record usage on a locked spool, retaining an unknown or newer balance when requested."""
     row = run("""SELECT remaining_weight_g, spoolman_spool_id, remaining_measured_g,
         remaining_measured_printer_id, remaining_measured_at FROM spools WHERE id = :id""",
         {"id": spool_id}).fetchone()
@@ -390,8 +390,8 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
     if row is None or (before is None and not allow_unknown_balance) or invalid_balance:
         return None
     before = float(before) if before is not None else None
-    remaining, shortfall = None, 0
-    if before is not None:
+    remaining, shortfall = before, 0
+    if before is not None and not keep_balance:
         # An unchanged AMS balance may already reflect part or all of this print.
         basis = before
         measured_g, measured_printer, measured_at = row[2:]
@@ -404,7 +404,7 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
         net = Decimal(str(basis)) - Decimal(str(grams))
         remaining, shortfall = max(0.0, min(before, float(net))), float(max(0, -net))
         run("UPDATE spools SET remaining_weight_g = :g WHERE id = :id", {"g": remaining, "id": spool_id})
-    at = _now()
+    at = _now() if used_at is None else used_at
     # Freeze attribution at charge time. A later job reassignment must not move its grams.
     uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes, charged_printer_id) "
         "VALUES (:spool, :job, :pj, :g, :at, :notes, CASE WHEN CAST(:pj AS INTEGER) IS NOT NULL "
@@ -416,7 +416,8 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_
     if source in ("manual", "moonraker"):
         queue_spoolman_usage(run, spool_id, row[1], grams, uid, at, manual=source == "manual", print_job_id=print_job_id)
     break_spool_seal(run, spool_id)
-    weight_changed(spool_id, before, remaining)
+    if not keep_balance:
+        weight_changed(spool_id, before, remaining)
     return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": remaining,
             "shortfall_g": shortfall, "spoolman_spool_id": row[1]}
 
@@ -1042,3 +1043,57 @@ def undo_correction(run, correction_id, *, user_id):
     run('UPDATE filament_corrections SET undone_at=:at,undone_by_user_id=:actor WHERE id=:id',
         dict(key, at=_now(), actor=user_id))
     return dict(result, grams_recorded=saved[0], grams_corrected=saved[1])
+
+
+@spool_weight_savepoint()
+def move_print_shortfall(run, print_job_id, from_spool_id, to_spool_id, grams):
+    """Split a claimed print's charge. The missing grams never left the first spool."""
+    from core.db_compat import as_utc_datetime
+
+    if (from_spool_id == to_spool_id or type(grams) not in (float, int) or not 0 < grams < math.inf
+            or len(_lock_spools(run, [from_spool_id, to_spool_id])) != 2):
+        raise CorrectionConflict(UNAVAILABLE)
+    run('SAVEPOINT move_shortfall', {})
+    try:
+        physical = run('SELECT scheduled_job_id,printer_id,started_at,ended_at FROM print_jobs WHERE id=:id',
+                       dict(id=print_job_id)).fetchone()
+        rows = run('SELECT id,weight_used_g,used_at,notes FROM spool_usage WHERE print_job_id=:pid AND spool_id=:spool',
+                   dict(pid=print_job_id, spool=from_spool_id)).fetchall()
+        charges = [(uid, weight, at) for uid, weight, at, notes in rows if row_kind(notes) == 'ledger']
+        if not physical or len(charges) != 1:
+            raise CorrectionConflict(UNAVAILABLE)
+        uid, weight, charged_at = charges[0]
+        if charged_at is None or type(weight) not in (float, int) or not grams <= weight < math.inf:
+            raise CorrectionConflict(UNAVAILABLE)
+        if run('SELECT 1 FROM filament_corrections WHERE usage_id=:id AND undone_at IS NULL',
+               dict(id=uid)).fetchone():
+            raise CorrectionConflict(STANDING)
+        target = run("""SELECT remaining_weight_g,remaining_measured_at,created_at,rfid_tag,updated_at
+            FROM spools WHERE id=:id""", dict(id=to_spool_id)).fetchone()
+        if not target or target[0] is None:
+            return None
+        # A balance taken between the print and a late settlement already reflects the print.
+        try:
+            used_at = as_utc_datetime(physical[3]).replace(tzinfo=None)
+        except (TypeError, ValueError, OverflowError):
+            used_at = charged_at
+        keep = _replaced(run, to_spool_id, used_at, *target[1:])
+        lowered = float(Decimal(str(weight)) - Decimal(str(grams)))
+        run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=lowered, id=uid))
+        job_id = physical[0] if job_link_is_live(run, print_job_id, physical[0]) else None
+        entry = _deduct(run, to_spool_id, grams, job_id=job_id, print_job_id=print_job_id, source='archive',
+                        notes=f'auto:archive: shortfall moved from spool {from_spool_id}',
+                        allow_unknown_balance=False, print_start=(physical[1], physical[2]),
+                        used_at=used_at, keep_balance=keep)
+        if entry is None:
+            run('ROLLBACK TO SAVEPOINT move_shortfall', {})
+            return None
+        row = dict(usage_id=entry['_usage_id'], used_at=entry['_used_at'], spool_id=to_spool_id, grams=grams)
+        if not _append_evidence(run, print_key(run, print_job_id), kind='usage', source='archive', row=row):
+            raise CorrectionConflict(UNAVAILABLE)
+        return lowered, entry, not keep
+    except Exception:
+        run('ROLLBACK TO SAVEPOINT move_shortfall', {})
+        raise
+    finally:
+        run('RELEASE SAVEPOINT move_shortfall', {})

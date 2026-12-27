@@ -190,7 +190,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   ]
   // The printer reservation editor and details share the existing named, focus-trapped drawer.
   expect(fs.readFileSync(path.join(SRC, 'components/jobs/ReservationLane.tsx'), 'utf8')).toContain('<DetailDrawer open onClose={close} title=')
-  const settlementDialogs = ['pages/archives/FilamentSettlement.tsx', 'pages/archives/FilamentShortfall.tsx', 'components/orders/SettleStockAddition.tsx']
+  const settlementDialogs = ['pages/archives/FilamentSettlement.tsx', 'pages/archives/FilamentShortfall.tsx', 'pages/archives/MoveFilamentShortfall.tsx', 'components/orders/SettleStockAddition.tsx']
   for (const file of [...disclosures, ...settlementDialogs]) {
     expect(C.modalUsages.filter(modal => modal.file === file)).toEqual([
       { file, line: expect.any(Number), alert: false },
@@ -208,7 +208,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   expect(summary.custom_dialog_role_elements).toHaveLength(24)
   const dialogOnly = summary.custom_dialog_role_elements.filter(d => d.endsWith(' dialog')).length
   expect(dialogOnly).toBe(22)
-  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(79)
+  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(80)
   expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).not.toBe(17)
 })
 
