@@ -79,6 +79,7 @@ def test_operator_balance_kept_inside_band(run, read):
 
 
 def test_last_reading_from_another_printer(run, read):
+    read(500, -2, printer=2)  # without the printer check this row would become the start balance
     read(500, -1)
     read(470, 1, printer=2)
     check_usage(run, 60, 410)
@@ -118,6 +119,15 @@ def test_unreadable_measurement_time_uses_current_balance(run, read, inventory):
     # PostgreSQL timestamps reject malformed text but can still be missing.
     invalid = 'unknown' if inventory.dialect.name == 'sqlite' else None
     run('UPDATE spools SET remaining_measured_at=:at WHERE id=56', dict(at=invalid))
+    check_usage(run, 60, 410)
+
+
+def test_unreadable_reading_time_uses_current_balance(run, read, inventory):
+    if inventory.dialect.name != 'sqlite':
+        pytest.skip('PostgreSQL timestamps cannot hold malformed text')
+    read(500, -1)
+    read(470, 1)
+    run("UPDATE spool_weight_readings SET recorded_at='unknown' WHERE spool_id=56 AND grams=500", {})
     check_usage(run, 60, 410)
 
 
