@@ -40,7 +40,7 @@ function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }
   const { t } = useTranslation()
   const client = useQueryClient()
   const audience = [user.id, user.role, user.group_id]
-  const fleet = client.getQueryData<Printer[]>(['printers', 'active', 'slicer', ...audience])
+  const fleet = client.getQueryData<Printer[]>(['slicer-printers', ...audience])
   const printer = useQuery({
     queryKey: ['slicer-printer', token.printer_id, ...audience],
     queryFn: () => printers.get(token.printer_id!),

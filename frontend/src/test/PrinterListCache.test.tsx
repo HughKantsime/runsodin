@@ -41,6 +41,8 @@ it.each(['filters', 'profiles'])('keeps fresh printer lists separate when openin
 
 it('keys printer list queries by their active-only argument', () => {
   const violations: string[] = []
+  // One cache family (the key's first word; 'printers' + 'active' is its own family) must hold one kind of request.
+  const families = new Map<string, Set<boolean>>()
   const sources = ts.sys.readDirectory('src', ['.ts', '.tsx', '.js', '.jsx'], ['**/*.test.*', '**/*.spec.*'])
   for (const path of sources) {
     const text = ts.sys.readFile(path)
@@ -58,9 +60,12 @@ it('keys printer list queries by their active-only argument', () => {
           const key = options.properties.find(p => p.name?.getText() === 'queryKey')
           const array = key && ts.isPropertyAssignment(key) && key.initializer
           const [root, scope] = array && ts.isArrayLiteralExpression(array) ? array.elements : []
-          const active = root && ts.isStringLiteral(root) && root.text === 'printers'
-            && scope && ts.isStringLiteral(scope) && scope.text === 'active'
-          if (!!active !== (node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword)) {
+          const wantsActive = node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword
+          const name = root && ts.isStringLiteral(root) ? root.text : path
+          const active = name === 'printers' && !!scope && ts.isStringLiteral(scope) && scope.text === 'active'
+          const family = active ? 'printers/active' : name
+          families.set(family, (families.get(family) ?? new Set()).add(wantsActive))
+          if (name === 'printers' && active !== wantsActive) {
             violations.push(path + ' ' + node.getText() + ' ' + key?.getText())
           }
         }
@@ -70,4 +75,9 @@ it('keys printer list queries by their active-only argument', () => {
     visit(file)
   }
   expect(violations).toEqual([])
+  expect([...families].filter(([, kinds]) => kinds.size > 1).map(([family]) => family)).toEqual([])
+  // The census read real callers of both kinds: an empty source list must not pass.
+  expect(families.get('printers/active')).toEqual(new Set([true]))
+  expect(families.get('printers')).toEqual(new Set([false]))
+  expect(families.size).toBeGreaterThan(4)
 })

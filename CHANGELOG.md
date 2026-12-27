@@ -49,7 +49,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Jobs, Spools and Profiles now include inactive printers even right after you open Upload, Timeline or a camera view. For up to 30 seconds, switching screens could hide inactive printers or show them where only active printers belong.
+- Jobs, Spools and Profiles could leave out printers that are not active for up to 30 seconds after you opened Upload, Timeline or a camera view, and those screens could for the same time offer a printer that is not active. Each screen now always gets its own list.
 - The slot a print is feeding from no longer disappears from the printer card a few minutes into a print on Bambu printers that report it only when it changes (seen on the A1; the P1S reports the same way). When a printer does not report it, the card now says so instead of showing nothing.
 - Archives and the settle queue: the explanation of why a print needs its filament settled, the next step, the badge in the archive list, and the messages shown when a print cannot be settled were shown in English in every language. They are now translated.
 - Filament: on a spool the AMS is measuring, a finished print's filament was subtracted from a balance the AMS readings had already lowered. A print could be flagged 'The spool had less filament than the print used' when the spool had enough, and a roll that ran out showed the whole print as missing. O.D.I.N. now counts the print's filament from the spool's balance at the start of the print.

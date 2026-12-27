@@ -57,7 +57,7 @@ export default function ConnectSlicer({ user }: { user?: User }) {
   const centers = useQuery({ ...slicerCentersQuery(user),
     enabled: editable && !!canReview && arrival === 'education' && !created })
   const choices = centers.data?.filter(c => c.active && grants?.student_cost_center_ids.includes(c.id)) ?? []
-  const fleet = useQuery({ queryKey: ['printers', 'active', 'slicer', ...audience], queryFn: () => printers.list(true),
+  const fleet = useQuery({ queryKey: ['slicer-printers', ...audience], queryFn: () => printers.list(true),
     enabled: editable && canQueue && arrival === 'queue' && !created })
   const allowed = arrival === 'library'
     || (arrival === 'queue' && canQueue && (!printer || fleet.data?.some(p => String(p.id) === printer)))
