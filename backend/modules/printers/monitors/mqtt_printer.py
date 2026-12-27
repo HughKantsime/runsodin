@@ -603,13 +603,17 @@ class PrinterMonitor:
                 return False
             # V2 only calls here on success. Legacy also calls on disconnect
             # and refusal, including Paho retries after connect() has returned.
-            if self._bambu is None or self._bambu._connected:
+            connected = self._bambu is None or self._bambu._connected
+            if connected:
                 connection_issue.clear(self.printer_id)
             elif self._bambu.connect_failure:
                 connection_issue.record(self.printer_id, self._bambu.connect_failure)
             self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])
+            if connected:
+                from uuid import uuid4
+                self._display_session = uuid4().hex
             return True
 
     def _ams_sync_warning_due(self, reason, now):

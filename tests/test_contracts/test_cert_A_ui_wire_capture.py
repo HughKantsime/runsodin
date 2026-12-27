@@ -35,6 +35,8 @@ def normalize(value, counter):
         counter.append({})
     if isinstance(value, dict) and value.get("telemetry_at"):
         value = {**value, "telemetry_at": BASE.replace(" ", "T") + "Z"}
+    if isinstance(value, dict) and value.get("feeding_observed_at"):
+        value = {**value, "feeding_observed_at": BASE.replace(" ", "T") + "Z"}
     if isinstance(value, dict) and value.get('observed_state') is not None:
         state = value['observed_state']
         assert len(state) == 32 and all(c in '0123456789abcdef' for c in state)

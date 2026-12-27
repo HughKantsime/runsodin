@@ -28,6 +28,7 @@ import InstalledNozzles from './InstalledNozzles'
 import NozzleStatusCard from './NozzleStatusCard'
 import HmsHistoryPanel from './HmsHistoryPanel'
 import FilamentSlotEditor from './FilamentSlotEditor'
+import FeedingNotice, { FeedingLabel } from './FeedingNotice'
 import LivePrintValues, { useSpeedModes } from './LivePrintValues'
 import { PrintControls } from './PrintControls'
 import { printers, apiTokens } from '../../api'
@@ -103,7 +104,7 @@ interface PrinterCardProps {
   showPlatePicture?: boolean
 }
 
-function LedgerFilamentSlot({ slot }: { slot: any }) {
+function LedgerFilamentSlot({ slot, feeding }: { slot: any; feeding: boolean }) {
   const { t } = useTranslation()
   const foundry = useFoundry()
   if (foundry) return <SlotTile slot={slot} />
@@ -115,6 +116,7 @@ function LedgerFilamentSlot({ slot }: { slot: any }) {
   return (
     <div data-testid="filament-slot" aria-label={label} className="bg-[var(--brand-input-bg)] rounded-md p-2 min-w-0 overflow-hidden text-center flex flex-col items-center gap-1">
       <SlotLabel text={label} />
+      {feeding && <FeedingLabel />}
       {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
       {slot.nozzle && <SlotLabel text={slot.nozzle === 'right' ? t('floor.right_nozzle') : slot.nozzle === 'left' ? t('floor.left_nozzle') : ''} />}
       {mapped ? <>
@@ -230,11 +232,13 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
     (s.assigned_spool_id && !s.spool_confirmed) || (!s.externally_fed && !s.assigned_spool_id && s.color_hex) || unassignedTray(s)
   ).length || 0
 
-  const renderSlot = (slot: any) => externallyManagedFilament ? <LedgerFilamentSlot key={slot.slot_number} slot={slot} /> : (
+  const feedingSlot = !rack && printer.feeding_state === 'ams_slot' ? printer.feeding_slot : null
+  const renderSlot = (slot: any) => externallyManagedFilament ? <LedgerFilamentSlot key={slot.slot_number} slot={slot} feeding={feedingSlot === slot.slot_number} /> : (
     <FilamentSlotEditor
       printerId={printer.id}
       apiType={printer.api_type}
       rack={rack}
+      feeding={feedingSlot === slot.slot_number}
       spools={spools}
       key={slot.id}
       slot={slot}
@@ -360,6 +364,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
             </div>
           )
         })()}
+        {(!foundry || rack) && <FeedingNotice printer={printer} />}
         {/* H2D External Spools (Ext-L / Ext-R) */}
         {!externallyManagedFilament && isDualNozzle(printer.machine_type) && printer.external_spools && (
           <div className="mt-2 pt-2 border-t border-[var(--brand-border)]">

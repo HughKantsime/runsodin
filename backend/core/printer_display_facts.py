@@ -59,11 +59,16 @@ def may_read(actor, resource):
         for scope in ('admin', 'agent:read', 'agent:write', f'read:{resource}'))
 
 
+def _tray_number(tray):
+    if isinstance(tray, str) and len(tray) < 5 and tray.isdecimal():
+        return int(tray)
+    return tray if type(tray) is int else None
+
+
 def feeding_slot(tray):
     """Map Bambu tray_now to an ODIN slot, including single-tray AMS HT units. Never a rack's."""
-    if isinstance(tray, str) and tray.isdecimal():
-        tray = int(tray) if len(tray) < 5 else None
-    if type(tray) is not int:
+    tray = _tray_number(tray)
+    if tray is None:
         return None
     if 0 <= tray < 16:
         return tray + 1
@@ -92,6 +97,17 @@ def restore_ht(conn, monitor):
     monitor._display_facts = {'ht_trays': ht} if ht else {}
 
 
+def clear_stored_feeding(conn, printer_id):
+    """A quick reconnect must not revive a recent slot. Keep HT labels and other readings."""
+    key = cache_key(printer_id)
+    row = conn.execute('SELECT value FROM system_config WHERE key=?', (key,)).fetchone()
+    if not row:
+        return
+    entry = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    if entry.get('protocol', 'bambu') == 'bambu' and entry.get('facts', {}).pop('feeding_slot', None) is not None:
+        conn.execute('UPDATE system_config SET value=? WHERE key=?', (json.dumps(entry), key))
+
+
 def observe(monitor, packet, *, retained=False):
     """Merge individual observations, so partial reports cannot refresh old facts."""
     if retained:
@@ -100,6 +116,9 @@ def observe(monitor, packet, *, retained=False):
     now = datetime.now(timezone.utc).timestamp()
     def put(key, value):
         facts[key] = {'value': value, 'at': now}
+    def put_feeding(slot, raw):
+        put('feeding_slot', slot)
+        facts['feeding_slot'].update(session=getattr(monitor, '_display_session', None), raw=raw)
     ams = packet.get('ams')
     rack = getattr(monitor, '_rack_layout', None) or getattr(monitor, '_identified_h3c', False)
     if rack:
@@ -107,7 +126,7 @@ def observe(monitor, packet, *, retained=False):
         from modules.printers.monitors.mqtt_telemetry import rack_feeding_position
         feed = rack_feeding_position(packet, getattr(monitor, '_rack_layout', None))
         if feed is not None:
-            put('feeding_slot', feed.position)
+            put_feeding(feed.position, 255 if feed.idle else None)
     if isinstance(ams, dict):
         # The unit reading can arrive before the model. Only read_facts may
         # expose it, and only once the printer is identified as a P3C.
@@ -121,7 +140,8 @@ def observe(monitor, packet, *, retained=False):
                 if sample['humidity'] is not None or sample['humidity_percent'] is not None:
                     put('ams_humidity', {'level': sample['humidity'], 'percent': reported_percent(sample['humidity_percent'])})
         if 'tray_now' in ams and not rack:
-            put('feeding_slot', feeding_slot(ams['tray_now']))
+            tray = _tray_number(ams['tray_now'])
+            put_feeding(feeding_slot(tray), tray)
         if 'ams' in ams:
             from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
             try:
@@ -156,7 +176,9 @@ def persist(conn, monitor):
         return
     row = conn.execute('SELECT created_at FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()
     if row:
-        value = json.dumps({'printer_created_at': str(row[0]), 'facts': facts})
+        value = json.dumps({'printer_created_at': str(row[0]), 'facts': facts,
+                            'session': getattr(monitor, '_display_session', None),
+                            'session_seen_at': datetime.now(timezone.utc).timestamp()})
         conn.execute('INSERT INTO system_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                      (cache_key(monitor.printer_id), value))
 
@@ -241,6 +263,17 @@ def reported_ht_slots(db, printer_id):
     return {}
 
 
+def _current_fact(key, fact, entry, kind, now):
+    age = now - fact['at']
+    if 0 <= age <= MAX_AGE_SECONDS:
+        return True
+    session = entry.get('session')
+    seen = entry.get('session_seen_at')
+    return (kind == 'bambu' and key == 'feeding_slot' and age > MAX_AGE_SECONDS
+            and isinstance(session, str) and session and session == fact.get('session')
+            and type(seen) in (int, float) and 0 <= now - seen <= MAX_AGE_SECONDS)
+
+
 def read_facts(db, printers, *, protocol=None, settings=None):
     """Read recent display facts. Optional settings map keys to raw stored text."""
     if not printers:
@@ -262,14 +295,23 @@ def read_facts(db, printers, *, protocol=None, settings=None):
             if (kind not in ('bambu', 'elegoo_cc2', 'moonraker') or kind != entry.get('protocol', 'bambu')
                     or str(printer.created_at) != entry.get('printer_created_at') or (printer.gcode_state or '').upper() == 'OFFLINE'):
                 continue
-            result[printer.id] = {key: fact['value'] for key, fact in entry.get('facts', {}).items()
-                                  if (kind != 'moonraker' or key == 'feeding_slot')
-                                  and 0 <= now - fact['at'] <= MAX_AGE_SECONDS}
+            current = {key: fact['value'] for key, fact in entry.get('facts', {}).items()
+                       if (kind != 'moonraker' or key == 'feeding_slot')
+                       and _current_fact(key, fact, entry, kind, now)}
             from modules.printers.printer_models import is_p3c
             if is_p3c(printer):
-                result[printer.id].pop('feeding_slot', None)
+                current.pop('feeding_slot', None)
             else:
-                result[printer.id].pop('ams_humidity', None)
+                current.pop('ams_humidity', None)
+            if kind == 'bambu' and 'feeding_slot' in current:
+                fact = entry['facts']['feeding_slot']
+                state = 'ams_slot' if current['feeding_slot'] is not None else {
+                    254: 'external_spool', 255: 'none',
+                }.get(fact.get('raw'), 'unknown')
+                current['feeding_state'] = state
+                if state != 'unknown':
+                    current['feeding_observed_at'] = datetime.fromtimestamp(fact['at'], timezone.utc)
+            result[printer.id] = current
         except (ValueError, TypeError, AttributeError, KeyError):
             continue
     return result
@@ -378,6 +420,8 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
         observed = facts.get(printer.id, {})
         printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
         printer.feeding_slot = observed.get('feeding_slot')
+        printer.feeding_state = observed.get('feeding_state', 'unknown')
+        printer.feeding_observed_at = observed.get('feeding_observed_at')
         printer.ams_humidity = observed.get('ams_humidity')
         printer.ams_drying = drying.get(printer.id)
         printer.chamber_temp = observed.get('chamber_temp')

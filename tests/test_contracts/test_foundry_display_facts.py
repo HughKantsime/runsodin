@@ -1,5 +1,6 @@
 """Foundry display facts from real monitor ingestion and scoped HTTP responses."""
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -139,6 +140,7 @@ def test_schema_serializes_display_state_with_legacy_nulls():
         'id': 1, 'name': 'Fixture', 'created_at': None, 'updated_at': '2026-11-26T12:00:00Z',
         'gcode_state': 'STANDBY', 'tags': None, 'shared': None, 'timelapse_enabled': None,
     }).model_dump()
+    assert row['feeding_state'] == 'unknown' and row['feeding_observed_at'] is None
     assert row['display_state'] == 'ready'
     assert row['tags'] == [] and row['shared'] is False and row['timelapse_enabled'] is False
 
@@ -301,18 +303,30 @@ def test_monitor_feeding_chamber_binding_and_timeline_to_http(board, offline_sto
     assert data['chamber_temp'] == 38
     assert data['plate_clear_confirmed_at'].startswith('2026-11-04T18:31:00')
     listed = next(p for p in client.get('/printers', headers=headers).json() if p['id'] == 199)
-    assert {k: listed[k] for k in ('feeding_slot','chamber_temp','plate_clear_confirmed_at')} == {k: data[k] for k in ('feeding_slot','chamber_temp','plate_clear_confirmed_at')}
+    assert data['feeding_state'] == 'ams_slot'
+    assert datetime.fromisoformat(data['feeding_observed_at']).tzinfo == timezone.utc
+    for key in ('feeding_slot', 'feeding_state', 'feeding_observed_at', 'chamber_temp', 'plate_clear_confirmed_at'):
+        assert listed[key] == data[key]
+    restricted = issue(['read:jobs'])
+    for path in ('/printers', '/printers/199'):
+        response = client.get(path, headers=restricted)
+        assert response.status_code == 403
+        assert 'feeding_state' not in response.text and 'feeding_observed_at' not in response.text
     expected = [{'source_index': 0, 'slot_number': 1, 'nozzle': 'left'}, {'source_index': 1, 'slot_number': 5, 'nozzle': 'right'}]
     assert client.get('/jobs/701', headers=headers).json()['ams_slot_nozzles'] == expected
     assert next(j for j in client.get('/jobs', headers=headers).json() if j['id'] == 701)['ams_slot_nozzles'] == expected
 
 
-@pytest.mark.parametrize('tray,expected', [('0',1),('15',16),('128',17),('135',24),('254',None),('255',None),('-1',None),('16',None),(True,None),('bad',None)])
+@pytest.mark.parametrize('tray,expected', [('0',1),('15',16),*[(str(n), n - 128 + 17) for n in range(128, 136)],('254',None),('255',None),('-1',None),('16',None),(True,None),('bad',None)])
 def test_reported_tray_identity_and_unload(board, tray, expected):
     monitor, client, issue = board
     report(monitor, ams={'tray_now': '4'})
     report(monitor, ams={'tray_now': tray})
-    assert get_printer(client, issue(['read:printers']))['feeding_slot'] == expected
+    data = get_printer(client, issue(['read:printers']))
+    assert data['feeding_slot'] == expected
+    state = 'ams_slot' if expected else {'254': 'external_spool', '255': 'none'}.get(tray, 'unknown')
+    assert data['feeding_state'] == state
+    assert (data['feeding_observed_at'] is None) == (state == 'unknown')
 
 
 RACK_CAPTURE = json.loads((Path(__file__).parents[1] / 'fixtures/telemetry/h3c-external-feed-capture-2026-12-08.json').read_bytes())
@@ -338,7 +352,9 @@ def test_captured_rack_feed_shows_the_mounted_position_not_tray_now(board, offli
         report(monitor, gcode_state=row['gcode_state'], stg_cur=row['stg_cur'], ams={'tray_now': row['tray_now']},
                device={'extruder': {'state': row['extruder_state'], 'info': row['extruder_info']}})
         assert monitor._identified_h3c
-        shown.append(get_printer(client, issue(['read:printers']))['feeding_slot'])
+        data = get_printer(client, issue(['read:printers']))
+        assert data['feeding_state'] == 'ams_slot'
+        shown.append(data['feeding_slot'])
     assert [row['tray_now'] for row in RACK_CAPTURE['feed']] == ['255'] * 6 + ['0']
     assert shown == [3] * 4 + [8] * 3
 
@@ -405,25 +421,102 @@ def test_moonraker_reads_only_recent_matching_feeding_slot(condition):
     elif condition == 'bambu':
         printer.api_type = 'bambu'
         del entry['protocol']
-        expected = {'feeding_slot': 2, 'chamber_temp': 38}
+        expected = {'feeding_slot': 2, 'chamber_temp': 38, 'feeding_state': 'ams_slot',
+                    'feeding_observed_at': datetime.fromtimestamp(now, timezone.utc)}
     facts = read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)})
     assert facts.get(9, {}) == expected
 
 
-def test_partial_packets_preserve_fact_timestamps_and_expiry(board, offline_store):
-    from core.printer_display_facts import cache_key
+def test_partial_packets_preserve_fact_timestamps_and_expiry(board, offline_store, v2_offline_monitor, monkeypatch):
+    from core import printer_display_facts as display
+    from modules.printers.telemetry.events import ConnectionEvent
     monitor, client, issue = board
-    report(monitor, chamber_temper=38, ams={'tray_now':'4'})
-    old = json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key':cache_key(199)}).scalar_one())
-    report(monitor, ams={'humidity':'3'})
-    current = json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key':cache_key(199)}).scalar_one())
-    assert current == old
-    for fact in old['facts'].values():
-        fact['at'] -= 301
-    offline_store.execute(text('UPDATE system_config SET value=:value WHERE key=:key'), {'key':cache_key(199),'value':json.dumps(old)})
-    offline_store.commit()
-    data = get_printer(client, issue(['read:printers']))
-    assert data['feeding_slot'] is None and data['chamber_temp'] is None
+    v2_offline_monitor[1][0](ConnectionEvent('monitor-199', 2000, 'connected'))
+    headers = issue(['read:printers'])
+    now = datetime.now(timezone.utc).timestamp()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(display, 'datetime', Clock)
+    def stored():
+        return json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'),
+                                                {'key': display.cache_key(199)}).scalar_one())
+
+    report(monitor, chamber_temper=38, ams={'tray_now': '4', 'ams': []})
+    old = stored()
+    assert old['session'] and old['facts']['feeding_slot'] == {
+        'at': old['session_seen_at'], 'value': 5, 'session': old['session'], 'raw': 4}
+    for _ in range(31):
+        now += 10
+        report(monitor, ams={'humidity': '3'})
+    current = stored()
+    assert current['facts'] == old['facts']
+    assert current['session_seen_at'] == old['session_seen_at'] + 310
+    data = get_printer(client, headers)
+    assert data['feeding_slot'] == 5 and data['feeding_state'] == 'ams_slot'
+    assert datetime.fromisoformat(data['feeding_observed_at']).timestamp() == old['session_seen_at']
+    assert data['chamber_temp'] is None
+    printer = SimpleNamespace(id=199, api_type='bambu', gcode_state='RUNNING', created_at=old['printer_created_at'])
+    assert 'slot_extruders' not in display.read_facts(offline_store, [printer])[199]
+    now += 301
+    data = get_printer(client, headers)
+    assert data['feeding_slot'] is None and data['feeding_state'] == 'unknown' and data['feeding_observed_at'] is None
+
+
+@pytest.mark.parametrize('change', ['legacy', 'different_session', 'recreated'])
+def test_old_slot_needs_a_matching_session_and_printer(change):
+    from core.printer_display_facts import cache_key, read_facts
+    now = datetime.now(timezone.utc).timestamp()
+    printer = SimpleNamespace(id=9, api_type='bambu', gcode_state='RUNNING', created_at='2026-01-01')
+    fact = {'value': 2, 'at': now - 301}
+    entry = {'printer_created_at': printer.created_at, 'facts': {'feeding_slot': fact}}
+    if change != 'legacy':
+        entry.update(session='new', session_seen_at=now)
+        fact['session'] = 'old' if change == 'different_session' else 'new'
+    if change == 'recreated':
+        printer.created_at = '2026-01-02'
+    assert 'feeding_slot' not in read_facts(None, [printer], settings={cache_key(9): json.dumps(entry)}).get(9, {})
+
+
+@pytest.mark.parametrize('change', ['disconnected', 'connected', 'retired', 'legacy'])
+def test_connection_reset_clears_recent_slot_even_when_only_fact(board, offline_store, v2_offline_monitor, change):
+    from core.printer_display_facts import cache_key
+    from modules.printers.telemetry.events import ConnectionEvent
+    monitor, client, issue = board
+    emit = v2_offline_monitor[1][0]
+    emit(ConnectionEvent('monitor-199', 2000, 'connected'))
+    headers = issue(['read:printers'])
+    report(monitor, ams={'tray_now': '0'})
+    first = monitor._display_session
+    assert get_printer(client, headers)['feeding_state'] == 'ams_slot'
+    if change == 'retired':
+        monitor.disconnect()
+    elif change == 'legacy':
+        monitor._bambu = SimpleNamespace(_connected=False, connect_failure=None)
+        monitor._reset_live_connection(monitor._connection_generation)
+    else:
+        emit(ConnectionEvent('monitor-199', 2001, change))
+    assert 'feeding_slot' not in monitor._display_facts
+    entry = offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'),
+                                  {'key': cache_key(199)}).scalar_one()
+    assert 'feeding_slot' not in json.loads(entry)['facts']
+    if change == 'retired':
+        assert monitor._connect_v2()
+        emit = v2_offline_monitor[1][-1]
+    if change == 'legacy':
+        monitor._bambu._connected = True
+        monitor._reset_live_connection(monitor._connection_generation)
+    elif change != 'connected':
+        emit(ConnectionEvent('monitor-199', 2002, 'connected'))
+    assert monitor._display_session and monitor._display_session != first
+    report(monitor)
+    data = get_printer(client, headers)
+    assert data['feeding_state'] == 'unknown' and data['feeding_slot'] is None and data['feeding_observed_at'] is None
+    report(monitor, ams={'tray_now': 1})
+    assert get_printer(client, headers)['feeding_slot'] == 2
 
 
 @pytest.mark.parametrize('condition', ['offline','retained','retired'])
@@ -436,6 +529,7 @@ def test_untrusted_or_offline_reports_do_not_show_live_facts(board, offline_stor
         offline_store.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=199")); offline_store.commit()
     data = get_printer(client, issue(['read:printers']))
     assert data['feeding_slot'] is None and data['chamber_temp'] is None
+    assert data['feeding_state'] == 'unknown' and data['feeding_observed_at'] is None
 
 
 @pytest.mark.parametrize('path', ['/printers','/printers/199','/jobs','/jobs/701'])

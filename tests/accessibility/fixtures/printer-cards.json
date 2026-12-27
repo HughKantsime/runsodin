@@ -24,6 +24,9 @@
       "is_active": true,
       "gcode_state": "RUNNING",
       "last_seen": "$now",
+      "feeding_slot": null,
+      "feeding_state": "unknown",
+      "feeding_observed_at": null,
       "filament_slots": [
         {
           "id": 1,
@@ -91,6 +94,9 @@
     "is_active": true,
     "gcode_state": "RUNNING",
     "last_seen": "$now",
+    "feeding_slot": null,
+    "feeding_state": "unknown",
+    "feeding_observed_at": null,
     "filament_slots": [
       {
         "id": 1,

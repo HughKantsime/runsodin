@@ -5,6 +5,7 @@ import { classicSlotAppearance, materialLabel, nozzleLabel, unassignedTray } fro
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
+import { FeedingLabel } from './FeedingNotice'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
@@ -73,11 +74,12 @@ interface FilamentSlotEditorProps {
   spools: SpoolOption[] | null
   printerId: number
   rack?: boolean
+  feeding?: boolean
   apiType?: string | null
   onSave: (data: SlotUpdateData) => void
 }
 
-export default function FilamentSlotEditor({ slot, allFilaments, spools, printerId, apiType, rack, onSave }: FilamentSlotEditorProps) {
+export default function FilamentSlotEditor({ slot, allFilaments, spools, printerId, apiType, rack, feeding, onSave }: FilamentSlotEditorProps) {
   const { t, formatLocale } = useTranslation()
   const queryClient = useContext(QueryClientContext)
   const unassigned = unassignedTray(slot)
@@ -245,6 +247,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
           size={20}
         />
         {label && <SlotLabel text={label} />}
+        {feeding && <FeedingLabel />}
         <SlotLabel text={material} />
         {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{t('slot.missing')}</span>}
         {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle, t)} />}

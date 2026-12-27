@@ -90,6 +90,16 @@ def reset_mqtt(monitor, runtime, *, clear_attention=True):
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
     monitor._feeding_slot = None
+    monitor._display_session = None
+    getattr(monitor, '_display_facts', {}).pop('feeding_slot', None)
+    # The optional display cache must not interfere with OFFLINE or attention writes.
+    from core.printer_display_facts import clear_stored_feeding
+    try:
+        with runtime.get_db() as conn:
+            clear_stored_feeding(conn, monitor.printer_id)
+            conn.commit()
+    except Exception:
+        runtime.log.warning('[%s] Feeding slot reset failed', monitor.name)
     monitor._live_mqtt_state = None
     monitor._start_witnessed = False
     monitor._pending_bed = None

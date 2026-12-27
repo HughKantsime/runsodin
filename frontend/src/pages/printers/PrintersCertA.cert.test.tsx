@@ -106,6 +106,8 @@ it.each(['card', 'rack detail'])('assigns once and refreshes the %s without patc
 it('Foundry consumes the captured HTTP chamber temperature and one-based feeding slot before WebSocket updates', () => {
   expect(w.printers[0].chamber_temp).toBe(5)
   expect(w.printers[0].feeding_slot).toBe(3)
+  expect(w.printers[0].feeding_state).toBe('ams_slot')
+  expect(w.printers[0].feeding_observed_at).toMatch(/Z$/)
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
   render(<QueryClientProvider client={client}><MemoryRouter>
     {w.printers.map((printer: any) => <FoundryPrinterCard key={printer.id} printer={printer} />)}
@@ -119,6 +121,8 @@ it('Foundry consumes the captured HTTP chamber temperature and one-based feeding
   for (const printer of w.printers.slice(1)) {
     expect(printer.chamber_temp).toBeNull()
     expect(printer.feeding_slot).toBeNull()
+    expect(printer.feeding_state).toBe('unknown')
+    expect(printer.feeding_observed_at).toBeNull()
     const other = screen.getByRole('article', { name: printer.nickname || printer.name })
     expect(within(other).queryByText(/^Chamber /)).not.toBeInTheDocument()
     expect(other.querySelector('[data-slot-state="feeding"]')).toBeNull()

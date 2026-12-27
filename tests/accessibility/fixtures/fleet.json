@@ -41,6 +41,9 @@
   "GET /api/print-files": [],
   "GET /api/print-jobs": [],
   "GET /api/printers/1": {
+    "feeding_slot": null,
+    "feeding_state": "unknown",
+    "feeding_observed_at": null,
     "filament_slots": [],
     "id": 1,
     "installed_nozzles": [],
