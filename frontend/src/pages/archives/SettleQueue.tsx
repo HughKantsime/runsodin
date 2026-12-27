@@ -5,6 +5,7 @@ import { ChevronDown, ListChecks } from 'lucide-react'
 import { archives } from '../../api'
 import { Button, PageHeader } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
+import { causeText } from '../../i18n/accountingCause'
 import { canDo } from '../../permissions'
 import type { SettlementLine, SettlementQueueRow } from '../../types'
 import { formatDate } from '../../utils/shared'
@@ -80,6 +81,7 @@ export default function SettleQueue() {
   const loadingNext = handled && !successor && query.hasNextPage
   // Keep the submitting form mounted until invalidation finishes.
   const current = savingPrint ?? (handled ? successor : rows.find(row => row.archive_id === selected)) ?? rows[0]
+  const cause = causeText(t, current?.cause)
   const name = (row: SettlementQueueRow) => row.print_name || t('settle_queue.print', { id: row.archive_id })
   const context = (row: SettlementQueueRow) => [row.printer_name, formatDate(row.completed_at, formatLocale)].filter(Boolean).join(' · ')
   function choose(id?: number) {
@@ -131,7 +133,7 @@ export default function SettleQueue() {
                 className="block w-full rounded-lg border border-[var(--brand-card-border)] p-3 text-left hover:bg-[var(--brand-surface)] aria-pressed:border-[var(--brand-primary)] aria-pressed:bg-[var(--brand-surface)]">
                 <strong className="block">{name(row)}</strong>
                 <span className="block text-[var(--brand-text-secondary)]">{context(row)}</span>
-                <span className="mt-1 block">{row.cause.title}</span>
+                <span className="mt-1 block">{causeText(t, row.cause).title}</span>
                 {row.later_balance && <strong className="block text-amber-500">{t('settle_queue.later')}</strong>}
               </button>
             </li>)}
@@ -144,7 +146,7 @@ export default function SettleQueue() {
           <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold"><span className="[overflow-wrap:anywhere]">{name(current)}</span></h2>
           <p className="text-[var(--brand-text-secondary)]">{context(current)}</p>
         </div>
-        <div><p className="font-medium">{current.cause.title}</p><p>{current.cause.next_step}</p></div>
+        <div><p className="font-medium">{cause.title}</p><p>{cause.next}</p></div>
         {current.later_balance && <p className="font-semibold text-amber-500">{t('settle_queue.later')}</p>}
         {current.hidden_usage ? <p role="alert">{t('settle_queue.hidden')}</p> :
           <>

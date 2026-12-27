@@ -2,6 +2,8 @@ import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
+import { causeText } from './accountingCause'
+import causes from '../../../tests/fixtures/accounting_causes.json'
 import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLabel } from '../components/orders/orderValues'
 import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
 import { waitingLine } from '../components/jobs/waitingLine'
@@ -22,9 +24,18 @@ const keys = Object.keys(en)
 const plural = /_(one|other|many)$/
 const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? []
 
-// Stage keys are looked up dynamically. Capture the actual calls for the usage check below.
+// Stage and cause keys are looked up dynamically. Capture the actual calls for the usage check below.
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
+const causeKeys = Object.entries(causes).flatMap(([text, pair]) =>
+  Object.values(causeText(keyOnly, { text, ...pair })))
+
+it('matches every accounting explanation and next step to the server verbatim', () => {
+  for (const [text, pair] of Object.entries(causes)) {
+    expect(en[`archive.cause.${text}.title`], text).toBe(pair.title)
+    expect(en[`archive.cause.${text}.next`], text).toBe(pair.next_step)
+  }
+})
 
 it('translates Vigil detection time and the slow printer warning in every catalogue', () => {
   for (const catalog of Object.values(catalogs)) {
@@ -272,7 +283,7 @@ it('keeps translated labels out of stored values, identifiers and comparisons', 
 })
 
 it('resolves all literal translation calls and uses every new key', () => {
-  const used = new Set(stageKeys)
+  const used = new Set([...stageKeys, ...causeKeys])
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue

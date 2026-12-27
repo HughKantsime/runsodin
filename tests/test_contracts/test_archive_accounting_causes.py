@@ -1,11 +1,12 @@
 """Reason vocabulary census, plain explanations and visible archive aggregation."""
 import ast
+import json
 import re
 from pathlib import Path
 from datetime import datetime, timedelta
 import pytest
 from tests.test_contracts.test_archive_filament_settlement import settlement_case, archive_case, review_db, write  # noqa: F401
-from modules.archives.accounting_causes import CAUSES, DEFAULT, REASONS, describe
+from modules.archives.accounting_causes import CAUSES, REASONS, describe
 
 
 def reason_literals(node):
@@ -71,7 +72,7 @@ def outside_create_archive():
 @pytest.mark.parametrize('reason', sorted(REASONS))
 def test_every_catalogued_reason_has_a_customer_explanation(reason):
     result = describe(reason)
-    assert result['code'] == reason and result['title'] and result['next_step']
+    assert result['code'] == reason and result['text'] and result['title'] and result['next_step']
     assert '_' not in result['title'] + result['next_step']
 
 
@@ -84,7 +85,7 @@ def test_every_catalogued_reason_has_a_customer_explanation(reason):
     ('job_usage_unattributed', 'Filament was already deducted another way'),
     ('controlled_reprint_not_measured', 'Filament use for a controlled reprint needs to be settled by hand'),
     ('inventory_shortfall', 'The spool had less filament than the print used'),
-    ('missing_file', DEFAULT[0]),
+    ('missing_file', 'ODIN could not tell which spool fed this print'),
 ])
 def test_cause_table(reason, title):
     assert describe(reason)['title'] == title
@@ -93,7 +94,21 @@ def test_cause_table(reason, title):
 @pytest.mark.parametrize('source', ['missing_job_file', 'source_graph_changed', 'conflicting_education'])
 def test_ownership_causes(source):
     expected = 'The print was started at the printer, not from an ODIN job' if source != 'conflicting_education' else "The print's job, file or organisation records disagree"
-    assert describe('archive_ownership_unresolved', source)['title'] == expected
+    cause = describe('archive_ownership_unresolved', source)
+    assert cause['title'] == expected
+    assert cause['text'] == ('records_disagree' if source == 'conflicting_education' else 'started_at_printer')
+
+
+def test_each_sentence_pair_has_one_identifier_and_matches_web_fixture():
+    pairs = {}
+    for reason in REASONS:
+        for source in (None, 'missing_job_file', 'source_graph_changed'):
+            cause = describe(reason, source)
+            pair = dict(title=cause['title'], next_step=cause['next_step'])
+            assert pairs.setdefault(cause['text'], pair) == pair
+    assert len({(p['title'], p['next_step']) for p in pairs.values()}) == len(pairs)
+    fixture = Path(__file__).parents[1] / 'fixtures/accounting_causes.json'
+    assert pairs == json.loads(fixture.read_text())
 
 
 def test_list_filter_and_summary_window_visibility_and_education(settlement_case):
@@ -103,12 +118,14 @@ def test_list_filter_and_summary_window_visibility_and_education(settlement_case
     client = case[0]
     listed = client.get('/archives?accounting=unresolved').json()
     assert listed['total'] == 1 and listed['items'][0]['accounting_cause']['title']
+    assert listed['items'][0]['accounting_cause']['text'] == 'not_finished_no_amount'
     assert client.get('/archives?accounting=reconciliation_required').json()['total'] == 0
     assert client.get('/archives?accounting=invalid').status_code == 422
     summary = client.get('/archives/accounting-summary?days=30')
     assert summary.status_code == 200, summary.text
     assert summary.json()['unresolved'] == 1
     assert summary.json()['by_cause'][0]['count'] == 1
+    assert summary.json()['by_cause'][0]['text'] == 'not_finished_no_amount'
     write(case, 'UPDATE print_archives SET completed_at=:at', {'at': now - timedelta(days=31)})
     assert client.get('/archives/accounting-summary').json()['unresolved'] == 0
     write(case, 'UPDATE print_archives SET completed_at=:at,org_id=2', {'at': now - timedelta(days=1)})

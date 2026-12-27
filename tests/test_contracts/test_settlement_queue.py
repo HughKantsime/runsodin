@@ -95,6 +95,7 @@ def test_order_paging_window_counts_and_read_only(case):
     assert int(identifier) == first and page['rows'] == all_rows[:1]
     assert page['total'] == client.get('/archives/accounting-summary').json()['unresolved'] == 3
     assert [r['archive_id'] for r in all_rows] == [first, second, archive]
+    assert all_rows[-1]['cause']['text'] == 'no_bound_spool'
     assert all((r['balances'][0]['balance_before'], r['balances'][0]['balance_after']) == (1000, 960) for r in all_rows)
     assert all_rows[0]['printer_name'] == 'Settlement test'
     assert get(case, days=32)['total'] == 4
@@ -273,7 +274,7 @@ def test_original_archive_preview(settlement_case):
     reason = 'non_successful_attempt_quantity_unconfirmed'
     assert original_fields(settlement_case) == dict(
         archive_id=settlement_case[2], job_id=7099, accounting_state='unresolved', accounting_reason=reason,
-        cause=dict(code=reason, title='The print did not finish and the printer reported no amount',
+        cause=dict(code=reason, text='not_finished_no_amount', title='The print did not finish and the printer reported no amount',
                    next_step='Settle with the grams used'), settleable=True, not_settleable=None,
         grams=dict(measured=None, sliced_estimate=80), prior_usage=None, manual_usage=[], balance_set_after_print=[],
         suggested=[dict(slot_number=i, spool_id=spool, spool_label=f'Spool {spool}', grams=40, remaining_g=1000)
@@ -283,7 +284,7 @@ def test_original_archive_preview(settlement_case):
 def test_original_preview_snapshot_and_balance_cases(case, monkeypatch):
     from modules.archives import settlement_data
     expected = dict(archive_id=case[2], job_id=None, accounting_state='unresolved', accounting_reason='no_bound_spool',
-                    cause=dict(code='no_bound_spool', title='No spool was bound to the slot this print used',
+                    cause=dict(code='no_bound_spool', text='no_bound_spool', title='No spool was bound to the slot this print used',
                                next_step='Bind spools on the Printers page; settle this print'),
                     settleable=True, not_settleable=None, grams=dict(measured=None, sliced_estimate=None),
                     prior_usage=None, manual_usage=[], balance_set_after_print=[], suggested=[])

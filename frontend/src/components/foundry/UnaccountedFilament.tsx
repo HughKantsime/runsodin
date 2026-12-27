@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { causeText } from '../../i18n/accountingCause'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { archives } from '../../api'
@@ -11,5 +12,5 @@ export default function UnaccountedFilament() {
   if (!permitted || result.isError || !result.data?.unresolved) return null
   return <p className="my-3 text-sm"><Link to="/archives/settle" className="underline">
     {t('floor.unsettled', { count: result.data.unresolved })}
-  </Link>{result.data.by_cause[0] && <> · {result.data.by_cause[0].title}</>}</p>
+  </Link>{result.data.by_cause[0] && <> · {causeText(t, result.data.by_cause[0]).title}</>}</p>
 }

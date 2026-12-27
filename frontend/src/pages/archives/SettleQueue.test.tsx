@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import SettleQueue from './SettleQueue'
 import FilamentAccounting from './FilamentSettlement'
+import { I18nProvider } from '../../contexts/I18nContext'
+import { loadLocale } from '../../i18n/translate'
 import type { Archive } from '../../types'
 import { printPreview, queuePrint } from '../../test/settlementQueueFixture'
 
@@ -45,7 +47,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', fetcher)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.removeItem('odin-locale') })
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -57,6 +59,43 @@ async function ready() {
   await screen.findByRole('heading', { name: 'Bracket 1' })
   await waitFor(() => expect(button('Settle')).toBeEnabled())
 }
+
+const causeCases = [
+  { text: 'not_finished_no_amount', title: 'Der Druck wurde nicht abgeschlossen und der Drucker hat keinen Verbrauch gemeldet',
+    next: 'Geben Sie den Verbrauch in Gramm ein und wählen Sie „Abrechnen“' },
+  { text: 'future_cause', title: 'Check the amount', next: 'Review the spool.' },
+  { text: undefined, title: 'Check the amount', next: 'Review the spool.' },
+]
+
+async function renderGerman(content: React.ReactNode) {
+  await loadLocale('de')
+  localStorage.setItem('odin-locale', 'de')
+  render(<I18nProvider localOnly><QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter>{content}</MemoryRouter>
+  </QueryClientProvider></I18nProvider>)
+}
+
+test.each(causeCases)('German queue list and detail show the cause for $text', async ({ text, title, next }) => {
+  rows = [queuePrint(1)]
+  rows[0].cause.text = text
+  await renderGerman(<SettleQueue />)
+  const detail = within(await screen.findByRole('article'))
+  expect(within(screen.getByRole('complementary')).getByText(title)).toBeInTheDocument()
+  expect(detail.getByText(title)).toBeVisible()
+  expect(detail.getByText(next)).toBeVisible()
+})
+
+test.each(causeCases)('German archive panel and settlement dialog show the cause for $text', async ({ text, title, next }) => {
+  firstPreview.cause.text = text
+  const archive = { id: 1, accounting_state: 'unresolved', settleable: true, accounting_cause: firstPreview.cause } as Archive
+  await renderGerman(<FilamentAccounting archive={archive} />)
+  expect(screen.getByText(title)).toBeVisible()
+  expect(screen.getByText(next)).toBeVisible()
+  fireEvent.click(button('Filament abrechnen'))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(await dialog.findByText(title)).toBeVisible()
+  expect(dialog.getByText(next)).toBeVisible()
+})
 
 test('one click posts only the chosen print, refreshes the queue and focuses the next heading', async () => {
   const client = mount()

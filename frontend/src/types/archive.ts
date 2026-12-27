@@ -211,7 +211,7 @@ export interface TimelapseSpeedRequest {
   multiplier: number;
 }
 
-export interface AccountingCause { code: string; title: string; next_step: string }
+export interface AccountingCause { code: string; text?: string; title: string; next_step: string }
 type AmountSource = 'measured' | 'sliced_estimate' | 'unknown'
 type SpoolLink = 'start_snapshot' | 'confirmed_later' | 'change_pending' | 'not_known'
 
@@ -250,7 +250,7 @@ export interface FilamentSettlement {
   counted_usage_ids: number[]; separate_usage_ids: number[];
   no_deduction: NoDeduction | null; note: string; deduct_despite_later_balance: number[];
 }
-export interface AccountingSummary { unresolved: number; by_cause: { code: string; title: string; count: number }[]; oldest_completed_at: string | null }
+export interface AccountingSummary { unresolved: number; by_cause: { code: string; text?: string; title: string; count: number }[]; oldest_completed_at: string | null }
 
 
 export interface CorrectionPreview {
