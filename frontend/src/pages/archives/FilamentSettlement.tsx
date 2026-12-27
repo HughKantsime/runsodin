@@ -1,4 +1,5 @@
 import { useTranslation } from '../../contexts/I18nContext'
+import { causeText } from '../../i18n/accountingCause'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { archives } from '../../api'
@@ -19,6 +20,7 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
   const [reloadRequired, setReloadRequired] = useState(false)
   const [updated, setUpdated] = useState<Archive | null>(null)
   const shown = updated || archive
+  const cause = causeText(t, shown.accounting_cause)
   const settledStatus = useRef<HTMLDivElement>(null)
   const attentionStatus = useRef<HTMLDivElement>(null)
   const needsAttention = shown.accounting_state === 'unresolved' || shown.accounting_state === 'reconciliation_required'
@@ -76,8 +78,8 @@ export default function FilamentAccounting({ archive }: { archive: Archive }) {
       <FilamentCorrection key={archive.id} id={archive.id} onRefresh={setUpdated} />}
     {(needsAttention || reloadRequired || canMove) && <div ref={attentionStatus} tabIndex={-1} className="mb-4 rounded-md border border-amber-500/40 p-3 text-sm" role="status">
       {needsAttention && <>
-        <p>{shown.accounting_cause?.title || t('archive.this_print_needs_its_filament_settled')}</p>
-        <p>{shown.accounting_cause?.next_step || t('archive.settle_this_print')}</p>
+        <p>{cause.title || t('archive.this_print_needs_its_filament_settled')}</p>
+        <p>{cause.next || t('archive.settle_this_print')}</p>
         {shown.consumption?.filter(item => item.balance_kept).map(consumptionLine)}
         {shown.consumption?.filter(item => item.slot_number != null).map((item, i) => <p key={i}>{t('archive.slot_slot_number_value', { slot_number: item.slot_number, value: item.grams_used != null ? `${item.grams_used.toFixed(1)} g` : t('jobs.quantity') })}{item.measured_grams !== undefined && ` ${item.measured_grams === null ? t('archive.from_sliced_no_ams') : t('archive.from_sliced_ams_value', { value: item.measured_grams.toFixed(1) })}`}</p>)}
       </>}

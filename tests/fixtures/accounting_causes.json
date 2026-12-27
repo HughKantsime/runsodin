@@ -1,0 +1,62 @@
+{
+  "default": {
+    "title": "ODIN could not tell which spool fed this print",
+    "next_step": "Settle this print"
+  },
+  "records_disagree": {
+    "title": "The print's job, file or organisation records disagree",
+    "next_step": "An administrator must review it"
+  },
+  "started_at_printer": {
+    "title": "The print was started at the printer, not from an ODIN job",
+    "next_step": "Settle this print"
+  },
+  "already_deducted": {
+    "title": "Filament was already deducted another way",
+    "next_step": "Settle: keep the existing deduction"
+  },
+  "controlled_reprint": {
+    "title": "Filament use for a controlled reprint needs to be settled by hand",
+    "next_step": "Settle this print"
+  },
+  "not_whole_print": {
+    "title": "ODIN did not see the whole print",
+    "next_step": "Settle with the grams used"
+  },
+  "inventory_shortfall": {
+    "title": "The spool had less filament than the print used",
+    "next_step": "Check which roll finished the print, or keep it as recorded"
+  },
+  "manual_use_during_print": {
+    "title": "Someone logged filament use by hand on this spool after the print started",
+    "next_step": "Settle this print"
+  },
+  "amounts_disagree": {
+    "title": "The printer reading and sliced amounts disagree",
+    "next_step": "Check each slot before settling this print"
+  },
+  "no_bound_spool": {
+    "title": "No spool was bound to the slot this print used",
+    "next_step": "Bind spools on the Printers page; settle this print"
+  },
+  "not_finished_no_amount": {
+    "title": "The print did not finish and the printer reported no amount",
+    "next_step": "Settle with the grams used"
+  },
+  "rack_feed": {
+    "title": "The printer can feed filament from outside the observed tray",
+    "next_step": "Settle this print"
+  },
+  "single_slot_unverified": {
+    "title": "ODIN could not confirm that this printer had just one filament slot",
+    "next_step": "Settle this print"
+  },
+  "spool_change_pending": {
+    "title": "The spool in the slot changed and was not confirmed",
+    "next_step": "Confirm the spool on the Printers page; ODIN then deducts by itself"
+  },
+  "unknown_spool_balance": {
+    "title": "The spool has no known balance",
+    "next_step": "Weigh the spool, or settle to record the use"
+  }
+}

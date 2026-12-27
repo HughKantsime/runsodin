@@ -13,6 +13,7 @@ export interface Archive {
   shortfall_closable?: boolean;
   shortfall_movable?: boolean;
   accounting_badge?: string | null;
+  accounting_badge_text?: string | null;
   accounting_cause?: AccountingCause;
   accounting_settled?: { by: string | null; at: string } | null;
   consumption?: { spool_id: number | null; grams_used: number | null; inventory_shortfall_g?: number; shortfall_moved_g?: number; shortfall_moved_from?: number; shortfall_moved_to?: number; balance_kept?: boolean; grams_recorded?: number; slot_number?: number; measured_grams?: number | null; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
@@ -211,7 +212,7 @@ export interface TimelapseSpeedRequest {
   multiplier: number;
 }
 
-export interface AccountingCause { code: string; title: string; next_step: string }
+export interface AccountingCause { code: string; text?: string; title: string; next_step: string }
 type AmountSource = 'measured' | 'sliced_estimate' | 'unknown'
 type SpoolLink = 'start_snapshot' | 'confirmed_later' | 'change_pending' | 'not_known'
 
@@ -250,7 +251,7 @@ export interface FilamentSettlement {
   counted_usage_ids: number[]; separate_usage_ids: number[];
   no_deduction: NoDeduction | null; note: string; deduct_despite_later_balance: number[];
 }
-export interface AccountingSummary { unresolved: number; by_cause: { code: string; title: string; count: number }[]; oldest_completed_at: string | null }
+export interface AccountingSummary { unresolved: number; by_cause: { code: string; text?: string; title: string; count: number }[]; oldest_completed_at: string | null }
 
 
 export interface CorrectionPreview {

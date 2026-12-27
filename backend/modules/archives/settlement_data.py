@@ -102,13 +102,19 @@ def accounting_status(db, archive, physical=None, prior=None, has_org=None):
     else:
         # A shortfall already has deduction evidence. Keep its review instructions visible.
         cause = describe('attempt_usage_without_archive' if prior and not shortfall else archive.get('accounting_reason'), archive.get('ownership_source'))
-    return dict(settleable=refusal is None and state == 'unresolved',
+    settleable = refusal is None and state == 'unresolved'
+    if settleable:
+        badge_text, badge = 'needs_settling', 'Needs its filament settled'
+    elif state in ('unresolved', 'reconciliation_required') and refusal and ('records' in refusal or 'record.' in refusal):
+        badge_text, badge = 'records_disagree', 'Records disagree'
+    else:
+        badge_text, badge = None, None
+    return dict(settleable=settleable,
                 shortfall_movable=move_refusal(archive, refusal) is None and any(
                     item.get('inventory_shortfall_g', 0) > 0 for item in move_entries(archive).values()),
                 shortfall_closable=refusal is None and shortfall,
                 not_settleable=refusal, accounting_cause=cause,
-                accounting_badge=('Needs its filament settled' if refusal is None and state == 'unresolved' else
-                                  'Records disagree' if state in ('unresolved', 'reconciliation_required') and refusal and ('records' in refusal or 'record.' in refusal) else None))
+                accounting_badge=badge, accounting_badge_text=badge_text)
 
 
 def archive_statuses(db, archives):

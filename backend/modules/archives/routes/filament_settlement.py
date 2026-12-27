@@ -125,9 +125,10 @@ def accounting_summary(days: int = Query(30, ge=1, le=365),
     candidates = _unresolved(db, *_window(user, days))
     statuses, _, _ = archive_batch(db, candidates)
     rows = [r for r in candidates if statuses[r['id']]['settleable']]
-    causes = Counter((statuses[r['id']]['accounting_cause']['code'], statuses[r['id']]['accounting_cause']['title']) for r in rows)
-    return dict(unresolved=len(rows), by_cause=[dict(code=code, title=title, count=count)
-                for (code, title), count in sorted(causes.items(), key=lambda pair: (-pair[1], str(pair[0])))],
+    causes = (statuses[r['id']]['accounting_cause'] for r in rows)
+    counts = Counter((c['code'], c['title'], c['text']) for c in causes)
+    return dict(unresolved=len(rows), by_cause=[dict(code=code, title=title, text=identifier, count=count)
+                for (code, title, identifier), count in sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0])))],
                 oldest_completed_at=min((r['completed_at'] for r in rows), default=None))
 
 

@@ -1,4 +1,5 @@
 import { requestMessage } from '../../i18n/requestError'
+import { causeText } from '../../i18n/accountingCause'
 import type { Translate } from '../../i18n/translate'
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useState } from 'react'
@@ -48,6 +49,7 @@ export default function SettlementForm(props: Props) {
   const loadingPreview = result.isLoading || (queue && !initialized && result.isFetching)
   // On the queue page never start from a cached preview when the fresh read failed.
   const data = loadingPreview || (queue && !initialized && result.isError) ? undefined : result.data
+  const cause = causeText(t, data?.cause)
   useEffect(() => {
     if (!data || initialized) return
     const grouped = new Map<number, { spool: string; grams: number | null }>()
@@ -118,7 +120,7 @@ export default function SettlementForm(props: Props) {
   return <section aria-label={t('archive.settle_filament')} className="mb-4 space-y-3 rounded-md border border-amber-500/40 p-3 text-sm">
 
     {loadingPreview ? <p role="status">{t('archive.loading_filament_details')}</p> : result.isError ? <p role="alert">{t('archive.could_not_load_filament_details')} <button onClick={() => result.refetch()}>{t('common.retry')}</button></p> : data && <>
-      {!queue && <><p>{data.cause.title}</p><p>{data.cause.next_step}</p></>}
+      {!queue && <><p>{cause.title}</p><p>{cause.next}</p></>}
       {!data.settleable ? <p role="alert">{data.not_settleable}</p> : <>
         {data.job_id == null && <p>{t('archive.manual_use_cannot_be_matched_to')}</p>}
         {data.prior_usage ? <p>{t('archive.keep_the_existing_deduction')}</p> : <>
