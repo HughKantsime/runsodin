@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 from string import Formatter
 
+import pytest
+from fastapi import HTTPException
+
 from core import filament_ledger
 from modules.archives.refusal_texts import TEMPLATES
 from tests.test_contracts.test_archive_filament_settlement import (
@@ -20,42 +23,90 @@ def test_web_fixture_matches_catalogue():
     }
 
 
-def has_sentence(node):
-    return any(isinstance(v, ast.Constant) and isinstance(v.value, str) and ' ' in v.value
-               for v in ast.walk(node))
+def check_archive_refusals(source, filename='<snippet>'):
+    tree = ast.parse(source, filename)
+    fields = {'message', 'detail', 'reason', 'not_settleable', 'undo_reason'}
+    helpers = {'sentence', 'shared_sentence', 'not_settleable', 'move_refusal', '_spool_reason', 'dict'}
+    results = {'detail', 'reason', 'refusal', 'blocked', 'unavailable'}
+
+    def check(value):
+        if isinstance(value, ast.IfExp):
+            check(value.body)
+            check(value.orelse)
+        elif isinstance(value, ast.BoolOp):
+            for part in value.values:
+                check(part)
+        elif isinstance(value, ast.Call):
+            assert ast.unparse(value.func) in helpers, (filename, value.lineno)
+        elif not isinstance(value, ast.Dict):  # Keys and keyword arguments are checked below.
+            # Local helper results, plus the settlement form's no-deduction choice.
+            assert ast.unparse(value) in results | {'None', 'refusal[1]', 'body.no_deduction'}, (
+                filename, value.lineno, ast.unparse(value))
+
+    def is_field(target):
+        if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+            return target.slice.value in fields
+        if isinstance(target, ast.Attribute):
+            return target.attr in fields
+        return isinstance(target, ast.Name) and target.id in fields | results
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = ast.unparse(node.func)
+            if name == 'sentence' or (name == 'refuse' and len(node.args) == 1):
+                if node.args and isinstance(node.args[0], ast.Constant):
+                    assert node.args[0].value in TEMPLATES
+            if name in ('HTTPException', 'refuse', 'fields') and len(node.args) >= 2:
+                detail = node.args[1]
+                # The released queue cursor error remains a bare string.
+                if (filename == 'routes/filament_settlement.py' and name == 'HTTPException'
+                        and isinstance(detail, ast.Constant) and detail.value == 'Invalid page. Reload the list of prints.'):
+                    continue
+                check(detail)
+        if isinstance(node, ast.keyword) and node.arg in fields:
+            check(node.value)
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value in fields:
+                    check(value)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(is_field(t) for t in targets):
+                # Stored accounting code, not a refusal.
+                if (filename == 'filament_shortfall.py' and ast.unparse(targets[0]) == 'reason'
+                        and isinstance(node.value, ast.Constant) and node.value.value == 'operator_accepted_shortfall'):
+                    continue
+                check(node.value)
+        if isinstance(node, ast.FunctionDef) and node.name in ('not_settleable', 'move_refusal', '_spool_reason'):
+            for result in ast.walk(node):
+                if isinstance(result, ast.Return) and result.value:
+                    value = result.value
+                    check(value.elts[1] if isinstance(value, ast.Tuple) else value)
+
+
+@pytest.mark.parametrize('snippet', [
+    "raise HTTPException(409, MESSAGE)",
+    "raise HTTPException(status_code=409, detail=MESSAGE)",
+    "raise HTTPException(409, ledger.SOMETHING)",
+    "raise HTTPException(409, 'Spool {} is missing.'.format(spool_id))",
+    "raise HTTPException(409, sentence('busy') if busy else 'Try again.')",
+    "refuse('busy', ledger.SOMETHING)",
+    "fields('reason', ledger.SOMETHING)",
+    "exc.detail = MESSAGE",
+    "payload['message'] = MESSAGE",
+    *[f"dict({field}=MESSAGE)" for field in ('message', 'reason', 'not_settleable', 'undo_reason')],
+    *[f"{{'{field}': MESSAGE}}" for field in ('message', 'reason', 'not_settleable', 'undo_reason')],
+])
+def test_refusal_checker_rejects_bypasses(snippet):
+    with pytest.raises(AssertionError):
+        check_archive_refusals("MESSAGE = 'Try again.'\n" + snippet)
 
 
 def test_archive_refusals_use_catalogue():
     root = Path(__file__).parents[2] / 'backend/modules/archives'
     files = [root / 'settlement_data.py', *root.glob('filament_*.py'), *root.glob('routes/filament_*.py')]
     for path in files:
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                name = ast.unparse(node.func)
-                if name == 'sentence' or (name == 'refuse' and len(node.args) == 1):
-                    if isinstance(node.args[0], ast.Constant):
-                        assert node.args[0].value in TEMPLATES
-                if name in ('HTTPException', 'refuse'):
-                    # The released queue cursor error remains a bare string.
-                    if path.parent.name == 'routes' and len(node.args) == 2 and isinstance(node.args[1], ast.Constant):
-                        assert node.args[1].value == 'Invalid page. Reload the list of prints.'
-                        continue
-                    assert not any(isinstance(arg, (ast.Constant, ast.JoinedStr)) for arg in node.args[1:])
-            if isinstance(node, ast.keyword) and node.arg in ('message', 'detail', 'reason', 'not_settleable', 'undo_reason'):
-                assert not has_sentence(node.value), (path, node.lineno)
-            if isinstance(node, ast.Dict):
-                for key, value in zip(node.keys, node.values):
-                    if isinstance(key, ast.Constant) and key.value in ('message', 'reason', 'not_settleable', 'undo_reason'):
-                        assert not has_sentence(value), (path, node.lineno)
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ('reason', 'refusal', 'blocked')
-                                                   for t in node.targets):
-                assert not has_sentence(node.value), (path, node.lineno)
-        for function in tree.body:
-            if isinstance(function, ast.FunctionDef) and function.name in ('not_settleable', 'move_refusal', '_spool_reason'):
-                for node in ast.walk(function):
-                    if isinstance(node, ast.Return):
-                        assert not has_sentence(node), (path, node.lineno)
+        check_archive_refusals(path.read_text(), str(path.relative_to(root)))
 
 
 def test_ledger_conflicts_map_to_templates():
@@ -121,3 +172,30 @@ def test_validation_and_released_error_shapes(settlement_case):
                                                message='Name at least one spool, or choose a reason for no deduction')
     case[3]['role'] = 'viewer'
     assert post(case).json()['detail'] == 'Insufficient permissions'
+
+
+@pytest.mark.parametrize('status', [404, 409, 422])
+def test_unknown_correction_refusal_over_http(settlement_case, monkeypatch, status):
+    from modules.archives.routes import filament_correction
+
+    def refuse_change(*args):
+        raise HTTPException(status, 'The provider refused this change.')
+
+    monkeypatch.setattr(filament_correction, 'change', refuse_change)
+    client, _, identifier, _ = settlement_case
+    response = client.post(f'/archives/{identifier}/undo-filament-correction')
+    assert response.status_code == status
+    assert response.json() == {'detail': dict(code='correction_refused', message='The provider refused this change.')}
+
+
+def test_correction_permission_errors_over_http(settlement_case):
+    client, _, identifier, user = settlement_case
+    user['role'] = 'viewer'
+    url = f'/archives/{identifier}/undo-filament-correction'
+    response = client.post(url)
+    assert response.status_code == 403
+    assert response.json() == {'detail': 'Insufficient permissions'}
+    user.clear()
+    response = client.post(url)
+    assert response.status_code == 401
+    assert response.json() == {'detail': 'Not authenticated'}

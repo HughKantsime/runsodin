@@ -26,7 +26,7 @@ class CorrectionRoute(APIRoute):
             except HTTPException as exc:
                 # Keep authentication and permission errors from dependencies unchanged.
                 detail = shared_sentence(exc.detail)
-                if detail.get('text') and 'code' not in detail:
+                if 'code' not in detail and (exc.status_code in (404, 409, 422) or detail.get('text')):
                     exc.detail = dict(code='correction_refused', **detail)
                 raise
         return handle

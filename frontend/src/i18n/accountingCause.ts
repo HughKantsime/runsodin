@@ -9,7 +9,14 @@ export function badgeText(t: Translate, text: string | null | undefined, fallbac
 
 export function refusalText(t: Translate, text: string | null | undefined, params: RefusalParams | null | undefined, fallback: string) {
   const key = `archive.refusal.${text}`
-  return text && Object.prototype.hasOwnProperty.call(en, key) ? t(key, params ?? {}) : fallback
+  if (!text || !Object.prototype.hasOwnProperty.call(en, key)) return fallback
+  const values = Object.fromEntries(Object.entries(params ?? {}).map(([name, value]) => [
+    name, typeof value === 'number'
+      ? new Intl.NumberFormat(t.locale, { maximumFractionDigits: 6, useGrouping: false }).format(value)
+      : value,
+  ]))
+  const message = t(key, values)
+  return /\{\w+\}/.test(message) ? fallback : message
 }
 
 export function reasonText(t: Translate, value?: FilamentReason) {

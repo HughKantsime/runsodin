@@ -1,7 +1,11 @@
 """English fallbacks and stable translation keys for archive filament actions."""
 from core import filament_ledger as ledger
 from core.interfaces.filament_ownership import EXTERNALLY_MANAGED_DETAIL
+from core.order_production import ORDER_UNAVAILABLE
 from core.rbac import unscoped_write_detail
+from modules.jobs.services import EDUCATION_UNAVAILABLE, PRINT_REFUSALS
+from modules.orders.services import ORDER_MISSING
+from modules.organizations.services import EDUCATION_JOB
 
 TEMPLATES = {
     'imported': 'Imported history has no print to settle.',
@@ -39,7 +43,7 @@ TEMPLATES = {
     'corrected': 'Undo the correction on this print first.',
     'no_deduction': 'The deduction recorded for this spool could not be found.',
     'unknown_balance': 'Weigh this spool first, then try again.',
-    'invalid_correction': 'Choose each spool once, enter zero or a positive number of grams and add a note of up to 1000 characters.',
+    'invalid_correction': 'Choose each spool once, enter zero or a positive number of grams and give a reason of up to 1000 characters.',
     'shortfall': 'This spool ran out during the print, so ODIN does not know how much it really gave.',
     'settle_first': 'Nothing was taken from a spool for this print yet. Settle its filament first.',
     'recorded_only': 'Only prints with recorded filament use can be corrected.',
@@ -66,26 +70,17 @@ TEMPLATES = {
     'undo_stock': ledger.UNDO_STOCK,
     'no_correction': ledger.NO_CORRECTION,
     'deduction_changed': ledger.DEDUCTION_CHANGED,
-    'balance_unchanged': 'The correction left the balance unchanged.',
-    'balance_unknown': 'The spool balance is unknown.',
-    'newer_balance': 'A newer balance was kept.',
-    'balance_updated': 'The spool balance was updated.',
+    'balance_unchanged': ledger.BALANCE_UNCHANGED,
+    'balance_unknown': ledger.BALANCE_UNKNOWN,
+    'newer_balance': ledger.NEWER_BALANCE,
+    'balance_updated': ledger.BALANCE_UPDATED,
     'external': EXTERNALLY_MANAGED_DETAIL,
     'archive_not_found': 'Archive not found',
-    'print_not_found': 'Print not found',
-    'education_workflow': 'This print must be managed through its Education workflow.',
-    'education_job': 'This job belongs to Education. Use the Education workflow; an unresolved printer command must be reconciled before further action.',
-    'education_unavailable': 'Education policy unavailable',
-    'finish_print': 'Finish this print before correcting its filament.',
-    'missing_archive': 'This print has no archive yet. Try again after its archive is recorded.',
-    'archive_disagrees': 'The print and its archive disagree. Resolve their history before making a correction.',
-    'print_confirmation': 'Resolve the open print confirmation on this printer first.',
-    'printer_start': 'Resolve the pending print start on this printer first.',
-    'job_start': 'Resolve the pending print start for this job first.',
-    'finish_job': 'Finish or resolve the linked job before correcting this print.',
-    'print_linkage': 'The print linkage changed. Reload before correcting this print.',
-    'order_missing': 'Production order no longer exists',
-    'order_unavailable': 'Order production service unavailable',
+    **PRINT_REFUSALS,
+    'education_job': EDUCATION_JOB,
+    'education_unavailable': EDUCATION_UNAVAILABLE,
+    'order_missing': ORDER_MISSING,
+    'order_unavailable': ORDER_UNAVAILABLE,
     'unscoped_job': unscoped_write_detail('job'),
 }
 _BY_MESSAGE = {message: key for key, message in TEMPLATES.items() if '{' not in message}

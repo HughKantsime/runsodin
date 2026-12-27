@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
+ORDER_MISSING = 'Production order no longer exists'
 _PARAMETER = re.compile(r'(?<!:):([A-Za-z_][A-Za-z0-9_]*)')
 
 
@@ -107,7 +108,7 @@ class OrderFulfillmentService:
         for identifier in sorted(set(order_ids)):
             # A real parent write takes a lock on SQLite and PostgreSQL.
             result=adapter.execute('UPDATE orders SET status=status WHERE id=:id',{'id':identifier})
-            if result.rowcount!=1:raise HTTPException(409,'Production order no longer exists')
+            if result.rowcount!=1:raise HTTPException(409,ORDER_MISSING)
         return sorted(set(order_ids))
 
     def lock_for_jobs(self,executor,job_ids):
@@ -157,7 +158,7 @@ class OrderFulfillmentService:
         adapter=Execution(executor)
         for identifier in sorted(set(order_ids)):
             order=adapter.one('SELECT id,status FROM orders WHERE id=:id',{'id':identifier})
-            if not order:raise HTTPException(409,'Production order no longer exists')
+            if not order:raise HTTPException(409,ORDER_MISSING)
             snapshots=scheduled_lines(adapter, identifier)
             if not snapshots:continue  # Historical production cannot be reconstructed.
             for snapshot in snapshots:

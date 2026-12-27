@@ -15,13 +15,24 @@ from core.order_production import prepare_job_write, reconcile_job_write
 from core.print_attempts import attempt_seq, moment, sqlalchemy_runner
 from modules.jobs.write_access import is_job_submitter
 from core.rbac import check_org_access, check_org_write, require_org_write
-from modules.archives.services import assert_archive_access
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed
 from modules.jobs.state_machine import transition_job
 
 PREFIX = 'quota_attempt:print_failure:'
 GOOD_PREFIX = 'print_outcome:'
 CHANGE_PRINT_ANSWER = "Change this print's answer under How did the print come out?"
+PRINT_REFUSALS = {
+    'print_not_found': 'Print not found',
+    'education_workflow': 'This print must be managed through its Education workflow.',
+    'finish_print': 'Finish this print before correcting its filament.',
+    'missing_archive': 'This print has no archive yet. Try again after its archive is recorded.',
+    'archive_disagrees': 'The print and its archive disagree. Resolve their history before making a correction.',
+    'print_confirmation': 'Resolve the open print confirmation on this printer first.',
+    'printer_start': 'Resolve the pending print start on this printer first.',
+    'job_start': 'Resolve the pending print start for this job first.',
+    'finish_job': 'Finish or resolve the linked job before correcting this print.',
+    'print_linkage': 'The print linkage changed. Reload before correcting this print.',
+}
 REASONS = {
     'no_filament': 'No filament fed / printed air',
     'filament_supply': 'Filament ran out or tangled',
@@ -253,19 +264,21 @@ def last_print_outcomes(db, printers, user):
 
 
 def _load(db, identifier, user):
+    from modules.archives.services import assert_archive_access
+
     row = db.execute(text('SELECT p.*,r.org_id AS printer_org FROM print_jobs p JOIN printers r ON r.id=p.printer_id WHERE p.id=:id'),
                      {'id': identifier}).mappings().first()
     if not row or not check_org_access(user, row['printer_org']) or not allowed(db, 'print_job', identifier, user):
-        raise HTTPException(404, 'Print not found')
+        raise HTTPException(404, PRINT_REFUSALS['print_not_found'])
     job = None
     if row['scheduled_job_id'] is not None:
         job = db.execute(text('SELECT * FROM jobs WHERE id=:id'), {'id': row['scheduled_job_id']}).mappings().first()
         if job and not check_org_access(user, job['charged_to_org_id']):
-            raise HTTPException(404, 'Print not found')
+            raise HTTPException(404, PRINT_REFUSALS['print_not_found'])
         if job:
             assert_generic_job_mutation_allowed(db, job['id'])
     if any(is_education_reserved_filename(row[k]) for k in ('filename', 'job_name')):
-        fail('This print must be managed through its Education workflow.')
+        fail(PRINT_REFUSALS['education_workflow'])
     archives = db.execute(text('SELECT * FROM print_archives WHERE print_job_id=:id ORDER BY id'), {'id': identifier}).mappings().all()
     for archive in archives:
         assert_archive_access(db, archive['id'], user)
@@ -273,7 +286,7 @@ def _load(db, identifier, user):
     education = generic_archive_audience_sql()
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- the joined fragment is generic_archive_audience_sql(), fixed code text; the id is bound
     if db.execute(text('SELECT 1 FROM print_archives a WHERE a.print_job_id=:id AND NOT COALESCE((' + education + '), FALSE)'), {'id': identifier}).first():
-        fail('This print must be managed through its Education workflow.')
+        fail(PRINT_REFUSALS['education_workflow'])
     if job:
         require_org_write(user, job['charged_to_org_id'], 'job',
                           operate=is_job_submitter(user, job['submitted_by']))
@@ -282,27 +295,27 @@ def _load(db, identifier, user):
 
 def _settled(db, row, job, archives, *, outcome=False, check_archives=True, filament=False):
     if filament and (not row['ended_at'] or row['status'] not in ('completed', 'cancelled', 'failed')):
-        fail('Finish this print before correcting its filament.')
+        fail(PRINT_REFUSALS['finish_print'])
     if not row['ended_at'] or (not outcome and not filament and row['status'] not in ('cancelled', 'failed')):
         fail('Only a finished, cancelled print can be marked as failed.')
     if check_archives and not archives:
-        fail('This print has no archive yet. Try again after its archive is recorded.')
+        fail(PRINT_REFUSALS['missing_archive'])
     if check_archives and any(a['status'] != row['status'] for a in archives):
-        fail('The print and its archive disagree. Resolve their history before making a correction.')
+        fail(PRINT_REFUSALS['archive_disagrees'])
     if not outcome:
         question = db.execute(text('SELECT value FROM system_config WHERE key=:key'),
                               {'key': 'restart_question:' + str(row['printer_id'])}).scalar()
         if question:
             question = decoded(question)
             if question.get('state') in ('pending', 'investigation'):
-                fail('Resolve the open print confirmation on this printer first.')
+                fail(PRINT_REFUSALS['print_confirmation'])
         if db.execute(text("SELECT 1 FROM printer_dispatch_claims WHERE printer_id=:printer AND state IN ('preparing','adapter_entered','accepted','uncertain')"),
                       {'printer': row['printer_id']}).first():
-            fail('Resolve the pending print start on this printer first.')
+            fail(PRINT_REFUSALS['printer_start'])
     if db.execute(text("SELECT 1 FROM dispatch_sender_registrations WHERE job_id=:job AND state<>'quiesced'"), {'job': row['scheduled_job_id']}).first():
-        fail('Resolve the pending print start for this job first.')
+        fail(PRINT_REFUSALS['job_start'])
     if job and job['status'] not in ('cancelled', 'failed', 'completed'):
-        fail('Finish or resolve the linked job before correcting this print.')
+        fail(PRINT_REFUSALS['finish_job'])
 
 
 def _image(row, fields):
@@ -337,7 +350,7 @@ def locked_print(db, identifier, user):
     linked_job = db.execute(select(prints.c.scheduled_job_id).where(prints.c.id == identifier)
                             .with_for_update()).scalar()
     if linked_job != row['scheduled_job_id']:
-        fail('The print linkage changed. Reload before correcting this print.')
+        fail(PRINT_REFUSALS['print_linkage'])
     row, job, archives = _load(db, identifier, user)
     return row, job, archives, parents
 

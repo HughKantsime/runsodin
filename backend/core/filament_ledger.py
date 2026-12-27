@@ -938,9 +938,13 @@ class CorrectionConflict(ValueError):
 
 
 STANDING = 'A correction already stands for this print. Undo it first.'
-LOWER_ONLY = "ODIN can only lower a recorded amount here. To record extra use, use 'Use filament' on the spool."
+LOWER_ONLY = "ODIN can only lower a recorded amount here. To record extra use, choose 'Use' on the spool."
 UNAVAILABLE = 'This spool was archived, merged or deleted.'
 SPOOLMAN = 'Stock for this spool is kept in Spoolman.'
+BALANCE_UNCHANGED = 'The correction left the balance unchanged.'
+BALANCE_UNKNOWN = 'The spool balance is unknown.'
+NEWER_BALANCE = 'A newer balance was kept.'
+BALANCE_UPDATED = 'The spool balance was updated.'
 
 
 def _mark_rfid_replacement(run, spool_id):
@@ -1008,11 +1012,11 @@ def _change_deduction(run, usage_id, row, grams, since, adjust=True):
     spool, _, before, _, _, balance, measured, created, _, _, tag, updated, _ = row
     difference = Decimal(str(before)) - Decimal(str(grams))
     if not adjust:
-        reason = 'The correction left the balance unchanged.'
+        reason = BALANCE_UNCHANGED
     elif balance is None or not math.isfinite(balance):
-        reason = 'The spool balance is unknown.'
+        reason = BALANCE_UNKNOWN
     elif _replaced(run, spool, since, measured, created, tag, updated):
-        reason = 'A newer balance was kept.'
+        reason = NEWER_BALANCE
     else:
         remaining = Decimal(str(balance)) + difference
         if remaining < 0:
@@ -1022,7 +1026,7 @@ def _change_deduction(run, usage_id, row, grams, since, adjust=True):
     # The charge keeps its original time and printer for the maintenance triggers.
     run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=grams, id=usage_id))
     return dict(spool_id=spool, before=before, after=grams, balance_changed=reason is None,
-                returned_g=float(difference) if reason is None else 0, reason=reason or 'The spool balance was updated.')
+                returned_g=float(difference) if reason is None else 0, reason=reason or BALANCE_UPDATED)
 
 
 def record_correction(run, usage_id, grams_used, *, archive_id, note, user_id,

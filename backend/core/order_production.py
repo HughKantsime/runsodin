@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.engine import Connection
 from core.registry import registry
 
+ORDER_UNAVAILABLE = 'Order production service unavailable'
+
 
 def _bounded_parent_job_ids(job_ids):
     from itertools import islice
@@ -74,7 +76,7 @@ def prepare_job_write(executor,job_ids,changes=None):
                 linked = executor.cursor().execute(statement.replace(':id', '?'),
                                                    (identifier, identifier)).fetchone()
             if linked is not None:
-                raise HTTPException(503, 'Order production service unavailable')
+                raise HTTPException(503, ORDER_UNAVAILABLE)
         return []
     parents=provider.lock_for_jobs(executor,job_ids)
     if changes:
@@ -85,7 +87,7 @@ def prepare_job_write(executor,job_ids,changes=None):
 def reconcile_job_write(executor,parents):
     if not parents:return
     provider=registry.get_provider('OrderFulfillmentProvider')
-    if provider is None:raise HTTPException(503,'Order production service unavailable')
+    if provider is None:raise HTTPException(503,ORDER_UNAVAILABLE)
     provider.reconcile_orders(executor,parents)
 
 

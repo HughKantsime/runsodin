@@ -45,14 +45,42 @@ it('matches every filament refusal and its parameters to the server', () => {
   }
 })
 
+it('formats numeric refusal parameters in the selected locale and preserves strings', () => {
+  const t = translator('de')
+  expect(refusalText(t, 'manual_floor', { grams: 12.5 }, 'Server sentence')).toBe(
+    'Für diesen Druck wurden 12,5 g manuell auf der Spule erfasst. Diese Menge kann hier nicht verringert werden.')
+  expect(refusalText(t, 'deduction_evidence', { grams: '12.50', used_at: '10:30' }, '')).toContain('(12.50 g, 10:30)')
+})
+
+it('shows the server sentence if a refusal parameter is missing', () => {
+  expect(refusalText(translator('de'), 'deduction_evidence', { grams: 12.5 }, 'Server sentence')).toBe('Server sentence')
+})
+
 it('keeps button names in filament instructions consistent with each screen', () => {
-  for (const catalog of Object.values(catalogs)) {
-    for (const [text, label] of [
-      ['reconciliation_required', 'archive.another_roll_took_over'], ['reconciliation_required', 'archive.keep_as_recorded'],
-      ['already_deducted', 'archive.keep_the_existing_deduction'], ['deduction_evidence', 'archive.keep_the_existing_deduction'],
-      ['remove_entries', 'archive.deduct_filament'], ['lower_only', 'spools.use'],
-      ...['unknown_print_time', 'unknown_balance_time', 'spool_added', 'balance_set_after_print'].map(text => [text, 'archive.no_further_deduction']),
-    ]) expect(catalog[`archive.refusal.${text}`]).toContain(catalog[label])
+  const quotes = { en: "''", de: '„“', es: '«»', it: '«»', ja: '「」' }
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    const [open, close] = quotes[locale]
+    function check(text: string, ...labels: string[]) {
+      for (const label of labels) {
+        expect(catalog[`archive.refusal.${text}`], `${locale} ${text}`).toContain(open + catalog[label] + close)
+      }
+    }
+    check('lower_only', 'spools.use')
+    check('already_deducted', 'archive.keep_the_existing_deduction')
+    check('deduction_evidence', 'archive.keep_the_existing_deduction')
+    for (const text of ['unknown_print_time', 'unknown_balance_time', 'spool_added', 'balance_set_after_print']) {
+      check(text, 'archive.no_further_deduction')
+    }
+    if (locale === 'en') {
+      // These released English sentences have no quotation marks.
+      expect(en['archive.refusal.reconciliation_required']).toBe(
+        `The spool had less filament than this print used. Open the print and choose ${en['archive.another_roll_took_over']} or ${en['archive.keep_as_recorded']}.`)
+      expect(en['archive.refusal.remove_entries']).toBe(
+        `Remove the spool entries to choose ${en['archive.no_further_deduction'].toLowerCase()}, or choose ${en['archive.deduct_filament']}.`)
+    } else {
+      check('reconciliation_required', 'archive.another_roll_took_over', 'archive.keep_as_recorded')
+      check('remove_entries', 'archive.no_further_deduction', 'archive.deduct_filament')
+    }
   }
 })
 

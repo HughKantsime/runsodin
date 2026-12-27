@@ -153,7 +153,7 @@
     "params": []
   },
   "invalid_correction": {
-    "template": "Choose each spool once, enter zero or a positive number of grams and add a note of up to 1000 characters.",
+    "template": "Choose each spool once, enter zero or a positive number of grams and give a reason of up to 1000 characters.",
     "params": []
   },
   "shortfall": {
@@ -233,7 +233,7 @@
     "params": []
   },
   "lower_only": {
-    "template": "ODIN can only lower a recorded amount here. To record extra use, use 'Use filament' on the spool.",
+    "template": "ODIN can only lower a recorded amount here. To record extra use, choose 'Use' on the spool.",
     "params": []
   },
   "unavailable": {

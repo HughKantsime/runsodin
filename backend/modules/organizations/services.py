@@ -13,6 +13,7 @@ from typing import Optional
 from core.interfaces.org_settings import OrgSettingsProvider
 from core.interfaces.education_policy import EducationPolicyProvider, PlannedSlot
 from modules.organizations.education_policy import (
+    EDUCATION_JOB as EDUCATION_JOB,
     advance_schedule,
     assert_generic_job_mutation_allowed,
     assert_generic_model_reference_allowed,

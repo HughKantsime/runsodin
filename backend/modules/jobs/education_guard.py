@@ -2,11 +2,13 @@
 from fastapi import HTTPException
 from core.registry import registry
 
+EDUCATION_UNAVAILABLE = "Education policy unavailable"
+
 
 def assert_generic_job_mutation_allowed(db, job_id: int) -> None:
     policy = registry.get_provider("EducationPolicyProvider")
     if policy is None:
-        raise HTTPException(status_code=503, detail="Education policy unavailable")
+        raise HTTPException(status_code=503, detail=EDUCATION_UNAVAILABLE)
     policy.assert_generic_job_mutation_allowed(db, job_id)
 
 
