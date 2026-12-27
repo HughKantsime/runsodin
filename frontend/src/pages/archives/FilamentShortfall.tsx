@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { archives } from '../../api'
 import { Button, Input, Modal } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
-import { requestMessage } from '../../i18n/requestError'
+import { refusalMessage } from '../../i18n/accountingCause'
 import type { Archive } from '../../types'
 
 export type ShortfallProps = { archive: Archive; onCommitted: () => void; onSaved: (value: Archive) => void; onClose: (reload: boolean) => void }
@@ -33,7 +33,7 @@ export function useShortfallAction({ archive, onCommitted, onSaved, onClose }: S
       setReload(committed || !status || status === 409)
       setError(committed ? t('archive.filament_was_settled_but_the_updated')
         : !status ? t('archive.odin_could_not_confirm_the_result')
-        : (err instanceof Error && requestMessage(err, t)) || t('archive.could_not_settle_filament_reload_this'))
+        : (err instanceof Error && refusalMessage(err, t)) || t('archive.could_not_settle_filament_reload_this'))
     } finally {
       setBusy(false)
     }

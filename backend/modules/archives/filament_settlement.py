@@ -13,7 +13,8 @@ from core.order_production import prepare_print_job_write
 from core.print_attempts import sqlalchemy_runner
 from .attempt_accounting import queue_spoolman_deduction
 from .access import assert_archive_access
-from .settlement_data import physical_print, not_settleable, readable_spool, later_balances, HIDDEN_USAGE
+from .settlement_data import physical_print, not_settleable, readable_spool, later_balances
+from .refusal_texts import sentence, shared_sentence
 
 
 class Entry(BaseModel):
@@ -42,8 +43,8 @@ class Settlement(BaseModel):
         return self
 
 
-def refuse(code, message, **details):
-    raise HTTPException(409, dict(code=code, message=message, **details))
+def refuse(code, detail=None, *, status=409, **details):
+    raise HTTPException(status, dict(code=code, **(detail or sentence(code)), **details))
 
 
 def archive_row(db, identifier, user):
@@ -73,9 +74,9 @@ def settle(db, identifier, body, user):
                     else 'UPDATE print_archives SET id=id WHERE id=:id'), {'id': identifier})
     archive = archive_row(db, identifier, user)
     if archive['accounting_state'] == 'reconciliation_required':
-        refuse('reconciliation_required', 'The spool had less filament than this print used. Open the print and choose Another roll took over or Keep as recorded.')
+        refuse('reconciliation_required')
     if archive['accounting_state'] != 'unresolved':
-        refuse('not_unresolved', "This print's filament is already settled. Nothing was changed.")
+        refuse('not_unresolved')
     ensure_local_filament_management(archive['printer_id'])
     physical = physical_print(db, archive)
     unavailable = not_settleable(db, archive, physical)
@@ -86,57 +87,61 @@ def settle(db, identifier, body, user):
     existing = ledger.existing_rows_for_print(run, job_id, archive['print_job_id']) if prior else []
     manual = ledger.manual_rows_for_print(run, job_id, archive['print_job_id'])
     if any(readable_spool(db, r['spool_id'], user) is None for r in manual + existing):
-        refuse('unreadable_usage', HIDDEN_USAGE)
+        refuse('unreadable_usage', sentence('hidden_usage'))
     if prior and (body.no_deduction != 'accept_existing' or body.entries):
         visible = [r for r in existing if readable_spool(db, r['spool_id'], user) is not None]
-        evidence = f" ({sum(r['grams'] for r in visible):g} g, {visible[-1]['used_at']})" if visible else ''
-        refuse('already_deducted', f"Filament for this print was already deducted{evidence}. Choose 'Keep the existing deduction' to close it.")
+        if visible:
+            refuse('already_deducted', sentence('deduction_evidence',
+                grams=f"{sum(r['grams'] for r in visible):g}", used_at=str(visible[-1]['used_at'])))
+        refuse('already_deducted')
     if not prior and body.no_deduction == 'accept_existing':
-        raise HTTPException(422, 'No existing deduction was found. Name a spool or choose a reason for no deduction.')
+        refuse('settlement_refused', sentence('no_existing'), status=422)
     if set(body.counted_usage_ids + body.separate_usage_ids) - {r['usage_id'] for r in manual}:
-        refuse('unknown_manual_usage', 'A selected manual-use row is no longer available for this print. Reload the print and review its manual use again.')
+        refuse('unknown_manual_usage')
     if {r['usage_id'] for r in manual} != set(body.counted_usage_ids + body.separate_usage_ids):
-        refuse('manual_usage_unreviewed', "Manual use was recorded against this job. Say for each row whether it was this print's filament.", manual_usage=manual)
+        refuse('manual_usage_unreviewed', manual_usage=manual)
     if body.no_deduction and body.entries:
-        raise HTTPException(422, 'Remove the spool entries to choose no further deduction, or choose Deduct filament.')
+        refuse('settlement_refused', sentence('remove_entries'), status=422)
     if not body.no_deduction and not body.entries:
-        raise HTTPException(422, 'Name at least one spool, or choose a reason for no deduction')
+        refuse('settlement_refused', sentence('choose_spool'), status=422)
     if not set(body.deduct_despite_later_balance) <= {entry.spool_id for entry in body.entries}:
-        raise HTTPException(422, 'Only confirm balances for the spools used by this print')
+        refuse('settlement_refused', sentence('confirm_balances'), status=422)
     printer_org = db.execute(text('SELECT org_id FROM printers WHERE id=:id'), {'id': archive['printer_id']}).scalar()
     org_id = archive['org_id'] if archive['org_id'] is not None else printer_org
     spools = {}
     for entry in body.entries:
         spool = readable_spool(db, entry.spool_id, user, org_id, for_write=True)
         if spool is None:
-            raise HTTPException(404, 'This spool is not available for this print. Choose a spool in the same organisation that you can access.')
+            refuse('settlement_refused', sentence('inaccessible_spool'), status=404)
         spools[entry.spool_id] = spool
     counted = [r for r in manual if r['usage_id'] in body.counted_usage_ids]
     if not prior and any(r['spool_id'] not in spools for r in counted):
-        raise HTTPException(422, 'Name the spool and total grams for every manual use counted for this print')
+        refuse('settlement_refused', sentence('manual_total'), status=422)
     grams_by_spool = {}
     for entry in body.entries:
         grams = Decimal(str(entry.grams)) - sum(Decimal(str(r['grams'])) for r in counted if r['spool_id'] == entry.spool_id)
         if grams < Decimal('-0.05'):
-            refuse('manual_usage_exceeds', f"The manual use you counted already took more from spool {entry.spool_id} than this print used. Untick a row or correct the grams.")
+            refuse('manual_usage_exceeds', sentence('manual_usage_exceeds', spool_id=entry.spool_id))
         if grams > 0:
             grams_by_spool[entry.spool_id] = float(grams)
     for later in later_balances(db, archive, grams_by_spool, user):
         spool_id = later['spool_id']
         if spool_id not in body.deduct_despite_later_balance:
-            evidence = {
-                'unknown_print_time': 'The print time is unknown, so ODIN cannot tell whether its balance already includes this use.',
-                'unknown_balance_time': 'The balance time cannot be read, so ODIN cannot tell whether its balance already includes this use.',
-                'added': 'This spool was added after this print ended.',
-            }.get(later['how'], 'Its balance was set during or after this print and may already include this use.')
-            refuse('balance_set_after_print', f"Spool {spool_id}: {evidence} Choose 'No further deduction', or confirm you want to deduct anyway.")
+            key = {
+                'unknown_print_time': 'unknown_print_time',
+                'unknown_balance_time': 'unknown_balance_time',
+                'added': 'spool_added',
+            }.get(later['how'], 'balance_set_after_print')
+            refuse('balance_set_after_print', sentence(key, spool_id=spool_id))
     try:
         outcome = ledger.record_settlement(run, job_id, archive['print_job_id'], grams_by_spool=grams_by_spool,
                                            counted_usage_ids=body.counted_usage_ids, accept_existing=bool(prior), archive_id=identifier, reason=body.no_deduction)
     except (ledger.InvalidSettlementBalance, ledger.InvalidSettlementEvidence) as exc:
-        refuse('invalid_balance', str(exc))
+        if isinstance(exc, ledger.InvalidSettlementBalance) and exc.spool_id is not None:
+            refuse('invalid_balance', sentence('invalid_balance', spool_id=exc.spool_id))
+        refuse('invalid_balance', shared_sentence(str(exc)))
     if outcome.state == 'already_deducted':
-        refuse('already_deducted', "Filament for this print was already deducted. Choose 'Keep the existing deduction' to close it.")
+        refuse('already_deducted')
     actor = dict(settled_by_user_id=user.get('id'), settled_by_token_id=user.get('_token_id'),
                  settled_at=datetime.now(timezone.utc).isoformat(), counted_usage_ids=body.counted_usage_ids,
                  settled_auth_kind=user.get('_auth_kind', 'jwt'))

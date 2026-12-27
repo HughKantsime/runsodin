@@ -7,6 +7,7 @@ from core.db import get_db
 from core.order_production import ProductionLinkageChanged
 from core.rbac import require_action, require_scope
 from core.spool_weight_changes import notify_after_spool_session_commit
+from modules.archives.refusal_texts import sentence, shared_sentence
 from modules.archives.filament_shortfall import ShortfallAcceptance, ShortfallMove, accept_shortfall, move_shortfall, shortfall_options
 
 router = APIRouter()
@@ -43,16 +44,16 @@ def _save(db, archive_id, body, user):
         return result
     except ProductionLinkageChanged:
         db.rollback()
-        raise HTTPException(409, dict(code='linkage_changed', message='The job linked to this print changed. Refresh and try again.')) from None
+        raise HTTPException(409, dict(code='linkage_changed', **sentence('linkage_changed'))) from None
     except OperationalError as exc:
         db.rollback()
         if getattr(exc.orig, 'sqlstate', None) in ('55P03', '40P01') or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517):
-            raise HTTPException(409, dict(code='busy', message='Filament records are busy. Refresh and try again.')) from None
+            raise HTTPException(409, dict(code='busy', **sentence('busy'))) from None
         raise
     except HTTPException as exc:
         db.rollback()
         if exc.status_code in (404, 409, 422) and not isinstance(exc.detail, dict):
-            exc.detail = dict(code='shortfall_refused', message=exc.detail)
+            exc.detail = dict(code='shortfall_refused', **shared_sentence(exc.detail))
         raise
     except Exception:
         db.rollback()

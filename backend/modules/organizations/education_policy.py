@@ -22,6 +22,10 @@ from core.interfaces.education_policy import (
 )
 
 
+EDUCATION_JOB = (
+    "This job belongs to Education. Use the Education workflow; "
+    "an unresolved printer command must be reconciled before further action."
+)
 _ALLOWED_REMOTE_EXTENSIONS = frozenset({".3mf", ".gcode", ".bgcode"})
 _NAMED_PARAMETER_RE = re.compile(r"(?<!:):([A-Za-z_][A-Za-z0-9_]*)")
 
@@ -125,10 +129,7 @@ def assert_generic_model_reference_allowed(db: Session, model_id: int) -> None:
 
 def assert_generic_job_mutation_allowed(db: Session, job_id: int) -> None:
     if _exists(db, "SELECT 1 FROM education_submissions WHERE job_id=:id LIMIT 1", {"id": job_id}):
-        raise HTTPException(status_code=409, detail=(
-            "This job belongs to Education. Use the Education workflow; "
-            "an unresolved printer command must be reconciled before further action."
-        ))
+        raise HTTPException(status_code=409, detail=EDUCATION_JOB)
 
 
 # Both callers supply the outer users.id, including a bound id for a historical user.

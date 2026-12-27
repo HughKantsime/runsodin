@@ -730,7 +730,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 74,
+      "line": 76,
       "path": "backend/core/order_production.py",
       "pattern": "qmark-parameter",
       "reason": "ORM named parameters and raw qmark operations use the shared DBAPI adapter; owned PostgreSQL production tests cover both boundaries",
@@ -738,7 +738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 123,
+      "line": 125,
       "path": "backend/core/order_production.py",
       "pattern": "qmark-parameter",
       "reason": "ORM named parameters and raw qmark operations use the shared DBAPI adapter; owned PostgreSQL production tests cover both boundaries",

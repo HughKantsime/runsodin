@@ -578,9 +578,17 @@ def _distinct_usage(rows):
     for row in rows:
         previous = selected.get(row["usage_id"])
         if previous and (previous["spool_id"], str(previous["used_at"])) != (row["spool_id"], str(row["used_at"])):
-            raise InvalidSettlementEvidence("This print has different filament records with the same number. An administrator must review them before its filament can be settled.")
+            raise InvalidSettlementEvidence(DUPLICATE_USAGE)
         selected[row["usage_id"]] = row
     return list(selected.values())
+
+
+DUPLICATE_USAGE = 'This print has different filament records with the same number. An administrator must review them before its filament can be settled.'
+MISSING_USAGE = 'A selected filament record is no longer available. Reload the print and review its filament use.'
+CLAIMED_USAGE = 'This filament use already belongs to another print. Reload the print and review its filament use.'
+MISSING_SPOOL = 'A selected spool is no longer available. Reload the print and choose a spool.'
+BACKFILL_CLAIMED = 'Filament use belongs to another print'
+INVALID_BALANCE = "Spool {spool_id} has an invalid balance. Correct or weigh the spool, then try again."
 
 
 class InvalidSettlementEvidence(ValueError):
@@ -588,7 +596,9 @@ class InvalidSettlementEvidence(ValueError):
 
 
 class InvalidSettlementBalance(ValueError):
-    pass
+    def __init__(self, message, *, spool_id=None):
+        super().__init__(message)
+        self.spool_id = spool_id
 
 
 def close_print(run, print_job_id, *, source, reason, counted_usage_ids=(), accepted_usage_ids=()):
@@ -600,10 +610,10 @@ def close_print(run, print_job_id, *, source, reason, counted_usage_ids=(), acce
     candidates = {r['usage_id']: r for r in _distinct_usage([
         r for r in rows if r['usage_id'] in selected and not _claimed_elsewhere(run, key, r)])}
     if selected != set(candidates):
-        raise InvalidSettlementEvidence('A selected filament record is no longer available. Reload the print and review its filament use.')
+        raise InvalidSettlementEvidence(MISSING_USAGE)
     _lock_spools(run, [r['spool_id'] for r in candidates.values()])
     if any(_claimed_elsewhere(run, key, r) for r in candidates.values()):
-        raise InvalidSettlementEvidence('This filament use already belongs to another print. Reload the print and review its filament use.')
+        raise InvalidSettlementEvidence(CLAIMED_USAGE)
     if not _append_evidence(run, key, kind='closed', claim=1, source=source, reason=reason):
         return LedgerResult('already_deducted', MARKER)
     for uid, row in candidates.items():
@@ -682,16 +692,16 @@ def record_settlement(run, job_id, print_job_id, *, grams_by_spool, counted_usag
                 r for r in rows if r['kind'] == 'manual' and r['usage_id'] in counted_usage_ids
                 and not _claimed_elsewhere(run, key, r)])}
             if set(selected) != set(counted_usage_ids):
-                raise InvalidSettlementEvidence('A selected filament record is no longer available. Reload the print and review its filament use.')
+                raise InvalidSettlementEvidence(MISSING_USAGE)
             _lock_spools(run, [r['spool_id'] for r in selected.values()])
             for row in selected.values():
                 if _claimed_elsewhere(run, key, row):
-                    raise InvalidSettlementEvidence('This filament use already belongs to another print. Reload the print and review its filament use.')
+                    raise InvalidSettlementEvidence(CLAIMED_USAGE)
                 if not any(r['kind'] == 'usage' and r['usage_id'] == row['usage_id'] and r['spool_id'] == row['spool_id'] and str(r['used_at']) == str(row['used_at']) for r in rows):
                     _append_evidence(run, key, kind='usage', source='settlement_counted', row=row)
             return LedgerResult('nothing_deducted')
     if _lock_spools(run, [spool for spool, _ in items]) != {spool for spool, _ in items}:
-        raise InvalidSettlementBalance('A selected spool is no longer available. Reload the print and choose a spool.')
+        raise InvalidSettlementBalance(MISSING_SPOOL)
     selected = list(counted_usage_ids)
     accepted = [r['usage_id'] for r in existing_rows_for_print(run, job_id, print_job_id)] if accept_existing else []
     # Close first, then add usage under that claim. Caller rolls the transaction
@@ -707,7 +717,7 @@ def record_settlement(run, job_id, print_job_id, *, grams_by_spool, counted_usag
         entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id, source='settlement',
                         notes=f'auto:settlement: archive {archive_id}', allow_unknown_balance=True)
         if entry is None:
-            raise InvalidSettlementBalance(f'Spool {spool} has an invalid balance. Correct or weigh the spool, then try again.')
+            raise InvalidSettlementBalance(INVALID_BALANCE.format(spool_id=spool), spool_id=spool)
         row = dict(usage_id=entry.pop('_usage_id'), used_at=entry.pop('_used_at'), spool_id=spool, grams=grams)
         _append_evidence(run, key, kind='usage', source='settlement', row=row)
         deductions.append(entry)
@@ -912,9 +922,15 @@ def retain_print_evidence(run, print_job_id, *, usage_ids=(), reason=None):
         return
     for index, row in enumerate(rows):
         if _claimed_elsewhere(run, key, row):
-            raise InvalidSettlementEvidence('Filament use belongs to another print')
+            raise InvalidSettlementEvidence(BACKFILL_CLAIMED)
         if not _append_evidence(run, key, kind='usage', source='backfill', row=row, claim=1 if index == 0 else None):
             return
+
+
+DEDUCTION_ONLY = 'Only a deduction recorded for this print can be corrected.'
+UNDO_STOCK = 'There is not enough filament left on this spool to undo the correction.'
+NO_CORRECTION = 'There is no correction to undo.'
+DEDUCTION_CHANGED = 'The deduction changed since it was corrected.'
 
 
 class CorrectionConflict(ValueError):
@@ -922,9 +938,13 @@ class CorrectionConflict(ValueError):
 
 
 STANDING = 'A correction already stands for this print. Undo it first.'
-LOWER_ONLY = "ODIN can only lower a recorded amount here. To record extra use, use 'Use filament' on the spool."
+LOWER_ONLY = "ODIN can only lower a recorded amount here. To record extra use, choose 'Use' on the spool."
 UNAVAILABLE = 'This spool was archived, merged or deleted.'
 SPOOLMAN = 'Stock for this spool is kept in Spoolman.'
+BALANCE_UNCHANGED = 'The correction left the balance unchanged.'
+BALANCE_UNKNOWN = 'The spool balance is unknown.'
+NEWER_BALANCE = 'A newer balance was kept.'
+BALANCE_UPDATED = 'The spool balance was updated.'
 
 
 def _mark_rfid_replacement(run, spool_id):
@@ -984,7 +1004,7 @@ def _locked_deduction(run, usage_id):
     if row[9] is not None:
         raise CorrectionConflict(SPOOLMAN)
     if row_kind(row[4]) != 'ledger' or row[1] is None or not math.isfinite(row[2]):
-        raise CorrectionConflict('Only a deduction recorded for this print can be corrected.')
+        raise CorrectionConflict(DEDUCTION_ONLY)
     return row
 
 
@@ -992,21 +1012,21 @@ def _change_deduction(run, usage_id, row, grams, since, adjust=True):
     spool, _, before, _, _, balance, measured, created, _, _, tag, updated, _ = row
     difference = Decimal(str(before)) - Decimal(str(grams))
     if not adjust:
-        reason = 'The correction left the balance unchanged.'
+        reason = BALANCE_UNCHANGED
     elif balance is None or not math.isfinite(balance):
-        reason = 'The spool balance is unknown.'
+        reason = BALANCE_UNKNOWN
     elif _replaced(run, spool, since, measured, created, tag, updated):
-        reason = 'A newer balance was kept.'
+        reason = NEWER_BALANCE
     else:
         remaining = Decimal(str(balance)) + difference
         if remaining < 0:
-            raise CorrectionConflict('There is not enough filament left on this spool to undo the correction.')
+            raise CorrectionConflict(UNDO_STOCK)
         run('UPDATE spools SET remaining_weight_g=:balance WHERE id=:id', dict(balance=float(remaining), id=spool))
         reason = None
     # The charge keeps its original time and printer for the maintenance triggers.
     run('UPDATE spool_usage SET weight_used_g=:grams WHERE id=:id', dict(grams=grams, id=usage_id))
     return dict(spool_id=spool, before=before, after=grams, balance_changed=reason is None,
-                returned_g=float(difference) if reason is None else 0, reason=reason or 'The spool balance was updated.')
+                returned_g=float(difference) if reason is None else 0, reason=reason or BALANCE_UPDATED)
 
 
 def record_correction(run, usage_id, grams_used, *, archive_id, note, user_id,
@@ -1032,13 +1052,13 @@ def undo_correction(run, correction_id, *, user_id):
     key = dict(id=correction_id)
     record = run('SELECT usage_id FROM filament_corrections WHERE id=:id AND undone_at IS NULL', key).fetchone()
     if not record:
-        raise CorrectionConflict('There is no correction to undo.')
+        raise CorrectionConflict(NO_CORRECTION)
     row = _locked_deduction(run, record[0])
     saved = run("""SELECT grams_recorded,grams_corrected,corrected_at,balance_changed,spool_id,print_job_id
         FROM filament_corrections WHERE id=:id AND usage_id=:usage AND print_birth_nonce=:nonce
         AND undone_at IS NULL""", dict(key, usage=record[0], nonce=row[-1])).fetchone()
     if not saved or (saved[4], saved[5], saved[1]) != tuple(row[:3]):
-        raise CorrectionConflict('The deduction changed since it was corrected.')
+        raise CorrectionConflict(DEDUCTION_CHANGED)
     result = _change_deduction(run, record[0], row, saved[0], saved[2], saved[3])
     run('UPDATE filament_corrections SET undone_at=:at,undone_by_user_id=:actor WHERE id=:id',
         dict(key, at=_now(), actor=user_id))

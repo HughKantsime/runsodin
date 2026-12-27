@@ -14,7 +14,8 @@ from core.order_production import prepare_print_job_write
 from core.print_attempts import sqlalchemy_runner
 from core.rbac import check_org_access
 from .filament_settlement import archive_row, refuse
-from .settlement_data import HIDDEN_USAGE, decoded, move_entries, move_refusal, not_settleable, physical_print, readable_spool
+from .refusal_texts import fields, sentence
+from .settlement_data import decoded, move_entries, move_refusal, not_settleable, physical_print, readable_spool
 
 SUGGESTION_READING_LIMIT = 5000
 
@@ -49,14 +50,14 @@ def _locked_archive(db, identifier, user, spool_ids=()):
                     else 'UPDATE print_archives SET id=id WHERE id=:id'), {'id': identifier})
     locked = archive_row(db, identifier, user)
     if locked['print_job_id'] != archive['print_job_id']:
-        refuse('linkage_changed', 'The print changed. Reload it and try again.')
+        refuse('linkage_changed', sentence('print_changed'))
     return locked
 
 
 def accept_shortfall(db, identifier, body, user):
     archive = _locked_archive(db, identifier, user)
     if archive['accounting_state'] != 'reconciliation_required' or archive['accounting_reason'] != 'inventory_shortfall':
-        refuse('not_flagged', 'This print is not waiting for a spool balance review. Nothing was changed.')
+        refuse('not_flagged')
     ensure_local_filament_management(archive['printer_id'])
     unavailable = not_settleable(db, archive, physical_print(db, archive))
     if unavailable:
@@ -64,14 +65,14 @@ def accept_shortfall(db, identifier, body, user):
 
     entries = decoded(archive['consumption_json'], [])
     if not entries or any(not isinstance(item, dict) for item in entries):
-        refuse('unreadable_usage', 'The recorded filament use could not be read.')
+        refuse('unreadable_usage')
     deductions = []
     for item in entries:
         spool = item.get('spool_id')
         if spool is None:
             continue
         if type(spool) is not int or readable_spool(db, spool, user) is None:
-            refuse('unreadable_usage', HIDDEN_USAGE)
+            refuse('unreadable_usage', sentence('hidden_usage'))
         deductions.append(dict(spool_id=spool, grams=item.get('grams_used'),
                                shortfall_g=item.get('inventory_shortfall_g', 0)))
 
@@ -103,28 +104,28 @@ def move_shortfall(db, identifier, body, user):
     entries = move_entries(archive)
     item = entries.get(source)
     if not item or not item.get('inventory_shortfall_g'):
-        refuse('no_shortfall', 'This spool has no shortfall recorded for this print.')
+        refuse('no_shortfall')
     org = _spool_org(db, archive)
     first = readable_spool(db, source, user, org, for_write=True)
     other = readable_spool(db, target, user, org, for_write=True)
     if source == target or first is None or other is None or other['status'] == 'archived':
-        refuse('spool_unavailable', 'Choose another spool.')
+        refuse('spool_unavailable')
     if first['spoolman_spool_id'] is not None or other['spoolman_spool_id'] is not None:
-        refuse('spoolman', ledger.SPOOLMAN)
+        refuse('spoolman')
     if target in entries or db.execute(text(
             'SELECT 1 FROM spool_usage WHERE print_job_id=:pid AND spool_id=:spool'),
             dict(pid=archive['print_job_id'], spool=target)).first():
-        refuse('spool_in_print', 'This spool already has filament recorded for this print.')
+        refuse('spool_in_print')
 
     grams = item['inventory_shortfall_g']
     try:
         result = ledger.move_print_shortfall(sqlalchemy_runner(db), archive['print_job_id'], source, target, grams)
     except ledger.CorrectionConflict as exc:
         if str(exc) == ledger.STANDING:
-            refuse('corrected', 'Undo the correction on this print first.')
-        refuse('no_deduction', 'The deduction recorded for this spool could not be found.')
+            refuse('corrected')
+        refuse('no_deduction')
     if result is None:
-        refuse('unknown_balance', 'Weigh this spool first, then try again.')
+        refuse('unknown_balance')
     lowered, deduction, balance_changed = result
     actor = _actor(user)
     # A settlement can include manual use in addition to the automatic charge.
@@ -189,4 +190,4 @@ def shortfall_options(db, identifier, user):
                for spool, item in used.items() if item.get('inventory_shortfall_g', 0) > 0]
     suggested = _suggestions(db, physical, used, _spool_org(db, archive), user) if entries and not refusal else []
     return dict(archive_id=identifier, entries=entries, suggested=suggested,
-                movable=refusal is None, reason=refusal[1] if refusal else None)
+                movable=refusal is None, **fields('reason', refusal[1] if refusal else None))

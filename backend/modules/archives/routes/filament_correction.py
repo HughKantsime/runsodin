@@ -9,6 +9,7 @@ from core.db import get_db
 from core.filament_ledger import CorrectionConflict
 from core.order_production import ProductionLinkageChanged
 from core.rbac import require_action
+from modules.archives.refusal_texts import sentence, shared_sentence
 from modules.archives.filament_correction import Correction, change, preview
 
 
@@ -21,7 +22,13 @@ class CorrectionRoute(APIRoute):
                 return await handler(request)
             except RequestValidationError as exc:
                 # Never echo NaN or infinity in a JSON validation response.
-                raise HTTPException(422, 'Choose each spool once, enter zero or a positive number of grams and add a note of up to 1000 characters.') from exc
+                raise HTTPException(422, dict(code='invalid_request', **sentence('invalid_correction'))) from exc
+            except HTTPException as exc:
+                # Keep authentication and permission errors from dependencies unchanged.
+                detail = shared_sentence(exc.detail)
+                if 'code' not in detail and (exc.status_code in (404, 409, 422) or detail.get('text')):
+                    exc.detail = dict(code='correction_refused', **detail)
+                raise
         return handle
 
 
@@ -41,12 +48,12 @@ def _save(db, identifier, user, body=None):
         return result
     except CorrectionConflict as exc:
         db.rollback()
-        raise HTTPException(409, str(exc)) from None
+        raise HTTPException(409, shared_sentence(str(exc))) from None
     except (OperationalError, ProductionLinkageChanged) as exc:
         db.rollback()
         if (isinstance(exc, ProductionLinkageChanged) or getattr(exc.orig, 'sqlstate', None) in ('55P03', '40P01')
                 or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517)):
-            raise HTTPException(409, 'Filament records are busy. Refresh and try again.') from None
+            raise HTTPException(409, dict(code='busy', **sentence('busy'))) from None
         raise
     except Exception:
         db.rollback()

@@ -363,11 +363,18 @@ def test_refusal_is_atomic(charged, monkeypatch, change, code):
     response = move(case, C if change == 'missing_entry' else A, A if change == 'same' else B)
     assert response.status_code == 409, response.text
     assert response.json()['detail']['code'] == code
+    detail_body = response.json()['detail']
+    assert detail_body['text'] and detail_body['params'] == {}
     if change == 'missing_charge':
+        assert detail_body['text'] == 'no_deduction'
         assert response.json()['detail']['message'] == 'The deduction recorded for this spool could not be found.'
     if change in ('not_flagged', 'external', 'education'):
         assert detail(case)['shortfall_movable'] is False
         shown = options(case).json()
+        assert shown['reason_text'] == detail_body['text'] and shown['reason_params'] == {}
+        if change == 'not_flagged':
+            assert shown['reason_text'] == 'not_flagged'
+            assert shown['reason'] == 'This print is not waiting for a spool balance review. Nothing was changed.'
         assert not shown['movable'] and shown['reason'] == response.json()['detail']['message']
     assert snapshot(case) == before
 

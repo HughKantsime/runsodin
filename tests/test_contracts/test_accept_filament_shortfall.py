@@ -6,7 +6,6 @@ from sqlalchemy.exc import OperationalError
 
 from core.schema import bootstrap_database
 from modules.archives.accounting_causes import REASONS, describe
-from modules.archives.settlement_data import HIDDEN_USAGE
 from tests.test_contracts.test_archive_filament_settlement import post, query, write
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
 from tests.test_contracts.test_settlement_review_postgresql import settlement_client
@@ -120,7 +119,7 @@ def test_only_inventory_shortfalls_can_close(case, state):
     assert detail(case)['shortfall_closable'] is False
     response = accept(case)
     assert response.status_code == 409
-    assert response.json()['detail'] == dict(code='not_flagged', message='This print is not waiting for a spool balance review. Nothing was changed.')
+    assert response.json()['detail'] == dict(code='not_flagged', text='not_flagged', params={}, message='This print is not waiting for a spool balance review. Nothing was changed.')
 
 
 @pytest.mark.parametrize('change,status', [('viewer', 403), ('token', 403), ('other_org', 404)])
@@ -142,7 +141,8 @@ def test_hidden_second_spool_refuses(flagged):
     write(flagged, 'UPDATE spools SET org_id=2 WHERE id=991241')
     response = accept(flagged)
     assert response.status_code == 409
-    assert response.json()['detail'] == dict(code='unreadable_usage', message=HIDDEN_USAGE)
+    assert response.json()['detail'] == dict(code='unreadable_usage', text='hidden_usage', params={}, message=(
+        "Part of this print's filament is on a spool you cannot see. Someone with access to it must settle this print."))
 
 
 def test_external_management_refuses(flagged, monkeypatch):
@@ -151,7 +151,7 @@ def test_external_management_refuses(flagged, monkeypatch):
     monkeypatch.setattr(settings, 'filament_ledger_printers', {991240: 'test'})
     response = accept(flagged)
     assert response.status_code == 409
-    assert response.json()['detail'] == dict(code='shortfall_refused', message=EXTERNALLY_MANAGED_DETAIL)
+    assert response.json()['detail'] == dict(code='shortfall_refused', text='external', params={}, message=EXTERNALLY_MANAGED_DETAIL)
 
 
 def test_education_refused_even_for_admin(flagged):
@@ -179,6 +179,8 @@ def test_correction_stays_refused_after_acceptance(flagged):
     shown = client.get(f'{path}/filament-correction')
     assert shown.status_code == 200, shown.text
     assert shown.json()['reason'] == sentence
+    for reason in [shown.json(), *shown.json()['spools']]:
+        assert (reason['reason_text'], reason['reason_params']) == ('shortfall', {})
     assert shown.json()['spools'] and all(
         line['reason'] == sentence and line['can_correct'] is False for line in shown.json()['spools'])
     for response in (
@@ -187,7 +189,7 @@ def test_correction_stays_refused_after_acceptance(flagged):
         client.post(f'{path}/undo-filament-correction'),
     ):
         assert response.status_code == 409, response.text
-        assert response.json()['detail'] == 'This spool ran out during the print, so ODIN does not know how much it really gave.'
+        assert response.json()['detail'] == dict(code='correction_refused', text='shortfall', params={}, message=sentence)
     assert records(flagged) == before
     assert query(flagged, 'SELECT consumption_json FROM print_archives') == consumption
     assert not query(flagged, 'SELECT id FROM filament_corrections')
@@ -196,7 +198,7 @@ def test_correction_stays_refused_after_acceptance(flagged):
 def test_settle_points_to_review(flagged):
     response = post(flagged, no_deduction='accept_existing')
     assert response.status_code == 409
-    assert response.json()['detail'] == dict(code='reconciliation_required', message=(
+    assert response.json()['detail'] == dict(code='reconciliation_required', text='reconciliation_required', params={}, message=(
         'The spool had less filament than this print used. Open the print and choose Another roll took over or Keep as recorded.'))
 
 

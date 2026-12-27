@@ -2,8 +2,9 @@ import '../test/preloadLocales'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 import { translator } from './translate'
-import { badgeText, causeText } from './accountingCause'
+import { badgeText, causeText, refusalText } from './accountingCause'
 import badges from '../../../tests/fixtures/accounting_badges.json'
+import refusals from '../../../tests/fixtures/filament_refusals.json'
 import causes from '../../../tests/fixtures/accounting_causes.json'
 import { shippingStateLabel, conflictStateLabel, purchaseRowLabel, finishStockLabel } from '../components/orders/orderValues'
 import { bulkActionLabel, recipeStateLabel, maintenanceStateLabel, healthLabel, timelineEventLabel } from '../components/jobs/jobUtils'
@@ -28,9 +29,60 @@ const placeholders = (message: string) => message.match(/\{\w+\}/g)?.sort() ?? [
 // Capture dynamic translation calls for the usage check below.
 const keyOnly = Object.assign((key: string) => key, { locale: 'en' as const })
 const stageKeys = stages.map(stage => stageLabel(stage, keyOnly)!)
+const refusalKeys = Object.keys(refusals).map(text => refusalText(keyOnly, text, {}, ''))
 const badgeKeys = Object.entries(badges).map(([text, label]) => badgeText(keyOnly, text, label))
 const causeKeys = Object.entries(causes).flatMap(([text, pair]) =>
   Object.values(causeText(keyOnly, { text, ...pair })))
+
+it('matches every filament refusal and its parameters to the server', () => {
+  for (const [text, { template, params }] of Object.entries(refusals)) {
+    const key = `archive.refusal.${text}`
+    expect(en[key], key).toBe(template)
+    for (const catalog of Object.values(catalogs)) {
+      expect(catalog[key], key).toBeTruthy()
+      expect(placeholders(catalog[key]), key).toEqual(params.map(name => `{${name}}`))
+    }
+  }
+})
+
+it('formats numeric refusal parameters in the selected locale and preserves strings', () => {
+  const t = translator('de')
+  expect(refusalText(t, 'manual_floor', { grams: 12.5 }, 'Server sentence')).toBe(
+    'Für diesen Druck wurden 12,5 g manuell auf der Spule erfasst. Diese Menge kann hier nicht verringert werden.')
+  expect(refusalText(t, 'deduction_evidence', { grams: '12.50', used_at: '10:30' }, '')).toContain('(12.50 g, 10:30)')
+})
+
+it('shows the server sentence if a refusal parameter is missing', () => {
+  expect(refusalText(translator('de'), 'deduction_evidence', { grams: 12.5 }, 'Server sentence')).toBe('Server sentence')
+})
+
+it('keeps button names in filament instructions consistent with each screen', () => {
+  const quotes = { en: "''", de: '„“', es: '«»', it: '«»', ja: '「」' }
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    const [open, close] = quotes[locale]
+    function check(text: string, ...labels: string[]) {
+      for (const label of labels) {
+        expect(catalog[`archive.refusal.${text}`], `${locale} ${text}`).toContain(open + catalog[label] + close)
+      }
+    }
+    check('lower_only', 'spools.use')
+    check('already_deducted', 'archive.keep_the_existing_deduction')
+    check('deduction_evidence', 'archive.keep_the_existing_deduction')
+    for (const text of ['unknown_print_time', 'unknown_balance_time', 'spool_added', 'balance_set_after_print']) {
+      check(text, 'archive.no_further_deduction')
+    }
+    if (locale === 'en') {
+      // These released English sentences have no quotation marks.
+      expect(en['archive.refusal.reconciliation_required']).toBe(
+        `The spool had less filament than this print used. Open the print and choose ${en['archive.another_roll_took_over']} or ${en['archive.keep_as_recorded']}.`)
+      expect(en['archive.refusal.remove_entries']).toBe(
+        `Remove the spool entries to choose ${en['archive.no_further_deduction'].toLowerCase()}, or choose ${en['archive.deduct_filament']}.`)
+    } else {
+      check('reconciliation_required', 'archive.another_roll_took_over', 'archive.keep_as_recorded')
+      check('remove_entries', 'archive.no_further_deduction', 'archive.deduct_filament')
+    }
+  }
+})
 
 it('matches each archive badge to the server verbatim', () => {
   for (const [text, label] of Object.entries(badges)) {
@@ -291,7 +343,7 @@ it('keeps translated labels out of stored values, identifiers and comparisons', 
 })
 
 it('resolves all literal translation calls and uses every new key', () => {
-  const used = new Set([...stageKeys, ...causeKeys, ...badgeKeys])
+  const used = new Set([...stageKeys, ...causeKeys, ...badgeKeys, ...refusalKeys])
   for (const file of productionFiles) {
     const source = ts.sys.readFile(file)!
     if (!/\bt\s*\(/.test(source)) continue

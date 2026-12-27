@@ -1,6 +1,7 @@
 """Cross-module order lifecycle services; caller owns authorization and transaction."""
 
 
+from modules.orders.production import ORDER_MISSING as ORDER_MISSING
 from modules.orders.owed import IN_HAND, open_components, order_piece_requirements
 
 

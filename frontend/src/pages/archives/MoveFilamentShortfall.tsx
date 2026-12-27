@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { archives, spools } from '../../api'
 import { Button, Input, Modal } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
+import { reasonText } from '../../i18n/accountingCause'
 import type { Spool } from '../../types'
 import { type ShortfallProps, useShortfallAction } from './FilamentShortfall'
 
@@ -52,7 +53,7 @@ export default function MoveFilamentShortfall(props: ShortfallProps) {
   return <Modal isOpen onClose={onClose} closeDisabled={busy} title={t('archive.another_roll_took_over')}>
     <div className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
       {refused ? <p ref={alert} tabIndex={-1} role="alert">
-        {options.data.reason || t('archive.reload_this_print_before_trying_again')}
+        {reasonText(t, options.data) || t('archive.reload_this_print_before_trying_again')}
       </p> : options.isError || rolls.isError ? <div role="alert">
         {t(options.isError ? 'archive.could_not_load_filament_details' : 'archive.could_not_load_spools')}
         <Button variant="secondary" className="min-h-11" onClick={() => {
