@@ -122,13 +122,18 @@ def test_unreadable_measurement_time_uses_current_balance(run, read, inventory):
     check_usage(run, 60, 410)
 
 
-def test_unreadable_reading_time_uses_current_balance(run, read, inventory):
-    if inventory.dialect.name != 'sqlite':
-        pytest.skip('PostgreSQL timestamps cannot hold malformed text')
-    read(500, -1)
-    read(470, 1)
-    run("UPDATE spool_weight_readings SET recorded_at='unknown' WHERE spool_id=56 AND grams=500", {})
-    check_usage(run, 60, 410)
+def test_unreadable_reading_time_gives_no_start_balance():
+    # No database: PostgreSQL timestamps cannot hold malformed text, and the release gate refuses a skip.
+    from core.spool_weight_history import ams_balance_at_start
+
+    def rows(*values):
+        return lambda sql, binds: type('Result', (), {'fetchall': staticmethod(lambda: list(values))})()
+
+    start = START.replace(tzinfo=timezone.utc)  # the ledger passes the print start as UTC
+    before, after = str(START - timedelta(seconds=1)), str(START + timedelta(seconds=1))
+    assert ams_balance_at_start(rows((before, 500), (after, 470)), 56, 1, start) == 500
+    assert ams_balance_at_start(rows(('unknown', 500), (after, 470)), 56, 1, start) is None
+    assert ams_balance_at_start(rows((before, 500), (None, 470)), 56, 1, start) is None
 
 
 def test_settlement_still_deducts_in_full(run, read):
