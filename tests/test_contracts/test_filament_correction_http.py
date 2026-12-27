@@ -174,7 +174,10 @@ def test_shortfall_on_another_spool_blocks_the_whole_print(charged):
     entries = json.loads(original(charged)[0])
     entries[1]['inventory_shortfall_g'] = 0.5
     write(charged, 'UPDATE print_archives SET consumption_json=:items', dict(items=json.dumps(entries)))
-    assert preview(charged).status_code == 409
+    sentence = 'This spool ran out during the print, so ODIN does not know how much it really gave.'
+    shown = preview(charged)
+    assert shown.status_code == 200, shown.text
+    assert all(line['reason'] == sentence and not line['can_correct'] for line in shown.json()['spools'])
     assert correct(charged).status_code == 409
 
 

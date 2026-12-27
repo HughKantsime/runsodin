@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { archives } from '../../api'
-import type { ApiError } from '../../api/client'
 import { Button } from '../../components/ui'
 import { useTranslation } from '../../contexts/I18nContext'
 import { requestMessage } from '../../i18n/requestError'
@@ -73,9 +72,6 @@ export default function FilamentCorrection({ id, onRefresh }: { id: number; onRe
     }
   }
 
-  if (preview.isError && (preview.error as ApiError).status === 409) {
-    return <p className="mb-4 break-words text-sm text-[var(--brand-text-muted)]">{requestMessage(preview.error, t)}</p>
-  }
   if (!lines.length && !preview.isError) return null
   return <section aria-label={t('archive.correct_filament')} className="mb-4 min-w-0 space-y-2 break-words text-sm">
     {error && <p role="alert">{error}</p>}

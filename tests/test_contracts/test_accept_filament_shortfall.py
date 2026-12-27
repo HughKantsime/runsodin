@@ -174,8 +174,14 @@ def test_correction_stays_refused_after_acceptance(flagged):
     consumption = query(flagged, 'SELECT consumption_json FROM print_archives')
     path = f'/archives/{flagged[2]}'
     client = flagged[0]
+    sentence = 'This spool ran out during the print, so ODIN does not know how much it really gave.'
+    # The preview keeps its pattern: 200, with the refusal on the print and on every spool line.
+    shown = client.get(f'{path}/filament-correction')
+    assert shown.status_code == 200, shown.text
+    assert shown.json()['reason'] == sentence
+    assert shown.json()['spools'] and all(
+        line['reason'] == sentence and line['can_correct'] is False for line in shown.json()['spools'])
     for response in (
-        client.get(f'{path}/filament-correction'),
         client.post(f'{path}/correct-filament', json=dict(
             spools=[dict(spool_id=991240, grams_used=10)], note='Checked the amount used')),
         client.post(f'{path}/undo-filament-correction'),

@@ -41,7 +41,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 test('a closed shortfall explains why correction is unavailable without showing a load error', async () => {
   permission.correct = true
   const message = 'This spool ran out during the print, so ODIN does not know how much it really gave.'
-  api.mockResolvedValueOnce(Response.json({ detail: message }, { status: 409 }))
+  // The preview answers 200 and carries the refusal per spool, as for every other correction refusal.
+  api.mockResolvedValueOnce(Response.json({ archive_id: 9, reason: message, spools: [{ spool_id: 7, grams_recorded: 40,
+    minimum_g: 0, grams_used: 40, can_correct: false, reason: message, correction: null }] }))
   mount(closed)
   expect(await screen.findByText(message)).toBeVisible()
   expect(api).toHaveBeenCalledWith('/api/archives/9/filament-correction', expect.anything())

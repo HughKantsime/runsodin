@@ -21,10 +21,6 @@ SHORTFALL = 'This spool ran out during the print, so ODIN does not know how much
 GRAM_STEP = Decimal('0.000001')
 
 
-class _RecordedShortfall(HTTPException):
-    """The whole print is blocked, including the correction preview."""
-
-
 class SpoolChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
     spool_id: StrictInt = Field(gt=0, le=2147483647)
@@ -55,7 +51,7 @@ def _check(db, archive, user, *, lock):
     for item in decoded(archive['consumption_json'], []):
         shortfall = item.get('inventory_shortfall_g') if isinstance(item, dict) else None
         if _valid_amount(shortfall) and shortfall > 0:
-            raise _RecordedShortfall(409, SHORTFALL)
+            raise HTTPException(409, SHORTFALL)
     reason = not_settleable(db, archive, physical_print(db, archive))
     if reason:
         raise HTTPException(409, reason)
@@ -149,7 +145,7 @@ def preview(db, identifier, user):
     try:
         _check(db, archive, user, lock=False)
     except HTTPException as exc:
-        if exc.status_code != 409 or isinstance(exc, _RecordedShortfall):
+        if exc.status_code != 409:
             raise
         refusal = exc.detail
     standing, usage, _, lines = _records(db, archive)
