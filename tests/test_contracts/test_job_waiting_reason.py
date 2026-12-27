@@ -740,11 +740,13 @@ def add_print_claim(db, printer, job, state='accepted', held=False):
 
 
 def add_observed_print(db, *, state='accepted', held=False, receipt=True, observed=901,
-                       status='running', ended=False, print_job=991, print_printer=9):
+                       status='running', ended=False, print_job=991, print_printer=9, receipt_token=None):
     from core.dispatch_receipt_schema import DispatchAttemptReceipt
     token = add_print_claim(db, 9, 991, state, held)
+    if held is None:
+        run(db, 'UPDATE jobs SET hold=NULL WHERE id=991')
     if receipt:
-        db.add(DispatchAttemptReceipt(claim_token=token, printer_id=9, job_id=991,
+        db.add(DispatchAttemptReceipt(claim_token=receipt_token or token, printer_id=9, job_id=991,
                                      configuration_key='b'*64, prepared_power_key='d'*64,
                                      observed_filename_key='e'*64, observed_print_job_id=observed))
     run(db, "INSERT INTO print_jobs(id,printer_id,scheduled_job_id,job_name,status,started_at,ended_at) "
@@ -766,6 +768,10 @@ def add_observed_print(db, *, state='accepted', held=False, receipt=True, observ
     pytest.param({'print_job': 13}, True, id='other-job'),
     pytest.param({'print_printer': 10}, True, id='other-printer'),
     pytest.param({'held': True}, True, id='held'),
+    # jobs.hold is nullable: an unset hold is not a hold.
+    pytest.param({'held': None}, False, id='hold-unset'),
+    # A receipt from another attempt (another token) says nothing about this claim.
+    pytest.param({'receipt_token': 'f'*32}, True, id='other-attempt-receipt'),
     pytest.param({'state': 'uncertain'}, True, id='uncertain'),
     pytest.param({'state': 'adapter_entered'}, True, id='adapter-entered'),
 ])
