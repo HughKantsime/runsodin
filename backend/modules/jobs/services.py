@@ -243,6 +243,11 @@ def last_print_outcomes(db, printers, user):
     return read_outcomes(db, printers, user)
 
 
+def recovery_printers(db, printers, actor):
+    from .display_facts import recovery_printers as read_recovery
+    return read_recovery(db, printers, actor)
+
+
 def annotate_print_failures(db, rows, *, archive=False, user=None):
     from .print_failure import annotate
     return annotate(db, rows, archive=archive, user=user)

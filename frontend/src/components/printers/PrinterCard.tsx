@@ -35,6 +35,7 @@ import { printers, apiTokens } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import PauseCause from './PauseCause'
+import RecoveryNote from './RecoveryNote'
 import { displayName } from '../../utils/displayName'
 import { isOnline, offlineLabel, isActivePrintState, isPausedState, filamentSlotGroup, isRackPrinter, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
 import { Button, SpoolRing } from '../ui'
@@ -313,6 +314,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           onClick={() => onPlugToggle(printer.id, true)}>{t('card.turn_off')}</Button>
       )}
       {plugOutcome && <p role="status" className="px-3 py-1 text-xs text-[var(--brand-text-secondary)]">{plugOutcome}</p>}
+      {!foundry && <RecoveryNote printer={printer} />}
       <PauseCause printer={printer} />
       <ExperimentalOptIn printer={printer} />
       <div className="filament-slot-container p-3 md:p-4">

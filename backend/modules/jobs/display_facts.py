@@ -6,7 +6,7 @@ from core.rbac import check_org_access
 from core.printer_display_facts import read_facts, may_read, nozzle_side
 
 
-def _recovery_printers(db, printers, actor):
+def recovery_printers(db, printers, actor):
     """Only point an admin to a retained claim within their recovery authority."""
     from sqlalchemy import column, func, table
     from core.controlled_parts import allowed
@@ -54,6 +54,9 @@ def _recovery_printers(db, printers, actor):
         except Exception:
             continue
     return result
+
+
+_recovery_printers = recovery_printers
 
 
 def add_order_labels(db, jobs, actor):

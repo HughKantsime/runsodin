@@ -389,21 +389,27 @@ def slot_nozzles(observed):
 def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None):
     """Attach visible printer facts. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_write
+    from modules.jobs.services import last_print_outcomes, not_before, recovery_printers
     from modules.printers.ams_humidity import active_drying
+    ids = [p.id for p in printers]
+    try:
+        recovery = recovery_printers(db, ids, actor)
+    except Exception:
+        # A missing hint must never prevent the rest of the printer list from loading.
+        recovery = set()
     drying = active_drying(db, printers)
     facts = read_facts(db, printers, settings=settings)
-    ids = [p.id for p in printers]
     stored = stored_plate_clear_times(db, ids, actor, settings) if settings is not None else None
     cleared = plate_clear_times(db, ids, actor, stored=stored)
     from modules.printers.plate_clear import plate_clear_states
-    from modules.jobs.services import last_print_outcomes, not_before
     from core import printer_availability
     now = not_before.now_utc()
-    schedules = printer_availability.load(db, [p.id for p in printers], now, now)
+    schedules = printer_availability.load(db, ids, now, now)
     outcomes = last_print_outcomes(db, printers, actor)
     plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings,
                                       now=now, schedules=schedules)
     for printer in printers:
+        printer.dispatch_needs_recovery = printer.id in recovery
         printer.org_write_allowed = check_org_write(actor, printer.org_id)
         printer.last_print_outcome = outcomes.get(printer.id)
         printer.plate_clear = plate_states[printer.id]
