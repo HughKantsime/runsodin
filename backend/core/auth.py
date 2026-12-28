@@ -6,6 +6,7 @@ Copied to core/ as part of the modular architecture refactor.
 Old import path (from auth import ...) continues to work via re-exports in auth.py.
 """
 
+import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,19 @@ if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET_KEY environment variable is required. Set it or run via entrypoint.sh.")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
+
+
+class _BcryptVersionProbeFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # B289: suppress Passlib's harmless library version probe and pass every other record.
+        return not (
+            record.name == "passlib.handlers.bcrypt"
+            and isinstance(record.msg, str)
+            and record.msg.startswith("(trapped) error reading bcrypt version")
+        )
+
+
+logging.getLogger("passlib.handlers.bcrypt").addFilter(_BcryptVersionProbeFilter())
 
 # Password hashing
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
