@@ -224,6 +224,8 @@ def bind_engine(monkeypatch, engine):
     # core.db_utils is byte-pinned (migration 029) and binds the Engine at import,
     # so its raw get_db() must be pointed at the owned engine explicitly.
     monkeypatch.setattr(core_db_utils, "engine", engine)
+    # Separate databases can reuse print job IDs. Only deduplicate within this database.
+    monkeypatch.setattr("modules.notifications.job_events._last_committed_progress", {})
     for name, module in list(sys.modules.items()):
         if not (name.startswith("modules.") or name.startswith("core.")) or module is core_db:
             continue
