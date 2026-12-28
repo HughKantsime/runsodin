@@ -106,8 +106,8 @@ def test_bed_rechecks_under_lock_then_skips_configured_bed(printer, monitor_sql)
         mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
         assert monitor_sql == ['SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?']
     assert first[1].startswith('SELECT details FROM audit_logs')
-    assert first[:6] == [monitor_sql[0], first[1], 'SAVEPOINT observed_bed',
-                         'UPDATE printers SET id=id WHERE id=?', monitor_sql[0], first[1]]
+    assert first[:6] == [monitor_sql[0], first[1], 'UPDATE printers SET id=id WHERE id=?',
+                         'SAVEPOINT observed_bed', monitor_sql[0], first[1]]
     assert first[6].startswith('UPDATE printers SET bed_x_mm=')
     assert first[7].startswith('INSERT INTO audit_logs')
     assert first[8:] == ['RELEASE SAVEPOINT observed_bed']
@@ -118,7 +118,24 @@ def test_bed_rechecks_under_lock_then_skips_configured_bed(printer, monitor_sql)
         assert json.loads(details) == {'field': 'bed_size', 'old': None, 'new': [350, 320]}
 
 
-def test_heartbeat_bed_savepoint_starts_with_lock(printer, monitor_sql, monkeypatch):
+def test_bed_and_audit_rollback_with_caller(printer):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET machine_type='H2D' WHERE id=9"))
+    with db_utils.get_db() as conn:
+        assert not observe_printer_identity(conn, 9, 'machine_type', 'H2D')
+        mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
+        if printer.dialect.name == 'sqlite':
+            assert conn.in_transaction
+        bed = 'SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=9'
+        audits = "SELECT count(*) FROM audit_logs WHERE entity_id=9 AND action='printer.observed_config_changed'"
+        assert conn.execute(bed).fetchone() == (350, 320)
+        assert conn.execute(audits).fetchone()[0] == 1
+        conn.rollback()
+        assert conn.execute(bed).fetchone() == (None, None)
+        assert conn.execute(audits).fetchone()[0] == 0
+
+
+def test_heartbeat_locks_before_bed_savepoint(printer, monitor_sql, monkeypatch):
     with printer.begin() as conn:
         conn.execute(text("UPDATE printers SET model='H2D',machine_type='H2D' WHERE id=9"))
     from tests.test_contracts.test_cert_A_harness import bind_engine
@@ -129,9 +146,10 @@ def test_heartbeat_bed_savepoint_starts_with_lock(printer, monitor_sql, monkeypa
     monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '127.0.0.1', 'fixture', '')
     monitor._on_status(SimpleNamespace(raw_data={'print': {'printer_type': 'H2D', 'gcode_state': 'IDLE'}}))
     start = monitor_sql.index('SAVEPOINT observed_bed')
-    assert monitor_sql[start - 2].startswith('SELECT bed_x_mm,bed_y_mm')
-    assert monitor_sql[start - 1].startswith('SELECT details FROM audit_logs')
-    assert monitor_sql[start + 1] == 'UPDATE printers SET id=id WHERE id=?'
+    assert monitor_sql[start - 3].startswith('SELECT bed_x_mm,bed_y_mm')
+    assert monitor_sql[start - 2].startswith('SELECT details FROM audit_logs')
+    assert monitor_sql[start - 1] == 'UPDATE printers SET id=id WHERE id=?'
+    assert monitor_sql[start + 1] == monitor_sql[start - 3]
 
 
 def test_operator_cleared_bed_skips_lock_and_savepoint(printer, monitor_sql):
@@ -144,6 +162,39 @@ def test_operator_cleared_bed_skips_lock_and_savepoint(printer, monitor_sql):
     assert len(monitor_sql) == 2
     assert monitor_sql[0].startswith('SELECT bed_x_mm,bed_y_mm')
     assert monitor_sql[1].startswith('SELECT details FROM audit_logs')
+
+
+def edit_before_lock(monkeypatch, printer, statement):
+    lock = mqtt_status.lock_printer_identity
+
+    def edit_then_lock(conn, printer_id):
+        with printer.begin() as operator:
+            operator.execute(text(statement), {'id': printer_id})
+        lock(conn, printer_id)
+
+    monkeypatch.setattr(mqtt_status, 'lock_printer_identity', edit_then_lock)
+
+
+def test_bed_keeps_operator_edit_before_lock(printer, monitor_sql, monkeypatch):
+    edit_before_lock(monkeypatch, printer, 'UPDATE printers SET bed_x_mm=300,bed_y_mm=310 WHERE id=:id')
+    with db_utils.get_db() as conn:
+        mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
+        conn.commit()
+        assert conn.execute('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=9').fetchone() == (300, 310)
+    assert [sql for sql in monitor_sql if sql.startswith(('UPDATE', 'INSERT', 'DELETE'))] == [
+        'UPDATE printers SET id=id WHERE id=?']
+
+
+def test_p3c_keeps_operator_edit_before_lock(printer, monitor_sql, monkeypatch):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET model='P3C' WHERE id=9"))
+    edit_before_lock(monkeypatch, printer, "UPDATE printers SET model='Bench 2' WHERE id=:id")
+    with db_utils.get_db() as conn:
+        mqtt_status.replace_p3c_model(conn, 9, 'P1S')
+        conn.commit()
+        assert conn.execute('SELECT model FROM printers WHERE id=9').fetchone()[0] == 'Bench 2'
+    assert [sql for sql in monitor_sql if sql.startswith(('UPDATE', 'INSERT', 'DELETE'))] == [
+        'UPDATE printers SET id=id WHERE id=?']
 
 
 def test_p3c_replacement_checks_model_under_lock(printer, monitor_sql):

@@ -937,11 +937,11 @@ def observe_bambu_bed(conn, printer_id, model, dims):
                 return
         return bed
 
-    # On SQLite a savepoint can start a transaction. Take the writer lock before reading inside it.
     if candidate_bed() is None:
         return
-    conn.execute('SAVEPOINT observed_bed')
+    # Start the SQLite write transaction first so releasing the savepoint cannot commit it.
     lock_printer_identity(conn, printer_id)
+    conn.execute('SAVEPOINT observed_bed')
     old = candidate_bed()
     if old is not None:
         before = None if old == (None, None) else list(old)
