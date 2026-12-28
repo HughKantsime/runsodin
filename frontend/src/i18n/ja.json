@@ -1461,6 +1461,8 @@
   "alerts.types": "すべての種類",
   "alerts.loading": "アラートを読み込み中…",
   "alerts.empty": "表示するアラートはありません",
+  "alerts.load_failed": "アラートを読み込めませんでした。",
+  "alerts.more_failed": "追加のアラートを読み込めませんでした。もう一度お試しください。",
   "alerts.more": "さらに読み込む…",
   "alerts.count_one": "アラート {count} 件",
   "alerts.count_other": "アラート {count} 件",

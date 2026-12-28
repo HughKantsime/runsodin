@@ -263,6 +263,45 @@ function visibleHistory() {
   return screen.getAllByText(/^History \d+$/).map(el => el.textContent)
 }
 
+function showFilter(filter: string) {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=' + filter]}>
+    <Alerts />
+  </MemoryRouter></QueryClientProvider>)
+}
+
+test.each(['all', 'dashboard'])('%s retries a failed first load without showing an empty list', async filter => {
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(historyRows(1))
+  showFilter(filter)
+  expect(await screen.findByText('Alerts could not be loaded.')).toBeVisible()
+  expect(screen.queryByText('No alerts to show')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('History 1')).toBeVisible()
+  expect(screen.queryByText('Alerts could not be loaded.')).toBeNull()
+})
+
+test.each(['all', 'dashboard'])('%s keeps the first page and retries a failed Load more', async filter => {
+  const rows = historyRows(26)
+  vi.mocked(api.list).mockResolvedValueOnce(rows.slice(0, 25))
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(rows.slice(25))
+  showFilter(filter)
+  fireEvent.click(await screen.findByText('Load more...'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('More alerts could not be loaded. Try again.')
+  expect(visibleHistory()).toEqual(rows.slice(0, 25).map(a => a.title))
+  fireEvent.click(screen.getByRole('button', { name: 'Load more...' }))
+  await screen.findByText('History 1')
+  expect(visibleHistory()).toEqual(rows.map(a => a.title))
+  expect(screen.queryByText('More alerts could not be loaded. Try again.')).toBeNull()
+})
+
+test('a successful empty retry shows only the empty state', async () => {
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No alerts to show')).toBeVisible()
+  expect(screen.queryByText(/alerts could not be loaded/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+})
+
 test.each(['all', 'critical', 'warning', 'info', 'dismissed'])('live arrivals on %s retain the loaded rows', async tab => {
   let records = historyRows(28)
   serveHistory(() => records)
