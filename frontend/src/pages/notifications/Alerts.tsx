@@ -170,6 +170,8 @@ export default function Alerts() {
     getNextPageParam: page => page.next,
     gcTime: 0,
     retry: false,
+    networkMode: 'always',
+    refetchOnReconnect: true,
     structuralSharing: shareAlertPages,
   })
   const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
@@ -219,7 +221,7 @@ export default function Alerts() {
   const loading = dashboard ? dashboardLoading : list.isFetching
   const hasMore = dashboard ? dashboardHasMore : list.hasNextPage
   const loadFailed = dashboard ? dashboardFailed === 'first' && alerts.length === 0 : list.isLoadingError
-  const moreFailed = dashboard ? dashboardFailed === 'more' : list.isFetchNextPageError
+  const moreFailed = dashboard ? dashboardFailed === 'more' : list.isFetchNextPageError && !list.isFetchingNextPage
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -665,8 +667,8 @@ export default function Alerts() {
         {loading && alerts.length === 0 ? (
           <PageState kind="loading" className="text-center py-12" style={{ color: 'var(--brand-text-muted)' }}>{t('alerts.loading')}</PageState>
         ) : loadFailed ? (
-          <PageState kind="error" role="alert" className="text-center py-12">
-            <p className="mb-3">{t('alerts.load_failed')}</p>
+          <PageState kind="error" role={undefined} className="text-center py-12">
+            <p role="alert" className="mb-3">{t('alerts.load_failed')}</p>
             <Button variant="secondary" onClick={() => dashboard ? loadDashboard(true) : list.refetch()}>
               {t('common.retry')}
             </Button>
