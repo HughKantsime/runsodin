@@ -52,7 +52,7 @@
     "frontend/src/components/ui/index.ts": "5376e84a86966f795e14ff2eea75d947bd5d44c482164f5e27ae6eecd1b997eb",
     "frontend/src/index.css": "1e4dfe02168b7c7325c2fbeff1d4de1ee554d83e1c857e98a6e0d3d2d978ddd3",
     "frontend/src/pages/admin/Admin.tsx": "5a0a45680dda259874d89454fca8d0e02e21aee537fb04a1f3214ff53f80fd09",
-    "frontend/src/pages/admin/AuditLogs.tsx": "ee95667fdd7e797a448767ef32a7a98c10d72cdc313e5d3c97ada58f013ccc3d",
+    "frontend/src/pages/admin/AuditLogs.tsx": "5ec8ee10efbe4a6a50d1f48b87b5c5a22fa47d8527ef5c0a9156fd07dea473ef",
     "frontend/src/pages/admin/Branding.tsx": "298ad20c3474da7c401258f6f3ffc75e4ad262e2c5e14323e9ae1412156cf186",
     "frontend/src/pages/admin/Permissions.tsx": "bf434d1b84beae84f58b96d978b17cbab1021cfc0d75e581ffe849e821adcd43",
     "frontend/src/pages/analytics/Analytics.tsx": "061ea6a5e005abe4c437308d405c0cdfa8f32cd569e73e015e8ed8fbe9e06b9a",

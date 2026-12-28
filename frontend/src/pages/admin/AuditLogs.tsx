@@ -43,6 +43,7 @@ function summarizeDetails(details: any, t: Translate) {
 }
 
 const actorOf = (log: any, t: Translate): string | null => log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || null
+const userLabel = (log: any, t: Translate) => actorOf(log, t) ?? t('auditLogs.no_user_recorded')
 
 // The raw action and details stay one click away: auditors need the record as written.
 function RawRecord({ log, expanded, onToggle }: { log: any; expanded: boolean; onToggle: () => void }) {
@@ -70,7 +71,7 @@ function AuditCard({ log, sentence, expanded, onToggle }: { log: any; sentence: 
       title={sentence}
       fields={[
         [t('auditLogs.time'), log.timestamp ? new Date(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')],
-        [t('quota.user'), actorOf(log, t) || t('common.unknown')],
+        [t('quota.user'), userLabel(log, t)],
         [t('auditLogs.record'), <RawRecord log={log} expanded={expanded} onToggle={onToggle} />],
         ['IP', log.ip_address || t('common.unknown')],
       ]}
@@ -81,7 +82,7 @@ function AuditCard({ log, sentence, expanded, onToggle }: { log: any; sentence: 
       title={<><span className={ACTION_COLORS[log.action] || 'text-[var(--brand-text-secondary)]'}>{log.action || t('common.unknown')}</span>{' '}{log.entity_type || t('common.unknown')} {log.entity_id ?? t('common.unknown')}</>}
       fields={[
         [t('auditLogs.time'), log.timestamp ? parseServerDate(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')],
-        [t('quota.user'), log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || t('common.unknown')],
+        [t('quota.user'), userLabel(log, t)],
         [t('planner.details'), log.details !== null && log.details !== undefined ? (
           <button type="button" onClick={onToggle} className="min-h-11 text-left hover:text-[var(--brand-text-primary)] transition-colors">
             {expanded
@@ -271,7 +272,7 @@ export default function AuditLogs() {
                   {log.timestamp ? parseServerDate(log.timestamp).toLocaleString(formatLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : t('common.unknown')}
                 </td>
                 <td className="px-4 py-2.5 text-[var(--brand-text-secondary)] whitespace-nowrap">
-                  {log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || t('common.unknown')}
+                  {userLabel(log, t)}
                 </td>
                 {sentence ? (
                 <td colSpan={4} className="px-4 py-2.5 text-[var(--brand-text-primary)]">
@@ -306,6 +307,10 @@ export default function AuditLogs() {
           </tbody>
         </Table>
       </div>
+      )}
+
+      {!isLoading && !isError && logs.some(log => !log.username && log.auth_kind !== 'legacy_global_api_key') && (
+        <p className="mt-3 text-xs text-[var(--brand-text-muted)]">{t('auditLogs.no_user_recorded_note')}</p>
       )}
 
       {/* Pagination */}

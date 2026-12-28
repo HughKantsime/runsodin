@@ -5634,6 +5634,8 @@
   "auditLogs.role_role": "Rolle: {role}",
   "auditLogs.changed_value": "geändert: {value}",
   "auditLogs.service_api_key": "Dienst-API-Schlüssel",
+  "auditLogs.no_user_recorded": "Kein Benutzer erfasst",
+  "auditLogs.no_user_recorded_note": "„Kein Benutzer erfasst“ bedeutet, dass ODIN selbst oder ein auf dem Server ausgeführtes Tool den Eintrag erstellt hat, dass bei der Anfrage niemand angemeldet war, dass der Eintrag aus einer Zeit stammt, als ODIN noch nicht erfasste, wer die Aktion ausgeführt hat, oder dass die Kontodaten des Benutzers später gelöscht wurden.",
   "auditLogs.hide_raw_record": "Rohdaten ausblenden",
   "auditLogs.raw_record": "Rohdaten",
   "auditLogs.time": "Zeit",
