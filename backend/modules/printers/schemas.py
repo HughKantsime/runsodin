@@ -417,6 +417,7 @@ class PrinterResponse(PrinterBase):
     # NULL is reported as disabled: go2rtc and /cameras only stream TRUE.
     camera_enabled: bool = True
     org_write_allowed: bool = False
+    dispatch_needs_recovery: bool = Field(False, description="This printer has an unresolved start the administrator can review.")
     # camera_url is the camera actually streamed: the configured URL, or the one
     # generated from credentials (Bambu RTSPS or a credential-free chamber marker). Always masked.
     camera_source: Optional[str] = None  # 'configured' | 'auto' | None
@@ -427,6 +428,8 @@ class PrinterResponse(PrinterBase):
     @model_serializer(mode='wrap')
     def _optional_printer_settings(self, serialize):
         values = serialize(self)
+        if not self.dispatch_needs_recovery:
+            values.pop('dispatch_needs_recovery', None)
         if self.ams_drying is None:
             values.pop('ams_drying', None)
         if self.ams_humidity is None:

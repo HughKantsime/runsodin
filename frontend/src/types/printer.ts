@@ -139,6 +139,7 @@ export interface Printer {
   camera_url: string | null;
   camera_enabled?: boolean;
   org_write_allowed?: boolean;
+  dispatch_needs_recovery?: boolean;
   camera_source?: 'configured' | 'auto' | null;
   nickname: string | null;
   bed_temp: number | null;

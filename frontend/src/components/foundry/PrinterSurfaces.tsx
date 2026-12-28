@@ -23,14 +23,14 @@ export function ManagedPrinter({ printer, children, selection }: { printer: Prin
   const now = useNow()
   const [editingRack, setEditingRack] = useState(false)
   const rack = isRackPrinter(printer)
-  return <PrinterCard rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<PauseCause printer={printer} className="f-pause-cause" />}>
+  return <PrinterCard showRecovery rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<PauseCause printer={printer} className="f-pause-cause" />}>
     <details className="f-management" onToggle={rack ? e => setEditingRack(e.currentTarget.open) : undefined}><summary>{t('floor.controls')}</summary><PauseCauseSuppressed.Provider value={true}>{(!rack || editingRack) && children}</PauseCauseSuppressed.Provider></details>
   </PrinterCard>
 }
 export function ManagedRows({ printers }: { printers: Printer[] }) {
   const { prints, queue } = usePrinterJobs()
   const now = useNow()
-  return <PrinterRows printers={printers} prints={prints} queue={queue} now={now} />
+  return <PrinterRows showRecovery printers={printers} prints={prints} queue={queue} now={now} />
 }
 export function PrinterDetailOverview({ printer }: { printer: Printer }) {
   const { prints, queue } = usePrinterJobs()
@@ -39,6 +39,6 @@ export function PrinterDetailOverview({ printer }: { printer: Printer }) {
   const available = !cameras.isError && (cameras.data || []).filter(c => c.id === printer.id)
   return <div className="f-detail-stack">
     {canAccessPage('cameras') && available && available.length > 0 && <CameraView cameras={available} printers={[printer]} prints={prints} />}
-    <PrinterCard printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} slotVariant="full" />
+    <PrinterCard showRecovery printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} slotVariant="full" />
   </div>
 }

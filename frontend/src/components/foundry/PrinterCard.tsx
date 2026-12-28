@@ -1,6 +1,7 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import AmsDrying from '../printers/AmsDrying'
 import FeedingNotice from '../printers/FeedingNotice'
+import RecoveryNote from '../printers/RecoveryNote'
 import FaultActions, { faultActionsOnline } from '../printers/FaultActions'
 import ActiveHms from '../printers/ActiveHms'
 import InstalledNozzles from '../printers/InstalledNozzles'
@@ -66,7 +67,7 @@ export function NextJobLabel({ job }: { job: Job }) {
   </>
 }
 
-export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
+export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, showRecovery = false, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; showRecovery?: boolean; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const { t, formatLocale } = useTranslation()
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isRackPrinter(printer)
@@ -95,6 +96,7 @@ export default function PrinterCard({ printer, alertMessage, job, next, now, chi
     {rack && rackSlotsVisible && slotVariant === 'compact' && <InstalledNozzles rack humidity={printer.ams_humidity} feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null} nozzles={printer.installed_nozzles} slots={printer.filament_slots} />}
     {!rack && (slots || printer.filament_slots?.length > 0) && <div className={slotVariant === 'compact' ? 'f-slots f-slots-compact' : 'f-slots'} style={slotVariant === 'compact' ? { gridTemplateColumns: `repeat(${Math.min(5, printer.filament_slots?.length || 4)}, minmax(0, 1fr))` } : undefined}>{slots || printer.filament_slots.map(slot => <SlotTile key={slot.slot_number} apiType={printer.api_type} slot={slot} variant={slotVariant} label={slotVariant === 'compact' && printer.api_type === 'bambu' && slot.slot_number <= 16 && (isDualNozzle(printer.machine_type) || printer.filament_slots.some(s => s.slot_number > 4)) ? `${Math.floor((slot.slot_number - 1) / 4) + 1}·${(slot.slot_number - 1) % 4 + 1}` : undefined} state={printer.feeding_slot === slot.slot_number ? 'feeding' : undefined} />)}</div>}
     {(!rack || (rackSlotsVisible && slotVariant === 'compact')) && <FeedingNotice printer={printer} />}
+    {showRecovery && <RecoveryNote printer={printer} />}
     {!rack && !slots && slotVariant === 'compact' && printer.filament_slots?.length > 0 && <>
       <button type="button" className="min-h-11 text-left underline" aria-expanded={filamentsOpen}
         onClick={event => { event.stopPropagation(); setFilamentsOpen(true) }}>{t('floor.filaments')}</button>
