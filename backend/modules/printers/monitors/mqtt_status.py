@@ -8,7 +8,7 @@ from modules.printers import firmware
 from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
 from core.tray_grams import receipt_time
-from core.printer_identity_audit import observe_printer_identity
+from core.printer_identity_audit import lock_printer_identity, observe_printer_identity
 from modules.printers.bambu_slots import latest_complete, reported_units_change
 from modules.printers.monitors import ams_environment
 
@@ -900,8 +900,9 @@ def handle_status(self, status, generation, runtime):
 
 
 def replace_p3c_model(conn, printer_id, replacement):
-    # The machine_type write holds the row lock. The operator may have edited the name since our last heartbeat.
     from modules.printers.printer_models import rack_layout, RACK_LAYOUTS
+    # An unchanged machine type leaves the row unlocked. Protect the operator's name before reading it.
+    lock_printer_identity(conn, printer_id)
     row = conn.execute('SELECT model FROM printers WHERE id=?', (printer_id,)).fetchone()
     if row and rack_layout(row[0]) == RACK_LAYOUTS['P3C']:
         observe_printer_identity(conn, printer_id, 'model', replacement)
@@ -909,15 +910,21 @@ def replace_p3c_model(conn, printer_id, replacement):
 
 def observe_bambu_bed(conn, printer_id, model, dims):
     import json
-    old = conn.execute('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?', (printer_id,)).fetchone()
+    def candidate_bed():
+        row = conn.execute('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?', (printer_id,)).fetchone()
+        if row is not None:
+            bed = tuple(row)
+            if bed == (None, None) or (model in ('H2D', 'H2D Pro') and bed == (320, 320)):
+                return bed
+
+    # Skip configured beds without a write. Recheck candidates under the printer lock before auditing.
+    if candidate_bed() is None:
+        return
+    lock_printer_identity(conn, printer_id)
+    old = candidate_bed()
     if old is None:
         return
-    if tuple(old) == (None, None):
-        before = None
-    elif model in ('H2D', 'H2D Pro') and tuple(old) == (320, 320):
-        before = [320, 320]
-    else:
-        return
+    before = None if old == (None, None) else list(old)
     edits = conn.execute("SELECT details FROM audit_logs WHERE entity_type='printer' AND entity_id=? "
                          "AND action='printer.updated'", (printer_id,))
     from core.display_json import display_object
@@ -931,7 +938,6 @@ def observe_bambu_bed(conn, printer_id, model, dims):
         if audit.get('fields_mean') == 'changed' and (
                 'bed_x_mm' in fields or 'bed_y_mm' in fields):
             return
-    # Machine-type observation already holds the printer write lock in this transaction.
     conn.execute('UPDATE printers SET bed_x_mm=?,bed_y_mm=? WHERE id=?', (*dims, printer_id))
     conn.execute("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
                  "VALUES('printer.observed_config_changed','printer',?,?)",

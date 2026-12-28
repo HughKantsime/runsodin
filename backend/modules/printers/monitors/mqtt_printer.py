@@ -216,7 +216,7 @@ class PrinterMonitor:
                 self._unconfirmed_nozzle_report = None
             if override or rack or (rack is False and (self._rack_rows_stored or getattr(self, '_pending_rack_ids', None))):
                 # The rack can arrive before get_version, with no further status delta.
-                from core.printer_identity_audit import observe_printer_identity
+                from core.printer_identity_audit import lock_printer_identity, observe_printer_identity
                 from modules.printers.monitors.nozzle_observations import observe, persist
                 try:
                     held = getattr(self, '_unconfirmed_nozzle_report', None)
@@ -232,10 +232,14 @@ class PrinterMonitor:
                                 if temperatures[1] is not None:
                                     self._state['nozzle_target_temper'] = temperatures[1]
                     with get_db() as conn:
-                        observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
+                        changed = observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
                         if override and override != 'P3C':
                             from modules.printers.monitors.mqtt_status import replace_p3c_model
                             replace_p3c_model(conn, self.printer_id, override)
+                        elif not changed and (not rack or getattr(self, '_pending_installed_nozzles', None)
+                                              or getattr(self, '_pending_rack_filaments', None)):
+                            # persist merges pending observations with stored nozzles and rack slots.
+                            lock_printer_identity(conn, self.printer_id)
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
                         conn.commit()
                         if override:  # A reconnect can come before the next heartbeat reads the record again.

@@ -10,7 +10,7 @@ from core.printer_display_facts import ATTENTION_PREFIX
 from core.printer_identity_audit import observe_printer_identity
 from core.schema import bootstrap_database
 from modules.notifications import job_events
-from modules.printers.monitors import anycubic_lan_monitor, mqtt_monitor, mqtt_printer
+from modules.printers.monitors import anycubic_lan_monitor, mqtt_monitor, mqtt_printer, mqtt_status
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
 
 
@@ -77,6 +77,69 @@ def test_identity_skips_unchanged_and_protected_values(printer, writes):
                                     "AND action='printer.observed_config_changed' ORDER BY id")).scalars()
         assert [json.loads(d) for d in details] == [
             {'field': 'model', 'old': 'Unknown', 'new': 'A'}, {'field': 'model', 'old': 'A', 'new': 'B'}]
+
+
+@pytest.fixture
+def monitor_sql(printer, monkeypatch):
+    statements = []
+    execute = db_utils._CursorAdapter.execute
+
+    def trace(cursor, statement, parameters=None):
+        if not statement.startswith('PRAGMA'):
+            statements.append(' '.join(statement.split()))
+        return execute(cursor, statement, parameters)
+
+    monkeypatch.setattr(db_utils._CursorAdapter, 'execute', trace)
+    return statements
+
+
+def test_bed_rechecks_under_lock_then_skips_configured_bed(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET machine_type='H2D' WHERE id=9"))
+    with db_utils.get_db() as conn:
+        assert not observe_printer_identity(conn, 9, 'machine_type', 'H2D')
+        monitor_sql.clear()
+        mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
+        conn.commit()
+        first = monitor_sql.copy()
+        monitor_sql.clear()
+        mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
+        assert monitor_sql == ['SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?']
+    assert first[:3] == [monitor_sql[0], 'UPDATE printers SET id=id WHERE id=?', monitor_sql[0]]
+    assert first[3].startswith('SELECT details FROM audit_logs')
+    assert first[4].startswith('UPDATE printers SET bed_x_mm=')
+    with printer.connect() as conn:
+        assert conn.execute(text('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=9')).one() == (350, 320)
+        details = conn.execute(text("SELECT CAST(details AS TEXT) FROM audit_logs WHERE entity_id=9 "
+                                    "AND action='printer.observed_config_changed'")).scalar_one()
+        assert json.loads(details) == {'field': 'bed_size', 'old': None, 'new': [350, 320]}
+
+
+def test_p3c_replacement_checks_model_under_lock(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET machine_type='P1S',model='P3C' WHERE id=9"))
+    with db_utils.get_db() as conn:
+        assert not observe_printer_identity(conn, 9, 'machine_type', 'P1S')
+        monitor_sql.clear()
+        mqtt_status.replace_p3c_model(conn, 9, 'P1S')
+        conn.commit()
+    assert monitor_sql[:2] == ['UPDATE printers SET id=id WHERE id=?', 'SELECT model FROM printers WHERE id=?']
+    with printer.connect() as conn:
+        assert conn.execute(text('SELECT model FROM printers WHERE id=9')).scalar_one() == 'P1S'
+
+
+def test_product_reply_merges_pending_nozzles_under_lock(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET machine_type='H3C' WHERE id=9"))
+    monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '127.0.0.1', 'fixture', '')
+    monitor._pending_installed_nozzles = {16: {'side': 'rack', 'nozzle_id': 16, 'position': 1}}
+    monitor._on_product_name('H3C', monitor._connection_generation)
+    read = next(i for i, sql in enumerate(monitor_sql) if sql.startswith('SELECT installed_nozzles'))
+    assert monitor_sql[read - 1] == 'UPDATE printers SET id=id WHERE id=?'
+    assert any(sql.startswith('UPDATE printers SET installed_nozzles=') for sql in monitor_sql[read + 1:])
+    monitor_sql.clear()
+    monitor._on_product_name('H3C', monitor._connection_generation)
+    assert not any(sql.startswith(('UPDATE', 'INSERT', 'DELETE')) for sql in monitor_sql)
 
 
 @pytest.mark.parametrize('source', ['bambu', 'events'])
