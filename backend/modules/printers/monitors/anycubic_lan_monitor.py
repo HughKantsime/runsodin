@@ -110,7 +110,8 @@ def sync_slots(printer_id, boxes):
         for slot in slots:
             label = slot['material']
             params = {'pid': printer_id, 'sn': slot['slot_number'], 'ft': slot_filament_value(label),
-                      'color': label if label != 'EMPTY' else None, 'label': label, 'hex': slot['color_hex']}
+                      'color': label if label != 'EMPTY' else None, 'label': label, 'hex': slot['color_hex'],
+                      'empty': int(label == 'EMPTY')}
             existing = conn.execute(text(
                 'SELECT reported_type,reported_color_hex,edited_at FROM filament_slots '
                 'WHERE printer_id=:pid AND slot_number=:sn'), params).first()
@@ -120,13 +121,13 @@ def sync_slots(printer_id, boxes):
                     continue
                 conn.execute(text(
                     "UPDATE filament_slots SET filament_type=:ft, color=:color, "
-                    "color_hex=CASE WHEN :ft='empty' THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
+                    "color_hex=CASE WHEN :empty=1 THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
                     "ELSE COALESCE(:hex,color_hex) END, "
                     "reported_type=:label, reported_color_hex=:hex, edited_at=NULL "
                     "WHERE printer_id=:pid AND slot_number=:sn "
                     # Decided again inside the write: a hand save that commits between the read
                     # above and this statement is kept unless the report really changed.
-                    "AND (edited_at IS NULL OR :ft='empty' OR reported_type IS NULL OR reported_type<>:label "
+                    "AND (edited_at IS NULL OR :empty=1 OR reported_type IS NULL OR reported_type<>:label "
                     "OR COALESCE(reported_color_hex,'')<>COALESCE(:hex,''))"), params)
             else:
                 slot_table = table('filament_slots', *(column(name) for name in
