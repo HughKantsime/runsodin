@@ -7943,6 +7943,7 @@
   "vis.no_models_uploaded_upload_onnx_models_to": "Nessun modello caricato. Carica modelli ONNX per attivare il rilevamento.",
   "vis.active": "Attivo",
   "vis.reported_readiness": "Disponibilità segnalata:",
+  "vis.standby_loads_when_detection_starts": "in attesa, verificato, si carica all’avvio del rilevamento",
   "vis.loaded_inference_not_yet_verified": "caricato, inferenza non ancora verificata",
   "vis.activate": "Attiva",
   "vis.ready": "pronta",

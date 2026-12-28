@@ -7943,6 +7943,7 @@
   "vis.no_models_uploaded_upload_onnx_models_to": "モデルがアップロードされていません。検出を有効にするには ONNX モデルをアップロードしてください。",
   "vis.active": "有効",
   "vis.reported_readiness": "報告された準備状況：",
+  "vis.standby_loads_when_detection_starts": "待機中、確認済み、検出開始時に読み込み",
   "vis.loaded_inference_not_yet_verified": "読み込み済み、推論は未検証",
   "vis.activate": "有効化",
   "vis.ready": "準備完了",

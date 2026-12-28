@@ -6,6 +6,7 @@ store PRINTING/PAUSED/IDLE/FINISHED. Vision monitoring, its detection gates and 
 fleet report must treat them alike (as the timelapse daemon does).
 """
 import pytest
+from unittest.mock import Mock
 from sqlalchemy import text
 
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
@@ -39,7 +40,7 @@ def test_vision_monitor_watches_printing_printers_of_every_protocol(fleet, monke
     monkeypatch.setattr(monitor, "engine", fleet.get_bind())
     monkeypatch.setattr(monitor, "PrinterVisionThread", Recorder)
     daemon = monitor.VisionMonitorDaemon.__new__(monitor.VisionMonitorDaemon)
-    daemon._engine, daemon._threads = None, {}
+    daemon._engine, daemon._threads = Mock(spec=monitor.VisionInferenceEngine), {}
     daemon._stopping = {}  # cert-fix-C: threads still exiting after a stop (see VisionMonitorDaemon.__init__)
     daemon._scan_printers()
     assert sorted(started) == [201, 202, 203, 204]  # printing on every protocol; paused/idle/error are not

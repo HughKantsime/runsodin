@@ -65,6 +65,7 @@ class VisionMonitorDaemon:
     def __init__(self):
         self._running = True
         self._engine = VisionInferenceEngine()
+        self._models_needed = False
         self._threads: Dict[int, PrinterVisionThread] = {}
         # Stopped threads that outlived THREAD_JOIN_TIMEOUT; their printer gets no new thread
         # until they exit, so re-enabling never runs two threads for one camera.
@@ -79,7 +80,7 @@ class VisionMonitorDaemon:
         signal.signal(signal.SIGTERM, self._signal_handler)
 
         # Initial model load
-        self._engine.reload_models()
+        self._engine.reload_models(needed=False)
 
         while self._running:
             try:
@@ -88,7 +89,7 @@ class VisionMonitorDaemon:
                 # Periodic model reload
                 now = time.time()
                 if now - self._last_model_reload > MODEL_RELOAD_INTERVAL:
-                    self._engine.reload_models()
+                    self._engine.reload_models(needed=getattr(self, '_models_needed', False))
                     self._last_model_reload = now
 
                 self._engine.publish_runtime_status()
@@ -279,6 +280,18 @@ class VisionMonitorDaemon:
                 self._stopping[pid] = thread
                 log.warning(f"Vision thread for printer {pid} did not exit within {THREAD_JOIN_TIMEOUT}s")
             log.info(f"Stopped vision thread for printer {pid}")
+
+        # A timed-out thread can exit even if its printer is never wanted again.
+        for pid, thread in list(self._stopping.items()):
+            if not thread.is_alive():
+                del self._stopping[pid]
+        needed = bool(wanted) or bool(self._threads) or bool(self._stopping)
+        if needed != getattr(self, '_models_needed', False):
+            self._models_needed = needed
+            self._engine.reload_models(needed=needed)
+            self._last_model_reload = time.time()
+            log.info("Vision models loaded for detection" if needed else
+                     "Vision models released; no printer needs detection")
 
         max_threads = self._max_threads()
         waiting = []

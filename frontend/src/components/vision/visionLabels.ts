@@ -34,6 +34,7 @@ export function reviewStatus(status: string, t: Translate) {
 
 export function modelReadiness(state: string | undefined, t: Translate) {
   switch (state) {
+    case 'standby': return t('vis.standby_loads_when_detection_starts')
     case 'loaded': return t('vis.loaded_inference_not_yet_verified')
     case 'ready': return t('vis.ready')
     case 'unavailable': return t('vis.unavailable')

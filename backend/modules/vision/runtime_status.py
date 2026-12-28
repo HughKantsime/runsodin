@@ -68,7 +68,7 @@ def read_status(directory, now=None):
         for kind, model in value['models'].items():
             if kind not in ('spaghetti','first_layer','detachment','build_plate_empty'):return None
             if (not isinstance(model,dict) or type(model.get('id')) is not int
-                or model.get('state') not in ('loaded','ready','unavailable')
+                or model.get('state') not in ('loaded','ready','standby','unavailable')
                 or not isinstance(model.get('fingerprint'),str)
                 or len(model['fingerprint']) not in (0,64)):return None
         return value
