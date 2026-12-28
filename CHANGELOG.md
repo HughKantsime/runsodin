@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - On PostgreSQL installs, the Anycubic (LAN) monitor now saves changes to a filament slot it already knows. The update failed with a database type error.
 - Elegoo Centauri Carbon 2 and Anycubic (LAN) monitors: they no longer restart, dropping their printer connections, when the database is briefly busy while they re-read their printer lists.
+- Alerts page: when the list cannot be loaded it now says so and offers Retry, instead of showing 'No alerts to show'. A failed 'Load more...' says so too.
 - Alerts: new alerts now appear in every list without reloading the page.
 - Timeline: the view no longer jumps back to the current time every 30 seconds while you are looking at another day.
 - Spoolman: a usage delivery that failed for a spool ODIN had added from a Bambu tag reading, or for a spool created on an old version, was listed under "Deliveries without a matching ODIN spool" instead of on the spool, so the spool had no badge and the delivery could not be retried from it.

@@ -1461,6 +1461,8 @@
   "alerts.types": "Tutti i tipi",
   "alerts.loading": "Caricamento avvisi...",
   "alerts.empty": "Nessun avviso da mostrare",
+  "alerts.load_failed": "Impossibile caricare gli avvisi.",
+  "alerts.more_failed": "Impossibile caricare altri avvisi. Riprova.",
   "alerts.more": "Carica altro...",
   "alerts.count_one": "{count} avviso",
   "alerts.count_other": "{count} avvisi",

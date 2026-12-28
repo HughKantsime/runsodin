@@ -170,6 +170,8 @@ export default function Alerts() {
     getNextPageParam: page => page.next,
     gcTime: 0,
     retry: false,
+    networkMode: 'always',
+    refetchOnReconnect: true,
     structuralSharing: shareAlertPages,
   })
   const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
@@ -212,11 +214,14 @@ export default function Alerts() {
   const [rejectReason, setRejectReason] = useState('')
   const [actionLoading, setActionLoading] = useState(null)
   const [dashboardLoading, setLoading] = useState(true)
+  const [dashboardFailed, setDashboardFailed] = useState<'first' | 'more' | null>(null)
   if (dashboard) tabs.push({ key: activeTab, label: t('nav.dashboard') })
   const [dashboardHasMore, setHasMore] = useState(false)
   const [offset, setOffset] = useState(0)
   const loading = dashboard ? dashboardLoading : list.isFetching
   const hasMore = dashboard ? dashboardHasMore : list.hasNextPage
+  const loadFailed = dashboard ? dashboardFailed === 'first' && alerts.length === 0 : list.isLoadingError
+  const moreFailed = dashboard ? dashboardFailed === 'more' : list.isFetchNextPageError && !list.isFetchingNextPage
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -236,6 +241,7 @@ export default function Alerts() {
     const generation = ++listGeneration.current
     try {
       setLoading(true)
+      setDashboardFailed(null)
       const newOffset = reset ? 0 : offset
       const params: AlertListParams = { limit: LIMIT, offset: newOffset }
 
@@ -257,6 +263,7 @@ export default function Alerts() {
       setHasMore(data.length === LIMIT)
     } catch (err: any) {
       console.error('Failed to load alerts:', err)
+      if (generation === listGeneration.current) setDashboardFailed(reset ? 'first' : 'more')
     } finally {
       if (generation === listGeneration.current) setLoading(false)
     }
@@ -659,6 +666,13 @@ export default function Alerts() {
       <div className="space-y-3" style={{ overflowAnchor: 'auto' }}>
         {loading && alerts.length === 0 ? (
           <PageState kind="loading" className="text-center py-12" style={{ color: 'var(--brand-text-muted)' }}>{t('alerts.loading')}</PageState>
+        ) : loadFailed ? (
+          <PageState kind="error" role={undefined} className="text-center py-12">
+            <p role="alert" className="mb-3">{t('alerts.load_failed')}</p>
+            <Button variant="secondary" onClick={() => dashboard ? loadDashboard(true) : list.refetch()}>
+              {t('common.retry')}
+            </Button>
+          </PageState>
         ) : alerts.length === 0 ? (
           <EmptyState
             icon={Bell}
@@ -745,6 +759,7 @@ export default function Alerts() {
 
       {hasMore && (
         <div className="text-center mt-6">
+          {moreFailed && <p role="alert" className="mb-2 text-sm">{t('alerts.more_failed')}</p>}
           <Button
             variant="secondary"
             onClick={() => dashboard ? loadDashboard(false) : loadMore()}

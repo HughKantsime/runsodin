@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
-import {afterEach,beforeEach,expect,test,vi} from 'vitest'
+import {afterEach,beforeEach,expect,onTestFinished,test,vi} from 'vitest'
 import {MemoryRouter} from 'react-router-dom'
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+import {onlineManager,QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import Alerts from './Alerts'
 import {alerts as api, fetchAPI, printers} from '../../api'
 import {getCurrentUser} from '../../permissions'
@@ -262,6 +262,94 @@ function changed() {
 function visibleHistory() {
   return screen.getAllByText(/^History \d+$/).map(el => el.textContent)
 }
+
+function showFilter(filter: string) {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=' + filter]}>
+    <Alerts />
+  </MemoryRouter></QueryClientProvider>)
+}
+
+test.each(['all', 'dashboard'])('%s retries a failed first load without showing an empty list', async filter => {
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(historyRows(1))
+  showFilter(filter)
+  expect(await screen.findByText('Alerts could not be loaded.')).toBeVisible()
+  expect(screen.queryByText('No alerts to show')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('History 1')).toBeVisible()
+  expect(screen.queryByText('Alerts could not be loaded.')).toBeNull()
+})
+
+test.each(['all', 'dashboard'])('%s keeps the first page and retries a failed Load more', async filter => {
+  const rows = historyRows(26)
+  vi.mocked(api.list).mockResolvedValueOnce(rows.slice(0, 25))
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(rows.slice(25))
+  showFilter(filter)
+  fireEvent.click(await screen.findByText('Load more...'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('More alerts could not be loaded. Try again.')
+  expect(visibleHistory()).toEqual(rows.slice(0, 25).map(a => a.title))
+  fireEvent.click(screen.getByRole('button', { name: 'Load more...' }))
+  await screen.findByText('History 1')
+  expect(visibleHistory()).toEqual(rows.map(a => a.title))
+  expect(screen.queryByText('More alerts could not be loaded. Try again.')).toBeNull()
+})
+
+test('an offline first load shows the failure instead of an empty list and refetches on reconnect', async () => {
+  const online = onlineManager.isOnline()
+  onTestFinished(() => onlineManager.setOnline(online))
+  onlineManager.setOnline(false)
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('offline'))
+  show()
+  expect(screen.queryByText('No alerts to show')).toBeNull()
+  expect(await screen.findByText('Alerts could not be loaded.')).toBeVisible()
+  expect(screen.queryByText('No alerts to show')).toBeNull()
+  onlineManager.setOnline(true)
+  expect(await screen.findByText(row.title)).toBeVisible()
+})
+
+test('an offline Load more shows the next page failure', async () => {
+  const online = onlineManager.isOnline()
+  onTestFinished(() => onlineManager.setOnline(online))
+  vi.mocked(api.list).mockResolvedValueOnce(historyRows(25)).mockRejectedValueOnce(new Error('offline'))
+  show()
+  const more = await screen.findByText('Load more...')
+  onlineManager.setOnline(false)
+  fireEvent.click(more)
+  expect(await screen.findByRole('alert')).toHaveTextContent('More alerts could not be loaded. Try again.')
+})
+
+test('retrying Load more clears the alert until another failure', async () => {
+  let failRetry: (error: Error) => void
+  vi.mocked(api.list).mockResolvedValueOnce(historyRows(25))
+    .mockRejectedValueOnce(new Error('page failed'))
+    .mockImplementationOnce(() => new Promise((_, reject) => { failRetry = reject }))
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  const message = 'More alerts could not be loaded. Try again.'
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  fireEvent.click(screen.getByText('Load more...'))
+  await waitFor(() => expect(screen.queryByText(message)).toBeNull())
+  await act(async () => failRetry(new Error('retry failed')))
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+})
+
+test.each(['classic', 'foundry'])('only the load failure message is announced in %s', async family => {
+  document.documentElement.dataset.themeFamily = family
+  onTestFinished(() => { delete document.documentElement.dataset.themeFamily })
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('load failed'))
+  show()
+  const message = await screen.findByText('Alerts could not be loaded.')
+  expect(screen.getByRole('alert')).toBe(message)
+  expect(screen.getByRole('button', { name: 'Retry' }).closest('[role="alert"]')).toBeNull()
+})
+
+test('a successful empty retry shows only the empty state', async () => {
+  vi.mocked(api.list).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No alerts to show')).toBeVisible()
+  expect(screen.queryByText(/alerts could not be loaded/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+})
 
 test.each(['all', 'critical', 'warning', 'info', 'dismissed'])('live arrivals on %s retain the loaded rows', async tab => {
   let records = historyRows(28)

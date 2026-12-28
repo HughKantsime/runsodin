@@ -1461,6 +1461,8 @@
   "alerts.types": "All types",
   "alerts.loading": "Loading alerts...",
   "alerts.empty": "No alerts to show",
+  "alerts.load_failed": "Alerts could not be loaded.",
+  "alerts.more_failed": "More alerts could not be loaded. Try again.",
   "alerts.more": "Load more...",
   "alerts.count_one": "{count} alerts",
   "alerts.count_other": "{count} alerts",
