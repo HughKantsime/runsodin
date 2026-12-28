@@ -573,6 +573,71 @@ def test_operator_resolves_only_reviewed_attempt_and_audits(operator, action, st
     assert client.post(url, json=body).status_code == 409
 
 
+@pytest.fixture
+def failed_tag_delivery(operator, queue_db, monkeypatch):
+    from core.filament_ledger import create_rfid_spool, record_manual_usage
+    from core.print_attempts import sqlalchemy_runner
+    from core.spoolman_settings import set_usage_reporting
+
+    monkeypatch.setattr(settings, "spoolman_url", "http://example.invalid")
+    set_usage_reporting(queue_db, "all")
+    queue_db.flush()
+    run = sqlalchemy_runner(queue_db)
+    spool_id = create_rfid_spool(run, filament_id=7099, qr_code="tag-roll", tag="tag-1",
+                                 tray_uuid=None, color_hex="FFFFFF", color_name="White", org_id=1)
+    run("UPDATE spools SET spoolman_spool_id=44,remaining_weight_g=100 WHERE id=:id", {"id": spool_id})
+    record_manual_usage(run, spool_id, 5)
+    delivery_id, nonce = run("""UPDATE filament_delivery_outbox SET state='failed',attempts=1
+        WHERE spool_id=:id RETURNING id,spool_birth_nonce""", {"id": spool_id}).one()
+    assert nonce is None
+    queue_db.commit()
+    return spool_id, delivery_id
+
+
+def test_tag_delivery_badge_and_assignment(operator, failed_tag_delivery):
+    client, actor, engine, wakes = operator
+    spool_id, delivery_id = failed_tag_delivery
+    url = "/spoolman/deliveries"
+    assert client.get(url).json()["spools"] == {"7099": 1, str(spool_id): 1}
+    actor["group_id"] = None
+    assert client.get(url + "/unassigned").json()["rows"] == []
+
+
+def test_tag_delivery_list(operator, failed_tag_delivery):
+    client, actor, engine, wakes = operator
+    spool_id, delivery_id = failed_tag_delivery
+    rows = client.get(f"/spoolman/deliveries/{spool_id}").json()["rows"]
+    assert [r["id"] for r in rows] == [delivery_id]
+
+
+def test_tag_delivery_retry(operator, failed_tag_delivery):
+    client, actor, engine, wakes = operator
+    spool_id, delivery_id = failed_tag_delivery
+    response = client.post(f"/spoolman/deliveries/{spool_id}/{delivery_id}",
+                           json=dict(action="retry", state="failed", attempts=1))
+    assert response.status_code == 200, response.text
+    assert wakes == [True]
+    with engine.connect() as c:
+        assert c.execute(text("SELECT state FROM filament_delivery_outbox WHERE id=:id"),
+                         {"id": delivery_id}).scalar_one() == "pending"
+
+
+@pytest.mark.parametrize("replacement", ["deleted", "different_nonce", "no_nonce"])
+def test_failed_delivery_stays_unassigned_after_delete(operator, replacement):
+    client, actor, engine, wakes = operator
+    with engine.begin() as c:
+        c.exec_driver_sql("DELETE FROM spools WHERE id=7101")
+        if replacement == "different_nonce":
+            _linked_spool(c, 7101, 1, 43, "c" * 32)
+        elif replacement == "no_nonce":
+            c.exec_driver_sql("""INSERT INTO spools(id,filament_id,org_id,spoolman_spool_id,status)
+                VALUES (7101,7099,1,43,'active')""")
+    url = "/spoolman/deliveries"
+    assert client.get(url).json()["spools"] == {"7099": 1}
+    actor["group_id"] = None
+    assert [r["id"] for r in client.get(url + "/unassigned").json()["rows"]] == ["other"]
+
+
 def test_orphaned_delivery_does_not_follow_reused_spool_id(operator):
     client, actor, engine, wakes = operator
     with engine.begin() as c:

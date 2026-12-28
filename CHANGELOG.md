@@ -50,6 +50,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Spoolman: a usage delivery that failed for a spool ODIN had added from a Bambu tag reading, or for a spool created on an old version, was listed under "Deliveries without a matching ODIN spool" instead of on the spool, so the spool had no badge and the delivery could not be retried from it.
 - Jobs: an administrator saw "This printer has an unresolved start" on every print that ODIN had started and that was printing normally. The note now shows only when a start really is unresolved.
 - Jobs, Spools and Profiles could leave out printers that are not active for up to 30 seconds after you opened Upload, Timeline or a camera view, and those screens could for the same time offer a printer that is not active. Each screen now always gets its own list.
 - The slot a print is feeding from no longer disappears from the printer card a few minutes into a print on Bambu printers that report it only when it changes (seen on the A1; the P1S reports the same way). When a printer does not report it, the card now says so instead of showing nothing.

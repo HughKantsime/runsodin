@@ -164,7 +164,7 @@ class DeliveryDecision(BaseModel):
     state: Literal["pending", "failed", "outcome_unknown"]
 
 
-_DELIVERY_OWNER = """s.id=d.spool_id AND s.economic_birth_nonce=d.spool_birth_nonce"""
+_DELIVERY_OWNER = """s.id=d.spool_id AND s.economic_birth_nonce IS NOT DISTINCT FROM d.spool_birth_nonce"""
 
 
 @router.get("/deliveries")
@@ -211,7 +211,7 @@ def _delivery_spool(db, user, spool_id, *, write=False):
 
 def _delivery_rows(db, server, spool_id=None, nonce=None):
     # Check the same lifetime that was authorized, even if the id has since been reused.
-    where = "s.id IS NULL" if spool_id is None else "s.id=:id AND s.economic_birth_nonce=:nonce"
+    where = "s.id IS NULL" if spool_id is None else "s.id=:id AND s.economic_birth_nonce IS NOT DISTINCT FROM :nonce"
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- where is one of two literals above, the other fragments are module constants; id and nonce are bound
     rows = db.execute(text(f"""SELECT d.id,d.spoolman_spool_id,d.grams_used,d.state,d.created_at,d.attempts,
         d.legacy,d.legacy_hold,d.upstream_used_before,d.server_id,
