@@ -94,6 +94,24 @@ def test_cursor_pages_use_response_precision_and_id_tiebreaker(alert_client, rev
     assert [a['id'] for a in client.get('/alerts', params=params).json()] == [812]
 
 
+def test_deleted_cursor_keeps_rows_with_mixed_timestamp_spellings(alert_client, review_db):
+    from modules.notifications.models import Alert
+    client, _ = alert_client
+    review_db.add(Alert(id=808, user_id=3, alert_type='system', severity='info',
+                        title='Cursor', created_at=datetime(2026, 10, 31, 12)))
+    review_db.execute(text("INSERT INTO alerts(id,user_id,alert_type,severity,title,created_at) "
+                           "VALUES (815,3,'system','info','Cursor','2026-10-31 12:00:00')"))
+    review_db.commit()
+    params = {'alert_type': 'system', 'limit': 1}
+    first, = client.get('/alerts', params=params).json()
+    expected = [808, 815] if review_db.get_bind().dialect.name == 'sqlite' else [815, 808]
+    assert first['id'] == expected[0]
+    review_db.query(Alert).filter_by(id=first['id']).delete()
+    review_db.commit()
+    params.update(before_created_at=first['created_at'], before_id=first['id'])
+    assert [a['id'] for a in client.get('/alerts', params=params).json()] == expected[1:]
+
+
 def test_cursor_requires_pair_and_plain_list(alert_client):
     client, _ = alert_client
     cursor = {'before_created_at': '2026-10-11T12:00:00', 'before_id': 701}

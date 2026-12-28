@@ -62,21 +62,41 @@ export function groupAlerts<T extends GroupableAlert>(
     buckets.push(fresh)
     open.set(key, fresh)
   }
-  // Chained windows slide at both ends. Carry the original window key through
-  // any surviving member. After a split only one fragment can inherit it.
-  const prior = new Map<number, AlertGroup<T>>()
+  // For each previous group, count surviving members in each fragment.
+  // In newest-first order, the last fragment to reach a tie holds the
+  // oldest surviving member among the tied fragments.
+  type Bucket = typeof buckets[number]
+  const byId = new Map<number, Bucket>()
+  for (const bucket of buckets) {
+    for (const alert of bucket.alerts) byId.set(alert.id, bucket)
+  }
+  const inherited = new Map<Bucket, string>()
   const reserved = new Set(previous.map(group => group.key))
   for (const group of previous) {
-    for (const a of group.alerts) prior.set(a.id, group)
+    const counts = new Map<Bucket, number>()
+    let heir: Bucket | undefined
+    let best = -1
+    const key = groupKey(group.newest)
+    for (const alert of group.alerts) {
+      const bucket = byId.get(alert.id)
+      if (!bucket || bucket.key !== key) continue
+      // A standalone row can inherit only if no group fragment survives.
+      const count = bucket.alerts.length === 1 ? 0 : (counts.get(bucket) ?? 0) + 1
+      counts.set(bucket, count)
+      if (count >= best) {
+        heir = bucket
+        best = count
+      }
+    }
+    if (heir && !inherited.has(heir)) inherited.set(heir, group.key)
   }
   const used = new Set<string>()
-  return buckets.map(({ key, alerts }) => {
+  return buckets.map(bucket => {
+    const { key, alerts } = bucket
     const newest = alerts[0]
     const oldest = alerts[alerts.length - 1]
     const start = Math.floor(Date.parse(oldest.created_at) / windowMs)
-    const previousGroup = alerts.map(a => prior.get(a.id)).find(group =>
-      group && !used.has(group.key) && groupKey(group.newest) === key)
-    let identity = previousGroup?.key
+    let identity = inherited.get(bucket)
     if (!identity) {
       identity = JSON.stringify([key, start])
       // A split can put the original window start in the other fragment.

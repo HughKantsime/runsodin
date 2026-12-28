@@ -132,10 +132,20 @@ test('a window key survives either end changing and belongs to only one fragment
     expect(remaining.map(g => g.key)).toEqual([original[0].key])
   }
   const split = groupAlerts(chain.filter(a => a.id !== 3), undefined, joined)
-  expect(split[0].key).toBe(original[0].key)
+  expect(split[1].oldest.id).toBe(joined[0].oldest.id)
+  expect(split[1].key).toBe(original[0].key)
   expect(split[1].key).not.toBe(split[0].key)
   const next = groupAlerts([mk(6, 23), ...chain.filter(a => a.id !== 3)], undefined, split)
   expect(next.map(g => g.key)).toEqual(split.map(g => g.key))
+  // New arrivals don't count as survivors. Once part of the prior group,
+  // the same member makes the newer fragment the larger one.
+  const larger = [mk(6, 23), ...chain]
+  const before = groupAlerts(larger, undefined, joined)
+  const after = groupAlerts(larger.filter(a => a.id !== 3), undefined, before)
+  expect(after[0].key).toBe(original[0].key)
+  const single = groupAlerts([first[0]], undefined, after)
+  expect(single[0].key).toBe(original[0].key)
+  expect(groupAlerts([first[0]], undefined, single)[0].key).toBe(single[0].key)
 })
 
 test('removing a bridge splits a chain into independently expandable groups', async () => {
@@ -178,27 +188,62 @@ test('Reject expands a long title only on opening the form', async () => {
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 
-test.each(['read', 'dismiss'])('group %s waits for refresh and never resends successful members after a failure', async action => {
+test.each(['read', 'dismiss'])('group %s blocks duplicate submissions during the loop and never resends successful members after a failed refresh', async action => {
   const read = action === 'read'
   const call = read ? api.markRead : api.dismiss
   const label = (count: number) => read ? 'Mark ' + count + ' alerts read' : 'Dismiss ' + count + ' alerts'
   let fail: (err: Error) => void
   vi.mocked(api.list).mockResolvedValueOnce(trio() as any)
     .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
-  vi.mocked(call).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error())
+  let release: () => void
+  vi.mocked(call).mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error())
   show()
   const button = await screen.findByRole('button', { name: label(3) })
   fireEvent.click(button)
+  expect(button).toBeDisabled()
   fireEvent.click(button)
+  expect(call).toHaveBeenCalledTimes(1)
+  await act(async () => release())
   const retry = await screen.findByRole('button', { name: label(2) })
-  expect(retry).toBeDisabled()
-  fireEvent.click(retry)
+  expect(retry).toBeEnabled()
   await act(async () => fail(new Error('Offline')))
+  expect(retry).toBeEnabled()
+  expect(call).toHaveBeenCalledTimes(3)
+  vi.mocked(call).mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  fireEvent.click(retry)
   expect(retry).toBeDisabled()
   fireEvent.click(retry)
-  expect(call).toHaveBeenCalledTimes(3)
   await refresh(read ? [mk(3, 12, { is_read: true }), ...trio().slice(1)] : trio().slice(1))
-  await waitFor(() => expect(screen.getByRole('button', { name: label(2) })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: label(2) }))
+  expect(retry).toBeDisabled()
+  fireEvent.click(retry)
+  expect(call).toHaveBeenCalledTimes(4)
+  await act(async () => release())
   await waitFor(() => expect(vi.mocked(call).mock.calls.map(([id]) => id)).toEqual([3, 2, 1, 2, 1]))
+})
+
+test.each([1, 2, 3])('the older, larger or tied fragment retains expansion against %i newer members', async count => {
+  const chain = [mk(6, 23), mk(5, 22), mk(4, 21)].slice(-count)
+    .concat(mk(3, 12), mk(2, 2), mk(1, 1), mk(0, 0, { message: 'Oldest member' }))
+  vi.mocked(api.list).mockResolvedValue(chain as any)
+  show()
+  const toggle = await screen.findByRole('button', { name: 'Show ' + chain.length + ' alerts' })
+  fireEvent.click(toggle)
+  await refresh(chain.filter(a => a.id !== 3))
+  expect(await screen.findByRole('button', { name: 'Hide 3 alerts' })).toBe(toggle)
+  expect(screen.getByText('Oldest member')).toBeVisible()
+  if (count > 1) expect(screen.getByRole('button', { name: 'Show ' + count + ' alerts' })).toBeVisible()
+})
+
+test('group actions recover after an unrelated failed refresh', async () => {
+  const client = new QueryClient()
+  vi.mocked(api.list).mockResolvedValueOnce(trio() as any).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([])
+  render(<QueryClientProvider client={client}><MemoryRouter><Alerts /></MemoryRouter></QueryClientProvider>)
+  const button = await screen.findByRole('button', { name: 'Dismiss 3 alerts' })
+  await act(async () => { window.dispatchEvent(new Event('odin:alerts-changed')) })
+  await waitFor(() => expect(client.getQueryCache().find({ queryKey: ['alerts', 'list'], exact: false })?.state.status).toBe('error'))
+  expect(button).toBeEnabled()
+  fireEvent.click(button)
+  await waitFor(() => expect(api.dismiss).toHaveBeenCalledTimes(3))
 })

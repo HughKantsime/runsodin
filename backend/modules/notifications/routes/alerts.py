@@ -149,14 +149,16 @@ async def list_alerts(
         if db.get_bind().dialect.name == "sqlite" and not before_created_at.microsecond:
             # SQLite sorts CURRENT_TIMESTAMP and the ORM's .000000 differently
             # even though they serialize identically. Use the stored spelling in
-            # this SELECT. If the row was deleted, treat both as the same second.
+            # this SELECT. With a deleted cursor, assume .000000 so a bare
+            # second can repeat but is never skipped, even with a higher id.
             second = before_created_at.isoformat(" ", timespec="seconds")
             same = or_(same, Alert.created_at == second)
             stored = db.query(Alert.created_at).filter(
                 Alert.user_id == current_user["id"], Alert.id == before_id, same,
             ).correlate(None).scalar_subquery()
-            earlier = Alert.created_at < func.coalesce(stored, second)
-            same = same & (Alert.created_at == func.coalesce(stored, Alert.created_at))
+            boundary = func.coalesce(stored, before_created_at)
+            earlier = Alert.created_at < boundary
+            same = Alert.created_at == boundary
         query = query.filter(or_(earlier, same & (Alert.id < before_id)))
 
     if severity:

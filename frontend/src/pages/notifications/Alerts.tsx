@@ -8,7 +8,7 @@ import CompletionSummary from '../../components/jobs/CompletionSummary'
 import type { CompletionSummary as Summary } from '../../api/jobCompletion'
 import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery, useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
+import { useQuery, useInfiniteQuery, useQueryClient, replaceEqualDeep, type InfiniteData } from '@tanstack/react-query'
 import { alertTypeIcons } from '../../components/notifications/alertTypeIcons'
 import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -27,6 +27,19 @@ import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unava
 const LIMIT = 25
 type Cursor = Pick<AlertListParams, 'before_created_at' | 'before_id'>
 type AlertPage = { rows: Alert[]; next?: Cursor }
+
+type AlertList = InfiniteData<AlertPage, Cursor>
+
+function shareAlertPages(previous: unknown, incoming: unknown) {
+  const cached = previous as AlertList | undefined
+  const next = incoming as AlertList
+  // fetchNextPage appends to a snapshot. Keep edits made to earlier pages
+  // while the request was pending, even if the following refresh fails.
+  if (cached && next.pages.length === cached.pages.length + 1) {
+    return { ...next, pages: [...cached.pages, next.pages[next.pages.length - 1]] }
+  }
+  return replaceEqualDeep(previous, incoming)
+}
 
 async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor): Promise<AlertPage> {
   const params: AlertListParams = { limit: LIMIT, offset: 0, ...cursor }
@@ -154,9 +167,7 @@ export default function Alerts() {
     getNextPageParam: page => page.next,
     gcTime: 0,
     retry: false,
-    placeholderData: (previous, query) => query?.queryKey[4] === user?.id && previous
-      ? { pages: previous.pages.slice(0, 1), pageParams: previous.pageParams.slice(0, 1) }
-      : undefined,
+    structuralSharing: shareAlertPages,
   })
   const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
   const deletedIds = useRef(new Set<number>())
@@ -189,7 +200,7 @@ export default function Alerts() {
   const [dashboardHasMore, setHasMore] = useState(false)
   const [offset, setOffset] = useState(0)
   const loading = dashboard ? dashboardLoading : list.isFetching
-  const hasMore = dashboard ? dashboardHasMore : !list.isPlaceholderData && list.hasNextPage
+  const hasMore = dashboard ? dashboardHasMore : list.hasNextPage
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -235,40 +246,72 @@ export default function Alerts() {
     }
   }
 
+  const stale = useRef<{ key: typeof queryKey } | null>(null)
+  const loadingMore = useRef<typeof queryKey | null>(null)
+  const flush = useCallback(async () => {
+    const mark = stale.current
+    if (mark?.key !== queryKey || loadingMore.current === queryKey) return
+    const filters = { queryKey, exact: true }
+    const state = client.getQueryState(queryKey)
+    // Without data, invalidation alone joins the old first request.
+    if (!state?.data && state?.fetchStatus === 'fetching') {
+      await client.cancelQueries(filters)
+      if (mark !== stale.current) return
+    }
+    try {
+      await client.invalidateQueries(filters, { throwOnError: true })
+      const result = client.getQueryState(queryKey)
+      if (mark === stale.current && result?.status === 'success' && !result.isInvalidated) stale.current = null
+    } catch { /* Keep the mark for the next event or page completion. */ }
+  }, [client, queryKey])
+
+  const loadMore = async () => {
+    // An event can arrive before isFetchingNextPage reaches the next render.
+    loadingMore.current = queryKey
+    try {
+      await list.fetchNextPage()
+    } finally {
+      if (loadingMore.current === queryKey) {
+        loadingMore.current = null
+        void flush()
+      }
+    }
+  }
+
   useEffect(() => {
     const refresh = () => {
       if (dashboard) void loadDashboard(true)
-      else void client.invalidateQueries({ queryKey, exact: true })
+      else {
+        stale.current = { key: queryKey }
+        void flush()
+      }
     }
     if (dashboard) refresh()
     window.addEventListener('odin:alerts-changed', refresh)
     return () => window.removeEventListener('odin:alerts-changed', refresh)
-  }, [client, queryKey, dashboard])
+  }, [flush, queryKey, dashboard])
 
   const applyChange = (action: 'read' | 'dismiss' | 'delete', ids?: number[]) => {
     const changed = new Set(ids)
-    const remove = action !== 'read' || activeTab === 'unread'
-    const update = (rows: Alert[]) => remove
-      ? rows.filter(a => ids !== undefined && !changed.has(a.id))
-      : rows.map(a => !ids || changed.has(a.id) ? { ...a, is_read: true } : a)
-    if (dashboard) {
-      if (remove) {
-        setDashboardAlerts(update)
-        setOffset(prev => Math.max(0, prev - changed.size))
-      }
-    } else {
-      const state = client.getQueryState(queryKey)
-      client.setQueryData<InfiniteData<AlertPage, Cursor>>(queryKey, data => {
-        if (!data) return data
-        const pages = data.pages.map(page => ({ ...page, rows: update(page.rows) }))
-        const next = pages[pages.length - 1]?.next
-        // Invalidation replaces a pending fetchNextPage. Include its requested
-        // page in the depth React Query will refetch from the new boundaries.
-        if (next && state?.fetchStatus === 'fetching' && state.fetchMeta?.fetchMore?.direction === 'forward') {
-          return { pages: [...pages, { rows: [] }], pageParams: [...data.pageParams, next] }
-        }
-        return { ...data, pages }
-      })
+    if (dashboard && action !== 'read') {
+      setDashboardAlerts(rows => rows.filter(a => !changed.has(a.id)))
+      setOffset(prev => Math.max(0, prev - changed.size))
+    }
+    // The tab on screen may have changed since the mutation started.
+    const lists = client.getQueryCache().findAll({
+      queryKey: ['alerts', 'list'],
+      predicate: query => query.queryKey[4] === user?.id,
+    })
+    for (const { queryKey: key } of lists) {
+      const tab = key[2]
+      if (action === 'dismiss' && tab === 'dismissed') continue
+      const remove = action !== 'read' || tab === 'unread'
+      const update = (rows: Alert[]) => remove
+        ? rows.filter(a => ids !== undefined && !changed.has(a.id))
+        : rows.map(a => !ids || changed.has(a.id) ? { ...a, is_read: true } : a)
+      client.setQueryData<AlertList>(key, data => data && ({
+        ...data, pages: data.pages.map(page => ({ ...page, rows: update(page.rows) })),
+      }))
     }
     window.dispatchEvent(new Event('odin:alerts-changed'))
   }
@@ -402,9 +445,6 @@ export default function Alerts() {
     action: 'read' | 'dismiss',
   ) => {
     if (groupBusyRef.current) return
-    // The query state changes synchronously, before React renders disabled buttons.
-    const state = client.getQueryState(queryKey)
-    if (!dashboard && (state?.fetchStatus === 'fetching' || list.isRefetchError)) return
     groupBusyRef.current = true
     setGroupBusy(true)
     try {
@@ -611,7 +651,7 @@ export default function Alerts() {
                   group={group}
                   icon={<GroupIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[group.newest.severity] || 'text-green-500'}`} />}
                   borderClass={groupSev.bg}
-                  busy={groupBusy || (!dashboard && (list.isFetching || list.isRefetchError || list.isPlaceholderData))}
+                  busy={groupBusy}
                   onMarkRead={handleGroupMarkRead}
                   onDismiss={handleGroupDismiss}
                   renderActions={renderActions}
@@ -675,7 +715,7 @@ export default function Alerts() {
         <div className="text-center mt-6">
           <Button
             variant="secondary"
-            onClick={() => dashboard ? loadDashboard(false) : list.fetchNextPage()}
+            onClick={() => dashboard ? loadDashboard(false) : loadMore()}
             loading={loading}
           >
             {t('alerts.more')}
