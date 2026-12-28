@@ -2,11 +2,9 @@
 import json
 import logging
 import math
-import sqlite3
 import uuid
 from datetime import datetime
 
-import psycopg
 from sqlalchemy import String, cast, func
 from sqlalchemy.exc import IntegrityError
 
@@ -231,7 +229,7 @@ def raw_audit(conn, action, details):
         save_binding(qmark_runner(conn), details, *row)
 
 
-def _create_tag_spool(executor, run, *, filament_id, qr_code, tag, tray_uuid, color_hex, color_name, org_id):
+def _create_tag_spool(executor, run, integrity_error, *, filament_id, qr_code, tag, tray_uuid, color_hex, color_name, org_id):
     from core.economic_source_creation import SourceCreationError, _create_spool
 
     # The roll is physically in the printer, so the printer's owner owns the roll.
@@ -243,7 +241,7 @@ def _create_tag_spool(executor, run, *, filament_id, qr_code, tag, tray_uuid, co
         try:
             created = _create_spool(executor, values, owner_org_id=org_id, global_authority=org_id is None)
             break
-        except (IntegrityError, sqlite3.IntegrityError, psycopg.IntegrityError):
+        except integrity_error:
             # The factory rolled back its savepoint. Only retry a taken QR code.
             if run('SELECT id FROM spools WHERE qr_code=:qr', {'qr': values['qr_code']}).fetchone() is None:
                 raise
@@ -266,7 +264,7 @@ def create_raw_spool(conn, org, tray):
         library = conn.execute("INSERT INTO filament_library(brand,name,material,color_hex) VALUES('Bambu Lab',?,?,?) RETURNING id", (line, material, reported_color(tray))).fetchone()
         from core.inventory_events import raw_change
         raw_change("filament", library[0], None, "created", ["brand", "name", "material", "color_hex"])
-    return _create_tag_spool(conn, qmark_runner(conn), filament_id=library[0],
+    return _create_tag_spool(conn, qmark_runner(conn), conn.IntegrityError, filament_id=library[0],
         qr_code='SPL-' + uuid.uuid4().hex[:8].upper(), tag=identity(tray.get('tag_uid')),
         tray_uuid=identity(tray.get('tray_uuid')), color_hex=reported_color(tray),
         color_name=color_name(tray), org_id=org)
@@ -327,7 +325,7 @@ def ams_measurement(model, machine_type, percent, initial, slot_number):
 
 def create_session_spool(db, **values):
     from modules.inventory.change_events import stage
-    spool_id = _create_tag_spool(db, sqlalchemy_runner(db), **values)
+    spool_id = _create_tag_spool(db, sqlalchemy_runner(db), IntegrityError, **values)
     fields = ["rfid_tag" if key == "tag" else key for key in values]
     stage(db, "spool", spool_id, values["org_id"], "created", fields)
     return spool_id
