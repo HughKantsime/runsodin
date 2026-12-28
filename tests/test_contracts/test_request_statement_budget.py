@@ -15,8 +15,11 @@ BUDGETS = {
     "GET /api/jobs?limit=50": 7,
     "GET /api/permissions": 4,
     "GET /api/quotas": 5,
-    "POST /api/jobs": 64,
-    "POST /api/jobs/{id}/approve": 47,
+    # +1 each since B287: the alert publish helper attaches the live-page forwarder itself, so this
+    # harness (which runs without the app lifespan) now counts the one ws_events insert per alert
+    # that the running API has always made through its lifespan subscription.
+    "POST /api/jobs": 65,
+    "POST /api/jobs/{id}/approve": 48,
 }
 
 
