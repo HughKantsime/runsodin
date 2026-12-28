@@ -29,21 +29,23 @@ ANYCUBIC_LAN = _monitor("anycubic_lan_monitor", "Anycubic LAN", "anycubic_lan", 
 
 
 def printer_inventories(read, shutdown, log):
-    """Yield the startup list, then only successful refreshes for unlocked monitors."""
+    """Yield the last successful list each cycle so monitors can still check thread health."""
     import sqlite3
     from sqlalchemy.exc import DBAPIError
 
-    yield read()
+    inventory = read()
+    yield inventory
     failed = False
     while not shutdown.wait(10):
         try:
             inventory = read()
-        except (DBAPIError, sqlite3.OperationalError):
+        except (DBAPIError, sqlite3.OperationalError) as exc:
             if not failed:
-                log.warning("Could not read the printer list from the database. Keeping current connections.")
+                log.warning("Could not read the printer list from the database (%s). "
+                            "Keeping current connections.", type(exc).__name__)
                 failed = True
-            continue
-        if failed:
-            log.info("The printer list is available again.")
-            failed = False
+        else:
+            if failed:
+                log.info("The printer list is available again.")
+                failed = False
         yield inventory
