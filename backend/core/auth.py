@@ -29,7 +29,8 @@ class _BcryptVersionProbeFilter(logging.Filter):
         # B289: suppress Passlib's harmless library version probe and pass every other record.
         return not (
             record.name == "passlib.handlers.bcrypt"
-            and record.getMessage().startswith("(trapped) error reading bcrypt version")
+            and isinstance(record.msg, str)
+            and record.msg.startswith("(trapped) error reading bcrypt version")
         )
 
 

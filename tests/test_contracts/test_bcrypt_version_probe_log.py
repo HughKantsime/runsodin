@@ -23,8 +23,8 @@ if not pwd_context.verify(sample, pwd_context.hash(sample)):
             cwd=Path(__file__).resolve().parents[2] / "backend",
             capture_output=True,
             text=True,
-            check=True,
         )
+    assert result.returncode == 0, result.stderr
     output = result.stderr + caplog.text
     assert "error reading bcrypt version" not in output
     assert "__about__" not in output
@@ -43,3 +43,9 @@ def test_same_warning_on_another_logger_is_emitted(caplog):
     with caplog.at_level(logging.WARNING):
         logger.warning(message)
     assert (logger.name, logging.WARNING, message) in caplog.record_tuples
+    # The installed filter itself must pass the same message under another logger name,
+    # and must not format a record to decide (a record with bad arguments must not raise here).
+    probe = core.auth._BcryptVersionProbeFilter()
+    assert probe.filter(logging.LogRecord(logger.name, logging.WARNING, __file__, 0, message, None, None)) is True
+    assert probe.filter(logging.LogRecord("passlib.handlers.bcrypt", logging.WARNING, __file__, 0, message, None, None)) is False
+    assert probe.filter(logging.LogRecord("passlib.handlers.bcrypt", logging.WARNING, __file__, 0, "x %d", ("abc",), None)) is True
