@@ -373,8 +373,12 @@ class MQTTMonitorDaemon:
         from core.printer_display_facts import ATTENTION_PREFIX
         try:
             with engine.begin() as conn:
-                conn.execute(text("UPDATE printers SET gcode_state='OFFLINE',print_stage='Offline' WHERE id=:pid"), {"pid": printer_id})
-                conn.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": f"{ATTENTION_PREFIX}{printer_id}"})
+                params = {"pid": printer_id, "key": f"{ATTENTION_PREFIX}{printer_id}"}
+                state = conn.execute(text("SELECT gcode_state,print_stage FROM printers WHERE id=:pid"), params).first()
+                if state is not None and state != ('OFFLINE', 'Offline'):
+                    conn.execute(text("UPDATE printers SET gcode_state='OFFLINE',print_stage='Offline' WHERE id=:pid"), params)
+                if conn.execute(text("SELECT 1 FROM system_config WHERE key=:key"), params).first():
+                    conn.execute(text("DELETE FROM system_config WHERE key=:key"), params)
         except Exception:
             log.warning("Offline state persistence failed; retry on next connection check")
 

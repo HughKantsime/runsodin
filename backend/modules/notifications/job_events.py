@@ -459,6 +459,9 @@ def job_cancelled(
         retire_observed_terminal(core_db.engine,printer_id=printer_id,print_job_id=print_job_id)
 
 
+_last_committed_progress = {}  # print_job_id -> (percent, minutes, layer)
+
+
 def update_job_progress(
     print_job_id: int,
     progress_percent: int = None,
@@ -466,6 +469,10 @@ def update_job_progress(
     current_layer: int = None,
 ):
     """Update progress for an active print job."""
+    values = (progress_percent, remaining_minutes, current_layer)
+    if _last_committed_progress.get(print_job_id) == values:
+        return
+
     updates = []
     params = []
 
@@ -493,6 +500,9 @@ def update_job_progress(
                 params
             )
             conn.commit()
+            _last_committed_progress[print_job_id] = values
+            if len(_last_committed_progress) > 256:
+                _last_committed_progress.clear()
     except Exception as e:
         log.error(f"Failed to update job progress for {print_job_id}: {e}")
 

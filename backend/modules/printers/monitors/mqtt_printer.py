@@ -99,6 +99,7 @@ class PrinterMonitor:
         self._current_job_id: Optional[int] = None
         self._linked_job_id: Optional[int] = None  # Linked scheduled job from jobs table
         self._last_progress_update: float = 0
+        self._last_committed_progress = None
         self._camera_discovered: bool = False
         self._lock = Lock()
         self._status_received = Event()
@@ -900,6 +901,11 @@ class PrinterMonitor:
         if progress is None and remaining is None and current_layer is None:
             return
 
+        values = (progress, remaining, current_layer, self._current_job_id)
+        if values == self._last_committed_progress:
+            self._last_progress_update = time.time()
+            return
+
         try:
             with get_db() as conn:
                 cur = conn.cursor()
@@ -907,9 +913,10 @@ class PrinterMonitor:
                     "UPDATE print_jobs SET progress_percent = COALESCE(?, progress_percent), "
                     "remaining_minutes = COALESCE(?, remaining_minutes), "
                     "current_layer = COALESCE(?, current_layer) WHERE id = ?",
-                    (progress, remaining, current_layer, self._current_job_id)
+                    values
                 )
                 conn.commit()
+                self._last_committed_progress = values
             self._last_progress_update = time.time()
         except Exception:
             log.error("Printer progress persistence failed; will retry")
