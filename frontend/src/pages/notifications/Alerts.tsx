@@ -9,8 +9,7 @@ import type { CompletionSummary as Summary } from '../../api/jobCompletion'
 import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  useQuery, useInfiniteQuery, infiniteQueryOptions, InfiniteQueryObserver,
-  useQueryClient, hashKey, replaceEqualDeep, type InfiniteData,
+  useQuery, useInfiniteQuery, useQueryClient, hashKey, replaceEqualDeep, type InfiniteData,
 } from '@tanstack/react-query'
 import { alertTypeIcons } from '../../components/notifications/alertTypeIcons'
 import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
@@ -44,14 +43,14 @@ function shareAlertPages(previous: unknown, incoming: unknown) {
   return replaceEqualDeep(previous, incoming)
 }
 
-async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor, signal?: AbortSignal): Promise<AlertPage> {
+async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor): Promise<AlertPage> {
   const params: AlertListParams = { limit: LIMIT, offset: 0, ...cursor }
   if (alertType) params.alert_type = alertType
   if (tab === 'unread') params.is_read = false
   else if (tab === 'dismissed') params.is_dismissed = true
   else if (tab === 'critical' || tab === 'warning' || tab === 'info') params.severity = tab
 
-  const rows = await (signal ? alertsApi.list(params, signal) : alertsApi.list(params))
+  const rows = await alertsApi.list(params)
   const last = rows[rows.length - 1]
   // Keep the server boundary even when an optimistic removal shortens the page.
   return { rows, next: rows.length === LIMIT ? { before_created_at: last.created_at, before_id: last.id } : undefined }
@@ -163,18 +162,16 @@ export default function Alerts() {
   const client = useQueryClient()
   const queryKey = useMemo(() => ['alerts', 'list', activeTab, alertType, user?.id] as const, [activeTab, alertType, user?.id])
   const keyHash = hashKey(queryKey)
-  const listOptions = infiniteQueryOptions({
+  const list = useInfiniteQuery({
     queryKey,
     enabled: !dashboard,
     initialPageParam: {} as Cursor,
-    queryFn: context => fetchAlertPage(activeTab, alertType, context.pageParam,
-      client.getQueryData(queryKey) ? undefined : context.signal),
+    queryFn: ({ pageParam }) => fetchAlertPage(activeTab, alertType, pageParam),
     getNextPageParam: page => page.next,
     gcTime: 0,
     retry: false,
     structuralSharing: shareAlertPages,
   })
-  const list = useInfiniteQuery(listOptions)
   const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
   const deletedIds = useRef(new Set<number>())
   const seen = new Set<number>(deletedIds.current)
@@ -286,13 +283,9 @@ export default function Alerts() {
   const loadMore = async () => {
     // An event can arrive before isFetchingNextPage reaches the next render.
     loadingMore.current = keyHash
-    // Consuming the first load's signal makes React Query cancel even a later
-    // page when its last observer leaves. Keep this page observed across tab changes.
-    const release = new InfiniteQueryObserver(client, { ...listOptions, enabled: false }).subscribe(() => {})
     try {
       await list.fetchNextPage()
     } finally {
-      release()
       if (loadingMore.current === keyHash) {
         loadingMore.current = null
         void flush()

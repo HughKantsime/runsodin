@@ -10,7 +10,11 @@ import toast from 'react-hot-toast'
 vi.mock('../../api',()=>({alerts:{unreadCount:vi.fn(async()=>({unread_count:1})),list:vi.fn(),remove:vi.fn(),markRead:vi.fn(),markAllRead:vi.fn(),dismiss:vi.fn()},fetchAPI:vi.fn(async()=>({user_digest:null})),approveJob:vi.fn(),rejectJob:vi.fn(),printers:{list:vi.fn()}}))
 vi.mock('../../permissions',()=>({getCurrentUser:vi.fn()}))
 const row={id:701,title:'Synthetic retained alert',message:'Synthetic details',severity:'info',alert_type:'print_complete',is_read:false,created_at:'2026-10-11T12:00:00'}
-function show(){render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter><Alerts/></MemoryRouter></QueryClientProvider>)}
+function show() {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+  render(<QueryClientProvider client={client}><MemoryRouter><Alerts/></MemoryRouter></QueryClientProvider>)
+  return client
+}
 beforeEach(()=>{vi.mocked(api.list).mockResolvedValue([row] as any);vi.mocked(getCurrentUser).mockReturnValue({username:'Synthetic operator',role:'operator'});vi.mocked(api.remove).mockResolvedValue({status:"ok",alert_id:701})})
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.mocked(api.list).mockReset();vi.mocked(api.markRead).mockReset()})
 test.each(['printer_error', 'PRINTER_ERROR'])('shows the server’s %s alert in the list', async (alertType) => {
@@ -158,7 +162,7 @@ test.each(['classic', 'foundry', 'fjord'])('filters printer offline alerts in %s
    const select = screen.getByRole('combobox', { name: 'Alert type' })
    expect(screen.getByRole('option', { name: 'Printer offline' })).toBeInTheDocument()
    fireEvent.change(select, {target: {value:'printer_offline'}})
-   await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({limit:25, offset:0, alert_type:'printer_offline'}, expect.any(AbortSignal)))
+   await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({limit:25, offset:0, alert_type:'printer_offline'}))
  } finally {
    delete document.documentElement.dataset.themeFamily
  }
@@ -300,10 +304,12 @@ test('an event after returning to All preserves its pending Load more', async ()
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     .mockResolvedValueOnce([row] as Alert[])
     .mockRejectedValueOnce(new Error('offline'))
-  show()
+  const client = show()
   fireEvent.click(await screen.findByText('Load more...'))
   fireEvent.click(screen.getByRole('button', { name: 'Warning' }))
   await screen.findByText(row.title)
+  const all = client.getQueryCache().find({ queryKey: ['alerts', 'list', 'all'], exact: false })
+  expect(all?.getObserversCount()).toBe(0)
   fireEvent.click(screen.getByRole('button', { name: 'All' }))
   await screen.findByText('History 30')
   expect(api.list).toHaveBeenCalledTimes(3)
@@ -429,17 +435,6 @@ test('an event during the first load replaces the pending snapshot', async () =>
   await act(async () => finish(historyRows(1)))
   await screen.findByText('History 2')
   expect(visibleHistory()).toEqual(['History 2', 'History 1'])
-})
-
-test('a replacement event aborts the abandoned first load', async () => {
-  vi.mocked(api.list).mockImplementationOnce(() => new Promise(() => {}))
-    .mockResolvedValueOnce(historyRows(1))
-  show()
-  const signal = vi.mocked(api.list).mock.calls[0][1]
-  expect(signal?.aborted).toBe(false)
-  changed()
-  await screen.findByText('History 1')
-  expect(signal?.aborted).toBe(true)
 })
 
 test('a loading tab shows no previous rows or live actions', async () => {
