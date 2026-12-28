@@ -16,8 +16,8 @@ import logging
 logging.basicConfig(level=logging.WARNING)
 from core.auth import pwd_context
 
-password = "made-up-bcrypt-probe-password"
-if not pwd_context.verify(password, pwd_context.hash(password)):
+sample = "made-up-bcrypt-probe-text"
+if not pwd_context.verify(sample, pwd_context.hash(sample)):
     raise SystemExit("Password verification failed")
 """],
             cwd=Path(__file__).resolve().parents[2] / "backend",
