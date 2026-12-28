@@ -105,14 +105,45 @@ def test_bed_rechecks_under_lock_then_skips_configured_bed(printer, monitor_sql)
         monitor_sql.clear()
         mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
         assert monitor_sql == ['SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?']
-    assert first[:3] == [monitor_sql[0], 'UPDATE printers SET id=id WHERE id=?', monitor_sql[0]]
-    assert first[3].startswith('SELECT details FROM audit_logs')
-    assert first[4].startswith('UPDATE printers SET bed_x_mm=')
+    assert first[1].startswith('SELECT details FROM audit_logs')
+    assert first[:6] == [monitor_sql[0], first[1], 'SAVEPOINT observed_bed',
+                         'UPDATE printers SET id=id WHERE id=?', monitor_sql[0], first[1]]
+    assert first[6].startswith('UPDATE printers SET bed_x_mm=')
+    assert first[7].startswith('INSERT INTO audit_logs')
+    assert first[8:] == ['RELEASE SAVEPOINT observed_bed']
     with printer.connect() as conn:
         assert conn.execute(text('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=9')).one() == (350, 320)
         details = conn.execute(text("SELECT CAST(details AS TEXT) FROM audit_logs WHERE entity_id=9 "
                                     "AND action='printer.observed_config_changed'")).scalar_one()
         assert json.loads(details) == {'field': 'bed_size', 'old': None, 'new': [350, 320]}
+
+
+def test_heartbeat_bed_savepoint_starts_with_lock(printer, monitor_sql, monkeypatch):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET model='H2D',machine_type='H2D' WHERE id=9"))
+    from tests.test_contracts.test_cert_A_harness import bind_engine
+    bind_engine(monkeypatch, printer)
+    monkeypatch.setattr('core.db_compat.IS_SQLITE', printer.dialect.name == 'sqlite')
+    monkeypatch.setattr(mqtt_printer, 'mqtt_republish', None)
+    monkeypatch.setattr(mqtt_printer, 'ws_push', lambda *args, **kwargs: None)
+    monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '127.0.0.1', 'fixture', '')
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'printer_type': 'H2D', 'gcode_state': 'IDLE'}}))
+    start = monitor_sql.index('SAVEPOINT observed_bed')
+    assert monitor_sql[start - 2].startswith('SELECT bed_x_mm,bed_y_mm')
+    assert monitor_sql[start - 1].startswith('SELECT details FROM audit_logs')
+    assert monitor_sql[start + 1] == 'UPDATE printers SET id=id WHERE id=?'
+
+
+def test_operator_cleared_bed_skips_lock_and_savepoint(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
+                          "VALUES('printer.updated','printer',9,:details)"),
+                     {'details': json.dumps({'fields_mean': 'changed', 'fields': ['bed_x_mm', 'bed_y_mm']})})
+    with db_utils.get_db() as conn:
+        mqtt_status.observe_bambu_bed(conn, 9, 'H2D', (350, 320))
+    assert len(monitor_sql) == 2
+    assert monitor_sql[0].startswith('SELECT bed_x_mm,bed_y_mm')
+    assert monitor_sql[1].startswith('SELECT details FROM audit_logs')
 
 
 def test_p3c_replacement_checks_model_under_lock(printer, monitor_sql):
@@ -123,9 +154,29 @@ def test_p3c_replacement_checks_model_under_lock(printer, monitor_sql):
         monitor_sql.clear()
         mqtt_status.replace_p3c_model(conn, 9, 'P1S')
         conn.commit()
-    assert monitor_sql[:2] == ['UPDATE printers SET id=id WHERE id=?', 'SELECT model FROM printers WHERE id=?']
+    read = 'SELECT model FROM printers WHERE id=?'
+    assert monitor_sql[:3] == [read, 'UPDATE printers SET id=id WHERE id=?', read]
     with printer.connect() as conn:
         assert conn.execute(text('SELECT model FROM printers WHERE id=9')).scalar_one() == 'P1S'
+
+
+def test_corrected_p3c_model_skips_lock(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET model='P1S' WHERE id=9"))
+    with db_utils.get_db() as conn:
+        mqtt_status.replace_p3c_model(conn, 9, 'P1S')
+    assert monitor_sql == ['SELECT model FROM printers WHERE id=?']
+
+
+def test_product_reply_locks_for_nozzles_after_skipping_corrected_model(printer, monitor_sql):
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE printers SET machine_type='A1 Mini',model='Bench 2' WHERE id=9"))
+    monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '127.0.0.1', 'fixture', '')
+    monitor._stored_models = ('P3C',)
+    monitor._on_product_name('Bambu Lab A1 mini', monitor._connection_generation)
+    read = next(i for i, sql in enumerate(monitor_sql) if sql.startswith('SELECT installed_nozzles'))
+    assert monitor_sql[read - 2:read] == ['SELECT model FROM printers WHERE id=?',
+                                         'UPDATE printers SET id=id WHERE id=?']
 
 
 def test_product_reply_merges_pending_nozzles_under_lock(printer, monitor_sql):
@@ -198,6 +249,40 @@ def test_progress_only_remembers_committed_values_per_job(printer, writes, monke
         assert not job_events._last_committed_progress
 
 
+@pytest.mark.parametrize('source', ['bambu', 'events'])
+def test_progress_rewrites_after_one_minute_since_commit(printer, writes, monkeypatch, source):
+    with printer.begin() as conn:
+        conn.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                          "VALUES(91,9,'running',CURRENT_TIMESTAMP)"))
+    now = 100
+    module = mqtt_printer if source == 'bambu' else job_events
+    monkeypatch.setattr(module, 'monotonic', lambda: now, raising=False)
+    monkeypatch.setattr(job_events, '_last_committed_progress', {})
+    monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '127.0.0.1', 'fixture', '')
+    monitor._current_job_id = 91
+    monitor._state = dict(mc_percent=10, mc_remaining_time=20, layer_num=3)
+
+    def report():
+        writes.clear()
+        if source == 'bambu':
+            monitor._update_progress()
+        else:
+            job_events.update_job_progress(91, 10, 20, 3)
+
+    report()
+    assert len(writes) == 1
+    with printer.begin() as conn:
+        conn.execute(text("UPDATE print_jobs SET progress_percent=0 WHERE id=91"))
+    now += 59
+    report()
+    assert writes == []
+    now += 2
+    report()
+    assert len(writes) == 1 and writes[0].startswith('UPDATE print_jobs')
+    with printer.connect() as conn:
+        assert conn.execute(text("SELECT progress_percent FROM print_jobs WHERE id=91")).scalar_one() == 10
+
+
 @pytest.mark.parametrize('source', ['bambu', 'anycubic'])
 def test_offline_rechecks_live_state_and_attention(printer, writes, source):
     if source == 'bambu':
@@ -219,20 +304,25 @@ def test_offline_rechecks_live_state_and_attention(printer, writes, source):
     offline()
     offline()
     assert writes == []
-    for state, stage in [('RUNNING', 'Offline'), ('OFFLINE', 'Printing')]:
-        with printer.begin() as conn:
-            conn.execute(text("UPDATE printers SET gcode_state=:state,print_stage=:stage WHERE id=9"),
-                         {'state': state, 'stage': stage})
-        offline()
-        assert len(writes) == 1 and writes[0].startswith('UPDATE printers')
     if source == 'bambu':
         params = {'key': f'{ATTENTION_PREFIX}9'}
         with printer.begin() as conn:
             conn.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'1')"), params)
         offline()
-        assert len(writes) == 1 and writes[0].startswith('DELETE FROM system_config')
+        assert len(writes) == 2 and writes[0].startswith('UPDATE printers')
+        assert writes[1].startswith('DELETE FROM system_config')
         with printer.connect() as conn:
             assert conn.execute(text("SELECT 1 FROM system_config WHERE key=:key"), params).first() is None
+    for state, stage in [('RUNNING', 'Offline'), ('OFFLINE', 'Printing')]:
+        with printer.begin() as conn:
+            conn.execute(text("UPDATE printers SET gcode_state=:state,print_stage=:stage WHERE id=9"),
+                         {'state': state, 'stage': stage})
+        offline()
+        assert writes[0].startswith('UPDATE printers')
+        if source == 'bambu':
+            assert len(writes) == 2 and writes[1].startswith('DELETE FROM system_config')
+        else:
+            assert len(writes) == 1
 
 
 def test_slot_repeats_preserve_edits_and_missing_colour(printer, writes):

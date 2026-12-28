@@ -17,6 +17,7 @@ sys.path.insert(0, os.environ.get('BACKEND_PATH', '/app/backend'))
 import json
 import logging
 import time
+from time import monotonic
 from urllib.parse import quote as urlquote
 from datetime import datetime, timezone
 from threading import Thread, Lock, Event
@@ -232,12 +233,12 @@ class PrinterMonitor:
                                 if temperatures[1] is not None:
                                     self._state['nozzle_target_temper'] = temperatures[1]
                     with get_db() as conn:
-                        changed = observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
+                        locked = observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
                         if override and override != 'P3C':
                             from modules.printers.monitors.mqtt_status import replace_p3c_model
-                            replace_p3c_model(conn, self.printer_id, override)
-                        elif not changed and (not rack or getattr(self, '_pending_installed_nozzles', None)
-                                              or getattr(self, '_pending_rack_filaments', None)):
+                            locked = replace_p3c_model(conn, self.printer_id, override) or locked
+                        if not locked and (not rack or getattr(self, '_pending_installed_nozzles', None)
+                                           or getattr(self, '_pending_rack_filaments', None)):
                             # persist merges pending observations with stored nozzles and rack slots.
                             lock_printer_identity(conn, self.printer_id)
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
@@ -906,7 +907,9 @@ class PrinterMonitor:
             return
 
         values = (progress, remaining, current_layer, self._current_job_id)
-        if values == self._last_committed_progress:
+        # Skips advance the throttle, but only a commit renews the cache.
+        cached = self._last_committed_progress
+        if cached and cached[0] == values and monotonic() - cached[1] < 60:
             self._last_progress_update = time.time()
             return
 
@@ -920,7 +923,7 @@ class PrinterMonitor:
                     values
                 )
                 conn.commit()
-                self._last_committed_progress = values
+                self._last_committed_progress = (values, monotonic())
             self._last_progress_update = time.time()
         except Exception:
             log.error("Printer progress persistence failed; will retry")

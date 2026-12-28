@@ -664,9 +664,7 @@ def handle_status(self, status, generation, runtime):
                             from modules.printers.printer_models import BAMBU_BEDS
                             if detected_type in BAMBU_BEDS:
                                 try:
-                                    conn.execute('SAVEPOINT observed_bed')
                                     observe_bambu_bed(conn, self.printer_id, detected_type, BAMBU_BEDS[detected_type])
-                                    conn.execute('RELEASE SAVEPOINT observed_bed')
                                 except Exception:
                                     # A failed SAVEPOINT can itself abort a PostgreSQL transaction.
                                     conn.rollback()
@@ -901,44 +899,54 @@ def handle_status(self, status, generation, runtime):
 
 def replace_p3c_model(conn, printer_id, replacement):
     from modules.printers.printer_models import rack_layout, RACK_LAYOUTS
-    # An unchanged machine type leaves the row unlocked. Protect the operator's name before reading it.
+
+    def is_p3c():
+        row = conn.execute('SELECT model FROM printers WHERE id=?', (printer_id,)).fetchone()
+        return row and rack_layout(row[0]) == RACK_LAYOUTS['P3C']
+
+    if not is_p3c():
+        return False
     lock_printer_identity(conn, printer_id)
-    row = conn.execute('SELECT model FROM printers WHERE id=?', (printer_id,)).fetchone()
-    if row and rack_layout(row[0]) == RACK_LAYOUTS['P3C']:
+    if is_p3c():
         observe_printer_identity(conn, printer_id, 'model', replacement)
+    return True  # The product reply can reuse this lock for nozzle persistence.
 
 
 def observe_bambu_bed(conn, printer_id, model, dims):
     import json
+    from core.display_json import display_object
+
     def candidate_bed():
         row = conn.execute('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=?', (printer_id,)).fetchone()
-        if row is not None:
-            bed = tuple(row)
-            if bed == (None, None) or (model in ('H2D', 'H2D Pro') and bed == (320, 320)):
-                return bed
+        if row is None:
+            return
+        bed = tuple(row)
+        if bed != (None, None) and not (model in ('H2D', 'H2D Pro') and bed == (320, 320)):
+            return
+        edits = conn.execute("SELECT details FROM audit_logs WHERE entity_type='printer' AND entity_id=? "
+                             "AND action='printer.updated'", (printer_id,))
+        for (details,) in edits:
+            audit = display_object(details)
+            if audit is None:
+                return
+            fields = audit.get('fields')
+            if not isinstance(fields, list) or not all(isinstance(f, str) for f in fields):
+                return
+            if audit.get('fields_mean') == 'changed' and (
+                    'bed_x_mm' in fields or 'bed_y_mm' in fields):
+                return
+        return bed
 
-    # Skip configured beds without a write. Recheck candidates under the printer lock before auditing.
+    # On SQLite a savepoint can start a transaction. Take the writer lock before reading inside it.
     if candidate_bed() is None:
         return
+    conn.execute('SAVEPOINT observed_bed')
     lock_printer_identity(conn, printer_id)
     old = candidate_bed()
-    if old is None:
-        return
-    before = None if old == (None, None) else list(old)
-    edits = conn.execute("SELECT details FROM audit_logs WHERE entity_type='printer' AND entity_id=? "
-                         "AND action='printer.updated'", (printer_id,))
-    from core.display_json import display_object
-    for (details,) in edits:
-        audit = display_object(details)
-        if audit is None:
-            return
-        fields = audit.get('fields')
-        if not isinstance(fields, list) or not all(isinstance(f, str) for f in fields):
-            return
-        if audit.get('fields_mean') == 'changed' and (
-                'bed_x_mm' in fields or 'bed_y_mm' in fields):
-            return
-    conn.execute('UPDATE printers SET bed_x_mm=?,bed_y_mm=? WHERE id=?', (*dims, printer_id))
-    conn.execute("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
-                 "VALUES('printer.observed_config_changed','printer',?,?)",
-                 (printer_id, json.dumps({'field': 'bed_size', 'old': before, 'new': dims})))
+    if old is not None:
+        before = None if old == (None, None) else list(old)
+        conn.execute('UPDATE printers SET bed_x_mm=?,bed_y_mm=? WHERE id=?', (*dims, printer_id))
+        conn.execute("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
+                     "VALUES('printer.observed_config_changed','printer',?,?)",
+                     (printer_id, json.dumps({'field': 'bed_size', 'old': before, 'new': dims})))
+    conn.execute('RELEASE SAVEPOINT observed_bed')

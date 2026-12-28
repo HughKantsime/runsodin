@@ -374,11 +374,13 @@ class MQTTMonitorDaemon:
         try:
             with engine.begin() as conn:
                 params = {"pid": printer_id, "key": f"{ATTENTION_PREFIX}{printer_id}"}
-                state = conn.execute(text("SELECT gcode_state,print_stage FROM printers WHERE id=:pid"), params).first()
-                if state is not None and state != ('OFFLINE', 'Offline'):
-                    conn.execute(text("UPDATE printers SET gcode_state='OFFLINE',print_stage='Offline' WHERE id=:pid"), params)
-                if conn.execute(text("SELECT 1 FROM system_config WHERE key=:key"), params).first():
-                    conn.execute(text("DELETE FROM system_config WHERE key=:key"), params)
+                state = conn.execute(text(
+                    "SELECT gcode_state,print_stage,EXISTS(SELECT 1 FROM system_config WHERE key=:key) "
+                    "FROM printers WHERE id=:pid"), params).first()
+                if state == ('OFFLINE', 'Offline', False):
+                    return
+                conn.execute(text("UPDATE printers SET gcode_state='OFFLINE',print_stage='Offline' WHERE id=:pid"), params)
+                conn.execute(text("DELETE FROM system_config WHERE key=:key"), params)
         except Exception:
             log.warning("Offline state persistence failed; retry on next connection check")
 
