@@ -31,6 +31,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Audit Log: records without a user now say 'No user recorded' instead of 'Unknown', with a note explaining what that means.
 - ITAR mode: when a license request is refused because the license server address points outside your network, the message now says so in plain words and no longer includes the address.
 - Vigil now pauses a print for a first-layer problem only when two camera pictures in a row show it. The alert still comes on the first picture.
 - A camera that ODIN can reach but that sends no picture now says so, instead of telling you to check the camera connection.

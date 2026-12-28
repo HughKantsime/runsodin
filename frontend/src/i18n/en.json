@@ -5632,6 +5632,8 @@
   "auditLogs.role_role": "role: {role}",
   "auditLogs.changed_value": "changed: {value}",
   "auditLogs.service_api_key": "Service API key",
+  "auditLogs.no_user_recorded": "No user recorded",
+  "auditLogs.no_user_recorded_note": "\"No user recorded\" means the record was written by ODIN itself, by a tool run on the server, by a request where nobody was signed in, or before ODIN stored who acted.",
   "auditLogs.hide_raw_record": "Hide raw record",
   "auditLogs.raw_record": "Raw record",
   "auditLogs.time": "Time",

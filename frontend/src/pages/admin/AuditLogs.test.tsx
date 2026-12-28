@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import AuditLogs from './AuditLogs'
@@ -44,8 +44,48 @@ test('server search shows a match outside the initially loaded page', async () =
 test('unknown actor is explicit and entity zero remains visible', async () => {
   show()
   await screen.findByText('create')
-  expect(screen.getAllByText('Unknown').length).toBeGreaterThan(0)
+  expect(screen.getAllByRole('row')[1].children[1]).toHaveTextContent('No user recorded')
   expect(screen.getByText('0')).toBeVisible()
+})
+
+const noUserNote = '"No user recorded" means the record was written by ODIN itself, by a tool run on the server, by a request where nobody was signed in, or before ODIN stored who acted.'
+
+test('the table explains missing users once and clears the note on a page with only named users and the service key', async () => {
+  api.list.mockImplementation(async ({ offset }) => ({
+    logs: offset === 0 ? [row, { ...row, id: 2 }] : [
+      { ...row, id: 51, username: 'Ada' },
+      { ...row, id: 52, auth_kind: 'legacy_global_api_key' },
+    ],
+    total: 52,
+  }))
+  show()
+  await screen.findAllByText('create')
+  expect(screen.getAllByRole('row')[1].children[1]).toHaveTextContent('No user recorded')
+  expect(screen.getByText(noUserNote)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(await screen.findByText('Ada')).toBeVisible()
+  expect(screen.getByText('Service API key')).toBeVisible()
+  expect(screen.queryByText(noUserNote)).not.toBeInTheDocument()
+})
+
+test('both compact card layouts label the User field and share one explanation', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(max-width: 639px)' }))
+  api.list.mockResolvedValue({ logs: [row, { ...row, id: 2, action: 'printer.created', entity_type: 'printer', details: { name: 'X1C' } }], total: 2 })
+  show()
+  const cards = await screen.findAllByTestId('row-card')
+  expect(cards).toHaveLength(2)
+  expect(within(cards[1]).getByText('Someone added printer X1C')).toBeVisible()
+  for (const card of cards) {
+    expect(within(card).getByText('User').nextElementSibling).toHaveTextContent('No user recorded')
+  }
+  expect(screen.getByText(noUserNote)).toBeVisible()
+})
+
+test('a missing IP stays Unknown when no user was recorded', async () => {
+  show()
+  const cells = within(await screen.findByRole('row', { name: /create/ })).getAllByRole('cell')
+  expect(cells[1]).toHaveTextContent('No user recorded')
+  expect(cells[cells.length - 1]).toHaveTextContent('Unknown')
 })
 
 test('failed history fetch is visible and Retry refetches', async () => {
@@ -109,7 +149,7 @@ test('recorded human actor and service key remain distinct from historical unkno
   show()
   expect(await screen.findByText('Recorded human')).toBeVisible()
   expect(screen.getByText('Service API key')).toBeVisible()
-  expect(screen.getAllByText('Unknown').length).toBeGreaterThan(0)
+  expect(screen.getAllByRole('row')[3].children[1]).toHaveTextContent('No user recorded')
 })
 
 
