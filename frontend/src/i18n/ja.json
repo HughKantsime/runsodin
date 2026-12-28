@@ -1859,6 +1859,7 @@
   "purchase.help": "実際の購入金額とフィラメントの正味重量を使ってください。スプールの既定値は購入の証明にはなりません。",
   "purchase.changed": "購入情報の閲覧対象が変わりました",
   "purchase.loading": "購入情報を読み込み中…",
+  "purchase.no_record": "このスプールは、ODINへの追加方法により、購入情報を記録できません。",
   "purchase.unavailable": "購入情報を取得できません",
   "purchase.retry": "購入情報の読み込みを再試行",
   "purchase.summary": "購入：{currency} {price} / {weight} g",

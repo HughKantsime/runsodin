@@ -59,6 +59,7 @@ function PurchaseEditor({ spool, owner }: { spool: Spool; owner: string }) {
   if (isError) return <div className="text-xs text-[var(--brand-text-muted)]"><p>{t('purchase.unavailable')}</p><button type="button" onClick={() => { if (currentAudience()) void refetch() }}>{t('purchase.retry')}</button></div>
   const unavailable = !evidence || evidence.state === 'unavailable'
   if (unavailable) return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.unavailable')}</p>
+  if (evidence.state === 'no_record') return <p className="text-xs text-[var(--brand-text-muted)]">{t('purchase.no_record')}</p>
   if (!evidence.can_write) return <p className="text-xs text-[var(--brand-text-muted)]">{evidence.state === 'recorded' ? t('purchase.summary', { currency: evidence.currency, price: evidence.price_decimal, weight: evidence.net_weight_g_decimal }) : t('purchase.unknown')}</p>
   const save = async (purchase: PurchaseInput | null) => {
     if (unavailable || !evidence.can_write || pending || needsReload || !currentAudience()) return

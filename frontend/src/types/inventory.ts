@@ -55,6 +55,7 @@ export interface PurchaseInput {
 }
 export type PurchaseEvidence =
   | { state: 'unavailable'; can_write: false }
+  | { state: 'no_record'; can_write: false }
   | { state: 'unknown'; can_write: boolean; revision: number }
   | { state: 'recorded'; can_write: boolean; revision: number; evidence_nonce: string;
       currency: PurchaseInput['currency']; price_decimal: string; net_weight_g_decimal: string;

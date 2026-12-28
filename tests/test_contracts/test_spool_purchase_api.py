@@ -1,8 +1,14 @@
 """Actual owner API acceptance, enabled after coordinated025 registration/wiring."""
 import importlib
 import pytest
-from sqlalchemy import text
+from fastapi import HTTPException
+from sqlalchemy import event, text
+from sqlalchemy.orm import Session
+from core.economic_source_creation import _create_spool
+from core.filament_ledger import create_rfid_spool
+from core.spool_purchase_evidence import read_purchase, write_purchase
 from tests.test_contracts.test_economic_creator_wiring import creators,review_db
+from tests.test_contracts.test_spool_rfid_identity import identity_engine, inventory, postgres_server
 M=importlib.import_module('core.schema.migrations.025_spool_purchase_evidence')
 
 @pytest.fixture
@@ -21,6 +27,78 @@ def read(client,headers,id):
     response=client.get(f'/api/spools/{id}/purchase-evidence',headers=headers)
     status=response.status_code;assert status==200
     return response.json()
+
+
+def legacy_roll(db, org, filament_id):
+    return create_rfid_spool(
+        lambda sql, params: db.execute(text(sql), params),
+        filament_id=filament_id, qr_code='SPL-12345678', tag='1234567890ABCDEF',
+        tray_uuid='a' * 32, color_hex='FFFFFF', color_name='White', org_id=org,
+    )
+
+
+def test_legacy_roll_purchase_api(purchase_api, review_db):
+    client, auth, _, _ = purchase_api
+    sid = legacy_roll(review_db, 1, 80)
+    review_db.commit()
+    assert client.get(f'/api/spools/{sid}/purchase-evidence', headers=auth('foreign')).status_code == 404
+    response = client.patch(f'/api/spools/{sid}', headers=auth(), json={
+        'purchase_evidence': basis(), 'expected_purchase_revision': 0,
+    })
+    assert response.status_code == 409
+    assert read(client, auth(), sid) == {'state': 'no_record', 'can_write': False}
+
+
+def single_read(db, sid, actor):
+    connection = db.connection()
+    statements = []
+
+    def count(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(connection, 'before_cursor_execute', count)
+    try:
+        result = read_purchase(db, sid, actor)
+    finally:
+        event.remove(connection, 'before_cursor_execute', count)
+    assert len(statements) == 1
+    return result
+
+
+@pytest.mark.parametrize('org', [1, None])
+def test_legacy_roll_only_explains_missing_record_to_owner(inventory, org):
+    owner = dict(role='admin', group_id=org)
+    other = dict(role='operator', group_id=2)
+    with Session(inventory) as db:
+        sid = legacy_roll(db, org, 1)
+        db.commit()
+        spool = text('SELECT * FROM spools WHERE id=:id')
+        before = db.execute(spool, {'id': sid}).one()
+        assert single_read(db, sid, other) == dict(state='unavailable', can_write=False)
+        with pytest.raises(HTTPException) as error:
+            write_purchase(db, sid, owner, basis(), 0)
+        assert error.value.status_code == 409
+        assert db.execute(spool, {'id': sid}).one() == before
+        assert db.scalar(text('SELECT count(*) FROM spool_purchase_evidence')) == 0
+        assert single_read(db, sid, owner) == dict(state='no_record', can_write=False)
+
+
+def test_single_purchase_read_preserves_other_states(inventory):
+    owner = dict(role='operator', group_id=1)
+    values = dict(filament_id=1, org_id=1, initial_weight_g=1000, status='active')
+    with Session(inventory) as db, db.begin():
+        unresolved = _create_spool(db, values)
+        known = _create_spool(db, values, owner_org_id=1)
+        unavailable = dict(state='unavailable', can_write=False)
+        assert single_read(db, -1, owner) == unavailable
+        assert single_read(db, unresolved.id, owner) == unavailable
+        assert single_read(db, known.id, dict(role='admin', group_id=2)) == unavailable
+        assert single_read(db, known.id, owner) == dict(state='unknown', revision=0, can_write=True)
+        write_purchase(db, known.id, owner, basis(), 0)
+        receipt = single_read(db, known.id, owner)
+        assert (receipt['state'], receipt['revision'], receipt['can_write'], receipt['price_decimal']) == (
+            'recorded', 1, True, '0')
+
 
 def test_actual_create_record_replace_clear_and_legacy_invalidation(purchase_api,review_db):
     client,auth,_,_=purchase_api;headers=auth()
