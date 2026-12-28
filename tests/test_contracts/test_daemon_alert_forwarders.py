@@ -58,6 +58,7 @@ def test_once_per_dispatch_with_and_without_api_subscribers(restart_db, bus, mon
     prefs(restart_db, 1, "bed_cooled")
     handler = Mock(wraps=mqtt_republish._on_alert_dispatched)
     monkeypatch.setattr(mqtt_republish, "_on_alert_dispatched", handler)
+    # Only so the global is restored afterwards: subscribe_to_bus below assigns the real set.
     monkeypatch.setattr(ws_hub, "_TRANSLATED_EVENTS", frozenset())
     send("First monitor alert")
     send("Second monitor alert")
@@ -68,7 +69,12 @@ def test_once_per_dispatch_with_and_without_api_subscribers(restart_db, bus, mon
     notifications.register_subscribers(api_bus)
     send("First API alert")
     send("Second API alert")
-    titles = ["First monitor alert", "Second monitor alert", "First API alert", "Second API alert"]
+    assert "notifications.alert_dispatched" in ws_hub._TRANSLATED_EVENTS
+    # The staged path on the same bus: still one row and one MQTT call per alert.
+    alert_dispatcher.dispatch_alert(restart_db, AlertType.BED_COOLED, AlertSeverity.INFO,
+                                    "Staged API alert", printer_id=9)
+    titles = ["First monitor alert", "Second monitor alert", "First API alert", "Second API alert",
+              "Staged API alert"]
     assert [row["data"]["title"] for row in live_alerts(restart_db)] == titles
     assert [call.args[0].data["title"] for call in handler.call_args_list] == titles
 

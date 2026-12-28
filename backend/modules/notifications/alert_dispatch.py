@@ -46,7 +46,14 @@ _ALERT_DISPATCHED = "notifications.alert_dispatched"
 
 
 def get_event_bus():
-    """Ensure only the alert forwarders are added in processes without API startup."""
+    """The process bus with the two alert forwarders attached (B287).
+
+    Monitors and the camera watcher have their own bus and no API startup, so the live-page and
+    MQTT forwarders are attached here, at the only place this module publishes. subscribe() ignores
+    a handler that is already present, so this is safe to repeat and adds nothing in the API process.
+    It keeps the core getter's name because tests replace alert_dispatch.get_event_bus with
+    publish-only recorders. Publish the alert event only through publish_alert_dispatched().
+    """
     from core.ws_hub import _handle_alert_dispatched
     from modules.notifications.mqtt_republish import _on_alert_dispatched
 
