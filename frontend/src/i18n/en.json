@@ -7943,6 +7943,7 @@
   "vis.no_models_uploaded_upload_onnx_models_to": "No models uploaded. Upload ONNX models to enable detection.",
   "vis.active": "Active",
   "vis.reported_readiness": "Reported readiness:",
+  "vis.standby_loads_when_detection_starts": "standby; checked, loads when detection starts",
   "vis.loaded_inference_not_yet_verified": "loaded; inference not yet verified",
   "vis.activate": "Activate",
   "vis.ready": "ready",

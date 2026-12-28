@@ -7943,6 +7943,7 @@
   "vis.no_models_uploaded_upload_onnx_models_to": "Keine Modelle hochgeladen. ONNX-Modelle hochladen, um die Erkennung zu aktivieren.",
   "vis.active": "Aktiv",
   "vis.reported_readiness": "Gemeldete Bereitschaft:",
+  "vis.standby_loads_when_detection_starts": "in Bereitschaft, geprüft, wird beim Start der Erkennung geladen",
   "vis.loaded_inference_not_yet_verified": "geladen, Inferenz noch nicht geprüft",
   "vis.activate": "Aktivieren",
   "vis.ready": "bereit",

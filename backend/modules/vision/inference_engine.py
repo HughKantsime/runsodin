@@ -33,10 +33,23 @@ except ImportError:
 
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
+from core.print_upload_limits import CHUNK_BYTES, MAX_ONNX_BYTES
 
 log = logging.getLogger('vision_monitor')
 
 VISION_MODELS_DIR = '/data/vision_models'
+
+
+def _stream_digest(path):
+    digest = hashlib.sha256()
+    total = 0
+    with open(path, 'rb') as source:
+        for chunk in iter(lambda: source.read(CHUNK_BYTES), b''):
+            total += len(chunk)
+            if total > MAX_ONNX_BYTES:
+                raise InvalidModelOutput('Model exceeds size limit')
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -71,7 +84,7 @@ class VisionInferenceEngine:
         self._last_reload = 0
         self._incarnation = uuid.uuid4().hex
 
-    def reload_models(self):
+    def reload_models(self, *, needed=True):
         """Publish one immutable registry generation; failures remain configured."""
         with self._reload_lock:
             try:
@@ -107,18 +120,24 @@ class VisionInferenceEngine:
                     size = row['input_size'] or 640
                     if type(size) is not int or not 16 <= size <= 4096:
                         raise InvalidModelOutput('Invalid input size')
+                    old = previous.get(kind)
+                    if old and (old.state == 'ready' or (not needed and old.state == 'standby')):
+                        fingerprint = registry_fingerprint(row['id'], row['filename'], size,
+                                                           row['metadata_json'], _stream_digest(path))
+                        if old.fingerprint == fingerprint:
+                            snapshots[kind] = ModelSnapshot(
+                                generation, 'ready' if needed else 'standby', old.session if needed else None,
+                                old.input_size, old.contract, fingerprint, row['id'])
+                            continue
+                    # A file can change after the reuse check. Bind the new fingerprint
+                    # to exactly the bytes supplied to the session constructor.
                     with open(path, 'rb') as source:
-                        model_bytes = source.read(500 * 1024 * 1024 + 1)
-                    if len(model_bytes) > 500 * 1024 * 1024:
+                        model_bytes = source.read(MAX_ONNX_BYTES + 1)
+                    if len(model_bytes) > MAX_ONNX_BYTES:
                         raise InvalidModelOutput('Model exceeds size limit')
                     digest = hashlib.sha256(model_bytes)
                     fingerprint = registry_fingerprint(row['id'],row['filename'],size,row['metadata_json'],digest.hexdigest())
                     snapshots[kind] = ModelSnapshot(generation,'unavailable',fingerprint=fingerprint,model_id=row['id'])
-                    old = previous.get(kind)
-                    if old and old.state == 'ready' and old.fingerprint == fingerprint:
-                        snapshots[kind] = ModelSnapshot(generation,'ready',old.session,
-                            old.input_size,old.contract,fingerprint,row['id'])
-                        continue
                     options = ort.SessionOptions()
                     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                     options.intra_op_num_threads = 2
@@ -143,7 +162,10 @@ class VisionInferenceEngine:
                             or boxes[1] != confs[1]):
                             raise InvalidModelOutput('Explicit output contract required')
                         contract = OutputContract('obico_boxes_confs',None,1,(0,))
-                    snapshots[kind] = ModelSnapshot(generation,'ready',session,size,contract,fingerprint,row['id'])
+                    snapshots[kind] = ModelSnapshot(
+                        generation, 'ready' if needed else 'standby', session if needed else None,
+                        size, contract, fingerprint, row['id'])
+                    del session, model_bytes
                 except Exception:
                     log.warning("Configured vision model unavailable for %s",kind)
             with self._lock:

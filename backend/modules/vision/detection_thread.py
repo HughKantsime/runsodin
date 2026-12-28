@@ -242,7 +242,7 @@ class PrinterVisionThread(threading.Thread):
         for kind in DETECTION_TYPES:
             generation, state = self.engine.configuration_state(kind)
             if (self._history_generations.get(kind) != generation
-                    or state == 'unavailable'):
+                    or state in ('unavailable', 'standby')):
                 self._clear_confirmation(kind)
             self._history_generations[kind] = generation
 
@@ -353,7 +353,7 @@ class PrinterVisionThread(threading.Thread):
         If an ONNX model is available for 'build_plate_empty', uses that instead.
         """
         generation, state = self.engine.configuration_state('build_plate_empty')
-        if state == 'unavailable':
+        if state in ('unavailable', 'standby'):
             return None
         if state == 'ready':
             observation = infer('build_plate_empty')

@@ -135,7 +135,7 @@ def test_scans_throttle_only_median_changes_without_extra_queries(daemon, camera
     from modules.vision import monitor
     instance, _ = daemon
     now = 1000
-    monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: now, time=lambda: now))
     instance._scan_printers()
     window = instance._threads[9].detection_times_ms
     window.extend([20] * 5)
