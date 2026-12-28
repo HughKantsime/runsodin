@@ -47,6 +47,19 @@ test('an admin with user_groups receives organizations once', async () => {
   expectOneOrgRequest()
 })
 
+test('an admin with user_groups keeps the selected organization through license refresh failure and recovery', async () => {
+  const { rerender } = render(<Harness />)
+  await waitFor(() => expect(context().orgs).toHaveLength(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Select one' }))
+  expect(context().orgId).toBe(1)
+
+  for (const loadError of [true, false]) {
+    rerender(<Harness loadError={loadError} />)
+    expect.soft(context()).toMatchObject({ orgId: 1, orgName: 'Synthetic one', loading: false })
+    expect.soft(fetch).toHaveBeenCalledTimes(1)
+  }
+})
+
 test('an admin waits for the license before requesting organizations with user_groups', async () => {
   const { rerender } = render(<Harness loading features={[]} />)
   expect(fetch).not.toHaveBeenCalled()

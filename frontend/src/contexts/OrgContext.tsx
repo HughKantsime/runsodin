@@ -9,6 +9,7 @@ export function OrgProvider({ children }) {
   const ready = Number.isInteger(principal?.id) && principal.id > 0
   const license = useLicense()
   const hasUserGroups = license.hasFeature('user_groups')
+  const orgRequest = license.loading ? 'wait' : (hasUserGroups || license.loadError) ? 'ask' : 'skip'
   const [state, setState] = useState<any>({ ...empty, identity: null })
   useEffect(() => {
     const controller = new AbortController()
@@ -16,16 +17,15 @@ export function OrgProvider({ children }) {
     const groupId = principal?.group_id ?? null
     const isAdmin = ready && principal.role === 'admin' && groupId === null
     if (!ready) { setState({ ...empty, identity }); return () => controller.abort() }
-    const requestOrgs = isAdmin && !license.loading && (hasUserGroups || license.loadError)
-    setState({ ...empty, identity, orgId: groupId, isAdmin, loading: isAdmin && (license.loading || requestOrgs) })
-    if (requestOrgs) {
+    setState({ ...empty, identity, orgId: groupId, isAdmin, loading: isAdmin && orgRequest !== 'skip' })
+    if (isAdmin && orgRequest === 'ask') {
       fetch('/api/orgs', { credentials: 'include', signal: controller.signal })
         .then(async response => { if (!response.ok) throw new Error('Organizations unavailable'); return response.json() })
         .then(orgs => { if (active) setState({ ...empty, identity, orgId: null, isAdmin: true, orgs: Array.isArray(orgs) ? orgs : [], loading: false }) })
         .catch(() => { if (active) setState({ ...empty, identity, isAdmin: true, loading: false }) })
     }
     return () => { active = false; controller.abort() }
-  }, [identity, license.loading, license.loadError, hasUserGroups])
+  }, [identity, orgRequest])
   // Do not expose the prior account's selected context while its effect cleans up.
   const current = state.identity === identity ? state : { ...empty, orgId: principal?.group_id ?? null, loading: ready }
   const switchOrg = (newOrgId: number | null) => {
