@@ -5633,7 +5633,7 @@
   "auditLogs.changed_value": "変更: {value}",
   "auditLogs.service_api_key": "サービス API キー",
   "auditLogs.no_user_recorded": "ユーザーの記録なし",
-  "auditLogs.no_user_recorded_note": "「ユーザーの記録なし」と表示されるのは、ODIN 自体やサーバー上で実行されたツールが記録を作成した場合、誰もログインしていない状態でリクエストが送られた場合、または ODIN が操作した人を記録するようになる前のデータの場合です。",
+  "auditLogs.no_user_recorded_note": "「ユーザーの記録なし」と表示されるのは、ODIN 自体やサーバー上で実行されたツールが記録を作成した場合、誰もログインしていない状態でリクエストが送られた場合、ODIN が操作した人を記録するようになる前のデータの場合、または後からユーザーのアカウントデータが消去された場合です。",
   "auditLogs.hide_raw_record": "元の記録を非表示",
   "auditLogs.raw_record": "元の記録",
   "auditLogs.time": "時刻",

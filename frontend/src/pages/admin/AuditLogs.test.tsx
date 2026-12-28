@@ -48,7 +48,7 @@ test('unknown actor is explicit and entity zero remains visible', async () => {
   expect(screen.getByText('0')).toBeVisible()
 })
 
-const noUserNote = '"No user recorded" means the record was written by ODIN itself, by a tool run on the server, by a request where nobody was signed in, or before ODIN stored who acted.'
+const noUserNote = `"No user recorded" means the record was written by ODIN itself, by a tool run on the server, by a request where nobody was signed in, or before ODIN stored who acted, or that the user's account data was erased later.`
 
 test('the table explains missing users once and clears the note on a page with only named users and the service key', async () => {
   api.list.mockImplementation(async ({ offset }) => ({

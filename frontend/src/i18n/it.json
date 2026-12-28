@@ -5633,7 +5633,7 @@
   "auditLogs.changed_value": "modifiche: {value}",
   "auditLogs.service_api_key": "Chiave API di servizio",
   "auditLogs.no_user_recorded": "Nessun utente registrato",
-  "auditLogs.no_user_recorded_note": "«Nessun utente registrato» significa che la voce è stata creata da ODIN stesso, da uno strumento eseguito sul server, da una richiesta effettuata senza aver eseguito l’accesso o prima che ODIN iniziasse a registrare chi aveva eseguito l’azione.",
+  "auditLogs.no_user_recorded_note": "«Nessun utente registrato» significa che la voce è stata creata da ODIN stesso, da uno strumento eseguito sul server, da una richiesta effettuata senza aver eseguito l’accesso o prima che ODIN iniziasse a registrare chi aveva eseguito l’azione, oppure che i dati dell’account dell’utente sono stati cancellati in seguito.",
   "auditLogs.hide_raw_record": "Nascondi record originale",
   "auditLogs.raw_record": "Record originale",
   "auditLogs.time": "Ora",

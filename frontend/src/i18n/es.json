@@ -5633,7 +5633,7 @@
   "auditLogs.changed_value": "cambios: {value}",
   "auditLogs.service_api_key": "Clave de API de servicio",
   "auditLogs.no_user_recorded": "No se registró ningún usuario",
-  "auditLogs.no_user_recorded_note": "«No se registró ningún usuario» significa que la entrada la creó el propio ODIN o una herramienta ejecutada en el servidor, que se generó a partir de una solicitud cuando nadie había iniciado sesión o que se creó antes de que ODIN guardara quién realizó la acción.",
+  "auditLogs.no_user_recorded_note": "«No se registró ningún usuario» significa que la entrada la creó el propio ODIN o una herramienta ejecutada en el servidor, que se generó a partir de una solicitud cuando nadie había iniciado sesión, que se creó antes de que ODIN guardara quién realizó la acción o que los datos de la cuenta del usuario se borraron más tarde.",
   "auditLogs.hide_raw_record": "Ocultar registro original",
   "auditLogs.raw_record": "Registro original",
   "auditLogs.time": "Hora",
