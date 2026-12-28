@@ -73,6 +73,8 @@ export interface AlertListParams {
   include_dismissed?: boolean;
   limit?: number;
   offset?: number;
+  before_created_at?: string;
+  before_id?: number;
 }
 
 export interface AlertPreference {

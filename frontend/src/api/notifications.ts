@@ -24,6 +24,8 @@ export const alerts = {
     if (params.include_dismissed) query.set('include_dismissed', 'true');
     if (params.limit) query.set('limit', String(params.limit));
     if (params.offset) query.set('offset', String(params.offset));
+    if (params.before_created_at !== undefined) query.set('before_created_at', params.before_created_at);
+    if (params.before_id !== undefined) query.set('before_id', String(params.before_id));
     const qs = query.toString();
     return fetchAPI(`/alerts${qs ? '?' + qs : ''}`);
   },

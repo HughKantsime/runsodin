@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 /** Titles longer than this are shown on two lines until tapped. */
 export const LONG_ALERT_TITLE = 80
@@ -7,8 +7,9 @@ export const LONG_ALERT_TITLE = 80
  * A single alert's title. Short titles render exactly as before; a long one (a full job name)
  * is clamped to two lines and expands in place when pressed, so nothing is lost.
  */
-export default function AlertTitle({ title }: { title: string }) {
+export default function AlertTitle({ title, rejecting }: { title: string; rejecting?: boolean }) {
   const [open, setOpen] = useState(false)
+  useEffect(() => { if (rejecting) setOpen(true) }, [rejecting])
   const style = { color: 'var(--brand-text-primary)' }
   if ((title || '').length <= LONG_ALERT_TITLE) {
     return <div className="text-sm font-semibold" style={style}>{title}</div>

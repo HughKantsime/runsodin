@@ -12,3 +12,12 @@ test('only exact server success receipt confirms deletion',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>({status:200,ok:true,json:async()=>({status:'ok',alert_id:701})})))
  await expect(alerts.remove(701)).resolves.toEqual({status:'ok',alert_id:701})
 })
+
+test('sends the alert cursor without parsing or rounding its timestamp', async () => {
+ const fetch = vi.fn(async (_input: RequestInfo | URL) => new Response('[]'))
+ vi.stubGlobal('fetch', fetch)
+ const before_created_at = '2026-12-01T10:00:00.000001+00:00'
+ await alerts.list({limit: 25, before_created_at, before_id: 80})
+ const url = new URL(String(fetch.mock.calls[0][0]), 'https://example.test')
+ expect(Object.fromEntries(url.searchParams)).toEqual({limit: '25', before_created_at, before_id: '80'})
+})

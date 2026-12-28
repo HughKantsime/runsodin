@@ -73,7 +73,7 @@
     "frontend/src/pages/models/ProfileHistory.tsx": "89f0134461d2cb8e1d015b4da02b791173ac66cb6e7228f7ddf7f81d06afc53a",
     "frontend/src/pages/models/Profiles.tsx": "9fbaf5caf6a22735c042eafce95e71f7ac4bf46d77b5fd9a36fd47a70b14e583",
     "frontend/src/pages/models/Projects.tsx": "6a5e4dab4e74ce305f04b504188e4000c111c50801001ebc07f493c221c8e022",
-    "frontend/src/pages/notifications/Alerts.tsx": "84e9f787b0646c9ec7f5e015414b5ba769f43bfa21917d45fbb117647d9b41f1",
+    "frontend/src/pages/notifications/Alerts.tsx": "c3d1d2553f1dfd04a67373a7589c4aa2f94ab2457b3fb071aeed0972b8575eda",
     "frontend/src/pages/orders/Calculator.tsx": "5043e332aa7e64f511129fefda2b68a621fbbf48430064ab06e9c2fc03c12a99",
     "frontend/src/pages/orders/Orders.tsx": "507ed6ca9bbaf5b89772ec0bc910abd932511aa5e29193ab1f03d150d094f8c8",
     "frontend/src/pages/orders/Products.tsx": "203a79dec90c2b8c4c1e0b886ba5e5cc36ccd147c96eb3e12d359cdbcd5a8bc1",

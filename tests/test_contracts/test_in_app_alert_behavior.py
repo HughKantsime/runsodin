@@ -6,7 +6,15 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-from tests.test_contracts.test_education_review_workflow import review_db
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
+
+
+@pytest.fixture
+def review_db(native_engine):
+    with review_session(native_engine) as db:
+        yield db
+
 
 @pytest.fixture
 def alert_client(review_db):
@@ -45,6 +53,73 @@ def test_list_filters_pagination_order_and_ownership(alert_client,query,ids):
     response=client.get('/alerts'+query)
     assert response.status_code==200
     assert [row['id'] for row in response.json()]==ids
+
+
+def test_cursor_pages_use_response_precision_and_id_tiebreaker(alert_client, review_db):
+    from modules.notifications.models import Alert
+    from tests.test_contracts.test_controlled_request_fast_path import statements
+    client, _ = alert_client
+    base = datetime(2026, 11, 1, 12)
+    for identifier, micros in [(810, 2), (809, 2), (811, 1), (813, 0), (812, 0)]:
+        review_db.add(Alert(id=identifier, user_id=3, alert_type='system', severity='info',
+                            title='Cursor', created_at=base + timedelta(microseconds=micros)))
+    # The dispatcher also writes timestamps without a fractional part on SQLite.
+    review_db.add(Alert(id=808, user_id=3, alert_type='system', severity='info',
+                        title='Cursor', created_at=datetime(2026, 10, 31, 12)))
+    for identifier in (815, 814):
+        review_db.execute(text("INSERT INTO alerts(id,user_id,alert_type,severity,title,created_at) "
+                               "VALUES (:id,3,'system','info','Cursor','2026-10-31 12:00:00')"), {'id': identifier})
+    review_db.commit()
+    # Preserve each engine's existing order even for mixed timestamp spellings.
+    expected = [810, 809, 811, 813, 812]
+    expected += [808, 815, 814] if review_db.get_bind().dialect.name == 'sqlite' else [815, 814, 808]
+    assert [a['id'] for a in client.get('/alerts?alert_type=system').json()] == expected
+    assert [a['id'] for a in client.get('/alerts?alert_type=system&offset=2&limit=3').json()] == expected[2:5]
+    params = {'alert_type': 'system', 'limit': 1}
+    for identifier in expected:
+        with statements(review_db) as queries:
+            response = client.get('/alerts', params=params)
+        if identifier == expected[0]:
+            count = len(queries)
+        assert len(queries) == count
+        assert response.status_code == 200
+        page = response.json()
+        assert [a['id'] for a in page] == [identifier]
+        params.update(before_created_at=page[0]['created_at'], before_id=page[0]['id'])
+    assert client.get('/alerts', params=params).json() == []
+    # A deleted boundary must still allow a tied row on the next page.
+    review_db.query(Alert).filter_by(id=813).delete()
+    review_db.commit()
+    params.update(before_created_at=base.isoformat(), before_id=813)
+    assert [a['id'] for a in client.get('/alerts', params=params).json()] == [812]
+
+
+def test_deleted_cursor_keeps_rows_with_mixed_timestamp_spellings(alert_client, review_db):
+    from modules.notifications.models import Alert
+    client, _ = alert_client
+    review_db.add(Alert(id=808, user_id=3, alert_type='system', severity='info',
+                        title='Cursor', created_at=datetime(2026, 10, 31, 12)))
+    review_db.execute(text("INSERT INTO alerts(id,user_id,alert_type,severity,title,created_at) "
+                           "VALUES (815,3,'system','info','Cursor','2026-10-31 12:00:00')"))
+    review_db.commit()
+    params = {'alert_type': 'system', 'limit': 1}
+    first, = client.get('/alerts', params=params).json()
+    expected = [808, 815] if review_db.get_bind().dialect.name == 'sqlite' else [815, 808]
+    assert first['id'] == expected[0]
+    review_db.query(Alert).filter_by(id=first['id']).delete()
+    review_db.commit()
+    params.update(before_created_at=first['created_at'], before_id=first['id'])
+    assert [a['id'] for a in client.get('/alerts', params=params).json()] == expected[1:]
+
+
+def test_cursor_requires_pair_and_plain_list(alert_client):
+    client, _ = alert_client
+    cursor = {'before_created_at': '2026-10-11T12:00:00', 'before_id': 701}
+    for key, value in cursor.items():
+        assert client.get('/alerts', params={key: value}).status_code == 422
+    for extra in [{'offset': 1}, {'offset': -1}, {'dashboard': True}, {'current_only': True},
+                  {'needs_you': True}, {'before_created_at': 'bad'}, {'before_id': 'bad'}]:
+        assert client.get('/alerts', params=cursor | extra).status_code == 422
 
 
 def test_mark_read_is_persisted_idempotent_and_updates_count(alert_client,review_db):

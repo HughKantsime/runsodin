@@ -116,7 +116,8 @@ test('CertENotif: a dismissed alert stays gone after reload and is listed under 
   // Reload: the server's default list (captured after the dismiss) no longer contains it.
   cleanup(); show()
   await screen.findByText(TITLES[0])
-  expect(calls.filter(call => call.path === '/alerts?limit=25')).toHaveLength(2)
+  // Initial list, live refresh after dismiss, then the explicit reload.
+  expect(calls.filter(call => call.path === '/alerts?limit=25')).toHaveLength(3)
   expect(screen.queryByText(TITLES[1])).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Dismissed' }))
   await waitFor(() => expect(calls[calls.length - 1]).toEqual({ method: 'GET', path: '/alerts?is_dismissed=true&limit=25' }))

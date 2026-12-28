@@ -5,9 +5,12 @@ import { alertMessage, alertTitle } from '../../utils/alertMessage'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import type { CompletionSummary as Summary } from '../../api/jobCompletion'
+import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import {
+  useQuery, useInfiniteQuery, useQueryClient, hashKey, replaceEqualDeep, type InfiniteData,
+} from '@tanstack/react-query'
 import { alertTypeIcons } from '../../components/notifications/alertTypeIcons'
 import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -16,12 +19,42 @@ import { getCurrentUser } from '../../permissions'
 import { formatDate } from '../../utils/shared'
 import { PageHeader, Button, EmptyState } from '../../components/ui'
 import ScrollTabs from '../../components/ui/ScrollTabs'
-import { alertTypeLabels, type AlertType, type AlertListParams } from '../../types/notification'
+import { alertTypeLabels, type Alert, type AlertType, type AlertListParams } from '../../types/notification'
 import AlertGroupRow from './AlertGroupRow'
 import AlertTitle from './AlertTitle'
-import { groupAlerts } from './alertGroups'
+import { groupAlerts, type AlertGroup } from './alertGroups'
 
 import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
+
+const LIMIT = 25
+type Cursor = Pick<AlertListParams, 'before_created_at' | 'before_id'>
+type AlertPage = { rows: Alert[]; next?: Cursor }
+
+type AlertList = InfiniteData<AlertPage, Cursor>
+
+function shareAlertPages(previous: unknown, incoming: unknown) {
+  const cached = previous as AlertList | undefined
+  const next = incoming as AlertList
+  // fetchNextPage appends to a snapshot. Keep edits made to earlier pages
+  // while the request was pending, even if the following refresh fails.
+  if (cached && next.pages.length === cached.pages.length + 1) {
+    return { ...next, pages: [...cached.pages, next.pages[next.pages.length - 1]] }
+  }
+  return replaceEqualDeep(previous, incoming)
+}
+
+async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor): Promise<AlertPage> {
+  const params: AlertListParams = { limit: LIMIT, offset: 0, ...cursor }
+  if (alertType) params.alert_type = alertType
+  if (tab === 'unread') params.is_read = false
+  else if (tab === 'dismissed') params.is_dismissed = true
+  else if (tab === 'critical' || tab === 'warning' || tab === 'info') params.severity = tab
+
+  const rows = await alertsApi.list(params)
+  const last = rows[rows.length - 1]
+  // Keep the server boundary even when an optimistic removal shortens the page.
+  return { rows, next: rows.length === LIMIT ? { before_created_at: last.created_at, before_id: last.id } : undefined }
+}
 
 const BACKUP_SETTINGS_KINDS = new Set(['backup_failed', 'database_integrity'])
 
@@ -123,7 +156,47 @@ export default function Alerts() {
   const [searchParams, setSearchParams] = useSearchParams()
   const typeParam = searchParams.get('alert_type')
   const alertType = typeParam && Object.prototype.hasOwnProperty.call(alertTypeLabels, typeParam) ? typeParam as AlertType : undefined
-  const [alerts, setAlerts] = useState([])
+  const activeTab = searchParams.get('filter') || 'all'
+  const dashboard = activeTab === 'dashboard' || activeTab === 'current'
+  const user = getCurrentUser()
+  const client = useQueryClient()
+  const queryKey = useMemo(() => ['alerts', 'list', activeTab, alertType, user?.id] as const, [activeTab, alertType, user?.id])
+  const keyHash = hashKey(queryKey)
+  const list = useInfiniteQuery({
+    queryKey,
+    enabled: !dashboard,
+    initialPageParam: {} as Cursor,
+    queryFn: ({ pageParam }) => fetchAlertPage(activeTab, alertType, pageParam),
+    getNextPageParam: page => page.next,
+    gcTime: 0,
+    retry: false,
+    structuralSharing: shareAlertPages,
+  })
+  const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
+  const deletedIds = useRef(new Set<number>())
+  const seen = new Set<number>(deletedIds.current)
+  const alerts = dashboard ? dashboardAlerts : (list.data?.pages ?? []).flatMap(page =>
+    page.rows.filter(a => {
+      if (seen.has(a.id)) return false
+      seen.add(a.id)
+      return true
+    }))
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const toggleGroup = (key: string) => setExpanded(previous => {
+    const next = new Set(previous)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
+  const previousGroups = useRef<AlertGroup<Alert>[]>([])
+  const groups = groupAlerts(alerts, undefined, previousGroups.current)
+  useLayoutEffect(() => {
+    previousGroups.current = groups
+    // Keep a surviving singleton's identity, but forget groups that left the list.
+    if (!expanded.size) return
+    const retained = new Set(groups.filter(group => expanded.has(group.key)).map(group => group.key))
+    if (retained.size !== expanded.size) setExpanded(retained)
+  })
+
   const controlPrinters = useQuery({
     queryKey: ['printers', 'alert-controls'], queryFn: () => printersApi.list(),
     enabled: alerts.some(a => VISION_ALERT_TYPES.has(a.alert_type) && a.printer_id), refetchInterval: 5000,
@@ -132,20 +205,18 @@ export default function Alerts() {
   const printerFor = (alert) => controlPrinters.data?.find(p => p.id === alert.printer_id)
   const [deletingIds, setDeletingIds] = useState<Set<number>>(new Set())
   const listGeneration = useRef(0)
-  const deletedIds = useRef(new Set<number>())
   const pendingDeletes = useRef(new Set<number>())
-  const canDelete = ['operator', 'admin'].includes(getCurrentUser()?.role ?? '')
-  const [rejectingAlertJobId, setRejectingAlertJobId] = useState(null)
+  const canDelete = ['operator', 'admin'].includes(user?.role ?? '')
+  const [rejecting, setRejecting] = useState<{ id: number; autoOpenKey?: string } | null>(null)
+  const rejectingAlertJobId = rejecting?.id
   const [rejectReason, setRejectReason] = useState('')
   const [actionLoading, setActionLoading] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const activeTab = searchParams.get('filter') || 'all'
-  const dashboard = activeTab === 'dashboard' || activeTab === 'current'
-  const reloadOnChange = dashboard || activeTab === 'unread'
+  const [dashboardLoading, setLoading] = useState(true)
   if (dashboard) tabs.push({ key: activeTab, label: t('nav.dashboard') })
-  const [hasMore, setHasMore] = useState(false)
+  const [dashboardHasMore, setHasMore] = useState(false)
   const [offset, setOffset] = useState(0)
-  const LIMIT = 25
+  const loading = dashboard ? dashboardLoading : list.isFetching
+  const hasMore = dashboard ? dashboardHasMore : list.hasNextPage
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -161,7 +232,7 @@ export default function Alerts() {
     }, { replace: true })
   }, [setSearchParams])
 
-  const loadAlerts = async (reset = false) => {
+  const loadDashboard = async (reset = false) => {
     const generation = ++listGeneration.current
     try {
       setLoading(true)
@@ -170,26 +241,17 @@ export default function Alerts() {
 
       if (alertType) params.alert_type = alertType
 
-      // The server hides dismissed alerts by default; the Dismissed tab lists only them.
-      if (dashboard) {
-        params.dashboard = true
-        if (activeTab === 'current') params.current_only = true
-      } else if (activeTab === 'unread') {
-        params.is_read = false
-      } else if (activeTab === 'dismissed') {
-        params.is_dismissed = true
-      } else if (['critical', 'warning', 'info'].includes(activeTab)) {
-        params.severity = activeTab as AlertListParams['severity']
-      }
+      params.dashboard = true
+      if (activeTab === 'current') params.current_only = true
 
       const response = await alertsApi.list(params)
       if (generation !== listGeneration.current) return
       const data = response.filter(alert => !deletedIds.current.has(alert.id))
       if (reset) {
-        setAlerts(data)
+        setDashboardAlerts(data)
         setOffset(LIMIT)
       } else {
-        setAlerts(prev => [...prev, ...data])
+        setDashboardAlerts(prev => [...prev, ...data])
         setOffset(prev => prev + LIMIT)
       }
       setHasMore(data.length === LIMIT)
@@ -200,14 +262,84 @@ export default function Alerts() {
     }
   }
 
+  const stale = useRef(new Map<string, { after?: Promise<unknown> }>())
+  const loadingMore = useRef(new Set<string>())
+  const flush = useCallback(async () => {
+    const mark = stale.current.get(keyHash)
+    if (!mark || loadingMore.current.has(keyHash)) return
+    const filters = { queryKey, exact: true }
+    const state = client.getQueryState(queryKey)
+    // Without data, invalidation alone joins the old first request.
+    if (!state?.data && state?.fetchStatus === 'fetching') {
+      await client.cancelQueries(filters)
+      if (mark !== stale.current.get(keyHash)) return
+    }
+    try {
+      // Include the exact list even offscreen. Concurrent completions join the same refresh.
+      await client.invalidateQueries({ ...filters, refetchType: 'all' }, { throwOnError: true, cancelRefetch: false })
+      const result = client.getQueryState(queryKey)
+      if (mark === stale.current.get(keyHash) && result?.status === 'success' && !result.isInvalidated) {
+        stale.current.delete(keyHash)
+      }
+    } catch { /* Keep the mark for the next event or page completion. */ }
+  }, [client, queryKey, keyHash])
+
+  const loadMore = async () => {
+    // An event can arrive before isFetchingNextPage reaches the next render.
+    loadingMore.current.add(keyHash)
+    try {
+      await list.fetchNextPage()
+    } finally {
+      if (loadingMore.current.delete(keyHash)) void flush()
+    }
+  }
+
   useEffect(() => {
-    const refresh = () => { void loadAlerts(true) }
-    refresh()
-    // These lists lose rows when the bell or another view marks alerts read.
-    if (!reloadOnChange) return
+    const refresh = () => {
+      // Returning to a paging tab joins its pending request, even if the event arrived elsewhere.
+      for (const key of loadingMore.current) {
+        if (!stale.current.has(key)) stale.current.set(key, {})
+      }
+      if (dashboard) void loadDashboard(true)
+      else {
+        const query = client.getQueryCache().find({ queryKey })
+        // Let every loaded page finish. All events during this fetch share one follow-up.
+        const after = query?.state.data && query.state.fetchStatus !== 'idle' ? query.promise : undefined
+        if (loadingMore.current.has(keyHash) || (after && stale.current.get(keyHash)?.after === after)) return
+        stale.current.set(keyHash, { after })
+        if (after) void after.then(flush, flush)
+        else void flush()
+      }
+    }
+    if (dashboard) void loadDashboard(true)
     window.addEventListener('odin:alerts-changed', refresh)
     return () => window.removeEventListener('odin:alerts-changed', refresh)
-  }, [activeTab, alertType, reloadOnChange])
+  }, [client, flush, queryKey, keyHash, dashboard])
+
+  const applyChange = (action: 'read' | 'dismiss' | 'delete', ids?: number[], updateDashboard = dashboard) => {
+    const changed = new Set(ids)
+    if (updateDashboard && action !== 'read') {
+      setDashboardAlerts(rows => rows.filter(a => !changed.has(a.id)))
+      setOffset(prev => Math.max(0, prev - changed.size))
+    }
+    // The tab on screen may have changed since the mutation started.
+    const lists = client.getQueryCache().findAll({
+      queryKey: ['alerts', 'list'],
+      predicate: query => query.queryKey[4] === user?.id,
+    })
+    for (const { queryKey: key } of lists) {
+      const tab = key[2]
+      if (action === 'dismiss' && tab === 'dismissed') continue
+      const remove = action !== 'read' || tab === 'unread'
+      const update = (rows: Alert[]) => remove
+        ? rows.filter(a => ids !== undefined && !changed.has(a.id))
+        : rows.map(a => !ids || changed.has(a.id) ? { ...a, is_read: true } : a)
+      client.setQueryData<AlertList>(key, data => data && ({
+        ...data, pages: data.pages.map(page => ({ ...page, rows: update(page.rows) })),
+      }))
+    }
+    window.dispatchEvent(new Event('odin:alerts-changed'))
+  }
 
   const handleTabChange = useCallback((tab) => {
     updateSearchParams({ filter: tab })
@@ -216,8 +348,7 @@ export default function Alerts() {
   const handleMarkRead = async (alertId) => {
     try {
       await alertsApi.markRead(alertId)
-      window.dispatchEvent(new Event('odin:alerts-changed'))
-      if (!reloadOnChange) setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_read: true } : a))
+      applyChange('read', [alertId])
     } catch (err: any) {
       toast.error(t('alerts.read_failed'))
     }
@@ -231,9 +362,7 @@ export default function Alerts() {
       const receipt = await alertsApi.remove(alertId)
       if (receipt?.status !== 'ok' || receipt.alert_id !== alertId) throw new Error('Deletion was not confirmed')
       deletedIds.current.add(alertId)
-      setAlerts(prev => prev.filter(alert => alert.id !== alertId))
-      setOffset(prev => Math.max(0, prev - 1))
-      window.dispatchEvent(new Event('odin:alerts-changed'))
+      applyChange('delete', [alertId])
     } catch {
       toast.error(t('alerts.delete_failed'))
     } finally {
@@ -246,10 +375,7 @@ export default function Alerts() {
     if (groupBusyRef.current) return   // a group action is dismissing these: never count one twice
     try {
       await alertsApi.dismiss(alertId)
-      setAlerts(prev => prev.filter(a => a.id !== alertId))
-      // The server no longer lists it: keep the next page's offset aligned.
-      setOffset(prev => Math.max(0, prev - 1))
-      window.dispatchEvent(new Event('odin:alerts-changed'))
+      applyChange('dismiss', [alertId])
     } catch (err: any) {
       toast.error(t('alerts.dismiss_failed'))
     }
@@ -283,8 +409,7 @@ export default function Alerts() {
   const handleMarkAllRead = async () => {
     try {
       await alertsApi.markAllRead()
-      window.dispatchEvent(new Event('odin:alerts-changed'))
-      if (!reloadOnChange) setAlerts(prev => prev.map(a => ({ ...a, is_read: true })))
+      applyChange('read')
     } catch (err: any) {
       toast.error(t('alerts.all_failed'))
     }
@@ -310,7 +435,7 @@ export default function Alerts() {
     try {
       await approveJob(alert.job_id)
       await handleMarkRead(alert.id)
-      loadAlerts()
+      if (dashboard) void loadDashboard()
     } catch (err: any) {
       console.error('Failed to approve job:', err)
     } finally {
@@ -324,9 +449,9 @@ export default function Alerts() {
     try {
       await rejectJob(alert.job_id, rejectReason)
       await handleMarkRead(alert.id)
-      setRejectingAlertJobId(null)
+      setRejecting(null)
       setRejectReason('')
-      loadAlerts()
+      if (dashboard) void loadDashboard()
     } catch (err: any) {
       console.error('Failed to reject job:', err)
     } finally {
@@ -343,7 +468,6 @@ export default function Alerts() {
     ids: number[],
     call: (id: number) => Promise<unknown>,
     action: 'read' | 'dismiss',
-    onDone: (done: number[]) => void,
   ) => {
     if (groupBusyRef.current) return
     groupBusyRef.current = true
@@ -356,7 +480,8 @@ export default function Alerts() {
           done.push(id)
         } catch { /* counted below */ }
       }
-      if (done.length > 0) onDone(done)
+      // Dashboard groups still refresh by event without editing their offset.
+      if (done.length > 0) applyChange(action, done, false)
       if (done.length < ids.length) {
         const counts = { count: ids.length, failed: ids.length - done.length }
         toast.error(action === 'read' ? t('alerts.group_read_failed', counts) : t('alerts.group_dismiss_failed', counts))
@@ -367,23 +492,14 @@ export default function Alerts() {
     }
   }
 
-  // After a group action the list is read again from the start, under whatever filter is on
-  // screen by then. Patching the loaded rows and the paging offset by hand went wrong whenever
-  // the filter changed mid-action, or when marking read removed rows from the Unread list.
-  const afterGroup = useRef<() => void>(() => {})
-  afterGroup.current = () => {
-    if (!reloadOnChange) void loadAlerts(true)
-    window.dispatchEvent(new Event('odin:alerts-changed'))
-  }
-
   const handleGroupMarkRead = (ids: number[]) =>
-    runGroupAction(ids, id => alertsApi.markRead(id), 'read', () => afterGroup.current())
+    runGroupAction(ids, id => alertsApi.markRead(id), 'read')
 
   const handleGroupDismiss = (ids: number[]) =>
-    runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss', () => afterGroup.current())
+    runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss')
 
   // Per-alert action buttons, shared by single rows and group members.
-  const renderActions = (alert) => (
+  const renderActions = (alert, autoOpenKey?: string) => (
     <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
       {alert.alert_type === 'job_submitted' && !alert.is_read && alert.job_id && (
         <>
@@ -396,7 +512,11 @@ export default function Alerts() {
             <CheckCircle size={14} />
           </button>
           <button
-            onClick={() => setRejectingAlertJobId(rejectingAlertJobId === alert.id ? null : alert.id)}
+            onClick={() => {
+              const opening = rejectingAlertJobId !== alert.id
+              // Keep temporary expansion with the form, separate from manual expansion.
+              setRejecting(opening ? { id: alert.id, autoOpenKey } : null)
+            }}
             disabled={actionLoading === alert.id}
             className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-red-400"
             title={t('alerts.reject')}
@@ -484,7 +604,7 @@ export default function Alerts() {
         <Button
           variant="tertiary"
           size="sm"
-          onClick={() => { setRejectingAlertJobId(null); setRejectReason('') }}
+          onClick={() => { setRejecting(null); setRejectReason('') }}
         >
           {t('common.cancel')}
         </Button>
@@ -536,7 +656,7 @@ export default function Alerts() {
         ))}
       </ScrollTabs>
 
-      <div className="space-y-3">
+      <div className="space-y-3" style={{ overflowAnchor: 'auto' }}>
         {loading && alerts.length === 0 ? (
           <PageState kind="loading" className="text-center py-12" style={{ color: 'var(--brand-text-muted)' }}>{t('alerts.loading')}</PageState>
         ) : alerts.length === 0 ? (
@@ -547,20 +667,26 @@ export default function Alerts() {
         ) : (
           // Grouping runs on the rows loaded so far only (this page paginates with
           // "Load more"); repeats that sit on a page not yet loaded are not merged.
-          groupAlerts(alerts).map(group => {
+          groups.map(group => {
             if (group.alerts.length > 1) {
+              const autoOpen = rejecting?.autoOpenKey === group.key && group.alerts.some(a => a.id === rejecting.id)
               const groupSev = SEVERITY_STYLES[group.newest.severity] || SEVERITY_STYLES.info
               const GroupIcon = alertTypeIcons[group.newest.alert_type] || SEVERITY_ICONS[group.newest.severity] || Info
               return (
                 <AlertGroupRow
-                  key={group.newest.id}
+                  key={group.key}
+                  open={expanded.has(group.key) || autoOpen}
+                  onToggle={() => {
+                    if (autoOpen) setRejecting({ id: rejecting.id })
+                    else toggleGroup(group.key)
+                  }}
                   group={group}
                   icon={<GroupIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[group.newest.severity] || 'text-green-500'}`} />}
                   borderClass={groupSev.bg}
                   busy={groupBusy}
                   onMarkRead={handleGroupMarkRead}
                   onDismiss={handleGroupDismiss}
-                  renderActions={renderActions}
+                  renderActions={alert => renderActions(alert, autoOpen ? group.key : undefined)}
                   renderExtra={renderRejectForm}
                 />
               )
@@ -583,9 +709,9 @@ export default function Alerts() {
                     <div className="flex gap-3 min-w-0 max-w-full flex-1">
                       {(() => { const SevIcon = alertTypeIcons[alert.alert_type] || SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
-                        <AlertTitle title={alertTitle(alert, t)} />
+                        <AlertTitle title={alertTitle(alert, t)} rejecting={rejectingAlertJobId === alert.id} />
                         <AlertCondition active={alert.condition_active} />
-                        {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}
+                        {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary as Summary} />}
                         {alert.message && (
                           <p className="text-xs mt-1 leading-relaxed [overflow-wrap:anywhere]" style={{ color: 'var(--brand-text-secondary)' }}>
                             {alertMessage(alert, t)}
@@ -607,7 +733,7 @@ export default function Alerts() {
                       </div>
                     </div>
 
-                    {renderActions(alert)}
+                    {renderActions(alert, expanded.has(group.key) ? undefined : group.key)}
                   </div>
                 </div>
                   {renderRejectForm(alert)}
@@ -621,7 +747,7 @@ export default function Alerts() {
         <div className="text-center mt-6">
           <Button
             variant="secondary"
-            onClick={() => loadAlerts(false)}
+            onClick={() => dashboard ? loadDashboard(false) : loadMore()}
             loading={loading}
           >
             {t('alerts.more')}

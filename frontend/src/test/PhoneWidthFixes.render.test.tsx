@@ -230,9 +230,10 @@ async function reviewScreens(locale: 'de' | 'ja' | 'it', width: number) {
   const camera = { id: 9, name: 'Printer 9', model: 'Model 12', nickname: 'Bench', camera_enabled: true, filament_slots: [], gcode_state: 'IDLE' }
   vi.stubGlobal('fetch', vi.fn(async url => Response.json(String(url) === '/api/cameras' ? [camera] : [])))
   vi.spyOn(apiModule.alerts, 'unreadCount').mockResolvedValue({ unread_count: 400 })
-  vi.spyOn(apiModule.alerts, 'list').mockResolvedValue([true, false].map((condition_active, id) => ({
+  const alertRows = [true, false].map((condition_active, id) => ({
     id, title: 'Alert ' + id, alert_type: 'printer_offline', severity: 'warning', condition_active, created_at: new Date().toISOString(),
-  })) as any)
+  }))
+  vi.spyOn(apiModule.alerts, 'list').mockResolvedValue(alertRows as any)
   const subscribe = vi.fn()
   vi.mocked(usePushNotifications).mockReturnValue({ isSupported: true, isSubscribed: false, permission: 'default', loading: false, subscribe } as any)
   const stalled = t('camera.stalled', { time: '09:41:08' })
@@ -249,7 +250,10 @@ async function reviewScreens(locale: 'de' | 'ja' | 'it', width: number) {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   client.setQueryData(['stats'], { jobs: {} })
-  client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
+  const user = { id: 1, username: 'Admin', role: 'admin', group_id: null }
+  vi.spyOn(permissions, 'getCurrentUser').mockReturnValue(user)
+  client.setQueryData(['auth', 'me'], user)
+  client.setQueryData(['alerts', 'list', 'all', undefined, user.id], { pages: [{ rows: alertRows, next: undefined }], pageParams: [{}] })
   client.setQueryData(['printers'], [camera])
   client.setQueryData(['printers', 'active'], [camera])
   client.setQueryData(['cameras', 1, null, 'admin', null], [camera])

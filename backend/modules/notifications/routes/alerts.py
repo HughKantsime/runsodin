@@ -1,9 +1,11 @@
 """O.D.I.N. — Alerts, Alert Preferences, and SMTP Configuration."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from license_manager import feature_gate
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import String, cast, func, text
+from sqlalchemy import String, cast, func, or_, text
 from pydantic import ValidationError
 from typing import List, Optional
 import logging
@@ -115,6 +117,8 @@ async def list_alerts(
     include_dismissed: bool = False,
     limit: int = 25,
     offset: int = 0,
+    before_created_at: Optional[datetime] = None,
+    before_id: Optional[int] = None,
     needs_you: bool = False,
     dashboard: bool = False,
     current_only: bool = False,
@@ -134,6 +138,28 @@ async def list_alerts(
         joinedload(Alert.job),
         joinedload(Alert.spool).joinedload(Spool.filament),
     ).filter(Alert.user_id == current_user["id"])
+
+    if before_created_at is not None or before_id is not None:
+        if before_created_at is None or before_id is None or offset or dashboard or current_only or needs_you:
+            raise HTTPException(status_code=422, detail="Use both alert cursor fields without an offset or a dashboard filter.")
+        if before_created_at.tzinfo is not None:
+            before_created_at = before_created_at.astimezone(timezone.utc).replace(tzinfo=None)
+        earlier = Alert.created_at < before_created_at
+        same = Alert.created_at == before_created_at
+        if db.get_bind().dialect.name == "sqlite" and not before_created_at.microsecond:
+            # SQLite sorts CURRENT_TIMESTAMP and the ORM's .000000 differently
+            # even though they serialize identically. Use the stored spelling in
+            # this SELECT. With a deleted cursor, assume .000000 so a bare
+            # second can repeat but is never skipped, even with a higher id.
+            second = before_created_at.isoformat(" ", timespec="seconds")
+            same = or_(same, Alert.created_at == second)
+            stored = db.query(Alert.created_at).filter(
+                Alert.user_id == current_user["id"], Alert.id == before_id, same,
+            ).correlate(None).scalar_subquery()
+            boundary = func.coalesce(stored, before_created_at)
+            earlier = Alert.created_at < boundary
+            same = Alert.created_at == boundary
+        query = query.filter(or_(earlier, same & (Alert.id < before_id)))
 
     if severity:
         query = query.filter(
