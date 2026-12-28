@@ -1,5 +1,5 @@
 """Supervised Experimental CC2 monitor. Each printer thread owns one MQTT session."""
-from core.monitor_printers import ELEGOO_CC2
+from core.monitor_printers import ELEGOO_CC2, printer_inventories
 
 if __name__ == '__main__':
     from core.log_redaction import install_log_redaction
@@ -321,13 +321,14 @@ def supervise(shutdown):
 
     # A change returns to supervisord, which closes every old session before
     # starting the new inventory. This also fences a thread waiting for resume.
-    current = inventory()
+    inventories = printer_inventories(inventory, shutdown, log)
+    current = next(inventories)
     threads = [Monitor(pid, *args) for pid, (_, args) in current.items()]
     for thread in threads:
         thread.start()
     try:
-        while not shutdown.wait(10):
-            if current != inventory() or any(not thread.is_alive() for thread in threads):
+        for updated in inventories:
+            if current != updated or any(not thread.is_alive() for thread in threads):
                 return
     finally:
         for thread in threads:
