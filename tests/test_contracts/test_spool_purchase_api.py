@@ -75,6 +75,11 @@ def test_legacy_roll_only_explains_missing_record_to_owner(inventory, org):
         spool = text('SELECT * FROM spools WHERE id=:id')
         before = db.execute(spool, {'id': sid}).one()
         assert single_read(db, sid, other) == dict(state='unavailable', can_write=False)
+        if org is None:
+            # A global spool: only an administrator with no organisation would own its purchase record.
+            for reader in (dict(role='viewer', group_id=None), dict(role='operator', group_id=None),
+                           dict(role='viewer', group_id=1)):
+                assert single_read(db, sid, reader) == dict(state='unavailable', can_write=False)
         with pytest.raises(HTTPException) as error:
             write_purchase(db, sid, owner, basis(), 0)
         assert error.value.status_code == 409
