@@ -598,8 +598,11 @@ def test_tag_delivery_badge_and_assignment(operator, failed_tag_delivery):
     client, actor, engine, wakes = operator
     spool_id, delivery_id = failed_tag_delivery
     url = "/spoolman/deliveries"
-    assert client.get(url).json()["spools"] == {"7099": 1, str(spool_id): 1}
+    summary = client.get(url).json()
+    assert summary["spools"] == {"7099": 1, str(spool_id): 1}
+    assert summary["count"] == 2
     actor["group_id"] = None
+    assert client.get(url).json()["count"] == 3
     assert client.get(url + "/unassigned").json()["rows"] == []
 
 
@@ -634,6 +637,23 @@ def test_failed_delivery_stays_unassigned_after_delete(operator, replacement):
                 VALUES (7101,7099,1,43,'active')""")
     url = "/spoolman/deliveries"
     assert client.get(url).json()["spools"] == {"7099": 1}
+    actor["group_id"] = None
+    assert [r["id"] for r in client.get(url + "/unassigned").json()["rows"]] == ["other"]
+
+
+@pytest.mark.parametrize("new_link", [44, None])
+def test_delivery_without_nonce_stays_unassigned_after_id_reuse(operator, new_link):
+    client, actor, engine, _ = operator
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET spool_birth_nonce=NULL WHERE id='other'")
+        c.exec_driver_sql("DELETE FROM spools WHERE id=7101")
+        c.execute(text("""INSERT INTO spools(id,filament_id,org_id,spoolman_spool_id,status)
+            VALUES (7101,7099,1,:link,'active')"""), {"link": new_link})
+    url = "/spoolman/deliveries"
+    assert client.get(url).json()["spools"] == {"7099": 1}
+    assert client.get(url + "/7101").json()["rows"] == []
+    body = dict(action="mark_sent", state="failed", attempts=0)
+    assert client.post(url + "/7101/other", json=body).status_code == 404
     actor["group_id"] = None
     assert [r["id"] for r in client.get(url + "/unassigned").json()["rows"]] == ["other"]
 

@@ -164,7 +164,11 @@ class DeliveryDecision(BaseModel):
     state: Literal["pending", "failed", "outcome_unknown"]
 
 
-_DELIVERY_OWNER = """s.id=d.spool_id AND s.economic_birth_nonce IS NOT DISTINCT FROM d.spool_birth_nonce"""
+# Without a birth record, a reused ID alone cannot identify the spool.
+# Unlinking it or linking it to a different Spoolman spool leaves old deliveries unassigned.
+_DELIVERY_OWNER = """s.id=d.spool_id AND (s.economic_birth_nonce=d.spool_birth_nonce
+    OR (s.economic_birth_nonce IS NULL AND d.spool_birth_nonce IS NULL
+        AND s.spoolman_spool_id=d.spoolman_spool_id))"""
 
 
 @router.get("/deliveries")
