@@ -50,6 +50,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Spools: a Bambu roll that ODIN added from the printer's tag reading could never have its purchase recorded; the spool showed "Purchase evidence unavailable". Rolls added this way from now on can have their purchase recorded like any other spool. Rolls already in your inventory are not changed.
 - Jobs: an administrator saw "This printer has an unresolved start" on every print that ODIN had started and that was printing normally. The note now shows only when a start really is unresolved.
 - Jobs, Spools and Profiles could leave out printers that are not active for up to 30 seconds after you opened Upload, Timeline or a camera view, and those screens could for the same time offer a printer that is not active. Each screen now always gets its own list.
 - The slot a print is feeding from no longer disappears from the printer card a few minutes into a print on Bambu printers that report it only when it changes (seen on the A1; the P1S reports the same way). When a printer does not report it, the card now says so instead of showing nothing.

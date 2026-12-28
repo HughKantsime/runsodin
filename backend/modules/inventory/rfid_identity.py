@@ -1,10 +1,14 @@
 """Shared RFID identity and sealed-stock policy; callers own locks/transactions."""
 import json
+import logging
 import math
+import sqlite3
 import uuid
 from datetime import datetime
 
+import psycopg
 from sqlalchemy import String, cast, func
+from sqlalchemy.exc import IntegrityError
 
 from core.filament_color import hex_color
 from core.models import AuditLog, SystemConfig
@@ -15,6 +19,8 @@ from core.material_identity import canonical_reported_material
 from modules.inventory.models import Spool, SpoolUsage
 from modules.inventory.stock import SEAL_FACTS, seal_refusal, spool_color_hex
 from modules.printers.telemetry.bambu.ams_identity import is_rfid_tag, reported_color
+
+logger = logging.getLogger(__name__)
 
 # Observed SKU/name pairs from captured tags, not a hex-distance guess:
 # https://github.com/queengooborg/Bambu-Lab-RFID-Library (2026-10-27).
@@ -225,6 +231,33 @@ def raw_audit(conn, action, details):
         save_binding(qmark_runner(conn), details, *row)
 
 
+def _create_tag_spool(executor, run, *, filament_id, qr_code, tag, tray_uuid, color_hex, color_name, org_id):
+    from core.economic_source_creation import SourceCreationError, _create_spool
+
+    # The roll is physically in the printer, so the printer's owner owns the roll.
+    # Like _create_attempt deriving ownership from the job, this needs no user.
+    values = dict(filament_id=filament_id, qr_code=qr_code, rfid_tag=tag, color_hex=color_hex,
+                  color_name=color_name, initial_weight_g=1000, remaining_weight_g=None,
+                  spool_weight_g=250, low_stock_threshold_g=50, status='active', org_id=org_id)
+    while True:
+        try:
+            created = _create_spool(executor, values, owner_org_id=org_id, global_authority=org_id is None)
+            break
+        except (IntegrityError, sqlite3.IntegrityError, psycopg.IntegrityError):
+            # The factory rolled back its savepoint. Only retry a taken QR code.
+            if run('SELECT id FROM spools WHERE qr_code=:qr', {'qr': values['qr_code']}).fetchone() is None:
+                raise
+            values['qr_code'] = 'SPL-' + uuid.uuid4().hex[:8].upper()
+        except SourceCreationError as exc:
+            spool_id = create_rfid_spool(run, filament_id=filament_id, qr_code=values['qr_code'],
+                tag=tag, tray_uuid=tray_uuid, color_hex=color_hex, color_name=color_name, org_id=org_id)
+            logger.warning('Spool %s was added without a cost identity; its purchase cannot be recorded: %s',
+                           spool_id, exc)
+            return spool_id
+    run('UPDATE spools SET tray_uuid=:tray WHERE id=:id', {'tray': tray_uuid, 'id': created.id})
+    return created.id
+
+
 def create_raw_spool(conn, org, tray):
     material = canonical_reported_material(tray.get('tray_type'))
     line = tray.get('tray_sub_brands') or tray.get('tray_type')
@@ -233,7 +266,7 @@ def create_raw_spool(conn, org, tray):
         library = conn.execute("INSERT INTO filament_library(brand,name,material,color_hex) VALUES('Bambu Lab',?,?,?) RETURNING id", (line, material, reported_color(tray))).fetchone()
         from core.inventory_events import raw_change
         raw_change("filament", library[0], None, "created", ["brand", "name", "material", "color_hex"])
-    return create_rfid_spool(qmark_runner(conn), filament_id=library[0],
+    return _create_tag_spool(conn, qmark_runner(conn), filament_id=library[0],
         qr_code='SPL-' + uuid.uuid4().hex[:8].upper(), tag=identity(tray.get('tag_uid')),
         tray_uuid=identity(tray.get('tray_uuid')), color_hex=reported_color(tray),
         color_name=color_name(tray), org_id=org)
@@ -294,7 +327,7 @@ def ams_measurement(model, machine_type, percent, initial, slot_number):
 
 def create_session_spool(db, **values):
     from modules.inventory.change_events import stage
-    spool_id = create_rfid_spool(sqlalchemy_runner(db), **values)
+    spool_id = _create_tag_spool(db, sqlalchemy_runner(db), **values)
     fields = ["rfid_tag" if key == "tag" else key for key in values]
     stage(db, "spool", spool_id, values["org_id"], "created", fields)
     return spool_id
