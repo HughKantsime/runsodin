@@ -412,7 +412,10 @@ def lease_row(db):
 def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, monkeypatch, answer):
     from modules.printers.telemetry.bambu import tray_setting
     original = tray_setting.control_drying
-    monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=.5))
+    # Only the silent printer needs a short wait. An answering printer gets a generous one: the half
+    # second was real time and ran out once on a loaded test machine (whole suite, 2026-12-27).
+    wait = .5 if answer == 'silence' else 10
+    monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=wait))
     seen = []
     now = [100.]
     monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep))
