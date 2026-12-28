@@ -61,5 +61,15 @@ def test_changed_colour_replaces_edit(edited_slot):
     assert report(edited_slot, 'PLA', [0, 255, 0]) == ('PLA', 'PLA', '00FF00', 'PLA', '00FF00', None)
 
 
+def test_empty_again_still_unloads_an_edited_slot(printer):
+    # Pins the empty rule inside the write: the report is unchanged (EMPTY again) and the slot was
+    # edited by hand, so only ":empty=1" in the WHERE clause lets the unload through.
+    with printer.begin() as conn:
+        conn.execute(text("INSERT INTO filament_slots (printer_id,slot_number,filament_type,color,color_hex,"
+                          "reported_type,reported_color_hex,edited_at) "
+                          "VALUES (9,1,'ABS','Blue','0000FF','EMPTY',NULL,CURRENT_TIMESTAMP)"))
+    assert report(printer, '', None) == ('empty', None, None, 'EMPTY', None, None)
+
+
 def test_inserts_unknown_slot(printer):
     assert report(printer, 'PLA', [255, 0, 0]) == ('PLA', 'PLA', 'FF0000', 'PLA', 'FF0000', None)
