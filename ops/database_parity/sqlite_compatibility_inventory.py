@@ -94,6 +94,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/core/job_identity.py": (
         "sqlite-provider-only", "SQLite job IDs use a writer-locked high-water allocator shared by ORM and qmark creation paths; PostgreSQL retains native sequences."),
     "backend/core/monitor_observations.py": ("dialect-neutral", "Live state JSON uses portable UPSERT with bound SQLAlchemy parameters or the shared monitor qmark DBAPI adapter."),
+    "backend/core/monitor_printers.py": (
+        "dialect-neutral", "Printer list refreshes catch SQLAlchemy database errors on both providers and use sqlite3 only to identify driver errors."),
     "backend/core/printer_display_facts.py": ("dialect-neutral", "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters."),
     "backend/modules/inventory/rfid_identity.py": (
         "dialect-neutral", "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries."),
