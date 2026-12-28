@@ -42,7 +42,9 @@ export function groupKey(a: GroupableAlert): string {
  * An alert with an unparsable timestamp never joins a group.
  * A group of one is returned as a group with a single alert.
  */
-export function groupAlerts<T extends GroupableAlert>(list: T[], windowMs: number = GROUP_WINDOW_MS): AlertGroup<T>[] {
+export function groupAlerts<T extends GroupableAlert>(
+  list: T[], windowMs: number = GROUP_WINDOW_MS, previous: AlertGroup<T>[] = [],
+): AlertGroup<T>[] {
   const buckets: { key: string; alerts: T[] }[] = []
   const open = new Map<string, { key: string; alerts: T[] }>()
   for (const a of list) {
@@ -60,11 +62,29 @@ export function groupAlerts<T extends GroupableAlert>(list: T[], windowMs: numbe
     buckets.push(fresh)
     open.set(key, fresh)
   }
-  return buckets.map(b => ({
-    key: b.key,
-    alerts: b.alerts,
-    newest: b.alerts[0],
-    oldest: b.alerts[b.alerts.length - 1],
-    anyUnread: b.alerts.some(a => !a.is_read),
-  }))
+  // Chained windows slide at both ends. Carry the original window key through
+  // any surviving member. After a split only one fragment can inherit it.
+  const prior = new Map<number, AlertGroup<T>>()
+  const reserved = new Set(previous.map(group => group.key))
+  for (const group of previous) {
+    for (const a of group.alerts) prior.set(a.id, group)
+  }
+  const used = new Set<string>()
+  return buckets.map(({ key, alerts }) => {
+    const newest = alerts[0]
+    const oldest = alerts[alerts.length - 1]
+    const start = Math.floor(Date.parse(oldest.created_at) / windowMs)
+    const previousGroup = alerts.map(a => prior.get(a.id)).find(group =>
+      group && !used.has(group.key) && groupKey(group.newest) === key)
+    let identity = previousGroup?.key
+    if (!identity) {
+      identity = JSON.stringify([key, start])
+      // A split can put the original window start in the other fragment.
+      for (let n = 1; reserved.has(identity) || used.has(identity); n++) {
+        identity = JSON.stringify([key, start, n])
+      }
+    }
+    used.add(identity)
+    return { key: identity, alerts, newest, oldest, anyUnread: alerts.some(a => !a.is_read) }
+  })
 }

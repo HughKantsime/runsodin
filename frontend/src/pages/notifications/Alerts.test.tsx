@@ -5,7 +5,7 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import Alerts from './Alerts'
 import {alerts as api, fetchAPI, printers} from '../../api'
 import {getCurrentUser} from '../../permissions'
-import type {AlertType} from '../../types/notification'
+import type {Alert, AlertType} from '../../types/notification'
 import toast from 'react-hot-toast'
 vi.mock('../../api',()=>({alerts:{unreadCount:vi.fn(async()=>({unread_count:1})),list:vi.fn(),remove:vi.fn(),markRead:vi.fn(),markAllRead:vi.fn(),dismiss:vi.fn()},fetchAPI:vi.fn(async()=>({user_digest:null})),approveJob:vi.fn(),rejectJob:vi.fn(),printers:{list:vi.fn()}}))
 vi.mock('../../permissions',()=>({getCurrentUser:vi.fn()}))
@@ -83,7 +83,7 @@ test('late pre-delete list response cannot restore deleted row',async()=>{
 })
 
 test('delete finishing during a new filter request does not discard its rows',async()=>{
- let deleted:any,list:any;vi.mocked(api.remove).mockImplementation(()=>new Promise(done=>{deleted=done}));show();await screen.findByText(row.title);fireEvent.click(screen.getByRole('button',{name:'Delete alert'}));vi.mocked(api.list).mockImplementationOnce(()=>new Promise(done=>{list=done}));fireEvent.click(screen.getByRole('button',{name:'Warning'}));await waitFor(()=>expect(list).toBeTruthy());await act(async()=>deleted({status:'ok',alert_id:701}));await act(async()=>list([{...row,id:702,title:'Synthetic warning',severity:'warning'}]));expect(screen.getByText('Synthetic warning')).toBeTruthy();expect(screen.queryByText(row.title)).toBeNull()
+ let deleted:any,list:any;vi.mocked(api.remove).mockImplementation(()=>new Promise(done=>{deleted=done}));show();await screen.findByText(row.title);fireEvent.click(screen.getByRole('button',{name:'Delete alert'}));vi.mocked(api.list).mockImplementationOnce(()=>new Promise(done=>{list=done}));fireEvent.click(screen.getByRole('button',{name:'Warning'}));await waitFor(()=>expect(list).toBeTruthy());await act(async()=>deleted({status:'ok',alert_id:701}));await act(async()=>list([{...row,id:702,title:'Synthetic warning',severity:'warning'}]));expect(await screen.findByText('Synthetic warning')).toBeTruthy();expect(screen.queryByText(row.title)).toBeNull()
 })
 
 
@@ -200,4 +200,145 @@ test.each(['current', 'dashboard', 'unread'])('refreshes an open %s link when al
   act(() => window.dispatchEvent(new Event('odin:alerts-changed')))
   await screen.findByText(/no alerts/i)
   expect(api.list).toHaveBeenCalledTimes(2)
+})
+
+function historyRows(count: number): Alert[] {
+  return Array.from({ length: count }, (_, i) => {
+    const id = count - i
+    return { ...row, id, title: 'History ' + id, created_at: '2026-10-11T12:00:00.000001' } as Alert
+  })
+}
+
+function serveHistory(getRows: () => Alert[]) {
+  vi.mocked(api.list).mockImplementation(async ({ before_id, limit, offset = 0 } = {}) =>
+    getRows().filter(a => before_id == null || a.id < before_id).slice(offset, offset + limit!))
+}
+
+function changed() {
+  act(() => { window.dispatchEvent(new Event('odin:alerts-changed')) })
+}
+
+function visibleHistory() {
+  return screen.getAllByText(/^History \d+$/).map(el => el.textContent)
+}
+
+test.each(['all', 'critical', 'warning', 'info', 'dismissed'])('live arrivals on %s retain the loaded rows', async tab => {
+  let records = historyRows(28)
+  serveHistory(() => records)
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=' + tab]}>
+    <Alerts />
+  </MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByText('Load more...'))
+  await screen.findByText('History 1')
+  records = historyRows(29)
+  changed()
+  await screen.findByText('History 29')
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
+})
+
+test('Load more follows the refreshed last row across arrivals without gaps or repeats', async () => {
+  let records = historyRows(61)
+  serveHistory(() => records)
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  await screen.findByText('History 12')
+  records = historyRows(64)
+  changed()
+  await screen.findByText('History 64')
+  expect(visibleHistory()).toEqual(records.slice(0, 50).map(a => a.title))
+  fireEvent.click(screen.getByText('Load more...'))
+  await screen.findByText('History 1')
+  expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+    before_created_at: records[49].created_at, before_id: 15,
+  }))
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
+})
+
+test('a repeated row across pages keeps its first occurrence', async () => {
+  const records = historyRows(26)
+  vi.mocked(api.list).mockResolvedValueOnce(records.slice(0, 25))
+    .mockResolvedValueOnce([{ ...records[24], title: 'Duplicate' }, records[25]])
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  await screen.findByText('History 1')
+  expect(screen.queryByText('Duplicate')).toBeNull()
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
+})
+
+test.each(['together', 'during refetch'])('two events %s leave the newest alert visible', async timing => {
+  let finish: (rows: Alert[]) => void
+  vi.mocked(api.list).mockResolvedValueOnce(historyRows(1))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(historyRows(3))
+  show()
+  await screen.findByText('History 1')
+  changed()
+  if (timing === 'during refetch') await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
+  changed()
+  await screen.findByText('History 3')
+  await act(async () => finish(historyRows(2)))
+  expect(visibleHistory()).toEqual(historyRows(3).map(a => a.title))
+})
+
+test('a failed refresh keeps the rows and the next event retries', async () => {
+  vi.mocked(api.list).mockResolvedValueOnce(historyRows(1)).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(historyRows(2))
+  show()
+  await screen.findByText('History 1')
+  await act(async () => changed())
+  expect(api.list).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('History 1')).toBeVisible()
+  changed()
+  expect(await screen.findByText('History 2')).toBeVisible()
+})
+
+test('marking read during Load more keeps the requested page and the read change', async () => {
+  const records = historyRows(30)
+  serveHistory(() => records)
+  let finish: (rows: Alert[]) => void
+  vi.mocked(api.markRead).mockImplementationOnce(async id => {
+    records[0] = { ...records[0], id, is_read: true }
+  })
+  show()
+  await screen.findByText('History 30')
+  vi.mocked(api.list).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  fireEvent.click(screen.getByText('Load more...'))
+  fireEvent.click(screen.getAllByTitle('Mark read')[0])
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(4))
+  await act(async () => finish(records.slice(25)))
+  await screen.findByText('History 1')
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
+  expect(screen.getAllByTitle('Mark read')).toHaveLength(29)
+})
+
+test('changing tabs while marking read keeps only the new tab’s first page', async () => {
+  let finish: () => void
+  vi.mocked(api.markRead).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const records = historyRows(45)
+  const warnings = historyRows(90).map(a => ({ ...a, title: 'Warning ' + a.id }))
+  vi.mocked(api.list).mockImplementation(async ({ severity, before_id, offset = 0 } = {}) =>
+    (severity === 'warning' ? warnings : records).filter(a => !before_id || a.id < before_id).slice(offset, offset + 25))
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  await screen.findByText('History 1')
+  fireEvent.click(screen.getAllByTitle('Mark read')[0])
+  fireEvent.click(screen.getByRole('button', { name: 'Warning' }))
+  await screen.findByText('Warning 90')
+  await act(async () => finish())
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(4))
+  expect(screen.getAllByText(/^Warning \d+$/).map(el => el.textContent)).toEqual(warnings.slice(0, 25).map(a => a.title))
+  expect(screen.queryByText(/^History /)).toBeNull()
+})
+
+test.each([25, 50, 100])('exactly %i alerts hide Load more after the empty page', async count => {
+  const records = historyRows(count)
+  serveHistory(() => records)
+  show()
+  for (let last = count - 24; last >= 1; last -= 25) {
+    await screen.findByText('History ' + last)
+    fireEvent.click(screen.getByText('Load more...'))
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ before_id: last }))
+  }
+  await waitFor(() => expect(screen.queryByText('Load more...')).toBeNull())
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
 })

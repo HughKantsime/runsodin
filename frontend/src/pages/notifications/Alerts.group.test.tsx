@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import Alerts from './Alerts'
+import { groupAlerts } from './alertGroups'
 import { alerts as api } from '../../api'
 import { getCurrentUser } from '../../permissions'
 
@@ -102,4 +103,102 @@ test('a group action that finishes after the filter changed reloads the list on 
   const calls = vi.mocked(api.list).mock.calls
   const last = calls[calls.length - 1][0]
   expect(last.offset).toBe(0)
+})
+
+async function refresh(rows: ReturnType<typeof trio>) {
+  vi.mocked(api.list).mockResolvedValue(rows as any)
+  await act(async () => { window.dispatchEvent(new Event('odin:alerts-changed')) })
+}
+
+test.each([1, 2, 3, 4])('an open group stays open after a newer repeat and dismissal of member %i', async id => {
+  vi.mocked(api.list).mockResolvedValue(trio() as any)
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Show 3 alerts' }))
+  const four = [mk(4, 13), ...trio()]
+  await refresh(four)
+  await screen.findByRole('button', { name: 'Hide 4 alerts' })
+  await refresh(four.filter(a => a.id !== id))
+  await screen.findByRole('button', { name: 'Hide 3 alerts' })
+})
+
+test('a window key survives either end changing and belongs to only one fragment after a split', () => {
+  const first = [mk(4, 22), mk(3, 12), mk(2, 2), mk(1, 1)]
+  const original = groupAlerts(first)
+  const chain = [mk(5, 23), ...first]
+  const joined = groupAlerts(chain, undefined, original)
+  expect(joined[0].key).toBe(original[0].key)
+  for (const id of [1, 2, 4, 5]) {
+    const remaining = groupAlerts(chain.filter(a => a.id !== id), undefined, joined)
+    expect(remaining.map(g => g.key)).toEqual([original[0].key])
+  }
+  const split = groupAlerts(chain.filter(a => a.id !== 3), undefined, joined)
+  expect(split[0].key).toBe(original[0].key)
+  expect(split[1].key).not.toBe(split[0].key)
+  const next = groupAlerts([mk(6, 23), ...chain.filter(a => a.id !== 3)], undefined, split)
+  expect(next.map(g => g.key)).toEqual(split.map(g => g.key))
+})
+
+test('removing a bridge splits a chain into independently expandable groups', async () => {
+  const chain = [mk(5, 23), mk(4, 22), mk(3, 12), mk(2, 2), mk(1, 1)]
+  vi.mocked(api.list).mockResolvedValue(chain as any)
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Show 5 alerts' }))
+  await refresh(chain.filter(a => a.id !== 3))
+  await screen.findByRole('button', { name: 'Hide 2 alerts' })
+  fireEvent.click(screen.getByRole('button', { name: 'Show 2 alerts' }))
+  expect(screen.getAllByRole('button', { name: 'Hide 2 alerts' })).toHaveLength(2)
+  await refresh([mk(6, 23), ...chain.filter(a => a.id !== 3)])
+  await screen.findByRole('button', { name: 'Hide 3 alerts' })
+  expect(screen.getByRole('button', { name: 'Hide 2 alerts' })).toBeVisible()
+})
+
+test('a single job becoming a group keeps the focused rejection reason', async () => {
+  const job = { alert_type: 'job_submitted', job_id: 9 }
+  const first = mk(1, 10, job)
+  vi.mocked(api.list).mockResolvedValue([first] as any)
+  show()
+  fireEvent.click(await screen.findByTitle('Reject Job'))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reduce infill' } })
+  await refresh([mk(2, 11, job), first])
+  await screen.findByRole('button', { name: 'Hide 2 alerts' })
+  expect(screen.getByRole('textbox')).toHaveValue('Reduce infill')
+  expect(screen.getByRole('textbox')).toHaveFocus()
+})
+
+test('Reject expands a long title only on opening the form', async () => {
+  const title = TITLE.repeat(2)
+  vi.mocked(api.list).mockResolvedValue([mk(1, 10, { title, alert_type: 'job_submitted', job_id: 9 })] as any)
+  show()
+  const toggle = await screen.findByTitle(title)
+  fireEvent.click(screen.getByTitle('Reject Job'))
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByTitle('Reject Job'))
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+test.each(['read', 'dismiss'])('group %s waits for refresh and never resends successful members after a failure', async action => {
+  const read = action === 'read'
+  const call = read ? api.markRead : api.dismiss
+  const label = (count: number) => read ? 'Mark ' + count + ' alerts read' : 'Dismiss ' + count + ' alerts'
+  let fail: (err: Error) => void
+  vi.mocked(api.list).mockResolvedValueOnce(trio() as any)
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  vi.mocked(call).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error())
+  show()
+  const button = await screen.findByRole('button', { name: label(3) })
+  fireEvent.click(button)
+  fireEvent.click(button)
+  const retry = await screen.findByRole('button', { name: label(2) })
+  expect(retry).toBeDisabled()
+  fireEvent.click(retry)
+  await act(async () => fail(new Error('Offline')))
+  expect(retry).toBeDisabled()
+  fireEvent.click(retry)
+  expect(call).toHaveBeenCalledTimes(3)
+  await refresh(read ? [mk(3, 12, { is_read: true }), ...trio().slice(1)] : trio().slice(1))
+  await waitFor(() => expect(screen.getByRole('button', { name: label(2) })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: label(2) }))
+  await waitFor(() => expect(vi.mocked(call).mock.calls.map(([id]) => id)).toEqual([3, 2, 1, 2, 1]))
 })

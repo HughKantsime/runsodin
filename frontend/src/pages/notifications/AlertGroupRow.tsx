@@ -12,6 +12,7 @@ interface Props {
   group: AlertGroup<Alert>
   icon: ReactNode
   borderClass: string
+  initiallyOpen: boolean
   busy: boolean
   onMarkRead: (ids: number[]) => void
   onDismiss: (ids: number[]) => void
@@ -21,9 +22,9 @@ interface Props {
   renderExtra: (alert: Alert) => ReactNode
 }
 
-export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRead, onDismiss, renderActions, renderExtra }: Props) {
+export default function AlertGroupRow({ group, icon, borderClass, initiallyOpen, busy, onMarkRead, onDismiss, renderActions, renderExtra }: Props) {
   const { t, formatLocale } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(initiallyOpen)
   const panelId = useId()
   const { newest, oldest, alerts, anyUnread } = group
   const count = alerts.length
