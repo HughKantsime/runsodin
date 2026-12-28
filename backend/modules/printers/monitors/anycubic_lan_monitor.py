@@ -47,7 +47,10 @@ class AnycubicLANMonitorThread(ElegooMonitorThread):
                 return
             try:
                 with engine.begin() as conn:
-                    conn.execute(text("UPDATE printers SET gcode_state='OFFLINE', print_stage='Offline' WHERE id=:pid"), {'pid': self.printer_id})
+                    params = {'pid': self.printer_id}
+                    state = conn.execute(text("SELECT gcode_state,print_stage FROM printers WHERE id=:pid"), params).first()
+                    if state is not None and state != ('OFFLINE', 'Offline'):
+                        conn.execute(text("UPDATE printers SET gcode_state='OFFLINE', print_stage='Offline' WHERE id=:pid"), params)
                 self._marked_offline = True
             except Exception:
                 log.warning('Anycubic offline persistence failed')
@@ -113,12 +116,19 @@ def sync_slots(printer_id, boxes):
                       'color': label if label != 'EMPTY' else None, 'label': label, 'hex': slot['color_hex'],
                       'empty': int(label == 'EMPTY')}
             existing = conn.execute(text(
-                'SELECT reported_type,reported_color_hex,edited_at FROM filament_slots '
+                'SELECT filament_type,color,color_hex,reported_type,reported_color_hex,edited_at FROM filament_slots '
                 'WHERE printer_id=:pid AND slot_number=:sn'), params).first()
             if existing:
                 if (existing.edited_at is not None and label != 'EMPTY'
                         and (existing.reported_type, existing.reported_color_hex) == (label, slot['color_hex'])):
                     continue
+                if existing.edited_at is None:
+                    # A missing colour preserves the stored one unless the slot is empty.
+                    color_hex = params['hex'] if params['hex'] is not None else existing.color_hex
+                    if params['empty']:
+                        color_hex = None
+                    if existing == (params['ft'], params['color'], color_hex, label, params['hex'], None):
+                        continue
                 conn.execute(text(
                     "UPDATE filament_slots SET filament_type=:ft, color=:color, "
                     "color_hex=CASE WHEN :empty=1 THEN NULL WHEN edited_at IS NOT NULL THEN :hex "
@@ -138,7 +148,10 @@ def sync_slots(printer_id, boxes):
                     color=params['color'], color_hex=params['hex'], reported_type=label,
                     reported_color_hex=params['hex'], loaded_at=func.now()))
         if slots:
-            conn.execute(text('UPDATE printers SET slot_count=:count WHERE id=:pid'), {'count': max(s['slot_number'] for s in slots), 'pid': printer_id})
+            count = max(s['slot_number'] for s in slots)
+            row = conn.execute(text('SELECT slot_count FROM printers WHERE id=:pid'), {'pid': printer_id}).first()
+            if row is not None and row.slot_count != count:
+                conn.execute(text('UPDATE printers SET slot_count=:count WHERE id=:pid'), {'count': count, 'pid': printer_id})
 
 
 def _rows():

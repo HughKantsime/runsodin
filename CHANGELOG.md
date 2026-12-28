@@ -50,6 +50,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Printer monitors no longer write to the database when a printer reports nothing new (model, filament slots, print progress, offline state), which lowers the load on slow disks.
 - On PostgreSQL installs, the Anycubic (LAN) monitor now saves changes to a filament slot it already knows. The update failed with a database type error.
 - Elegoo Centauri Carbon 2 and Anycubic (LAN) monitors: they no longer restart, dropping their printer connections, when the database is briefly busy while they re-read their printer lists.
 - Alerts page: when the list cannot be loaded it now says so and offers Retry, instead of showing 'No alerts to show'. A failed 'Load more...' says so too.

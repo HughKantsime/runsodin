@@ -9,6 +9,7 @@ from core.base import AlertType, AlertSeverity
 
 import logging
 import time
+from time import monotonic
 from typing import Optional
 
 from core.order_production import (prepare_job_write, reconcile_job_write, prepare_print_job_write,
@@ -459,6 +460,9 @@ def job_cancelled(
         retire_observed_terminal(core_db.engine,printer_id=printer_id,print_job_id=print_job_id)
 
 
+_last_committed_progress = {}  # print_job_id -> ((percent, minutes, layer), committed_at)
+
+
 def update_job_progress(
     print_job_id: int,
     progress_percent: int = None,
@@ -466,6 +470,12 @@ def update_job_progress(
     current_layer: int = None,
 ):
     """Update progress for an active print job."""
+    values = (progress_percent, remaining_minutes, current_layer)
+    # Periodically repair a reused job ID or progress changed by another writer.
+    cached = _last_committed_progress.get(print_job_id)
+    if cached and cached[0] == values and monotonic() - cached[1] < 60:
+        return
+
     updates = []
     params = []
 
@@ -493,6 +503,9 @@ def update_job_progress(
                 params
             )
             conn.commit()
+            _last_committed_progress[print_job_id] = (values, monotonic())
+            if len(_last_committed_progress) > 256:
+                _last_committed_progress.clear()
     except Exception as e:
         log.error(f"Failed to update job progress for {print_job_id}: {e}")
 

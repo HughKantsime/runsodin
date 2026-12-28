@@ -15,6 +15,11 @@ _STATEMENTS = {
 }
 
 
+def lock_printer_identity(connection, printer_id):
+    """Serialize identity-dependent reads and writes in the caller's transaction."""
+    TransactionView(connection).execute(text('UPDATE printers SET id=id WHERE id=:id'), {'id': printer_id})
+
+
 def observe_printer_identity(connection, printer_id, field, value, *, only_unset=False):
     """Keep the write and audit in the caller's transaction, including on failure.
 
@@ -26,7 +31,11 @@ def observe_printer_identity(connection, printer_id, field, value, *, only_unset
         raise ValueError('Not an observed printer identity field')
     select_sql, update_sql = _STATEMENTS[field]
     db = TransactionView(connection)
-    db.execute(text('UPDATE printers SET id=id WHERE id=:id'), {'id': printer_id})
+    row = db.execute(text(select_sql), {'id': printer_id}).fetchone()
+    if row is None or row[0] == value or (only_unset and row[0] not in (None, '', 'Unknown')):
+        return False
+    # A possible change must still be checked again under the writer lock.
+    lock_printer_identity(connection, printer_id)
     db.execute(text('SAVEPOINT printer_identity_observation'))
     try:
         row = db.execute(text(select_sql), {'id': printer_id}).fetchone()

@@ -17,6 +17,7 @@ sys.path.insert(0, os.environ.get('BACKEND_PATH', '/app/backend'))
 import json
 import logging
 import time
+from time import monotonic
 from urllib.parse import quote as urlquote
 from datetime import datetime, timezone
 from threading import Thread, Lock, Event
@@ -99,6 +100,7 @@ class PrinterMonitor:
         self._current_job_id: Optional[int] = None
         self._linked_job_id: Optional[int] = None  # Linked scheduled job from jobs table
         self._last_progress_update: float = 0
+        self._last_committed_progress = None
         self._camera_discovered: bool = False
         self._lock = Lock()
         self._status_received = Event()
@@ -215,7 +217,7 @@ class PrinterMonitor:
                 self._unconfirmed_nozzle_report = None
             if override or rack or (rack is False and (self._rack_rows_stored or getattr(self, '_pending_rack_ids', None))):
                 # The rack can arrive before get_version, with no further status delta.
-                from core.printer_identity_audit import observe_printer_identity
+                from core.printer_identity_audit import lock_printer_identity, observe_printer_identity
                 from modules.printers.monitors.nozzle_observations import observe, persist
                 try:
                     held = getattr(self, '_unconfirmed_nozzle_report', None)
@@ -231,10 +233,14 @@ class PrinterMonitor:
                                 if temperatures[1] is not None:
                                     self._state['nozzle_target_temper'] = temperatures[1]
                     with get_db() as conn:
-                        observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
+                        locked = observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
                         if override and override != 'P3C':
                             from modules.printers.monitors.mqtt_status import replace_p3c_model
-                            replace_p3c_model(conn, self.printer_id, override)
+                            locked = replace_p3c_model(conn, self.printer_id, override) or locked
+                        if not locked and (not rack or getattr(self, '_pending_installed_nozzles', None)
+                                           or getattr(self, '_pending_rack_filaments', None)):
+                            # persist merges pending observations with stored nozzles and rack slots.
+                            lock_printer_identity(conn, self.printer_id)
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
                         conn.commit()
                         if override:  # A reconnect can come before the next heartbeat reads the record again.
@@ -900,6 +906,13 @@ class PrinterMonitor:
         if progress is None and remaining is None and current_layer is None:
             return
 
+        values = (progress, remaining, current_layer, self._current_job_id)
+        # Skips advance the throttle, but only a commit renews the cache.
+        cached = self._last_committed_progress
+        if cached and cached[0] == values and monotonic() - cached[1] < 60:
+            self._last_progress_update = time.time()
+            return
+
         try:
             with get_db() as conn:
                 cur = conn.cursor()
@@ -907,9 +920,10 @@ class PrinterMonitor:
                     "UPDATE print_jobs SET progress_percent = COALESCE(?, progress_percent), "
                     "remaining_minutes = COALESCE(?, remaining_minutes), "
                     "current_layer = COALESCE(?, current_layer) WHERE id = ?",
-                    (progress, remaining, current_layer, self._current_job_id)
+                    values
                 )
                 conn.commit()
+                self._last_committed_progress = (values, monotonic())
             self._last_progress_update = time.time()
         except Exception:
             log.error("Printer progress persistence failed; will retry")
