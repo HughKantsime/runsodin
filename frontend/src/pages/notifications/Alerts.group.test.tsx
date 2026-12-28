@@ -175,6 +175,33 @@ test('a single job becoming a group keeps the focused rejection reason', async (
   expect(screen.getByRole('textbox')).toHaveFocus()
 })
 
+test.each(['Reject Job', 'Cancel'])('closing a single rejection with %s leaves later repeats collapsed', async close => {
+  const job = { alert_type: 'job_submitted', job_id: 9 }
+  const first = mk(1, 10, job)
+  vi.mocked(api.list).mockResolvedValue([first] as any)
+  show()
+  fireEvent.click(await screen.findByTitle('Reject Job'))
+  fireEvent.click(screen.getByRole('button', { name: close }))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  await refresh([mk(2, 11, job), first])
+  await screen.findByText('x2')
+  expect(screen.getByRole('button', { name: 'Show 2 alerts', expanded: false })).toBeVisible()
+})
+
+test('closing Reject preserves a manually expanded group through a singleton', async () => {
+  const job = { alert_type: 'job_submitted', job_id: 9 }
+  const first = mk(1, 10, job)
+  const pair = [mk(2, 11, job), first]
+  vi.mocked(api.list).mockResolvedValue(pair as any)
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Show 2 alerts' }))
+  await refresh([first])
+  fireEvent.click(await screen.findByTitle('Reject Job'))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await refresh(pair)
+  expect(await screen.findByRole('button', { name: 'Hide 2 alerts' })).toBeVisible()
+})
+
 test('Reject expands a long title only on opening the form', async () => {
   const title = TITLE.repeat(2)
   vi.mocked(api.list).mockResolvedValue([mk(1, 10, { title, alert_type: 'job_submitted', job_id: 9 })] as any)

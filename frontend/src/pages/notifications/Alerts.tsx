@@ -207,7 +207,8 @@ export default function Alerts() {
   const listGeneration = useRef(0)
   const pendingDeletes = useRef(new Set<number>())
   const canDelete = ['operator', 'admin'].includes(user?.role ?? '')
-  const [rejectingAlertJobId, setRejectingAlertJobId] = useState(null)
+  const [rejecting, setRejecting] = useState<{ id: number; autoOpenKey?: string } | null>(null)
+  const rejectingAlertJobId = rejecting?.id
   const [rejectReason, setRejectReason] = useState('')
   const [actionLoading, setActionLoading] = useState(null)
   const [dashboardLoading, setLoading] = useState(true)
@@ -261,53 +262,56 @@ export default function Alerts() {
     }
   }
 
-  const stale = useRef<{ key: string; after?: Promise<unknown> } | null>(null)
-  const loadingMore = useRef<string | null>(null)
+  const stale = useRef(new Map<string, { after?: Promise<unknown> }>())
+  const loadingMore = useRef(new Set<string>())
   const flush = useCallback(async () => {
-    const mark = stale.current
-    if (mark?.key !== keyHash || loadingMore.current === keyHash) return
+    const mark = stale.current.get(keyHash)
+    if (!mark || loadingMore.current.has(keyHash)) return
     const filters = { queryKey, exact: true }
     const state = client.getQueryState(queryKey)
     // Without data, invalidation alone joins the old first request.
     if (!state?.data && state?.fetchStatus === 'fetching') {
       await client.cancelQueries(filters)
-      if (mark !== stale.current) return
+      if (mark !== stale.current.get(keyHash)) return
     }
     try {
-      await client.invalidateQueries(filters, { throwOnError: true })
+      // Include the exact list even offscreen. Concurrent completions join the same refresh.
+      await client.invalidateQueries({ ...filters, refetchType: 'all' }, { throwOnError: true, cancelRefetch: false })
       const result = client.getQueryState(queryKey)
-      if (mark === stale.current && result?.status === 'success' && !result.isInvalidated) stale.current = null
+      if (mark === stale.current.get(keyHash) && result?.status === 'success' && !result.isInvalidated) {
+        stale.current.delete(keyHash)
+      }
     } catch { /* Keep the mark for the next event or page completion. */ }
   }, [client, queryKey, keyHash])
 
   const loadMore = async () => {
     // An event can arrive before isFetchingNextPage reaches the next render.
-    loadingMore.current = keyHash
+    loadingMore.current.add(keyHash)
     try {
       await list.fetchNextPage()
     } finally {
-      if (loadingMore.current === keyHash) {
-        loadingMore.current = null
-        void flush()
-      }
+      if (loadingMore.current.delete(keyHash)) void flush()
     }
   }
 
   useEffect(() => {
     const refresh = () => {
+      // Returning to a paging tab joins its pending request, even if the event arrived elsewhere.
+      for (const key of loadingMore.current) {
+        if (!stale.current.has(key)) stale.current.set(key, {})
+      }
       if (dashboard) void loadDashboard(true)
       else {
         const query = client.getQueryCache().find({ queryKey })
         // Let every loaded page finish. All events during this fetch share one follow-up.
         const after = query?.state.data && query.state.fetchStatus !== 'idle' ? query.promise : undefined
-        if (after && stale.current?.key === keyHash && stale.current.after === after) return
-        stale.current = { key: keyHash, after }
-        if (loadingMore.current === keyHash) return
+        if (loadingMore.current.has(keyHash) || (after && stale.current.get(keyHash)?.after === after)) return
+        stale.current.set(keyHash, { after })
         if (after) void after.then(flush, flush)
         else void flush()
       }
     }
-    if (dashboard) refresh()
+    if (dashboard) void loadDashboard(true)
     window.addEventListener('odin:alerts-changed', refresh)
     return () => window.removeEventListener('odin:alerts-changed', refresh)
   }, [client, flush, queryKey, keyHash, dashboard])
@@ -445,7 +449,7 @@ export default function Alerts() {
     try {
       await rejectJob(alert.job_id, rejectReason)
       await handleMarkRead(alert.id)
-      setRejectingAlertJobId(null)
+      setRejecting(null)
       setRejectReason('')
       if (dashboard) void loadDashboard()
     } catch (err: any) {
@@ -495,7 +499,7 @@ export default function Alerts() {
     runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss')
 
   // Per-alert action buttons, shared by single rows and group members.
-  const renderActions = (alert, singleKey?: string) => (
+  const renderActions = (alert, autoOpenKey?: string) => (
     <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
       {alert.alert_type === 'job_submitted' && !alert.is_read && alert.job_id && (
         <>
@@ -510,9 +514,8 @@ export default function Alerts() {
           <button
             onClick={() => {
               const opening = rejectingAlertJobId !== alert.id
-              setRejectingAlertJobId(opening ? alert.id : null)
-              // A singleton can become a group while the reason has focus.
-              if (opening && singleKey && !expanded.has(singleKey)) toggleGroup(singleKey)
+              // Keep temporary expansion with the form, separate from manual expansion.
+              setRejecting(opening ? { id: alert.id, autoOpenKey } : null)
             }}
             disabled={actionLoading === alert.id}
             className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-red-400"
@@ -601,7 +604,7 @@ export default function Alerts() {
         <Button
           variant="tertiary"
           size="sm"
-          onClick={() => { setRejectingAlertJobId(null); setRejectReason('') }}
+          onClick={() => { setRejecting(null); setRejectReason('') }}
         >
           {t('common.cancel')}
         </Button>
@@ -666,20 +669,24 @@ export default function Alerts() {
           // "Load more"); repeats that sit on a page not yet loaded are not merged.
           groups.map(group => {
             if (group.alerts.length > 1) {
+              const autoOpen = rejecting?.autoOpenKey === group.key && group.alerts.some(a => a.id === rejecting.id)
               const groupSev = SEVERITY_STYLES[group.newest.severity] || SEVERITY_STYLES.info
               const GroupIcon = alertTypeIcons[group.newest.alert_type] || SEVERITY_ICONS[group.newest.severity] || Info
               return (
                 <AlertGroupRow
                   key={group.key}
-                  open={expanded.has(group.key)}
-                  onToggle={() => toggleGroup(group.key)}
+                  open={expanded.has(group.key) || autoOpen}
+                  onToggle={() => {
+                    if (autoOpen) setRejecting({ id: rejecting.id })
+                    else toggleGroup(group.key)
+                  }}
                   group={group}
                   icon={<GroupIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[group.newest.severity] || 'text-green-500'}`} />}
                   borderClass={groupSev.bg}
                   busy={groupBusy}
                   onMarkRead={handleGroupMarkRead}
                   onDismiss={handleGroupDismiss}
-                  renderActions={renderActions}
+                  renderActions={alert => renderActions(alert, autoOpen ? group.key : undefined)}
                   renderExtra={renderRejectForm}
                 />
               )
@@ -726,7 +733,7 @@ export default function Alerts() {
                       </div>
                     </div>
 
-                    {renderActions(alert, group.key)}
+                    {renderActions(alert, expanded.has(group.key) ? undefined : group.key)}
                   </div>
                 </div>
                   {renderRejectForm(alert)}
