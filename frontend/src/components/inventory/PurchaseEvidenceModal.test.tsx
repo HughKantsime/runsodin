@@ -26,9 +26,17 @@ describe('explicit purchase evidence', () => {
     expect(validPurchaseDecimal('000.000', true)).toBe(false)
     expect(validPurchaseDecimal('000.0010', true)).toBe(true)
   })
-  it('hides unavailable and readonly owner actions', async () => {
-    mount({ ...fixture, purchase_evidence: { state: 'unavailable', can_write: false } }); expect(screen.queryByText('Purchase evidence')).toBeNull()
-    cleanup(); mount({ ...fixture, purchase_evidence: { state: 'unknown', can_write: false, revision: 0 } }); await screen.findByText('Purchase evidence unknown'); expect(screen.queryByText('Purchase evidence')).toBeNull()
+  it.each([
+    ['no_record', 'A purchase cannot be recorded on this spool because of how it was added to ODIN.'],
+    ['unavailable', 'Purchase evidence unavailable'],
+  ] as const)('shows the %s message without a retry or editor', async (state, message) => {
+    mount({ ...fixture, purchase_evidence: { state, can_write: false } })
+    await screen.findByText(message)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+  it('hides readonly owner actions', async () => {
+    mount({ ...fixture, purchase_evidence: { state: 'unknown', can_write: false, revision: 0 } }); await screen.findByText('Purchase evidence unknown'); expect(screen.queryByText('Purchase evidence')).toBeNull()
   })
   it('starts blank and sends exact strings including zero', async () => {
     mount(); fireEvent.click(await screen.findByText('Purchase evidence'))

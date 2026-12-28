@@ -1859,6 +1859,7 @@
   "purchase.help": "Tatsächlichen Kaufpreis und Nettogewicht des Filaments eingeben. Spulenvorgaben sind kein Kaufnachweis.",
   "purchase.changed": "Zugriff auf Kaufdaten hat sich geändert",
   "purchase.loading": "Kaufdaten werden geladen…",
+  "purchase.no_record": "Aufgrund der Art, wie diese Spule zu ODIN hinzugefügt wurde, lässt sich für sie kein Kauf erfassen.",
   "purchase.unavailable": "Kaufdaten nicht verfügbar",
   "purchase.retry": "Kaufdaten erneut laden",
   "purchase.summary": "Kauf: {currency} {price} / {weight} g",

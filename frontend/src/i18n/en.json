@@ -1859,6 +1859,7 @@
   "purchase.help": "Use the explicit purchase amount and net filament weight. Operational spool defaults are not purchase evidence.",
   "purchase.changed": "Purchase audience changed",
   "purchase.loading": "Purchase evidence loading…",
+  "purchase.no_record": "A purchase cannot be recorded on this spool because of how it was added to ODIN.",
   "purchase.unavailable": "Purchase evidence unavailable",
   "purchase.retry": "Retry purchase evidence",
   "purchase.summary": "Purchase: {currency} {price} / {weight} g",

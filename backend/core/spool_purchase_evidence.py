@@ -59,6 +59,17 @@ def require_financial_owner(db,id,actor,*,legacy_allowed=False):
 def read_purchase(db,id,actor):
     row=_source(db,id)
     # Do not expose a revision/source/basis to shared or unproved readers.
+    # Only the owner learns that this spool cannot hold a purchase record.
+    if row is not None and row['economic_birth_nonce'] is None and row['economic_uid'] is None:
+        org = row['org_id']
+        if org is None:
+            scope, key = 'global', 0
+        elif type(org) is int and org > 0:
+            scope, key = 'org', org
+        else:
+            return {'state':'unavailable','can_write':False}
+        if _authorized(actor, scope, key):
+            return {'state':'no_record','can_write':False}
     if not _known(row) or not _authorized(actor,row['owner_scope'],row['owner_key']):return {'state':'unavailable','can_write':False}
     revision=row['purchase_revision'] or 0
     writable=actor.get('role') in {'operator','admin'}

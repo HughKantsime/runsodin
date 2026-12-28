@@ -1859,6 +1859,7 @@
   "purchase.help": "Usa l’importo effettivo dell’acquisto e il peso netto del filamento. I valori predefiniti della bobina non documentano l’acquisto.",
   "purchase.changed": "L’accesso ai dati di acquisto è cambiato",
   "purchase.loading": "Caricamento dati di acquisto…",
+  "purchase.no_record": "Non è possibile registrare un acquisto per questa bobina per via del modo in cui è stata aggiunta a ODIN.",
   "purchase.unavailable": "Dati di acquisto non disponibili",
   "purchase.retry": "Riprova a caricare i dati di acquisto",
   "purchase.summary": "Acquisto: {currency} {price} / {weight} g",
