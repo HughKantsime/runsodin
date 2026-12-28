@@ -637,15 +637,14 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                                      if key[0] in ("email", "push", "native") and key[1] not in eligible])
         recipients = sorted(set(plan.in_app_users) & eligible)
         if recipients:
-            from core.event_bus import get_event_bus
-            from core.interfaces.event_bus import Event
+            from modules.notifications.alert_dispatch import publish_alert_dispatched
             try:
-                get_event_bus().publish(Event("notifications.alert_dispatched", "notifications", {
+                publish_alert_dispatched({
                     "alert_type": plan.alert_type.value, "severity": plan.severity.value,
                     "title": plan.title, "message": plan.message,
                     "printer_id": plan.printer_id, "job_id": plan.job_id, "spool_id": plan.spool_id,
                     "count": len(recipients), "_ws_user_ids": recipients, **alert_policy.group_fields(plan.printer_ids),
-                }))
+                })
             except Exception:
                 logger.warning("Committed alert event publication failed")
         if plan.suppress_external:

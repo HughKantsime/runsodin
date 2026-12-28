@@ -28,7 +28,7 @@ from modules.notifications.models import AlertPreference, stored_classification_
 # Resolved at use time: never a stale engine bound at import.
 from core.db import concrete_engine, live_engine as engine
 from core.db_compat import sql
-from core.event_bus import get_event_bus
+from core import event_bus
 from core.monitor_observations import cache_key
 from core.printer_presence import ONLINE_SECONDS, bed_reading_key, heartbeat_time, is_online
 from core.spool_weight_changes import spool_threshold
@@ -40,6 +40,31 @@ log = logging.getLogger("printer_events")
 # Per-printer bed-cooled monitor cancel flags
 _bed_cooled_lock = threading.Lock()
 _bed_cooled_monitors = {}  # printer_id -> threading.Event (cancel flag)
+
+
+_ALERT_DISPATCHED = "notifications.alert_dispatched"
+
+
+def get_event_bus():
+    """The process bus with the two alert forwarders attached (B287).
+
+    Monitors and the camera watcher have their own bus and no API startup, so the live-page and
+    MQTT forwarders are attached here, at the only place this module publishes. subscribe() ignores
+    a handler that is already present, so this is safe to repeat and adds nothing in the API process.
+    It keeps the core getter's name because tests replace alert_dispatch.get_event_bus with
+    publish-only recorders. Publish the alert event only through publish_alert_dispatched().
+    """
+    from core.ws_hub import _handle_alert_dispatched
+    from modules.notifications.mqtt_republish import _on_alert_dispatched
+
+    bus = event_bus.get_event_bus()
+    bus.subscribe(_ALERT_DISPATCHED, _handle_alert_dispatched)
+    bus.subscribe(_ALERT_DISPATCHED, _on_alert_dispatched)
+    return bus
+
+
+def publish_alert_dispatched(data: dict) -> None:
+    get_event_bus().publish(Event(_ALERT_DISPATCHED, "notifications", data))
 
 
 def _claim_spool_crossing(conn, key):
@@ -242,22 +267,18 @@ def dispatch_alert(
 
         # Publish alert event so WebSocket hub and mqtt_republish subscribers can react
         if not shared_duplicate:
-            get_event_bus().publish(Event(
-                event_type="notifications.alert_dispatched",
-                source_module="notifications",
-                data={
-                    "alert_type": alert_type,
-                    "severity": severity,
-                    "title": title,
-                    "message": message,
-                    "printer_id": printer_id,
-                    "job_id": job_id,
-                    "spool_id": spool_id,
-                    "count": len(in_app_users),
-                    "_ws_user_ids": in_app_users, **alert_policy.group_fields(printer_ids),
-                    **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
-                },
-            ))
+            publish_alert_dispatched({
+                "alert_type": alert_type,
+                "severity": severity,
+                "title": title,
+                "message": message,
+                "printer_id": printer_id,
+                "job_id": job_id,
+                "spool_id": spool_id,
+                "count": len(in_app_users),
+                "_ws_user_ids": in_app_users, **alert_policy.group_fields(printer_ids),
+                **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
+            })
 
         if not suppress:
             from modules.notifications.alert_outbox import deliver_mobile
