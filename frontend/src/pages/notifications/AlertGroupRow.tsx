@@ -1,7 +1,7 @@
 import AlertCondition from '../../components/notifications/AlertCondition'
 import { useTranslation } from '../../contexts/I18nContext'
 import { alertMessage, alertTitle } from '../../utils/alertMessage'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
 import { formatDate } from '../../utils/shared'
@@ -12,7 +12,8 @@ interface Props {
   group: AlertGroup<Alert>
   icon: ReactNode
   borderClass: string
-  initiallyOpen: boolean
+  open: boolean
+  onToggle: () => void
   busy: boolean
   onMarkRead: (ids: number[]) => void
   onDismiss: (ids: number[]) => void
@@ -22,9 +23,8 @@ interface Props {
   renderExtra: (alert: Alert) => ReactNode
 }
 
-export default function AlertGroupRow({ group, icon, borderClass, initiallyOpen, busy, onMarkRead, onDismiss, renderActions, renderExtra }: Props) {
+export default function AlertGroupRow({ group, icon, borderClass, open, onToggle, busy, onMarkRead, onDismiss, renderActions, renderExtra }: Props) {
   const { t, formatLocale } = useTranslation()
-  const [open, setOpen] = useState(initiallyOpen)
   const panelId = useId()
   const { newest, oldest, alerts, anyUnread } = group
   const count = alerts.length
@@ -109,7 +109,7 @@ export default function AlertGroupRow({ group, icon, borderClass, initiallyOpen,
               </button>
             )}
             <button
-              onClick={() => setOpen(o => !o)}
+              onClick={onToggle}
               aria-expanded={open}
               aria-controls={panelId}
               aria-label={open ? t('alerts.group_hide', { count }) : t('alerts.group_show', { count })}

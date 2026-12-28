@@ -158,7 +158,7 @@ test.each(['classic', 'foundry', 'fjord'])('filters printer offline alerts in %s
    const select = screen.getByRole('combobox', { name: 'Alert type' })
    expect(screen.getByRole('option', { name: 'Printer offline' })).toBeInTheDocument()
    fireEvent.change(select, {target: {value:'printer_offline'}})
-   await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({limit:25, offset:0, alert_type:'printer_offline'}))
+   await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({limit:25, offset:0, alert_type:'printer_offline'}, expect.any(AbortSignal)))
  } finally {
    delete document.documentElement.dataset.themeFamily
  }
@@ -293,6 +293,51 @@ test('a repeated row across pages keeps its first occurrence', async () => {
   expect(visibleHistory()).toEqual(records.map(a => a.title))
 })
 
+test('an event after returning to All preserves its pending Load more', async () => {
+  const rows = historyRows(30)
+  let finish: (rows: Alert[]) => void
+  vi.mocked(api.list).mockResolvedValueOnce(rows.slice(0, 25))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce([row] as Alert[])
+    .mockRejectedValueOnce(new Error('offline'))
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  fireEvent.click(screen.getByRole('button', { name: 'Warning' }))
+  await screen.findByText(row.title)
+  fireEvent.click(screen.getByRole('button', { name: 'All' }))
+  await screen.findByText('History 30')
+  expect(api.list).toHaveBeenCalledTimes(3)
+  changed()
+  expect(api.list).toHaveBeenCalledTimes(3)
+  await act(async () => finish(rows.slice(25)))
+  await screen.findByText('History 1')
+  expect(api.list).toHaveBeenCalledTimes(4)
+  expect(visibleHistory()).toEqual(rows.map(a => a.title))
+})
+
+test('a burst during page two lets the refresh finish and queues one follow-up', async () => {
+  let records = historyRows(26)
+  serveHistory(() => records)
+  show()
+  fireEvent.click(await screen.findByText('Load more...'))
+  await screen.findByText('History 1')
+  let finish: (rows: Alert[]) => void
+  const snapshot = historyRows(27)
+  vi.mocked(api.list).mockResolvedValueOnce(snapshot.slice(0, 25))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  changed()
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(4))
+  records = historyRows(28)
+  changed()
+  changed()
+  changed()
+  expect(api.list).toHaveBeenCalledTimes(4)
+  await act(async () => finish(snapshot.slice(25)))
+  await screen.findByText('History 28')
+  expect(api.list).toHaveBeenCalledTimes(6)
+  expect(visibleHistory()).toEqual(records.map(a => a.title))
+})
+
 test.each(['together', 'during refetch'])('two events %s leave the newest alert visible', async timing => {
   let finish: (rows: Alert[]) => void
   vi.mocked(api.list).mockResolvedValueOnce(historyRows(1))
@@ -303,8 +348,10 @@ test.each(['together', 'during refetch'])('two events %s leave the newest alert 
   changed()
   if (timing === 'during refetch') await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
   changed()
-  await screen.findByText('History 3')
+  expect(api.list).toHaveBeenCalledTimes(2)
   await act(async () => finish(historyRows(2)))
+  await screen.findByText('History 3')
+  expect(api.list).toHaveBeenCalledTimes(3)
   expect(visibleHistory()).toEqual(historyRows(3).map(a => a.title))
 })
 
@@ -382,6 +429,17 @@ test('an event during the first load replaces the pending snapshot', async () =>
   await act(async () => finish(historyRows(1)))
   await screen.findByText('History 2')
   expect(visibleHistory()).toEqual(['History 2', 'History 1'])
+})
+
+test('a replacement event aborts the abandoned first load', async () => {
+  vi.mocked(api.list).mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(historyRows(1))
+  show()
+  const signal = vi.mocked(api.list).mock.calls[0][1]
+  expect(signal?.aborted).toBe(false)
+  changed()
+  await screen.findByText('History 1')
+  expect(signal?.aborted).toBe(true)
 })
 
 test('a loading tab shows no previous rows or live actions', async () => {

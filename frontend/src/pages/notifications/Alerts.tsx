@@ -8,7 +8,10 @@ import CompletionSummary from '../../components/jobs/CompletionSummary'
 import type { CompletionSummary as Summary } from '../../api/jobCompletion'
 import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery, useInfiniteQuery, useQueryClient, replaceEqualDeep, type InfiniteData } from '@tanstack/react-query'
+import {
+  useQuery, useInfiniteQuery, infiniteQueryOptions, InfiniteQueryObserver,
+  useQueryClient, hashKey, replaceEqualDeep, type InfiniteData,
+} from '@tanstack/react-query'
 import { alertTypeIcons } from '../../components/notifications/alertTypeIcons'
 import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -41,14 +44,14 @@ function shareAlertPages(previous: unknown, incoming: unknown) {
   return replaceEqualDeep(previous, incoming)
 }
 
-async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor): Promise<AlertPage> {
+async function fetchAlertPage(tab: string, alertType: AlertType | undefined, cursor: Cursor, signal?: AbortSignal): Promise<AlertPage> {
   const params: AlertListParams = { limit: LIMIT, offset: 0, ...cursor }
   if (alertType) params.alert_type = alertType
   if (tab === 'unread') params.is_read = false
   else if (tab === 'dismissed') params.is_dismissed = true
   else if (tab === 'critical' || tab === 'warning' || tab === 'info') params.severity = tab
 
-  const rows = await alertsApi.list(params)
+  const rows = await (signal ? alertsApi.list(params, signal) : alertsApi.list(params))
   const last = rows[rows.length - 1]
   // Keep the server boundary even when an optimistic removal shortens the page.
   return { rows, next: rows.length === LIMIT ? { before_created_at: last.created_at, before_id: last.id } : undefined }
@@ -159,16 +162,19 @@ export default function Alerts() {
   const user = getCurrentUser()
   const client = useQueryClient()
   const queryKey = useMemo(() => ['alerts', 'list', activeTab, alertType, user?.id] as const, [activeTab, alertType, user?.id])
-  const list = useInfiniteQuery({
+  const keyHash = hashKey(queryKey)
+  const listOptions = infiniteQueryOptions({
     queryKey,
     enabled: !dashboard,
     initialPageParam: {} as Cursor,
-    queryFn: ({ pageParam }) => fetchAlertPage(activeTab, alertType, pageParam),
+    queryFn: context => fetchAlertPage(activeTab, alertType, context.pageParam,
+      client.getQueryData(queryKey) ? undefined : context.signal),
     getNextPageParam: page => page.next,
     gcTime: 0,
     retry: false,
     structuralSharing: shareAlertPages,
   })
+  const list = useInfiniteQuery(listOptions)
   const [dashboardAlerts, setDashboardAlerts] = useState<Alert[]>([])
   const deletedIds = useRef(new Set<number>())
   const seen = new Set<number>(deletedIds.current)
@@ -178,9 +184,21 @@ export default function Alerts() {
       seen.add(a.id)
       return true
     }))
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const toggleGroup = (key: string) => setExpanded(previous => {
+    const next = new Set(previous)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
   const previousGroups = useRef<AlertGroup<Alert>[]>([])
   const groups = groupAlerts(alerts, undefined, previousGroups.current)
-  useLayoutEffect(() => { previousGroups.current = groups })
+  useLayoutEffect(() => {
+    previousGroups.current = groups
+    // Keep a surviving singleton's identity, but forget groups that left the list.
+    if (!expanded.size) return
+    const retained = new Set(groups.filter(group => expanded.has(group.key)).map(group => group.key))
+    if (retained.size !== expanded.size) setExpanded(retained)
+  })
 
   const controlPrinters = useQuery({
     queryKey: ['printers', 'alert-controls'], queryFn: () => printersApi.list(),
@@ -246,11 +264,11 @@ export default function Alerts() {
     }
   }
 
-  const stale = useRef<{ key: typeof queryKey } | null>(null)
-  const loadingMore = useRef<typeof queryKey | null>(null)
+  const stale = useRef<{ key: string; after?: Promise<unknown> } | null>(null)
+  const loadingMore = useRef<string | null>(null)
   const flush = useCallback(async () => {
     const mark = stale.current
-    if (mark?.key !== queryKey || loadingMore.current === queryKey) return
+    if (mark?.key !== keyHash || loadingMore.current === keyHash) return
     const filters = { queryKey, exact: true }
     const state = client.getQueryState(queryKey)
     // Without data, invalidation alone joins the old first request.
@@ -263,15 +281,19 @@ export default function Alerts() {
       const result = client.getQueryState(queryKey)
       if (mark === stale.current && result?.status === 'success' && !result.isInvalidated) stale.current = null
     } catch { /* Keep the mark for the next event or page completion. */ }
-  }, [client, queryKey])
+  }, [client, queryKey, keyHash])
 
   const loadMore = async () => {
     // An event can arrive before isFetchingNextPage reaches the next render.
-    loadingMore.current = queryKey
+    loadingMore.current = keyHash
+    // Consuming the first load's signal makes React Query cancel even a later
+    // page when its last observer leaves. Keep this page observed across tab changes.
+    const release = new InfiniteQueryObserver(client, { ...listOptions, enabled: false }).subscribe(() => {})
     try {
       await list.fetchNextPage()
     } finally {
-      if (loadingMore.current === queryKey) {
+      release()
+      if (loadingMore.current === keyHash) {
         loadingMore.current = null
         void flush()
       }
@@ -282,18 +304,24 @@ export default function Alerts() {
     const refresh = () => {
       if (dashboard) void loadDashboard(true)
       else {
-        stale.current = { key: queryKey }
-        void flush()
+        const query = client.getQueryCache().find({ queryKey })
+        // Let every loaded page finish. All events during this fetch share one follow-up.
+        const after = query?.state.data && query.state.fetchStatus !== 'idle' ? query.promise : undefined
+        if (after && stale.current?.key === keyHash && stale.current.after === after) return
+        stale.current = { key: keyHash, after }
+        if (loadingMore.current === keyHash) return
+        if (after) void after.then(flush, flush)
+        else void flush()
       }
     }
     if (dashboard) refresh()
     window.addEventListener('odin:alerts-changed', refresh)
     return () => window.removeEventListener('odin:alerts-changed', refresh)
-  }, [flush, queryKey, dashboard])
+  }, [client, flush, queryKey, keyHash, dashboard])
 
-  const applyChange = (action: 'read' | 'dismiss' | 'delete', ids?: number[]) => {
+  const applyChange = (action: 'read' | 'dismiss' | 'delete', ids?: number[], updateDashboard = dashboard) => {
     const changed = new Set(ids)
-    if (dashboard && action !== 'read') {
+    if (updateDashboard && action !== 'read') {
       setDashboardAlerts(rows => rows.filter(a => !changed.has(a.id)))
       setOffset(prev => Math.max(0, prev - changed.size))
     }
@@ -455,10 +483,8 @@ export default function Alerts() {
           done.push(id)
         } catch { /* counted below */ }
       }
-      if (done.length > 0) {
-        if (dashboard) window.dispatchEvent(new Event('odin:alerts-changed'))
-        else applyChange(action, done)
-      }
+      // Dashboard groups still refresh by event without editing their offset.
+      if (done.length > 0) applyChange(action, done, false)
       if (done.length < ids.length) {
         const counts = { count: ids.length, failed: ids.length - done.length }
         toast.error(action === 'read' ? t('alerts.group_read_failed', counts) : t('alerts.group_dismiss_failed', counts))
@@ -476,7 +502,7 @@ export default function Alerts() {
     runGroupAction(ids, id => alertsApi.dismiss(id), 'dismiss')
 
   // Per-alert action buttons, shared by single rows and group members.
-  const renderActions = (alert) => (
+  const renderActions = (alert, singleKey?: string) => (
     <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
       {alert.alert_type === 'job_submitted' && !alert.is_read && alert.job_id && (
         <>
@@ -489,7 +515,12 @@ export default function Alerts() {
             <CheckCircle size={14} />
           </button>
           <button
-            onClick={() => setRejectingAlertJobId(rejectingAlertJobId === alert.id ? null : alert.id)}
+            onClick={() => {
+              const opening = rejectingAlertJobId !== alert.id
+              setRejectingAlertJobId(opening ? alert.id : null)
+              // A singleton can become a group while the reason has focus.
+              if (opening && singleKey && !expanded.has(singleKey)) toggleGroup(singleKey)
+            }}
             disabled={actionLoading === alert.id}
             className="p-1.5 rounded-md transition-colors hover:bg-red-900/50 text-red-400"
             title={t('alerts.reject')}
@@ -647,7 +678,8 @@ export default function Alerts() {
               return (
                 <AlertGroupRow
                   key={group.key}
-                  initiallyOpen={group.alerts.some(a => a.id === rejectingAlertJobId)}
+                  open={expanded.has(group.key)}
+                  onToggle={() => toggleGroup(group.key)}
                   group={group}
                   icon={<GroupIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[group.newest.severity] || 'text-green-500'}`} />}
                   borderClass={groupSev.bg}
@@ -701,7 +733,7 @@ export default function Alerts() {
                       </div>
                     </div>
 
-                    {renderActions(alert)}
+                    {renderActions(alert, group.key)}
                   </div>
                 </div>
                   {renderRejectForm(alert)}

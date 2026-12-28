@@ -88,7 +88,7 @@ for (const [locale, messages] of [['de', de], ['ja', ja]] as const) {
     expect(screen.getByRole('button', { name: messages['alerts.delete'] })).toBeVisible()
     expect(screen.getByRole('option', { name: messages['alert_type.printer_offline'] })).toHaveValue('printer_offline')
     fireEvent.change(screen.getByLabelText(messages['alerts.type']), { target: { value: 'printer_offline' } })
-    await waitFor(() => expect(alerts.list).toHaveBeenLastCalledWith(expect.objectContaining({ alert_type: 'printer_offline' })))
+    await waitFor(() => expect(alerts.list).toHaveBeenLastCalledWith(expect.objectContaining({ alert_type: 'printer_offline' }), expect.any(AbortSignal)))
   })
 
   it(`renders the ${locale} sign-in form before authentication`, async () => {

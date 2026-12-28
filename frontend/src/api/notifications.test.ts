@@ -21,3 +21,11 @@ test('sends the alert cursor without parsing or rounding its timestamp', async (
  const url = new URL(String(fetch.mock.calls[0][0]), 'https://example.test')
  expect(Object.fromEntries(url.searchParams)).toEqual({limit: '25', before_created_at, before_id: '80'})
 })
+
+test('passes the list abort signal to fetch', async () => {
+ const fetch = vi.fn(async () => new Response('[]'))
+ vi.stubGlobal('fetch', fetch)
+ const {signal} = new AbortController()
+ await alerts.list({limit: 25}, signal)
+ expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/alerts?limit=25'), expect.objectContaining({signal}))
+})

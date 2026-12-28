@@ -247,3 +247,34 @@ test('group actions recover after an unrelated failed refresh', async () => {
   fireEvent.click(button)
   await waitFor(() => expect(api.dismiss).toHaveBeenCalledTimes(3))
 })
+
+test('an open group retains expansion through a single surviving member', async () => {
+  vi.mocked(api.list).mockResolvedValue(trio() as any)
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Show 3 alerts' }))
+  await refresh([mk(2, 11)])
+  await screen.findByTitle('Mark read')
+  await refresh([mk(4, 13), mk(2, 11)])
+  await screen.findByText('x2')
+  expect(screen.getByRole('button', { name: 'Hide 2 alerts' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByTitle('Mark read')).toHaveLength(2)
+})
+
+test.each(['read', 'dismiss'])('dashboard group %s patches Unread after switching tabs even if refresh fails', async action => {
+  let release: () => void
+  const call = action === 'read' ? api.markRead : api.dismiss
+  vi.mocked(call).mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  vi.mocked(api.list).mockResolvedValueOnce(trio() as any).mockResolvedValueOnce(trio() as any)
+    .mockRejectedValueOnce(new Error('offline'))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=dashboard']}>
+    <Alerts />
+  </MemoryRouter></QueryClientProvider>)
+  const label = action === 'read' ? 'Mark 3 alerts read' : 'Dismiss 3 alerts'
+  fireEvent.click(await screen.findByRole('button', { name: label }))
+  fireEvent.click(screen.getByRole('button', { name: 'Unread' }))
+  await screen.findByText('x3')
+  await act(async () => release())
+  expect(call).toHaveBeenCalledTimes(3)
+  expect(api.list).toHaveBeenCalledTimes(3)
+  expect(await screen.findByText(/no alerts/i)).toBeVisible()
+})

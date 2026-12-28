@@ -12,7 +12,7 @@ import type {
 } from '../types'
 
 export const alerts = {
-  list: (params: AlertListParams = {}): Promise<Alert[]> => {
+  list: (params: AlertListParams = {}, signal?: AbortSignal): Promise<Alert[]> => {
     const query = new URLSearchParams();
     if (params.dashboard) query.set('dashboard', 'true');
     if (params.current_only) query.set('current_only', 'true');
@@ -27,7 +27,7 @@ export const alerts = {
     if (params.before_created_at !== undefined) query.set('before_created_at', params.before_created_at);
     if (params.before_id !== undefined) query.set('before_id', String(params.before_id));
     const qs = query.toString();
-    return fetchAPI(`/alerts${qs ? '?' + qs : ''}`);
+    return fetchAPI(`/alerts${qs ? '?' + qs : ''}`, { signal });
   },
   unreadCount: (): Promise<UnreadCount> => fetchAPI('/alerts/unread-count'),
   currentSummary: (): Promise<AlertSummary> => fetchAPI('/alerts/summary?current_only=true'),
