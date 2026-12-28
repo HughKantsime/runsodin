@@ -2,7 +2,7 @@
 // tests/test_contracts/test_cert_D_jobsC_wire.py. Only the HTTP client boundary is replaced.
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import Timeline from './Timeline'
@@ -16,8 +16,7 @@ vi.mock('../../api', () => ({
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
 const jobsById: Record<number, any> = { 203: wire.job_203, 204: wire.job_204, 205: wire.job_205 }
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function mount(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(<QueryClientProvider client={client}><MemoryRouter><Timeline /></MemoryRouter></QueryClientProvider>)
 }
 declare const process: { env: Record<string, string | undefined> }  // vitest runs under node
@@ -29,6 +28,41 @@ beforeEach(() => {
   api.get.mockImplementation(async (id: number) => jobsById[id])
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
+
+it('centres now on first data and preserves the user’s scroll when a refetch changes a job', async () => {
+  const client = new QueryClient()
+  const view = mount(client)
+  const area = view.container.querySelector<HTMLElement>('.overflow-auto.isolate')!
+  Object.defineProperty(area, 'clientWidth', { value: 400 })
+  await screen.findAllByText('CertC printing')
+  expect(area.scrollLeft).toBe(48 * 20 - 200) // noon, 15-minute slots
+
+  area.scrollLeft = 2800
+  api.timeline.mockResolvedValue({
+    ...wire.timeline,
+    slots: wire.timeline.slots.map(slot => slot.job_id === 204 ? { ...slot, display_name: 'Updated print' } : slot),
+  })
+  await act(async () => { await client.refetchQueries({ queryKey: ['timeline'] }) })
+  await screen.findAllByText('Updated print')
+  expect(area.scrollLeft).toBe(2800)
+})
+
+it('returns to now on Today, zoom, range and week changes', async () => {
+  const view = mount()
+  const area = view.container.querySelector<HTMLElement>('.overflow-auto.isolate')!
+  await screen.findAllByText('CertC printing')
+  area.scrollLeft = 2800
+  fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+  expect(area.scrollLeft).toBe(48 * 20)
+  area.scrollLeft = 2800
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+  expect(area.scrollLeft).toBe(48 * 25)
+  area.scrollLeft = 2800
+  fireEvent.change(screen.getByLabelText('Days shown'), { target: { value: '14' } })
+  await waitFor(() => expect(area.scrollLeft).toBe(48 * 25))
+  fireEvent.click(screen.getByRole('button', { name: 'Previous week' }))
+  await waitFor(() => expect(area.scrollLeft).toBe((7 * 96 + 48) * 25))
+})
 
 it('F04-4.8-01 one Gantt row per captured printer; each captured slot sits only on its printer row', async () => {
   const view = mount()

@@ -297,16 +297,19 @@ function ClassicTimeline() {
     refetchInterval: 30000,
   })
 
-  // Auto-scroll to Now indicator on mount
-  useEffect(() => {
-    if (!scrollAreaRef.current || !timelineData) return
+  // A background update can change every slot without changing the visible range.
+  const hasTimeline = !!timelineData
+  const scrollToNow = useCallback(() => {
+    if (!scrollAreaRef.current || !hasTimeline) return
     const now = new Date()
     const minutesFromStart = differenceInMinutes(now, startDate)
     if (minutesFromStart < 0) return
     const nowLeft = (minutesFromStart / SLOT_MINUTES) * slotWidth
     const containerWidth = scrollAreaRef.current.clientWidth
     scrollAreaRef.current.scrollLeft = Math.max(0, nowLeft - containerWidth / 2)
-  }, [timelineData, startDate, slotWidth])
+  }, [hasTimeline, startDate, slotWidth])
+
+  useEffect(scrollToNow, [scrollToNow, days])
 
   const calendarZone = timelineData?.reservations_enabled ? timelineData.farm_timezone : undefined
   const canMove = canDo('timeline.move')
@@ -427,7 +430,11 @@ function ClassicTimeline() {
 
   const goToPrevWeek = () => setStartDate(d => addDays(d, -7))
   const goToNextWeek = () => setStartDate(d => addDays(d, 7))
-  const goToToday = () => setStartDate(startOfDay(new Date()))
+  const goToToday = () => {
+    const today = startOfDay(new Date())
+    if (isSameDay(today, startDate)) scrollToNow()
+    else setStartDate(today)
+  }
 
   const slotsByPrinter = {}
   timelineData?.slots?.forEach((slot) => {
