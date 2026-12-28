@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 import weakref
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import numpy as np
 import pytest
@@ -163,8 +163,8 @@ def test_standby_clears_confirmation_even_in_same_generation(monkeypatch):
     assert thread._history[KIND] == []
 
 
-@pytest.mark.parametrize('slow_stop', [False, True])
-def test_scan_loads_before_start_and_releases_after_exit(native_engine, tmp_path, monkeypatch, slow_stop):
+@pytest.fixture
+def camera_daemon(native_engine, tmp_path, monkeypatch):
     bootstrap_database(native_engine)
     with native_engine.begin() as conn:
         conn.execute(text("INSERT INTO printers(id,name,is_active,camera_enabled,camera_url,gcode_state) "
@@ -175,7 +175,51 @@ def test_scan_loads_before_start_and_releases_after_exit(native_engine, tmp_path
     monkeypatch.setattr(monitor, 'engine', native_engine)
     monkeypatch.setattr(inference_engine, 'engine', native_engine)
     monkeypatch.setattr(inference_engine, 'VISION_MODELS_DIR', str(tmp_path))
-    daemon = monitor.VisionMonitorDaemon()
+    return monitor.VisionMonitorDaemon()
+
+
+@pytest.fixture
+def running_daemon(camera_daemon, native_engine, monkeypatch):
+    with native_engine.begin() as conn:
+        conn.execute(text("UPDATE printers SET gcode_state='RUNNING' WHERE id=9"))
+    monkeypatch.setattr(monitor, 'PrinterVisionThread', Mock(return_value=Mock(detection_times_ms=())))
+    return camera_daemon
+
+
+def test_periodic_reload_keeps_needed_model_ready(running_daemon, monkeypatch):
+    daemon = running_daemon
+    reload_models = Mock(wraps=daemon._engine.reload_models)
+    monkeypatch.setattr(daemon._engine, 'reload_models', reload_models)
+    monkeypatch.setattr(monitor.signal, 'signal', lambda *_: None)
+    clock = SimpleNamespace(now=1, monotonic=lambda: 1)
+
+    def sleep(_):
+        if clock.now == 1:
+            clock.now += monitor.MODEL_RELOAD_INTERVAL + 1
+        else:
+            daemon._running = False
+
+    clock.time = lambda: clock.now
+    clock.sleep = sleep
+    monkeypatch.setattr(monitor, 'time', clock)
+    daemon.run()
+    # Startup, demand transition, then a periodic poll with demand unchanged.
+    assert reload_models.call_args_list == [call(needed=False), call(needed=True), call(needed=True)]
+    assert daemon._engine.model_state(KIND) == 'ready'
+
+
+def test_missing_model_logs_request_without_claiming_success(running_daemon, tmp_path, caplog):
+    (tmp_path / 'plate.onnx').unlink()
+    with caplog.at_level('INFO', logger=monitor.log.name):
+        running_daemon._scan_printers()
+    assert running_daemon._engine.model_state(KIND) == 'unavailable'
+    assert 'Vision models requested for detection' in caplog.messages
+    assert 'Vision models loaded for detection' not in caplog.messages
+
+
+@pytest.mark.parametrize('slow_stop', [False, True])
+def test_scan_loads_before_start_and_releases_after_exit(camera_daemon, native_engine, monkeypatch, slow_stop):
+    daemon = camera_daemon
     events = []
     reload_models = daemon._engine.reload_models
 

@@ -290,7 +290,7 @@ class VisionMonitorDaemon:
             self._models_needed = needed
             self._engine.reload_models(needed=needed)
             self._last_model_reload = time.time()
-            log.info("Vision models loaded for detection" if needed else
+            log.info("Vision models requested for detection" if needed else
                      "Vision models released; no printer needs detection")
 
         max_threads = self._max_threads()
