@@ -26,3 +26,24 @@ RAISE3D = _monitor("raise3d_monitor", "Raise3D", "raise3d", "id, name, api_host,
 ELEGOO_CC2 = _monitor("elegoo_cc2_monitor", "Elegoo CC2", "elegoo_cc2", "id,api_host,api_key")
 ELEGOO = _monitor("elegoo_monitor", "Elegoo", "elegoo", "id, name, api_host, api_key")
 ANYCUBIC_LAN = _monitor("anycubic_lan_monitor", "Anycubic LAN", "anycubic_lan", "id,name,api_host")
+
+
+def printer_inventories(read, shutdown, log):
+    """Yield the startup list, then only successful refreshes for unlocked monitors."""
+    import sqlite3
+    from sqlalchemy.exc import DBAPIError
+
+    yield read()
+    failed = False
+    while not shutdown.wait(10):
+        try:
+            inventory = read()
+        except (DBAPIError, sqlite3.OperationalError):
+            if not failed:
+                log.warning("Could not read the printer list from the database. Keeping current connections.")
+                failed = True
+            continue
+        if failed:
+            log.info("The printer list is available again.")
+            failed = False
+        yield inventory

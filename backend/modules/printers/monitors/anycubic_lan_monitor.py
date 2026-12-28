@@ -1,5 +1,5 @@
 """Stock Anycubic monitor. Reuses Elegoo's common telemetry/lifecycle sink."""
-from core.monitor_printers import ANYCUBIC_LAN
+from core.monitor_printers import ANYCUBIC_LAN, printer_inventories
 
 if __name__ == '__main__':
     from core.log_redaction import install_log_redaction
@@ -153,10 +153,12 @@ def _inventory():
 
 def _legacy_loop(shutdown):
     """License fleet lock off: refresh the printer set every 10 s, as before."""
+    if shutdown.is_set():
+        return
     threads = {}
     try:
-        while not shutdown.is_set():
-            wanted = {r['id']: (r['name'], r['api_host']) for r in _rows()}
+        for rows in printer_inventories(_rows, shutdown, log):
+            wanted = {r['id']: (r['name'], r['api_host']) for r in rows}
             for pid, (identity, thread) in list(threads.items()):
                 if wanted.get(pid) != identity or not thread.is_alive():
                     thread.stop()
@@ -167,7 +169,6 @@ def _legacy_loop(shutdown):
                     thread = AnycubicLANMonitorThread(pid, *identity)
                     threads[pid] = (identity, thread)
                     thread.start()
-            shutdown.wait(10)
     finally:
         for _, thread in threads.values():
             thread.stop()

@@ -50,6 +50,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Elegoo Centauri Carbon 2 and Anycubic (LAN) monitors: they no longer restart, dropping their printer connections, when the database is briefly busy while they re-read their printer lists.
 - Timeline: the view no longer jumps back to the current time every 30 seconds while you are looking at another day.
 - Spoolman: a usage delivery that failed for a spool ODIN had added from a Bambu tag reading, or for a spool created on an old version, was listed under "Deliveries without a matching ODIN spool" instead of on the spool, so the spool had no badge and the delivery could not be retried from it.
 - Spools: a Bambu roll that ODIN added from the printer's tag reading could never have its purchase recorded; the spool showed "Purchase evidence unavailable". Rolls added this way from now on can have their purchase recorded like any other spool. Rolls already in your inventory cannot be changed; their card now says that a purchase cannot be recorded on them.
