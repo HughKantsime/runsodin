@@ -17,6 +17,15 @@ function show() {
 }
 beforeEach(()=>{vi.mocked(api.list).mockResolvedValue([row] as any);vi.mocked(getCurrentUser).mockReturnValue({username:'Synthetic operator',role:'operator'});vi.mocked(api.remove).mockResolvedValue({status:"ok",alert_id:701})})
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.mocked(api.list).mockReset();vi.mocked(api.markRead).mockReset()})
+test('caches the default All page under the signed-in user’s unfiltered list key', async () => {
+  vi.mocked(getCurrentUser).mockReturnValue({ id: 1, username: 'Admin', role: 'admin' })
+  const client = show()
+  await screen.findByText(row.title)
+  expect(client.getQueryData(['alerts', 'list', 'all', undefined, 1])).toStrictEqual({
+    pages: [{ rows: [row], next: undefined }], pageParams: [{}],
+  })
+})
+
 test.each(['printer_error', 'PRINTER_ERROR'])('shows the server’s %s alert in the list', async (alertType) => {
  const alert = {
    ...row, user_id:1, alert_type:alertType as AlertType, severity:'warning' as const,
