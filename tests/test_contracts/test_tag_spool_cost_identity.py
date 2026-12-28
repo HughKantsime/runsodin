@@ -137,5 +137,7 @@ def test_taken_qr_retries_with_a_fresh_code(inventory, sync, monkeypatch):
     monkeypatch.setattr(factory, '_create_spool', collide_once)
     sync()
     assert len(codes) == 2 and codes[0] != codes[1]
-    assert rows(inventory, 'SELECT qr_code FROM spools ORDER BY id') == [(code,) for code in codes]
+    # Spool 56 took the first code; the new roll has the second. Do not rely on id order.
+    assert rows(inventory, 'SELECT qr_code FROM spools WHERE id=56') == [(codes[0],)]
+    assert rows(inventory, 'SELECT qr_code FROM spools WHERE id<>56') == [(codes[1],)]
     assert rows(inventory, 'SELECT state FROM cost_source_lifetimes') == [('known',)]
