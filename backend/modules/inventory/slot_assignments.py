@@ -1,7 +1,7 @@
 """Transactional spool moves shared by API writers (caller owns commit)."""
 from fastapi import HTTPException
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InvalidRequestError, OperationalError
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from core.rbac import check_org_write, require_org_write
 from modules.inventory.models import Spool
@@ -51,6 +51,14 @@ def ams_slot_spool(db, slot, spool_id, current_user):
     if not slot:
         raise HTTPException(status_code=404, detail="Filament slot not found")
     return spool
+
+
+def refresh_slot_after_flush(db, slot, attributes=None):
+    """Refresh even values the operator is setting back to their original state."""
+    try:
+        db.refresh(slot, attributes)
+    except InvalidRequestError:
+        raise HTTPException(404, 'Filament slot not found') from None
 
 
 def _involved_graph(db, slot_id=None, spool_id=None, printer_id=None):

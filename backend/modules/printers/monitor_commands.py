@@ -181,7 +181,7 @@ def _flush_inventory(monitor, deadline):
             step = max(ms for ms in _SQLITE_FLUSH_WAITS if ms <= wait_ms)
             conn.execute(_SQLITE_FLUSH_WAITS[step])
         committed = sync_pending_inventory(monitor, conn, runtime, rack, identity, models,
-                                           regular_heartbeat_due=False, force=True)
+                                           regular_heartbeat_due=False, force=True, deadline=deadline)
         return 'accepted' if committed else 'unavailable'
 
 

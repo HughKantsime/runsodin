@@ -2610,7 +2610,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 367,
+      "line": 375,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2618,7 +2618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 370,
+      "line": 378,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2626,7 +2626,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 380,
+      "line": 388,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2634,7 +2634,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 384,
+      "line": 392,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2642,7 +2642,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 385,
+      "line": 393,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2650,7 +2650,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 389,
+      "line": 397,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2658,7 +2658,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 392,
+      "line": 400,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -3738,7 +3738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 915,
+      "line": 920,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3746,7 +3746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 931,
+      "line": 936,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3754,7 +3754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 937,
+      "line": 942,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3762,7 +3762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 959,
+      "line": 964,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3770,7 +3770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 960,
+      "line": 965,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

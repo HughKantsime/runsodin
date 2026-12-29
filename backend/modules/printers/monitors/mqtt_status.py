@@ -845,7 +845,7 @@ def handle_status(self, status, generation, runtime):
 
 
 
-def sync_pending_inventory(self, conn, runtime, rack, identity, models, regular_heartbeat_due, *, force):
+def sync_pending_inventory(self, conn, runtime, rack, identity, models, regular_heartbeat_due, *, force, deadline=None):
     """Under the monitor lock, return True only after committing the pending report."""
     from modules.printers.printer_models import rack_layout
 
@@ -877,6 +877,11 @@ def sync_pending_inventory(self, conn, runtime, rack, identity, models, regular_
                     from core.print_attempts import qmark_runner
                     from modules.printers.bambu_slots import repair_phantom_slots
                     repair_phantom_slots(qmark_runner(conn), self.printer_id, evidence[1])
+                if deadline is not None:
+                    from modules.printers import monitor_commands
+                    if monitor_commands.time.monotonic() >= deadline:
+                        from modules.printers.monitors.ams_inventory import AMSInventoryError
+                        raise AMSInventoryError('flush deadline exceeded', self.printer_id)
                 conn.commit()
             self._last_ams_slot_sync = now
             if self._pending_ams_report is pending_ams:

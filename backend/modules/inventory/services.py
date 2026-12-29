@@ -179,7 +179,7 @@ def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=N
 
 # Public transactional inventory graph boundary; callers own commit/rollback.
 from modules.inventory.slot_assignments import (
-    ams_slot_spool, authorize_ams_spool, assign_slot, lock_slot_graph, unload_spool_graph, slot_integrity_report,
+    ams_slot_spool, refresh_slot_after_flush, authorize_ams_spool, assign_slot, lock_slot_graph, unload_spool_graph, slot_integrity_report,
 )
 from modules.inventory.stale_locations import repair_stale_locations
 

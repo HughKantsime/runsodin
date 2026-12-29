@@ -395,8 +395,22 @@ class _Child(MonitorChild):
         return None, time.monotonic() - started
 
     def close(self):
-        super().close()
-        self.peer.close()
+        try:
+            super().close()
+        finally:
+            self.peer.close()
+
+
+def test_child_closes_peer_on_failure(monkeypatch):
+    def fail_close(self):
+        raise RuntimeError('child close failed')
+
+    monkeypatch.setattr(MonitorChild, 'close', fail_close)
+    child = _Child.__new__(_Child)
+    with socket.socket() as child.peer:
+        with pytest.raises(RuntimeError, match='child close failed'):
+            child.close()
+        assert child.peer.fileno() == -1
 
 
 @pytest.fixture

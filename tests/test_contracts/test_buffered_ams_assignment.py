@@ -322,6 +322,25 @@ def test_five_failed_flushes_preserve_retry_and_report(buffered, inventory, daem
     assert buffered._pending_ams_report is None
 
 
+def test_flush_deadline_expires_after_writes(buffered, inventory, daemon_ams, monkeypatch):
+    from modules.printers.monitors import ams_inventory
+    original = ams_inventory.sync_ams_inventory
+    before = snapshot(buffered)
+    earlier = inventory_state(inventory)
+
+    def slow_sync(*args, **kwargs):
+        original(*args, **kwargs)
+        monkeypatch.setattr(channel, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 3))
+
+    monkeypatch.setattr(ams_inventory, 'sync_ams_inventory', slow_sync)
+    assert flush(buffered) == 'unavailable'
+    assert snapshot(buffered) == before
+    assert inventory_state(inventory) == earlier
+    daemon_ams.send()
+    assert bindings(inventory)[0] is None
+    assert buffered._pending_ams_report is None
+
+
 def test_command_lock_deadline(buffered, monkeypatch):
     with buffered._lock:
         for action in ('flush_inventory', 'light', 'resume', 'skip_objects', 'skip_state'):
@@ -600,6 +619,48 @@ def test_ams_rejects_foreign_spool_before_flush(inventory, sync, monkeypatch, ro
     seed(inventory, org=2, tag='own-tag', sealed=False)
     monkeypatch.setattr(channel, 'request_inventory_flush', lambda pid: pytest.fail('unauthorized flush'))
     assert route_result(route, inventory, sync, None)[0] == status
+
+
+def test_tray_setting_records_slot_created_by_flush(daemon_ams, inventory, monkeypatch):
+    from modules.printers import routes_ams_env
+    from modules.printers.telemetry.bambu import ams_configuration, tray_setting
+
+    daemon_ams.send([dict(PLAIN, id='1')])
+    daemon_ams.send([CHANGED], step=11)
+    query = 'SELECT filament_type, color_hex FROM filament_slots WHERE printer_id=1 AND slot_number=1'
+    assert rows(inventory, query) == []
+    monkeypatch.setattr(channel, 'request_inventory_flush', lambda pid: flush(daemon_ams.monitor))
+    monkeypatch.setattr(ams_configuration, 'load_ams_configuration', lambda *a: SimpleNamespace(transport=None))
+
+    def set_tray(*args):
+        assert rows(inventory, query) == [('PETG', 'FFFFFF')]
+        return dict(result='success')
+
+    monkeypatch.setattr(tray_setting, 'set_tray', set_tray)
+    body = routes_ams_env.AMSSlotConfigRequest(
+        preset_id='PLA', material='PLA', color='111111', nozzle_temp_min=190, nozzle_temp_max=230)
+    with Session(inventory, autoflush=False) as db:
+        result = asyncio.run(routes_ams_env.configure_ams_slot(1, 0, 0, body, USER, db))
+    assert result['success']
+    assert rows(inventory, query) == [('PLA', '111111')]
+
+
+@pytest.mark.parametrize('sync', ['api'], indirect=True)
+@pytest.mark.parametrize('route', ['put', 'agent'])
+def test_slot_deleted_during_flush_returns_404(inventory, sync, monkeypatch, route):
+    from modules.printers.telemetry.bambu import ams_configuration, tray_setting
+    seed(inventory, sealed=False)
+    sync(PLAIN)
+
+    def delete_slot(pid):
+        with inventory.begin() as conn:
+            conn.execute(text('DELETE FROM filament_slots WHERE printer_id=:pid AND slot_number=1'), {'pid': pid})
+        return 'accepted'
+
+    monkeypatch.setattr(channel, 'request_inventory_flush', delete_slot)
+    monkeypatch.setattr(ams_configuration, 'load_ams_configuration', lambda *a: SimpleNamespace(transport=None))
+    monkeypatch.setattr(tray_setting, 'set_tray', lambda *a: pytest.fail('command for deleted slot'))
+    assert route_result(route, inventory, sync, None) == (404, 'Filament slot not found')
 
 
 def inventory_state(inventory):
