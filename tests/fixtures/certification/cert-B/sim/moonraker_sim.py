@@ -16,8 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-PORT = int(sys.argv[1])
-WEBCAM = sys.argv[2] if len(sys.argv) > 2 else "/webcam/?action=stream"
+WEBCAM = "/webcam/?action=stream"
 LOCK = threading.Lock()
 STATE = {
     "state": "standby",          # print_stats.state: standby|printing|paused|complete|cancelled|error
@@ -108,4 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"result": "ok"})
 
 
-ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        WEBCAM = sys.argv[2]
+    ThreadingHTTPServer(("0.0.0.0", int(sys.argv[1])), Handler).serve_forever()
