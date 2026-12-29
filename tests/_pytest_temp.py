@@ -4,6 +4,7 @@ import shutil
 import tempfile
 
 import pytest
+from _pytest.pathlib import rm_rf
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -25,7 +26,12 @@ class _PrivateTemp:
         # Wait for pytest to finish writing progress and its terminal summary.
         yield
         if session.exitstatus == 0:
-            shutil.rmtree(self.base)
+            # Best effort, as pytest's own clean-up is: a leftover read-only file
+            # must never turn a passing run into an error.
+            try:
+                rm_rf(self.base)
+            except OSError:
+                shutil.rmtree(self.base, ignore_errors=True)
         else:
             reporter = session.config.pluginmanager.get_plugin("terminalreporter")
             if reporter is not None:
