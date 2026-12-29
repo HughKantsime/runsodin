@@ -238,6 +238,11 @@ def check_filament_correction(db, print_id, user, *, lock):
     return row
 
 
+def planning_skipped_hours(printer, now, hours):
+    from modules.jobs.scheduler_planning import _long_offline
+    return hours if _long_offline(printer, now, hours) else None
+
+
 def last_print_outcomes(db, printers, user):
     from .print_failure import last_print_outcomes as read_outcomes
     return read_outcomes(db, printers, user)

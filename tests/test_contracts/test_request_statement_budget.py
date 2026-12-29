@@ -10,8 +10,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 BUDGETS = {
-    # 18 since per-printer available hours (D72(4)): one read of printer_availability for the whole list.
-    "GET /api/printers": 18,
+    # One additional read of the planner's offline limit for the whole list.
+    "GET /api/printers": 19,
     "GET /api/jobs?limit=50": 7,
     "GET /api/permissions": 4,
     "GET /api/quotas": 5,

@@ -159,6 +159,7 @@ export interface Printer {
   bed_x_mm: number | null;
   bed_y_mm: number | null;
   last_seen: string | null;
+  planning_skipped_hours?: number | null;
   connection_issue?: 'auth' | 'no_free_slot' | null;
   total_print_hours: number | null;
   total_print_count: number | null;

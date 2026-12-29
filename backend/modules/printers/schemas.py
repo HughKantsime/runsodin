@@ -333,6 +333,7 @@ class PrinterResponse(PrinterBase):
     connection_issue: Optional[str] = None
     _offline_issue = field_validator("connection_issue")(offline_issue)
     availability: AvailabilityState | None = None
+    planning_skipped_hours: int | None = None
     # Older edits accepted counts above the creation limit.
     slot_count: int = 4
     _legacy_defaults = field_validator('tags', 'timelapse_enabled', 'shared', mode='before')(read_null_as_default)

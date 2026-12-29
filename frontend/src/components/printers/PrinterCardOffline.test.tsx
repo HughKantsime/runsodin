@@ -3,6 +3,7 @@ import { cleanup, render as rtlRender, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PrinterCard from './PrinterCard'
 import FeedingNotice from './FeedingNotice'
+import { ManagedPrinter } from '../foundry/PrinterSurfaces'
 import FoundryPrinterCard from '../foundry/PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import type { Printer } from '../../types/printer'
@@ -11,9 +12,10 @@ import displayCases from '../../../../tests/fixtures/display_state_cases.json'
 import { printerStatusCases } from '../../test/printerStatusCases'
 import { needsYou } from '../../utils/fleetCounts'
 import { isOnline } from '../../utils/shared'
+import { printJobs } from '../../api'
 vi.mock('../../permissions', () => ({ canDo: () => false, canAccessPage: () => false, getCurrentUser: () => null }))
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-11T12:00:00Z')) })
-afterEach(() => { delete document.documentElement.dataset.themeFamily; cleanup(); vi.useRealTimers() })
+afterEach(() => { delete document.documentElement.dataset.themeFamily; cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 const printer = {
  id: 199, name: 'Synthetic offline printer', nickname: null, model: null,
  is_active: true, api_type: null, api_host: null, has_api_key: false,
@@ -103,6 +105,30 @@ it.each(['classic', 'foundry'])('shows a known issue only while offline on the %
  view.rerender(status('auth', 'IDLE'))
  expect(screen.queryByText(/^Offline:/)).toBeNull()
  expect(screen.getByTestId('printer-status')).toHaveTextContent(family === 'foundry' ? 'Ready' : 'Online')
+})
+
+it.each(['classic', 'fjord', 'foundry'])('explains the planning limit once on the %s Printers card', family => {
+ document.documentElement.dataset.themeFamily = family
+ vi.spyOn(printJobs, 'list').mockResolvedValue([])
+ function card(hours: number | null, connection_issue?: Printer['connection_issue'], online = false) {
+   const row = { ...printer, connection_issue, planning_skipped_hours: hours, gcode_state: online ? 'IDLE' : 'OFFLINE' }
+   const controls = <PrinterCard printer={row} {...props} />
+   return family === 'foundry' ? <MemoryRouter><ManagedPrinter printer={row as Printer}>{controls}</ManagedPrinter></MemoryRouter> : controls
+ }
+ const view = render(card(1, 'auth'))
+ expect(screen.getByTestId('printer-status')).toHaveTextContent('Offline: sign-in refused')
+ const line = screen.getByText('Planning skips this printer: offline for more than 1 hour.')
+ expect(line).toBeVisible()
+ expect(line.closest('details')).toBeNull()
+ expect(line).toHaveAttribute('role', 'status')
+ view.rerender(card(72, 'no_free_slot'))
+ expect(screen.getByTestId('printer-status')).toHaveTextContent('Offline: no free connection')
+ expect(screen.getByText('Planning skips this printer: offline for more than 72 hours.')).toBeVisible()
+ view.rerender(card(null))
+ expect(screen.getByTestId('printer-status')).toHaveTextContent('Offline')
+ expect(screen.queryByText(/Planning skips/)).toBeNull()
+ view.rerender(card(72, null, true))
+ expect(screen.queryByText(/Planning skips/)).toBeNull()
 })
 
 it('shows persisted offline immediately and restores after a persisted valid report', () => {

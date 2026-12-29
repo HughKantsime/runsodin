@@ -35,6 +35,7 @@ import { printers, apiTokens } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import PauseCause from './PauseCause'
+import PlanningSkipNotice from './PlanningSkipNotice'
 import RecoveryNote from './RecoveryNote'
 import { displayName } from '../../utils/displayName'
 import { isOnline, offlineLabel, isActivePrintState, isPausedState, filamentSlotGroup, isRackPrinter, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
@@ -64,6 +65,7 @@ interface PrinterLike {
   filament_slots: any[]
   tags: string[]
   machine_type: string | null
+  planning_skipped_hours?: number | null
   plug_type?: string
   external_spools?: Record<string, any>
   h2d_nozzles?: Record<string, any>
@@ -473,6 +475,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
             </div>
           )
         })()}
+        {!foundry && <PlanningSkipNotice printer={printer} />}
       </div>
       {!foundry && isActivePrintState(printer) ? (
         <div className={clsx("px-3 md:px-4 py-2 border-t border-[var(--brand-border)]", platePictureUrl && "relative pr-[76px] md:pr-[84px] min-h-[72px]")}>
