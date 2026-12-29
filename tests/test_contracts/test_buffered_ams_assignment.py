@@ -5,6 +5,7 @@ import socket
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ from tests.test_contracts.test_attempt_observed_trays import monitor_database  #
 from tests.test_contracts.test_spool_rfid_identity import (
     identity_engine, inventory, postgres_server, seed, rows, sync,
 )
-from tests.test_contracts.test_tray_identity import USER, assign, confirm
+from tests.test_contracts.test_tray_identity import USER, assign, confirm, slot
 
 from modules.printers import monitor_commands as channel
 
@@ -344,6 +345,84 @@ def test_busy_database_respects_deadline(buffered, inventory):
     assert snapshot(buffered) == before
 
 
+def test_busy_partial_reading_preserves_report(daemon_ams, inventory):
+    # Partial RFID readings update the slot before the graph's NOWAIT locks.
+    seed(inventory, tag='own-tag', sealed=False)
+    daemon_ams.send([dict(PLAIN, tag_uid='own-tag')])
+    daemon_ams.send([dict(id='0', tag_uid='own-tag', remain_g=963, tray_weight=1000)], step=11)
+    monitor = daemon_ams.monitor
+    assert monitor._pending_ams_report
+    monitor._ams_sync_failures = 2
+    monitor._ams_sync_retry_at = daemon_ams.clock.now + 40
+    monitor._ams_dropped_digest = 'older'
+    before = snapshot(monitor)
+    # Release the row even if a regression leaves the worker blocked.
+    with ThreadPoolExecutor(max_workers=1) as worker, inventory.connect() as writer:
+        writer.exec_driver_sql('UPDATE filament_slots SET color=color WHERE printer_id=1 AND slot_number=1')
+        assert worker.submit(flush, monitor).result(timeout=2.5) == 'unavailable'
+        assert snapshot(monitor) == before
+    assert 'printer_reading' not in slot(inventory)
+    daemon_ams.send()
+    assert monitor._pending_ams_report is None
+    assert slot(inventory)['printer_reading']['grams'] == 963
+
+
+def test_wait_limit_applies_only_to_flush(buffered, daemon_ams, monkeypatch):
+    from contextlib import nullcontext
+    from modules.printers.monitors import ams_inventory, mqtt_printer
+
+    def wait_ms(conn):
+        query = "SELECT setting FROM pg_settings WHERE name='lock_timeout'" if conn._postgres else 'PRAGMA busy_timeout'
+        return int(conn.execute(query).fetchone()[0])
+
+    waits = []
+    sync_inventory = ams_inventory.sync_ams_inventory
+
+    def capture(conn, *args, **kwargs):
+        waits.append(wait_ms(conn))
+        return sync_inventory(conn, *args, **kwargs)
+
+    monkeypatch.setattr(ams_inventory, 'sync_ams_inventory', capture)
+    with mqtt_printer.get_db() as conn:
+        normal = wait_ms(conn)
+        conn.commit()
+        with monkeypatch.context() as patch:
+            patch.setattr(mqtt_printer, 'get_db', lambda: nullcontext(conn))
+            assert flush(buffered) == 'accepted'
+        if conn._postgres:
+            assert wait_ms(conn) == normal  # Same connection, after the flush commit.
+    daemon_ams.send([PLAIN])
+    during_flush, during_heartbeat = waits
+    assert 500 <= during_flush <= 1500
+    assert during_heartbeat == normal
+
+
+def test_bit_only_report_before_assignment(daemon_ams, inventory, monkeypatch):
+    from modules.inventory.routes.filament_slots import assign_spool_to_slot
+
+    seed(inventory, tag='own-tag', sealed=False)
+    seed(inventory, 57, sealed=False)
+    seed(inventory, 58, sealed=False)
+    daemon_ams.send([dict(PLAIN, tag_uid='own-tag')])
+    assign(inventory, 58)
+    daemon_ams.send(bits='1', step=11)
+    assert daemon_ams.monitor._pending_ams_report and bindings(inventory) == [58]
+    flushed = []
+
+    def request(pid):
+        result = flush(daemon_ams.monitor)
+        flushed.append((pid, result, bindings(inventory)))
+        return result
+
+    monkeypatch.setattr(channel, 'request_inventory_flush', request)
+    with Session(inventory) as db:
+        assign_spool_to_slot(1, 1, 57, USER, db)
+    assert flushed == [(1, 'accepted', [56])]
+    assert daemon_ams.monitor._pending_ams_report is None and bindings(inventory) == [57]
+    daemon_ams.send()
+    assert bindings(inventory) == [57]
+
+
 @pytest.mark.parametrize('sync', ['api'], indirect=True)
 @pytest.mark.parametrize('route, target, source, expected', [
     ('assign', 'bambu', 'bambu', [1, 2]),
@@ -449,3 +528,118 @@ def test_flush_before_route_lock(inventory, sync, monkeypatch, route, target, so
             assert all(thread != main_thread for *_, thread in calls)
     location = None if route == 'unload' else 2 if route in ('dry_run', 'policy_only') else 1
     assert rows(inventory, 'SELECT location_printer_id FROM spools WHERE id=56') == [(location,)]
+
+
+def route_result(route, inventory, sync, observed):
+    from fastapi import HTTPException
+    from modules.inventory.routes import filament_slots, spool_ops, spools
+    from modules.printers import routes_ams_env, routes_crud, routes_filament_slots as agent
+    from modules.printers.schemas import FilamentSlotResponse
+
+    try:
+        with Session(inventory, autoflush=False) as db:
+            if route == 'assign':
+                result = filament_slots.assign_spool_to_slot(1, 1, 56, USER, db)
+            elif route == 'confirm':
+                result = confirm(inventory, observed=observed)
+            elif route == 'agent':
+                body = agent.AssignSpoolRequest(printer_id=1, spool_id=56)
+                req = SimpleNamespace(state=SimpleNamespace(dry_run=False))
+                result = agent.assign_spool_to_slot(body, req, USER, db=db)
+            elif route == 'load':
+                body = spools.SpoolLoadRequest(printer_id=1, slot_number=1)
+                result = spools.load_spool(56, body, USER, db)
+            elif route == 'unload':
+                result = spools.unload_spool(56, current_user=USER, db=db)
+            elif route == 'scan':
+                body = spool_ops.ScanAssignRequest(qr_code='roll', printer_id=1, slot=1)
+                result = spool_ops.scan_assign_spool(body, USER, db).model_dump()
+            elif route == 'patch':
+                updates = routes_crud.FilamentSlotUpdate(assigned_spool_id=56, do_not_feed=True)
+                updated = routes_crud.update_filament_slot(1, 1, updates, USER, db)
+                result = FilamentSlotResponse.model_validate(updated).model_dump(
+                    exclude={'id', 'loaded_at', 'edited_at', 'observed_state'})
+            elif route == 'put':
+                body = routes_ams_env.AMSSlotConfigRequest(
+                    preset_id='PLA', material='PLA', color='111111', spool_id=56,
+                    nozzle_temp_min=190, nozzle_temp_max=230)
+                result = asyncio.run(routes_ams_env.configure_ams_slot(1, 0, 0, body, USER, db))
+            else:
+                assert route == 'manual'
+                result = sync(dict(PLAIN, tag_uid='own-tag'))
+            return 200, result
+    except HTTPException as exc:
+        return exc.status_code, exc.detail
+
+
+def inventory_state(inventory):
+    slots = [dict(row._mapping) for row in rows(inventory, 'SELECT * FROM filament_slots ORDER BY slot_number')]
+    for item in slots:
+        item.pop('id')
+        item['tray_observation'] = json.loads(item['tray_observation'])
+        item['tray_observation'].pop('id')
+    spools = [dict(row._mapping) for row in rows(inventory, 'SELECT * FROM spools ORDER BY id')]
+    for item in slots + spools:
+        for key in list(item):
+            if key.endswith('_at'):
+                item.pop(key)
+    return dict(
+        slots=slots, spools=spools,
+        readings=rows(inventory, 'SELECT spool_id,kind,printer_id,grams FROM spool_weight_readings ORDER BY id'),
+        repairs=rows(inventory, 'SELECT spool_id,actor_id,action,before_json,after_json FROM inventory_repairs ORDER BY spool_id,action'),
+        confirmations=rows(inventory, 'SELECT decision,spool_id,previous_spool_id FROM tray_confirmations'),
+    )
+
+
+@pytest.mark.parametrize('sync', ['api'], indirect=True)
+@pytest.mark.parametrize('route', ['assign', 'confirm', 'agent', 'load', 'unload', 'scan', 'patch', 'put', 'manual'])
+def test_route_matches_heartbeat(daemon_ams, inventory, sync, monkeypatch, route):
+    from modules.printers.telemetry.bambu import ams_configuration, tray_setting
+
+    monkeypatch.setattr(ams_configuration, 'load_ams_configuration', lambda *a: SimpleNamespace(transport=None))
+    monkeypatch.setattr(tray_setting, 'set_tray', lambda *a: dict(result='success'))
+
+    def run(heartbeat):
+        monitor, send = daemon_ams.start()
+        seed(inventory, sealed=False, tag='own-tag' if route == 'manual' else None)
+        seed(inventory, 57, sealed=False, tag='replacement', filament=4)
+        with inventory.begin() as conn:
+            conn.execute(text("UPDATE spools SET qr_code='roll' WHERE id=56"))
+        send([PLAIN])
+        assign(inventory)
+        observed = slot(inventory)['observed_state']
+        send([dict(CHANGED, tag_uid='replacement', remain=80)], step=11)
+        assert monitor._pending_ams_report and bindings(inventory) == [56]
+        if heartbeat:
+            send()
+            assert monitor._pending_ams_report is None and bindings(inventory) == [57]
+        calls = []
+
+        def request(pid):
+            answer = flush(monitor)
+            calls.append((pid, answer, bindings(inventory)))
+            return answer
+
+        monkeypatch.setattr(channel, 'request_inventory_flush', request)
+        response = route_result(route, inventory, sync, observed)
+        # After a heartbeat the departed spool has no source printer to flush on unload.
+        assert calls == ([] if heartbeat and route == 'unload' else [(1, 'accepted', [57])])
+        assert monitor._pending_ams_report is None
+        if route == 'confirm':
+            assert response == (409, 'Tray observation changed; refresh before confirming')
+        elif route == 'patch':
+            assert response[0] == 200 and response[1]['do_not_feed']
+        else:
+            assert response[0] == 200 and response[1]['success']
+        assert bindings(inventory) == ([57] if route in ('unload', 'confirm') else [56])
+        state = inventory_state(inventory)
+        assert state['readings'] == [(57, 'ams', 1, 800)] and state['repairs']
+        return response, state
+
+    expected = run(heartbeat=True)
+    with inventory.begin() as conn:
+        for table in ('tray_confirmations', 'inventory_repairs', 'spool_weight_readings', 'filament_slots', 'spools'):
+            conn.exec_driver_sql(f'DELETE FROM {table}')
+    actual = run(heartbeat=False)
+    assert actual[0] == expected[0]
+    assert actual[1] == expected[1]

@@ -456,6 +456,7 @@ def unload_spool(
 
     flush_bambu_inventory({}, db=db, spool=spool, current_user=current_user)
     unload_spool_graph(db, spool, current_user)
+    db.refresh(spool, ['storage_location'])
     spool.storage_location = storage_location
 
     db.commit()

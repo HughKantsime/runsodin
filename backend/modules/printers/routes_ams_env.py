@@ -365,6 +365,9 @@ async def configure_ams_slot(
         raise HTTPException(409, str(exc)) from None
     await run_in_threadpool(flush_bambu_inventory, {printer.id: printer.api_type}, db=db,
                             spool=spool if spool_id is not None else None, current_user=current_user)
+    if slot is not None:
+        # The flush can change even values the operator is setting back to their original state.
+        db.refresh(slot)
     reply = await run_in_threadpool(set_tray, config, ams_id, slot_id, body.preset_id,
                                    material, color, body.nozzle_temp_min, body.nozzle_temp_max)
     accepted = str(reply.get('result')).lower() == 'success'

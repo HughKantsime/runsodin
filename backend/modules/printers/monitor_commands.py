@@ -165,8 +165,10 @@ def _flush_inventory(monitor, deadline):
         remaining = deadline - time.monotonic()
         if remaining < 1.0:
             return 'unavailable'
-        if not getattr(conn, '_postgres', False):
-            wait_ms = int((remaining - 0.5) * 1000)
+        wait_ms = int((remaining - 0.5) * 1000)
+        if getattr(conn, '_postgres', False):
+            conn.execute(f"SET LOCAL lock_timeout = '{wait_ms}ms'")
+        else:
             conn.execute(f'PRAGMA busy_timeout={wait_ms}')
         committed = sync_pending_inventory(monitor, conn, runtime, rack, identity, models,
                                            regular_heartbeat_due=False, force=True)

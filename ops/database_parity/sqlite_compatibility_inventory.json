@@ -3185,11 +3185,11 @@
       "source": "\"SELECT camera_url, api_type, model, api_host, api_key FROM printers \""
     },
     {
-      "classification": "dialect-neutral",
-      "line": 170,
+      "classification": "sqlite-provider-only",
+      "line": 172,
       "path": "backend/modules/printers/monitor_commands.py",
       "pattern": "PRAGMA",
-      "reason": "The inventory flush bounds SQLite's busy wait with a PRAGMA guarded by the monitor DBAPI adapter's PostgreSQL flag.",
+      "reason": "The inventory flush uses a guarded SQLite busy_timeout PRAGMA. SET LOCAL lock_timeout runs only on PostgreSQL.",
       "source": "conn.execute(f'PRAGMA busy_timeout={wait_ms}')"
     },
     {
