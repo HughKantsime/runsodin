@@ -140,7 +140,7 @@ it('starts the offline limit at 72 hours and saves only whole hours from 1 to 72
   const toggle = await screen.findByRole('switch', { name: 'Skip printers that have been offline for long' })
   await waitFor(() => expect(toggle).toBeEnabled())
   expect(toggle).not.toBeChecked()
-  expect(toggle).toHaveAccessibleDescription(/Printers that never connected and slots already planned are not affected/)
+  expect(toggle).toHaveAccessibleDescription('When on, the planner gives no new slots to a printer ODIN has not heard from for longer than this. Printers that never connected, printers behind a smart plug set to "Switch on before a print", and slots already planned are not affected. Set it longer than your longest planned shutdown.')
   expect(screen.queryByLabelText('Hours offline')).toBeNull()
   fireEvent.click(toggle)
   const hours = screen.getByRole('spinbutton', { name: 'Hours offline' })

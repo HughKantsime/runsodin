@@ -5011,7 +5011,7 @@
   "general.upgrade_real_times": "{link} para planificar con tiempos de impresión reales.",
   "general.odin_is_using_the_original_estimates": " ODIN usa las estimaciones originales.",
   "general.skip_offline": "Omitir las impresoras que llevan mucho tiempo sin conexión",
-  "general.skip_offline_help": "Si activas esta opción, el planificador no asignará nuevos turnos a las impresoras que lleven más tiempo del indicado sin comunicarse con ODIN. Las impresoras que nunca se han conectado y los turnos ya planificados no se ven afectados.",
+  "general.skip_offline_help": "Si activas esta opción, el planificador no asignará nuevos turnos a las impresoras que lleven más tiempo del indicado sin comunicarse con ODIN. Esto no afecta a las impresoras que nunca se han conectado, a las que usan un enchufe inteligente con la opción «Encender antes de imprimir» activada ni a los turnos ya planificados. Elige un plazo mayor que la parada más larga que tengas prevista.",
   "general.hours_offline": "Horas sin conexión",
   "general.offline_hours_range": "Introduce un número entero del 1 al 720.",
   "general.plan_new_jobs_automatically": "Planificar nuevos trabajos automáticamente",

@@ -5011,7 +5011,7 @@
   "general.upgrade_real_times": "実際の印刷時間で計画するには、{link}してください。",
   "general.odin_is_using_the_original_estimates": " ODIN は元の見積もりを使っています。",
   "general.skip_offline": "長時間オフラインのプリンターをスキップする",
-  "general.skip_offline_help": "オンにすると、指定した時間を超えてODINに応答していないプリンターには、新しい印刷枠を割り当てません。一度も接続していないプリンターと、すでに予定されている印刷枠には影響しません。",
+  "general.skip_offline_help": "オンにすると、指定した時間を超えてODINに応答していないプリンターには、新しい印刷枠を割り当てません。一度も接続していないプリンターと、スマートプラグの「印刷前に電源を入れる」がオンになっているプリンターは対象外です。すでに予定されている印刷枠には影響しません。電源を切る予定の最長時間よりも長く設定してください。",
   "general.hours_offline": "オフラインの時間数",
   "general.offline_hours_range": "1から720までの整数を入力してください。",
   "general.plan_new_jobs_automatically": "新しいジョブを自動計画",

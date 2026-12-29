@@ -5011,7 +5011,7 @@
   "general.upgrade_real_times": "{link} to plan with real print times.",
   "general.odin_is_using_the_original_estimates": " ODIN is using the original estimates.",
   "general.skip_offline": "Skip printers that have been offline for long",
-  "general.skip_offline_help": "When on, the planner gives no new slots to a printer ODIN has not heard from for longer than this. Printers that never connected and slots already planned are not affected.",
+  "general.skip_offline_help": "When on, the planner gives no new slots to a printer ODIN has not heard from for longer than this. Printers that never connected, printers behind a smart plug set to \"Switch on before a print\", and slots already planned are not affected. Set it longer than your longest planned shutdown.",
   "general.hours_offline": "Hours offline",
   "general.offline_hours_range": "Enter a whole number from 1 to 720.",
   "general.plan_new_jobs_automatically": "Plan new jobs automatically",

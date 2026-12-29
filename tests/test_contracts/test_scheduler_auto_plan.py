@@ -117,6 +117,29 @@ def test_offline_limit_change_replans_without_waiting_for_retry(farm):
     assert db.execute(status).scalar_one() == "scheduled"
 
 
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize("kind,auto_on", [("tasmota", False), (None, True)], ids=["plug_auto_on", "plug_type"])
+def test_plug_change_replans_before_retry(farm, kind, auto_on):
+    from modules.jobs.auto_plan import fingerprint
+    planner, db = farm
+    now = not_before.now_utc()
+    db.execute(text("UPDATE printers SET last_seen=:seen"), {"seen": now - timedelta(hours=100)})
+    db.execute(text("UPDATE printers SET plug_type=:kind, plug_auto_on=:enabled WHERE id=9"),
+               {"kind": kind, "enabled": auto_on})
+    db.commit()
+    assert client(db).put("/api/config", json={"scheduler_skip_offline_hours": 72}).status_code == 200
+    planner.tick(db, now)
+    assert db.execute(text("SELECT status FROM jobs WHERE id=901")).scalar_one() == "pending"
+    before = fingerprint(db, now)
+    assert before is not None and before == planner.previous
+
+    db.execute(text("UPDATE printers SET plug_type='tasmota', plug_auto_on=TRUE WHERE id=9"))
+    db.commit()
+    assert fingerprint(db, now) != before
+    planner.tick(db, now + timedelta(minutes=1))
+    assert db.execute(text("SELECT status,printer_id FROM jobs WHERE id=901")).one() == ("scheduled", 9)
+
+
 @pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
 def test_changed_inputs_and_fallback(farm, monkeypatch):
     planner, db = farm
