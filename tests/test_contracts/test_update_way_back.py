@@ -83,6 +83,8 @@ def fault(path, target):
     if path.name == "odin.db.part":
         raise OSError(5, "sample rename failed")
     rename(path, target)
+    if os.environ["SAMPLE"] == "killed-first":
+        os._exit(1)
     if path.name == "odin.db" and os.environ["SAMPLE"].startswith("killed"):
         if os.environ["SAMPLE"] == "killed-interrupt":
             import signal
@@ -178,7 +180,7 @@ class Install:
     def copy(self):
         return next(self.folder.glob("odin_pre_update_*.db"))
 
-    def run(self, *args, code=0, sample="", url=None, path=None, answer=None):
+    def run(self, *args, code=0, sample="", url=None, path=None, answer=None, close_stderr=False):
         if not self.container.exists():
             state = "absent" if sample in ("absent", "renamed") else "stopped" if sample == "stopped" else "running"
             self.container.write_text(f"{state} {IMAGE_ID}\n")
@@ -200,9 +202,12 @@ class Install:
         if answer is not None:
             master, slave = pty.openpty()
             os.write(master, answer.encode() + b"\n")
+        command = ["bash", "./update.sh", *args]
+        if close_stderr:
+            command = ["bash", "-c", 'exec 2>&-; exec "$@"', "sample", *command]
         try:
             result = subprocess.run(
-                ["bash", "./update.sh", *args], cwd=self.root, env=env, text=True,
+                command, cwd=self.root, env=env, text=True,
                 stdin=slave if answer is not None else subprocess.DEVNULL, capture_output=True, timeout=30,
             )
         finally:
@@ -507,6 +512,25 @@ def test_interrupt_waits_and_restarts(install, signal, code, restore):
     assert ("database was changed" if restore else "database was not changed") in install.out
 
 
+def test_interrupted_rollback_before_restore_restarts_current_version(install):
+    install.run()
+    damage(install.copy)
+    original = install.db.read_bytes()
+    install.rollback(sample="signal-TERM", code=143)
+    assert install.calls.index(" - live ") < install.calls.index("start sample")
+    assert COMPOSE not in install.calls and install.db.read_bytes() == original
+    assert install.container.read_text().strip() == f"running {NEW_ID}"
+    assert "Rollback not applied" in install.out and "O.D.I.N. is healthy" in install.out
+
+
+def test_hangup_during_backup_with_closed_stderr(install):
+    # Backup already redirects stdout to /dev/null when the trap runs.
+    install.run(sample="signal-HUP", close_stderr=True, code=129)
+    assert install.calls.index(" - backup ") < install.calls.index("start sample")
+    assert COMPOSE not in install.calls
+    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
+
+
 def test_stale_part_is_replaced(install):
     install.run()
     part = install.data / "odin.db.part"
@@ -530,6 +554,22 @@ def test_killed_restore_keeps_database_and_allows_retry(install, sample):
     install.rollback()
     assert install.calls.index(" - restore ") < install.calls.index(" - live ") < install.calls.index(COMPOSE)
     assert rows(install.db) == [("sample",)] and rows(saved) == []
+
+
+def test_killed_first_move_leaves_wal_and_allows_retry(install):
+    install.run()
+    with closing(sqlite3.connect(install.db)) as db, db:
+        db.execute("DELETE FROM sample")
+    wal = install.data / "odin.db-wal"
+    wal.write_text("value")
+    install.rollback(sample="killed-first", code=1)
+    assert "start sample" not in install.calls and COMPOSE not in install.calls
+    saved, = install.folder.glob("odin_failed_update_*.db")
+    assert not install.db.exists() and wal.read_text() == "value"
+    assert "Move the kept database at /data/pre-update/" + saved.name in install.out
+    install.rollback()
+    assert rows(install.db) == [("sample",)] and rows(saved) == []
+    assert not wal.exists() and f"{COMPOSE} image={IMAGE_ID}" in install.calls
 
 
 def test_old_inspect_short_environment_entry(install):

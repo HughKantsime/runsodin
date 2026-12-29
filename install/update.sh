@@ -132,11 +132,18 @@ stopped_image=""
 starting=false
 cleanup() {
     local exit_code=$?
+    # Losing the terminal must not abort recovery on a failed write or broken pipe.
+    set +e
+    trap '' PIPE
     trap ':' INT TERM HUP
     spin_stop
     if [ -n "$stopped_image" ]; then
         # A signal during backup can leave stdout redirected to /dev/null.
-        recover_stopped >&2
+        if : >&2; then
+            recover_stopped >&2
+        else
+            recover_stopped
+        fi
     fi
     [ -n "${tmp_self:-}" ] && rm -f "$tmp_self"
     [ -n "${tmp_state:-}" ] && rm -f "$tmp_state"
@@ -382,8 +389,9 @@ def restore():
     try:
         shutil.copyfile(copy, part)
         flush_part(part, owner, owner.st_mode & 0o777)
-        # Move the main file last so the two renames are adjacent.
-        for suffix in ("-wal", "-shm", "-journal", ""):
+        # Keep the live path absent while its write logs are being moved.
+        # Otherwise a killed helper could leave a startable database without its WAL.
+        for suffix in ("", "-wal", "-shm", "-journal"):
             current = Path(str(database) + suffix)
             saved = local_path(failed_path + suffix)
             if current.exists():
@@ -513,6 +521,8 @@ recover_stopped() {
     if { [ "$running" = true ] || docker start "$ODIN_CONTAINER_NAME" >/dev/null; } && wait_for_ready; then
         if [ "$starting" = true ] && [ "$ROLLBACK" = false ]; then
             ok "Update not applied. The previous version is running again."
+        elif [ "$ROLLBACK" = true ] && [ "${UPDATE_FAILED:-}" = 0 ] && [ "$database_change" = "not changed" ]; then
+            ok "Rollback not applied. O.D.I.N. was started again. The database was not changed."
         else
             ok "O.D.I.N. was started again. The database was $database_change."
         fi
