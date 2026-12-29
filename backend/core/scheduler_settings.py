@@ -35,8 +35,10 @@ def auto_dispatch_enabled() -> bool:
     return os.environ.get("AUTO_DISPATCH", "false").lower() == "true"
 
 
-def get_skip_offline_hours(db: Session) -> int:
-    hours = db.query(SystemConfig.value).filter_by(key=SKIP_OFFLINE_KEY).scalar()
+def get_skip_offline_hours(db: Session, *, settings=None) -> int:
+    """Optional settings map keys to raw stored text."""
+    hours = (db.query(SystemConfig.value).filter_by(key=SKIP_OFFLINE_KEY).scalar()
+             if settings is None else stored_json(settings.get(SKIP_OFFLINE_KEY)))
     return hours if type(hours) is int and 1 <= hours <= 720 else 0
 
 
