@@ -26,7 +26,7 @@ def keyed_rows(db, statement, key, identifiers):
         # explicit column list on both engines, even for a nonrecursive CTE.
         params = {f'k{n}': value for n, value in enumerate(identifiers[start:start + 500])}
         slots = ', '.join(f'(:{name})' for name in params)
-        requested = (text('VALUES ' + slots).bindparams(**params)
+        requested = (text('VALUES ' + slots).bindparams(**params)  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- slots holds only generated bind names (k0..k499); every value is a bound parameter
                      .columns(lookup_key=String).cte('requested', recursive=True))
         query = statement.add_columns(requested.c.lookup_key.label('requested')).join_from(
             key.table, requested, key == requested.c.lookup_key)
