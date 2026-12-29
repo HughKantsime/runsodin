@@ -81,3 +81,14 @@ print(json.dumps(asyncio.run(exercise())))
 ''')
     assert result == {'import': {}, 'web': {}, 'startup': {'_writer': 'system'},
                       'shopify': {'_writer': 'system'}, 'drop folders': {'_writer': 'system'}}
+
+
+def test_raw_helper_never_keeps_a_supplied_writer():
+    from core import audit_writer
+    supplied = {'spool_id': 7, '_writer': 'server_tool'}
+    assert audit_writer.system_details(supplied) == {'spool_id': 7}
+    assert supplied == {'spool_id': 7, '_writer': 'server_tool'}
+    assert audit_writer.system_details(None) is None
+    with audit_writer.background_section():
+        assert audit_writer.system_details(supplied) == {'spool_id': 7, '_writer': 'system'}
+        assert audit_writer.system_details(None) == {'_writer': 'system'}

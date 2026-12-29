@@ -38,7 +38,7 @@ const due = { task_name: 'Lubricate rails', status: 'overdue', progress_percent:
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); api.language.mockResolvedValue({}) })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks() })
 
-it('F16-16.5-01 exposes the advertised five locale codes and 8387 English keys', () => {
+it('F16-16.5-01 exposes the advertised five locale codes and 8390 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
   expect(Object.keys(en)).toHaveLength(8390)
   for (const catalog of Object.values(catalogs)) {

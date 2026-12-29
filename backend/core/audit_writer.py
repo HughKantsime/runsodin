@@ -44,6 +44,9 @@ def server_tool():
 
 def system_details(details):
     """Shared inserts can also run during manual sync or restore validation."""
+    if isinstance(details, dict) and WRITER_KEY in details:
+        # A caller can never set the label by passing it in.
+        details = {key: value for key, value in details.items() if key != WRITER_KEY}
     if not (_background_process or _background_section.get()):
         return details
     return {**(details or {}), WRITER_KEY: SYSTEM}
