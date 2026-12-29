@@ -130,6 +130,7 @@ draw_box() {
 
 critical=false
 starting=false
+rollback_created=false
 stopped_id=""
 cleanup() {
     local exit_code=$?
@@ -145,6 +146,24 @@ cleanup() {
             recover_stopped >&2
         else
             recover_stopped
+        fi
+    fi
+    # Compose may fail or be interrupted after creating the stopped service.
+    if [ "$rollback_created" = pending ]; then
+        local identity='{{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+        if [ "$(docker inspect -f "$identity" "$ODIN_CONTAINER_NAME" 2>/dev/null)" = "$previous_id $ODIN_COMPOSE_PROJECT odin" ]; then
+            rollback_created=true
+        fi
+    fi
+    if [ "$rollback_created" = true ]; then
+        if [ "$(docker inspect -f '{{.State.Running}}' "$ODIN_CONTAINER_NAME")" = true ]; then
+            docker stop "$ODIN_CONTAINER_NAME" >/dev/null
+        fi
+        if docker rm "$ODIN_CONTAINER_NAME" >/dev/null; then
+            dim "Removed the rollback container. No container existed before this rollback."
+        else
+            err "Could not remove the rollback container $ODIN_CONTAINER_NAME."
+            exit 1
         fi
     fi
     [ -n "${tmp_self:-}" ] && rm -f "$tmp_self"
@@ -298,7 +317,8 @@ wait_for_ready() {
     attempts=0
     readiness_url="${ODIN_READINESS_URL:-http://localhost:${ODIN_HTTP_PORT}/health/ready}"
 
-    spin_start "Waiting for health check..."
+    # A spinner started during rollback would inherit ignored TERM.
+    if [ "$critical" = false ]; then spin_start "Waiting for health check..."; fi
     while [ $attempts -lt $max_attempts ]; do
         readiness_json=$(curl -sf "${readiness_url}" 2>/dev/null || true)
 
@@ -540,7 +560,11 @@ undo_restore() {
         # Even a failed compose up may have started a replacement. Stop it
         # before touching SQLite, or recreate the missing volume holder.
         if id=$(docker inspect -f '{{.Id}}' "$ODIN_CONTAINER_NAME" 2>/dev/null); then
-            docker stop "$ODIN_CONTAINER_NAME" >/dev/null || return 1
+            if ! docker stop "$ODIN_CONTAINER_NAME" >/dev/null; then
+                err "Could not stop the container. It may still be running on the restored pre-update copy."
+                err "Do not move any files while it runs."
+                return 1
+            fi
             if [ "$id" != "$stopped_id" ]; then recreate=true; fi
         else
             ODIN_IMAGE="$stopped_image" "${compose_cmd[@]}" up --no-start || return 1
@@ -552,12 +576,22 @@ undo_restore() {
 recover_rollback() {
     local suffix recreate=false
     if [ "$restoring" = true ] && ! undo_restore; then
-        err "Could not undo the restore. O.D.I.N. was not started."
+        err "Could not undo the restore."
+        dim "Stop the container $ODIN_CONTAINER_NAME if it is running. Confirm it has stopped before changing any files."
+        dim "If $failed_path is missing, stop here. Files from earlier attempts may be in ${failed_path%/*}/odin_failed_update_*."
+        dim "Leave the pre-update copy at $copy_path in place."
+        dim "If $database_path is missing, keep its side files and skip the removal steps."
+        dim "Otherwise, remove the restored copy and its side files as follows."
+        for suffix in "" -wal -shm -journal; do
+            dim "Remove $database_path$suffix if present."
+        done
         for suffix in -wal -shm -journal ""; do
             dim "Move $failed_path$suffix back to $database_path$suffix if present."
         done
+        dim "Start O.D.I.N. only after the original database and all its side files are back in place."
         return
     fi
+    if [ "$rollback_created" = true ]; then return; fi
     if [ "$recreate" = true ]; then
         ODIN_IMAGE="$stopped_image" "${compose_cmd[@]}" up -d
     else
@@ -701,18 +735,14 @@ rollback_hint() {
     fi
 }
 
-rollback_failed() {
-    trap '' INT TERM HUP
-    critical=true
-    die "Rollback not applied. $1"
-}
-
 rollback() {
     local database answer version pin
     read_state
     docker image inspect "$previous_id" >/dev/null 2>&1 || die "The previous image is no longer on this machine."
     if ! container_exists; then
+        rollback_created=pending
         ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" up --no-start || die "Could not create the rollback container."
+        rollback_created=true
     fi
     inspect_database
     [ "$database" = "$database_path|" ] || die "The current database path does not match the saved SQLite database path."
@@ -736,17 +766,18 @@ rollback() {
     database_helper restore "$failed_path" || die "Rollback not applied. Could not restore the database copy."
     starting=true
     start_previous_image || die "Rollback not applied. The previous version could not start."
-    restore_interrupts
-    wait_for_ready || rollback_failed "The previous version did not become ready."
+    wait_for_ready || die "Rollback not applied. The previous version did not become ready."
     version=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || true)
     if [ "$previous_version" = unknown ]; then
         [ "$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME")" = "$previous_id" ] ||
-            rollback_failed "Could not verify the previous image after rollback."
+            die "Rollback not applied. Could not verify the previous image after rollback."
         pin=$previous_id
     else
-        [ "$version" = "$previous_version" ] || rollback_failed "The running version does not match $(previous_label)."
+        [ "$version" = "$previous_version" ] || die "Rollback not applied. The running version does not match $(previous_label)."
         pin="ghcr.io/hughkantsime/odin:v$previous_version"
     fi
+    rollback_created=false
+    restore_interrupts
     ok "Restored $(previous_label) and the pre-update database."
     dim "To stay on this version, set ODIN_IMAGE=$pin in .env."
     dim "Otherwise the next update or docker compose up with :latest will use the newest version again."

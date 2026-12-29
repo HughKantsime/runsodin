@@ -59,6 +59,8 @@ case "$1" in
                     postgresql:*|postgres:*) echo postgresql ;;
                 esac ;;
             '{{.Id}}') cat container-id ;;
+            '{{.Image}} '*com.docker.compose.project*com.docker.compose.service*)
+                echo "$image sample odin" ;;
             '{{.Config.Image}}') echo sample:latest ;;
             '{{.Image}}') echo "$image" ;;
             '{{.State.Running}}') if [ "$state" = running ]; then echo true; else echo false; fi ;;
@@ -66,6 +68,7 @@ case "$1" in
         esac ;;
     exec)
         [ "$state" = running ] || exit 1
+        delay_step version
         if [ "$SAMPLE" = unknown ] && [ "$image" = "$SAMPLE_ID" ]; then exit 1; fi
         if [ "$image" = "$SAMPLE_ID" ] && [ "$SAMPLE" != wrong ]; then
             cat sample/VERSION
@@ -79,12 +82,16 @@ case "$1" in
     pull) ;;
     stop)
         [ "$state" != absent ] && [ "$SAMPLE" != stop ] || exit 1
+        if [[ "$SAMPLE" = undo-stop && "$image" = "$SAMPLE_ID" ]]; then exit 1; fi
         delay_step stop
         echo "stopped $image" > container ;;
     start)
         [ "$state" != absent ] && [ "$SAMPLE" != start-fails ] || exit 1
         echo "running $image" > container ;;
-    rm) [ "$2" = -f ] ;;
+    rm)
+        if [ "$2" = -f ]; then exit 0; fi
+        [ "$2" = sample ] && [ "$state" = stopped ] || exit 1
+        echo "absent -" > container ;;
     run)
         while [ "$1" != "$SAMPLE_ID" ]; do shift; done
         shift
@@ -134,6 +141,7 @@ exec(sys.stdin.read())' "${@:2}"
                 [ "$state" = absent ] || exit 1
                 echo "stopped $ODIN_IMAGE" > container
                 echo created > container-id
+                if [ "$SAMPLE" = create-fails ]; then exit 1; fi
                 exit 0 ;;
             *" up -d") delay_step compose ;;
             *) exit 2 ;;
@@ -151,7 +159,7 @@ exec(sys.stdin.read())' "${@:2}"
         if [ "${ODIN_IMAGE:-}" = "$SAMPLE_ID" ]; then
             echo previous > container-id
             echo "running $SAMPLE_ID" > container
-            if [ "$SAMPLE" = partial-start ]; then
+            if [[ "$SAMPLE" = partial-start || "$SAMPLE" = undo-stop ]]; then
                 echo sample > "$ODIN_UPDATE_DATA_DIR/odin.db-wal"
                 exit 1
             fi
@@ -639,6 +647,33 @@ def test_undo_failure_names_every_file_and_starts_nothing(install):
     assert install.container.read_text().strip() == f"stopped {NEW_ID}"
 
 
+def test_failed_undo_manual_recovery_order(install):
+    install.run()
+    (install.data / "odin.db-wal").write_text("sample")
+    install.rollback(sample="undo-fails", code=1)
+    saved, = install.folder.glob("odin_failed_update_*.db")
+    out = install.out
+    stop = out.index("Stop the container")
+    start = out.index("Start O.D.I.N.")
+    assert "earlier" in out and "/data/pre-update/odin_failed_update_*" in out
+    assert "If /data/odin.db is missing" in out and "keep its side files" in out
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        remove = out.index(f"Remove /data/odin.db{suffix} if present")
+        move = out.index(f"Move /data/pre-update/{saved.name}{suffix} back to /data/odin.db{suffix}")
+        assert stop < remove < out.index("Move /data/pre-update/") <= move < start
+
+
+def test_failed_undo_stop_warns_against_moving_live_database(install):
+    install.run()
+    install.rollback(sample="undo-stop", code=1)
+    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
+    assert " - undo " not in install.calls and "start sample" not in install.calls
+    assert "O.D.I.N. was not started" not in install.out
+    assert "Could not stop the container" in install.out
+    assert "may still be running on the restored pre-update copy" in install.out
+    assert "Do not move any files while it runs" in install.out
+
+
 def test_missing_original_never_starts_newer_version_on_restored_copy(install):
     install.run()
     install.rollback(sample="missing-original", code=1)
@@ -735,6 +770,50 @@ def test_failed_rollback_undoes_restore_before_restart(install, server, sample, 
     assert not (install.data / "odin.db-wal").exists()
     assert rows(install.db) == [("sample",), ("value",)] and rows(install.copy) == [("sample",)]
     assert not list(install.folder.glob("odin_failed*"))
+
+
+@pytest.mark.parametrize("sample", ["create-fails", "declined", "missing-copy", "damage", "unready"])
+def test_incomplete_rollback_removes_created_container(install, server, sample):
+    install.run(sample="restart", code=1)
+    with closing(sqlite3.connect(install.db)) as db, db:
+        db.execute("DELETE FROM sample")
+    if sample == "missing-copy":
+        install.copy.unlink()
+    elif sample == "damage":
+        damage(install.copy)
+    elif sample == "unready":
+        server.unready = f"running {IMAGE_ID}"
+    if sample == "declined":
+        install.run("--rollback", code=1)
+    else:
+        install.rollback(sample=sample, code=1)
+    assert "up --no-start" in install.calls and "start sample" not in install.calls
+    assert install.calls.count(COMPOSE) == int(sample == "unready")
+    assert "rm sample" in install.calls and "Removed the rollback container" in install.out
+    assert install.container.read_text().strip() == "absent -"
+    assert rows(install.db) == []
+
+
+def test_rollback_ignores_signal_while_waiting_for_readiness(install, server):
+    install.run()
+    server.unready = f"running {IMAGE_ID}"
+    (install.root / "sleep").write_text('#!/bin/sh\nkill -TERM "$SAMPLE_UPDATER"\n')
+    install.rollback(code=1)
+    assert "did not become ready" in install.out and " - undo " in install.calls
+    assert install.container.read_text().strip() == f"running {NEW_ID}"
+
+
+def test_rollback_ignores_signal_during_version_check(install):
+    install.run()
+    install.rollback(sample="signal-version-HUP")
+    assert "finished version" in install.calls and "Restored v1.0.0" in install.out
+
+
+def test_runbook_update_precautions():
+    guide = (UPDATE.parents[1] / "docs/BACKUP_RESTORE_RUNBOOK.md").read_text()
+    updates = guide.split("## Updates\n", 1)[1].split("\n## ", 1)[0]
+    assert "one update or rollback at a time" in updates
+    assert "Do not change `docker-compose.yml`, `.env` or the data folder between an update and its rollback" in updates
 
 
 def test_rollback_recreates_absent_container_without_starting(install):
