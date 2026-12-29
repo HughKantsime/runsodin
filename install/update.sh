@@ -22,10 +22,16 @@ ODIN_COMPOSE_PROJECT="${ODIN_COMPOSE_PROJECT:-odin}"
 ODIN_CONTAINER_NAME="${ODIN_CONTAINER_NAME:-odin}"
 ODIN_HTTP_PORT="${ODIN_HTTP_PORT:-8000}"
 FORCE=false
+NO_BACKUP=false
+ROLLBACK=false
+YES=false
 
 for arg in "$@"; do
     case "$arg" in
         --force|-f) FORCE=true ;;
+        --no-backup) NO_BACKUP=true ;;
+        --rollback) ROLLBACK=true ;;
+        --yes) YES=true ;;
     esac
 done
 
@@ -117,6 +123,7 @@ cleanup() {
     local exit_code=$?
     spin_stop
     [ -n "${tmp_self:-}" ] && rm -f "$tmp_self"
+    [ -n "${tmp_state:-}" ] && rm -f "$tmp_state"
     if [ "${UPDATE_FAILED:-}" = "1" ]; then
         printf "\n${RED}Update failed.${RESET}\n"
         dim "If the problem persists, open an issue at:"
@@ -243,6 +250,328 @@ if [ ! -f docker-compose.yml ]; then
         "Run this script from your odin/ install directory."
 fi
 
+compose_cmd=("${COMPOSE_CMD[@]}" -p "$ODIN_COMPOSE_PROJECT" -f docker-compose.yml)
+[ "$ODIN_INSTALL_TEST_MODE" = "1" ] && compose_cmd+=(-f docker-compose.test.yml)
+[ -f .env ] && compose_cmd+=(--env-file .env)
+compose_cmd+=(up -d)
+
+max_attempts=60
+wait_for_ready() {
+    local readiness_url readiness_json attempts
+    attempts=0
+    readiness_url="${ODIN_READINESS_URL:-http://localhost:${ODIN_HTTP_PORT}/health/ready}"
+
+    spin_start "Waiting for health check..."
+    while [ $attempts -lt $max_attempts ]; do
+        readiness_json=$(curl -sf "${readiness_url}" 2>/dev/null || true)
+
+        if printf '%s' "${readiness_json}" | grep -E '"ready"[[:space:]]*:[[:space:]]*true' >/dev/null; then
+            spin_stop
+            ok "O.D.I.N. is healthy"
+            return 0
+        fi
+
+        attempts=$(( attempts + 1 ))
+        sleep 1
+    done
+    spin_stop
+    return 1
+}
+
+# Only the image needs Python. The helper sees the stopped container's volumes,
+# never its environment. The presence check also runs before stopping for rollback.
+database_helper() {
+    docker run --rm -i --network none --volumes-from "$ODIN_CONTAINER_NAME" \
+        --entrypoint python3 "$previous_id" - "$1" "$database_path" "$copy_path" "${2:-}" <<'PY'
+import json
+import os
+import shutil
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+action, database_path, copy_path, failed_path = sys.argv[1:]
+data = Path(os.environ.get("ODIN_UPDATE_DATA_DIR", "/data"))
+
+
+def local_path(name):
+    path = Path(name)
+    if Path("/data") in path.parents:
+        return data / path.relative_to("/data")
+    return path
+
+
+database = local_path(database_path)
+copy = local_path(copy_path)
+folder = data / "pre-update"
+os.umask(0o077)
+
+
+def check(path):
+    # A finished copy stands alone. Never create or replay side files beside it.
+    if path.stat().st_size == 0:
+        sys.exit("The database copy is empty.")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            sys.exit("The database copy failed its integrity check.")
+
+
+def publish(part, target, owner):
+    os.chown(part, owner.st_uid, owner.st_gid)
+    with part.open("rb") as file:
+        os.fsync(file.fileno())
+    part.rename(target)
+
+
+def backup():
+    owner = database.stat()
+    folder.mkdir(exist_ok=True)
+    os.chown(folder, owner.st_uid, owner.st_gid)
+    wal = Path(str(database) + "-wal")
+    needed = owner.st_size + (wal.stat().st_size if wal.exists() else 0) + 100 * 1024**2
+    if shutil.disk_usage(folder).free < needed:
+        sys.exit("Not enough free space for the database copy. Allow space for the database, its write log and 100 MB more.")
+    if os.path.lexists(copy):
+        sys.exit("A database copy with this name already exists.")
+    part = copy.with_suffix(".db.part")
+    part.touch(exist_ok=False)
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(sqlite3.connect(part)) as dest:
+                source.backup(dest)
+                dest.execute("PRAGMA journal_mode=DELETE")
+        check(part)
+        publish(part, copy, owner)
+    finally:
+        part.unlink(missing_ok=True)
+
+    older = [p for p in folder.glob("odin_pre_update_*.db")
+             if p != copy and not p.is_symlink() and p.is_file()]
+    for old in sorted(older, key=lambda p: p.stat().st_mtime_ns, reverse=True)[2:]:
+        old.unlink()
+    print(json.dumps({"path": copy_path, "size": copy.stat().st_size, "integrity": "ok"}))
+
+
+def restore():
+    check(copy)
+    owner = database.stat() if database.exists() else copy.stat()
+    part = Path(str(database) + ".part")
+    moved = []
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            current = Path(str(database) + suffix)
+            saved = local_path(failed_path + suffix)
+            if os.path.lexists(saved):
+                sys.exit("A saved database with this name already exists.")
+            if current.exists():
+                current.rename(saved)
+                moved.append((current, saved))
+        part.touch(exist_ok=False)
+        try:
+            shutil.copyfile(copy, part)
+            publish(part, database, owner)
+        finally:
+            part.unlink(missing_ok=True)
+    except BaseException:
+        for current, saved in reversed(moved):
+            saved.rename(current)
+        raise
+
+
+try:
+    if folder.is_symlink() or database.is_symlink() or copy.is_symlink():
+        sys.exit("The database and its copies must not be symbolic links.")
+    if action == "backup":
+        backup()
+    elif not copy.is_file():
+        sys.exit("The pre-update database copy is missing.")
+    elif action == "restore":
+        restore()
+except sqlite3.Error:
+    sys.exit("Could not read or check the database. It may be damaged.")
+except OSError as error:
+    sys.exit(f"Could not save or restore the database: {error.strerror}.")
+PY
+}
+
+state_file=.odin-update-rollback
+copy_path=""
+copy_time=""
+database_path=/data/odin.db
+
+save_state() {
+    tmp_state=$(mktemp "$state_file.XXXXXX") || return 1
+    chmod 600 "$tmp_state" && printf '%s\n' \
+        "previous_id=$previous_id" "previous_image=$previous_image" "previous_version=$previous_version" \
+        "database_kind=$database_kind" "database_path=$database_path" "copy_path=$copy_path" \
+        "copy_time=$copy_time" "project=$ODIN_COMPOSE_PROJECT" "container=$ODIN_CONTAINER_NAME" \
+        > "$tmp_state" && mv -f "$tmp_state" "$state_file" || return 1
+    tmp_state=""
+}
+
+valid_identity() {
+    [[ $previous_id =~ ^sha256:[0-9a-f]{64}$ && $previous_image =~ ^[a-zA-Z0-9._/@:-]+$ &&
+       $previous_image != *://* && $previous_version =~ ^[a-zA-Z0-9._+-]+$ &&
+       $ODIN_COMPOSE_PROJECT =~ ^[a-z0-9][a-z0-9_.-]*$ && $ODIN_CONTAINER_NAME =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ &&
+       $database_path == /* && $database_path != *://* && $database_path != *$'\n'* &&
+       $database_path != */../* && $database_path != /data/pre-update/* ]]
+}
+
+read_state() {
+    local key value project="" container=""
+    [ -f "$state_file" ] || die "No rollback information found in $state_file."
+    previous_id="" previous_image="" previous_version="" database_kind="" database_path=""
+    # Read as data only. Never run shell commands from this file.
+    while IFS='=' read -r key value; do
+        case "$key" in
+            previous_id) previous_id=$value ;;
+            previous_image) previous_image=$value ;;
+            previous_version) previous_version=$value ;;
+            database_kind) database_kind=$value ;;
+            database_path) database_path=$value ;;
+            copy_path) copy_path=$value ;;
+            copy_time) copy_time=$value ;;
+            project) project=$value ;;
+            container) container=$value ;;
+            *) die "Invalid rollback information in $state_file." ;;
+        esac
+    done < "$state_file"
+    if [ "$database_kind" = postgresql ]; then
+        die "Restore your own backup into the database with PostgreSQL's tools, then start the previous version." \
+            "The previous version alone will not start on the changed database."
+    fi
+    [ "$database_kind" = sqlite ] || die "Rollback needs a saved SQLite database."
+    [ -n "$copy_path" ] || die "There is no database copy for this update. Restore your own backup first."
+    if ! valid_identity || [ "$project" != "$ODIN_COMPOSE_PROJECT" ] || [ "$container" != "$ODIN_CONTAINER_NAME" ] ||
+        ! [[ $copy_time =~ ^[0-9]{8}T[0-9]{6}Z$ ]] ||
+        [ "$copy_path" != "/data/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db" ]; then
+        die "The rollback information is incomplete or does not match this installation."
+    fi
+}
+
+previous_label() {
+    if [ "$previous_version" = unknown ]; then
+        printf '%s' "$previous_id"
+    else
+        printf 'v%s' "$previous_version"
+    fi
+}
+
+restart_original() {
+    if ! docker start "$ODIN_CONTAINER_NAME" >/dev/null || ! wait_for_ready; then
+        err "Could not confirm that the original container is ready."
+    fi
+    die "$1"
+}
+
+prepare_update() {
+    local containers kind_format answer
+    containers=$(docker ps -a --format '{{.Names}}') || die "Update not applied. Could not list the installed containers."
+    if ! grep -Fxq -- "$ODIN_CONTAINER_NAME" <<< "$containers"; then
+        dim "No existing O.D.I.N. container found. There is no database to copy."
+        rm -f "$state_file"
+        return
+    fi
+
+    previous_id=$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME") ||
+        die "Update not applied. Could not find the previous image."
+    previous_image=$(docker inspect -f '{{.Config.Image}}' "$ODIN_CONTAINER_NAME") ||
+        die "Update not applied. Could not read the previous image name."
+    # A pulled tag may already have moved. Read VERSION from the actual container,
+    # including when it is stopped and docker exec is unavailable.
+    previous_version=$container_version
+    if [ -z "$previous_version" ]; then
+        previous_version=$(docker cp "$ODIN_CONTAINER_NAME:/app/VERSION" - 2>/dev/null | tar -xO 2>/dev/null || echo unknown)
+        previous_version=${previous_version:-unknown}
+    fi
+
+    # Classify inside Docker's template. No URL or other environment value is returned.
+    # shellcheck disable=SC2016  # $scheme belongs to the Docker template.
+    kind_format='{{range .Config.Env}}{{ $scheme := index (split . ":") 0 }}{{if eq $scheme "DATABASE_URL=sqlite"}}sqlite{{else if or (eq $scheme "DATABASE_URL=postgresql") (eq $scheme "DATABASE_URL=postgres")}}postgresql{{end}}{{end}}'
+    database_kind=$(docker inspect -f "$kind_format" "$ODIN_CONTAINER_NAME" 2>/dev/null || true)
+    case "$database_kind" in
+        sqlite)
+            database_path=$(docker inspect -f '{{range .Config.Env}}{{if eq (index (split . "=") 0) "DATABASE_PATH"}}{{slice . 14}}{{end}}{{end}}' "$ODIN_CONTAINER_NAME" 2>/dev/null || true)
+            database_path=${database_path:-/data/odin.db}
+            ;;
+        postgresql) warn "This installation uses PostgreSQL. The updater takes no database copy." ;;
+        *) database_kind=unknown
+           warn "The updater could not tell which database is in use and takes no copy." ;;
+    esac
+    valid_identity || die "Update not applied. Could not verify the previous image or database path."
+
+    if [ "$database_kind" != sqlite ]; then
+        warn "Without your own backup there is no way back. The previous version will not start on a database changed by the new version."
+        if [ "$NO_BACKUP" = false ]; then
+            [ -t 0 ] || die "Take your own backup first, then run again with --no-backup to continue."
+            read -r -p "Continue without a copy? [y/N] " answer || exit 0
+            [[ $answer =~ ^[Yy]([Ee][Ss])?$ ]] || exit 0
+        fi
+    fi
+    if [ "$NO_BACKUP" = true ] || [ "$database_kind" != sqlite ]; then
+        if [ "$NO_BACKUP" = true ]; then
+            warn "No database copy will be made. You cannot go back to the previous version with today's data using this updater."
+        fi
+        save_state || die "Update not applied. Could not save the rollback information."
+        return
+    fi
+
+    dim "Stopping O.D.I.N. to copy and check the database..."
+    docker stop "$ODIN_CONTAINER_NAME" >/dev/null || restart_original "Update not applied. Could not stop O.D.I.N."
+    copy_time=$(date -u +%Y%m%dT%H%M%SZ)
+    copy_path="/data/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db"
+    database_helper backup >/dev/null || restart_original "Update not applied. Could not copy and check the database."
+    save_state || restart_original "Update not applied. Could not save the rollback information."
+}
+
+rollback_hint() {
+    if [ -n "$copy_path" ]; then
+        dim "To go back to $(previous_label) with your data as it was before this update: ./update.sh --rollback"
+    else
+        dim "There is no database copy. Restore your own backup first. The previous version alone may refuse to start on the changed database."
+    fi
+}
+
+rollback() {
+    local failed_path answer version pin
+    read_state
+    docker image inspect "$previous_id" >/dev/null 2>&1 || die "The previous image is no longer on this machine."
+    database_helper present || die "Could not find the pre-update database copy at $copy_path."
+    failed_path="/data/pre-update/odin_failed_update_$(date -u +%Y%m%dT%H%M%SZ).db"
+    warn "Rollback will restore $(previous_label) and $copy_path from $copy_time (UTC)."
+    warn "Everything recorded since then will be absent from the restored database."
+    dim "The present database will be kept at $failed_path."
+    if [ -t 0 ]; then
+        read -r -p "Restore this copy? [y/N] " answer || exit 0
+        [[ $answer =~ ^[Yy]([Ee][Ss])?$ ]] || exit 0
+    elif [ "$YES" != true ]; then
+        die "Run ./update.sh --rollback --yes to confirm without a terminal."
+    fi
+
+    docker stop "$ODIN_CONTAINER_NAME" >/dev/null || die "Rollback stopped. Could not stop O.D.I.N."
+    database_helper restore "$failed_path" || restart_original "Rollback failed. Could not restore the database copy."
+    ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" || die "Rollback restored the database, but the previous version could not start."
+    wait_for_ready || die "Database restored, but the previous version did not become ready."
+    version=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || true)
+    if [ "$previous_version" = unknown ]; then
+        [ "$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME")" = "$previous_id" ] ||
+            die "Could not verify the previous image after rollback."
+        pin=$previous_id
+    else
+        [ "$version" = "$previous_version" ] || die "Rollback failed. The running version does not match $(previous_label)."
+        pin="ghcr.io/hughkantsime/odin:v$previous_version"
+    fi
+    ok "Restored $(previous_label) and the pre-update database."
+    dim "To stay on this version, set ODIN_IMAGE=$pin in .env."
+    dim "Otherwise the next update or docker compose up with :latest will use the newest version again."
+}
+
+if [ "$ROLLBACK" = true ]; then
+    rollback
+    exit 0
+fi
+
 TOTAL=6
 
 # ── Phase 1: Self-update ──────────────────────────────────────────────────────
@@ -286,6 +615,7 @@ if docker ps --format '{{.Names}}' 2>/dev/null | grep -Fx "$ODIN_CONTAINER_NAME"
     CURRENT_VERSION=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || echo "")
 fi
 
+container_version=$CURRENT_VERSION
 if [ -z "$CURRENT_VERSION" ]; then
     CURRENT_VERSION=$(docker inspect "$ODIN_IMAGE" --format='{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo "unknown")
 fi
@@ -348,19 +678,18 @@ image_size=$(docker image inspect "$ODIN_IMAGE" --format='{{.Size}}' 2>/dev/null
 image_mb=$(( image_size / 1048576 ))
 ok "Pulled (${image_mb} MB)"
 
+prepare_update
+
 # ── Phase 4: Restart ─────────────────────────────────────────────────────────
 
 phase 4 $TOTAL "Restarting O.D.I.N."
 
-compose_cmd=("${COMPOSE_CMD[@]}" -p "$ODIN_COMPOSE_PROJECT" -f docker-compose.yml)
-[ "$ODIN_INSTALL_TEST_MODE" = "1" ] && compose_cmd+=(-f docker-compose.test.yml)
-[ -f .env ] && compose_cmd+=(--env-file .env)
-compose_cmd+=(up -d)
-
 compose_output=$("${compose_cmd[@]}" 2>&1) || {
-    die "Failed to restart container" \
-        "$compose_output" \
-        "Rollback: ODIN_IMAGE=ghcr.io/hughkantsime/odin:v${CURRENT_VERSION} docker compose up -d   (pins the previous version; set ODIN_IMAGE in .env to keep it)"
+    err "Failed to restart container"
+    dim "$compose_output"
+    rollback_hint
+    UPDATE_FAILED=1
+    exit 1
 }
 ok "Container restarted"
 
@@ -368,32 +697,11 @@ ok "Container restarted"
 
 phase 5 $TOTAL "Waiting for healthy"
 
-attempts=0
-max_attempts=60
-readiness_url="${ODIN_READINESS_URL:-http://localhost:${ODIN_HTTP_PORT}/health/ready}"
-
-spin_start "Waiting for health check..."
-while [ $attempts -lt $max_attempts ]; do
-    readiness_json=$(curl -sf "${readiness_url}" 2>/dev/null || true)
-
-    if printf '%s' "${readiness_json}" | grep -E '"ready"[[:space:]]*:[[:space:]]*true' >/dev/null; then
-        spin_stop
-        ok "O.D.I.N. is healthy"
-        break
-    fi
-
-    attempts=$(( attempts + 1 ))
-    sleep 1
-done
-
-if [ $attempts -ge $max_attempts ]; then
+if ! wait_for_ready; then
     spin_stop
     err "Container did not become healthy within ${max_attempts}s"
     dim "Check logs: docker compose logs"
-    # .env pins ODIN_IMAGE to :latest, so a plain 'docker compose up' would relaunch
-    # the failed image; override it for the previous version explicitly.
-    dim "Rollback:   ODIN_IMAGE=ghcr.io/hughkantsime/odin:v${CURRENT_VERSION} docker compose up -d"
-    dim "            (set ODIN_IMAGE in .env to keep that version)"
+    rollback_hint
     UPDATE_FAILED=1
     exit 1
 fi
@@ -426,5 +734,9 @@ draw_box "O.D.I.N. updated!" \
     "Version|${CURRENT_VERSION} → ${NEW_VERSION}" \
     "URL|http://${HOST_IP}:${ODIN_HTTP_PORT}" \
     "Changelog|github.com/HughKantsime/runsodin/releases"
+
+if [ -n "$copy_path" ]; then
+    dim "Database copy kept at $copy_path. Run ./update.sh --rollback to go back."
+fi
 
 printf "\n  ${DIM}Updated in %s seconds.${RESET}\n\n" "$ELAPSED"
