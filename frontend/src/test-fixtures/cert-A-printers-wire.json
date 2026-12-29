@@ -342,7 +342,8 @@
       "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware.",
       "feeding_state": "ams_slot",
       "feeding_observed_at": "2026-10-14T12:00:00Z",
-      "availability": null
+      "availability": null,
+      "planning_skipped_hours": null
     },
     {
       "wait_for_plate_clear": false,
@@ -435,7 +436,8 @@
       "support_source": "Moonraker REST API; verified on real hardware",
       "feeding_state": "unknown",
       "feeding_observed_at": null,
-      "availability": null
+      "availability": null,
+      "planning_skipped_hours": null
     },
     {
       "wait_for_plate_clear": false,
@@ -526,7 +528,8 @@
       "support_source": "PrusaLink REST API; verified on real hardware",
       "feeding_state": "unknown",
       "feeding_observed_at": null,
-      "availability": null
+      "availability": null,
+      "planning_skipped_hours": null
     },
     {
       "wait_for_plate_clear": false,
@@ -617,7 +620,8 @@
       "support_source": "Elegoo SDCP (port 3030); monitoring, pause, resume, speed and stop; job sending is Experimental (public SDCP documentation, not verified on real hardware) and need the per-printer opt-in",
       "feeding_state": "unknown",
       "feeding_observed_at": null,
-      "availability": null
+      "availability": null,
+      "planning_skipped_hours": null
     }
   ],
   "telemetry_301": [

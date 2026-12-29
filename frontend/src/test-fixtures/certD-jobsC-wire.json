@@ -4229,6 +4229,7 @@
    "org_write_allowed": true,
    "pending_control": null,
    "availability": null,
+   "planning_skipped_hours": null,
    "plate_clear": {
     "has_waiting_job": false,
     "last_print_ended_at": "2026-10-11T12:30:00Z",
@@ -4351,6 +4352,7 @@
    "org_write_allowed": true,
    "pending_control": null,
    "availability": null,
+   "planning_skipped_hours": null,
    "plate_clear": {
     "has_waiting_job": false,
     "last_print_ended_at": "2026-10-11T13:45:00Z",
