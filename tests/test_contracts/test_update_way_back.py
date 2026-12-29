@@ -75,6 +75,8 @@ case "$1" in
         if [ "$SAMPLE" = helper ]; then exit 1; fi
         if [[ "$SAMPLE" == signal-* && ( "$2" = backup || "$2" = restore ) ]]; then
             kill -"${SAMPLE#signal-}" "$PPID"
+        elif [[ "$SAMPLE" = interrupt-start-fails && "$2" = restore ]]; then
+            kill -TERM "$PPID"
         fi
         if [[ "$2" = restore && ( "$SAMPLE" = killed* || "$SAMPLE" = part ) ]]; then
             exec python3 -c 'import os, pathlib, sys
@@ -115,7 +117,7 @@ exec(sys.stdin.read())' "${@:2}"
             restart) echo "absent -" > container; exit 1 ;;
             replaced) echo "stopped $SAMPLE_NEW_ID" > container; exit 1 ;;
             running) echo "running $image" > container; echo "sample compose error" >&2; exit 1 ;;
-            unchanged|start-fails) echo "sample compose error" >&2; exit 1 ;;
+            unchanged|start-fails|interrupt-start-fails) echo "sample compose error" >&2; exit 1 ;;
         esac
         if [ "${ODIN_IMAGE:-}" = "$SAMPLE_ID" ]; then
             echo "running $SAMPLE_ID" > container
@@ -502,14 +504,34 @@ def test_interrupt_waits_and_restarts(install, signal, code, restore):
         install.rollback(sample="signal-" + signal, code=code)
     else:
         install.run(sample="signal-" + signal, code=code)
-    assert "start sample" in install.calls and COMPOSE not in install.calls
     action = "restore" if restore else "backup"
     name = re.search(r"run .*--name (\S+) .* - " + action, install.calls)[1]
-    assert install.calls.index("wait " + name) < install.calls.index("start sample")
-    assert install.container.read_text().strip() == f"running {NEW_ID if restore else IMAGE_ID}"
+    if restore:
+        saved = next(install.folder.glob("odin_failed_update_*.db"))
+        assert install.calls.index("wait " + name) < install.calls.index(" - live ") < install.calls.index(COMPOSE)
+        assert f"{COMPOSE} image={IMAGE_ID}" in install.calls and "start sample" not in install.calls
+        assert "O.D.I.N. is healthy" in install.out
+        assert "Rollback completed after the interrupt. v1.0.0 is running" in install.out
+        assert f"Replaced database kept at /data/pre-update/{saved.name}" in install.out
+        assert rows(saved) == []
+    else:
+        assert "start sample" in install.calls and COMPOSE not in install.calls
+        assert install.calls.index("wait " + name) < install.calls.index("start sample")
+        assert "O.D.I.N. was started again" in install.out
+        assert "database was not changed" in install.out
+    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
     assert rows(install.db) == [("sample",)]
-    assert "O.D.I.N. was started again" in install.out
-    assert ("database was changed" if restore else "database was not changed") in install.out
+
+
+def test_interrupted_rollback_start_failure_leaves_newer_container_stopped(install):
+    install.run()
+    install.rollback(sample="interrupt-start-fails", code=143)
+    saved = next(install.folder.glob("odin_failed_update_*.db"))
+    assert install.calls.count(COMPOSE) == 1 and f"{COMPOSE} image={IMAGE_ID}" in install.calls
+    assert "start sample" not in install.calls
+    assert install.container.read_text().strip() == f"stopped {NEW_ID}"
+    assert "could not start v1.0.0" in install.out and "Rollback completed" not in install.out
+    assert f"Replaced database kept at /data/pre-update/{saved.name}" in install.out
 
 
 def test_interrupted_rollback_before_restore_restarts_current_version(install):

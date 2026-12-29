@@ -500,12 +500,28 @@ require_live_database() {
     fi
 }
 
+start_previous_image() {
+    ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" up -d
+}
+
 recover_stopped() {
     local database_change="not changed" running=false
     # The Docker client can exit on a signal before its --rm container finishes.
     if [ "$ROLLBACK" = true ]; then
         docker wait "$helper_name-restore" >/dev/null 2>&1 || true
         require_live_database
+        if [ "${UPDATE_FAILED:-}" = 0 ] && [ "$database_change" = changed ]; then
+            # Starting the newer container would migrate the restored copy again.
+            if ! start_previous_image; then
+                err "Rollback restored the database after the interrupt, but could not start $(previous_label)."
+            elif ! wait_for_ready || [ "$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME")" != "$previous_id" ]; then
+                err "Could not confirm that $(previous_label) is running and ready after the interrupt."
+            else
+                ok "Rollback completed after the interrupt. $(previous_label) is running."
+            fi
+            dim "Replaced database kept at $failed_path."
+            return
+        fi
     else
         docker wait "$helper_name-backup" >/dev/null 2>&1 || true
     fi
@@ -645,7 +661,7 @@ rollback() {
     database_helper restore "$failed_path" || die "Rollback failed. Could not restore the database copy."
     require_live_database
     starting=true
-    ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" up -d || die "Rollback restored the database, but the previous version could not start."
+    start_previous_image || die "Rollback restored the database, but the previous version could not start."
     stopped_image=""
     wait_for_ready || die "Database restored, but the previous version did not become ready."
     version=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || true)
