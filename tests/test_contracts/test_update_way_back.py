@@ -24,6 +24,9 @@ COMPOSE = "compose -p sample -f docker-compose.yml -f docker-compose.test.yml --
 DOCKER = r"""#!/bin/bash
 set -eu
 echo "$* image=${ODIN_IMAGE:-}" >> calls
+if [ "$SAMPLE" = check-lock ]; then
+    [[ -f .odin-update.lock/pid && $(<.odin-update.lock/pid) = "$SAMPLE_UPDATER" ]] || exit 1
+fi
 read -r state image < container
 delay_step() {
     if [[ "$SAMPLE" = signal-"$1"-* ]]; then
@@ -90,6 +93,7 @@ case "$1" in
         echo "running $image" > container ;;
     rm)
         if [ "$2" = -f ]; then exit 0; fi
+        if [ "$SAMPLE" = remove-fails ]; then exit 1; fi
         [ "$2" = sample ] && [ "$state" = stopped ] || exit 1
         echo "absent -" > container ;;
     run)
@@ -206,6 +210,7 @@ class Install:
         self.db = self.data / "odin.db"
         self.folder = self.data / "pre-update"
         self.state = root / ".odin-update-rollback"
+        self.lock = root / ".odin-update.lock"
         self.ready = f"http://127.0.0.1:{server.server_port}"
         self.container = server.container = root / "container"
         self.url = "sqlite:////data/odin.db"
@@ -250,6 +255,11 @@ class Install:
         }
         if path is not None:
             env["SAMPLE_DATABASE_PATH"] = path
+        if sample == "remove-fails":
+            # Rollback itself doesn't stage an updater or a state file.
+            for name in ("tmp_self", "tmp_state"):
+                env[name] = str(self.root / name)
+                (self.root / name).touch()
         if answer is not None:
             master, slave = pty.openpty()
             os.write(master, answer.encode() + b"\n")
@@ -284,6 +294,58 @@ def rows(path):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         return db.execute("SELECT value FROM sample ORDER BY rowid").fetchall()
+
+
+@pytest.mark.parametrize("args", [(), ("--rollback", "--yes")])
+def test_live_lock_refuses_run_before_self_update_or_docker(install, args):
+    install.lock.mkdir()
+    owner = str(os.getpid())
+    (install.lock / "pid").write_text(owner)
+    install.state.write_text("sample")
+    install.source = install.root / "value"
+    install.source.write_text("exit 4\n")
+    install.run(*args, code=1)
+    assert "Another update or rollback is running." in install.out
+    assert not install.calls and install.state.read_text() == "sample"
+    assert (install.root / "update.sh").read_bytes() == UPDATE.read_bytes()
+    assert (install.lock / "pid").read_text() == owner
+
+
+@pytest.mark.parametrize("owner", ["2147483647", None, "sample"])
+def test_stale_lock_taken_over(install, owner):
+    install.lock.mkdir()
+    if owner is not None:
+        (install.lock / "pid").write_text(owner)
+    install.run(sample="check-lock")
+    assert COMPOSE in install.calls and not install.lock.exists()
+
+
+def test_competing_run_claims_lock_during_stale_takeover(install):
+    install.lock.mkdir()
+    owner = str(os.getpid())
+    # A second process wins mkdir just after the stale directory goes away.
+    mkdir = install.root / "mkdir"
+    mkdir.write_text(f'#!/bin/sh\n{shutil.which("mkdir")} "$@" && echo {owner} > "$1/pid"\nexit 1\n')
+    mkdir.chmod(0o755)
+    install.run(code=1)
+    assert "Another update or rollback is running." in install.out
+    assert not install.calls and not install.state.exists()
+    assert (install.lock / "pid").read_text().strip() == owner
+
+
+def test_self_update_keeps_lock_across_exec(install):
+    install.source = install.root / "value"
+    install.source.write_text('[[ $(<.odin-update.lock/pid) = "$$" ]] || exit 4\n' + UPDATE.read_text())
+    install.run(sample="check-lock")
+    assert "Updater has a new version" in install.out
+    assert COMPOSE in install.calls and not install.lock.exists()
+
+
+@pytest.mark.parametrize("arg", ["--help", "--unknown"])
+def test_usage_leaves_stale_lock_untouched(install, arg):
+    install.lock.mkdir()
+    install.run(arg, code=2)
+    assert install.out.startswith("Usage:") and install.lock.is_dir() and not install.calls
 
 
 @pytest.mark.parametrize("sample", ["", "stopped"])
@@ -409,12 +471,14 @@ def test_terminal_defaults_to_no(install):
 @pytest.mark.parametrize("sample", ["health", "restart"])
 def test_failure_hint(install, sample):
     install.run(sample=sample, code=1)
+    assert not install.lock.exists()
     assert "To go back to v1.0.0 with your data as it was before this update: ./update.sh --rollback" in install.out
     assert "vunknown" not in install.out and "Rollback: ODIN_IMAGE=" not in install.out
 
 
 def test_rollback_offline_keeps_replaced_database_and_logs(install):
     install.run()
+    assert not install.lock.exists()
     assert COMPOSE in install.calls
     original = install.copy.read_bytes()
     install.source = install.root / "value"
@@ -422,12 +486,15 @@ def test_rollback_offline_keeps_replaced_database_and_logs(install):
     install.run("--rollback", code=1)
     assert "--yes" in install.out and "stop sample" not in install.calls
     install.run("--rollback", answer="")
+    assert not install.lock.exists()
     assert "stop sample" not in install.calls
     with closing(sqlite3.connect(install.db)) as db, db:
         db.execute("INSERT INTO sample VALUES ('value')")
     for suffix in ("-wal", "-shm", "-journal"):
         (install.data / ("odin.db" + suffix)).write_text("sample")
-    install.rollback()
+    install.rollback(sample="check-lock")
+    assert not install.lock.exists()
+    assert install.out.index("Waiting for O.D.I.N. to become ready...") < install.out.index("O.D.I.N. is healthy")
     calls = install.calls
     assert calls.index(" - present ") < calls.index("stop sample") < calls.index(" - restore ") < calls.index(COMPOSE)
     assert f"{COMPOSE} image={IMAGE_ID}" in calls and "pull " not in calls
@@ -726,6 +793,7 @@ def test_restore_preserves_live_permissions(install):
 def test_interrupt_during_health_wait_does_not_restart(install):
     (install.root / "sleep").write_text('#!/bin/sh\nkill -INT "$PPID"\n')
     install.run(sample="health", code=130)
+    assert not install.lock.exists()
     assert "Interrupted." in install.out and "Update failed." not in install.out
     assert COMPOSE in install.calls and "start sample" not in install.calls
     assert install.container.read_text().strip() == f"running {NEW_ID}"
@@ -792,6 +860,14 @@ def test_incomplete_rollback_removes_created_container(install, server, sample):
     assert "rm sample" in install.calls and "Removed the rollback container" in install.out
     assert install.container.read_text().strip() == "absent -"
     assert rows(install.db) == []
+
+
+def test_removal_failure_after_decline_finishes_cleanup_and_fails(install):
+    install.run(sample="restart", code=1)
+    install.run("--rollback", answer="", sample="remove-fails", code=1)
+    assert "Could not remove the rollback container" in install.out
+    assert not (install.root / "tmp_self").exists() and not (install.root / "tmp_state").exists()
+    assert "Update failed." in install.out and not install.lock.exists()
 
 
 def test_rollback_ignores_signal_while_waiting_for_readiness(install, server):

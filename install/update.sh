@@ -128,6 +128,9 @@ draw_box() {
     printf "${CYAN}╚%s╝${RESET}\n" "$bar"
 }
 
+lock_dir=.odin-update.lock
+tmp_pid=""
+lock_held=false
 critical=false
 starting=false
 rollback_created=false
@@ -163,11 +166,16 @@ cleanup() {
             dim "Removed the rollback container. No container existed before this rollback."
         else
             err "Could not remove the rollback container $ODIN_CONTAINER_NAME."
-            exit 1
+            UPDATE_FAILED=1
+            exit_code=1
         fi
     fi
     [ -n "${tmp_self:-}" ] && rm -f "$tmp_self"
     [ -n "${tmp_state:-}" ] && rm -f "$tmp_state"
+    [ -n "$tmp_pid" ] && rm -f "$tmp_pid"
+    if [ "$lock_held" = true ] && [ "$(<"$lock_dir/pid")" = "$$" ]; then
+        rm -f "$lock_dir/pid" && rmdir "$lock_dir"
+    fi
     if [ "${UPDATE_FAILED:-}" = "1" ]; then
         printf "\n${RED}Update failed.${RESET}\n"
         dim "If the problem persists, open an issue at:"
@@ -175,6 +183,7 @@ cleanup() {
     elif [ $exit_code -ne 0 ] && [ "${UPDATE_FAILED:-}" != "1" ]; then
         printf "\n${YELLOW}Interrupted.${RESET}\n"
     fi
+    exit "$exit_code"
 }
 
 trap cleanup EXIT
@@ -253,6 +262,39 @@ if [ -f "${ODIN_UPDATE_SOURCE}" ]; then
     ODIN_UPDATE_SOURCE="$(cd "$(dirname "${ODIN_UPDATE_SOURCE}")" && pwd -P)/$(basename "${ODIN_UPDATE_SOURCE}")"
 fi
 cd "$SELF_DIR"
+
+take_update_lock() {
+    if ! mkdir "$lock_dir" 2>/dev/null; then
+        [ -d "$lock_dir" ] && [ ! -L "$lock_dir" ] || return 1
+        # Self-update uses exec, so the replacement already owns this lock.
+        if [ -f "$lock_dir/pid" ] && [ "$(<"$lock_dir/pid")" = "$$" ]; then
+            lock_held=true
+            return 0
+        fi
+        # Stay in the old directory while checking and removing a stale PID.
+        # A concurrent takeover must never remove the new owner's PID.
+        (
+            cd "$lock_dir" || exit 1
+            if [ -f pid ]; then
+                owner=$(<pid) || exit 1
+                if [[ $owner =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
+                    exit 1
+                fi
+                rm -f pid
+            fi
+        ) || return 1
+        rmdir "$lock_dir" && mkdir "$lock_dir" || return 1
+    fi
+    # Publish a complete PID without overwriting a competing claimant. An
+    # empty PID file could otherwise be mistaken for a stale lock.
+    tmp_pid=$(mktemp .odin-update.pid.XXXXXX) || return 1
+    printf '%s\n' "$$" > "$tmp_pid" || return 1
+    ln "$tmp_pid" "$lock_dir/pid" || return 1
+    lock_held=true
+    rm -f "$tmp_pid"
+    tmp_pid=""
+}
+take_update_lock 2>/dev/null || die "Another update or rollback is running."
 
 if [ "${ODIN_IMAGE_EXPLICIT}" = "0" ] && [ -f .env ]; then
     configured_image=$(grep -E '^ODIN_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)
@@ -766,6 +808,7 @@ rollback() {
     database_helper restore "$failed_path" || die "Rollback not applied. Could not restore the database copy."
     starting=true
     start_previous_image || die "Rollback not applied. The previous version could not start."
+    dim "Waiting for O.D.I.N. to become ready..."
     wait_for_ready || die "Rollback not applied. The previous version did not become ready."
     version=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || true)
     if [ "$previous_version" = unknown ]; then
