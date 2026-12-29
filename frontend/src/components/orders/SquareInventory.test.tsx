@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { formatDate } from '../../utils/shared'
 import SquareInventory from './SquareInventory'
@@ -98,6 +98,31 @@ it.each([
   click('Set starting count')
   expect(await screen.findByRole('dialog')).toHaveTextContent(message)
   expect(screen.queryByRole('button', { name: /as the starting count/ })).not.toBeInTheDocument()
+})
+
+it.each(['7.50000', '1000000001'])('shows the exact unusable Square count %s before the limit', async quantity => {
+  await mount()
+  vi.mocked(square.stock).mockResolvedValue({ ...live, quantity })
+  click('Set starting count')
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent(`Square shows ${quantity} in stock at this location.`)
+  expect(dialog).toHaveTextContent('The starting count must be a whole number between 0 and 1,000,000,000.')
+  expect(screen.queryByRole('button', { name: /as the starting count/ })).not.toBeInTheDocument()
+})
+
+it('discards a starting count error if the panel closed before the read failed', async () => {
+  await mount()
+  vi.mocked(square.stock).mockRejectedValueOnce(new Error('Square denied access'))
+  // Close in the same batch, before the busy state disables the toggle.
+  await act(async () => {
+    click('Set starting count')
+    click('Square inventory')
+  })
+  expect(square.stock).toHaveBeenCalledWith(101, 'r1')
+  expect(screen.getByRole('button', { name: 'Square inventory' })).toHaveAttribute('aria-expanded', 'false')
+  click('Square inventory')
+  await screen.findByText(/Identity verified/)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 it('keeps the dialog open and offers the new count only after a count conflict', async () => {

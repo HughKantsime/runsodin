@@ -3,7 +3,6 @@ import json
 from datetime import datetime, timezone
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,11 +10,15 @@ from core.models import AuditLog, SystemConfig
 from modules.orders import batch_production as batches, square_store as store
 from modules.orders.square_client import ITAR_REFUSAL, SquareReader
 from tests.test_contracts.test_education_review_workflow import review_db as sqlite_db
+from tests.test_contracts.test_square_delivery import http
 from tests.test_contracts.test_square_readonly_workflow import mapped, shop
 from tests.test_contracts.test_square_setup_delegation import authenticate, path, payload, setup_policy
 from tests.test_contracts.test_square_setup_rulings import saved
 from tests.test_contracts.test_square_setup_rulings_postgres import review_db as postgres_db
 from tests.test_contracts.test_square_store_concurrency import pg_url
+
+# Capture the transport before the shop fixture replaces it with synthetic reads.
+_real_read = SquareReader._read
 
 
 @pytest.fixture(params=['sqlite', pytest.param('postgres', marks=pytest.mark.postgresql)])
@@ -87,14 +90,17 @@ def test_starting_count_refusals(shop, monkeypatch, problem, code, message):
     elif problem == 'unknown':
         monkeypatch.setattr(SquareReader, 'count', lambda *_: {'state': 'unknown', 'quantity': None})
     elif problem in ('failure', 'limited'):
-        def fail(*args):
-            raise HTTPException(code, message)
-        monkeypatch.setattr(SquareReader, 'count', fail)
+        _, session = http(monkeypatch, status=429 if problem == 'limited' else 500)
+        monkeypatch.setattr(SquareReader, 'variation', lambda *_: {'tracked': True})
+        monkeypatch.setattr(SquareReader, '_read', _real_read)
     elif problem == 'itar':
         monkeypatch.setenv('ODIN_ITAR_MODE', '1')
     result = check(shop, status, quantity=8)
     assert result.status_code == code and result.json()['detail'] == message
     assert saved(shop) == before
+    if problem in ('failure', 'limited'):
+        assert session.request.call_count == 1
+        assert session.request.call_args.args[1].endswith('/v2/inventory/counts/batch-retrieve')
     if problem == 'itar':
         assert shop[2] == []
         assert shop[0].put(path(True), json=payload(status['revision'], True)).status_code == 200

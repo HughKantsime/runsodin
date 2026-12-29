@@ -73,6 +73,7 @@ export default function SquareInventory({ products }: Props) {
       setStarting({ mapping, live, error })
       setStock(old => old[id] ? { ...old, [id]: live } : old)
     } catch (e) {
+      if (g !== generation.current) return
       const message = e instanceof Error ? e.message : t('square.square_could_not_be_reached')
       setStarting({ mapping, error: error ? `${error} ${message}` : message })
     }
@@ -153,8 +154,8 @@ export default function SquareInventory({ products }: Props) {
     {admin && starting && <Modal isOpen title={productName(starting.mapping.product_id)} closeDisabled={busy} onClose={() => setStarting(null)}>
       <div className="space-y-3 break-words">
         {starting.error && <p role="alert" className="text-red-400">{starting.error}</p>}
+        {live?.state === 'known' && live.quantity != null && <p>{t('square.live_count', { quantity: quantity ?? live.quantity })}</p>}
         {live && (quantity !== null ? <>
-          <p>{t('square.live_count', { quantity })}</p>
           <p>{t('square.starting_count_effect', { quantity })}</p>
           {previous && <p>{t('square.replace_starting_count', { quantity: previous.quantity, date: formatDate(previous.at, formatLocale) })}</p>}
         </> : <p>{live.state === 'untracked' ? t('square.inventory_is_no_longer_tracked')
