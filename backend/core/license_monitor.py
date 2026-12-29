@@ -22,6 +22,7 @@ from core import license_lock
 RETIRE_EXIT_CODE = 75
 LICENSE_PASS_SECONDS = 2
 INVENTORY_SECONDS = 10
+DEAD_SESSION_RESTART_SECONDS = 60
 UNREADABLE_EXIT_SECONDS = 5
 POLICY_READ_SECONDS = 1.5  # a read still running after this counts as unreadable
 POLICY_BUSY_TIMEOUT_MS = 1000
@@ -353,6 +354,9 @@ def run_legacy(load_inventory, factory, label, stop_event, log=None):
     if log is None:
         log = logging.getLogger(__name__)
     sessions = {}
+    # A repeatedly failing session must not reconnect healthy printers every poll.
+    restart_after = time.monotonic() + DEAD_SESSION_RESTART_SECONDS
+    ended = set()
     try:
         # After a failed read the last good list is already fully started.
         # Check thread health even then, before starting any new sessions.
@@ -366,9 +370,11 @@ def run_legacy(load_inventory, factory, label, stop_event, log=None):
                 if pid not in inventory or inventory[pid][0] != fingerprint:
                     log.info('%s monitor: printer list changed. Reconnecting printers.', label)
                     return
-                if not thread.is_alive():
-                    log.warning('%s monitor: a session ended unexpectedly. Reconnecting printers.', label)
-                    return
+                if pid not in ended and not thread.is_alive():
+                    ended.add(pid)
+                    log.warning('%s monitor: session for printer %s ended unexpectedly.', label, pid)
+            if ended and time.monotonic() >= restart_after:
+                return
             for pid, (fingerprint, args) in inventory.items():
                 if stop_event.is_set():
                     return

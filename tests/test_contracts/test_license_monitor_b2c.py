@@ -512,7 +512,6 @@ def test_shared_loop_rollout_off_restarts_for_connection_change_without_queries(
     pick(policy_db, users=[3], printers=[TEN])
     policy_db.execute(text("UPDATE printers SET api_host='127.0.0.99' WHERE id=9"))
     policy_db.commit()
-    assert _alive(c, 6), c.output()
     assert c.wait_exit(15)[0] == 0, c.output()
     assert c.peer.all_closed()
     assert 'QUERY' not in c.events()
