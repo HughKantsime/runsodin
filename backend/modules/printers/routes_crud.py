@@ -1,7 +1,7 @@
 """Printer CRUD routes — create, read, update, delete, filament slots, test-connection, bulk-update."""
 from core.base import FilamentType, slot_filament_value
 from core.printer_maintenance import enrich_maintenance
-from modules.inventory.services import assign_slot, enrich_catalogue_slots
+from modules.inventory.services import flush_bambu_inventory, assign_slot, enrich_catalogue_slots
 from core.printer_live_values import enrich_live_values
 from core.printer_display_facts import enrich_printer_facts, printer_status_query, visible_printer_list_query
 
@@ -376,6 +376,8 @@ def update_filament_slot(
         raise HTTPException(status_code=404, detail="Filament slot not found")
     values = updates.model_dump(exclude_unset=True)
     slot_fields = set(values) - POLICY_FIELDS
+    if 'assigned_spool_id' in values:
+        flush_bambu_inventory({printer.id: printer.api_type})
     policy = policy_change(db, slot, values, current_user)
     if policy:
         log_audit(db, 'filament_slot.feed_policy', 'filament_slot', slot.id, policy)

@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- An earlier printer report could undo your Bambu AMS spool assignment in ODIN a minute or two later. ODIN now saves that report first. If the monitor can’t save it within two seconds, your change goes ahead and the earlier report can still undo it.
 - Alerts raised by a printer monitor or the camera watcher (printer errors, finished and failed prints, camera detections) now reach open pages at once and are sent to MQTT republish when it is switched on. Before, only alerts raised by an action in the web app did.
 - Printer monitors no longer write to the database when a printer reports nothing new (model, filament slots, print progress, offline state), which lowers the load on slow disks.
 - On PostgreSQL installs, the Anycubic (LAN) monitor now saves changes to a filament slot it already knows. The update failed with a database type error.

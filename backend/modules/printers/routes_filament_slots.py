@@ -17,7 +17,7 @@ Canonical Phase 2 pattern:
   - Registered in DRY_RUN_SUPPORTED_ROUTES.
 """
 
-from modules.inventory.services import assign_slot
+from modules.inventory.services import flush_bambu_inventory, assign_slot
 from datetime import datetime, timezone
 import logging
 
@@ -128,6 +128,7 @@ def assign_spool_to_slot(
             notes="Would move the spool to this slot and synchronize its location.",
         )
 
+    flush_bambu_inventory({printer.id: printer.api_type}, db=db, spool=spool, current_user=current_user)
     assign_slot(db, slot, body.spool_id, current_user)
     slot.spool_confirmed = True
     slot.loaded_at = datetime.now(timezone.utc)

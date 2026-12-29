@@ -3,6 +3,7 @@ from modules.inventory.change_events import stage
 from core.spool_weight_changes import clear_spool_crossings
 from core.base import slot_filament_value
 
+from modules.inventory.services import flush_bambu_inventory
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
 from io import BytesIO
 from typing import Annotated, Literal, Optional
@@ -196,6 +197,7 @@ def scan_assign_spool(
     if error:
         return ScanAssignResponse(success=False, message=error)
 
+    flush_bambu_inventory({printer.id: printer.api_type}, db=db, spool=spool, current_user=current_user)
     lock_slot_graph(db)
 
     # Check if slot already has a spool assigned

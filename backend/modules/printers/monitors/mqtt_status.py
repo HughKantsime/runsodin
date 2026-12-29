@@ -720,59 +720,7 @@ def handle_status(self, status, generation, runtime):
                     self._ams_env_rack = identity
                     ams_environment.capture(self, runtime, identity, conn)
 
-                    # ---- AMS Filament Slot Auto-Sync ----
-                    pending_ams = getattr(self, '_pending_ams_report', None)
-                    if regular_heartbeat_due and pending_ams is not None and rack and not identity:
-                        self._reset_pending_ams()
-                        pending_ams = None
-                    now = runtime.time.time()
-                    if (regular_heartbeat_due and pending_ams is not None
-                            and now - getattr(self, '_last_ams_slot_sync', 0) >= 60
-                            and now >= getattr(self, '_ams_sync_retry_at', 0.0)):
-                        # Inventory receives only the latest reported AMS list; it is
-                        # consumed after a committed sync. A heartbeat cannot renew
-                        # cached tray observations. A failed sync retries with
-                        # exponential backoff and is dropped after
-                        # AMS_SYNC_MAX_ATTEMPTS (or replaced by a newer report).
-                        try:
-                            from modules.printers.monitors.ams_inventory import sync_ams_inventory
-                            from core.spool_weight_changes import notify_after_spool_commit
-                            from core.inventory_events import monitor_inventory_commit
-                            with monitor_inventory_commit(), notify_after_spool_commit():
-                                if identity:
-                                    sync_ams_inventory(conn, self.printer_id, pending_ams, layout=rack_layout(*models))
-                                else:
-                                    sync_ams_inventory(conn, self.printer_id, pending_ams)
-                                evidence = getattr(self, '_phantom_slot_evidence', None)
-                                if not identity and evidence and evidence[0] is pending_ams and fresh_report(False, runtime.time.time() - evidence[2]):
-                                    from core.print_attempts import qmark_runner
-                                    from modules.printers.bambu_slots import repair_phantom_slots
-                                    repair_phantom_slots(qmark_runner(conn), self.printer_id, evidence[1])
-                                conn.commit()
-                            self._last_ams_slot_sync = now
-                            if self._pending_ams_report is pending_ams:
-                                self._reset_pending_ams()
-                        except Exception as exc:
-                            from modules.printers.monitors.ams_inventory import AMSInventoryError
-                            reason = str(exc) if type(exc) is AMSInventoryError else type(exc).__name__
-                            conn.rollback()
-                            failures = getattr(self, '_ams_sync_failures', 0) + 1
-                            if self._pending_ams_report is not pending_ams:
-                                pass  # a newer report replaced it; its own retry state applies
-                            elif failures >= runtime.AMS_SYNC_MAX_ATTEMPTS:
-                                runtime.log.error("AMS inventory synchronization failed %s times; dropping the reported AMS list until its contents change; printer_id=%s reason=%s",
-                                          failures, self.printer_id, reason, exc_info=type(exc) is not AMSInventoryError)
-                                dropped = self._pending_ams_digest
-                                self._reset_pending_ams()
-                                self._ams_dropped_digest = dropped
-                            else:
-                                delay = min(runtime.AMS_SYNC_RETRY_BASE_SECONDS * 2 ** (failures - 1), runtime.AMS_SYNC_RETRY_MAX_SECONDS)
-                                self._ams_sync_failures = failures
-                                self._ams_sync_retry_at = now + delay
-                                if self._ams_sync_warning_due(reason, now):
-                                    runtime.log.warning("AMS inventory synchronization failed (attempt %s/%s); retrying in %ss; printer_id=%s reason=%s",
-                                                failures, runtime.AMS_SYNC_MAX_ATTEMPTS, delay, self.printer_id, reason,
-                                                exc_info=type(exc) is not AMSInventoryError)
+                    sync_pending_inventory(self, conn, runtime, rack, identity, models, regular_heartbeat_due, force=False)
 
                 # ---- Dual-Nozzle (H2D / H2D Pro / H2C) / External Spool Parsing ----
                 h2d_nozzle_data = None
@@ -895,6 +843,69 @@ def handle_status(self, status, generation, runtime):
         if self._current_job_id and runtime.time.time() - self._last_progress_update >= 5:
             self._update_progress()
 
+
+
+def sync_pending_inventory(self, conn, runtime, rack, identity, models, regular_heartbeat_due, *, force):
+    """Under the monitor lock, return True only after committing the pending report."""
+    from modules.printers.printer_models import rack_layout
+
+    # ---- AMS Filament Slot Auto-Sync ----
+    pending_ams = getattr(self, '_pending_ams_report', None)
+    if not force and regular_heartbeat_due and pending_ams is not None and rack and not identity:
+        self._reset_pending_ams()
+        pending_ams = None
+    now = runtime.time.time()
+    if pending_ams is not None and (force or (regular_heartbeat_due
+            and now - getattr(self, '_last_ams_slot_sync', 0) >= 60
+            and now >= getattr(self, '_ams_sync_retry_at', 0.0))):
+        # Inventory receives only the latest reported AMS list; it is
+        # consumed after a committed sync. A heartbeat cannot renew
+        # cached tray observations. A failed sync retries with
+        # exponential backoff and is dropped after
+        # AMS_SYNC_MAX_ATTEMPTS (or replaced by a newer report).
+        try:
+            from modules.printers.monitors.ams_inventory import sync_ams_inventory
+            from core.spool_weight_changes import notify_after_spool_commit
+            from core.inventory_events import monitor_inventory_commit
+            with monitor_inventory_commit(), notify_after_spool_commit():
+                if identity:
+                    sync_ams_inventory(conn, self.printer_id, pending_ams, layout=rack_layout(*models))
+                else:
+                    sync_ams_inventory(conn, self.printer_id, pending_ams)
+                evidence = getattr(self, '_phantom_slot_evidence', None)
+                if not identity and evidence and evidence[0] is pending_ams and fresh_report(False, runtime.time.time() - evidence[2]):
+                    from core.print_attempts import qmark_runner
+                    from modules.printers.bambu_slots import repair_phantom_slots
+                    repair_phantom_slots(qmark_runner(conn), self.printer_id, evidence[1])
+                conn.commit()
+            self._last_ams_slot_sync = now
+            if self._pending_ams_report is pending_ams:
+                self._reset_pending_ams()
+            return True
+        except Exception as exc:
+            from modules.printers.monitors.ams_inventory import AMSInventoryError
+            reason = str(exc) if type(exc) is AMSInventoryError else type(exc).__name__
+            conn.rollback()
+            if force:
+                return False
+            failures = getattr(self, '_ams_sync_failures', 0) + 1
+            if self._pending_ams_report is not pending_ams:
+                pass  # a newer report replaced it; its own retry state applies
+            elif failures >= runtime.AMS_SYNC_MAX_ATTEMPTS:
+                runtime.log.error("AMS inventory synchronization failed %s times; dropping the reported AMS list until its contents change; printer_id=%s reason=%s",
+                          failures, self.printer_id, reason, exc_info=type(exc) is not AMSInventoryError)
+                dropped = self._pending_ams_digest
+                self._reset_pending_ams()
+                self._ams_dropped_digest = dropped
+            else:
+                delay = min(runtime.AMS_SYNC_RETRY_BASE_SECONDS * 2 ** (failures - 1), runtime.AMS_SYNC_RETRY_MAX_SECONDS)
+                self._ams_sync_failures = failures
+                self._ams_sync_retry_at = now + delay
+                if self._ams_sync_warning_due(reason, now):
+                    runtime.log.warning("AMS inventory synchronization failed (attempt %s/%s); retrying in %ss; printer_id=%s reason=%s",
+                                failures, runtime.AMS_SYNC_MAX_ATTEMPTS, delay, self.printer_id, reason,
+                                exc_info=type(exc) is not AMSInventoryError)
+    return False
 
 
 def replace_p3c_model(conn, printer_id, replacement):

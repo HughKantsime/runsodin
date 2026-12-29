@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from math import fsum, isfinite
 from typing import Annotated
 from modules.inventory.earlier_prints import earlier_prints, prepare_earlier_prints, charge_earlier_prints
+from modules.inventory.services import flush_bambu_inventory
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
 
 from core.spool_weight_changes import notify_after_spool_session_commit
@@ -74,6 +75,7 @@ def assign_spool_to_slot(
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
 
+    flush_bambu_inventory({printer.id: printer.api_type}, db=db, spool=spool, current_user=current_user)
     if charge_earlier_state is not None:
         offered = prepare_earlier_prints(db, printer, slot, spool, charge_earlier_state, current_user)
     elif confirmed:
@@ -229,6 +231,7 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
     slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=slot_number).first()
     if slot is None:
         raise HTTPException(404, 'Slot not found')
+    flush_bambu_inventory({printer.id: printer.api_type})
     lock_slot_graph(db, slot.id, body.spool_id)
     db.refresh(slot)
     db.refresh(printer)
