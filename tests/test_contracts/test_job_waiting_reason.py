@@ -180,7 +180,9 @@ class TestLongOffline:
                    "VALUES(10,:start,:end,'',:start)", start=now - timedelta(hours=1), end=now + timedelta(hours=1))
         add_job(fleet, 901, 'pending', hold=False, is_locked=False)
         add_job(fleet, 902, 'pending', target_type='specific', target_filter='10', hold=False, is_locked=False)
-        assert reasons(fleet) == {901: self.offline, 902: self.offline}
+        got = reasons(fleet)
+        # The pinned job keeps its calendar reason (spec Amendment 1); the free job sees no usable printer.
+        assert got[901] == self.offline and got[902]['code'] == 'printer_reserved'
         online(fleet, 10)
         assert reasons(fleet, JOBS_ONLY) == {901: {'code': 'printer_reserved'}, 902: {'code': 'printer_reserved'}}
 
