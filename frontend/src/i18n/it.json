@@ -5011,7 +5011,7 @@
   "general.upgrade_real_times": "{link} per pianificare con tempi di stampa reali.",
   "general.odin_is_using_the_original_estimates": " ODIN usa le stime originali.",
   "general.skip_offline": "Salta le stampanti offline da molto tempo",
-  "general.skip_offline_help": "Se attivi questa opzione, il pianificatore non assegna nuove fasce orarie alle stampanti che non comunicano con ODIN da più tempo di quanto indicato. Sono escluse le stampanti che non si sono mai connesse e quelle collegate a una presa intelligente con l’opzione «Accendi prima della stampa» attiva. Le fasce orarie già pianificate restano invariate. Imposta un limite superiore alla durata massima prevista per lo spegnimento delle stampanti.",
+  "general.skip_offline_help": "Se attivi questa opzione, il pianificatore non assegna nuove fasce orarie alle stampanti che non comunicano con ODIN da più tempo di quanto indicato. Questa regola non si applica alle stampanti che non si sono mai connesse né a quelle collegate a una presa intelligente con l’opzione «Accendi prima della stampa» attiva. Le fasce orarie già pianificate restano invariate. Imposta un limite superiore alla durata massima prevista per lo spegnimento delle stampanti.",
   "general.hours_offline": "Ore offline",
   "general.offline_hours_range": "Inserisci un numero intero da 1 a 720.",
   "general.plan_new_jobs_automatically": "Pianifica automaticamente i nuovi lavori",
