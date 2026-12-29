@@ -2,7 +2,7 @@
 from core.license_lock import require_hardware
 from core.base import slot_filament_value
 
-from modules.inventory.services import flush_bambu_inventory, assign_slot, lock_slot_graph
+from modules.inventory.services import authorize_ams_spool, flush_bambu_inventory, assign_slot, lock_slot_graph
 from core.interfaces.rfid_identity import rfid_identity
 
 from datetime import datetime, timezone
@@ -197,15 +197,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     involved_printers = {printer.id: printer.api_type}
 
     def authorize_spool(spool):
-        if not spool:
-            return
-        if not check_org_write(current_user, spool.org_id, operate=True):
-            raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
-        if spool.location_printer_id is not None:
-            previous = db.query(Printer).filter(Printer.id == spool.location_printer_id).first()
-            if previous is None or not check_org_write(current_user, previous.org_id, operate=True):
-                raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
-            involved_printers[previous.id] = previous.api_type
+        authorize_ams_spool(db, spool, current_user, involved_printers)
 
     # Validate legacy/poisoned associations before any acquisition or write.
     for existing_slot in db.query(FilamentSlot).filter(FilamentSlot.printer_id == printer_id).all():

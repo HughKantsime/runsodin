@@ -5,7 +5,7 @@ from core.base import FilamentType, slot_filament_value
 import logging
 import re
 from datetime import datetime, timezone
-from modules.inventory.services import flush_bambu_inventory, assign_slot
+from modules.inventory.services import ams_slot_spool, flush_bambu_inventory, assign_slot
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -351,20 +351,14 @@ async def configure_ams_slot(
         FilamentSlot.printer_id == printer_id,
         FilamentSlot.slot_number == slot_number,
     ).first()
-    if spool_id is not None:
-        from modules.inventory.models import Spool
-        spool = db.query(Spool).filter(Spool.id == spool_id).first()
-        if not spool or not check_org_write(current_user, spool.org_id, operate=True):
-            raise HTTPException(status_code=404, detail="Spool not found")
-        if not slot:
-            raise HTTPException(status_code=404, detail="Filament slot not found")
+    spool = ams_slot_spool(db, slot, spool_id, current_user)
 
     try:
         config = load_ams_configuration(db, printer_id).transport
     except AMSConfigurationUnavailable as exc:
         raise HTTPException(409, str(exc)) from None
     await run_in_threadpool(flush_bambu_inventory, {printer.id: printer.api_type}, db=db,
-                            spool=spool if spool_id is not None else None, current_user=current_user)
+                            spool=spool, current_user=current_user)
     if slot is not None:
         # The flush can change even values the operator is setting back to their original state.
         db.refresh(slot)

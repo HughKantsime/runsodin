@@ -367,6 +367,27 @@ def test_busy_partial_reading_preserves_report(daemon_ams, inventory):
     assert slot(inventory)['printer_reading']['grams'] == 963
 
 
+def test_flush_uses_fixed_timeout_sql(buffered, inventory, monkeypatch):
+    from core.db_utils import _ConnectionAdapter
+
+    # Leave exactly 1375 ms for lock contention, between two SQLite steps.
+    monkeypatch.setattr(channel, 'time', SimpleNamespace(monotonic=lambda: 0))
+    statements = []
+    execute = _ConnectionAdapter.execute
+
+    def capture(conn, statement, parameters=None):
+        if 'timeout' in statement and statement != 'PRAGMA busy_timeout=10000':
+            statements.append((statement, parameters))
+        return execute(conn, statement, parameters)
+
+    monkeypatch.setattr(_ConnectionAdapter, 'execute', capture)
+    assert channel.execute({1: buffered}, dict(printer_id=1, action='flush_inventory', deadline=1.875)) == 'accepted'
+    if inventory.dialect.name == 'postgresql':
+        assert statements == [("SELECT set_config('lock_timeout', ?, true)", ('1375ms',))]
+    else:
+        assert statements == [('PRAGMA busy_timeout=1250', None)]
+
+
 def test_wait_limit_applies_only_to_flush(buffered, daemon_ams, monkeypatch):
     from contextlib import nullcontext
     from modules.printers.monitors import ams_inventory, mqtt_printer
@@ -570,6 +591,15 @@ def route_result(route, inventory, sync, observed):
             return 200, result
     except HTTPException as exc:
         return exc.status_code, exc.detail
+
+
+@pytest.mark.parametrize('sync', ['api'], indirect=True)
+@pytest.mark.parametrize('route, status', [('put', 404), ('manual', 409)])
+def test_ams_rejects_foreign_spool_before_flush(inventory, sync, monkeypatch, route, status):
+    sync(PLAIN)
+    seed(inventory, org=2, tag='own-tag', sealed=False)
+    monkeypatch.setattr(channel, 'request_inventory_flush', lambda pid: pytest.fail('unauthorized flush'))
+    assert route_result(route, inventory, sync, None)[0] == status
 
 
 def inventory_state(inventory):

@@ -36,7 +36,7 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/modules/printers/bambu_slots.py": (
         "dialect-neutral", "Slot deletion reads audit_logs.details (JSON) with ->> on both providers and compares the extracted values as text."),
     "backend/modules/printers/monitor_commands.py": (
-        "sqlite-provider-only", "The inventory flush uses a guarded SQLite busy_timeout PRAGMA. SET LOCAL lock_timeout runs only on PostgreSQL."),
+        "sqlite-provider-only", "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL."),
     "backend/modules/vision/printer_native.py": ("dialect-neutral", "Printer detection correlation uses bound qmark reads through the shared monitor DBAPI adapter."),
     "backend/modules/jobs/list_query.py": ("dialect-neutral", "Job-number regular expression contains question marks; SQL uses SQLAlchemy bound parameters and portable LIKE with explicit escape."),
     "backend/modules/printers/monitors/restart_question.py": ("sqlite-provider-only", "Monitor DBAPI adapter translates BEGIN IMMEDIATE for PostgreSQL; startup reads use the shared transaction view."),

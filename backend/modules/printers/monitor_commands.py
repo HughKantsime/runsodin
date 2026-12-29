@@ -13,6 +13,15 @@ TIMEOUT = 4.0
 FLUSH_TIMEOUT = 2.0
 MAX_FRAME = 4096
 
+# SQLite PRAGMAs cannot bind parameters. Round down to preserve the deadline reserve.
+_SQLITE_FLUSH_WAITS = {
+    500: 'PRAGMA busy_timeout=500',
+    750: 'PRAGMA busy_timeout=750',
+    1000: 'PRAGMA busy_timeout=1000',
+    1250: 'PRAGMA busy_timeout=1250',
+    1500: 'PRAGMA busy_timeout=1500',
+}
+
 
 def _path():
     return os.path.join(os.environ.get('ODIN_MONITOR_COMMAND_DIR', '/data/monitor-commands'), 'mqtt.sock')
@@ -167,9 +176,10 @@ def _flush_inventory(monitor, deadline):
             return 'unavailable'
         wait_ms = int((remaining - 0.5) * 1000)
         if getattr(conn, '_postgres', False):
-            conn.execute(f"SET LOCAL lock_timeout = '{wait_ms}ms'")
+            conn.execute("SELECT set_config('lock_timeout', ?, true)", (f'{wait_ms}ms',))
         else:
-            conn.execute(f'PRAGMA busy_timeout={wait_ms}')
+            step = max(ms for ms in _SQLITE_FLUSH_WAITS if ms <= wait_ms)
+            conn.execute(_SQLITE_FLUSH_WAITS[step])
         committed = sync_pending_inventory(monitor, conn, runtime, rack, identity, models,
                                            regular_heartbeat_due=False, force=True)
         return 'accepted' if committed else 'unavailable'

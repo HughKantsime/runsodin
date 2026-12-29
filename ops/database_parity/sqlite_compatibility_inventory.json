@@ -2610,7 +2610,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 342,
+      "line": 367,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2618,7 +2618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 345,
+      "line": 370,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2626,7 +2626,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 355,
+      "line": 380,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2634,7 +2634,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 359,
+      "line": 384,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2642,7 +2642,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 360,
+      "line": 385,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2650,7 +2650,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 364,
+      "line": 389,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -2658,7 +2658,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 367,
+      "line": 392,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -3186,11 +3186,51 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 172,
+      "line": 18,
       "path": "backend/modules/printers/monitor_commands.py",
       "pattern": "PRAGMA",
-      "reason": "The inventory flush uses a guarded SQLite busy_timeout PRAGMA. SET LOCAL lock_timeout runs only on PostgreSQL.",
-      "source": "conn.execute(f'PRAGMA busy_timeout={wait_ms}')"
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "500: 'PRAGMA busy_timeout=500',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 19,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "PRAGMA",
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "750: 'PRAGMA busy_timeout=750',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 20,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "PRAGMA",
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "1000: 'PRAGMA busy_timeout=1000',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 21,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "PRAGMA",
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "1250: 'PRAGMA busy_timeout=1250',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 22,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "PRAGMA",
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "1500: 'PRAGMA busy_timeout=1500',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 179,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "qmark-parameter",
+      "reason": "The inventory flush selects a fixed SQLite busy_timeout PRAGMA or binds a transaction-local lock_timeout via set_config on PostgreSQL.",
+      "source": "conn.execute(\"SELECT set_config('lock_timeout', ?, true)\", (f'{wait_ms}ms',))"
     },
     {
       "classification": "dialect-neutral",

@@ -28,6 +28,31 @@ def _set_local_lock_timeout(connection, milliseconds):
     )
 
 
+def authorize_ams_spool(db, spool, current_user, involved_printers):
+    """Check a manual sync association before including its source printer in the flush."""
+    if not spool:
+        return
+    if not check_org_write(current_user, spool.org_id, operate=True):
+        raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
+    if spool.location_printer_id is not None:
+        previous = db.query(Printer).filter(Printer.id == spool.location_printer_id).first()
+        if previous is None or not check_org_write(current_user, previous.org_id, operate=True):
+            raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
+        involved_printers[previous.id] = previous.api_type
+
+
+def ams_slot_spool(db, slot, spool_id, current_user):
+    """Validate an optional spool assignment before sending the tray command."""
+    if spool_id is None:
+        return None
+    spool = db.query(Spool).filter(Spool.id == spool_id).first()
+    if not spool or not check_org_write(current_user, spool.org_id, operate=True):
+        raise HTTPException(status_code=404, detail="Spool not found")
+    if not slot:
+        raise HTTPException(status_code=404, detail="Filament slot not found")
+    return spool
+
+
 def _involved_graph(db, slot_id=None, spool_id=None, printer_id=None):
     """Snapshot only associations that can be changed by this move."""
     slots = db.query(FilamentSlot.id, FilamentSlot.printer_id, FilamentSlot.slot_number, FilamentSlot.assigned_spool_id).all()
