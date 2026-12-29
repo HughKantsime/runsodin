@@ -13,7 +13,7 @@ import hashlib
 import uuid
 from modules.vision.runtime_status import write_status, registry_fingerprint
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from modules.vision.output_contract import OutputContract, InvalidModelOutput
 from typing import Dict, List, Optional
@@ -127,8 +127,7 @@ class VisionInferenceEngine:
                         if old.fingerprint == fingerprint:
                             snapshots[kind] = ModelSnapshot(
                                 generation, 'ready' if needed else 'standby', old.session if needed else None,
-                                old.input_size, old.contract, fingerprint, row['id'],
-                                observed_ok=old.observed_ok if needed else False)
+                                old.input_size, old.contract, fingerprint, row['id'])
                             continue
                     # A file can change after the reuse check. Bind the new fingerprint
                     # to exactly the bytes supplied to the session constructor.
@@ -170,6 +169,14 @@ class VisionInferenceEngine:
                 except Exception:
                     log.warning("Configured vision model unavailable for %s",kind)
             with self._lock:
+                # Inference may have updated the reused session while we hashed the file.
+                for kind, snapshot in snapshots.items():
+                    if snapshot.state != 'ready':
+                        continue
+                    current = self._snapshots.get(kind)
+                    if (current is not None and current.session is snapshot.session
+                            and current.state == 'ready' and current.observed_ok):
+                        snapshots[kind] = replace(snapshot, observed_ok=True)
                 self._generation = generation
                 self._registry_available = True
                 self._snapshots = MappingProxyType(snapshots)

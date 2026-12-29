@@ -184,6 +184,60 @@ def test_recheck_before_first_inference_stays_loaded(detector, tmp_path):
     assert _reported_state(detector, tmp_path) == 'loaded'
 
 
+def _infer_during_recheck(detector, monkeypatch):
+    digest = inference_engine._stream_digest
+    published = []
+
+    def infer_then_digest(path):
+        detector.infer_observation(KIND, np.zeros((32, 32, 3), dtype=np.uint8))
+        published.append(detector._snapshots[KIND])
+        return digest(path)
+
+    monkeypatch.setattr(inference_engine, '_stream_digest', infer_then_digest)
+    detector.reload_models(needed=True)
+    assert len(published) == 1
+    return published[0]
+
+
+def test_failed_inference_during_recheck_clears_verification(
+        detector, verified_observation, tmp_path, monkeypatch):
+    session = detector._snapshots[KIND].session
+    run = Mock(side_effect=RuntimeError('inference failed'))
+    monkeypatch.setattr(session, 'run', run)
+    during = _infer_during_recheck(detector, monkeypatch)
+    run.assert_called_once()
+    assert during.state == 'unavailable'
+    after = detector._snapshots[KIND]
+    assert after.session is session
+    assert _reported_state(detector, tmp_path) == 'loaded'
+    assert not after.observed_ok
+
+
+def test_first_valid_inference_during_recheck_verifies_session(detector, tmp_path, monkeypatch):
+    detector.reload_models(needed=True)
+    before = detector._snapshots[KIND]
+    assert not before.observed_ok
+    during = _infer_during_recheck(detector, monkeypatch)
+    assert during.observed_ok
+    after = detector._snapshots[KIND]
+    assert after.session is before.session
+    assert _reported_state(detector, tmp_path) == 'ready'
+    assert after.observed_ok
+
+
+def test_recheck_after_failed_inference_requires_new_session(
+        detector, verified_observation, tmp_path, monkeypatch):
+    session = detector._snapshots[KIND].session
+    monkeypatch.setattr(session, 'run', Mock(side_effect=RuntimeError('inference failed')))
+    assert not detector.infer_observation(KIND, np.zeros((32, 32, 3), dtype=np.uint8)).available
+    assert detector.model_state(KIND) == 'unavailable'
+    detector.reload_models(needed=True)
+    after = detector._snapshots[KIND]
+    assert after.session is not None and after.session is not session
+    assert not after.observed_ok
+    assert _reported_state(detector, tmp_path) == 'loaded'
+
+
 def test_idle_rechecks_changed_shape_and_missing_file(detector, tmp_path, sessions):
     detector.reload_models(needed=False)
     path = tmp_path / 'plate.onnx'
