@@ -9,6 +9,7 @@ import stat
 import subprocess
 import threading
 from contextlib import closing
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -16,47 +17,80 @@ import pytest
 
 UPDATE = Path(__file__).resolve().parents[2] / "install/update.sh"
 IMAGE_ID = "sha256:" + "a" * 64
+NEW_ID = "sha256:" + "b" * 64
 POSTGRES = "postgresql://sample@sample/value"
 COMPOSE = "compose -p sample -f docker-compose.yml -f docker-compose.test.yml --env-file .env up -d"
 
 DOCKER = r"""#!/bin/bash
 set -eu
 echo "$* image=${ODIN_IMAGE:-}" >> calls
+read -r state image < container
 case "$1" in
     ps)
-        if [ "$SAMPLE" != absent ] && { [ "$2" = -a ] || [ "$SAMPLE" != stopped ]; }; then echo sample; fi ;;
+        if [ "$state" != absent ] && { [ "$2" = -a ] || [ "$state" = running ]; }; then echo sample; fi ;;
     inspect)
-        case "$*" in
-            *Config.Env*DATABASE_URL*)
+        if [ "$3" = '--format={{index .Config.Labels "org.opencontainers.image.version"}}' ]; then
+            echo unknown; exit 0
+        fi
+        [ "$state" != absent ] && [ "$2" = -f ] && [ "$4" = sample ] || exit 1
+        case "$3" in
+            *'range .Config.Env'*'DATABASE_URL=sqlite:'*'slice . (len $prefix)'*)
+                # Older Go templates evaluate both operands of "and", even for PATH=/bin.
+                if [ "$SAMPLE" = short ] && [[ "$3" != *'if ge (len .) (len $prefix) -}}'*'{{if eq (slice . 0 (len $prefix)) $prefix -}}'* ]]; then
+                    exit 1
+                fi
                 case "$SAMPLE_DATABASE_URL" in
-                    sqlite:///*)
-                        if [[ "$*" == *'slice . (len $prefix)'* ]]; then
-                            printf '%s|\n' "${SAMPLE_DATABASE_URL#sqlite:///}"
-                        else
-                            echo sqlite
-                        fi ;;
+                    sqlite:///*) printf '%s|\n' "${SAMPLE_DATABASE_URL#sqlite:///}" ;;
                     postgresql:*|postgres:*) echo postgresql ;;
                 esac ;;
-            *Config.Env*DATABASE_PATH*) echo "${SAMPLE_DATABASE_PATH:-}" ;;
-            *Config.Image*) echo sample:latest ;;
-            *'{{.Image}}'*) echo "$SAMPLE_ID" ;;
-            *Labels*) echo unknown ;;
+            '{{.Config.Image}}') echo sample:latest ;;
+            '{{.Image}}') echo "$image" ;;
+            '{{.State.Running}}') if [ "$state" = running ]; then echo true; else echo false; fi ;;
             *) exit 2 ;;
         esac ;;
     exec)
-        if [ "$SAMPLE" = stopped ] && [ ! -f running ]; then exit 1; fi
-        if [ "$SAMPLE" = unknown ] && [ ! -f running ]; then exit 1; fi
-        cat running 2>/dev/null || echo 1.0.0 ;;
+        [ "$state" = running ] || exit 1
+        if [ "$SAMPLE" = unknown ] && [ "$image" = "$SAMPLE_ID" ]; then exit 1; fi
+        if [ "$image" = "$SAMPLE_ID" ] && [ "$SAMPLE" != wrong ]; then
+            cat sample/VERSION
+        else
+            cat VERSION
+        fi ;;
     cp) [ "$SAMPLE" != unknown ] || exit 1; tar -cf - -C sample VERSION ;;
     image)
         if [ "$SAMPLE" = missing ] && [ "$3" = "$SAMPLE_ID" ]; then exit 1; fi
         echo 1048576 ;;
-    pull|start) ;;
-    stop) [ "$SAMPLE" != stop ] ;;
+    pull) ;;
+    stop)
+        [ "$state" != absent ] && [ "$SAMPLE" != stop ] || exit 1
+        echo "stopped $image" > container ;;
+    start)
+        [ "$state" != absent ] && [ "$SAMPLE" != start-fails ] || exit 1
+        echo "running $image" > container ;;
+    wait) echo 0 ;;
     run)
         while [ "$1" != "$SAMPLE_ID" ]; do shift; done
         shift
+        if [ "$2" != present ] && [ "$state" != stopped ]; then exit 1; fi
         if [ "$SAMPLE" = helper ]; then exit 1; fi
+        if [[ "$SAMPLE" == signal-* && ( "$2" = backup || "$2" = restore ) ]]; then
+            kill -"${SAMPLE#signal-}" "$PPID"
+        fi
+        if [[ "$2" = restore && ( "$SAMPLE" = killed* || "$SAMPLE" = part ) ]]; then
+            exec python3 -c 'import os, pathlib, sys
+rename = pathlib.Path.rename
+def fault(path, target):
+    if path.name == "odin.db.part":
+        raise OSError(5, "sample rename failed")
+    rename(path, target)
+    if path.name == "odin.db" and os.environ["SAMPLE"].startswith("killed"):
+        if os.environ["SAMPLE"] == "killed-interrupt":
+            import signal
+            os.kill(os.getppid(), signal.SIGTERM)
+        os._exit(1)
+pathlib.Path.rename = fault
+exec(sys.stdin.read())' "${@:2}"
+        fi
         if [ "$SAMPLE" = space ]; then
             exec python3 -c 'import shutil,sys,types
 shutil.disk_usage = lambda path: types.SimpleNamespace(free=0)
@@ -68,11 +102,23 @@ exec(sys.stdin.read())' "${@:2}"
         exec python3 "$@" ;;
     compose)
         if [ "$2" = version ]; then exit 0; fi
-        if [ "$SAMPLE" = restart ]; then exit 1; fi
-        if [ "${ODIN_IMAGE:-}" = "$SAMPLE_ID" ] && [ "$SAMPLE" != wrong ]; then
-            echo 1.0.0 > running
+        case "$*" in
+            *" ps -aq")
+                if [ "$SAMPLE" = renamed ]; then echo value; fi
+                exit 0 ;;
+            *" up -d") ;;
+            *) exit 2 ;;
+        esac
+        case "$SAMPLE" in
+            restart) echo "absent -" > container; exit 1 ;;
+            replaced) echo "stopped $SAMPLE_NEW_ID" > container; exit 1 ;;
+            running) echo "running $image" > container; echo "sample compose error" >&2; exit 1 ;;
+            unchanged|start-fails) echo "sample compose error" >&2; exit 1 ;;
+        esac
+        if [ "${ODIN_IMAGE:-}" = "$SAMPLE_ID" ]; then
+            echo "running $SAMPLE_ID" > container
         else
-            cat VERSION > running
+            echo "running $SAMPLE_NEW_ID" > container
         fi ;;
     *) exit 2 ;;
 esac
@@ -83,7 +129,8 @@ class Ready(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps({"ready": self.path == "/health/ready"}).encode())
+        running = self.server.container.read_text().startswith("running ")
+        self.wfile.write(json.dumps({"ready": running and self.path == "/health/ready"}).encode())
 
     def log_message(self, *args):
         pass
@@ -94,20 +141,22 @@ def server():
     with HTTPServer(("127.0.0.1", 0), Ready) as http:
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
-        yield f"http://127.0.0.1:{http.server_port}"
+        yield http
         http.shutdown()
         thread.join()
 
 
 class Install:
-    def __init__(self, root, url):
+    def __init__(self, root, server):
         self.root = root
         self.data = root / "data"
         self.data.mkdir()
         self.db = self.data / "odin.db"
         self.folder = self.data / "pre-update"
         self.state = root / ".odin-update-rollback"
-        self.ready = url
+        self.ready = f"http://127.0.0.1:{server.server_port}"
+        self.container = server.container = root / "container"
+        self.url = "sqlite:////data/odin.db"
         self.source = root / "update.sh"
         shutil.copy(UPDATE, self.source)
         (root / "docker-compose.yml").touch()
@@ -129,7 +178,13 @@ class Install:
     def copy(self):
         return next(self.folder.glob("odin_pre_update_*.db"))
 
-    def run(self, *args, code=0, sample="", url="sqlite:////data/odin.db", path=None, answer=None):
+    def run(self, *args, code=0, sample="", url=None, path=None, answer=None):
+        if not self.container.exists():
+            state = "absent" if sample in ("absent", "renamed") else "stopped" if sample == "stopped" else "running"
+            self.container.write_text(f"{state} {IMAGE_ID}\n")
+        if url is not None:
+            self.url = url
+        url = self.url
         calls = self.root / "calls"
         calls.write_text("")
         env = {
@@ -138,7 +193,7 @@ class Install:
             "ODIN_CONTAINER_NAME": "sample", "ODIN_COMPOSE_PROJECT": "sample",
             "ODIN_READINESS_URL": self.ready + ("/value" if sample == "health" else "/health/ready"),
             "ODIN_UPDATE_DATA_DIR": str(self.data), "SAMPLE_ID": IMAGE_ID, "SAMPLE": sample,
-            "SAMPLE_DATABASE_URL": url, "ODIN_SKIP_IMAGE_PULL": str(int(sample == "candidate")),
+            "SAMPLE_NEW_ID": NEW_ID, "SAMPLE_DATABASE_URL": url, "ODIN_SKIP_IMAGE_PULL": str(int(sample == "candidate")),
         }
         if path is not None:
             env["SAMPLE_DATABASE_PATH"] = path
@@ -190,7 +245,8 @@ def test_copy_before_restart(install, sample):
     assert json.loads(receipt) == {"path": state["copy_path"], "size": install.copy.stat().st_size, "integrity": "ok"}
     assert "://" not in install.state.read_text()
     assert state["copy_path"] in install.out and "./update.sh --rollback" in install.out
-    helper = f"run --rm -i --network none --volumes-from sample --entrypoint python3 {IMAGE_ID} - backup"
+    name = re.search(r"--name (odin-update-\d+-\d+-backup) ", install.calls)[1]
+    helper = f"run --rm -i --network none --volumes-from sample --name {name} --entrypoint python3 {IMAGE_ID} - backup"
     calls = install.calls
     assert calls.index("pull ") < calls.index("stop sample") < calls.index(helper) < calls.index(COMPOSE)
     assert f"{helper} /data/odin.db " in calls
@@ -200,6 +256,7 @@ def test_copy_before_restart(install, sample):
 def test_custom_url_copy_and_rollback_leave_stale_default_untouched(install, path):
     farm = install.data / "db/farm.db"
     farm.parent.mkdir()
+    install.folder = farm.parent / "pre-update"
     shutil.copyfile(install.db, farm)
     stale = install.db.read_bytes()
     with closing(sqlite3.connect(farm)) as db, db:
@@ -207,11 +264,14 @@ def test_custom_url_copy_and_rollback_leave_stale_default_untouched(install, pat
     install.run(url="sqlite:////data/db/farm.db", path=path)
     assert rows(install.copy) == [("sample",), ("value",)]
     assert "database_path=/data/db/farm.db\n" in install.state.read_text()
+    assert "copy_path=/data/db/pre-update/" + install.copy.name in install.state.read_text()
+    assert "/data/db/pre-update/" + install.copy.name in install.out
     with closing(sqlite3.connect(farm)) as db, db:
         db.execute("DELETE FROM sample")
     install.rollback()
     assert rows(farm) == [("sample",), ("value",)]
     assert install.db.read_bytes() == stale
+    assert next(install.folder.glob("odin_failed_update_*.db")).name in install.out
 
 
 @pytest.mark.parametrize("path", ["odin.db", "", "/data/odin.db?mode=ro", "/data/odin.db\n", "/data/od\nin.db"])
@@ -308,7 +368,7 @@ def test_rollback_offline_keeps_replaced_database_and_logs(install):
     assert "stop sample" not in install.calls
     with closing(sqlite3.connect(install.db)) as db, db:
         db.execute("INSERT INTO sample VALUES ('value')")
-    for suffix in ("-wal", "-shm"):
+    for suffix in ("-wal", "-shm", "-journal"):
         (install.data / ("odin.db" + suffix)).write_text("sample")
     install.rollback()
     calls = install.calls
@@ -317,7 +377,7 @@ def test_rollback_offline_keeps_replaced_database_and_logs(install):
     assert install.copy.read_bytes() == original
     saved = next(install.folder.glob("odin_failed_update_*.db"))
     assert saved.name in install.out and "ODIN_IMAGE=ghcr.io/hughkantsime/odin:v1.0.0" in install.out
-    for suffix in ("-wal", "-shm"):
+    for suffix in ("-wal", "-shm", "-journal"):
         assert not (install.data / ("odin.db" + suffix)).exists()
         assert Path(str(saved) + suffix).read_text() == "sample"
     assert rows(install.db) == [("sample",)]
@@ -355,8 +415,10 @@ def test_restore_failure_puts_original_back(install, sample):
     wal = install.data / "odin.db-wal"
     wal.write_text("value")
     original = install.db.read_bytes()
-    install.rollback(code=1)
+    install.rollback(code=1, sample=sample)
     assert "stop sample" in install.calls and "start sample" in install.calls and COMPOSE not in install.calls
+    if sample == "part":
+        assert "sample rename failed" in install.out
     assert install.db.read_bytes() == original and wal.read_text() == "value"
     assert not list(install.folder.glob("odin_failed*"))
 
@@ -386,6 +448,7 @@ def test_current_skips_backup_unless_forced(install):
 
 def test_no_container(install):
     install.run(sample="absent")
+    assert COMPOSE.removesuffix("up -d") + "ps -aq" in install.calls
     assert "no database to copy" in install.out and COMPOSE in install.calls
     assert "stop sample" not in install.calls and "run --rm" not in install.calls
 
@@ -402,3 +465,139 @@ def test_unknown_version_uses_image_id(install):
     install.run(sample="unknown")
     install.rollback()
     assert f"ODIN_IMAGE={IMAGE_ID} in .env" in install.out and "vunknown" not in install.out
+
+
+@pytest.mark.parametrize("sample", ["unchanged", "running"])
+def test_compose_failure_starts_previous_image(install, sample):
+    install.run(sample=sample, code=1)
+    if sample == "running":
+        assert "start sample" not in install.calls
+    else:
+        assert install.calls.index(COMPOSE) < install.calls.index("start sample")
+    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
+    assert "sample compose error" in install.out and "O.D.I.N. is healthy" in install.out
+    assert "Update not applied. The previous version is running again." in install.out
+    assert "./update.sh --rollback" not in install.out
+
+
+@pytest.mark.parametrize("sample", ["restart", "replaced", "start-fails"])
+def test_compose_failure_without_recoverable_container(install, sample):
+    install.run(sample=sample, code=1)
+    assert install.calls.count("start sample") == int(sample == "start-fails")
+    assert "./update.sh --rollback" in install.out and "running again" not in install.out
+
+
+@pytest.mark.parametrize("signal,code", [("INT", 130), ("TERM", 143), ("HUP", 129)])
+@pytest.mark.parametrize("restore", [False, True])
+def test_interrupt_waits_and_restarts(install, signal, code, restore):
+    if restore:
+        install.run()
+        with closing(sqlite3.connect(install.db)) as db, db:
+            db.execute("DELETE FROM sample")
+        install.rollback(sample="signal-" + signal, code=code)
+    else:
+        install.run(sample="signal-" + signal, code=code)
+    assert "start sample" in install.calls and COMPOSE not in install.calls
+    action = "restore" if restore else "backup"
+    name = re.search(r"run .*--name (\S+) .* - " + action, install.calls)[1]
+    assert install.calls.index("wait " + name) < install.calls.index("start sample")
+    assert install.container.read_text().strip() == f"running {NEW_ID if restore else IMAGE_ID}"
+    assert rows(install.db) == [("sample",)]
+    assert "O.D.I.N. was started again" in install.out
+    assert ("database was changed" if restore else "database was not changed") in install.out
+
+
+def test_stale_part_is_replaced(install):
+    install.run()
+    part = install.data / "odin.db.part"
+    part.write_text("sample")
+    install.rollback()
+    assert not part.exists() and rows(install.db) == [("sample",)]
+
+
+@pytest.mark.parametrize("sample", ["killed", "killed-interrupt"])
+def test_killed_restore_keeps_database_and_allows_retry(install, sample):
+    install.run()
+    with closing(sqlite3.connect(install.db)) as db, db:
+        db.execute("DELETE FROM sample")
+    install.rollback(sample=sample, code=1)
+    saved = next(install.folder.glob("odin_failed_update_*.db"))
+    assert "start sample" not in install.calls and COMPOSE not in install.calls
+    assert not install.db.exists() and rows(saved) == []
+    assert (install.data / "odin.db.part").read_bytes() == install.copy.read_bytes()
+    assert "/data/pre-update/" + saved.name in install.out and "--rollback" in install.out
+    assert " - live " in install.calls and "Move the kept database" in install.out
+    install.rollback()
+    assert install.calls.index(" - restore ") < install.calls.index(" - live ") < install.calls.index(COMPOSE)
+    assert rows(install.db) == [("sample",)] and rows(saved) == []
+
+
+def test_old_inspect_short_environment_entry(install):
+    install.run(sample="short")
+    assert rows(install.copy) == [("sample",)]
+
+
+@pytest.mark.parametrize("args", [("--rollbak",), ("value",), ("--rollback", "--no-backup"),
+                                  ("--force", "--rollback"), ("--rollback", "-f")])
+def test_invalid_usage_before_docker_or_self_update(install, args):
+    install.source = install.root / "value"
+    install.source.write_text("exit 1\n")
+    install.run(*args, code=2)
+    assert not install.calls and install.out.startswith("Usage:") and len(install.out.splitlines()) == 1
+    assert (install.root / "update.sh").read_bytes() == UPDATE.read_bytes()
+
+
+def test_other_container_name_preserves_state(install):
+    install.state.write_text("sample")
+    install.run(sample="renamed", code=1)
+    assert COMPOSE.removesuffix("up -d") + "ps -aq" in install.calls
+    assert COMPOSE not in install.calls and "stop sample" not in install.calls
+    assert install.state.read_text() == "sample" and "ODIN_CONTAINER_NAME" in install.out
+
+
+@pytest.mark.parametrize("url", ["sqlite:////data/db/farm.db", POSTGRES, "sample://value"])
+def test_refuse_changed_database(install, url):
+    install.run()
+    original = install.db.read_bytes()
+    install.rollback(url=url, code=1)
+    assert "database path" in install.out
+    assert "stop sample" not in install.calls and "run --rm" not in install.calls
+    assert install.db.read_bytes() == original
+
+
+def test_restore_preserves_live_permissions(install):
+    install.run()
+    install.db.chmod(0o660)
+    install.rollback()
+    assert stat.S_IMODE(install.db.stat().st_mode) == 0o660
+    assert stat.S_IMODE(install.copy.stat().st_mode) == 0o600
+
+
+def test_interrupt_during_health_wait_does_not_restart(install):
+    (install.root / "sleep").write_text('#!/bin/sh\nkill -INT "$PPID"\n')
+    install.run(sample="health", code=130)
+    assert "Interrupted." in install.out and "Update failed." not in install.out
+    assert COMPOSE in install.calls and "start sample" not in install.calls
+    assert install.container.read_text().strip() == f"running {NEW_ID}"
+
+
+def test_stand_in_refuses_live_backup_and_reports_stopped_unready(install, server):
+    install.run()
+    env = {"SAMPLE": "", "SAMPLE_ID": NEW_ID, "PATH": os.environ["PATH"]}
+    docker = [str(install.root / "docker")]
+    backup = subprocess.run(docker + ["run", NEW_ID, "-", "backup"], cwd=install.root,
+                            env=env, stdin=subprocess.DEVNULL)
+    assert backup.returncode == 1
+    subprocess.run(docker + ["stop", "sample"], cwd=install.root, env=env, check=True)
+    with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=2)) as client:
+        client.request("GET", "/health/ready")
+        assert json.load(client.getresponse()) == {"ready": False}
+
+
+def test_failed_rollback_compose_rechecks_database_before_start(install):
+    install.run()
+    install.rollback(sample="unchanged", code=1)
+    calls = install.calls
+    assert calls.index(" - live ") < calls.index(COMPOSE) < calls.rindex(" - live ") < calls.index("start sample")
+    assert install.container.read_text().strip() == f"running {NEW_ID}"
+    assert "database was changed" in install.out

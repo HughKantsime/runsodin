@@ -26,14 +26,23 @@ NO_BACKUP=false
 ROLLBACK=false
 YES=false
 
+usage() {
+    echo "Usage: ./update.sh [--force|-f] [--no-backup] or ./update.sh --rollback [--yes]" >&2
+    exit 2
+}
+
 for arg in "$@"; do
     case "$arg" in
         --force|-f) FORCE=true ;;
         --no-backup) NO_BACKUP=true ;;
         --rollback) ROLLBACK=true ;;
         --yes) YES=true ;;
+        *) usage ;;
     esac
 done
+if [ "$ROLLBACK" = true ] && { [ "$FORCE" = true ] || [ "$NO_BACKUP" = true ]; }; then
+    usage
+fi
 
 # ─── Display Library ───────────────────────────────────────────────────────────
 
@@ -119,9 +128,16 @@ draw_box() {
     printf "${CYAN}╚%s╝${RESET}\n" "$bar"
 }
 
+stopped_image=""
+starting=false
 cleanup() {
     local exit_code=$?
+    trap ':' INT TERM HUP
     spin_stop
+    if [ -n "$stopped_image" ]; then
+        # A signal during backup can leave stdout redirected to /dev/null.
+        recover_stopped >&2
+    fi
     [ -n "${tmp_self:-}" ] && rm -f "$tmp_self"
     [ -n "${tmp_state:-}" ] && rm -f "$tmp_state"
     if [ "${UPDATE_FAILED:-}" = "1" ]; then
@@ -135,6 +151,8 @@ cleanup() {
 
 trap cleanup EXIT
 trap 'UPDATE_FAILED=0; exit 130' INT
+trap 'UPDATE_FAILED=0; exit 143' TERM
+trap 'UPDATE_FAILED=0; exit 129' HUP
 
 die() {
     spin_stop
@@ -253,7 +271,6 @@ fi
 compose_cmd=("${COMPOSE_CMD[@]}" -p "$ODIN_COMPOSE_PROJECT" -f docker-compose.yml)
 [ "$ODIN_INSTALL_TEST_MODE" = "1" ] && compose_cmd+=(-f docker-compose.test.yml)
 [ -f .env ] && compose_cmd+=(--env-file .env)
-compose_cmd+=(up -d)
 
 max_attempts=60
 wait_for_ready() {
@@ -280,8 +297,9 @@ wait_for_ready() {
 
 # Only the image needs Python. The helper sees the stopped container's volumes,
 # never its environment. The presence check also runs before stopping for rollback.
+helper_name="odin-update-$$-$RANDOM"
 database_helper() {
-    docker run --rm -i --network none --volumes-from "$ODIN_CONTAINER_NAME" \
+    docker run --rm -i --network none --volumes-from "$ODIN_CONTAINER_NAME" --name "$helper_name-$1" \
         --entrypoint python3 "$previous_id" - "$1" "$database_path" "$copy_path" "${2:-}" <<'PY'
 import json
 import os
@@ -304,7 +322,7 @@ def local_path(name):
 
 database = local_path(database_path)
 copy = local_path(copy_path)
-folder = data / "pre-update"
+folder = database.parent / "pre-update"
 os.umask(0o077)
 
 
@@ -317,11 +335,11 @@ def check(path):
             sys.exit("The database copy failed its integrity check.")
 
 
-def publish(part, target, owner):
+def flush_part(part, owner, mode):
     os.chown(part, owner.st_uid, owner.st_gid)
+    part.chmod(mode)
     with part.open("rb") as file:
         os.fsync(file.fileno())
-    part.rename(target)
 
 
 def backup():
@@ -342,7 +360,8 @@ def backup():
                 source.backup(dest)
                 dest.execute("PRAGMA journal_mode=DELETE")
         check(part)
-        publish(part, copy, owner)
+        flush_part(part, owner, 0o600)
+        part.rename(copy)
     finally:
         part.unlink(missing_ok=True)
 
@@ -354,35 +373,41 @@ def backup():
 
 
 def restore():
+    part = Path(str(database) + ".part")
+    part.unlink(missing_ok=True)
     check(copy)
     owner = database.stat() if database.exists() else copy.stat()
-    part = Path(str(database) + ".part")
     moved = []
+    part.touch(exist_ok=False)
     try:
-        for suffix in ("", "-wal", "-shm"):
+        shutil.copyfile(copy, part)
+        flush_part(part, owner, owner.st_mode & 0o777)
+        # Move the main file last so the two renames are adjacent.
+        for suffix in ("-wal", "-shm", "-journal", ""):
             current = Path(str(database) + suffix)
             saved = local_path(failed_path + suffix)
-            if os.path.lexists(saved):
-                sys.exit("A saved database with this name already exists.")
             if current.exists():
+                if os.path.lexists(saved):
+                    sys.exit("A saved database with this name already exists.")
                 current.rename(saved)
                 moved.append((current, saved))
-        part.touch(exist_ok=False)
-        try:
-            shutil.copyfile(copy, part)
-            publish(part, database, owner)
-        finally:
-            part.unlink(missing_ok=True)
+        part.rename(database)
     except BaseException:
         for current, saved in reversed(moved):
             saved.rename(current)
         raise
+    finally:
+        part.unlink(missing_ok=True)
 
 
 try:
     if folder.is_symlink() or database.is_symlink() or copy.is_symlink():
         sys.exit("The database and its copies must not be symbolic links.")
-    if action == "backup":
+    if action == "live":
+        if not database.is_file():
+            sys.exit(1)
+        print("changed" if local_path(failed_path).is_file() else "not changed")
+    elif action == "backup":
         backup()
     elif not copy.is_file():
         sys.exit("The pre-update database copy is missing.")
@@ -445,7 +470,7 @@ read_state() {
     [ -n "$copy_path" ] || die "There is no database copy for this update. Restore your own backup first."
     if ! valid_identity || [ "$project" != "$ODIN_COMPOSE_PROJECT" ] || [ "$container" != "$ODIN_CONTAINER_NAME" ] ||
         ! [[ $copy_time =~ ^[0-9]{8}T[0-9]{6}Z$ ]] ||
-        [ "$copy_path" != "/data/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db" ]; then
+        [ "$copy_path" != "${database_path%/*}/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db" ]; then
         die "The rollback information is incomplete or does not match this installation."
     fi
 }
@@ -458,17 +483,70 @@ previous_label() {
     fi
 }
 
-restart_original() {
-    if ! docker start "$ODIN_CONTAINER_NAME" >/dev/null || ! wait_for_ready; then
-        err "Could not confirm that the original container is ready."
+# A killed restore can leave the live path empty. Never let startup create a new database there.
+require_live_database() {
+    if ! database_change=$(database_helper live "$failed_path"); then
+        stopped_image=""
+        die "Cannot confirm a database at $database_path. O.D.I.N. was not started." \
+            "Move the kept database at $failed_path back to $database_path or run ./update.sh --rollback again."
     fi
-    die "$@"
+}
+
+recover_stopped() {
+    local database_change="not changed" running=false
+    # The Docker client can exit on a signal before its --rm container finishes.
+    if [ "$ROLLBACK" = true ]; then
+        docker wait "$helper_name-restore" >/dev/null 2>&1 || true
+        require_live_database
+    else
+        docker wait "$helper_name-backup" >/dev/null 2>&1 || true
+    fi
+    # Compose may already have replaced or started the container.
+    if [ "$starting" = true ]; then
+        if [ "$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME" 2>/dev/null)" != "$stopped_image" ] ||
+            ! running=$(docker inspect -f '{{.State.Running}}' "$ODIN_CONTAINER_NAME" 2>/dev/null); then
+            err "Could not find the original container."
+            if [ "$ROLLBACK" = false ]; then rollback_hint; fi
+            return
+        fi
+    fi
+    if { [ "$running" = true ] || docker start "$ODIN_CONTAINER_NAME" >/dev/null; } && wait_for_ready; then
+        if [ "$starting" = true ] && [ "$ROLLBACK" = false ]; then
+            ok "Update not applied. The previous version is running again."
+        else
+            ok "O.D.I.N. was started again. The database was $database_change."
+        fi
+        return
+    fi
+    err "Could not confirm that the original container is ready. The database was $database_change."
+    if [ "$starting" = true ] && [ "$ROLLBACK" = false ]; then rollback_hint; fi
+}
+
+inspect_database() {
+    local database_format
+    # The entrypoint derives DATABASE_PATH after container creation. Extract only
+    # the SQLite path here. The final | preserves trailing newlines for validation.
+    # shellcheck disable=SC2016  # $prefix and $scheme belong to the Docker template.
+    database_format='{{range .Config.Env -}}
+        {{ $prefix := print "DATABASE_URL=sqlite:" "///" -}}
+        {{ $scheme := index (split . ":") 0 -}}
+        {{if or (eq $scheme "DATABASE_URL=postgresql") (eq $scheme "DATABASE_URL=postgres") -}}
+            postgresql
+        {{- else if ge (len .) (len $prefix) -}}
+            {{if eq (slice . 0 (len $prefix)) $prefix -}}
+                {{slice . (len $prefix)}}|
+            {{- end -}}
+        {{- end -}}
+    {{end}}'
+    database=$(docker inspect -f "$database_format" "$ODIN_CONTAINER_NAME" 2>/dev/null) || database=""
 }
 
 prepare_update() {
-    local containers database_format database answer
+    local containers database answer
     containers=$(docker ps -a --format '{{.Names}}') || die "Update not applied. Could not list the installed containers."
     if ! grep -Fxq -- "$ODIN_CONTAINER_NAME" <<< "$containers"; then
+        containers=$("${compose_cmd[@]}" ps -aq) || die "Update not applied. Could not list the Compose project containers."
+        [ -z "$containers" ] || die "An O.D.I.N. container exists under another name. Set ODIN_CONTAINER_NAME to that name."
         dim "No existing O.D.I.N. container found. There is no database to copy."
         rm -f "$state_file"
         return
@@ -486,19 +564,7 @@ prepare_update() {
         previous_version=${previous_version:-unknown}
     fi
 
-    # The entrypoint derives DATABASE_PATH after container creation. Extract only
-    # the SQLite path here. The final | preserves trailing newlines for validation.
-    # shellcheck disable=SC2016  # $prefix and $scheme belong to the Docker template.
-    database_format='{{range .Config.Env -}}
-        {{ $prefix := print "DATABASE_URL=sqlite:" "///" -}}
-        {{ $scheme := index (split . ":") 0 -}}
-        {{if and (ge (len .) (len $prefix)) (eq (slice . 0 (len $prefix)) $prefix) -}}
-            {{slice . (len $prefix)}}|
-        {{- else if or (eq $scheme "DATABASE_URL=postgresql") (eq $scheme "DATABASE_URL=postgres") -}}
-            postgresql
-        {{- end -}}
-    {{end}}'
-    database=$(docker inspect -f "$database_format" "$ODIN_CONTAINER_NAME" 2>/dev/null) || database=""
+    inspect_database
     if [[ $database == /*'|' && $database != *'?'* && $database != *$'\n'* && $database != *$'\r'* ]]; then
         database_kind=sqlite
         database_path=${database%|}
@@ -528,12 +594,13 @@ prepare_update() {
     fi
 
     dim "Stopping O.D.I.N. to copy and check the database..."
-    docker stop "$ODIN_CONTAINER_NAME" >/dev/null || restart_original "Update not applied. Could not stop O.D.I.N."
+    stopped_image=$previous_id
+    docker stop "$ODIN_CONTAINER_NAME" >/dev/null || die "Update not applied. Could not stop O.D.I.N."
     copy_time=$(date -u +%Y%m%dT%H%M%SZ)
-    copy_path="/data/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db"
-    database_helper backup >/dev/null || restart_original "Update not applied. Could not copy and check the database." \
+    copy_path="${database_path%/*}/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db"
+    database_helper backup >/dev/null || die "Update not applied. Could not copy and check the database." \
         "Fix the cause and try again, or take your own backup and run ./update.sh --no-backup."
-    save_state || restart_original "Update not applied. Could not save the rollback information."
+    save_state || die "Update not applied. Could not save the rollback information."
 }
 
 rollback_hint() {
@@ -545,11 +612,14 @@ rollback_hint() {
 }
 
 rollback() {
-    local failed_path answer version pin
+    local database answer version pin current_image
     read_state
+    inspect_database
+    [ "$database" = "$database_path|" ] || die "The current database path does not match the saved SQLite database path."
+    current_image=$(docker inspect -f '{{.Image}}' "$ODIN_CONTAINER_NAME") || die "Could not identify the current image."
     docker image inspect "$previous_id" >/dev/null 2>&1 || die "The previous image is no longer on this machine."
     database_helper present || die "Could not find the pre-update database copy at $copy_path."
-    failed_path="/data/pre-update/odin_failed_update_$(date -u +%Y%m%dT%H%M%SZ).db"
+    failed_path="${database_path%/*}/pre-update/odin_failed_update_$(date -u +%Y%m%dT%H%M%SZ).db"
     warn "Rollback will restore $(previous_label) and $copy_path from $copy_time (UTC)."
     warn "Everything recorded since then will be absent from the restored database."
     dim "The present database will be kept at $failed_path."
@@ -560,9 +630,13 @@ rollback() {
         die "Run ./update.sh --rollback --yes to confirm without a terminal."
     fi
 
+    stopped_image=$current_image
     docker stop "$ODIN_CONTAINER_NAME" >/dev/null || die "Rollback stopped. Could not stop O.D.I.N."
-    database_helper restore "$failed_path" || restart_original "Rollback failed. Could not restore the database copy."
-    ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" || die "Rollback restored the database, but the previous version could not start."
+    database_helper restore "$failed_path" || die "Rollback failed. Could not restore the database copy."
+    require_live_database
+    starting=true
+    ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" up -d || die "Rollback restored the database, but the previous version could not start."
+    stopped_image=""
     wait_for_ready || die "Database restored, but the previous version did not become ready."
     version=$(docker exec "$ODIN_CONTAINER_NAME" cat /app/VERSION 2>/dev/null || true)
     if [ "$previous_version" = unknown ]; then
@@ -695,13 +769,15 @@ prepare_update
 
 phase 4 $TOTAL "Restarting O.D.I.N."
 
-compose_output=$("${compose_cmd[@]}" 2>&1) || {
+starting=true
+compose_output=$("${compose_cmd[@]}" up -d 2>&1) || {
     err "Failed to restart container"
     dim "$compose_output"
-    rollback_hint
+    if [ -z "$stopped_image" ]; then rollback_hint; fi
     UPDATE_FAILED=1
     exit 1
 }
+stopped_image=""
 ok "Container restarted"
 
 # ── Phase 5: Health check ────────────────────────────────────────────────────
