@@ -19,7 +19,8 @@ SOURCES = json.loads((ROOT / 'tests/fixtures/log_sources.json').read_text())
 
 
 def test_log_sources_match_supervisor_and_picker():
-    config = ConfigParser(interpolation=None)
+    # Supervisor allows a trailing ' ; comment' on a value; without this such a program would be skipped.
+    config = ConfigParser(interpolation=None, inline_comment_prefixes=(';',))
     config.read(ROOT / 'docker/supervisord.conf')
     logs = {config['supervisord']['logfile']}
     for section in config.sections():
