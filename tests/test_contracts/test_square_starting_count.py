@@ -1,0 +1,170 @@
+"""Starting counts through the administrator session, with synthetic Square reads."""
+import json
+from datetime import datetime, timezone
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from core.models import AuditLog, SystemConfig
+from modules.orders import batch_production as batches, square_store as store
+from modules.orders.square_client import ITAR_REFUSAL, SquareReader
+from tests.test_contracts.test_education_review_workflow import review_db as sqlite_db
+from tests.test_contracts.test_square_readonly_workflow import mapped, shop
+from tests.test_contracts.test_square_setup_delegation import authenticate, path, payload, setup_policy
+from tests.test_contracts.test_square_setup_rulings import saved
+from tests.test_contracts.test_square_setup_rulings_postgres import review_db as postgres_db
+from tests.test_contracts.test_square_store_concurrency import pg_url
+
+
+@pytest.fixture(params=['sqlite', pytest.param('postgres', marks=pytest.mark.postgresql)])
+def review_db(request):
+    return request.getfixturevalue(request.param + '_db')
+
+
+def check(shop, status, **fields):
+    return shop[0].put(path(True), json={'revision': status['revision'], 'quantity': 7, 'check_square': True, **fields})
+
+
+def audit(shop):
+    with Session(shop[3].get_bind()) as db:
+        return db.execute(select(AuditLog.details).where(
+            AuditLog.action == 'square.stock_baseline').order_by(AuditLog.id.desc())).scalars().first()
+
+
+def test_starting_count_and_replacement(shop, monkeypatch):
+    status = mapped(shop)
+    before = datetime.now(timezone.utc)
+    original = SquareReader.count
+
+    def count(self, variation, location):
+        nonlocal before
+        assert (variation, location) == ('V1', 'L1')
+        result = original(self, variation, location)
+        before = datetime.now(timezone.utc)
+        return result
+
+    monkeypatch.setattr(SquareReader, 'count', count)
+    previous = None
+    for _ in range(2):
+        result = check(shop, status)
+        after = datetime.now(timezone.utc)
+        assert result.status_code == 200
+        current = result.json()['connection']
+        assert current['revision'] != status['revision']
+        baseline = current['mappings'][0]['stock_baseline']
+        assert set(baseline) == {'version', 'at', 'quantity', 'attested_by'}
+        assert before <= datetime.fromisoformat(baseline['at']) <= after
+        assert baseline['quantity'] == 7 and baseline['attested_by'] == 3
+        assert baseline['version'] and (not previous or baseline['version'] != previous['version'])
+        details = audit(shop)
+        assert details['previous_baseline'] == previous
+        assert details['checked_square'] is True and details['square_quantity'] == '7.00000'
+        unchanged = saved(shop)
+        assert check(shop, status).status_code == 409
+        assert saved(shop) == unchanged
+        previous, status = baseline, current
+    for role in ('admin', 'operator', 'viewer'):
+        shop[1]['role'] = role
+        assert shop[0].get('/products/square').json()['mappings'][0]['stock_baseline'] == baseline
+
+
+@pytest.mark.parametrize('problem,code,message', [
+    ('untracked', 409, 'Square is not tracking a stock count for this variation at this location. In Square, open the item, set this variation to "Track by stock count" (not "Track by availability") for this location, then map it again.'),
+    ('unknown', 409, 'Square has no stock count for this variation at this location. Nothing was changed.'),
+    ('changed', 409, 'Square shows 7.00000; you stated 8. Nothing was changed.'),
+    ('failure', 502, 'Square read failed. No stock was changed. Try again.'),
+    ('limited', 503, 'Square rate limit reached. Wait before trying again.'),
+    ('itar', 409, ITAR_REFUSAL),
+])
+def test_starting_count_refusals(shop, monkeypatch, problem, code, message):
+    status = mapped(shop)
+    before = saved(shop)
+    shop[2].clear()
+    if problem == 'untracked':
+        monkeypatch.setattr(SquareReader, 'variation', lambda *_: {'tracked': False})
+    elif problem == 'unknown':
+        monkeypatch.setattr(SquareReader, 'count', lambda *_: {'state': 'unknown', 'quantity': None})
+    elif problem in ('failure', 'limited'):
+        def fail(*args):
+            raise HTTPException(code, message)
+        monkeypatch.setattr(SquareReader, 'count', fail)
+    elif problem == 'itar':
+        monkeypatch.setenv('ODIN_ITAR_MODE', '1')
+    result = check(shop, status, quantity=8)
+    assert result.status_code == code and result.json()['detail'] == message
+    assert saved(shop) == before
+    if problem == 'itar':
+        assert shop[2] == []
+        assert shop[0].put(path(True), json=payload(status['revision'], True)).status_code == 200
+        assert shop[2] == [] and audit(shop)['checked_square'] is False
+
+
+def test_starting_count_time_and_permissions(shop):
+    status = mapped(shop)
+    shop[2].clear()
+    assert check(shop, status, at=datetime.now(timezone.utc).isoformat()).status_code == 422
+    assert check(shop, status, at=None).status_code == 422
+    assert check(shop, status, check_square='true').status_code == 422
+    assert shop[0].put(path(True), json={'revision': status['revision'], 'quantity': 7}).status_code == 422
+    shop[1]['role'] = 'operator'
+    assert check(shop, status).status_code == 403
+    shop[1]['role'] = 'admin'
+    shop[3].add(SystemConfig(key='rbac_permissions', value={'action_access': {'products.square_manage': []}}))
+    shop[3].commit()
+    assert check(shop, status).status_code == 403
+    assert shop[2] == [] and audit(shop) is None
+
+
+def test_starting_count_token_still_requires_its_own_time(shop):
+    status = mapped(shop)
+    authenticate(shop)
+    fields = payload(status['revision'], True)
+    assert check(shop, status, approval_note=fields['approval_note']).status_code == 422
+    assert shop[0].put(path(True), json=fields).status_code == 200
+    assert audit(shop)['checked_square'] is True
+
+
+def test_starting_count_revision_rechecked_after_read(shop, monkeypatch):
+    status = mapped(shop)
+    original = SquareReader.count
+
+    def count(self, *args):
+        with Session(shop[3].get_bind()) as db:
+            doc, old = store.load(db, 1)
+            store.save(db, 1, doc, old)
+            db.commit()
+        return original(self, *args)
+
+    monkeypatch.setattr(SquareReader, 'count', count)
+    assert check(shop, status).status_code == 409
+    assert audit(shop) is None
+
+
+def test_starting_count_pending_additions(shop):
+    status = mapped(shop)
+    db = shop[3]
+
+    def add(key, product, state):
+        definition = json.dumps({'outputs': [{'product_id': product, 'accepted': 1}]})
+        db.execute(batches.receipts.insert().values(id=key, owner=1, job_uid=key, claim_token=key,
+            recipe_id='recipe', request_hash=key, definition=definition))
+        db.execute(batches.additions.insert().values(id=key, owner=1, receipt_id=key, destination='{}',
+            request_body='{}', state=state, attempts=int(state == 'unknown')))
+        db.commit()
+
+    add('other', 104, 'prepared')
+    result = check(shop, status)
+    assert result.status_code == 200
+    status = result.json()['connection']
+    before = saved(shop)
+    add('first', 101, 'prepared')
+    result = check(shop, status)
+    assert result.status_code == 409
+    assert result.json()['detail'] == 'Send or settle the prepared stock additions for this product before changing its starting count.'
+    add('second', 101, 'unknown')
+    result = check(shop, status)
+    assert result.status_code == 409
+    assert result.json()['detail'] == 'Reconcile unknown additions before setting this baseline'
+    assert saved(shop) == before

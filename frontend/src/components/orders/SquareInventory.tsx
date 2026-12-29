@@ -1,11 +1,13 @@
 import { useTranslation } from '../../contexts/I18nContext'
 import { useEffect, useRef, useState } from 'react'
-import { square, type SquareStatus, type SquareCatalog, type SquareStock } from '../../api/square'
+import Modal from '../ui/Modal'
+import { formatDate } from '../../utils/shared'
+import { square, type SquareMapping, type SquareStatus, type SquareCatalog, type SquareStock } from '../../api/square'
 import { getCurrentUser } from '../../permissions'
 
 type Props = { products: { id: number; name: string }[] }
 export default function SquareInventory({ products }: Props) {
-  const { t } = useTranslation()
+  const { t, formatLocale } = useTranslation()
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<SquareStatus | null>(null)
   const [error, setError] = useState('')
@@ -18,6 +20,7 @@ export default function SquareInventory({ products }: Props) {
   const [location, setLocation] = useState('')
   const [variation, setVariation] = useState('')
   const [stock, setStock] = useState<Record<number, SquareStock>>({})
+  const [starting, setStarting] = useState<{ mapping: SquareMapping; live?: SquareStock; error?: string } | null>(null)
   const generation = useRef(0)
   const inFlight = useRef(false)
   const admin = open && getCurrentUser()?.role === 'admin'
@@ -54,11 +57,51 @@ export default function SquareInventory({ products }: Props) {
     const revision = status.revision, g = generation.current, cursor = catalog.cursor
     void run(async () => { const page = await square.catalog(revision, cursor); if (g === generation.current && page.revision === revision) setCatalog(old => ({ ...page, items: [...(old?.items ?? []), ...page.items] })) })
   }
+  const productName = (id: number) => products.find(p => p.id === id)?.name ?? t('square.product', { product_id: id })
   const readStock = (id: number) => {
     if (!status?.revision) return
     const revision = status.revision, g = generation.current
     setStock(old => { const copy = { ...old }; delete copy[id]; return copy })
     void run(async () => { const result = await square.stock(id, revision); if (g === generation.current && result.revision === revision) setStock(old => ({ ...old, [id]: result })) })
+  }
+  const readStarting = async (mapping: SquareMapping, revision: string, error?: string) => {
+    const id = mapping.product_id
+    const g = generation.current
+    try {
+      const live = await square.stock(id, revision)
+      if (g !== generation.current || live.revision !== revision) return
+      setStarting({ mapping, live, error })
+      setStock(old => old[id] ? { ...old, [id]: live } : old)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : t('square.square_could_not_be_reached')
+      setStarting({ mapping, error: error ? `${error} ${message}` : message })
+    }
+  }
+  const live = starting?.live
+  const previous = starting?.mapping.stock_baseline
+  // Square reports decimal strings. Never round a fractional count to fit the integer API.
+  const quantity = live?.state === 'known' && live.quantity != null && /^\d+(?:\.0+)?$/.test(live.quantity)
+    && Number(live.quantity) <= 1_000_000_000 ? Number(live.quantity) : null
+  const confirmStarting = () => {
+    if (!starting || quantity === null || !status?.revision) return
+    const { mapping } = starting
+    const revision = status.revision
+    void run(async () => {
+      try {
+        const result = await square.baseline(mapping.product_id, { revision, quantity, check_square: true })
+        update(result.connection)
+        setStarting(null)
+      } catch (e) {
+        const error = e instanceof Error ? e.message : t('square.square_could_not_be_reached')
+        // This endpoint identifies a count conflict by its detail string.
+        if (e instanceof Error && 'status' in e && e.status === 409 && /^Square shows .+; you stated /.test(error)) {
+          setStarting({ mapping, error })
+          await readStarting(mapping, revision, error)
+        } else {
+          setStarting({ ...starting, error })
+        }
+      }
+    })
   }
   const input = 'w-full min-w-0 rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)]'
   const button = 'px-3 py-2 rounded-md border border-[var(--brand-card-border)] disabled:opacity-50 text-sm'
@@ -89,12 +132,39 @@ export default function SquareInventory({ products }: Props) {
         </div>}
         <div className="space-y-3">{status.mappings.length === 0 && <p className="text-sm">{t('square.no_products_mapped_yet')}</p>}
           {status.mappings.map(m => <div key={m.product_id} className="rounded-md border border-[var(--brand-card-border)] p-3 space-y-2">
-            <p className="break-words font-medium">{products.find(p => p.id === m.product_id)?.name ?? t('square.product', { product_id: m.product_id })} → {m.item_name} / {m.variation_name}</p><p className="text-xs break-all text-[var(--brand-muted)]">{t('square.location', { location_id: m.location_id })}</p>
-            <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={() => readStock(m.product_id)}>{t('square.read_current_stock')}</button>{admin && <button type="button" className={button} disabled={busy} onClick={() => { void run(async () => update(await square.unmap(m.product_id, status.revision!))) }}>{t('square.remove_mapping')}</button>}</div>
+            <p className="break-words font-medium">{productName(m.product_id)} → {m.item_name} / {m.variation_name}</p><p className="text-xs break-all text-[var(--brand-muted)]">{t('square.location', { location_id: m.location_id })}</p>
+            <p className="text-sm">{m.stock_baseline
+              ? t('square.starting_count', { quantity: m.stock_baseline.quantity, date: formatDate(m.stock_baseline.at, formatLocale) })
+              : t('square.no_starting_count')}</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={button} disabled={busy} onClick={() => readStock(m.product_id)}>{t('square.read_current_stock')}</button>
+              {admin && <>
+                <button type="button" className={button} disabled={busy} onClick={() => void run(() => readStarting(m, status.revision!))}>
+                  {m.stock_baseline ? t('square.change_starting_count') : t('square.set_starting_count')}
+                </button>
+                <button type="button" className={button} disabled={busy} onClick={() => { void run(async () => update(await square.unmap(m.product_id, status.revision!))) }}>{t('square.remove_mapping')}</button>
+              </>}
+            </div>
             {stock[m.product_id] && <p className="text-sm" role="status">{stock[m.product_id].state === 'known' ? t('square.square_in_stock', { quantity: stock[m.product_id].quantity }) : stock[m.product_id].state === 'untracked' ? t('square.inventory_is_no_longer_tracked') : t('square.square_returned_no_count_stock')} <span className="text-xs text-[var(--brand-muted)]">{t('square.read', { value: new Date(stock[m.product_id].retrieved_at).toLocaleString(), other: stock[m.product_id].calculated_at ? t('square.calculated', { value: new Date(stock[m.product_id].calculated_at!).toLocaleString() }) : '' })}</span></p>}
           </div>)}
         </div>
       </>}
     </div>}
+    {admin && starting && <Modal isOpen title={productName(starting.mapping.product_id)} closeDisabled={busy} onClose={() => setStarting(null)}>
+      <div className="space-y-3 break-words">
+        {starting.error && <p role="alert" className="text-red-400">{starting.error}</p>}
+        {live && (quantity !== null ? <>
+          <p>{t('square.live_count', { quantity })}</p>
+          <p>{t('square.starting_count_effect', { quantity })}</p>
+          {previous && <p>{t('square.replace_starting_count', { quantity: previous.quantity, date: formatDate(previous.at, formatLocale) })}</p>}
+        </> : <p>{live.state === 'untracked' ? t('square.inventory_is_no_longer_tracked')
+          : live.state === 'known' && live.quantity !== null ? t('square.whole_starting_count')
+          : t('square.square_returned_no_count_stock')}</p>)}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={busy} onClick={() => setStarting(null)}>{t('common.cancel')}</button>
+          {quantity !== null && <button type="button" className={button} disabled={busy} onClick={confirmStarting}>{t('square.use_starting_count', { quantity })}</button>}
+        </div>
+      </div>
+    </Modal>}
   </section>
 }

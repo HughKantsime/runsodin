@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Square: an administrator can set or change a mapped product's starting count from the Square inventory panel on the Products page. ODIN reads the live count from Square and uses it.
 - Printers: when a print start on a printer is unresolved, administrators now see a note on the printer card with a link to its Dispatch recovery panel. Before, the note was only on the job in Jobs.
 - Archives: when a roll ran out and another roll finished the print, 'Another roll took over' moves the missing filament to that roll, so both balances are right. O.D.I.N. suggests rolls whose AMS reading fell during the print.
 - Archives: a print in 'Spool balance needs review' can now be closed with Keep as recorded. Before, nothing could clear such a print from the review list.

@@ -89,10 +89,18 @@ def set_baseline(db, user, product_id, data):
     from modules.orders import batch_production as batches
     assert_square_setup(user)
     attribution = setup_audit(user, getattr(data, 'approval_note', None))
-    at = utc(data.at)
-    if attribution:
-        validate_baseline_time(at)
-        read_token_baseline(db, user, product_id, data)
+    check_square = getattr(data, 'check_square', False)
+    square_quantity = None
+    if check_square:
+        if attribution:
+            raise HTTPException(422, 'Sign in as an administrator to use the server time for a starting count.')
+        square_quantity = read_token_baseline(db, user, product_id, data, allow_replacement=True)
+        at = datetime.now(timezone.utc)
+    else:
+        at = utc(data.at)
+        if attribution:
+            validate_baseline_time(at)
+            square_quantity = read_token_baseline(db, user, product_id, data)
     owner, doc, encoded = locked_connection(db, user, data.revision)
     store.own_product(db, owner, product_id)
     mapping = doc['mappings'].get(str(product_id))
@@ -107,6 +115,8 @@ def set_baseline(db, user, product_id, data):
             if row['state'] == 'unknown':
                 raise HTTPException(409, 'Reconcile unknown additions before setting this baseline')
             pending.append(row['id'])
+    if check_square and pending:
+        raise HTTPException(409, 'Send or settle the prepared stock additions for this product before changing its starting count.')
     if attribution:
         user = fresh_setup_actor(db, user)
         attribution = setup_audit(user, data.approval_note)
@@ -118,6 +128,8 @@ def set_baseline(db, user, product_id, data):
     store.save(db, owner, doc, encoded)
     log_audit(db, 'square.stock_baseline', 'product', product_id,
               {'owner': owner, **baseline, 'pending_additions': pending,
+               'checked_square': square_quantity is not None,
+               **({'square_quantity': square_quantity} if square_quantity is not None else {}),
                'previous_baseline': previous_baseline, **attribution})
     db.commit()
     result = {'connection': setup_result(db, user, owner, doc, product_id, tracked=True, include_baseline=True)}
@@ -132,7 +144,7 @@ def validate_baseline_time(at):
         raise HTTPException(422, 'The baseline time must be no more than 15 minutes old and no more than 60 seconds in the future.')
 
 
-def read_token_baseline(db, user, product_id, data):
+def read_token_baseline(db, user, product_id, data, *, allow_replacement=False):
     """Read before locking, then the caller rechecks revision and authorization."""
     from modules.orders.square_client import SquareReader, refuse_under_itar
     refuse_under_itar()
@@ -145,7 +157,7 @@ def read_token_baseline(db, user, product_id, data):
     mapping = doc['mappings'].get(str(product_id))
     if not mapping:
         raise HTTPException(409, 'Map the product before attesting its baseline')
-    if mapping.get('stock_baseline') is not None:
+    if not allow_replacement and mapping.get('stock_baseline') is not None:
         raise HTTPException(409, 'This product already has a stock baseline. A signed-in administrator must change it.')
     db.rollback()
     reader = SquareReader(doc['environment'], doc['token'])
@@ -156,6 +168,7 @@ def read_token_baseline(db, user, product_id, data):
         raise HTTPException(409, 'Square has no stock count for this variation at this location. Nothing was changed.')
     if Decimal(count['quantity']) != data.quantity:
         raise HTTPException(409, f"Square shows {count['quantity']}; you stated {data.quantity}. Nothing was changed.")
+    return count['quantity']
 
 
 def review(db, user, addition_id, data):

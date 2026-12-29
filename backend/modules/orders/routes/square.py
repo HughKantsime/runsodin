@@ -7,7 +7,7 @@ from core.rbac import require_action
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, SecretStr, StrictBool, StrictInt, Field
+from pydantic import BaseModel, ConfigDict, SecretStr, StrictBool, StrictInt, Field, model_validator
 from sqlalchemy import String, cast, delete
 from sqlalchemy.orm import Session
 import json
@@ -263,9 +263,18 @@ def activation(data: Activation, user=Depends(admin), db: Session = Depends(get_
 class BaselineInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     revision: str
-    at: datetime
+    at: datetime | None = None
+    check_square: StrictBool = False
     quantity: StrictInt = Field(ge=0, le=1000000000)
     approval_note: ApprovalNote | None = None
+
+    @model_validator(mode='after')
+    def one_time_source(self):
+        if self.check_square and 'at' in self.model_fields_set:
+            raise ValueError('Leave out the time when checking Square.')
+        if not self.check_square and self.at is None:
+            raise ValueError('Enter the starting count time.')
+        return self
 
 
 class BaselineReview(BaseModel):
