@@ -437,7 +437,6 @@ def _session(printer_id, name, host, mainboard_id):
 def start_elegoo_monitors():
     """
     Load Elegoo printers from DB and start monitor threads.
-    License fleet lock off; see __main__.
     """
     from core.monitor_bootstrap import bootstrap_monitor_authority
     bootstrap_monitor_authority()
@@ -494,8 +493,6 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    # License fleet lock enabled: restart retirement (B2c, core.license_monitor).
-    # Otherwise the monitors start once (retried every 60 s while none exist), as before.
     from core.license_monitor import run_monitor_process
-    run_monitor_process(engine, _inventory, _session, start_elegoo_monitors, 'Elegoo', shutdown, log)
+    run_monitor_process(engine, _inventory, _session, 'Elegoo', shutdown, log)
     log.info("Elegoo monitor daemon stopped.")

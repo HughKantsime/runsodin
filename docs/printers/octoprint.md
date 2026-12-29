@@ -12,7 +12,7 @@ O.D.I.N. can monitor an OctoPrint server and, once a platform administrator allo
 4. Paste the application key into **API Key**, then use **Test connection**.
 5. To send jobs or resume from O.D.I.N., a platform administrator turns on **Experimental actions** for that printer. Read the warning first.
 
-The OctoPrint monitor reads its printer list when it starts. Restart the O.D.I.N. container after you add an OctoPrint printer, change its address or application key, or deactivate it. (PrusaLink behaves the same way. When the license fleet lock is on, the monitor starts new printers by itself and restarts to pick up changed or removed ones.)
+ODIN picks up a new OctoPrint printer within about 10 seconds. If you change an OctoPrint printer’s address or application key or deactivate it, the OctoPrint monitor reconnects all its active printers. The same applies to PrusaLink.
 
 ## What O.D.I.N. does
 

@@ -13,7 +13,7 @@ This integration is based on two open-source clients, [hass-raise3d](https://git
 
 Use a trusted local network. The printer uses plain HTTP and a login signature made with SHA-1 and MD5. Anyone who can see traffic on the same network segment can read the session token in the request address. ODIN encrypts the saved password and keeps the session token in memory only.
 
-The monitor waits for the first active Raise3D printer. With the license fleet lock off, restart the ODIN container after adding another Raise3D, changing connection details or deactivating a printer. With the lock on, ODIN picks up changes automatically.
+The monitor waits for the first active Raise3D printer. ODIN picks up a new Raise3D printer within about 10 seconds. If you change a Raise3D printer’s connection details or deactivate it, the Raise3D monitor reconnects all its active printers.
 
 ## What you’ll see
 

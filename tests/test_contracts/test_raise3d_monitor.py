@@ -304,8 +304,7 @@ def test_license_loop_only_starts_allowed_printers(world, monkeypatch, allowed):
     monkeypatch.setattr(license_lock, 'printer_allowed', lambda policy, pid, mode: allowed and pid == 501 and mode == 'M')
     monkeypatch.setattr(module.Raise3DMonitorThread, 'start', lambda self: started.append(self))
     monkeypatch.setattr(stop, 'wait', lambda seconds: stop.set())
-    license_monitor.run_monitor_process(world.engine, module._inventory, module._session,
-                                        module.start_raise3d_monitors, 'Raise3D', stop)
+    license_monitor.run_monitor_process(world.engine, module._inventory, module._session, 'Raise3D', stop)
     assert [thread.printer_id for thread in started] == ([501] if allowed else [])
     assert all(thread._retired for thread in started)
     assert not world.http.requests

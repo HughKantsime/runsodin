@@ -113,9 +113,4 @@ else:
     if license_lock.enabled():
         license_monitor.monitor_loop(module.engine, module._inventory, factory, MODE, stop)
     else:
-        def start_all():
-            sessions = [Session(row['id']) for row in module._rows()]
-            for session in sessions:
-                session.start()
-            return sessions
-        license_monitor.run_monitor_process(module.engine, module._inventory, factory, start_all, MODE, stop)
+        license_monitor.run_monitor_process(module.engine, module._inventory, factory, MODE, stop)

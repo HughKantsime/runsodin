@@ -10,7 +10,9 @@ O.D.I.N. monitors Elegoo printers that speak SDCP (Centauri Carbon and similar F
 
 1. Add the printer as type Elegoo with its address. The port is 3030 unless you add one (`192.168.1.50:3030`).
 2. Enter the printer's MainboardID in **API Key** (the address finder fills it in). SDCP needs it for every command; without it nothing is sent.
-3. To send jobs from O.D.I.N., a platform administrator turns on the opt-in for that printer. Restart the container after changing an Elegoo printer's address or MainboardID so the monitor reads the new list.
+3. To send jobs from O.D.I.N., a platform administrator turns on the opt-in for that printer.
+
+ODIN picks up a new Elegoo printer within about 10 seconds. If you change an Elegoo printer’s address or MainboardID or deactivate it, the Elegoo monitor reconnects all its active printers.
 
 ## What O.D.I.N. does
 
