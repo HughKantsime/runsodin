@@ -114,6 +114,76 @@ def test_wake_reuse_and_release(detector, sessions):
     assert len(sessions) == 2 and sessions[1]() is None
 
 
+def _reported_state(detector, tmp_path):
+    detector.publish_runtime_status()
+    report = runtime_status.read_status(tmp_path / '.runtime')
+    assert report['generation'] == detector._snapshots[KIND].generation
+    return report['models'][KIND]['state']
+
+
+@pytest.fixture
+def verified_observation(detector):
+    detector.reload_models(needed=True)
+    observation = detector.infer_observation(KIND, np.zeros((32, 32, 3), dtype=np.uint8))
+    assert detector.observation_current(KIND, observation)
+    assert detector._snapshots[KIND].observed_ok
+    return observation
+
+
+@pytest.mark.parametrize('reloads', [1, 2])
+def test_recheck_keeps_verified_session_ready(detector, verified_observation, tmp_path, reloads):
+    before = detector._snapshots[KIND]
+    for _ in range(reloads):
+        detector.reload_models(needed=True)
+    after = detector._snapshots[KIND]
+    assert after.generation == before.generation + reloads
+    assert after.state == 'ready' and after.session is before.session
+    assert _reported_state(detector, tmp_path) == 'ready'
+    assert after.observed_ok
+
+
+def test_recheck_rejects_previous_observation(detector, verified_observation):
+    detector.reload_models(needed=True)
+    assert not detector.observation_current(KIND, verified_observation)
+    with detector.decision_guard(KIND, verified_observation) as valid:
+        assert not valid
+
+
+def test_recheck_of_replaced_model_requires_new_inference(detector, verified_observation, tmp_path):
+    before = detector._snapshots[KIND]
+    (tmp_path / 'plate.onnx').write_bytes(MODEL.replace(b'test', b'next'))  # Rename the ONNX graph.
+    detector.reload_models(needed=True)
+    after = detector._snapshots[KIND]
+    assert after.session is not None and after.session is not before.session
+    assert not after.observed_ok
+    assert _reported_state(detector, tmp_path) == 'loaded'
+
+
+def test_recheck_after_standby_requires_new_inference(detector, verified_observation, tmp_path):
+    before = detector._snapshots[KIND]
+    detector.reload_models(needed=False)
+    standby = detector._snapshots[KIND]
+    assert standby.state == 'standby' and standby.session is None
+    assert not standby.observed_ok
+    detector.reload_models(needed=True)
+    awake = detector._snapshots[KIND]
+    assert awake.session is not None and awake.session is not before.session
+    assert not awake.observed_ok
+    assert _reported_state(detector, tmp_path) == 'loaded'
+    assert detector.infer_observation(KIND, np.zeros((32, 32, 3), dtype=np.uint8)).available
+    assert _reported_state(detector, tmp_path) == 'ready'
+
+
+def test_recheck_before_first_inference_stays_loaded(detector, tmp_path):
+    detector.reload_models(needed=True)
+    before = detector._snapshots[KIND]
+    assert _reported_state(detector, tmp_path) == 'loaded'
+    detector.reload_models(needed=True)
+    after = detector._snapshots[KIND]
+    assert after.session is before.session and not after.observed_ok
+    assert _reported_state(detector, tmp_path) == 'loaded'
+
+
 def test_idle_rechecks_changed_shape_and_missing_file(detector, tmp_path, sessions):
     detector.reload_models(needed=False)
     path = tmp_path / 'plate.onnx'

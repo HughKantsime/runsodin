@@ -127,7 +127,8 @@ class VisionInferenceEngine:
                         if old.fingerprint == fingerprint:
                             snapshots[kind] = ModelSnapshot(
                                 generation, 'ready' if needed else 'standby', old.session if needed else None,
-                                old.input_size, old.contract, fingerprint, row['id'])
+                                old.input_size, old.contract, fingerprint, row['id'],
+                                observed_ok=old.observed_ok if needed else False)
                             continue
                     # A file can change after the reuse check. Bind the new fingerprint
                     # to exactly the bytes supplied to the session constructor.
