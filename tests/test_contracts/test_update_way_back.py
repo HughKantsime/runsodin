@@ -50,6 +50,10 @@ case "$1" in
         if [ "$3" = '--format={{index .Config.Labels "org.opencontainers.image.version"}}' ]; then
             echo unknown; exit 0
         fi
+        if [ "$state" = absent ] && [ "$SAMPLE" = gone ]; then
+            echo "No such container: sample" >&2
+            exit 1
+        fi
         [ "$state" != absent ] && [ "$2" = -f ] && [ "$4" = sample ] || exit 1
         case "$3" in
             *'range .Config.Env'*'DATABASE_URL=sqlite:'*'slice . (len $prefix)'*)
@@ -134,6 +138,7 @@ exec(sys.stdin.read())' "${@:2}"
         if [ "$2" = backup ]; then
             exec python3 "$@" > helper-output
         fi
+        if [ "$2" = present ] && [ "$SAMPLE" = gone ]; then echo "absent -" > container; fi
         exec python3 "$@" ;;
     compose)
         if [ "$2" = version ]; then exit 0; fi
@@ -296,8 +301,16 @@ def rows(path):
         return db.execute("SELECT value FROM sample ORDER BY rowid").fetchall()
 
 
+def stub_owner_command(install, command):
+    # Use a live PID even where the sandbox forbids reading process arguments.
+    ps = install.root / "ps"
+    ps.write_text(f'#!/bin/sh\n[ "$*" = "-p {os.getpid()} -o args=" ] || exit 1\n{command}\n')
+    ps.chmod(0o755)
+
+
 @pytest.mark.parametrize("args", [(), ("--rollback", "--yes")])
 def test_live_lock_refuses_run_before_self_update_or_docker(install, args):
+    stub_owner_command(install, "echo bash /sample/update.sh --rollback --yes")
     install.lock.mkdir()
     owner = str(os.getpid())
     (install.lock / "pid").write_text(owner)
@@ -311,6 +324,34 @@ def test_live_lock_refuses_run_before_self_update_or_docker(install, args):
     assert (install.lock / "pid").read_text() == owner
 
 
+@pytest.mark.parametrize("command", ["echo sleep 600", "exit 1", "echo"])
+def test_lock_owner_command(install, command):
+    install.lock.mkdir()
+    owner = str(os.getpid())
+    (install.lock / "pid").write_text(owner)
+    stub_owner_command(install, command)
+    if command == "echo sleep 600":
+        install.run(sample="check-lock")
+        assert COMPOSE in install.calls and not install.lock.exists()
+    else:
+        install.run(code=1)
+        assert "Another update or rollback is running." in install.out
+        assert not install.calls and (install.lock / "pid").read_text() == owner
+
+
+@pytest.mark.parametrize("program", ["mkdir", "mktemp", "write", "ln"])
+def test_lock_creation_failure(install, program):
+    # Simulate a read-only install directory, failed PID staging/write or no hard links.
+    stub = install.root / ("mktemp" if program == "write" else program)
+    stub.write_text("#!/bin/sh\n" + ("echo missing/pid\n" if program == "write" else "exit 1\n"))
+    stub.chmod(0o755)
+    install.run(code=1)
+    assert f"Could not create the update lock in {install.root}." in install.out
+    assert "Another update" not in install.out and "remove the folder" not in install.out
+    assert not install.calls and not install.lock.exists()
+    assert not list(install.root.glob(".odin-update.pid.*"))
+
+
 @pytest.mark.parametrize("owner", ["2147483647", None, "sample"])
 def test_stale_lock_taken_over(install, owner):
     install.lock.mkdir()
@@ -321,6 +362,7 @@ def test_stale_lock_taken_over(install, owner):
 
 
 def test_competing_run_claims_lock_during_stale_takeover(install):
+    stub_owner_command(install, "echo bash ./update.sh")
     install.lock.mkdir()
     owner = str(os.getpid())
     # A second process wins mkdir just after the stale directory goes away.
@@ -474,6 +516,20 @@ def test_failure_hint(install, sample):
     assert not install.lock.exists()
     assert "To go back to v1.0.0 with your data as it was before this update: ./update.sh --rollback" in install.out
     assert "vunknown" not in install.out and "Rollback: ODIN_IMAGE=" not in install.out
+
+
+def test_rollback_readiness_timeouts_exhaust_attempts(install):
+    install.run(sample="restart", code=1)
+    # Simulate curl timing out without receiving a response.
+    curl = install.root / "curl"
+    curl.write_text('#!/bin/sh\necho "curl $*" >> calls\nexit 28\n')
+    curl.chmod(0o755)
+    install.rollback(code=1)
+    attempts = [line for line in install.calls.splitlines() if line.startswith("curl ")]
+    assert len(attempts) == 60
+    assert all("--connect-timeout 2 " in line and "--max-time 5 " in line for line in attempts)
+    assert "did not become ready" in install.out and " - undo " in install.calls
+    assert not install.lock.exists()
 
 
 def test_rollback_offline_keeps_replaced_database_and_logs(install):
@@ -860,6 +916,15 @@ def test_incomplete_rollback_removes_created_container(install, server, sample):
     assert "rm sample" in install.calls and "Removed the rollback container" in install.out
     assert install.container.read_text().strip() == "absent -"
     assert rows(install.db) == []
+
+
+def test_declined_rollback_container_already_gone(install):
+    install.run(sample="restart", code=1)
+    install.run("--rollback", answer="", sample="gone")
+    assert "up --no-start" in install.calls and install.container.read_text().strip() == "absent -"
+    assert "rm sample" not in install.calls and "stop sample" not in install.calls
+    assert "No such container" not in install.out and "Could not remove" not in install.out
+    assert "Update failed." not in install.out and not install.lock.exists()
 
 
 def test_removal_failure_after_decline_finishes_cleanup_and_fails(install):

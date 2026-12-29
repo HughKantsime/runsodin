@@ -136,7 +136,7 @@ starting=false
 rollback_created=false
 stopped_id=""
 cleanup() {
-    local exit_code=$?
+    local exit_code=$? running containers
     # Losing the terminal must not abort recovery on a failed write or broken pipe.
     set +e
     trap '' PIPE INT TERM HUP
@@ -158,8 +158,15 @@ cleanup() {
             rollback_created=true
         fi
     fi
+    # Only skip removal when Docker confirms the container is gone.
+    if [ "$rollback_created" = true ] &&
+        ! running=$(docker inspect -f '{{.State.Running}}' "$ODIN_CONTAINER_NAME" 2>/dev/null) &&
+        containers=$(docker ps -a --format '{{.Names}}') &&
+        ! grep -Fxq -- "$ODIN_CONTAINER_NAME" <<< "$containers"; then
+        rollback_created=false
+    fi
     if [ "$rollback_created" = true ]; then
-        if [ "$(docker inspect -f '{{.State.Running}}' "$ODIN_CONTAINER_NAME")" = true ]; then
+        if [ "$running" = true ]; then
             docker stop "$ODIN_CONTAINER_NAME" >/dev/null
         fi
         if docker rm "$ODIN_CONTAINER_NAME" >/dev/null; then
@@ -263,6 +270,14 @@ if [ -f "${ODIN_UPDATE_SOURCE}" ]; then
 fi
 cd "$SELF_DIR"
 
+updater_is_live() {
+    local owner="$1" args
+    [[ $owner =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null || return 1
+    # A PID can be reused after a reboot. If ps is unavailable, keep the lock.
+    args=$(ps -p "$owner" -o args= 2>/dev/null) || return 0
+    [[ -z ${args//[[:space:]]/} || $args == *"${SELF##*/}"* ]]
+}
+
 take_update_lock() {
     if ! mkdir "$lock_dir" 2>/dev/null; then
         [ -d "$lock_dir" ] && [ ! -L "$lock_dir" ] || return 1
@@ -277,9 +292,7 @@ take_update_lock() {
             cd "$lock_dir" || exit 1
             if [ -f pid ]; then
                 owner=$(<pid) || exit 1
-                if [[ $owner =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
-                    exit 1
-                fi
+                if updater_is_live "$owner"; then exit 1; fi
                 rm -f pid
             fi
         ) || return 1
@@ -287,15 +300,25 @@ take_update_lock() {
     fi
     # Publish a complete PID without overwriting a competing claimant. An
     # empty PID file could otherwise be mistaken for a stale lock.
-    tmp_pid=$(mktemp .odin-update.pid.XXXXXX) || return 1
-    printf '%s\n' "$$" > "$tmp_pid" || return 1
-    ln "$tmp_pid" "$lock_dir/pid" || return 1
+    if ! tmp_pid=$(mktemp .odin-update.pid.XXXXXX) ||
+        ! printf '%s\n' "$$" > "$tmp_pid" ||
+        ! ln "$tmp_pid" "$lock_dir/pid"; then
+        # rmdir leaves a competing claimant's published PID alone.
+        rmdir "$lock_dir"
+        return 1
+    fi
     lock_held=true
     rm -f "$tmp_pid"
     tmp_pid=""
 }
-take_update_lock 2>/dev/null || die "Another update or rollback is running." \
-    "If none is running, remove the folder $lock_dir in $(pwd) and run again."
+if ! take_update_lock 2>/dev/null; then
+    # A competing updater may have won mkdir or ln during stale lock takeover.
+    if [ ! -L "$lock_dir" ] && [ -f "$lock_dir/pid" ] && updater_is_live "$(<"$lock_dir/pid")"; then
+        die "Another update or rollback is running." \
+            "If none is running, remove the folder $lock_dir in $(pwd) and run again."
+    fi
+    die "Could not create the update lock in $(pwd)."
+fi
 
 if [ "${ODIN_IMAGE_EXPLICIT}" = "0" ] && [ -f .env ]; then
     configured_image=$(grep -E '^ODIN_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)
@@ -363,7 +386,7 @@ wait_for_ready() {
     # A spinner started during rollback would inherit ignored TERM.
     if [ "$critical" = false ]; then spin_start "Waiting for health check..."; fi
     while [ $attempts -lt $max_attempts ]; do
-        readiness_json=$(curl -sf "${readiness_url}" 2>/dev/null || true)
+        readiness_json=$(curl -sf --connect-timeout 2 --max-time 5 "${readiness_url}" 2>/dev/null || true)
 
         if printf '%s' "${readiness_json}" | grep -E '"ready"[[:space:]]*:[[:space:]]*true' >/dev/null; then
             spin_stop
