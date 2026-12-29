@@ -63,11 +63,21 @@ class EncodeJournal(FrameJournal):
         self.job_id=job_id;self.work_guard=work_guard;self.unlocked=unlocked
         self.started=time.monotonic();self.frame_count=0
         self.deadline=self.started+parent_budget_seconds(0)
+        self._processing_started=False
         self.plan_seconds=None;self.codec_seconds=None;self.wait_seconds=0.;self.post_start=self.started
 
     def _budget_sources(self,count):
         self.frame_count=count
         self.deadline=max(self.deadline,self.started+parent_budget_seconds(count))
+
+    def _begin_processing(self):
+        # A fresh recovery journal gets the same handoff as a new encode.
+        # Publication after a worker must keep the worker's original deadline.
+        if self._processing_started:return
+        now=time.monotonic()
+        if now>=self.deadline:_refuse('worker_result_unconfirmed')
+        self.deadline=max(self.deadline,now+parent_budget_seconds(self.frame_count))
+        self._processing_started=True
 
     def log_timeout(self,reason):
         if time.monotonic()>=self.deadline:
@@ -340,6 +350,7 @@ class EncodeJournal(FrameJournal):
                     'facts':self.live({key:value[key] for key in FILE_KEYS},device)} for value in sources]}
             manifest={key:manifest[key] for key in ('operation_id','recipe_version','encode_fps','frames')}
             try:
+                self._begin_processing()
                 actual=complete_media_transport(group,manifest,input_writer=b,result_reader=c,namespace_fd=namespace,output_fd=output,
                     private_parent_fd=private,private_parent_facts=private_fact,deadline=self.deadline,unlocked=self.unlocked)
             except EncodeUnavailable:
@@ -440,6 +451,7 @@ class EncodeJournal(FrameJournal):
         private=self._private(row,saved);namespace=None
         try:
             namespace=self._namespace(row)
+            self._begin_processing()
             if recovery_pause is not None:
                 if not self._recover_sources(row,saved,namespace,private,device,recovery_pause):
                     return False

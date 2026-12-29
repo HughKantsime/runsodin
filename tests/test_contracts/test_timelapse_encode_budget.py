@@ -23,6 +23,7 @@ from tests.test_contracts.test_education_classes_migration import native_engine,
 from tests.test_contracts.test_timelapse_device_renumber import review_db
 from tests.test_contracts.test_timelapse_encoder_publication import encode, encoder, frame_writer, owned_runtime
 from tests.test_contracts.test_timelapse_media_transport import media
+from tests.test_contracts.test_timelapse_work_lock import synthetic_worker
 
 
 def test_frame_budgets():
@@ -219,7 +220,7 @@ def test_inventory_transport_and_output_ready_recovery(encoder, review_db, monke
 
     def check_transport(group, value, **kwargs):
         assert len(value['frames']) == count
-        assert kwargs['deadline'] == 100 + budget
+        assert kwargs['deadline'] == 401 + budget
         return transport(group, value, **kwargs)
 
     monkeypatch.setattr(worker, 'time', module.time)
@@ -230,7 +231,7 @@ def test_inventory_transport_and_output_ready_recovery(encoder, review_db, monke
         assert not encode(encoder)
     assert len(orders) == 1
     seen[0]._budget_sources(2)
-    assert seen[0].deadline == 100 + budget
+    assert seen[0].deadline == 401 + budget
     with writer.SessionLocal() as db:
         assert db.scalar(select(publications.c.phase).where(publications.c.kind == 'encode')) == 'output_ready'
 
@@ -249,3 +250,88 @@ def test_inventory_transport_and_output_ready_recovery(encoder, review_db, monke
         assert db.execute(text('SELECT status, frame_count FROM timelapses WHERE id=:id'), {'id': tid}).one() == ('ready', count)
     assert len(orders) == 1
     assert any('resumed=1' in m and m.endswith(f'frames={count} limit={budget:.1f}') for m in caplog.messages)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize('count', [0, 3488, 30000])
+def test_full_wait_after_slow_preparation(encoder, monkeypatch, count):
+    _, _, root, _, module, _ = encoder
+    now = time.monotonic()
+    budget = worker.parent_budget_seconds(count)
+    codec = worker.worker_budget_seconds(count)
+    budget_sources = module.EncodeJournal._budget_sources
+    journals, waits = [], []
+
+    def inventory_budget(journal, actual):
+        nonlocal now
+        # Keep the real three-frame transport valid even at the budget extremes.
+        budget_sources(journal, count)
+        if not journals:
+            journals.append(journal)
+            now += budget - codec + 1
+
+    def wait(fd, deadline):
+        nonlocal now
+        waits.append((deadline, deadline - now))
+        now += 1
+
+    monkeypatch.setattr(module.EncodeJournal, '_budget_sources', inventory_budget)
+    synthetic_worker(monkeypatch, root, wait)
+    with monkeypatch.context() as patch:
+        patch.setattr(time, 'monotonic', lambda: now)
+        assert encode(encoder)
+    (deadline, remaining), = waits
+    assert codec + worker.PARENT_OVERHEAD_SECONDS <= remaining <= worker.MAX_PARENT_BUDGET_SECONDS
+    assert remaining == pytest.approx(budget)
+    assert journals[0].deadline == deadline  # Normal publication gets no third budget.
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_expired_preparation_does_not_launch(encoder, monkeypatch):
+    _, _, _, _, module, orders = encoder
+    now = 100
+    advance = module.EncodeJournal._advance
+
+    def delay(journal, identifier, expected, target, **kwargs):
+        nonlocal now
+        result = advance(journal, identifier, expected, target, **kwargs)
+        if target == 'worker_admitted':
+            now = journal.deadline + 1
+        return result
+
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(worker, 'time', module.time)
+    monkeypatch.setattr(module.EncodeJournal, '_advance', delay)
+    assert not encode(encoder)
+    assert not orders
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_recovery_gets_full_budget_after_loading_receipts(encoder, monkeypatch):
+    writer, _, root, _, module, orders = encoder
+    with monkeypatch.context() as patch:
+        patch.setattr(module.EncodeJournal, 'resume', lambda *args: False)
+        assert not encode(encoder)
+
+    now = 100
+    load = module.EncodeJournal.load
+    recover = module.EncodeJournal._recover_sources
+    waits = []
+
+    def slow_load(journal, identifier):
+        nonlocal now
+        result = load(journal, identifier)
+        now += 20
+        return result
+
+    def check(journal, *args):
+        waits.append(journal.deadline - now)
+        return recover(journal, *args)
+
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(worker, 'time', module.time)
+    monkeypatch.setattr(module.EncodeJournal, 'load', slow_load)
+    monkeypatch.setattr(module.EncodeJournal, '_recover_sources', check)
+    assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+    assert waits == pytest.approx([worker.parent_budget_seconds(3)])
+    assert len(orders) == 1
