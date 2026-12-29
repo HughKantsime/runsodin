@@ -462,11 +462,11 @@ restart_original() {
     if ! docker start "$ODIN_CONTAINER_NAME" >/dev/null || ! wait_for_ready; then
         err "Could not confirm that the original container is ready."
     fi
-    die "$1"
+    die "$@"
 }
 
 prepare_update() {
-    local containers kind_format answer
+    local containers database_format database answer
     containers=$(docker ps -a --format '{{.Names}}') || die "Update not applied. Could not list the installed containers."
     if ! grep -Fxq -- "$ODIN_CONTAINER_NAME" <<< "$containers"; then
         dim "No existing O.D.I.N. container found. There is no database to copy."
@@ -486,19 +486,29 @@ prepare_update() {
         previous_version=${previous_version:-unknown}
     fi
 
-    # Classify inside Docker's template. No URL or other environment value is returned.
-    # shellcheck disable=SC2016  # $scheme belongs to the Docker template.
-    kind_format='{{range .Config.Env}}{{ $scheme := index (split . ":") 0 }}{{if eq $scheme "DATABASE_URL=sqlite"}}sqlite{{else if or (eq $scheme "DATABASE_URL=postgresql") (eq $scheme "DATABASE_URL=postgres")}}postgresql{{end}}{{end}}'
-    database_kind=$(docker inspect -f "$kind_format" "$ODIN_CONTAINER_NAME" 2>/dev/null || true)
-    case "$database_kind" in
-        sqlite)
-            database_path=$(docker inspect -f '{{range .Config.Env}}{{if eq (index (split . "=") 0) "DATABASE_PATH"}}{{slice . 14}}{{end}}{{end}}' "$ODIN_CONTAINER_NAME" 2>/dev/null || true)
-            database_path=${database_path:-/data/odin.db}
-            ;;
-        postgresql) warn "This installation uses PostgreSQL. The updater takes no database copy." ;;
-        *) database_kind=unknown
-           warn "The updater could not tell which database is in use and takes no copy." ;;
-    esac
+    # The entrypoint derives DATABASE_PATH after container creation. Extract only
+    # the SQLite path here. The final | preserves trailing newlines for validation.
+    # shellcheck disable=SC2016  # $prefix and $scheme belong to the Docker template.
+    database_format='{{range .Config.Env -}}
+        {{ $prefix := print "DATABASE_URL=sqlite:" "///" -}}
+        {{ $scheme := index (split . ":") 0 -}}
+        {{if and (ge (len .) (len $prefix)) (eq (slice . 0 (len $prefix)) $prefix) -}}
+            {{slice . (len $prefix)}}|
+        {{- else if or (eq $scheme "DATABASE_URL=postgresql") (eq $scheme "DATABASE_URL=postgres") -}}
+            postgresql
+        {{- end -}}
+    {{end}}'
+    database=$(docker inspect -f "$database_format" "$ODIN_CONTAINER_NAME" 2>/dev/null) || database=""
+    if [[ $database == /*'|' && $database != *'?'* && $database != *$'\n'* && $database != *$'\r'* ]]; then
+        database_kind=sqlite
+        database_path=${database%|}
+    elif [ "$database" = postgresql ]; then
+        database_kind=postgresql
+        warn "This installation uses PostgreSQL. The updater takes no database copy."
+    else
+        database_kind=unknown
+        warn "The updater could not tell which database is in use and takes no copy."
+    fi
     valid_identity || die "Update not applied. Could not verify the previous image or database path."
 
     if [ "$database_kind" != sqlite ]; then
@@ -521,7 +531,8 @@ prepare_update() {
     docker stop "$ODIN_CONTAINER_NAME" >/dev/null || restart_original "Update not applied. Could not stop O.D.I.N."
     copy_time=$(date -u +%Y%m%dT%H%M%SZ)
     copy_path="/data/pre-update/odin_pre_update_$(previous_label)_${copy_time}.db"
-    database_helper backup >/dev/null || restart_original "Update not applied. Could not copy and check the database."
+    database_helper backup >/dev/null || restart_original "Update not applied. Could not copy and check the database." \
+        "Fix the cause and try again, or take your own backup and run ./update.sh --no-backup."
     save_state || restart_original "Update not applied. Could not save the rollback information."
 }
 

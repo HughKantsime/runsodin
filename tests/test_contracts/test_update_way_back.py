@@ -27,12 +27,17 @@ case "$1" in
         if [ "$SAMPLE" != absent ] && { [ "$2" = -a ] || [ "$SAMPLE" != stopped ]; }; then echo sample; fi ;;
     inspect)
         case "$*" in
-            *DATABASE_URL*)
-                case "$DATABASE_URL" in
-                    sqlite:*) echo sqlite ;;
-                    postgresql:*) echo postgresql ;;
+            *Config.Env*DATABASE_URL*)
+                case "$SAMPLE_DATABASE_URL" in
+                    sqlite:///*)
+                        if [[ "$*" == *'slice . (len $prefix)'* ]]; then
+                            printf '%s|\n' "${SAMPLE_DATABASE_URL#sqlite:///}"
+                        else
+                            echo sqlite
+                        fi ;;
+                    postgresql:*|postgres:*) echo postgresql ;;
                 esac ;;
-            *DATABASE_PATH*) echo "${DATABASE_PATH:-}" ;;
+            *Config.Env*DATABASE_PATH*) echo "${SAMPLE_DATABASE_PATH:-}" ;;
             *Config.Image*) echo sample:latest ;;
             *'{{.Image}}'*) echo "$SAMPLE_ID" ;;
             *Labels*) echo unknown ;;
@@ -124,7 +129,7 @@ class Install:
     def copy(self):
         return next(self.folder.glob("odin_pre_update_*.db"))
 
-    def run(self, *args, code=0, sample="", url="sqlite:////data/odin.db", path="", answer=None):
+    def run(self, *args, code=0, sample="", url="sqlite:////data/odin.db", path=None, answer=None):
         calls = self.root / "calls"
         calls.write_text("")
         env = {
@@ -133,8 +138,10 @@ class Install:
             "ODIN_CONTAINER_NAME": "sample", "ODIN_COMPOSE_PROJECT": "sample",
             "ODIN_READINESS_URL": self.ready + ("/value" if sample == "health" else "/health/ready"),
             "ODIN_UPDATE_DATA_DIR": str(self.data), "SAMPLE_ID": IMAGE_ID, "SAMPLE": sample,
-            "DATABASE_URL": url, "DATABASE_PATH": path, "ODIN_SKIP_IMAGE_PULL": str(int(sample == "candidate")),
+            "SAMPLE_DATABASE_URL": url, "ODIN_SKIP_IMAGE_PULL": str(int(sample == "candidate")),
         }
+        if path is not None:
+            env["SAMPLE_DATABASE_PATH"] = path
         if answer is not None:
             master, slave = pty.openpty()
             os.write(master, answer.encode() + b"\n")
@@ -186,6 +193,37 @@ def test_copy_before_restart(install, sample):
     helper = f"run --rm -i --network none --volumes-from sample --entrypoint python3 {IMAGE_ID} - backup"
     calls = install.calls
     assert calls.index("pull ") < calls.index("stop sample") < calls.index(helper) < calls.index(COMPOSE)
+    assert f"{helper} /data/odin.db " in calls
+
+
+@pytest.mark.parametrize("path", [None, "/data/odin.db"])
+def test_custom_url_copy_and_rollback_leave_stale_default_untouched(install, path):
+    farm = install.data / "db/farm.db"
+    farm.parent.mkdir()
+    shutil.copyfile(install.db, farm)
+    stale = install.db.read_bytes()
+    with closing(sqlite3.connect(farm)) as db, db:
+        db.execute("INSERT INTO sample VALUES ('value')")
+    install.run(url="sqlite:////data/db/farm.db", path=path)
+    assert rows(install.copy) == [("sample",), ("value",)]
+    assert "database_path=/data/db/farm.db\n" in install.state.read_text()
+    with closing(sqlite3.connect(farm)) as db, db:
+        db.execute("DELETE FROM sample")
+    install.rollback()
+    assert rows(farm) == [("sample",), ("value",)]
+    assert install.db.read_bytes() == stale
+
+
+@pytest.mark.parametrize("path", ["odin.db", "", "/data/odin.db?mode=ro", "/data/odin.db\n", "/data/od\nin.db"])
+def test_unsupported_sqlite_path_needs_consent(install, path):
+    url = "sqlite:///" + path
+    install.run(url=url, code=1)
+    assert "could not tell which database" in install.out and "--no-backup" in install.out
+    assert "stop sample" not in install.calls and COMPOSE not in install.calls
+    assert not install.state.exists()
+    install.run("--no-backup", url=url)
+    assert "database_kind=unknown\n" in install.state.read_text()
+    assert COMPOSE in install.calls and "stop sample" not in install.calls and "run --rm" not in install.calls
 
 
 def test_copy_includes_uncheckpointed_rows(install):
@@ -214,6 +252,8 @@ def test_backup_failure_restarts_old_container(install, sample):
         damage(install.db)
     install.run(sample=sample, code=1)
     assert "Update not applied" in install.out and "O.D.I.N. is healthy" in install.out
+    if sample != "stop":
+        assert "Fix the cause and try again, or take your own backup and run ./update.sh --no-backup" in install.out
     if sample == "space":
         assert "Not enough free space" in install.out
     if sample == "damage":
@@ -352,7 +392,7 @@ def test_no_container(install):
 
 def test_custom_path_and_wrong_version(install):
     install.db.rename(install.data / "sample.db")
-    install.run(path="/data/sample.db")
+    install.run(url="sqlite:////data/sample.db", path="/data/sample.db")
     assert rows(install.copy) == [("sample",)]
     install.rollback(sample="wrong", code=1)
     assert "does not match" in install.out
