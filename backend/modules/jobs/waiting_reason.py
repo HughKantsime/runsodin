@@ -7,8 +7,6 @@ One reason per job, the first that applies:
     scheduled_later         earliest start has not arrived (until: the start time)
     dispatch_refused        a missing print file still blocks this job, even if a later job is running
     needs_filament_mapping  the last dispatch was refused for a missing AMS mapping and none is saved yet
-    printer_offline_long    pending; the pinned or assigned printer, or every otherwise eligible printer,
-                            has been offline longer than the limit (hours)
     printer_offline         scheduled; the assigned printer is not reporting
     printer_busy            scheduled; the assigned printer is printing or paused
                             (until: the running print's estimated end; ahead: earlier scheduled jobs on this printer)
@@ -20,6 +18,8 @@ One reason per job, the first that applies:
     dispatch_refused        the last dispatch attempt was refused (detail: the refusal in plain words)
     quiet_hours             scheduled to start after the quiet hours that are in force now (until: their end)
     staggered_start         automatic dispatch deferred this job (until: next start time in the farm zone)
+    printer_offline_long    pending; every otherwise eligible printer (or the pinned one) has been offline
+                            longer than the limit (hours)
     no_printer_can_run_it   pending; no active printer passes the job's pin, target, tags, material and nozzle checks
                             (detail: the missing tag, material or nozzle size)
 
@@ -220,37 +220,11 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
         from modules.printers.models import Printer
         active_printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
         readable.update(p.id for p in active_printers if visible(p))
-    from core.scheduler_settings import BLACKOUT_KEY, SKIP_OFFLINE_KEY, get_skip_offline_hours
-    pending_destinations = {destinations[j.id] for j in undecided if may_lack_a_printer(j)} - {None}
-    settings = None
     if reservations or schedules:
-        from zoneinfo import ZoneInfo
-        from core.farm_time import FARM_TIMEZONE_KEY, farm_zone_source
-        from core.request_settings import read_settings
         from modules.jobs import real_print_times
         print_plan = print_plan or real_print_times.load(db, printer_ids)
-        # Share the calendar's settings read, even when the offline limit is off.
-        if pending_destinations:
-            settings = read_settings(db, (FARM_TIMEZONE_KEY, BLACKOUT_KEY, SKIP_OFFLINE_KEY))
-        zone = ZoneInfo(farm_zone_source(db, settings=settings)[0])
-
-    @cache
-    def offline_hours():
-        return get_skip_offline_hours(db, settings=settings)
-
-    @cache
-    def offline_destinations():
-        from modules.jobs.scheduler_planning import _long_offline
-        from modules.printers.models import Printer
-        if not (hours := offline_hours()):
-            return set()
-        printers = {p.id: p for p in active_printers or []}
-        printers.update(assigned)
-        if missing_ids := pending_destinations - printers.keys():
-            rows = db.query(Printer.id, Printer.last_seen, Printer.plug_type, Printer.plug_auto_on).filter(
-                Printer.id.in_(missing_ids))
-            printers.update((p.id, p) for p in rows)
-        return {pid for pid in pending_destinations if pid in printers and _long_offline(printers[pid], now, hours)}
+        from core.farm_time import farm_zone
+        zone = farm_zone(db)
 
     def reserved_reason(job, candidates):
         if not reservations:
@@ -325,8 +299,6 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
                 if ahead.get(job.id):
                     reason["ahead"] = ahead[job.id]
             job.waiting_reason = reason
-        elif not scheduled and destinations[job.id] is not None and destinations[job.id] in offline_destinations():
-            job.waiting_reason = {"code": "printer_offline_long", "hours": offline_hours()}
         elif reason := calendar_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
         elif (circuit := circuits.get(destinations[job.id])) and circuit.refusal(destinations[job.id]):
@@ -370,6 +342,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
 
     if pending:
         from core.print_file_binding import target_printers
+        from core.scheduler_settings import get_skip_offline_hours
         from sqlalchemy.orm import object_session
         from modules.jobs.pinning import BLOCKING, cached_job_issue
         from modules.jobs.scheduler import _printer_authority
@@ -377,6 +350,10 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
         from modules.jobs.scheduler_planning import file_requirements
         from modules.printers.models import Printer
         from modules.printers.services import dispatch_refusal, dispatch_type_refusal
+
+        @cache
+        def offline_hours():
+            return get_skip_offline_hours(db)
 
         printers = active_printers
         if printers is None:

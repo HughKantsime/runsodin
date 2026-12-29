@@ -184,7 +184,18 @@ class TestLongOffline:
         online(fleet, 10)
         assert reasons(fleet, JOBS_ONLY) == {901: {'code': 'printer_reserved'}, 902: {'code': 'printer_reserved'}}
 
-    def test_pin_skipped_before_circuit_limit(self, fleet, monkeypatch):
+    def test_pin_missing_tag_precedes_long_offline(self, fleet):
+        add_job(fleet, 901, 'pending', target_type='specific', target_filter='9',
+                required_tags='["enclosed"]', hold=False, is_locked=False)
+        assert reasons(fleet)[901] == {'code': 'no_printer_can_run_it',
+                                       'detail': 'the pinned printer does not have the tag "enclosed"'}
+
+    def test_inactive_pin_is_left_to_pinned_printer_issue(self, fleet):
+        run(fleet, 'UPDATE printers SET is_active=FALSE WHERE id=9')
+        add_job(fleet, 901, 'pending', target_type='specific', target_filter='9', hold=False, is_locked=False)
+        assert reasons(fleet)[901] is None
+
+    def test_pin_circuit_limit_precedes_long_offline(self, fleet, monkeypatch):
         from modules.jobs import power_circuits
         monkeypatch.setattr(power_circuits, 'enabled', lambda: True)
         run(fleet, "INSERT INTO power_circuits(id,name,limit_watts,created_at,updated_at) "
@@ -192,69 +203,84 @@ class TestLongOffline:
         run(fleet, "INSERT INTO power_circuit_printers(printer_id,circuit_id,print_watts) VALUES(9,1,400),(10,1,400)")
         add_job(fleet, 901, 'pending', target_type='specific', target_filter='9', hold=False, is_locked=False)
         add_job(fleet, 902, 'printing', printer_id=10, hold=False, is_locked=False)
-        assert reasons(fleet)[901] == self.offline
-        assert reasons(fleet, JOBS_ONLY)[901] == self.offline
         limited = {'code': 'circuit_limit', 'circuit_name': 'East'}
+        assert reasons(fleet)[901] == limited
+        assert reasons(fleet, JOBS_ONLY)[901] == {'code': 'circuit_limit'}
         run(fleet, "UPDATE printers SET plug_type='tasmota', plug_auto_on=TRUE WHERE id=9")
         assert reasons(fleet)[901] == limited
         run(fleet, "UPDATE printers SET plug_auto_on=FALSE WHERE id=9")
         online(fleet, 9)
         assert reasons(fleet)[901] == limited
 
-    def test_destinations_checked_together_before_old_refusals(self, fleet):
-        from modules.jobs.models import Job
+    @staticmethod
+    def reads_before_offline_check(fleet, jobs, actor, now=None):
+        from core.scheduler_settings import SKIP_OFFLINE_KEY
         from modules.jobs.waiting_reason import add_waiting_reasons
+        statements = []
+
+        def capture(_conn, _cursor, statement, parameters, *_):
+            if 'system_config' in statement:
+                values = parameters.values() if isinstance(parameters, dict) else parameters
+                assert SKIP_OFFLINE_KEY not in values
+            statements.append(statement)
+
+        event.listen(fleet.get_bind(), 'before_cursor_execute', capture)
+        try:
+            add_waiting_reasons(fleet, jobs, actor, now=now)
+        finally:
+            event.remove(fleet.get_bind(), 'before_cursor_execute', capture)
+        return len(statements)
+
+    def test_old_refusals_precede_long_offline_without_destination_reads(self, fleet):
+        from modules.jobs.models import Job
         add_job(fleet, 901, 'pending', target_type='specific', target_filter='9', hold=False, is_locked=False)
         add_job(fleet, 902, 'pending', printer_id=10, hold=False, is_locked=False)
         refuse(fleet, 901, 'MATERIAL_MISMATCH')
         refuse(fleet, 902, 'MATERIAL_MISMATCH', printer_id=10)
         jobs = fleet.query(Job).filter(Job.id.in_([901, 902])).all()
-        reads = []
+        # Only the latest refusal query, with no destination or settings lookup.
+        assert self.reads_before_offline_check(fleet, jobs, JOBS_ONLY) == 1
+        assert [job.waiting_reason for job in jobs] == [{'code': 'dispatch_refused'}] * 2
 
-        def capture(_conn, _cursor, statement, *_):
-            if 'FROM printers' in statement:
-                reads.append(statement)
-
-        event.listen(fleet.get_bind(), 'before_cursor_execute', capture)
-        try:
-            add_waiting_reasons(fleet, jobs, JOBS_ONLY)
-        finally:
-            event.remove(fleet.get_bind(), 'before_cursor_execute', capture)
-        assert [job.waiting_reason for job in jobs] == [self.offline, self.offline]
-        assert len(reads) == 1
-
-    @pytest.mark.parametrize('limit', [0, 72])
-    def test_reserved_pin_skips_material_setup(self, fleet, monkeypatch, limit):
+    @pytest.mark.parametrize('limit, quiet_zone, clock', [(0, None, '11:00'), (72, 'Asia/Tokyo', '20:00')])
+    def test_reserved_pin_skips_material_setup(self, fleet, monkeypatch, limit, quiet_zone, clock):
         from core import printer_availability, printer_reservations
         from core.scheduler_settings import set_skip_offline_hours
         from modules.jobs import power_circuits
         from modules.jobs.models import Job
-        from modules.jobs.waiting_reason import add_waiting_reasons
         monkeypatch.setattr(printer_reservations, 'mode', lambda: 'all')
         monkeypatch.setattr(printer_availability, 'enabled', lambda: False)
         monkeypatch.setattr(power_circuits, 'enabled', lambda: False)
         set_skip_offline_hours(fleet, limit)
-        now = utcnow().replace(tzinfo=None)
+        now = utcnow().replace(tzinfo=None, hour=10, minute=0)
+        run(fleet, "DELETE FROM system_config WHERE key IN ('farm_timezone','scheduler_blackout')")
+        monkeypatch.setenv('TZ', 'UTC')
+        if quiet_zone:
+            run(fleet, "INSERT INTO system_config(key,value) VALUES('scheduler_blackout',:value)",
+                value=json.dumps({'timezone': quiet_zone}))
         run(fleet, "INSERT INTO printer_reservations(printer_id,starts_at,ends_at,note,created_at) "
                    "VALUES(9,:start,:end,'',:start)", start=now - timedelta(hours=1), end=now + timedelta(hours=1))
         add_job(fleet, 901, 'pending', target_type='specific', target_filter='9', hold=False, is_locked=False)
         job = fleet.get(Job, 901)
-        statements = []
+        # Refusals, reservations, print timing, farm zone.
+        assert self.reads_before_offline_check(fleet, [job], OPERATOR, now=now) == 4
+        assert job.waiting_reason['code'] == 'printer_reserved'
+        assert job.waiting_reason['detail'] == f'Printer reserved until {clock}'
 
-        def capture(_conn, _cursor, statement, *_):
-            statements.append(statement)
-
-        event.listen(fleet.get_bind(), 'before_cursor_execute', capture)
-        try:
-            add_waiting_reasons(fleet, [job], OPERATOR, now=now)
-        finally:
-            event.remove(fleet.get_bind(), 'before_cursor_execute', capture)
-        if limit:
-            assert job.waiting_reason == self.offline
-        else:
-            assert job.waiting_reason['code'] == 'printer_reserved'
-        # Refusals, reservations, print timing, settings. Only an enabled limit needs the destination.
-        assert len(statements) == (5 if limit else 4)
+    def test_limit_off_no_extra_reads_for_ineligible_pin_or_scheduled_job(self, fleet):
+        from core.scheduler_settings import set_skip_offline_hours
+        from modules.jobs.models import Job
+        set_skip_offline_hours(fleet, 0)
+        add_job(fleet, 901, 'pending', target_type='specific', target_filter='9',
+                required_tags='["missing"]', hold=False, is_locked=False)
+        add_job(fleet, 902, 'scheduled', printer_id=9, hold=False, is_locked=False)
+        pending, scheduled = fleet.get(Job, 901), fleet.get(Job, 902)
+        # Refusals and assigned printer for scheduled. For pending, refusals, active
+        # printers, three material reads and the pin status.
+        assert self.reads_before_offline_check(fleet, [scheduled], OPERATOR) == 2
+        assert self.reads_before_offline_check(fleet, [pending], OPERATOR) == 6
+        assert scheduled.waiting_reason['code'] == 'printer_offline'
+        assert pending.waiting_reason['code'] == 'no_printer_can_run_it'
 
     def test_setting_read_once_only_when_eligible(self, fleet):
         from core.scheduler_settings import SKIP_OFFLINE_KEY
