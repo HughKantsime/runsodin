@@ -1,12 +1,13 @@
 """Compare each refusal to the source-pinned operation, then exercise the writer."""
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from traceback import extract_tb
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select, text
 
 from core import timelapse_frame_retirement as current
-from core.timelapse_publication_bulk import operations
+from core.timelapse_publication_bulk import keyed_rows, operations
 from core.timelapse_publication_schema import facts, publications
 from core.timelapse_publication_validation import operation
 from modules.archives import timelapse_frame_publication as journal, timelapse_refusals
@@ -33,23 +34,56 @@ def ordered(db):
         publications.c.kind, publications.c.frame_number)).mappings()]
 
 
-def agree(db, rows, line=None, case='valid'):
-    def single():
-        for row in rows:
-            operation(db, row)
+def test_keyed_rows_names_requested_keys(native_engine):
+    history(native_engine, 'complete')
+    key = publications.c.operation_id
+    with native_engine.connect() as db, patch.object(db, 'execute', wraps=db.execute) as execute:
+        assert list(keyed_rows(db, select(key), key, ['frame-op', 'missing'])) == [
+            ('frame-op', {'operation_id': 'frame-op'})]
+        query = execute.call_args.args[0]
+        sql = ' '.join(str(query.compile(dialect=db.dialect)).split())
+        assert 'requested(lookup_key) AS (VALUES ' in sql
+        assert 'JOIN requested ON timelapse_publications.operation_id = requested.lookup_key' in sql
+        assert 'column1' not in sql and 'JOIN (VALUES' not in sql
 
-    if line is None:
-        single()
-        operations(db, rows)
-        return
-    with pytest.raises(Exception) as reference:
-        single()
-    error = reference.value
-    # Check that the mutation actually reached the intended pinned refusal.
-    if line:
-        assert line in [f.lineno for f in extract_tb(error.__traceback__)
-                        if f.filename.endswith('timelapse_publication_validation.py')], case
-    assert verdict(lambda: operations(db, rows)) == (type(error), str(error)), case
+
+def test_keyed_rows_across_three_chunks(native_engine):
+    history(native_engine, 'complete')
+    key = publications.c.operation_id
+    with native_engine.begin() as db:
+        generate_frames(db, 1001)
+        ids = list(db.scalars(select(key)))
+        assert len(set(ids)) == 1001
+        with statements(native_engine) as count:
+            found = Counter((requested, row['operation_id'])
+                            for requested, row in keyed_rows(db, select(key), key, ids + ids[:1]))
+        assert count[0] == 3
+        assert found == Counter((identifier, identifier) for identifier in ids)
+
+
+def agree(db, rows, line=None, case='valid', *, modes=(False, True)):
+    def single(validate):
+        for row in rows:
+            validate(db, row)
+
+    for retiring in modes:
+        validate = current.operation if retiring else operation
+        if line is None:
+            single(validate)
+            operations(db, rows, retiring=retiring)
+            continue
+        with pytest.raises(Exception) as reference:
+            single(validate)
+        error = reference.value
+        # The current validator replaces only the pinned bind() check.
+        trace = extract_tb(error.__traceback__)
+        if retiring and line == 101:
+            assert any(f.filename.endswith('timelapse_frame_retirement.py') and f.name == 'bind'
+                       for f in trace), case
+        elif line:
+            assert line in [f.lineno for f in trace
+                            if f.filename.endswith('timelapse_publication_validation.py')], case
+        assert verdict(lambda: operations(db, rows, retiring=retiring)) == (type(error), str(error)), (case, retiring)
 
 
 # Numbers identify actual refusal sites in the released, checksum-pinned 019.
@@ -122,6 +156,16 @@ def test_frame_agreement(native_engine):
                     agree(db, bad[::-1], 112)
                     agree(db, [bad[1]] * 500 + [bad[-1], bad[0]], 112)
                 recording.rollback()
+
+
+def test_frame_agreement_on_frame_501(native_engine):
+    history(native_engine, 'complete')
+    with native_engine.begin() as db:
+        generate_frames(db, 501)
+        rows = ordered(db)
+        assert len(rows) == 501 and rows[-1]['frame_number'] == 501
+        damage(db, targeted(fact('output', 'byte_count=7'), rows[-1]['operation_id']))
+        agree(db, rows, 198)
 
 
 def test_shared_authority_agreement(native_engine):
@@ -249,6 +293,8 @@ def test_current_binding_accepts_retiring(frame_writer, review_db):
     db = review_db
     db.execute(text("UPDATE timelapse_frame_namespaces SET phase='retiring'"))
     rows = ordered(db)
-    agree(db, rows, 101)
+    agree(db, rows, 101, modes=(False,))
     current.operation(db, rows[0])
     operations(db, rows, retiring=True)
+    db.execute(facts.update().where(facts.c.role == 'output').values(byte_count=facts.c.byte_count + 1))
+    agree(db, rows, 198, modes=(True,))

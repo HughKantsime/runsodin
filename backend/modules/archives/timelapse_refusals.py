@@ -25,7 +25,7 @@ def warn_refusal(timelapse_id, reason, *, action="encode"):
             now = monotonic()
             while _recent and next(iter(_recent.values())) <= now - _DAY:
                 _recent.popitem(last=False)
-            key = (timelapse_id, reason)
+            key = (timelapse_id, action, reason)
             if key in _recent:
                 return
             _recent[key] = now

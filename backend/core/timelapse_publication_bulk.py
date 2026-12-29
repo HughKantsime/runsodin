@@ -2,7 +2,7 @@
 from collections import defaultdict
 from functools import cache
 
-from sqlalchemy import String, column, select, values
+from sqlalchemy import String, select, text
 
 from core import timelapse_publication_validation as proof
 from core.timelapse_frame_retirement import _extend
@@ -22,10 +22,14 @@ def keyed_rows(db, statement, key, identifiers):
     """Keep the requested spelling even if an adopted lookup column folds case."""
     identifiers = list(dict.fromkeys(identifiers))
     for start in range(0, len(identifiers), 500):
-        # Both engines name the first unnamed VALUES column column1.
-        requested = values(column('column1', String)).data([(i,) for i in identifiers[start:start + 500]])
-        query = statement.add_columns(requested.c.column1.label('requested')).join_from(
-            key.table, requested, key == requested.c.column1)
+        # SQLAlchemy 2.0.36 lacks Values.cte(). recursive=True emits the
+        # explicit column list on both engines, even for a nonrecursive CTE.
+        params = {f'k{n}': value for n, value in enumerate(identifiers[start:start + 500])}
+        slots = ', '.join(f'(:{name})' for name in params)
+        requested = (text('VALUES ' + slots).bindparams(**params)
+                     .columns(lookup_key=String).cte('requested', recursive=True))
+        query = statement.add_columns(requested.c.lookup_key.label('requested')).join_from(
+            key.table, requested, key == requested.c.lookup_key)
         with db.execute(query) as result:
             names = tuple(result.keys())
             for row in result:
