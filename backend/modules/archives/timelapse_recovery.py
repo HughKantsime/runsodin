@@ -305,6 +305,7 @@ def _recover_one(sessions, root, identifier):
             except MediaGuardUnavailable:
                 raise
             except Exception:
+                journal.log_timeout(None)
                 # Abandonment reloads the current phase and checks ownership afresh.
                 guard.assert_root_identity(identity)
         with sessions() as db:

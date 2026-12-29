@@ -45,6 +45,7 @@ def timing(caplog, *, resumed):
     line, = [m for m in caplog.messages if m.startswith('Timelapse encode seconds')]
     fields = 'wait post removal' if resumed else 'plan codec wait post removal'
     pattern = ''.join(rf' {key}=[0-9]+\.[0-9]{{3}}' for key in fields.split())
+    pattern += r' frames=[0-9]+ limit=[0-9]+\.[0-9]'
     assert re.fullmatch(f'Timelapse encode seconds resumed={int(resumed)}' + pattern, line)
     return float(line.split(' wait=')[1].split()[0])
 
@@ -78,7 +79,8 @@ def synthetic_worker(monkeypatch, root, during_run):
             os.write(self.result, (json.dumps(result) + '\n').encode())
             return GroupLaunch(True, True, 'synthetic')
 
-        def wait_worker(self, deadline):
+        def wait_worker(self, deadline, *, max_wait_seconds):
+            assert max_wait_seconds == 14400
             assert timelapse_media_worker.read_message(self.reader, deadline, 65536) == self.manifest
             completion = during_run(self.copies[0], deadline)
             return completion if completion is not None else GroupCompletion(True, 'synthetic')
@@ -487,3 +489,29 @@ def test_failed_guard_entry_releases_flock(tmp_path, acquire):
     path.chmod(0o600)
     with acquire(tmp_path, 1):
         pass
+
+
+@pytest.mark.parametrize('elapsed, reason, limit', [
+    (292, 'worker_result_unconfirmed', 291),
+    (302, 'worker_result_unconfirmed', 301),
+    (302, 'media_guard_lost_after_run', 301),
+])
+def test_encode_timeout_diagnostic(encoder, monkeypatch, caplog, elapsed, reason, limit):
+    from types import SimpleNamespace
+    _, tid, root, *_ = encoder
+    now = time.monotonic()
+
+    def finish(fd, deadline):
+        nonlocal now
+        now += elapsed
+        if reason == 'worker_result_unconfirmed':
+            raise ValueError('Media result absent')
+
+    monkeypatch.setattr(timelapse_encode, 'time', SimpleNamespace(monotonic=lambda: now))
+    synthetic_worker(monkeypatch, root, finish)
+    caplog.set_level(logging.INFO, logger='odin.timelapse')
+    assert not encode(encoder)
+    assert caplog.messages == [
+        f'Timelapse {tid} encode stopped at its time limit frames=3 limit={limit}',
+        f'Timelapse {tid} encode refused: {reason}',
+    ]

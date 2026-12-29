@@ -21,7 +21,7 @@ from core.timelapse_recipes import make_recipe,recipe_from_row
 from core.timelapse_rename import rename_noreplace
 from core.media_process_capability import MediaEncodeCapability,worker_command,complete_media_transport
 from core.sender_process_group import OwnedSenderGroup,OwnedGroupStartupError
-from core.timelapse_media_worker import file_facts,FILE_KEYS
+from core.timelapse_media_worker import file_facts,FILE_KEYS,parent_budget_seconds,worker_budget_seconds
 from core.audit import log_audit
 from core.base import JobStatus
 from core.db_compat import sql
@@ -61,8 +61,23 @@ class EncodeJournal(FrameJournal):
     def __init__(self,*,job_id,work_guard=None,unlocked=None,**kwargs):
         super().__init__(authority=self._authority,**kwargs)
         self.job_id=job_id;self.work_guard=work_guard;self.unlocked=unlocked
-        self.started=time.monotonic();self.deadline=self.started+300
+        self.started=time.monotonic();self.frame_count=0
+        self.deadline=self.started+parent_budget_seconds(0)
         self.plan_seconds=None;self.codec_seconds=None;self.wait_seconds=0.;self.post_start=self.started
+
+    def _budget_sources(self,count):
+        self.frame_count=count
+        self.deadline=max(self.deadline,self.started+parent_budget_seconds(count))
+
+    def log_timeout(self,reason):
+        if time.monotonic()>=self.deadline:
+            limit=self.deadline-self.started
+        elif (reason=='worker_result_unconfirmed' and self.codec_seconds is not None
+              and self.codec_seconds>=worker_budget_seconds(self.frame_count)):
+            limit=worker_budget_seconds(self.frame_count)
+        else:
+            return
+        log.info('Timelapse %s encode stopped at its time limit frames=%d limit=%d',self.tid,self.frame_count,limit)
 
     def _authority(self,db,*,allow_ended=True,op=None,completed=False):
         for table,identifier in (('jobs',self.job_id),('printers',self.pid),('timelapses',self.tid)):
@@ -144,6 +159,7 @@ class EncodeJournal(FrameJournal):
                 value=dict(db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one())
                 value['ctime_ns']=row['published_ctime_ns'];saved.append((row,value))
         if len(saved)>MAX_OBJECTS:_refuse('inventory_limit')
+        self._budget_sources(len(saved))
         total=0;manifest=[];source_facts=[]
         for row,expected in saved:
             name='frame_'+str(row['frame_number']).zfill(6)+'.jpg'
@@ -395,6 +411,7 @@ class EncodeJournal(FrameJournal):
 
     def resume(self,identifier,*,recovery_pause=None):
         row,saved=self.load(identifier)
+        self._budget_sources(sum(value['role']=='source' for value in saved))
         device=next(r['device'] for r in saved if r['role']=='root')
         if row['phase']=='complete':
             with self.sessions() as db:
@@ -456,11 +473,12 @@ class EncodeJournal(FrameJournal):
                 remove_frames(self,identifier,namespace)
                 removal=time.monotonic()-completed
                 if self.codec_seconds is None:
-                    log.info('Timelapse encode seconds resumed=1 wait=%.3f post=%.3f removal=%.3f',
-                             self.wait_seconds,completed-self.post_start,removal)
+                    log.info('Timelapse encode seconds resumed=1 wait=%.3f post=%.3f removal=%.3f frames=%d limit=%.1f',
+                             self.wait_seconds,completed-self.post_start,removal,self.frame_count,self.deadline-self.started)
                 else:
-                    log.info('Timelapse encode seconds resumed=0 plan=%.3f codec=%.3f wait=%.3f post=%.3f removal=%.3f',
-                             self.plan_seconds,self.codec_seconds,self.wait_seconds,completed-self.post_start,removal)
+                    log.info('Timelapse encode seconds resumed=0 plan=%.3f codec=%.3f wait=%.3f post=%.3f removal=%.3f frames=%d limit=%.1f',
+                             self.plan_seconds,self.codec_seconds,self.wait_seconds,completed-self.post_start,removal,
+                             self.frame_count,self.deadline-self.started)
                 return True
             _refuse('publication_mismatch')
         finally:
@@ -473,6 +491,7 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
     if type(nonce) is not str or re.fullmatch('[0-9a-f]{32}',nonce) is None or any(type(value) is not int or value<=0 for value in (timelapse_id,printer_id,job_id)):
         warn_refusal(timelapse_id if type(timelapse_id) is int else None, 'ticket_invalid')
         return False
+    journal=None
     try:
         try:
             work=enter_work(root,timelapse_id,create_wait=10)
@@ -566,5 +585,6 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         reason = 'database_unavailable'
     except Exception:
         reason = 'encode_unconfirmed'
+    if journal is not None:journal.log_timeout(reason)
     warn_refusal(timelapse_id, reason)
     return False
