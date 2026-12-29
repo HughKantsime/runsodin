@@ -8,8 +8,6 @@ daemons, with no policy query.
 """
 import os
 import socket
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -20,6 +18,7 @@ from sqlalchemy import event, text
 from core import license_lock as policy
 from core import license_monitor
 from core.license_monitor import MonitorLicense, Retirement
+from tests.support.monitor_child import MonitorChild
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
 from tests.test_contracts.test_license_policy_b1 import policy_db, pick  # noqa: F401
 from tests.test_contracts.test_license_lock_b2b_exempt_attempt import _attempt, _telemetry
@@ -359,11 +358,10 @@ class _Peer:
             conn.close()
 
 
-class _Child:
+class _Child(MonitorChild):
     def __init__(self, tmp_path, db, mode, *, rollout=True, unreadable=False, tag='a', die=None):
         import license_manager
         self.log, self.flag = tmp_path / f'{tag}.log', tmp_path / f'{tag}.flag'
-        self.out = open(tmp_path / f'{tag}.out', 'w')
         if unreadable:
             self.flag.write_text('x')
         self.peer = _Peer()
@@ -374,8 +372,7 @@ class _Child:
                    B2C_PEER_PORT=str(self.peer.port), B2C_DIE=str(die or ''))
         if not rollout:
             env.pop('ODIN_LICENSE_FLEET_LOCK_ENABLED', None)
-        self.proc = subprocess.Popen([sys.executable, str(CHILD)], env=env, cwd=str(ROOT / 'backend'),
-                                     stdout=self.out, stderr=subprocess.STDOUT)
+        super().__init__(CHILD, env, tmp_path / f'{tag}.out')
 
     def lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -383,19 +380,8 @@ class _Child:
     def events(self):
         return [line.split(' ', 1)[1] for line in self.lines()]
 
-    def output(self):
-        self.out.flush()
-        return Path(self.out.name).read_text()[-3000:]
-
     def wait_for(self, text, seconds):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if text in self.events():
-                return True
-            if self.proc.poll() is not None:
-                return False
-            time.sleep(0.05)
-        return False
+        return super().wait_for(lambda: text in self.events(), seconds)
 
     def wait_exit(self, seconds):
         """(exit code, seconds waited) or (None, seconds) if still running."""
@@ -409,10 +395,7 @@ class _Child:
         return None, time.monotonic() - started
 
     def close(self):
-        if self.proc.poll() is None:
-            self.proc.kill()
-            self.proc.wait(10)
-        self.out.close()
+        super().close()
         self.peer.close()
 
 
