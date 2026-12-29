@@ -363,17 +363,22 @@ def run_legacy(load_inventory, factory, label, stop_event, log=None):
         for inventory in printer_inventories(load_inventory, stop_event, log, initial={}):
             if stop_event.is_set():
                 return
+            changed = False
             for pid, (fingerprint, thread) in sessions.items():
-                # A transport may still be open. Returning lets supervisord restart
-                # this whole printer type, briefly reconnecting all its printers and
-                # resetting in-memory tracking. A rename alone keeps the fingerprint.
-                if pid not in inventory or inventory[pid][0] != fingerprint:
-                    log.info('%s monitor: printer list changed. Reconnecting printers.', label)
-                    return
+                # Name every ended session before any return, so the log says which printer it was.
                 if pid not in ended and not thread.is_alive():
                     ended.add(pid)
                     log.warning('%s monitor: session for printer %s ended unexpectedly.', label, pid)
+                if pid not in inventory or inventory[pid][0] != fingerprint:
+                    changed = True
+            # A transport may still be open. Returning lets supervisord restart
+            # this whole printer type, briefly reconnecting all its printers and
+            # resetting in-memory tracking. A rename alone keeps the fingerprint.
+            if changed:
+                log.info('%s monitor: printer list changed. Reconnecting printers.', label)
+                return
             if ended and time.monotonic() >= restart_after:
+                log.info('%s monitor: reconnecting printers after an ended session.', label)
                 return
             for pid, (fingerprint, args) in inventory.items():
                 if stop_event.is_set():

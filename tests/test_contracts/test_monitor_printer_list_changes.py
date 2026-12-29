@@ -116,7 +116,8 @@ def test_follow_printer_list(review_db, monkeypatch, caplog, case):
     for thread in sessions.values():
         thread.stop.assert_called_once_with()
     messages = [r.message for r in caplog.records if r.name == log.name]
-    assert sum('OctoPrint' in m for m in messages) == int(restarting)
+    # An ended session logs two lines: the warning naming the printer, then the reason for the restart.
+    assert sum('OctoPrint' in m for m in messages) == int(restarting) + int(case.startswith('dead'))
     assert sum('Could not read' in m for m in messages) == int(case.endswith('error'))
     assert all('.invalid' not in m and 'private detail' not in m for m in messages)
 
@@ -156,6 +157,50 @@ def test_dead_session_restart_limit(monkeypatch, caplog, change):
         session.stop.assert_called_once_with()
     warning, = [r.message for r in caplog.records if r.name == log.name and r.levelno == logging.WARNING]
     assert 'Example' in warning and '41' in warning
+
+
+def test_ended_session_is_named_even_when_the_list_changes_in_the_same_cycle(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    stop = threading.Event()
+    inventory = {41: ('a', ()), 42: ('b', ())}
+    sessions = {pid: Mock() for pid in (41, 42)}
+
+    def wait(seconds):
+        inventory[41] = ('changed', ())  # 41 is checked first; 42 ended in the same cycle
+        sessions[42].is_alive.return_value = False
+        return False
+
+    monkeypatch.setattr(stop, 'wait', wait)
+    log = logging.getLogger(__name__)
+    license_monitor.run_legacy(inventory.copy, sessions.__getitem__, 'Example', stop, log)
+    for session in sessions.values():
+        session.stop.assert_called_once_with()
+    mine = [r for r in caplog.records if r.name == log.name]
+    warning, = [r.message for r in mine if r.levelno == logging.WARNING]
+    assert 'Example' in warning and '42' in warning
+    assert any('printer list changed' in r.message for r in mine if r.levelno == logging.INFO)
+
+
+def test_restart_after_an_ended_session_says_why(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    now = 100
+    clock = Mock()
+    clock.monotonic.side_effect = lambda: now
+    monkeypatch.setattr(license_monitor, 'time', clock)
+    stop = threading.Event()
+    sessions = {41: Mock(), 42: Mock()}
+
+    def wait(seconds):
+        nonlocal now
+        sessions[41].is_alive.return_value = False
+        now += 60
+        return False
+
+    monkeypatch.setattr(stop, 'wait', wait)
+    log = logging.getLogger(__name__)
+    license_monitor.run_legacy(lambda: {41: ('a', ()), 42: ('b', ())}, sessions.__getitem__, 'Example', stop, log)
+    reasons = [r.message for r in caplog.records if r.name == log.name and r.levelno == logging.INFO]
+    assert any('Example' in m and 'ended session' in m for m in reasons), reasons
 
 
 @pytest.mark.parametrize('stop_during_retry', [False, True])
