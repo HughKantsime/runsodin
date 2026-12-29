@@ -6024,6 +6024,7 @@
   "logViewer.warning": "警告",
   "logViewer.error": "エラー",
   "logViewer.backend": "バックエンド",
+  "logViewer.database_guardian": "データベース監視",
   "logViewer.timelapse": "タイムラプス",
   "logViewer.reports": "レポート",
   "logViewer.failed_to_load_logs_error": "ログを読み込めませんでした（{error}）",

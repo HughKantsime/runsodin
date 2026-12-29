@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import LogViewer from './LogViewer'
+import sources from '../../../../tests/fixtures/log_sources.json'
 const logs = vi.hoisted(() => ({ get: vi.fn(), streamUrl: vi.fn() }))
 vi.mock('../../api', () => ({ adminLogs: logs }))
 class TestEventSource {
@@ -69,11 +70,12 @@ test('F16-16.8-06 failed static fetch displays failure', async () => {
   render(<LogViewer />)
   expect(await screen.findByText(/^Failed to load logs/)).toBeInTheDocument()
 })
-// Regression assertions retain advertised behavior and the existing Reports source.
-test('F16-16.8-02 exposes all nine advertised sources including supervisord', async () => {
+test('F16-16.8-02 offers exactly the API log sources in picker order', async () => {
   await mount()
-  expect(screen.getAllByRole('option').map(o => (o as HTMLOptionElement).value).sort()).toEqual(
-    ['backend', 'mqtt', 'moonraker', 'prusalink', 'elegoo', 'anycubic_lan', 'go2rtc', 'supervisord', 'timelapse', 'vision', 'reports'].sort())
+  const picker = screen.getByRole('combobox', { name: 'Log source' }) as HTMLSelectElement
+  expect(Array.from(picker.options, option => option.value)).toEqual(Object.keys(sources))
+  expect(screen.getByRole('option', { name: 'Database guardian' })).toHaveValue('db_guardian')
+  expect(screen.getByRole('option', { name: 'Elegoo Centauri Carbon 2 (Experimental)' })).toHaveValue('elegoo_cc2')
 })
 test('F16-16.8-04 search highlights matching keyword in returned lines', async () => {
   const view = await mount()

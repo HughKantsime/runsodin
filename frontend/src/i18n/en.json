@@ -6024,6 +6024,7 @@
   "logViewer.warning": "WARNING",
   "logViewer.error": "ERROR",
   "logViewer.backend": "Backend",
+  "logViewer.database_guardian": "Database guardian",
   "logViewer.timelapse": "Timelapse",
   "logViewer.reports": "Reports",
   "logViewer.failed_to_load_logs_error": "Failed to load logs: {error}",

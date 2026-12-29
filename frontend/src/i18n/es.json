@@ -6024,6 +6024,7 @@
   "logViewer.warning": "Aviso",
   "logViewer.error": "Error",
   "logViewer.backend": "Servidor",
+  "logViewer.database_guardian": "Guardián de la base de datos",
   "logViewer.timelapse": "Timelapse",
   "logViewer.reports": "Informes",
   "logViewer.failed_to_load_logs_error": "No se pudieron cargar los registros: {error}",
