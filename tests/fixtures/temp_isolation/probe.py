@@ -21,5 +21,20 @@ def test_temp(tmp_path):
     elif role == "pass":
         assert "PYTEST_DEBUG_TEMPROOT" not in os.environ
         assert Path(os.environ["TMPDIR"]).resolve() == base.parent
-    elif role == "fail":
+    elif role in ("fail", "used"):
         pytest.fail("intentional probe failure")
+    elif role == "locked":
+        locked = base / "locked"
+        locked.mkdir()
+        (locked / "child").mkdir()
+        locked.chmod(0)
+        if os.access(locked, os.R_OK):
+            # Privileged runners can bypass chmod. Reproduce rm_rf's warning
+            # in this child process even when permissions cannot block it.
+            import warnings
+            import _pytest_temp
+
+            def warn_on_removal(path):
+                warnings.warn(pytest.PytestWarning(f"Cannot remove {path}"))
+
+            _pytest_temp.rm_rf = warn_on_removal
