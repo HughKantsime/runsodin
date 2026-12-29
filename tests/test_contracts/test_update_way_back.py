@@ -25,8 +25,23 @@ DOCKER = r"""#!/bin/bash
 set -eu
 echo "$* image=${ODIN_IMAGE:-}" >> calls
 read -r state image < container
+delay_step() {
+    if [[ "$SAMPLE" = signal-"$1"-* ]]; then
+        /bin/sleep 0.05
+        kill -"${SAMPLE##*-}" "$SAMPLE_UPDATER" "$$"
+        /bin/sleep 0.05
+        echo "finished $1" >> calls
+    fi
+}
 case "$1" in
     ps)
+        if [ "$2" = -aq ]; then
+            [[ "$*" = *"label=com.docker.compose.project=sample"* ]] || exit 2
+            if [[ "$SAMPLE" = renamed ||
+                  ( "$SAMPLE" = one-off && "$*" != *"label=com.docker.compose.oneoff=False"* ) ||
+                  ( "$SAMPLE" = other && "$*" != *"label=com.docker.compose.service=odin"* ) ]]; then echo value; fi
+            exit 0
+        fi
         if [ "$state" != absent ] && { [ "$2" = -a ] || [ "$state" = running ]; }; then echo sample; fi ;;
     inspect)
         if [ "$3" = '--format={{index .Config.Labels "org.opencontainers.image.version"}}' ]; then
@@ -43,6 +58,7 @@ case "$1" in
                     sqlite:///*) printf '%s|\n' "${SAMPLE_DATABASE_URL#sqlite:///}" ;;
                     postgresql:*|postgres:*) echo postgresql ;;
                 esac ;;
+            '{{.Id}}') cat container-id ;;
             '{{.Config.Image}}') echo sample:latest ;;
             '{{.Image}}') echo "$image" ;;
             '{{.State.Running}}') if [ "$state" = running ]; then echo true; else echo false; fi ;;
@@ -63,20 +79,27 @@ case "$1" in
     pull) ;;
     stop)
         [ "$state" != absent ] && [ "$SAMPLE" != stop ] || exit 1
+        delay_step stop
         echo "stopped $image" > container ;;
     start)
         [ "$state" != absent ] && [ "$SAMPLE" != start-fails ] || exit 1
         echo "running $image" > container ;;
-    wait) echo 0 ;;
+    rm) [ "$2" = -f ] ;;
     run)
         while [ "$1" != "$SAMPLE_ID" ]; do shift; done
         shift
         if [ "$2" != present ] && [ "$state" != stopped ]; then exit 1; fi
         if [ "$SAMPLE" = helper ]; then exit 1; fi
-        if [[ "$SAMPLE" == signal-* && ( "$2" = backup || "$2" = restore ) ]]; then
-            kill -"${SAMPLE#signal-}" "$PPID"
-        elif [[ "$SAMPLE" = interrupt-start-fails && "$2" = restore ]]; then
-            kill -TERM "$PPID"
+        delay_step "$2"
+        if [[ "$2" = undo && "$SAMPLE" = undo-fails ]]; then
+            exec python3 -c 'import pathlib, sys
+rename = pathlib.Path.rename
+def fault(path, target):
+    if path.name.endswith("-wal"):
+        raise OSError(5, "sample undo failed")
+    rename(path, target)
+pathlib.Path.rename = fault
+exec(sys.stdin.read())' "${@:2}"
         fi
         if [[ "$2" = restore && ( "$SAMPLE" = killed* || "$SAMPLE" = part ) ]]; then
             exec python3 -c 'import os, pathlib, sys
@@ -85,12 +108,9 @@ def fault(path, target):
     if path.name == "odin.db.part":
         raise OSError(5, "sample rename failed")
     rename(path, target)
-    if os.environ["SAMPLE"] == "killed-first":
-        os._exit(1)
-    if path.name == "odin.db" and os.environ["SAMPLE"].startswith("killed"):
-        if os.environ["SAMPLE"] == "killed-interrupt":
-            import signal
-            os.kill(os.getppid(), signal.SIGTERM)
+    if os.environ["SAMPLE"] == "killed-first" or (
+        os.environ["SAMPLE"] == "killed-wal" and path.name == "odin.db-wal"
+    ):
         os._exit(1)
 pathlib.Path.rename = fault
 exec(sys.stdin.read())' "${@:2}"
@@ -108,20 +128,39 @@ exec(sys.stdin.read())' "${@:2}"
         if [ "$2" = version ]; then exit 0; fi
         case "$*" in
             *" ps -aq")
-                if [ "$SAMPLE" = renamed ]; then echo value; fi
+                if [[ "$SAMPLE" = renamed || "$SAMPLE" = one-off || "$SAMPLE" = other ]]; then echo value; fi
                 exit 0 ;;
-            *" up -d") ;;
+            *" up --no-start")
+                [ "$state" = absent ] || exit 1
+                echo "stopped $ODIN_IMAGE" > container
+                echo created > container-id
+                exit 0 ;;
+            *" up -d") delay_step compose ;;
             *) exit 2 ;;
         esac
-        case "$SAMPLE" in
-            restart) echo "absent -" > container; exit 1 ;;
-            replaced) echo "stopped $SAMPLE_NEW_ID" > container; exit 1 ;;
-            running) echo "running $image" > container; echo "sample compose error" >&2; exit 1 ;;
-            unchanged|start-fails|interrupt-start-fails) echo "sample compose error" >&2; exit 1 ;;
-        esac
+        if [ "${ODIN_IMAGE:-}" != "$SAMPLE_NEW_ID" ]; then
+            case "$SAMPLE" in
+                restart) echo "absent -" > container; exit 1 ;;
+                replaced|replaced-unready) echo replaced > container-id; echo "stopped $SAMPLE_NEW_ID" > container; exit 1 ;;
+                same-image) echo replaced > container-id; echo "stopped $image" > container; exit 1 ;;
+                already-started) echo replaced > container-id; echo "running $SAMPLE_NEW_ID" > container; exit 1 ;;
+                running) echo "running $image" > container; echo "sample compose error" >&2; exit 1 ;;
+                unchanged|start-fails|undo-fails) echo "sample compose error" >&2; exit 1 ;;
+            esac
+        fi
         if [ "${ODIN_IMAGE:-}" = "$SAMPLE_ID" ]; then
+            echo previous > container-id
             echo "running $SAMPLE_ID" > container
+            if [ "$SAMPLE" = partial-start ]; then
+                echo sample > "$ODIN_UPDATE_DATA_DIR/odin.db-wal"
+                exit 1
+            fi
+            if [ "$SAMPLE" = missing-original ]; then
+                mv "$ODIN_UPDATE_DATA_DIR"/pre-update/odin_failed_update_*.db original
+                exit 1
+            fi
         else
+            echo updated > container-id
             echo "running $SAMPLE_NEW_ID" > container
         fi ;;
     *) exit 2 ;;
@@ -133,7 +172,8 @@ class Ready(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        running = self.server.container.read_text().startswith("running ")
+        state = self.server.container.read_text()
+        running = state.startswith("running ") and state.strip() != self.server.unready
         self.wfile.write(json.dumps({"ready": running and self.path == "/health/ready"}).encode())
 
     def log_message(self, *args):
@@ -184,8 +224,9 @@ class Install:
 
     def run(self, *args, code=0, sample="", url=None, path=None, answer=None, close_stderr=False):
         if not self.container.exists():
-            state = "absent" if sample in ("absent", "renamed") else "stopped" if sample == "stopped" else "running"
+            state = "absent" if sample in ("absent", "renamed", "one-off", "other") else "stopped" if sample == "stopped" else "running"
             self.container.write_text(f"{state} {IMAGE_ID}\n")
+            (self.root / "container-id").write_text("original\n")
         if url is not None:
             self.url = url
         url = self.url
@@ -195,7 +236,7 @@ class Install:
             "TMPDIR": str(self.root), "PATH": f"{self.root}:{os.environ['PATH']}", "ODIN_REPO": self.root.as_uri(),
             "ODIN_UPDATE_SOURCE": str(self.source), "ODIN_INSTALL_TEST_MODE": "1",
             "ODIN_CONTAINER_NAME": "sample", "ODIN_COMPOSE_PROJECT": "sample",
-            "ODIN_READINESS_URL": self.ready + ("/value" if sample == "health" else "/health/ready"),
+            "ODIN_READINESS_URL": self.ready + ("/value" if sample in ("health", "replaced-unready") else "/health/ready"),
             "ODIN_UPDATE_DATA_DIR": str(self.data), "SAMPLE_ID": IMAGE_ID, "SAMPLE": sample,
             "SAMPLE_NEW_ID": NEW_ID, "SAMPLE_DATABASE_URL": url, "ODIN_SKIP_IMAGE_PULL": str(int(sample == "candidate")),
         }
@@ -204,7 +245,7 @@ class Install:
         if answer is not None:
             master, slave = pty.openpty()
             os.write(master, answer.encode() + b"\n")
-        command = ["bash", "./update.sh", *args]
+        command = ["bash", "-c", 'export SAMPLE_UPDATER=$$; exec bash ./update.sh "$@"', "sample", *args]
         if close_stderr:
             command = ["bash", "-c", 'exec 2>&-; exec "$@"', "sample", *command]
         try:
@@ -227,6 +268,7 @@ class Install:
 
 @pytest.fixture
 def install(tmp_path, server):
+    server.unready = None
     return Install(tmp_path, server)
 
 
@@ -487,70 +529,69 @@ def test_compose_failure_starts_previous_image(install, sample):
     assert "./update.sh --rollback" not in install.out
 
 
-@pytest.mark.parametrize("sample", ["restart", "replaced", "start-fails"])
+@pytest.mark.parametrize("sample", ["restart", "start-fails"])
 def test_compose_failure_without_recoverable_container(install, sample):
     install.run(sample=sample, code=1)
     assert install.calls.count("start sample") == int(sample == "start-fails")
     assert "./update.sh --rollback" in install.out and "running again" not in install.out
 
 
-@pytest.mark.parametrize("signal,code", [("INT", 130), ("TERM", 143), ("HUP", 129)])
-@pytest.mark.parametrize("restore", [False, True])
-def test_interrupt_waits_and_restarts(install, signal, code, restore):
-    if restore:
+@pytest.mark.parametrize("sample", ["replaced", "same-image", "already-started", "replaced-unready"])
+def test_failed_compose_recovers_replacement_by_container_id(install, sample):
+    install.run(sample=sample, code=1)
+    assert install.calls.count("start sample") == int(sample != "already-started")
+    image = IMAGE_ID if sample == "same-image" else NEW_ID
+    assert install.container.read_text().strip() == f"running {image}"
+    assert "new version was started" in install.out and "previous version is running again" not in install.out
+    assert ("./update.sh --rollback" in install.out) == (sample == "replaced-unready")
+    assert ("O.D.I.N. is healthy" in install.out) == (sample != "replaced-unready")
+
+
+@pytest.mark.parametrize("signal", ["INT", "TERM", "HUP"])
+@pytest.mark.parametrize("rollback,step", [(False, "stop"), (False, "backup"), (False, "compose"),
+                                           (True, "stop"), (True, "restore"), (True, "compose")])
+def test_stop_copy_start_ignores_signals(install, signal, rollback, step):
+    sample = f"signal-{step}-{signal}"
+    if rollback:
         install.run()
         with closing(sqlite3.connect(install.db)) as db, db:
             db.execute("DELETE FROM sample")
-        install.rollback(sample="signal-" + signal, code=code)
+        install.rollback(sample=sample)
+        saved, = install.folder.glob("odin_failed_update_*.db")
+        assert rows(saved) == [] and saved.name in install.out
+        assert f"{COMPOSE} image={IMAGE_ID}" in install.calls
+        assert "Restored v1.0.0" in install.out
     else:
-        install.run(sample="signal-" + signal, code=code)
-    action = "restore" if restore else "backup"
-    name = re.search(r"run .*--name (\S+) .* - " + action, install.calls)[1]
-    if restore:
-        saved = next(install.folder.glob("odin_failed_update_*.db"))
-        assert install.calls.index("wait " + name) < install.calls.index(" - live ") < install.calls.index(COMPOSE)
-        assert f"{COMPOSE} image={IMAGE_ID}" in install.calls and "start sample" not in install.calls
-        assert "O.D.I.N. is healthy" in install.out
-        assert "Rollback completed after the interrupt. v1.0.0 is running" in install.out
-        assert f"Replaced database kept at /data/pre-update/{saved.name}" in install.out
-        assert rows(saved) == []
-    else:
-        assert "start sample" in install.calls and COMPOSE not in install.calls
-        assert install.calls.index("wait " + name) < install.calls.index("start sample")
-        assert "O.D.I.N. was started again" in install.out
-        assert "database was not changed" in install.out
+        install.run(sample=sample, close_stderr=step == "backup" and signal == "HUP")
+        assert "O.D.I.N. updated!" in install.out
+    assert f"finished {step}" in install.calls and "start sample" not in install.calls
+    assert "cannot be interrupted" in install.out and "Interrupted." not in install.out
+    assert "O.D.I.N. is healthy" in install.out
+    assert install.container.read_text().strip() == f"running {IMAGE_ID if rollback else NEW_ID}"
+    assert rows(install.copy) == rows(install.db) == [("sample",)]
+
+
+def assert_helper_removed(calls, action):
+    name = re.search(r"run .*--name (\S+) .* - " + action, calls)[1]
+    removed = calls.index("rm -f " + name)
+    helper = calls.index(f" - {action} ")
+    assert helper < removed
+    assert "start sample" not in calls[helper:removed] and COMPOSE not in calls[helper:removed]
+
+
+def test_failed_backup_removes_helper_even_with_closed_stderr(install):
+    install.run(sample="helper", close_stderr=True, code=1)
+    assert_helper_removed(install.calls, "backup")
+    assert "start sample" in install.calls and COMPOSE not in install.calls
     assert install.container.read_text().strip() == f"running {IMAGE_ID}"
-    assert rows(install.db) == [("sample",)]
 
 
-def test_interrupted_rollback_start_failure_leaves_newer_container_stopped(install):
+def test_failed_presence_check_removes_helper(install):
     install.run()
-    install.rollback(sample="interrupt-start-fails", code=143)
-    saved = next(install.folder.glob("odin_failed_update_*.db"))
-    assert install.calls.count(COMPOSE) == 1 and f"{COMPOSE} image={IMAGE_ID}" in install.calls
-    assert "start sample" not in install.calls
-    assert install.container.read_text().strip() == f"stopped {NEW_ID}"
-    assert "could not start v1.0.0" in install.out and "Rollback completed" not in install.out
-    assert f"Replaced database kept at /data/pre-update/{saved.name}" in install.out
-
-
-def test_interrupted_rollback_before_restore_restarts_current_version(install):
-    install.run()
-    damage(install.copy)
-    original = install.db.read_bytes()
-    install.rollback(sample="signal-TERM", code=143)
-    assert install.calls.index(" - live ") < install.calls.index("start sample")
-    assert COMPOSE not in install.calls and install.db.read_bytes() == original
-    assert install.container.read_text().strip() == f"running {NEW_ID}"
-    assert "Rollback not applied" in install.out and "O.D.I.N. is healthy" in install.out
-
-
-def test_hangup_during_backup_with_closed_stderr(install):
-    # Backup already redirects stdout to /dev/null when the trap runs.
-    install.run(sample="signal-HUP", close_stderr=True, code=129)
-    assert install.calls.index(" - backup ") < install.calls.index("start sample")
-    assert COMPOSE not in install.calls
-    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
+    install.copy.unlink()
+    install.rollback(code=1)
+    assert_helper_removed(install.calls, "present")
+    assert "stop sample" not in install.calls
 
 
 def test_stale_part_is_replaced(install):
@@ -561,37 +602,49 @@ def test_stale_part_is_replaced(install):
     assert not part.exists() and rows(install.db) == [("sample",)]
 
 
-@pytest.mark.parametrize("sample", ["killed", "killed-interrupt"])
-def test_killed_restore_keeps_database_and_allows_retry(install, sample):
+@pytest.mark.parametrize("sample", ["killed-first", "killed-wal"])
+def test_partial_restore_puts_back_database_and_logs_before_restart(install, sample):
     install.run()
     with closing(sqlite3.connect(install.db)) as db, db:
         db.execute("DELETE FROM sample")
+    original = install.db.read_bytes()
+    for suffix in ("-wal", "-shm", "-journal"):
+        (install.data / ("odin.db" + suffix)).write_text(suffix)
     install.rollback(sample=sample, code=1)
-    saved = next(install.folder.glob("odin_failed_update_*.db"))
-    assert "start sample" not in install.calls and COMPOSE not in install.calls
-    assert not install.db.exists() and rows(saved) == []
-    assert (install.data / "odin.db.part").read_bytes() == install.copy.read_bytes()
-    assert "/data/pre-update/" + saved.name in install.out and "--rollback" in install.out
-    assert " - live " in install.calls and "Move the kept database" in install.out
+    assert_helper_removed(install.calls, "restore")
+    assert install.calls.index(" - undo ") < install.calls.index("start sample")
+    assert COMPOSE not in install.calls and "Rollback not applied" in install.out
+    assert install.container.read_text().strip() == f"running {NEW_ID}"
+    assert install.db.read_bytes() == original and rows(install.copy) == [("sample",)]
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert (install.data / ("odin.db" + suffix)).read_text() == suffix
+    assert not list(install.folder.glob("odin_failed*"))
     install.rollback()
-    assert install.calls.index(" - restore ") < install.calls.index(" - live ") < install.calls.index(COMPOSE)
-    assert rows(install.db) == [("sample",)] and rows(saved) == []
+    assert rows(install.db) == [("sample",)] and not (install.data / "odin.db-wal").exists()
+    assert f"{COMPOSE} image={IMAGE_ID}" in install.calls
 
 
-def test_killed_first_move_leaves_wal_and_allows_retry(install):
+def test_undo_failure_names_every_file_and_starts_nothing(install):
     install.run()
-    with closing(sqlite3.connect(install.db)) as db, db:
-        db.execute("DELETE FROM sample")
-    wal = install.data / "odin.db-wal"
-    wal.write_text("value")
-    install.rollback(sample="killed-first", code=1)
-    assert "start sample" not in install.calls and COMPOSE not in install.calls
+    for suffix in ("-wal", "-shm", "-journal"):
+        (install.data / ("odin.db" + suffix)).write_text(suffix)
+    install.rollback(sample="undo-fails", code=1)
     saved, = install.folder.glob("odin_failed_update_*.db")
-    assert not install.db.exists() and wal.read_text() == "value"
-    assert "Move the kept database at /data/pre-update/" + saved.name in install.out
-    install.rollback()
-    assert rows(install.db) == [("sample",)] and rows(saved) == []
-    assert not wal.exists() and f"{COMPOSE} image={IMAGE_ID}" in install.calls
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        assert Path(str(saved) + suffix).is_file()
+        assert f"/data/pre-update/{saved.name}{suffix} back to /data/odin.db{suffix}" in install.out
+    assert "sample undo failed" in install.out and not install.db.exists()
+    assert_helper_removed(install.calls, "undo")
+    assert "start sample" not in install.calls and install.calls.count(COMPOSE) == 1
+    assert install.container.read_text().strip() == f"stopped {NEW_ID}"
+
+
+def test_missing_original_never_starts_newer_version_on_restored_copy(install):
+    install.run()
+    install.rollback(sample="missing-original", code=1)
+    assert_helper_removed(install.calls, "undo")
+    assert "start sample" not in install.calls and install.calls.count(COMPOSE) == 1
+    assert install.container.read_text().strip() == f"stopped {IMAGE_ID}"
 
 
 def test_old_inspect_short_environment_entry(install):
@@ -656,10 +709,58 @@ def test_stand_in_refuses_live_backup_and_reports_stopped_unready(install, serve
         assert json.load(client.getresponse()) == {"ready": False}
 
 
-def test_failed_rollback_compose_rechecks_database_before_start(install):
+@pytest.mark.parametrize("sample,reason", [
+    ("unchanged", "could not start"), ("partial-start", "could not start"),
+    ("restart", "could not start"), ("unready", "did not become ready"), ("wrong", "does not match"),
+])
+def test_failed_rollback_undoes_restore_before_restart(install, server, sample, reason):
     install.run()
-    install.rollback(sample="unchanged", code=1)
+    with closing(sqlite3.connect(install.db)) as db, db:
+        db.execute("INSERT INTO sample VALUES ('value')")
+    if sample == "unready":
+        server.unready = f"running {IMAGE_ID}"
+    install.rollback(sample=sample, code=1)
     calls = install.calls
-    assert calls.index(" - live ") < calls.index(COMPOSE) < calls.rindex(" - live ") < calls.index("start sample")
+    assert "Rollback not applied" in install.out and reason in install.out
+    assert "O.D.I.N. is healthy" in install.out
+    assert calls.index(f"{COMPOSE} image={IMAGE_ID}") < calls.index(" - undo ")
+    if sample == "unchanged":
+        assert calls.index(" - undo ") < calls.index("start sample")
+    elif sample == "restart":
+        assert "up --no-start" in calls and calls.index(" - undo ") < calls.index("start sample")
+    else:
+        assert calls.index(COMPOSE) < calls.rindex("stop sample") < calls.index(" - undo ")
+        assert calls.index(" - undo ") < calls.index(f"{COMPOSE} image={NEW_ID}")
     assert install.container.read_text().strip() == f"running {NEW_ID}"
-    assert "database was changed" in install.out
+    assert not (install.data / "odin.db-wal").exists()
+    assert rows(install.db) == [("sample",), ("value",)] and rows(install.copy) == [("sample",)]
+    assert not list(install.folder.glob("odin_failed*"))
+
+
+def test_rollback_recreates_absent_container_without_starting(install):
+    install.run(sample="restart", code=1)
+    with closing(sqlite3.connect(install.db)) as db, db:
+        db.execute("DELETE FROM sample")
+    install.rollback()
+    create = COMPOSE.removesuffix("-d") + f"--no-start image={IMAGE_ID}"
+    calls = install.calls
+    assert calls.index(create) < calls.index(" - present ") < calls.index("stop sample")
+    assert calls.index(" - restore ") < calls.index(f"{COMPOSE} image={IMAGE_ID}")
+    assert install.container.read_text().strip() == f"running {IMAGE_ID}"
+    assert rows(install.db) == rows(install.copy) == [("sample",)]
+
+
+@pytest.mark.parametrize("sample", ["one-off", "other"])
+def test_unrelated_project_container_does_not_block_update(install, sample):
+    install.run(sample=sample)
+    assert COMPOSE in install.calls and "no database to copy" in install.out
+
+
+def test_backup_cleans_stale_parts_before_space_check(install):
+    install.folder.mkdir()
+    stale = install.folder / "odin_pre_update_sample.db.part"
+    other = install.folder / "sample.db.part"
+    stale.touch()
+    other.touch()
+    install.run(sample="space", code=1)
+    assert not stale.exists() and other.exists()
