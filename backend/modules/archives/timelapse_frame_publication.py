@@ -5,13 +5,15 @@ import stat
 import uuid
 from datetime import datetime,timezone
 from sqlalchemy import select,update,text
+from sqlalchemy.exc import MultipleResultsFound, NoResultFound
+from core.timelapse_publication_bulk import keyed_rows, operations
 from core.timelapse_publication_schema import publications,facts,bindings,lifetimes
 from core.timelapse_publication_validation import STABLE,FILE,EMPTY
 from core.timelapse_frame_retirement import operation,bind
 from core.timelapse_manifest import MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe
 from core.timelapse_rename import rename_noreplace
-from modules.archives.timelapse_refusals import EncodeUnavailable
+from modules.archives.timelapse_refusals import EncodeUnavailable, warn_refusal
 
 
 class FramePublicationUnavailable(ValueError):
@@ -181,12 +183,27 @@ class FrameJournal:
             self.bound_space(db)
             rows=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
                 publications.c.source_nonce==self.nonce,publications.c.phase=='complete').limit(MAX_OBJECTS+1)).mappings()]
-            if len(rows)>MAX_OBJECTS:_refuse()
-            expected={}
-            for row in rows:
-                operation(db,row)
-                saved=db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one()
-                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,saved['publication_device']),row['published_ctime_ns'])
+            if len(rows) > MAX_OBJECTS:
+                warn_refusal(self.tid, 'frame_limit', action='capture')
+                _refuse()
+            outputs = {}
+            for key, saved in keyed_rows(db, published_outputs(), facts.c.operation_id,
+                                         (row['operation_id'] for row in rows)):
+                outputs.setdefault(key, []).append(saved)
+            expected = {}
+
+            def check_output(row):
+                # Preserve the original .one() verdict at this point in the walk.
+                matches = outputs.get(row['operation_id'])
+                if not matches:
+                    raise NoResultFound('No row was found when one was required')
+                if len(matches) != 1:
+                    raise MultipleResultsFound('Multiple rows were found when exactly one was required')
+                saved = matches[0]
+                expected[row['destination_path'].split('/')[-1]] = (
+                    self.live(saved, saved['publication_device']), row['published_ctime_ns'])
+
+            operations(db, rows, retiring=True, after=check_output)
         count=0
         with os.scandir(directory) as entries:
             for entry in entries:

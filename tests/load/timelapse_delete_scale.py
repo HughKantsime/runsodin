@@ -2,7 +2,8 @@
 
 Each row measures one operation, excluding preparation of the test data.
 RSS is the process high-water mark through that row. Run a single node for
-an independent peak. SQL counts cursor executions and actual fetched rows.
+an independent peak. Set ODIN_SCALE_BUILD_ONLY=1 for capture alone in case A.
+SQL counts cursor executions and actual fetched rows.
 """
 import json
 import os
@@ -249,6 +250,10 @@ def test_scale(case, frames, history, frame_writer, review_db, monkeypatch, repo
             if history == 50000:
                 signal.setitimer(signal.ITIMER_REAL, 900)
         ticket = recording(writer, db, job, frames, row)
+        if case == 'A' and os.environ.get('ODIN_SCALE_BUILD_ONLY') == '1':
+            finish()
+            assert tuple(media(db, ticket)[:2]) == ('capturing', frames)
+            return
         tid = ticket.timelapse_id
         if case == 'C':
             if len(os.listdir(root)) <= 16384:
