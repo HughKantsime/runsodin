@@ -5,6 +5,11 @@ import { parseServerDate } from '../../utils/shared'
 
 /** One plain line saying what the job is waiting for (server-computed waiting_reason). */
 export function waitingLine(reason: NonNullable<Job['waiting_reason']>, t = english, locale?: string): string {
+  if (reason.code === 'printer_offline_long') {
+    return typeof reason.hours === 'number' && Number.isFinite(reason.hours)
+      ? t('waiting.printer_offline_long', { count: reason.hours })
+      : t('waiting.unavailable')
+  }
   if (reason.code === 'circuit_limit') {
     return reason.circuit_name ? t('waiting.circuit_limit', { name: reason.circuit_name }) : t('waiting.power')
   }

@@ -88,11 +88,12 @@ export interface Job {
   printer_has_dispatch_claim?: boolean;
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
   waiting_reason?: {
-    code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
+    code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_offline_long' | 'printer_busy'
       | 'quiet_hours' | 'staggered_start' | 'plate_clear' | 'scheduled_later' | 'printer_reserved'
       | 'outside_available_hours' | 'longer_than_available_hours' | 'circuit_limit' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     circuit_name?: string;
+    hours?: number;
     nozzle?: { required: string; installed: string; scope?: 'loaded' };
     until?: string | null;
     ahead?: number | null;
