@@ -162,6 +162,8 @@ def media(db, ticket):
 def test_scale(case, frames, history, frame_writer, review_db, monkeypatch, report):
     writer, _, root, _ = frame_writer
     db = review_db
+    if case == 'A':  # ODIN_SCALE_FRAMES measures a size between the listed ones.
+        frames = int(os.environ.get('ODIN_SCALE_FRAMES', frames))
     engine = db.get_bind()
     monkeypatch.setattr(timelapse_posters, 'DIRECTORY', root.parent / 'posters')
     monkeypatch.setattr(encode, 'OwnedSenderGroup', SyntheticGroup)
@@ -274,14 +276,24 @@ def test_scale(case, frames, history, frame_writer, review_db, monkeypatch, repo
                 row['retired'] = frames - sum(1 for _ in root.glob('frames_*/*.jpg'))
                 return
         evidence = credential(engine)
-        begin('delete')
-        try:
-            delete(engine, root, tid, nonce, evidence)
-        except (RetirementUnavailable, StagingFilesystemUnavailable, ManifestUnavailable,
-                MediaGuardUnavailable, HTTPException) as error:
-            reason = getattr(error, 'reason', getattr(error, 'status_code', type(error).__name__))
-            row.update(result=reason, site=location(error))
-        finish()
+        # ODIN_SCALE_TRIES repeats a refused delete, as a person pressing Delete again would.
+        tries = int(os.environ.get('ODIN_SCALE_TRIES', '1'))
+        for attempt in range(tries):
+            begin('delete')
+            try:
+                delete(engine, root, tid, nonce, evidence)
+            except (RetirementUnavailable, StagingFilesystemUnavailable, ManifestUnavailable,
+                    MediaGuardUnavailable, HTTPException) as error:
+                reason = getattr(error, 'reason', getattr(error, 'status_code', type(error).__name__))
+                row.update(result=reason, site=location(error))
+            finish()
+            if row['result'] == 'success' or attempt + 1 == tries:
+                break
+            counts = dict(db.execute(text("SELECT state,count(*) FROM timelapse_retirement_objects "
+                                          "GROUP BY state")).all())
+            db.rollback()
+            report.append(dict(row, step=f'delete try {attempt + 1}', staged=counts.get('staged', 0),
+                               retired=counts.get('retired', 0)))
     except TimeLimit:
         finish()
         row['result'] = 'over 20 minutes' if history == 50000 and not row['history_s'] else 'over 15 minutes'
