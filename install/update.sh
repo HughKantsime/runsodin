@@ -294,7 +294,8 @@ take_update_lock() {
     rm -f "$tmp_pid"
     tmp_pid=""
 }
-take_update_lock 2>/dev/null || die "Another update or rollback is running."
+take_update_lock 2>/dev/null || die "Another update or rollback is running." \
+    "If none is running, remove the folder $lock_dir in $(pwd) and run again."
 
 if [ "${ODIN_IMAGE_EXPLICIT}" = "0" ] && [ -f .env ]; then
     configured_image=$(grep -E '^ODIN_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)
