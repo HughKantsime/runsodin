@@ -52,7 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page, and each affected printer's card shows the offline limit.
+- Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page, and the printer's card says that planning skips it and after how many hours offline.
 - With "Skip printers that have been offline for long" on, a printer that is switched off behind a smart plug set to "Switch on before a print" is no longer left out of planning.
 - Settings > Vigil AI: a detection model that has been verified now stays "ready" during a print. Before, its reported readiness dropped back to "loaded; inference not yet verified" after every once-a-minute recheck until the next frame was analysed.
 - Alerts raised by a printer monitor or the camera watcher (printer errors, finished and failed prints, camera detections) now reach open pages at once and are sent to MQTT republish when it is switched on. Before, only alerts raised by an action in the web app did.
