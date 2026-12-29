@@ -23,6 +23,7 @@ from core.media_process_capability import MediaEncodeCapability,worker_command,c
 from core.sender_process_group import OwnedSenderGroup,OwnedGroupStartupError
 from core.timelapse_media_worker import file_facts,FILE_KEYS
 from core.audit import log_audit
+from core.audit_writer import matches_system_receipt
 from core.base import JobStatus
 from core.db_compat import sql
 
@@ -93,10 +94,9 @@ class EncodeJournal(FrameJournal):
             saved=[dict(value) for value in db.execute(select(facts).where(facts.c.operation_id==op['operation_id'])).mappings()]
             count=sum(value['role']=='source' for value in saved);output=next(value for value in saved if value['role']=='output')
             if row['frame_count']!=count or row['duration_seconds']!=count/recipe_from_row(op).encode_fps or row['file_size_mb']!=output['byte_count']/(1024*1024) or row['completed_at'] is None:_refuse('frame_mismatch')
-            import json
             receipts=db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_complete' AND entity_type='timelapse' AND entity_id=:id"),{'id':self.tid}).scalars().all()
             expected={'operation_id':op['operation_id'],'frame_count':count}
-            if sum((json.loads(value) if type(value) is str else value)==expected for value in receipts)!=1:_refuse('publication_mismatch')
+            if sum(matches_system_receipt(value, expected) for value in receipts)!=1:_refuse('publication_mismatch')
         return row,owner
 
     def load(self,identifier):
@@ -213,9 +213,8 @@ class EncodeJournal(FrameJournal):
                 row=db.execute(text('SELECT status,ownership_operation_id,filename,retirement_operation_id,printer_id,print_job_id,completed_at,duration_seconds,file_size_mb,frame_count FROM timelapses WHERE id=:id'),{'id':self.tid}).mappings().one()
                 owner=db.execute(select(anchors).where(anchors.c.operation_id==self.nonce)).mappings().one()
                 receipts=db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_failed' AND entity_type='timelapse' AND entity_id=:id"),{'id':self.tid}).scalars().all()
-                import json
                 expected={'reason':'insufficient_frames','ownership_nonce':self.nonce,'frame_count':count}
-                matching=[value for value in receipts if (json.loads(value) if type(value) is str else value)==expected]
+                matching=[value for value in receipts if matches_system_receipt(value, expected)]
                 if row['frame_count']!=count or row['printer_id']!=self.pid or row['print_job_id']!=self.job_id or row['completed_at'] is None or row['duration_seconds'] is not None or row['file_size_mb'] is not None or row['status']!='failed' or row['ownership_operation_id']!=self.nonce or row['filename']!=owner['filename'] or row['retirement_operation_id'] is not None or len(matching)!=1:
                     if isinstance(error, EncodeUnavailable):raise
                     _refuse('publication_mismatch')

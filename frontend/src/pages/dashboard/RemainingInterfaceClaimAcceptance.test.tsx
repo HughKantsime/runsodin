@@ -40,7 +40,7 @@ afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0
 
 it('F16-16.5-01 exposes the advertised five locale codes and 8387 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
-  expect(Object.keys(en)).toHaveLength(8387)
+  expect(Object.keys(en)).toHaveLength(8390)
   for (const catalog of Object.values(catalogs)) {
     expect(Object.values(catalog).every(value => typeof value === 'string' && value.length > 0)).toBe(true)
     expect(Object.keys(catalog).sort()).toEqual(Object.keys(en).sort())

@@ -5,6 +5,20 @@ and durable SIEM delivery. The audit chain and GDPR/retention behavior operate o
 all tiers. Delivery and collection require a valid Enterprise entitlement. No
 receiver is enabled by default, and no paid service or new account is required.
 
+## Who wrote a record
+
+On new records without a signed-in user, exports may include one extra key,
+`_writer`, inside the hashed `details` object. The Audit Log shows `system` as
+**ODIN** for background work, `server_tool` as **Server tool** for commands run
+on the server, and `anonymous` as **Not signed in** for requests without a
+signed-in user. The raw record includes the key.
+
+ODIN leaves older records unchanged. Records with an actor, text or list
+details, signed receipts, database triggers, restore, retention and erasure
+records, successful single sign-on events and records whose source is uncertain
+have no label. Erasing an account replaces details on records about that user,
+including any writer label.
+
 ## Configure and operate
 
 Open **Settings → Integrations → Audit integrity & SIEM** as a platform superadmin

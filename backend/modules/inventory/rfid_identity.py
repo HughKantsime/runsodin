@@ -8,6 +8,7 @@ from datetime import datetime
 from sqlalchemy import String, cast, func
 from sqlalchemy.exc import IntegrityError
 
+from core.audit_writer import system_details
 from core.filament_color import hex_color
 from core.models import AuditLog, SystemConfig
 from core.log_redaction import redact_structure
@@ -224,7 +225,7 @@ def save_binding(run, details, event_id, found_at, *, legacy=False):
 def raw_audit(conn, action, details):
     # Raw monitor audits share the business transaction, like inventory repairs.
     row = conn.execute('INSERT INTO audit_logs(action,entity_type,entity_id,details) VALUES(?,?,?,?) RETURNING id,timestamp',
-                       (action, 'spool', details['spool_id'], json.dumps(redact_structure(details)))).fetchone()
+                       (action, 'spool', details['spool_id'], json.dumps(system_details(redact_structure(details))))).fetchone()
     if action == 'inventory.rfid_bound':
         save_binding(qmark_runner(conn), details, *row)
 

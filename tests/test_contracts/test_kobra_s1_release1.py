@@ -1386,7 +1386,7 @@ def test_manual_ace_sync_is_audited(review_db, tmp_path, monkeypatch):
         assert c.execute(text('SELECT color_hex,color,edited_at FROM filament_slots WHERE printer_id=59 AND slot_number=1')).one() == (ace['slots'][0]['color_hex'], 'PLA', None)
         audit = c.execute(text("SELECT entity_id,details FROM audit_logs WHERE action='sync' AND entity_type='printer'")).one()
     details = audit[1] if isinstance(audit[1], dict) else json.loads(audit[1])
-    assert audit[0] == 59 and details == {'slots_synced': 4, 'source': 'moonraker_ace'}
+    assert audit[0] == 59 and details == {'_writer': 'system', 'slots_synced': 4, 'source': 'moonraker_ace'}
 
 
 @pytest.mark.parametrize('keys', [

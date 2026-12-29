@@ -3,6 +3,7 @@ import json
 import re
 
 from sqlalchemy import text
+from core.audit_writer import system_details
 from core.material_identity import canonical_reported_material
 from core.print_upload_limits import MAX_BAMBU_CATALOGUE_BYTES as MAX_BYTES
 from modules.inventory.models import FilamentLibrary
@@ -165,4 +166,4 @@ def backfill_catalogue_materials(connection):
                 'INSERT INTO audit_logs(action,entity_type,entity_id,details) '
                 'VALUES(:action,:entity,:id,:details)'
             ), dict(action='filament.catalogue_material_recognized', entity='filament_library', id=row_id,
-                    details=json.dumps({'before': 'OTHER', 'after': material})))
+                    details=json.dumps(system_details({'before': 'OTHER', 'after': material}))))

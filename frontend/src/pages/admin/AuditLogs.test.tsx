@@ -48,7 +48,33 @@ test('unknown actor is explicit and entity zero remains visible', async () => {
   expect(screen.getByText('0')).toBeVisible()
 })
 
-const noUserNote = `"No user recorded" means the record was written by ODIN itself, by a tool run on the server, by a request where nobody was signed in, or before ODIN stored who acted, or that the user's account data was erased later.`
+const noUserNote = `"No user recorded" means the record was made before ODIN tracked what wrote it, ODIN does not label this kind of record, or the user’s account data was erased.`
+
+test.each([false, true])('writer labels and raw details on compact layout %s', async compact => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: compact && q === '(max-width: 639px)' }))
+  api.list.mockResolvedValue({ logs: [
+    { ...row, details: { _writer: 'system', count: 2 } },
+    { ...row, id: 2, details: { _writer: 'server_tool' } },
+    { ...row, id: 3, action: 'auth.login_failed', details: { _writer: 'anonymous', username: 'pat' } },
+    { ...row, id: 4, username: 'Ada', details: { _writer: 'system', name: 'Part' } },
+  ], total: 4 })
+  show()
+  expect(await screen.findByText('ODIN')).toBeVisible()
+  for (const label of ['Server tool', 'Not signed in', 'Ada']) expect(screen.getByText(label)).toBeVisible()
+  expect(screen.queryByText(noUserNote)).not.toBeInTheDocument()
+  expect(screen.queryByText(/_writer/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '{"count":2}' }))
+  expect(screen.getByText(/_writer/)).toHaveTextContent('"_writer": "system"')
+})
+
+test('an unrecognized writer falls back to the missing user explanation', async () => {
+  api.list.mockResolvedValue({ logs: [{ ...row, details: { _writer: 'other' } }], total: 1 })
+  show()
+  expect(await screen.findByText('No user recorded')).toBeVisible()
+  expect(screen.getByText(noUserNote)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Raw record' }))
+  expect(screen.getByText(/_writer/)).toHaveTextContent('"_writer": "other"')
+})
 
 test('the table explains missing users once and clears the note on a page with only named users and the service key', async () => {
   api.list.mockImplementation(async ({ offset }) => ({

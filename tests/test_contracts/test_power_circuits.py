@@ -227,7 +227,7 @@ def test_api(farm, tier_license):
     assert not db.scalar(text("SELECT count(*) FROM power_circuit_printers"))
     rows = db.query(AuditLog).filter(AuditLog.action.like("power_circuit.%")).order_by(AuditLog.id).all()
     assert [r.action for r in rows] == ["power_circuit." + action for action in ("created", "updated", "deleted")]
-    assert rows[-1].details == dict(id=cid, **body(ids=(201,)))
+    assert rows[-1].details == dict(_writer='system', id=cid, **body(ids=(201,)))
     db.execute(text("INSERT INTO printers(id,name) VALUES(999,'Temp')"))
     db.commit()
     create(db, ids=(999,))

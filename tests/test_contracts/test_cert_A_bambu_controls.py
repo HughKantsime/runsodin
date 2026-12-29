@@ -53,7 +53,7 @@ def test_operator_and_admin_controls_reach_bambu_mqtt_wire(cert_app, broker_sock
     assert commands() == [(REQUEST_TOPIC, wire)]
     if endpoint == "ams/refresh":
         assert refresh_audit(review_db) == [("printer.ams_reread_requested", {
-            "actor_token_id": None, "slots": [{"slot_number": 2, "result": "accepted", "reason": None}]})]
+            "_writer": "system", "actor_token_id": None, "slots": [{"slot_number": 2, "result": "accepted", "reason": None}]})]
     sock = broker_socket.instances[0]
     # Connection contract: printer LAN broker, MQTT over TLS 8883, MQTT v3.1.1,
     # username bblp + access code decrypted from the Fernet-encrypted credential.
@@ -101,7 +101,7 @@ def test_broker_refusal_returns_503_without_state_change(cert_app, broker_socket
     if endpoint == "ams/refresh":
         assert response.json()["slots"] == [dict(slot_number=1, result="no_answer", reason="The printer did not answer.")]
         assert refresh_audit(review_db) == [("printer.ams_reread_failed", {
-            "actor_token_id": None, "slots": response.json()["slots"], "reason": response.json()["message"]})]
+            "_writer": "system", "actor_token_id": None, "slots": response.json()["slots"], "reason": response.json()["message"]})]
 
 
 def idle_slots(db, numbers):
@@ -146,7 +146,7 @@ def test_ams_refresh_requires_confirmed_idle(cert_app, broker_socket, review_db,
     assert response.json()["detail"] == reason
     assert broker_socket.instances == []
     assert refresh_audit(review_db) == [("printer.ams_reread_refused", {
-        "actor_token_id": None, "reason": reason, "slots": [dict(slot_number=1, result="refused", reason=reason)]})]
+        "_writer": "system", "actor_token_id": None, "reason": reason, "slots": [dict(slot_number=1, result="refused", reason=reason)]})]
 
 
 @pytest.mark.parametrize("state", ["IDLE", "FINISH", "FINISHED", "STANDBY", "COMPLETE"])
@@ -161,7 +161,7 @@ def test_ams_refresh_accepts_fresh_idle_states(cert_app, tray_broker, review_db,
     assert response.status_code == 200
     assert len(commands()) == 1
     assert refresh_audit(review_db) == [("printer.ams_reread_requested", {
-        "actor_token_id": None, "slots": [dict(slot_number=1, result="accepted", reason=None)]})]
+        "_writer": "system", "actor_token_id": None, "slots": [dict(slot_number=1, result="accepted", reason=None)]})]
 
 
 @pytest.mark.parametrize("endpoint,body", [
@@ -384,7 +384,7 @@ def test_clear_stored_error(cert_app, broker_socket, review_db, printer_id, stor
     assert body["stored_error_cleared"] is stored
     assert body["command_sent"] is (printer_id == 301)
     assert len(commands()) == int(body["command_sent"])
-    assert [json.loads(row) for row in audit] == [{"error_code": before[0]}]
+    assert [json.loads(row) for row in audit] == [{"error_code": before[0], "_writer": "system"}]
 
 
 def test_fresh_repeat_hms_restores_cleared_error(cert_client, wire_monitor, review_db, monkeypatch):
@@ -533,7 +533,7 @@ def test_tag_read_refuses_stored_rack_identity(cert_app, tray_broker, review_db,
     assert response.status_code == 409
     assert response.json()['detail'] == 'ODIN cannot read spool tags on a rack printer.'
     assert refresh_audit(review_db) == [('printer.ams_reread_refused', {
-        'actor_token_id': None, 'reason': response.json()['detail'],
+        '_writer': 'system', 'actor_token_id': None, 'reason': response.json()['detail'],
         'slots': [dict(slot_number=1, result='refused', reason=response.json()['detail'])]})]
     if when == 'before':
         assert not tray_broker.instances

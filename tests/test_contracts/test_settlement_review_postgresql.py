@@ -217,7 +217,7 @@ def test_postgresql_patch_balance_reads_after_waiting_for_spool_lock(pg_settleme
             details = db.execute(text("SELECT details FROM audit_logs WHERE action='spool.balance_edited'")).scalar_one()
             usage_id = db.execute(text('SELECT id FROM spool_usage')).scalar_one()
             assert (json.loads(details) if isinstance(details, str) else details) == {
-                'before_g': 950, 'after_g': 900, 'usage_id': usage_id}
+                'before_g': 950, 'after_g': 900, 'usage_id': usage_id, '_writer': 'system'}
     finally:
         event.remove(engine, 'before_cursor_execute', observe)
 

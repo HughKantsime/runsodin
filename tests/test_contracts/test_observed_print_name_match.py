@@ -52,7 +52,7 @@ def check_match(db, job, expected):
     rows = db.execute(text("SELECT details FROM audit_logs WHERE action='job.library_name_matched' "
                            "AND entity_type='job' AND entity_id=:id"), {'id': job}).scalars().all()
     assert [json.loads(row) if isinstance(row, str) else row for row in rows] == (
-        [] if expected is None else [{'job_id': job, 'how': 'name'}])
+        [] if expected is None else [{'job_id': job, 'how': 'name', '_writer': 'system'}])
 
 
 @pytest.fixture
@@ -132,7 +132,7 @@ def test_audit_does_not_identify_later_controlled_file(review_db):
                              db=db, current_user=actor)
     row, = result['logs']
     assert (row['entity_type'], row['entity_id']) == ('job', job)
-    assert row['details'] == {'job_id': job, 'how': 'name'}
+    assert row['details'] == {'job_id': job, 'how': 'name', '_writer': 'system'}
     assert 'Bracket' not in json.dumps(row) and 'Private part' not in json.dumps(row)
 
 

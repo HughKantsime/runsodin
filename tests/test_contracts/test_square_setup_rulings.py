@@ -279,7 +279,7 @@ def test_only_the_validated_delegated_note_bypasses_audit_redaction(shop):
     note = '  Approved by owner in work order 12\n'
     row = log_audit(db, 'square.product_mapped', 'product', 101,
                     {'auth_kind': 'user_api_token', 'approval_note': note, 'item_name': 'password=synthetic'})
-    assert row.details == {'auth_kind': 'user_api_token', 'approval_note': note,
+    assert row.details == {'_writer': 'system', 'auth_kind': 'user_api_token', 'approval_note': note,
                            'item_name': 'password=' + REDACTED}
     with pytest.raises(HTTPException) as error:
         log_audit(db, 'square.stock_baseline', 'product', 101,

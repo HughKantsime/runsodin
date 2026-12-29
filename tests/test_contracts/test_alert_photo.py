@@ -34,7 +34,7 @@ def test_setting_default_authority_and_idempotent_audit(wire_app, notif_env):
         assert response.status_code == 200 and response.json() == {"enabled": enabled}
         assert client.get(SETTING).json() == response.json()
     audits = notif_env.scalars(text("SELECT details FROM audit_logs WHERE action='webhooks.photo_setting_changed' ORDER BY id"))
-    assert [json.loads(row) for row in audits] == [{"enabled": True}, {"enabled": False}]
+    assert [json.loads(row) for row in audits] == [{"enabled": True, "_writer": "system"}, {"enabled": False, "_writer": "system"}]
     user["group_id"] = 1
     assert client.get(SETTING).status_code == client.put(SETTING, json={"enabled": True}).status_code == 403
 
@@ -192,7 +192,7 @@ def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
         else:
             assert str(req.url) == "https://api.pushover.net/1/messages.json"
             assert fields == {"user": "user", "token": "app", "title": "Title", "message": "Details", "priority": "1"}
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": hook}]
+    assert audits(delivery.db) == [{"_writer": "system", "alert_type": "print_failed", "webhook_id": hook}]
 
 
 @pytest.mark.parametrize("length", [1024, 1025])
@@ -217,7 +217,7 @@ def test_telegram_long_title_audits_accepted_photo_even_if_full_text_fails(deliv
     photo, full = wire.requests
     assert multipart(photo)["caption"].get_payload(decode=True) == b"T" * 1024
     assert json.loads(full.content)["text"] == "🔵 *" + "T" * 1050 + "*\nDetails"
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": hook}]
+    assert audits(delivery.db) == [{"_writer": "system", "alert_type": "print_failed", "webhook_id": hook}]
 
 
 def test_other_four_providers_do_not_capture_with_setting_on(delivery, wire):
@@ -277,7 +277,7 @@ def test_shared_capture_fallback_and_accepted_audit(delivery, monkeypatch, statu
     assert sender.call_count == 3
     assert all(call.args[-1] is delivery.capture.return_value for call in sender.call_args_list)
     assert len(delivery.posts) == (0 if status == 200 else 1)
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": wid}
+    assert audits(delivery.db) == [{"_writer": "system", "alert_type": "print_failed", "webhook_id": wid}
                                    for wid in (ids if status == 200 else ids[1:])]
 
 
@@ -421,7 +421,7 @@ def test_concurrent_workers_share_one_photo_and_audit_each_acceptance(delivery, 
     delivery.capture.assert_called_once_with(19, None)
     assert sender.call_count == 3 and not delivery.posts
     assert sorted(audits(delivery.db), key=lambda row: row["webhook_id"]) == [
-        {"alert_type": "print_failed", "webhook_id": wid} for wid in sorted(ids)]
+        {"_writer": "system", "alert_type": "print_failed", "webhook_id": wid} for wid in sorted(ids)]
 
 
 def test_refused_attachment_keeps_text_and_does_not_audit(delivery, monkeypatch):
@@ -632,7 +632,7 @@ def test_audit_committed_before_next_delivery(delivery, monkeypatch):
         return httpx.Response(503)
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "telegram", next_upload)
     channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
-    assert observed == [{"alert_type": "print_failed", "webhook_id": first}]
+    assert observed == [{"_writer": "system", "alert_type": "print_failed", "webhook_id": first}]
     assert delivery.db.execute(text("SELECT entity_type,entity_id FROM audit_logs "
                                     "WHERE action='camera.sent_external'")).one() == ("printer", 19)
 
@@ -655,7 +655,7 @@ def test_repeated_acceptance_is_idempotent(delivery):
     share = photos.AlertPhoto(delivery.db.get_bind(), "printer_error", 19, None, None)
     share.record_acceptance(7)
     share.record_acceptance(7)
-    assert audits(delivery.db) == [{"alert_type": "printer_error", "webhook_id": 7}]
+    assert audits(delivery.db) == [{"_writer": "system", "alert_type": "printer_error", "webhook_id": 7}]
 
 
 def test_capture_start_failure_resolves_all_waiters(delivery, monkeypatch):

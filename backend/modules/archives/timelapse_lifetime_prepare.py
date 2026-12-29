@@ -1,7 +1,8 @@
 """Prepare-only exact lifetime membership. Never stage, unlink or activate API."""
 from dataclasses import asdict
 from datetime import datetime,timezone
-import json,os
+import os
+from core.audit_writer import matches_system_receipt
 from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -79,7 +80,7 @@ def _inventory(db,media,owner,*,graph_scope=None):
   expected={'reason':'insufficient_frames','ownership_nonce':nonce,'frame_count':0}
   audited=db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_failed' AND entity_type='timelapse' AND entity_id=:id LIMIT :limit"),{'id':media.id,'limit':MAX_OBJECTS+1}).scalars().all()
   if len(audited)>MAX_OBJECTS:_refuse('manifest_limit')
-  if sum((json.loads(x) if type(x) is str else x)==expected for x in audited)!=1:_refuse('phase_uncertain')
+  if sum(matches_system_receipt(x, expected) for x in audited)!=1:_refuse('phase_uncertain')
  return dict(archive=receipt,lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
   abandoned_frames=abandoned,spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
   orphans=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),

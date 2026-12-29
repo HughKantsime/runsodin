@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy import text
 
+from core.audit_writer import system_details
 from core.base import DEFAULT_JOB_PRIORITY
 from core.db_compat import as_utc_datetime
 from core.dispatch_observation_executor import TransactionView
@@ -108,7 +109,7 @@ def _match_library_name(db, job_id, org_id, name, filename):
                {'file': matches[0], 'job': job_id})
     db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
                     "VALUES('job.library_name_matched','job',:job,:details)"),
-               {'job': job_id, 'details': json.dumps({'job_id': job_id, 'how': 'name'})})
+               {'job': job_id, 'details': json.dumps(system_details({'job_id': job_id, 'how': 'name'}))})
 
 
 def visible_name_match(db, file_id, actor):

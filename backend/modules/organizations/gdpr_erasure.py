@@ -174,7 +174,7 @@ def erase_user_data_sync(user_id, current_user, db):
     erasure_details = {"anonymized_user_id": user_id}
     if not actor_is_erased(db, current_user["id"]):
         erasure_details["actor_user_id"] = current_user["id"]
-    log_audit(db, "gdpr_erasure", "user", user_id, erasure_details)
+    log_audit(db, "gdpr_erasure", "user", user_id, erasure_details, writer="none")
     db.commit()
 
     # Account anonymization is committed. Scrub the user's identifiers from the

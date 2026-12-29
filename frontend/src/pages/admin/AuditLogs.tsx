@@ -28,7 +28,7 @@ const ACTIONS = ['create', 'update', 'delete', 'login', 'schedule', 'sync']
 const PAGE_SIZES = [25, 50, 100]
 
 function summarizeDetails(details: any, t: Translate) {
-  if (!details || typeof details !== 'object') return null
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return JSON.stringify(details)
   const parts = []
   if (details.name) parts.push(details.name)
   if (details.status) parts.push(t('auditLogs.status_status', { status: details.status }))
@@ -39,11 +39,21 @@ function summarizeDetails(details: any, t: Translate) {
   }
   if (details.reason) parts.push(details.reason)
   if (details.ip) parts.push(t('auditLogs.from_ip', { ip: details.ip }))
-  return parts.length > 0 ? parts.join(' \u2022 ') : null
+  if (parts.length) return parts.join(' \u2022 ')
+  const { _writer, ...visible } = details
+  return _writer !== undefined && !Object.keys(visible).length ? t('auditLogs.raw_record') : JSON.stringify(visible)
 }
 
 const actorOf = (log: any, t: Translate): string | null => log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || null
-const userLabel = (log: any, t: Translate) => actorOf(log, t) ?? t('auditLogs.no_user_recorded')
+function writerLabel(log: any, t: Translate) {
+  switch (log.details?._writer) {
+    case 'system': return t('auditLogs.writer_system')
+    case 'server_tool': return t('auditLogs.writer_server_tool')
+    case 'anonymous': return t('auditLogs.writer_anonymous')
+    default: return null
+  }
+}
+const userLabel = (log: any, t: Translate) => actorOf(log, t) ?? writerLabel(log, t) ?? t('auditLogs.no_user_recorded')
 
 // The raw action and details stay one click away: auditors need the record as written.
 function RawRecord({ log, expanded, onToggle }: { log: any; expanded: boolean; onToggle: () => void }) {
@@ -87,7 +97,7 @@ function AuditCard({ log, sentence, expanded, onToggle }: { log: any; sentence: 
           <button type="button" onClick={onToggle} className="min-h-11 text-left hover:text-[var(--brand-text-primary)] transition-colors">
             {expanded
               ? <pre className="text-xs whitespace-pre-wrap font-mono">{JSON.stringify(log.details, null, 2)}</pre>
-              : <span className="block break-words">{summary || JSON.stringify(log.details)}</span>}
+              : <span className="block break-words">{summary}</span>}
           </button>
         ) : t('common.unknown')],
         ['IP', log.ip_address || t('common.unknown')],
@@ -248,10 +258,10 @@ export default function AuditLogs() {
         <Table className="w-full text-sm min-w-[700px]">
           <thead>
             <tr className="border-b border-[var(--brand-card-border)] text-[var(--brand-text-muted)] text-xs uppercase">
-              <th className="text-left px-4 py-3 font-medium">{t('auditLogs.timestamp')}</th>
-              <th className="text-left px-4 py-3 font-medium">{t('quota.user')}</th>
-              <th colSpan={4} className="text-left px-4 py-3 font-medium">{t('auditLogs.what_happened')}</th>
-              <th className="text-left px-4 py-3 font-medium">IP</th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">{t('auditLogs.timestamp')}</th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">{t('quota.user')}</th>
+              <th scope="col" colSpan={4} className="text-left px-4 py-3 font-medium">{t('auditLogs.what_happened')}</th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">IP</th>
             </tr>
           </thead>
           <tbody>
@@ -294,7 +304,7 @@ export default function AuditLogs() {
                       {expandedId === log.id ? (
                         <pre className="text-xs whitespace-pre-wrap font-mono">{JSON.stringify(log.details, null, 2)}</pre>
                       ) : (
-                        <span className="truncate block max-w-xs">{summary || JSON.stringify(log.details)}</span>
+                        <span className="truncate block max-w-xs">{summary}</span>
                       )}
                     </button>
                   ) : t('common.unknown')}
@@ -309,7 +319,7 @@ export default function AuditLogs() {
       </div>
       )}
 
-      {!isLoading && !isError && logs.some(log => !log.username && log.auth_kind !== 'legacy_global_api_key') && (
+      {!isLoading && !isError && logs.some(log => !actorOf(log, t) && !writerLabel(log, t)) && (
         <p className="mt-3 text-xs text-[var(--brand-text-muted)]">{t('auditLogs.no_user_recorded_note')}</p>
       )}
 

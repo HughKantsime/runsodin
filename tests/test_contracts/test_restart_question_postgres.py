@@ -214,7 +214,7 @@ def test_product_answer_and_finished_cleanup(product, decision):
         details = db.execute(text("SELECT details FROM audit_logs WHERE action='restart_question_answered' "
                                   'AND entity_id=:id'), {'id': product.printer_id}).scalar_one()
         details = json.loads(details) if isinstance(details, str) else details
-        assert details == {'question_id': original['id'], 'print_job_id': product.row_id,
+        assert details == {'_writer': 'system', 'question_id': original['id'], 'print_job_id': product.row_id,
                            'active_print_job_id': active_id, 'answer': decision,
                            'actor_id': product.actor['id'], 'answered_at': question['answered_at']}
         assert db.execute(text('SELECT count(*) FROM alerts WHERE printer_id=:id AND is_dismissed IS FALSE'),

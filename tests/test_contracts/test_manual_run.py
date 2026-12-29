@@ -533,6 +533,7 @@ def test_completion_records_unattributed_material_once(manual, monitor_boundary,
     expected = ['filament.unattributed', 'job.completed'] if path == 'operator' else ['filament.unattributed']
     assert actions == expected
     assert audit(db, 'filament.unattributed') == {
+        **({'_writer': 'system'} if path == 'notification' else {}),
         'consumption': [{'grams': 10, 'slot_number': 1, 'reason': 'no_bound_spool'}]}
     assert _spool(db) == (100, 0)
 
@@ -657,7 +658,7 @@ def test_native_monitor_deducts_the_manual_attempt(manual, monitor_boundary, mon
     else:
         assert _spool(db) == (100, 0)
         assert audit(db, 'filament.unattributed') == {
-            'consumption': [{'grams': 10, 'slot_number': 1, 'reason': 'no_bound_spool'}]}
+            '_writer': 'system', 'consumption': [{'grams': 10, 'slot_number': 1, 'reason': 'no_bound_spool'}]}
 
 
 @pytest.mark.parametrize(('scope', 'expected'), [('read:jobs', 200), ('read:printers', 403)])

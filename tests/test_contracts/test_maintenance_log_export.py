@@ -51,7 +51,7 @@ def test_filtered_csv_and_audit(history, review_db):
         ["2026-03-02T00:00:00", "'@West", "9", "Clean", "", "", "0.0", "0", "", "", ""],
     ]
     event = review_db.query(AuditLog).filter_by(action="export.downloaded").one()
-    assert event.details == {"export": "maintenance-logs", "filters": filters}
+    assert event.details == {"export": "maintenance-logs", "filters": filters, "_writer": "system"}
 
 
 def test_csv_matches_visible_printers_including_shared(history):

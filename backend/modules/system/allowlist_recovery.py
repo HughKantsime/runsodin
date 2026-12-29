@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.util import asbool
 
 from core.audit import log_audit
+from core.audit_writer import server_tool
 from core.ip_allowlist_cache import cache_ttl_seconds
 
 
@@ -107,6 +108,7 @@ def _run(db, disable):
     return f"{message}\nRunning ODIN applies this {delay}."
 
 
+@server_tool()
 def main(argv=None, *, session_factory=None):
     parser = argparse.ArgumentParser(prog="python -m modules.system.allowlist_recovery",
                                      description=__doc__, allow_abbrev=False)

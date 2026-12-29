@@ -7,6 +7,7 @@ class AuditActorMiddleware:
         if scope['type']!='http':return await self.app(scope,receive,send)
         client=scope.get('client')
         context=RequestAuditScope(client[0] if client else None)
+        context.web_request = True
         scope[_SCOPE_KEY]=context
         async def wrapped_send(message):
             if message['type']=='http.response.body' and not message.get('more_body',False):context.clear()

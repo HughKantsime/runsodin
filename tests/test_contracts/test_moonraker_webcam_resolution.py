@@ -198,7 +198,7 @@ def test_route_result(route, review_db, transport, resolver, monkeypatch, cams, 
         assert body["camera_url"] == url.replace("synthetic", "***")
         assert transport["calls"] == ([url] if url.startswith("http:") else [])
     audit = review_db.execute(text("SELECT details FROM audit_logs WHERE action='printer.camera_rediscovered'")).scalar_one()
-    assert json.loads(audit) == {"reason": reason or "found"}
+    assert json.loads(audit) == {"_writer": "system", "reason": reason or "found"}
 
 
 def test_route_permissions(route, review_db, transport):

@@ -105,7 +105,7 @@ def test_failed_change_records_source_in_audit(reset_client, review_db):
     client, sessions, _ = reset_client
     assert change(client, sessions[0], new_password(), new_password()).status_code == 401
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='auth.login_failed'")).scalar_one()
-    assert json.loads(details) == {'username': 'student', 'via': 'password_change'}
+    assert json.loads(details) == {'username': 'student', 'via': 'password_change', '_writer': 'system'}
 
 
 def test_rejects_same_or_weak_replacement_without_revocation(reset_client):

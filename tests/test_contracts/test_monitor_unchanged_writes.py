@@ -115,7 +115,7 @@ def test_bed_rechecks_under_lock_then_skips_configured_bed(printer, monitor_sql)
         assert conn.execute(text('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=9')).one() == (350, 320)
         details = conn.execute(text("SELECT CAST(details AS TEXT) FROM audit_logs WHERE entity_id=9 "
                                     "AND action='printer.observed_config_changed'")).scalar_one()
-        assert json.loads(details) == {'field': 'bed_size', 'old': None, 'new': [350, 320]}
+        assert json.loads(details) == {'_writer': 'system', 'field': 'bed_size', 'old': None, 'new': [350, 320]}
 
 
 def test_bed_and_audit_rollback_with_caller(printer):

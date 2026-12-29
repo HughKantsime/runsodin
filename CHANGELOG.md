@@ -31,6 +31,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- The Audit Log now shows “ODIN”, “Server tool” or “Not signed in” for new records without a signed-in user when ODIN knows what wrote them. Earlier records are unchanged.
 - The camera watcher (Vigil AI) now keeps its detection models in memory only while a printer needs detection. On an install with no camera print running it holds about 400 MB less. Settings > Vigil AI shows such a model as "standby; checked, loads when detection starts".
 - Audit Log: records without a user now say 'No user recorded' instead of 'Unknown', with a note explaining what that means.
 - ITAR mode: when a license request is refused because the license server address points outside your network, the message now says so in plain words and no longer includes the address.

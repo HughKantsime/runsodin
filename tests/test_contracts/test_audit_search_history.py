@@ -150,7 +150,7 @@ def test_inspection_audit_records_presence_only(batch):
         details = row['details']
         present = details['receipt_id'] == first.json()['id']
         assert details['counted_by_present'] is present and details['note_present'] is present
-        assert set(details) == {'receipt_id', 'job_id', 'operator_id', 'auth_kind', 'api_token_id',
+        assert set(details) == {'_writer', 'receipt_id', 'job_id', 'operator_id', 'auth_kind', 'api_token_id',
                                 'counted_by_present', 'note_present'}
     raw = db.execute(text('SELECT details FROM audit_logs')).scalars().all()
     csv_export = client.get('/export/audit-logs', params=params)

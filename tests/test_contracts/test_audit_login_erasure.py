@@ -55,7 +55,7 @@ def test_password_history_erasure_is_exact(client, review_db, monkeypatch, usern
         assert row[:4] == before[row_id][:4]
         assert row[5] is None
         expected = {'login_success': 'Login: [deleted]', 'login_failed': 'Failed login: [deleted]',
-                    'auth.login_failed': {'username': '[deleted]'}}[row[1]]
+                    'auth.login_failed': {'username': '[deleted]', '_writer': 'system'}}[row[1]]
         assert json.loads(row[4]) == expected
     assert {i: after[i] for i in before if i not in target_ids} == {
         i: row for i, row in before.items() if i not in target_ids}
