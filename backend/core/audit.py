@@ -64,7 +64,10 @@ def log_audit(
     )
     stage_actor(db, entry, ip)
     # Use the exact snapshot stamp_actor will consume, including service keys.
-    entry.details = writer_details(db, entry._odin_staged_actor[1], details, writer)
+    staged = getattr(entry, '_odin_staged_actor', None)
+    if not isinstance(staged, tuple) or len(staged) != 2:
+        raise RuntimeError('Invalid staged audit actor')
+    entry.details = writer_details(db, staged[1], details, writer)
     db.add(entry)
     return entry
 

@@ -32,7 +32,7 @@ def test_dispatch_outcome_labels_automatic_source(review_db, interactive):
     row = rows(review_db, 'job.dispatched')[0]
     expected = {'printer_id': 9}
     if not interactive:
-        expected.update(_writer='system', trigger='scheduler', queued_by_user_id=1, approved_by_user_id=2)
+        expected.update(trigger='scheduler', queued_by_user_id=1, approved_by_user_id=2)
     assert json.loads(row.details) == expected
     assert row.actor_user_id == (3 if interactive else None)
 

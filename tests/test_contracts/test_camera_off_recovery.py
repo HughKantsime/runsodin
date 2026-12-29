@@ -81,7 +81,7 @@ def test_refused_stream_reports_only_its_host(route, review_db, transport, resol
     assert response.json() == {"found": False, "camera_url": None, "camera_enabled": False,
                                "reason": "not_same_host", "pickup_reason": "different_host", "host": "camera.test"}
     audit = review_db.execute(text("SELECT details FROM audit_logs WHERE action='printer.camera_rediscovered'")).scalar_one()
-    assert json.loads(audit) == {"_writer": "system", "reason": "not_same_host"}
+    assert json.loads(audit) == {"reason": "not_same_host"}
     assert not syncs and not transport["connections"]
 
 

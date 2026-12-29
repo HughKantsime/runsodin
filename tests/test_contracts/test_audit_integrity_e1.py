@@ -116,14 +116,14 @@ def test_erasure_records_pre_hash_and_never_rehashes_history(engine):
     append(engine, 2)
     with Session(engine) as db:
         before = db.execute(text('SELECT row_hash FROM audit_logs WHERE id=1')).scalar_one()
-        rewrite(db, 'UPDATE audit_logs SET details=:d,ip_address=NULL WHERE id=:id', {'d':'{"unicode":"[deleted]","null":null,"_writer":"system"}', 'id':1})
+        rewrite(db, 'UPDATE audit_logs SET details=:d,ip_address=NULL WHERE id=:id', {'d':'{"unicode":"[deleted]","null":null}', 'id':1})
         db.commit()
         assert verify(db.connection())['ok']
         assert db.execute(text('SELECT row_hash FROM audit_logs WHERE id=1')).scalar_one() == before
         receipt = json.loads(db.execute(text("SELECT evidence FROM audit_redactions WHERE row_id=1")).scalar_one())
         assert receipt['pre_erasure_row_hash'] == before
         assert set(receipt['changed_fields']) == {'details', 'ip_address'}
-        rewrite(db, 'UPDATE audit_logs SET details=:d WHERE id=:id', {'d':'{"unicode":"[deleted-user]","null":null,"_writer":"system"}','id':1})
+        rewrite(db, 'UPDATE audit_logs SET details=:d WHERE id=:id', {'d':'{"unicode":"[deleted-user]","null":null}','id':1})
         db.commit()
         assert verify(db.connection())['ok']
         db.execute(text("UPDATE audit_logs SET details='\"unrecorded\"' WHERE id=1"))

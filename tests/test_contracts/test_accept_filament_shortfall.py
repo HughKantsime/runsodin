@@ -95,7 +95,7 @@ def test_accept_preserves_records_and_closes_review(case, monkeypatch):
     audit, = query(case, """SELECT details FROM audit_logs WHERE action='archive.filament_shortfall_accepted'
                             AND entity_type='print_archive' AND entity_id=:id""", dict(id=case[2]))
     details = json.loads(audit.details) if isinstance(audit.details, str) else audit.details
-    assert details == dict(_writer='system', note='Checked both spools', previous_reason='inventory_shortfall',
+    assert details == dict(note='Checked both spools', previous_reason='inventory_shortfall',
                            actor_token_id=42, actor_auth_kind='user_api_token',
                            deductions=[dict(spool_id=991240, grams=40, shortfall_g=30),
                                        dict(spool_id=991241, grams=20, shortfall_g=0)])

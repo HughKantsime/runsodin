@@ -358,7 +358,7 @@ def test_fetch_and_upload_audit_counts(inventory_client, review_db, local_server
     assert 'HTTP_COOKIE' not in request and 'HTTP_AUTHORIZATION' not in request
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='filament.open_catalogue_loaded'")).scalars()
     assert [json.loads(d) if isinstance(d, str) else d for d in details] == [
-        dict(entry_count=2, dropped_count=1, invalid_value_count=1, _writer='system')] * 2
+        dict(entry_count=2, dropped_count=1, invalid_value_count=1)] * 2
 
 
 def test_download_total_deadline(local_server, monkeypatch):

@@ -330,7 +330,7 @@ def test_h2d_repairs_only_the_old_odin_bed(wire_monitor, review_db, before, fiel
     changes = [json.loads(d) for d in review_db.execute(text("SELECT details FROM audit_logs WHERE entity_id=301 "
                "AND action='printer.observed_config_changed'")).scalars() if json.loads(d).get('field') == 'bed_size']
     old = list(before) if before != (None, None) else None
-    assert changes == ([{'_writer': 'system', 'field': 'bed_size', 'old': old, 'new': list(expected)}] if before != expected else [])
+    assert changes == ([{'field': 'bed_size', 'old': old, 'new': list(expected)}] if before != expected else [])
 
 
 @pytest.mark.parametrize('details', ['{', '[]', '{}', '{"fields":null}', '{"fields":[1]}', '{"fields":["name","bed_x_mm","bed_y_mm"]}'])
@@ -361,7 +361,7 @@ def test_printer_edit_audits_only_changed_fields(cert_app, review_db):
         assert response.status_code == 200, response.text
         audit = review_db.execute(text("SELECT details FROM audit_logs WHERE entity_id=301 "
             "AND action='printer.updated' ORDER BY id DESC LIMIT 1")).scalar_one()
-        assert json.loads(audit) == {'fields': expected, 'fields_mean': 'changed', '_writer': 'system'}
+        assert json.loads(audit) == {'fields': expected, 'fields_mean': 'changed'}
 
 
 def test_printer_update_service_distinguishes_rotated_and_reencrypted_values(fernet_env):

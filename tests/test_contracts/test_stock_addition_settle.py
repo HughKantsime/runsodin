@@ -58,7 +58,7 @@ def test_closes_once_releases_baseline_and_retains_audit(batch, monkeypatch, out
     if outcome == 'not_applied':
         assert result['items'] == [{'product': 'Own part', 'quantity': 4, 'location': 'Shop', 'location_id': 'L1'}]
     assert session.request.call_count == 1 and session.request.call_args.args[1].endswith('/batch-retrieve')
-    assert audits(db) == [{'_writer': 'system', 'addition_id': row['id'], 'receipt_id': row['receipt_id'], 'owner': 1,
+    assert audits(db) == [{'addition_id': row['id'], 'receipt_id': row['receipt_id'], 'owner': 1,
                            'outcome': outcome, 'attested_by': user['id'], 'note': STATEMENT['note'],
                            'last_check': 'manual_review', 'seconds_since_reservation': None,
                            'settled_by': 'Mika', 'settled_at': result['settled_at']}]

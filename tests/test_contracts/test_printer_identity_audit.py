@@ -203,7 +203,7 @@ def test_org_assignment_audits_only_change_in_same_transaction(offline_store,fai
     assert len(rows)==(0 if fail else 1)
     if not fail:
         assert rows[0][0]=='printer.org_assigned'
-        assert json.loads(rows[0][1])=={'field':'org_id','old':1,'new':2,'_writer':'system'}
+        assert json.loads(rows[0][1])=={'field':'org_id','old':1,'new':2}
         assert not unchanged_since(offline_store,199,'2020-01-01')
 
 

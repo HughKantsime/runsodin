@@ -79,7 +79,7 @@ def test_charge_and_audit(client, inventory):
     assert rows(inventory, 'SELECT accounting_state FROM print_archives') == [('accounted',)]
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
     assert rows(inventory, 'SELECT remaining_weight_g FROM spools')[0][0] == pytest.approx(834.11)
-    assert audit(inventory, 'filament.earlier_prints_charged') == dict(_writer='system',
+    assert audit(inventory, 'filament.earlier_prints_charged') == dict(
         printer_id=1, slot_number=1, observed_state=state, spool_id=56,
         offered_archive_ids=[129], charged_archive_ids=[129])
     assert not rows(inventory, 'SELECT * FROM tray_confirmations')
@@ -329,7 +329,7 @@ def test_pending_catch_up_keeps_train_response_and_audit(client, inventory, sync
     assert client.post(SLOT + '/confirm-identity', json=body).json() == {**result.json(), 'replayed': True}
     details = audit(inventory, 'tray_identity.confirmed')
     assert details.pop('observed')
-    assert details == dict(_writer='system', printer_id=1, slot_number=1, **body, previous_spool_id=56,
+    assert details == dict(printer_id=1, slot_number=1, **body, previous_spool_id=56,
                            spool_id=56, reconciled_archive_ids=[129])
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
 

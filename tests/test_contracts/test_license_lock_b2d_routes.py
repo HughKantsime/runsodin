@@ -217,17 +217,17 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     assert not db.scalar(text("SELECT count(*) FROM audit_logs WHERE action LIKE 'license.%'"))
     rows = db.query(AuditLog).filter_by(entity_type='printer').order_by(AuditLog.id).all()
     assert [(r.action, r.entity_id, r.details) for r in rows] == [
-        ('printer.errors_cleared', 10, {'_writer': 'system', 'error_code': None}),
-        ('printer.skip_objects_requested', 10, dict(_writer='system', print_job_id=1, job_id=2, source='test', object_ids=['1'],
+        ('printer.errors_cleared', 10, {'error_code': None}),
+        ('printer.skip_objects_requested', 10, dict(print_job_id=1, job_id=2, source='test', object_ids=['1'],
                                                     object_ids_not_sent=[], already_skipped=[], outcome='accepted',
                                                     actor_token_id=None)),
-        ('printer.ams_reread_requested', 10, {'_writer': 'system', 'actor_token_id': None, 'slots': [TAG_SLOT]}),
-        ('printer.tray_set_requested', 10, dict(_writer='system', printer_id=10, ams_id=0, slot_id=0, preset_id='PLA',
+        ('printer.ams_reread_requested', 10, {'actor_token_id': None, 'slots': [TAG_SLOT]}),
+        ('printer.tray_set_requested', 10, dict(printer_id=10, ams_id=0, slot_id=0, preset_id='PLA',
                                                 outcome={'result': 'success'})),
-        ('printer.pause_requested', 10, {'_writer': 'system', 'actor_token_id': None}),
-        ('printer.resume_requested', 10, {'_writer': 'system', 'actor_token_id': None}),
-        ('printer.stop_requested', 10, {'_writer': 'system', 'actor_token_id': None}),
-        ('printer.camera_rediscovered', 10, {'_writer': 'system', 'reason': 'missing'}),
+        ('printer.pause_requested', 10, {'actor_token_id': None}),
+        ('printer.resume_requested', 10, {'actor_token_id': None}),
+        ('printer.stop_requested', 10, {'actor_token_id': None}),
+        ('printer.camera_rediscovered', 10, {'reason': 'missing'}),
     ]
     assert schema_fingerprint(db.connection()) == fingerprint
 
@@ -266,7 +266,7 @@ def test_t1_disabled_real_senders(review_db, monkeypatch, tier_license):
     assert len(published) == 1 and json.loads(published[0][0][1])['system']['led_mode'] == 'on'
     rows = review_db.query(AuditLog).order_by(AuditLog.id).all()
     assert [(r.action, r.entity_type, r.entity_id, r.details) for r in rows] == [
-        (f'printer.{name}_requested', 'printer', 10, {'_writer': 'system', 'actor_token_id': None})
+        (f'printer.{name}_requested', 'printer', 10, {'actor_token_id': None})
         for name in ('pause', 'resume', 'stop')]
 
 
@@ -474,8 +474,8 @@ def test_t9_audit(engines, monkeypatch, tier_license):
     assert status(db)['revision'] == changed['revision']
     rows = db.query(AuditLog).filter(AuditLog.action.like('license.%')).order_by(AuditLog.id).all()
     assert [r.action for r in rows] == ['license.lock_changed', 'license.selection', 'license.lock_changed']
-    assert rows[1].details == dict(_writer='system', revision=selected['revision'], printers=1, users=1, locked_printers=1, locked_users=4)
-    assert rows[2].details == dict(_writer='system', revision=changed['revision'], printers=2, users=2, locked_printers=0,
+    assert rows[1].details == dict(revision=selected['revision'], printers=1, users=1, locked_printers=1, locked_users=4)
+    assert rows[2].details == dict(revision=changed['revision'], printers=2, users=2, locked_printers=0,
                                    locked_users=3, reason='verified_current')
 
 

@@ -204,7 +204,7 @@ def test_rolling_window_and_expiry_across_routes_and_addresses(account_app, nati
     lock, = [row for row in audit if row.action == 'mfa_code_lockout']
     assert lock.entity_id == 1 and lock.ip_address == '192.0.2.42'
     details = json.loads(lock.details) if isinstance(lock.details, str) else lock.details
-    assert details == {'_writer': 'system', 'route': CODES}
+    assert details == {'route': CODES}
     captured = caplog.text + str(audit)
     leaked = any(value in captured for value in [wrong, wrong_recovery, accepted_totp, *codes])
     assert not leaked

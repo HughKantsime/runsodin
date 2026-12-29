@@ -150,7 +150,7 @@ def test_insufficient_frames_are_terminal_with_truthful_audit_and_no_output(fram
     import json
     details=review_db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_failed' AND entity_id=:id"),{'id':tid}).scalar_one()
     details=json.loads(details) if type(details) is str else details
-    assert details=={'_writer':'system','reason':'insufficient_frames','ownership_nonce':nonce,'frame_count':number}
+    assert details=={'reason':'insufficient_frames','ownership_nonce':nonce,'frame_count':number}
     assert not review_db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode')).all()
     review_db.rollback()
     assert len(list(root.glob('frames_*/*.jpg')))==number and not list(root.glob('encode_*.mp4'))

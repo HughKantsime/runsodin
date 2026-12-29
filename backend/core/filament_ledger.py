@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Mapping, Optional
 from uuid import uuid4
 
+from core.audit_writer import system_details
 from core.spool_weight_changes import spool_weight_savepoint, weight_changed
 from core.spool_weight_history import ams_balance_at_start
 from core.spool_seals import break_spool_seal
@@ -859,7 +860,7 @@ def record_ams_measurement(run, spool_id, weight, printer_id, *, step_g=None) ->
                 VALUES(:id,0,:at,:reason)""", dict(id=spool_id, at=at, reason=details['reason']))
             run("""INSERT INTO audit_logs(action,entity_type,entity_id,details)
                 VALUES('spool.ams_override','spool',:id,:details)""",
-                dict(id=spool_id, details=json.dumps(details)))
+                dict(id=spool_id, details=json.dumps(system_details(details))))
     weight_changed(spool_id, before, value)
     return before != value
 

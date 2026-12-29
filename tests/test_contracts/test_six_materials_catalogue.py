@@ -61,7 +61,7 @@ def test_startup_backfill_links_exact_slot_and_reimport_retains_identity(review_
         'Custom':'OTHER','No code':'OTHER','Chosen material':'ASA','Unknown':'OTHER','Old type':'OTHER'}
     audits = review_db.execute(text("SELECT entity_id,details FROM audit_logs WHERE action='filament.catalogue_material_recognized' ORDER BY entity_id")).all()
     assert [(row_id,json.loads(detail)) for row_id,detail in audits] == [
-        (row_id,{'before':'OTHER','after':material,'_writer':'system'}) for row_id,material in zip(ids,SIX)]
+        (row_id,{'before':'OTHER','after':material}) for row_id,material in zip(ids,SIX)]
 
 
 def test_backfill_audit_failure_rolls_back_material_change(review_db):

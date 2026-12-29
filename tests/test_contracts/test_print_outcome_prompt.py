@@ -50,7 +50,7 @@ def test_good_changes_only_provenance_and_audit(completed, review_db):
     saved = json.loads(review_db.execute(text("SELECT value FROM system_config WHERE key='print_outcome:902'")).scalar_one())
     assert saved['user_id'] == 3 and saved['by'] == 'admin' and saved['at']
     assert r.json() == dict(id=902, status='completed', outcome_answer={k: saved[k] for k in ('answer', 'by', 'at')}, warnings=[])
-    assert audits(review_db) == [('print.confirmed_good', {**saved, '_writer': 'system'})]
+    assert audits(review_db) == [('print.confirmed_good', saved)]
     assert (tables(review_db), effects(review_db)) == before
 
 

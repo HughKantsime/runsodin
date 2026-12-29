@@ -63,6 +63,8 @@ test.each([false, true])('writer labels and raw details on compact layout %s', a
   for (const label of ['Server tool', 'Not signed in', 'Ada']) expect(screen.getByText(label)).toBeVisible()
   expect(screen.queryByText(noUserNote)).not.toBeInTheDocument()
   expect(screen.queryByText(/_writer/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Unknown' }))
+  expect(screen.getByText(/_writer/)).toHaveTextContent('"_writer": "server_tool"')
   fireEvent.click(screen.getByRole('button', { name: '{"count":2}' }))
   expect(screen.getByText(/_writer/)).toHaveTextContent('"_writer": "system"')
 })
@@ -72,7 +74,7 @@ test('an unrecognized writer falls back to the missing user explanation', async 
   show()
   expect(await screen.findByText('No user recorded')).toBeVisible()
   expect(screen.getByText(noUserNote)).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Raw record' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Unknown' }))
   expect(screen.getByText(/_writer/)).toHaveTextContent('"_writer": "other"')
 })
 

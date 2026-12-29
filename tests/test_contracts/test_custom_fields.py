@@ -589,7 +589,7 @@ def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(clie
     assert review_db.execute(text('SELECT custom_fields IS NULL FROM spools WHERE id=:id'), {'id': cleared.id}).scalar_one()
     audits = review_db.execute(text("SELECT details FROM audit_logs WHERE action='custom_field.deleted'")).scalars()
     assert sorted((json.loads(d) for d in audits), key=lambda d: d['key']) == [
-        {'entity': 'spool', 'key': key, 'org_id': 750, '_writer': 'system'} for key in ('batch', 'org_field')
+        {'entity': 'spool', 'key': key, 'org_id': 750} for key in ('batch', 'org_field')
     ]
 
 

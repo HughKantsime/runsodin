@@ -9,6 +9,7 @@ from weakref import WeakKeyDictionary
 
 from sqlalchemy import text
 
+from core.audit_writer import system_details
 from core.db_compat import as_utc_datetime
 from core.tray_grams import receipt_time
 from modules.printers.printer_models import bambu_slot_counts, is_rack_printer
@@ -262,7 +263,7 @@ def repair_phantom_slots(run, printer_id, numbers):
             details = {'field': 'slot_count', 'old': row[0], 'new': standard, 'removed_slots': removed}
             run("""INSERT INTO audit_logs(action,entity_type,entity_id,details)
                    VALUES('printer.observed_config_changed','printer',:printer,:details)""",
-                {'printer': printer_id, 'details': json.dumps(details)})
+                {'printer': printer_id, 'details': json.dumps(system_details(details))})
         else:
             run('ROLLBACK TO SAVEPOINT phantom_slot_repair', {})
     except Exception:

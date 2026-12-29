@@ -128,7 +128,7 @@ def test_issue_use_replace_disable_and_privacy(client, review_db, caplog):
     assert client.post(CODES, headers=who, json={'code': totp.now()}).status_code == 400
     assert review_db.execute(text("SELECT COUNT(*) FROM audit_logs WHERE action='mfa_recovery_codes_regenerated'")).scalar_one() == 1
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='mfa_recovery_code_used'")).scalars().all()
-    assert [json.loads(d) for d in details] == [{'_writer': 'system', 'remaining': 9}, {'_writer': 'system', 'remaining': 9}]
+    assert [json.loads(d) for d in details] == [{'remaining': 9}, {'remaining': 9}]
     cache = review_db.execute(text('SELECT state,response_body FROM idempotency_keys')).all()
     assert len(cache) == 2 and all(r.state == 'uncacheable_success' and not r.response_body for r in cache)
     captured = caplog.text + str(review_db.execute(text('SELECT * FROM audit_logs')).all()) + str(rows)

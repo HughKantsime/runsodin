@@ -284,7 +284,6 @@ def test_cross_tenant_roster_conflict_rolls_back_everything(
     ).one()
     assert failure.action == "classroom_import_failed"
     assert json.loads(failure.details) == {
-        "_writer": "system",
         "org_id": 1,
         "actor_id": 1,
         "reason": "classroom_identity_conflict",
@@ -323,7 +322,6 @@ def test_preview_failure_is_sanitized_and_audited(
     ).scalar_one()
     audit_details = json.loads(audit)
     assert audit_details == {
-        "_writer": "system",
         "org_id": 1,
         "actor_id": 1,
         "reason": "classroom_refresh_failed",

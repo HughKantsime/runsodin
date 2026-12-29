@@ -389,7 +389,7 @@ def test_create_from_reader_and_session_boundaries(tag_env):
                                'FROM spools WHERE id=:id'), {'id': ids['spool_id']}).one() == (1, 1012, 700, 100)
         assert db.execute(text('SELECT spool_id, org_id, uid FROM spool_tags')).one() == (ids['spool_id'], 1, UID)
         details = db.scalar(text("SELECT details FROM audit_logs WHERE action='spool.created_from_tag'"))
-        assert json.loads(details) == {'_writer': 'system', 'spool_id': ids['spool_id'], 'filament_id': 1, 'uid': UID}
+        assert json.loads(details) == {'spool_id': ids['spool_id'], 'filament_id': 1, 'uid': UID}
     assert client.post(url, json=body, headers=op).status_code == 409
     hidden = client.post(url, json={**scan_body(), 'create_filament': True}, headers=other)
     assert hidden.status_code == 409 and f"#{ids['spool_id']}" not in hidden.text

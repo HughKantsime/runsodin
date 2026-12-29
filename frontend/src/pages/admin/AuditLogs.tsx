@@ -41,7 +41,7 @@ function summarizeDetails(details: any, t: Translate) {
   if (details.ip) parts.push(t('auditLogs.from_ip', { ip: details.ip }))
   if (parts.length) return parts.join(' \u2022 ')
   const { _writer, ...visible } = details
-  return _writer !== undefined && !Object.keys(visible).length ? t('auditLogs.raw_record') : JSON.stringify(visible)
+  return _writer !== undefined && !Object.keys(visible).length ? t('common.unknown') : JSON.stringify(visible)
 }
 
 const actorOf = (log: any, t: Translate): string | null => log.auth_kind === 'legacy_global_api_key' ? t('auditLogs.service_api_key') : log.username || null

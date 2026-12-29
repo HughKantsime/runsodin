@@ -78,7 +78,7 @@ def test_get_and_start_and_audit(farm, review_db, client):
     assert response.json()['message'] == ('The printer agreed to dry AMS 1 at 45 °C for 12 hours. '
                                           'The card shows it when the printer reports it.')
     assert len(commands(client)) == 2
-    assert audit(review_db) == dict(_writer='system', temp_c=45, hours=12, outcome='accepted', unit=1, actor_token_id=review_db.scalar(
+    assert audit(review_db) == dict(temp_c=45, hours=12, outcome='accepted', unit=1, actor_token_id=review_db.scalar(
         text('SELECT id FROM api_tokens WHERE user_id=3')))
     assert review_db.execute(text('SELECT dry_status FROM ams_telemetry WHERE printer_id=199')).all() == [('off',)]
 

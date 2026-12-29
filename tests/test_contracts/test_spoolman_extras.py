@@ -219,7 +219,7 @@ def test_confirm_selected_records_readback_audit_and_repeat(import_api, include)
     assert db.query(Spool).count() == 4
     audit = db.query(AuditLog).filter_by(action="spoolman.imported").one().details
     assert audit["custom_values"] == result["custom_values"] and audit["custom_keys_unmapped"] == 1
-    assert set(audit) == {"_writer", "custom_values", "custom_keys_unmapped", "created_spools", "created_filaments", "linked",
+    assert set(audit) == {"custom_values", "custom_keys_unmapped", "created_spools", "created_filaments", "linked",
                           "linked_elsewhere", "skipped", "ignored_values", "spool_ids", "filament_ids",
                           "spool_ids_truncated", "filament_ids_truncated"}
 

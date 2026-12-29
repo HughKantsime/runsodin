@@ -29,7 +29,7 @@ def test_token_qualifies_retained_dispatch_and_records_operator(batch, role):
     assert stored['qualified_by_token'] and stored['api_token_id'] == token_id
     from core.models import AuditLog
     audit = batch[3].execute(select(AuditLog).where(AuditLog.action=='production.recipe_qualified')).scalar_one()
-    assert audit.details == {'_writer': 'system', 'recipe_id':recipe['id'], 'reference_job_id':301,
+    assert audit.details == {'recipe_id':recipe['id'], 'reference_job_id':301,
                              'operator_id':3, 'api_token_id':token_id, 'auth_kind':'user_api_token'}
     assert batch[0].post('/products/production/recipes', json=request()).status_code == 409
     assert batch[3].execute(text('SELECT COUNT(*) FROM production_recipes')).scalar_one() == 1

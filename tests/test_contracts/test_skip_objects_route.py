@@ -64,7 +64,7 @@ def test_only_remaining_ids_sent_once_with_audit(objects_env):
     assert env.calls == [((9,'skip_objects'),dict(print_job_id=912,object_ids=[300]))]
     [(action,details)] = audits(env)
     assert action == 'printer.skip_objects_requested'
-    assert details == dict(_writer='system', print_job_id=912,job_id=501,source='bambu_3mf',object_ids=['300'],object_ids_not_sent=[],already_skipped=['15'],outcome='accepted',actor_token_id=env.db.execute(text('SELECT MAX(id) FROM api_tokens')).scalar())
+    assert details == dict(print_job_id=912,job_id=501,source='bambu_3mf',object_ids=['300'],object_ids_not_sent=[],already_skipped=['15'],outcome='accepted',actor_token_id=env.db.execute(text('SELECT MAX(id) FROM api_tokens')).scalar())
     assert 'copy.stl' not in json.dumps(details)
 
 

@@ -42,7 +42,7 @@ def test_reclassifies_both_directions_without_accounting_or_alert_side_effects(c
         assert snapshot(review_db) == before
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='job.outcome_reclassified' ORDER BY id")).scalars().all()
     assert [json.loads(value) if isinstance(value,str) else value for value in details] == [
-        {'from':'failed','to':'cancelled','print_id':902,'_writer':'system'}, {'from':'cancelled','to':'failed','print_id':902,'_writer':'system'}]
+        {'from':'failed','to':'cancelled','print_id':902}, {'from':'cancelled','to':'failed','print_id':902}]
 
 
 @pytest.mark.parametrize('status', ['printing','paused','pending','scheduled','completed','cancelled'])

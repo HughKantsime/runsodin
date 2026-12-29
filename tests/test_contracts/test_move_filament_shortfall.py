@@ -118,7 +118,7 @@ def test_ams_move_keeps_total_claim_and_both_materials(measured):
                          counted_usage_ids=[], remaining_unknown=False, **actor)
     assert second == dict(spool_id=B, grams_used=166.19, quantity_provenance='operator_moved_shortfall',
                           inventory_shortfall_g=0, remaining_unknown=False, shortfall_moved_from=A, **actor)
-    assert move_audit(case) == {'_writer': 'system', 'from': A, 'to': B, 'grams': 166.19, 'note': 'Replaced roll',
+    assert move_audit(case) == {'from': A, 'to': B, 'grams': 166.19, 'note': 'Replaced roll',
                                 'state': 'accounted', 'balance_changed': True}
     before = snapshot(case)
     assert move(case).json()['detail']['code'] == 'not_flagged'

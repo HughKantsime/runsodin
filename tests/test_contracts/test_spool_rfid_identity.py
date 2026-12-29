@@ -159,7 +159,7 @@ def test_bind_lowest_id_clear_seal_audit_and_keep_other(inventory, sync):
     assert detail.pop('bound_tag') == report()['tag_uid']
     assert detail.pop('reported_color_name') == 'Nardo Gray'
     assert detail.pop('reported_color_hex') == '9F9F9F'
-    assert detail == dict(_writer='system', matched_by='color_name', spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
+    assert detail == dict(matched_by='color_name', spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
 
 
 def mark_existing_spool(inventory):

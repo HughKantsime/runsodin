@@ -131,12 +131,12 @@ def _sign_in_rows(review_db):
 
 def test_password_sign_in_success_writes_exactly_one_identified_row(login_client,review_db):
     assert login_client.request().status_code==200
-    assert _sign_in_rows(review_db)==[('auth.login','user',1,{'username':'student','_writer':'system'})]
+    assert _sign_in_rows(review_db)==[('auth.login','user',1,{'username':'student'})]
 
 
 def test_password_sign_in_failure_writes_exactly_one_row(login_client,review_db):
     assert login_client.request(False).status_code==401
-    assert _sign_in_rows(review_db)==[('auth.login_failed','user',None,{'username':'student','_writer':'system'})]
+    assert _sign_in_rows(review_db)==[('auth.login_failed','user',None,{'username':'student'})]
 
 
 @pytest.mark.parametrize('detail', [
@@ -211,7 +211,7 @@ def test_revoked_password_sign_in_records_refusal(
         assert fresh.execute(text('SELECT COUNT(*) FROM login_attempts')).scalar_one() == 0
         assert fresh.execute(text('SELECT last_login FROM users WHERE id=1')).scalar_one() is None
     assert _sign_in_rows(review_db) == (
-        [('auth.login_failed', 'user', None, {'username': 'student', '_writer': 'system'})] if audit_available else [])
+        [('auth.login_failed', 'user', None, {'username': 'student'})] if audit_available else [])
 
 
 @pytest.mark.parametrize('valid',[True,False])

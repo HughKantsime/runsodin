@@ -1,6 +1,7 @@
 """Writer provenance for audit details, before insertion and integrity sealing."""
 import json
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from core.audit_actor import _BINDING
 
@@ -9,6 +10,24 @@ SYSTEM = 'system'
 SERVER_TOOL = 'server_tool'
 ANONYMOUS = 'anonymous'
 _server_tool = False
+_background_process = False
+_background_section = ContextVar('audit_background_section', default=False)
+
+
+def declare_background_process():
+    """Only for supervised worker entry points. Applies to all their threads."""
+    global _background_process
+    _background_process = True
+
+
+@contextmanager
+def background_section():
+    """Limit a web worker's declaration to this task and its copied contexts."""
+    token = _background_section.set(True)
+    try:
+        yield
+    finally:
+        _background_section.reset(token)
 
 
 @contextmanager
@@ -24,14 +43,16 @@ def server_tool():
 
 
 def system_details(details):
-    """For raw inserts reachable only from monitors and startup repairs."""
-    return {**details, WRITER_KEY: SYSTEM}
+    """Shared inserts can also run during manual sync or restore validation."""
+    if not (_background_process or _background_section.get()):
+        return details
+    return {**(details or {}), WRITER_KEY: SYSTEM}
 
 
 def matches_system_receipt(value, expected):
     """Accept the exact background receipt from before or after writer labelling."""
     details = json.loads(value) if isinstance(value, str) else value
-    return details == expected or details == system_details(expected)
+    return details == expected or details == {**expected, WRITER_KEY: SYSTEM}
 
 
 def writer_details(db, snapshot, details, writer):
@@ -50,12 +71,8 @@ def writer_details(db, snapshot, details, writer):
         return details
     if snapshot is not None or writer == 'none':
         return details
-    if details is None:
-        details = {}
     if request:
-        details[WRITER_KEY] = ANONYMOUS
-    elif writer == SERVER_TOOL or _server_tool:
-        details[WRITER_KEY] = SERVER_TOOL
-    else:
-        details[WRITER_KEY] = SYSTEM
-    return details
+        return {**(details or {}), WRITER_KEY: ANONYMOUS}
+    if writer == SERVER_TOOL or _server_tool:
+        return {**(details or {}), WRITER_KEY: SERVER_TOOL}
+    return system_details(details)
