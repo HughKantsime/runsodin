@@ -3186,6 +3186,14 @@
     },
     {
       "classification": "dialect-neutral",
+      "line": 170,
+      "path": "backend/modules/printers/monitor_commands.py",
+      "pattern": "PRAGMA",
+      "reason": "The inventory flush bounds SQLite's busy wait with a PRAGMA guarded by the monitor DBAPI adapter's PostgreSQL flag.",
+      "source": "conn.execute(f'PRAGMA busy_timeout={wait_ms}')"
+    },
+    {
+      "classification": "dialect-neutral",
       "line": 137,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
@@ -3658,7 +3666,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 782,
+      "line": 730,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3666,7 +3674,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 857,
+      "line": 805,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3674,7 +3682,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 860,
+      "line": 808,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3682,7 +3690,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 865,
+      "line": 813,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3690,7 +3698,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 904,
+      "line": 915,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3698,7 +3706,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 920,
+      "line": 931,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3706,7 +3714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 926,
+      "line": 937,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3714,7 +3722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 948,
+      "line": 959,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3722,7 +3730,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 949,
+      "line": 960,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

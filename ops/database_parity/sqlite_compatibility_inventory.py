@@ -35,6 +35,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     ),
     "backend/modules/printers/bambu_slots.py": (
         "dialect-neutral", "Slot deletion reads audit_logs.details (JSON) with ->> on both providers and compares the extracted values as text."),
+    "backend/modules/printers/monitor_commands.py": (
+        "dialect-neutral", "The inventory flush bounds SQLite's busy wait with a PRAGMA guarded by the monitor DBAPI adapter's PostgreSQL flag."),
     "backend/modules/vision/printer_native.py": ("dialect-neutral", "Printer detection correlation uses bound qmark reads through the shared monitor DBAPI adapter."),
     "backend/modules/jobs/list_query.py": ("dialect-neutral", "Job-number regular expression contains question marks; SQL uses SQLAlchemy bound parameters and portable LIKE with explicit escape."),
     "backend/modules/printers/monitors/restart_question.py": ("sqlite-provider-only", "Monitor DBAPI adapter translates BEGIN IMMEDIATE for PostgreSQL; startup reads use the shared transaction view."),
