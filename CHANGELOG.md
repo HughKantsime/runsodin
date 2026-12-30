@@ -7,6 +7,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Changed
 
 - The updater (`update.sh`) now stops O.D.I.N. for a moment and keeps a copy of the database before it updates, and `./update.sh --rollback` puts that copy and the previous version back. Installs on PostgreSQL are told to take their own backup first, and an unattended update there needs `--no-backup`.
+- API: GET /api/print-files and GET /api/print-files/{id} no longer include `mesh_data`. Read a file's 3D preview from GET /api/print-files/{id}/mesh. Lists of large files are much smaller and use far less memory.
 
 ### Fixed
 
@@ -18,6 +19,7 @@ All notable changes to O.D.I.N. are documented here.
 - Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.
 - Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.
 - Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
+- The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
 
 ## [2.14.0] - 2026-12-28
 

@@ -196,6 +196,7 @@ POST027_RAW_TABLES = {
     "python:116-job-name-match": {},  # One column on jobs.
     "python:120-plug-wake-failed": {},  # One column on printers.
     "python:121-file-print-record": {},  # Indexes only.
+    "python:122-library-list-indexes": {},  # Indexes only.
     "python:119-printer-connection-issue": {},  # Two columns on printers.
     "python:118-power-circuits": {
         "power_circuits": frozenset("id name limit_watts created_at updated_at updated_by".split()),

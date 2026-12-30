@@ -562,7 +562,7 @@ async def submit_studio_print(
         # Blocking: row locks, payload hashing and the bounded plate check of the
         # stored package run in a worker thread, never on the event loop.
         try:
-            db.execute(text('UPDATE print_files SET id=id WHERE id=:id'), {'id': file_id})
+            db.execute(text('UPDATE print_files SET stored_path=stored_path WHERE id=:id'), {'id': file_id})
             row = accessible_preview_file(db, file_id, current_user)
             _assert_generic_payload(db, row)
             if row.job_id is not None or row.model_id != uploaded.get('model_id'):
@@ -678,7 +678,7 @@ def schedule_print_file(file_id: int, printer_id: Optional[int] = None, options:
 async def get_print_file_mesh(file_id: int, current_user: dict = Depends(require_role("viewer", scope="read:models")), db: Session = Depends(get_db)):
     """Get geometry only after file and Education audience authorization."""
     from core.model_preview_access import accessible_preview_file, preview_not_found
-    row = accessible_preview_file(db, file_id, current_user)
+    row = accessible_preview_file(db, file_id, current_user, mesh=True)
     if not row.mesh_data:
         raise preview_not_found()
     try:

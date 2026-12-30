@@ -108,9 +108,9 @@ def get_or_create_timelapse(session, printer_id: int, job_id: int, *, return_tic
             if job[1] is not None:
                 session.execute(text("UPDATE models SET id=id WHERE id=:mid"), {"mid":job[1]})
             if job[0] is not None:
-                session.execute(text("UPDATE print_files SET id=id WHERE id=:fid"), {"fid":job[0]})
+                session.execute(text("UPDATE print_files SET stored_path=stored_path WHERE id=:fid"), {"fid":job[0]})
             else:
-                session.execute(text("UPDATE print_files SET id=id WHERE job_id=:jid"), {"jid":job_id})
+                session.execute(text("UPDATE print_files SET stored_path=stored_path WHERE job_id=:jid"), {"jid":job_id})
         source = capture_content_owner(session.connection(),job_id)
         printer = session.execute(text("SELECT org_id,shared FROM printers WHERE id=:pid"), {"pid":printer_id}).one()
         shared = capture_sharing(printer[1])

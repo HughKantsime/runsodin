@@ -30,14 +30,14 @@ def check_indexes(db):
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_file_record_indexes(native_engine):
     fresh = bootstrap_database(native_engine)
-    assert fresh['applied'][-3:] == ['python:120-plug-wake-failed', migration.MIGRATION_ID, 'orm-baseline:1']
+    assert fresh['applied'][-4:] == ['python:120-plug-wake-failed', migration.MIGRATION_ID, 'python:122-library-list-indexes', 'orm-baseline:1']
     with native_engine.begin() as db:
         check_indexes(db)
         db.exec_driver_sql("DROP INDEX ix_print_files_hash_links")
         db.exec_driver_sql("DROP INDEX ix_print_archives_file_job")
-        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), dict(id=migration.MIGRATION_ID))
+        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id IN (:id, 'python:122-library-list-indexes')"), dict(id=migration.MIGRATION_ID))
         db.exec_driver_sql("INSERT INTO print_files(id,file_hash,mesh_data) VALUES(1,' Mixed ','kept')")
-    assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID]
+    assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID, 'python:122-library-list-indexes']
     with native_engine.begin() as db:
         check_indexes(db)
         migration.apply(db)

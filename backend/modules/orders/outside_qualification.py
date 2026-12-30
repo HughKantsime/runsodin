@@ -11,7 +11,8 @@ from modules.orders.batch_schemas import OutsideBindingInput
 
 def print_file(db, owner, row, data):
     # Scope before matching; filenames from another tenant must not affect ambiguity.
-    files = db.execute(text('''SELECT f.* FROM print_files f JOIN models m ON m.id=f.model_id
+    files = db.execute(text('''SELECT f.id,f.model_id,f.filename,f.original_filename,f.file_hash,f.plate_count
+        FROM print_files f JOIN models m ON m.id=f.model_id
         WHERE ((:owner=0 AND f.org_id IS NULL AND m.org_id IS NULL)
             OR (f.org_id=:owner AND m.org_id=:owner))'''), {'owner': owner}).mappings().all()
     names = {PurePosixPath(v.replace('\\', '/')).name.casefold()
@@ -40,7 +41,7 @@ def print_file(db, owner, row, data):
         identifier = file['model_id'] if table == 'models' else file['id']
         statement = ('UPDATE models SET id=id WHERE id=:id AND ((:owner=0 AND org_id IS NULL) OR org_id=:owner)'
                      if table == 'models' else
-                     'UPDATE print_files SET id=id WHERE id=:id AND model_id=:model AND file_hash=:hash AND ((:owner=0 AND org_id IS NULL) OR org_id=:owner)')
+                     'UPDATE print_files SET stored_path=stored_path WHERE id=:id AND model_id=:model AND file_hash=:hash AND ((:owner=0 AND org_id IS NULL) OR org_id=:owner)')
         if db.execute(text(statement), {'id':identifier,'owner':owner,'model':file['model_id'],'hash':digest}).rowcount != 1:
             batches.fail('Print file ownership or revision changed; reload before qualifying')
     assert_generic_model_reference_allowed(db, file['model_id'])

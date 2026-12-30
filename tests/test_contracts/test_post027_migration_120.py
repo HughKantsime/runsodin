@@ -11,13 +11,13 @@ ID = "python:120-plug-wake-failed"
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_plug_wake_upgrade(native_engine):
     fresh = bootstrap_database(native_engine)
-    assert fresh["applied"][-3:] == [ID, "python:121-file-print-record", "orm-baseline:1"]
+    assert fresh["applied"][-4:] == [ID, "python:121-file-print-record", "python:122-library-list-indexes", "orm-baseline:1"]
     with native_engine.begin() as db:
-        db.exec_driver_sql("DELETE FROM odin_schema_migrations WHERE migration_id IN ('python:120-plug-wake-failed', 'python:121-file-print-record')")
+        db.exec_driver_sql("DELETE FROM odin_schema_migrations WHERE migration_id IN ('python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes')")
         db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(901,'Kept')")
         db.exec_driver_sql("ALTER TABLE printers DROP COLUMN plug_wake_failed_at")
     upgrade = bootstrap_database(native_engine)
-    assert upgrade["applied"] == [ID, "python:121-file-print-record"]
+    assert upgrade["applied"] == [ID, "python:121-file-print-record", "python:122-library-list-indexes"]
     assert upgrade["schema_fingerprint"] == fresh["schema_fingerprint"]
     assert bootstrap_database(native_engine)["applied"] == []
     with native_engine.connect() as db:
