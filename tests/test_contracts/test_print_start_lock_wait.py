@@ -52,11 +52,13 @@ def case(review_db, tmp_path, monkeypatch):
     monitor._last_heartbeat = time()
     monitor._try_auto_link = Mock()
     monitor._update_progress = Mock()
-    attempts = []
+    attempts, on_attempt = [], []
     original = attempt_start_observation.observe_start
 
     def observe(conn, **kwargs):
         attempts.append((dict(kwargs['physical_values']), kwargs['witnessed']))
+        for hook in on_attempt:
+            hook()
         return original(conn, **kwargs)
 
     monkeypatch.setattr(attempt_start_observation, 'observe_start', observe)
@@ -73,7 +75,7 @@ def case(review_db, tmp_path, monkeypatch):
         with engine.connect() as conn:
             return conn.exec_driver_sql('SELECT id, started_at, job_id FROM print_jobs WHERE printer_id=59').all()
 
-    return SimpleNamespace(engine=engine, source=source, start=start, rows=rows, attempts=attempts,
+    return SimpleNamespace(engine=engine, source=source, start=start, rows=rows, attempts=attempts, on_attempt=on_attempt,
                            monitor=monitor, status=status, bus=bus, cancel=cancel, timeline=timeline)
 
 
@@ -121,30 +123,21 @@ def write(writer, table):
 
 
 @contextmanager
-def held(engine, table, seconds=None):
+def held(engine, table, case=None):
+    """Hold a lock for the whole block, or until the case makes its second attempt."""
     with engine.connect() as writer:
         if table == 'printers':
             writer.exec_driver_sql('SELECT 1 FROM printers WHERE id=59 FOR UPDATE')
         else:
             write(writer, table)
-        timer = Timer(seconds, writer.rollback) if seconds else None
 
-        def release_later(conn, cursor, sql, params, context, many):
-            # Count from the first wait, not from the set-up: a slow machine may need the whole time before it.
-            if timer.ident is None and (sql.startswith('LOCK TABLE') or 'FOR UPDATE' in sql):
-                timer.start()
+        def release():
+            if len(case.attempts) == 2:
+                writer.rollback()
 
-        if timer:
-            event.listen(engine, 'before_cursor_execute', release_later)
-        try:
-            yield
-        finally:
-            if timer:
-                event.remove(engine, 'before_cursor_execute', release_later)
-                if timer.ident is None:
-                    writer.rollback()
-                else:
-                    timer.join()
+        if case:
+            case.on_attempt.append(release)
+        yield
 
 
 @postgres
@@ -180,9 +173,9 @@ def test_short_write_waits_once(case, table, request):
 @pytest.mark.parametrize('path', ['moonraker', 'events'])
 @pytest.mark.parametrize('table', ['spools', 'printers'])
 def test_retries_keep_first_observation(case, path, table, caplog):
-    with held(case.engine, table, 1):
+    with held(case.engine, table, case):
         identifier = case.start(path)
-    assert identifier and 1 < len(case.attempts) <= 5
+    assert identifier and len(case.attempts) == 2
     first, witnessed = case.attempts[0]
     assert witnessed and all(attempt == (first, True) for attempt in case.attempts)
     row, = case.rows()
