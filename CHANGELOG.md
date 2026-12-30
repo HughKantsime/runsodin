@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- PostgreSQL installs: a print that starts while another request is writing to the same tables is now recorded on Klipper, PrusaLink, Elegoo, Anycubic LAN, OctoPrint, Ultimaker and Raise3D printers. O.D.I.N. tries for a few seconds. Before, it tried once and the print could be missing from Jobs.
 - PostgreSQL: sending a job or switching a smart plug no longer fails just because another request was using the same table at that moment. O.D.I.N. now waits up to half a second; if the database stays busy, the message says so instead of reporting an unresolved dispatch, and an automatic start is tried again.
 - Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.
 - Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.

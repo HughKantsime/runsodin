@@ -1,11 +1,10 @@
-"""Private caller-owned transaction fence for prospective attempt preparation.
-
-No observation classification, authority, attempt creation or commit occurs here.
-"""
+"""Caller-owned print-start transactions and membership fences."""
 from contextlib import contextmanager
+from time import monotonic, sleep
 from uuid import uuid4
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
+from core.bounded_table_lock import is_lock_refusal, lock_refusal_state, lock_tables
 from core.economic_source_creation import _connection, _execute, SourceCreationError
 
 
@@ -69,14 +68,11 @@ class _StartTransaction:
                 raise SourceCreationError('Invalid lock timeout')
             if milliseconds == 0 or milliseconds > 2000:
                 _execute(executor, "SELECT set_config('lock_timeout','2000ms',true)")
-            # NOWAIT rejects predicate contention immediately; a stricter
-            # preexisting positive lock timeout is never weakened.
             tables = ['dispatch_attempt_receipts', 'printer_dispatch_claims']
             if education:
                 tables.extend(('education_cost_centers', 'education_cost_center_printers',
                                'education_submissions', 'education_monitor_claims'))
-            _execute(executor, 'LOCK TABLE ' + ', '.join('public.' + name for name in sorted(tables))
-                     + ' IN SHARE MODE NOWAIT')
+            lock_tables(executor, sorted(tables), 'SHARE', total_ms=500)
         else:
             # Acquire SQLite's writer reservation even for an empty predicate.
             _execute(executor, 'UPDATE printer_dispatch_claims SET token=token WHERE 0')
@@ -130,3 +126,31 @@ def start_transaction(executor):
     finally:
         scope._active = False
         scope._clear_start_plans()
+
+
+def retry_start_transaction(printer_id, log, begin, record):
+    """Retry only before the caller's transaction context starts committing."""
+    deadline = monotonic() + 8
+    pauses = (.25, .5, 1, 1.5)
+    for attempt in range(1, len(pauses) + 2):
+        committing = False
+        postgres = True
+        try:
+            with begin() as conn:
+                postgres = (conn.dialect.name == 'postgresql' if isinstance(conn, Connection)
+                            else hasattr(_physical(conn), 'info'))
+                result = record(conn)
+                committing = True
+                return result
+        except Exception as exc:
+            if committing or not postgres or attempt > len(pauses) or not is_lock_refusal(exc):
+                raise
+            pause = pauses[attempt - 1]
+            if monotonic() + pause > deadline:
+                raise
+            # The transaction has rolled back and the connection has been released.
+            sleep(pause)
+            if monotonic() > deadline:
+                raise
+            log.warning('Print start for printer %s refused on try %s (SQLSTATE %s), retrying',
+                        printer_id, attempt, lock_refusal_state(exc))
