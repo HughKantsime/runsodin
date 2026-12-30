@@ -21,6 +21,7 @@ log = logging.getLogger("odin.archive")
 
 _UNKNOWN_OUTCOMES = (CLOSED_UNKNOWN, ENDED_UNKNOWN)
 _ARCHIVABLE = ("status IN ('completed','failed','cancelled') "
+               "AND archive_deleted_at IS NULL "
                "AND NOT (ended_at IS NULL AND COALESCE(error_code,'') IN (?,?))")
 _MISSING_ARCHIVE = (" FROM print_jobs pj WHERE " + _ARCHIVABLE +
                     " AND NOT EXISTS(SELECT 1 FROM print_archives a WHERE a.print_job_id=pj.id)")

@@ -1930,7 +1930,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 334,
+      "line": 335,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1938,7 +1938,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 740,
+      "line": 741,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1946,7 +1946,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 766,
+      "line": 767,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1954,7 +1954,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 768,
+      "line": 769,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1962,7 +1962,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 778,
+      "line": 779,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1970,7 +1970,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 793,
+      "line": 794,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1978,7 +1978,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 795,
+      "line": 796,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2042,7 +2042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 45,
+      "line": 46,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2050,7 +2050,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 50,
+      "line": 51,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2058,7 +2058,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 54,
+      "line": 55,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2066,7 +2066,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 59,
+      "line": 60,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2074,7 +2074,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 76,
+      "line": 77,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2082,7 +2082,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 80,
+      "line": 81,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2090,7 +2090,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 87,
+      "line": 88,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2098,7 +2098,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 95,
+      "line": 96,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2106,7 +2106,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 98,
+      "line": 99,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2114,7 +2114,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 158,
+      "line": 159,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2122,7 +2122,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 166,
+      "line": 167,
       "path": "backend/modules/archives/archive.py",
       "pattern": "lastrowid",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2130,7 +2130,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 168,
+      "line": 169,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2138,7 +2138,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 188,
+      "line": 189,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2146,7 +2146,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 236,
+      "line": 237,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2154,7 +2154,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 268,
+      "line": 269,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2162,7 +2162,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 277,
+      "line": 278,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2170,7 +2170,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 286,
+      "line": 287,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2178,7 +2178,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 323,
+      "line": 324,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2186,7 +2186,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 332,
+      "line": 333,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2194,7 +2194,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 368,
+      "line": 369,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2202,7 +2202,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 475,
+      "line": 476,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -4106,7 +4106,31 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 396,
+      "line": 397,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (deleted.MIGRATION_ID,)).fetchone()):"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 399,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "PRAGMA",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "\"\"\"SELECT type, \"notnull\", dflt_value, hidden FROM pragma_table_xinfo('print_jobs') WHERE name=?\"\"\","
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 399,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "\"\"\"SELECT type, \"notnull\", dflt_value, hidden FROM pragma_table_xinfo('print_jobs') WHERE name=?\"\"\","
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 405,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4114,7 +4138,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 401,
+      "line": 410,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4122,7 +4146,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 406,
+      "line": 415,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4130,7 +4154,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 418,
+      "line": 427,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4138,7 +4162,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 423,
+      "line": 432,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4146,7 +4170,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 429,
+      "line": 438,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4154,7 +4178,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 441,
+      "line": 450,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4162,7 +4186,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 444,
+      "line": 453,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4170,7 +4194,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 455,
+      "line": 464,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4178,7 +4202,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 459,
+      "line": 468,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4186,7 +4210,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 471,
+      "line": 480,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4194,7 +4218,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 474,
+      "line": 483,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4202,7 +4226,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 479,
+      "line": 488,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4210,7 +4234,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 483,
+      "line": 492,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4218,7 +4242,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 494,
+      "line": 503,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4226,7 +4250,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 498,
+      "line": 507,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

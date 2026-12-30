@@ -42,7 +42,7 @@ def populate(db):
 
 def assert_fresh_repeat(engine):
     first = bootstrap_database(engine)
-    assert first['applied'][-10:] == [migration.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes', 'orm-baseline:1']
+    assert first['applied'][-11:] == [migration.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes', 'python:123-archive-deleted', 'orm-baseline:1']
     with engine.begin() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         assert current.installed_materials(db) == current.SCHEMA_MATERIALS_V2
@@ -271,7 +271,7 @@ with engine.begin() as db:
     engine.dispose()
     backup.stage_restore(source, url)
     assert backup.apply_pending_restore(url, pid_file=None)['status'] == 'applied_pending_validation'
-    assert bootstrap_database(engine)['applied'][-9:] == [migration.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes']
+    assert bootstrap_database(engine)['applied'][-10:] == [migration.MIGRATION_ID, 'python:115-drop-folders', 'python:116-job-name-match', 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes', 'python:123-archive-deleted']
     backup.finalize_pending_restore(url, pid_file=None)
     backup.validate_database(path)
     with engine.begin() as db:

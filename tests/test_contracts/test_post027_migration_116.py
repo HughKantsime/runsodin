@@ -15,7 +15,7 @@ migration = import_module('core.schema.migrations.116_job_name_match')
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
 def test_job_name_match_upgrade(native_engine):
     fresh = bootstrap_database(native_engine)
-    assert fresh['applied'][-8:] == [migration.MIGRATION_ID, 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes', 'orm-baseline:1']
+    assert fresh['applied'][-9:] == [migration.MIGRATION_ID, 'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue', 'python:120-plug-wake-failed', 'python:121-file-print-record', 'python:122-library-list-indexes', 'python:123-archive-deleted', 'orm-baseline:1']
     with native_engine.begin() as db:
         db.exec_driver_sql('ALTER TABLE jobs DROP COLUMN name_matched_file_id')
         db.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration.MIGRATION_ID})

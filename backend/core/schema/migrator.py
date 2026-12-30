@@ -183,6 +183,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.120_plug_wake_failed",
         "core.schema.migrations.121_file_print_record",
         "core.schema.migrations.122_library_list_indexes",
+        "core.schema.migrations.123_archive_deleted",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

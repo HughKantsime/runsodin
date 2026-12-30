@@ -341,7 +341,7 @@ def test_name_candidates(review_db, caplog):
 def test_library_list_indexes(native_engine):
     migration = import_module('core.schema.migrations.122_library_list_indexes')
     mid = 'python:122-library-list-indexes'
-    assert bootstrap_database(native_engine)['applied'][-3:] == ['python:121-file-print-record', mid, 'orm-baseline:1']
+    assert bootstrap_database(native_engine)['applied'][-4:] == ['python:121-file-print-record', mid, 'python:123-archive-deleted', 'orm-baseline:1']
     with native_engine.begin() as db:
         for table, name, expected in (
             ('print_files', 'ix_print_files_uploaded', ['uploaded_at', 'job_id', 'org_id']),

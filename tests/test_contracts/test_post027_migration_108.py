@@ -47,8 +47,10 @@ def bootstrap_before_108(engine, monkeypatch):
         patch.setattr(migration, "prepare_enum", lambda db: None)
         skip_114(patch)
         patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'api_tokens')
+        patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'print_jobs',
+                      bootstrap.RAW_REQUIRED_COLUMNS['print_jobs'] - {'archive_deleted_at'})
         patch.setattr(bootstrap, "apply_python_migration",
-                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits', 'core.schema.migrations.119_printer_connection_issue', 'core.schema.migrations.120_plug_wake_failed', 'core.schema.migrations.121_file_print_record', 'core.schema.migrations.122_library_list_indexes') and apply_python_migration(db, name))
+                      lambda db, name: name not in (migration.__name__, "core.schema.migrations.109_printer_pause_log", "core.schema.migrations.110_slot_reports", "core.schema.migrations.111_traceability_fields", "core.schema.migrations.112_filament_corrections", "core.schema.migrations.113_plate_plans", 'core.schema.migrations.115_drop_folders', 'core.schema.migrations.116_job_name_match', 'core.schema.migrations.117_restricted_print_names', 'core.schema.migrations.118_power_circuits', 'core.schema.migrations.119_printer_connection_issue', 'core.schema.migrations.120_plug_wake_failed', 'core.schema.migrations.121_file_print_record', 'core.schema.migrations.122_library_list_indexes', 'core.schema.migrations.123_archive_deleted') and apply_python_migration(db, name))
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - {"printer_pause_log"})
         field_tables = {"power_circuits", "power_circuit_printers", "traceability_field_definitions", "traceability_field_values", "traceability_certificate_layouts", "filament_corrections", "plate_plans"}
         patch.setattr(bootstrap, "RAW_REQUIRED_TABLES", bootstrap.RAW_REQUIRED_TABLES - field_tables)
@@ -83,7 +85,7 @@ def test_restart_after_enum_commit_before_108(native_engine, monkeypatch):
         assert snapshot(db) == before
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue", "python:120-plug-wake-failed", "python:121-file-print-record", "python:122-library-list-indexes"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue", "python:120-plug-wake-failed", "python:121-file-print-record", "python:122-library-list-indexes", "python:123-archive-deleted"]
     with engine.connect() as db:
         assert _recorded(db, migration.MIGRATION_ID)
         after = snapshot(db)
@@ -124,7 +126,7 @@ def test_upgrade_and_repeat(native_engine, monkeypatch):
         before = snapshot(db)
 
     first = bootstrap.bootstrap_database(engine)
-    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue", "python:120-plug-wake-failed", "python:121-file-print-record", "python:122-library-list-indexes"]
+    assert first["applied"] == [migration.MIGRATION_ID, "python:109-printer-pause-log", "python:110-slot-reports", "python:111-traceability-fields", "python:112-filament-corrections", "python:113-plate-plans", "python:114-ams-evidence-v2", "python:115-drop-folders", "python:116-job-name-match", "python:117-restricted-print-names", "python:118-power-circuits", "python:119-printer-connection-issue", "python:120-plug-wake-failed", "python:121-file-print-record", "python:122-library-list-indexes", "python:123-archive-deleted"]
     with engine.begin() as db:
         migration.validate(db)
         after = snapshot(db)

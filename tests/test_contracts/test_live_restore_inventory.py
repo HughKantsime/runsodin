@@ -197,6 +197,7 @@ POST027_RAW_TABLES = {
     "python:120-plug-wake-failed": {},  # One column on printers.
     "python:121-file-print-record": {},  # Indexes only.
     "python:122-library-list-indexes": {},  # Indexes only.
+    "python:123-archive-deleted": {},  # One column on print_jobs.
     "python:119-printer-connection-issue": {},  # Two columns on printers.
     "python:118-power-circuits": {
         "power_circuits": frozenset("id name limit_watts created_at updated_at updated_by".split()),
@@ -285,7 +286,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["spool_usage"] = ["charged_printer_id"]
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
-                                              "deleted_printer_org_id", "deleted_printer_public", "legacy_tray_id_cutoff"])
+                                              "deleted_printer_org_id", "deleted_printer_public", "legacy_tray_id_cutoff", "archive_deleted_at"])
     expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id", "drop_folder", "drop_hold"])
     expected_columns["timelapse_frame_namespaces"] = sorted([*expected_columns["timelapse_frame_namespaces"], "retiring_reason"])
     expected_columns["timelapse_publications"] = sorted([*expected_columns["timelapse_publications"], "abandoned_at", "abandoned_reason"])

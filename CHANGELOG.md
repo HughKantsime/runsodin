@@ -43,6 +43,7 @@ All notable changes to O.D.I.N. are documented here.
 - Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still take several minutes.
 - PrusaLink, OctoPrint, Elegoo, Anycubic LAN, Ultimaker and Raise3D printers: a print now gets its archive, and the filament booked with it, as soon as it finishes, fails or is cancelled. Before, both waited until O.D.I.N. was next restarted.
 - A print that finishes, fails or is cancelled while the database cannot be written, for example on a stalled disk, is now recorded as soon as it can be, with its real end time. Before, ODIN could leave that print shown as printing, without its alert, history or filament use.
+- Archives: an archive you delete stays deleted. Before, it came back the next time O.D.I.N. was restarted.
 
 ## [2.14.0] - 2026-12-28
 
