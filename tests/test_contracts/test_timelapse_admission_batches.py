@@ -3,13 +3,23 @@ import pytest
 from sqlalchemy import text,event
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_timelapse_lifetime_action import credential
-from tests.test_contracts.test_timelapse_lifetime_membership import prepared_source,prepare,encoder,frame_writer,review_db,owned_runtime
+from tests.test_contracts.test_timelapse_lifetime_membership import prepared_source,prepare,encoder,frame_writer,owned_runtime
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_timelapse_device_renumber import review_db
 from modules.archives import timelapse_lifetime_action as service
+
+
+pytestmark = pytest.mark.parametrize(
+    'native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True,
+)
 
 
 @pytest.fixture(autouse=True)
 def reconnects_keep_foreign_keys(prepared_source):
     engine=prepared_source[0]
+    if engine.dialect.name != 'sqlite':
+        yield
+        return
     def enable(connection,record):connection.execute('PRAGMA foreign_keys=ON')
     event.listen(engine,'connect',enable)
     try:
@@ -22,13 +32,13 @@ def reconnects_keep_foreign_keys(prepared_source):
 @pytest.mark.parametrize('position',['first','middle','last'])
 def test_any_batch_row_failure_rolls_back_every_row_and_revision(prepared_source,monkeypatch,kind,position):
     engine,root,tid,_,nonce=prepared_source;prepare(prepared_source);batch=service._admit_batch;delta=service._journal_delta;active=[];baseline=[];fired=[]
-    def wrapped(db,plan,actual_kind):
+    def wrapped(db,plan,actual_kind,budget):
         if actual_kind==kind:
             rows=[r for r in plan['objects'] if r['kind']=='file' and r['state']=='planned'] if kind=='files' else [r for r in plan['objects'] if r['state']=='staged' and r['object_index'] not in {u['object_index'] for u in plan['unlinks']}]
             indices=sorted(r['object_index'] for r in rows);assert len(indices)>=3
             active.append(indices[{'first':0,'middle':len(indices)//2,'last':len(indices)-1}[position]])
             baseline.append(plan['intent']['revision'])
-        return batch(db,plan,actual_kind)
+        return batch(db,plan,actual_kind,budget)
     def failed(db,plan,key,values,**kwargs):
         result=delta(db,plan,key,values,**kwargs)
         if active and kwargs.get('index')==active[0] and key==('moves' if kind=='files' else 'unlinks'):
@@ -46,8 +56,8 @@ def test_any_batch_row_failure_rolls_back_every_row_and_revision(prepared_source
 @pytest.mark.parametrize('kind',['files','unlinks'])
 def test_durable_multiple_pending_restart_keeps_directory_dependencies(prepared_source,monkeypatch,kind):
     engine,root,tid,_,nonce=prepared_source;prepare(prepared_source);batch=service._admit_batch;take=service._take_handoff;stop=[]
-    def wrapped(db,plan,actual_kind):
-        result=batch(db,plan,actual_kind)
+    def wrapped(db,plan,actual_kind,budget):
+        result=batch(db,plan,actual_kind,budget)
         if actual_kind=='files':
             for row in plan['objects']:
                 if row['kind']=='directory':assert next(m for m in plan['moves'] if m['object_index']==row['object_index'])['phase']=='planned'
@@ -97,8 +107,8 @@ def test_fresh_authority_before_first_middle_last_file_apply(prepared_source,mon
 @pytest.mark.parametrize('fault',['commit','ack'])
 def test_batch_commit_uncertainty_emits_no_handoff_and_restarts(prepared_source,monkeypatch,kind,fault):
     engine,root,tid,_,nonce=prepared_source;prepare(prepared_source);batch=service._admit_batch;take=service._take_handoff;commit=Session.commit;armed=[];consumed=[];before=[]
-    def wrapped(db,plan,actual_kind):
-        result=batch(db,plan,actual_kind)
+    def wrapped(db,plan,actual_kind,budget):
+        result=batch(db,plan,actual_kind,budget)
         if actual_kind==kind:armed.append(True);before.append(len(consumed))
         return result
     def counted(*args,**kwargs):consumed.append(True);return take(*args,**kwargs)

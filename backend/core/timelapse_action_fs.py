@@ -23,6 +23,18 @@ class VerifiedAction:
     action:str
     proof:object=field(repr=False)
     closed:bool=False
+    @property
+    def descriptor_count(self):
+        # Parent, root and quarantine copies, plus the object when present.
+        count = 3 + (self.descriptor is not None)
+        for _, _, _, _, descriptor in self.parent_links:
+            # Every edge owns a parent copy. Each present directory also
+            # has a pin and, for rename, an open fs.directory() context.
+            count += 1
+            if descriptor is not None:
+                count += 2 if self.action == 'rename' else 1
+        return count
+
     def close(self):
         if not self.closed:
             self.closed=True
@@ -96,6 +108,15 @@ def _check_parent_links(token):
             _refuse('ownership_changed')
     # The selected pinned chain must still reach the retained action-parent inode.
     if token.action=='rename' and _stable(_facts('',os.fstat(token.chain_parent)))!=_stable(_facts('',os.fstat(token.original_parent))):_refuse('ownership_changed')
+
+
+def descriptor_bound(fs, row, action):
+    """Maximum retained by the next verification, before opening anything."""
+    if action == 'rename':
+        # Three per directory plus a possible absent edge for a moved parent.
+        return 4 + 4 * row['relative_path'].count('/')
+    # One original edge and two pins per external directory.
+    return 5 + 2 * fs.original_root(row)['relative_path'].count('/')
 
 
 def verify_action(fs,row,*,action,snapshot):

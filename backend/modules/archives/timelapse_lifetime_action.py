@@ -6,6 +6,8 @@ from .timelapse_removal import confirmation, pins, release_refused, restore_pins
 from .timelapse_recovery_evidence import validate_evidence
 from datetime import datetime,timezone
 import time,os,copy,errno
+import resource
+import sys
 from sqlalchemy import text,select
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
@@ -14,7 +16,7 @@ from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_quarantine import quarantine_directory
 from core.timelapse_staging_fs import StageFilesystem
 from core.timelapse_drain_fs import DrainFilesystem
-from core.timelapse_action_fs import verify_action,apply_verified_action
+from core.timelapse_action_fs import verify_action,apply_verified_action,descriptor_bound
 from core.timelapse_retirement_schema import intent,objects
 from core.timelapse_recovery_schema import parents,moves,quarantine
 from core.timelapse_unlink_schema import unlinks
@@ -29,6 +31,9 @@ from modules.archives.timelapse_drain import RetiredMedia
 
 
 BATCH_SIZE = 256
+DESCRIPTOR_RESERVE = 128
+APPLY_RESERVE_SECONDS = 10
+BATCH_RESERVE_SECONDS = 3
 
 
 def _indexed(plan, key):
@@ -344,7 +349,7 @@ def _journal_delta(db,plan,key,values,*,index=None,insert=False,indexed=None):
         if result.rowcount!=1:_refuse('phase_uncertain')
         row.update(values)
 
-def _admit_batch(db,plan,kind):
+def _admit_batch(db,plan,kind,budget):
     movement=_indexed(plan,'moves')
     if kind=='files':
         candidates=[r for r in plan['objects'] if r['kind']=='file' and r['state']=='planned' and movement[r['object_index']]['phase']=='planned']
@@ -354,11 +359,13 @@ def _admit_batch(db,plan,kind):
         if any(r['state']!='staged' or movement[r['object_index']]['phase']!='staged' for r in candidates):_refuse('phase_uncertain')
     else:_refuse('phase_uncertain')
     if not 1<=len(candidates)<=MAX_OBJECTS:_refuse('phase_uncertain')
-    for row in candidates[:BATCH_SIZE]:
+    for count,row in enumerate(candidates[:BATCH_SIZE],1):
         if kind=='files':_journal_delta(db,plan,'moves',{'phase':'rename_pending'},index=row['object_index'],indexed=movement)
         else:_journal_delta(db,plan,'unlinks',{'phase':'unlink_pending'},index=row['object_index'],insert=True,indexed=existing)
         _progress(db,plan)
+        if _nearly_spent(budget):break
     if kind=='unlinks':plan['unlinks'].sort(key=lambda row:row['object_index'])
+    return count
 
 
 def _refresh(engine,evidence,tid,nonce,identity,*,guard,budget=None):
@@ -534,7 +541,7 @@ def _all_staged_present(plan, qfd):
 
 
 def _nearly_spent(budget):
-    return time.monotonic() >= budget.deadline - 3
+    return time.monotonic() >= budget.deadline - BATCH_RESERVE_SECONDS
 
 
 def _confirm(db, plan, index, rows, journal, state, stamp=None):
@@ -546,30 +553,54 @@ def _confirm(db, plan, index, rows, journal, state, stamp=None):
     _progress(db, plan)
 
 
+def _descriptor_budget():
+    limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    if limit == resource.RLIM_INFINITY:
+        limit = sys.maxsize
+    for path in ('/proc/self/fd', '/dev/fd'):
+        try:
+            free = limit - len(os.listdir(path))
+            break
+        except OSError:
+            continue
+    else:
+        free = min(limit, 256)
+    return max(0, min(free // 2, free - DESCRIPTOR_RESERVE))
+
+
 def _apply_batch(batch, plan, fs, indices, action, budget):
     # Hash outside the transaction. Retain the descriptors until each syscall
     # has rechecked its exact target under fresh database authority.
+    start = time.monotonic()
+    halfway = start + (budget.deadline - start) / 2
+    collect_until = min(halfway, budget.deadline - APPLY_RESERVE_SECONDS)
     rows = _indexed(plan, 'objects')
     staging = action == 'rename'
+    available = _descriptor_budget()
     tokens = []
     with ExitStack() as stack:
         for index in indices:
             row = rows[index]
-            if tokens and (_nearly_spent(budget) or
+            if tokens and (time.monotonic() >= collect_until or
+                           descriptor_bound(fs, row, action) > available or
                            (row['kind'] == 'file' and row['byte_count'] > fs.remaining)):
                 break
             try:
                 token = verify_action(fs, row, action=action, snapshot={'intent': plan['intent'], 'object': row})
             except OSError as error:
-                if len(tokens) > 1 and error.errno == errno.EMFILE:
-                    # Leave descriptors for opening the database and checking
-                    # directories. Reverify the dropped token next batch.
+                if error.errno not in (errno.EMFILE, errno.ENFILE):
+                    raise
+                # verify_action closed its own partial stack. Release the
+                # newest quarter and retry that suffix in the next batch.
+                for _ in range((len(tokens) + 3) // 4):
                     tokens.pop().close()
-                    break
-                raise
+                if not tokens:
+                    _refuse('manifest_limit')
+                break
             tokens.append(stack.enter_context(token))
+            available -= token.descriptor_count
             budget.remaining = fs.remaining
-        with batch() as (db, actual):
+        with batch(verified=True) as (db, actual):
             # _transaction has compared the entire plan. Each token only
             # needs the initial revision and its own still-unchanged row.
             initial = dict(actual['intent'])
@@ -638,9 +669,11 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                 parent_ids={path:replace(value,inode=copy_pins[path][0]) if path else identity
                             for path,value in parent_ids.items()}
             @contextmanager
-            def batch():
+            def batch(*, verified=False):
                 nonlocal plan
-                check_time()
+                # Work already verified may use the reserve, never the hard deadline.
+                if verified:budget.check()
+                else:check_time()
                 with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,
                                   handoff=handoff,budget=budget) as (db,_,actual):
                     budget.check()
@@ -667,8 +700,8 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
             ordered=sorted(physical,key=lambda r:(r['kind']=='directory',-r['relative_path'].count('/'),r['object_index']))
             movement=_indexed(plan,'moves')
             pending=sum(r['kind']=='file' and movement[r['object_index']]['phase']=='planned' for r in ordered)
-            for _ in range(0,pending,BATCH_SIZE):
-                with batch() as (db,actual):_admit_batch(db,actual,'files')
+            while pending:
+                with batch() as (db,actual):pending-=_admit_batch(db,actual,'files',budget)
 
             # Directory admission must itself commit after its children have
             # been staged. Never verify a parent in its children's batch.
@@ -687,6 +720,7 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                                 _progress(db,actual)
                                 if _nearly_spent(budget):break
                     fs=checker(True)
+                    if any(fs.moves[i]['phase']!='rename_pending' for i in selected):_refuse('phase_uncertain')
                     for child in plan['objects']:
                         if child['state']=='originally_absent':fs.verify(child)
                     count=_apply_batch(batch,plan,fs,selected,'rename',budget)
@@ -695,8 +729,8 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
             physical_ids={r['object_index'] for r in physical}
             if not physical_ids.issuperset(_indexed(plan,'unlinks')):_refuse('phase_uncertain')
             pending=len(physical)-len(plan['unlinks'])
-            for _ in range(0,pending,BATCH_SIZE):
-                with batch() as (db,actual):_admit_batch(db,actual,'unlinks')
+            while pending:
+                with batch() as (db,actual):pending-=_admit_batch(db,actual,'unlinks',budget)
             receipts=_indexed(plan,'unlinks')
             indices=[r['object_index'] for r in ordered if receipts[r['object_index']]['phase']!='retired']
             while indices:
