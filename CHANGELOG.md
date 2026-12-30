@@ -31,6 +31,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- API: GET /api/print-files and GET /api/print-files/{id} no longer include `mesh_data`. Read a file's 3D preview from GET /api/print-files/{id}/mesh. Lists of large files are much smaller and use far less memory.
 - The camera watcher (Vigil AI) now keeps its detection models in memory only while a printer needs detection. On an install with no camera print running it holds about 400 MB less. Settings > Vigil AI shows such a model as "standby; checked, loads when detection starts".
 - Audit Log: records without a user now say 'No user recorded' instead of 'Unknown', with a note explaining what that means.
 - ITAR mode: when a license request is refused because the license server address points outside your network, the message now says so in plain words and no longer includes the address.
@@ -52,6 +53,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
 - Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
 - Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.
 - Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.

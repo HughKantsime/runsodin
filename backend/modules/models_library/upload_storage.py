@@ -72,7 +72,8 @@ def _visible_upload_duplicate(db, file_hash, principal):
     from core.controlled_parts import file_visibility
     visible, values = file_visibility(principal, 'print_files.id')
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- file_visibility emits fixed policy SQL with a validated file alias; actor and file hash are bound
-    candidates = db.execute(text("SELECT id FROM print_files WHERE file_hash=:hash AND " + visible + " ORDER BY id"),
+    candidates = db.execute(text("SELECT id FROM print_files WHERE file_hash=:hash "
+                                 "AND LOWER(TRIM(file_hash)) = LOWER(TRIM(:hash)) AND " + visible + " ORDER BY id"),
                             {"hash": file_hash, **values}).fetchall()
     for candidate in candidates:
         try:
@@ -92,7 +93,8 @@ def _owned_queue_file(db, file_hash, principal, ext):
     from core.print_file_binding import target_printer
     candidates = db.execute(text(
         "SELECT f.id,f.model_id,f.stored_path,m.name FROM print_files f JOIN models m ON m.id=f.model_id "
-        "WHERE f.file_hash=:hash AND f.created_by=:uid AND f.org_id IS NOT DISTINCT FROM :org "
+        "WHERE f.file_hash=:hash AND LOWER(TRIM(f.file_hash)) = LOWER(TRIM(:hash)) "
+        "AND f.created_by=:uid AND f.org_id IS NOT DISTINCT FROM :org "
         "AND m.org_id IS NOT DISTINCT FROM f.org_id ORDER BY f.id"
     ), {"hash": file_hash, "uid": principal["id"], "org": principal.get("group_id")})
     for row in candidates:

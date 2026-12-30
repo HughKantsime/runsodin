@@ -54,11 +54,12 @@ def delete_generic_file_if_unchanged(db, row, *, parent_org_id, require_unrefere
     return True
 
 
-def accessible_preview_file(db, file_id, principal, *, listing=False):
+def accessible_preview_file(db, file_id, principal, *, listing=False, mesh=False):
     # A listing must neither fetch meshes nor commit a direct-access refusal
     # while checking for an existing copy inside an upload transaction.
+    geometry = "mesh_data," if mesh else ""
     query = text("SELECT id,org_id,stored_path,model_id FROM print_files WHERE id=:id") if listing else text(
-        "SELECT id,org_id,stored_path,original_filename,mesh_data,filaments_json,"
+        f"SELECT id,org_id,stored_path,original_filename,{geometry}filaments_json,"
         "model_id,filename,printer_model,print_time_seconds,total_weight_grams,project_name,job_id,"
         "file_hash,created_by,layer_count,supports_used,bed_type,thumbnail_b64,filament_weight_grams,"
         "storage_bytes,blob_state,compatibility_facts_json,"

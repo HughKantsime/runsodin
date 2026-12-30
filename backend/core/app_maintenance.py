@@ -4,6 +4,7 @@ import hmac
 import importlib
 import logging
 import pathlib
+from threading import Event
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 log = logging.getLogger("odin.api")
@@ -93,6 +94,14 @@ def _resolve_load_order(pkg_names: list[str]) -> list[str]:
     return ordered
 
 
+def _sweep_plate_cache(stop):
+    from core.db import SessionLocal
+    from modules.models_library import plate_cache
+
+    with SessionLocal() as db:
+        plate_cache.sweep(db, stop=stop)
+
+
 async def _periodic_cleanup():
     """Background task: hourly cleanup of stale login attempts, sessions, and expired tokens."""
     from core.db import SessionLocal
@@ -115,13 +124,17 @@ async def _periodic_cleanup():
                     text("DELETE FROM token_blacklist WHERE expires_at < :now"),
                     {"now": now.isoformat()},
                 )
+                db.commit()
                 # Plate pictures and facts of files that no longer exist (deleted, retired,
                 # purged by retention) must not linger on disk.
+                stop = Event()
                 try:
-                    from modules.models_library import plate_cache
-                    plate_cache.sweep(db)
+                    await asyncio.to_thread(_sweep_plate_cache, stop)
                 except Exception:
                     log.warning("Plate cache sweep failed", exc_info=True)
+                finally:
+                    # Cancelling to_thread does not stop a running worker.
+                    stop.set()
                 # v1.8.6 (codex pass 4): the digest-sends idempotency tables
                 # grow monotonically without this — one row per user per
                 # quiet-hours window forever. 30-day retention is well past

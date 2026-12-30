@@ -93,9 +93,12 @@ def _match_library_name(db, job_id, org_id, name, filename):
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed predicates and trusted file_visibility SQL, all values bound
     rows = db.execute(text('SELECT f.id,f.filename,f.original_filename ' + _LIBRARY_FILE + """
         AND (f.org_id=:org OR f.org_id IS NULL)
-        AND (lower(f.filename) LIKE :first ESCAPE '!' OR lower(f.filename) LIKE :last ESCAPE '!'
-          OR lower(f.original_filename) LIKE :first ESCAPE '!'
-          OR lower(f.original_filename) LIKE :last ESCAPE '!')
+        AND f.id IN (
+            SELECT id FROM print_files
+            WHERE lower(filename) LIKE :first ESCAPE '!' OR lower(filename) LIKE :last ESCAPE '!'
+               OR lower(original_filename) LIKE :first ESCAPE '!'
+               OR lower(original_filename) LIKE :last ESCAPE '!'
+        )
         AND (""" + visible + ') ORDER BY f.id LIMIT 501'), params).all()
     if len(rows) == 501:
         logger.warning('Skipped library name match for job %s: %s candidates', job_id, len(rows))

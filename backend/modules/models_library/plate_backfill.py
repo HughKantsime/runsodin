@@ -122,7 +122,7 @@ def _unfinished(db, row):
 def _fill_gcode(engine, row, plate):
     with Session(engine) as db:
         # Use the same writer lock as file scheduling. Recheck after the potentially slow disk read.
-        db.execute(text("UPDATE print_files SET id=id WHERE id=:id"), {"id": row.id})
+        db.execute(text("UPDATE print_files SET stored_path=stored_path WHERE id=:id"), {"id": row.id})
         current = db.execute(_FILE, {"id": row.id}).first()
         if (not current or current.file_hash != row.file_hash or current.stored_path != row.stored_path
                 or _unfinished(db, current)):

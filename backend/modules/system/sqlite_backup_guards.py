@@ -378,13 +378,19 @@ def validate_printer_tables(connection, columns):
     energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
     pauses = importlib.import_module('core.schema.migrations.109_printer_pause_log')
     history = importlib.import_module('core.schema.migrations.121_file_print_record')
-    if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
-            'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (history.MIGRATION_ID,)).fetchone():
-        for index in (history.hash_links, history.file_job):
+    library = importlib.import_module('core.schema.migrations.122_library_list_indexes')
+    for migration, indexes, description in (
+        (history, (history.hash_links, history.file_job), 'file history'),
+        (library, library.indexes, 'library'),
+    ):
+        if 'migration_id' not in columns.get('odin_schema_migrations', ()) or not connection.execute(
+                'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone():
+            continue
+        for index in indexes:
             stored = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
                                         (index.name,)).fetchone()
             if not stored or _normalized_schema_sql(stored[0]) != _normalized_schema_sql(CreateIndex(index).compile(dialect=dialect())):
-                raise BackupValidationError('Backup has an incomplete file history index')
+                raise BackupValidationError(f'Backup has an incomplete {description} index')
     wake = importlib.import_module('core.schema.migrations.120_plug_wake_failed')
     if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
             'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (wake.MIGRATION_ID,)).fetchone():

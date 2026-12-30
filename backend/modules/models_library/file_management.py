@@ -190,7 +190,7 @@ def schedule_generic_file(db, file_id, printer_id, actor, ams_mapping=None, hold
     queue_creator = require_queue_creation_provider()
     try:
         # Portable row serialization: competing schedulers re-read only after this write.
-        db.execute(text('UPDATE print_files SET id=id WHERE id=:id'), {'id': file_id})
+        db.execute(text('UPDATE print_files SET stored_path=stored_path WHERE id=:id'), {'id': file_id})
         row = accessible_preview_file(db, file_id, actor)
         _assert_generic_payload(db, row)
         from core.print_file_binding import require_bound_target

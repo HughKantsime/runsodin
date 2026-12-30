@@ -161,7 +161,7 @@ def eligible(db, job, printer, now=None):
     if job.model is None:
         return False
     file_id = job_file_id(db, job.model_id, job.print_file_id)
-    file_row = db.execute(text('SELECT * FROM print_files WHERE id=:id'), {'id': file_id}).mappings().first() if file_id else None
+    file_row = db.execute(text('SELECT org_id,stored_path,printer_model FROM print_files WHERE id=:id'), {'id': file_id}).mappings().first() if file_id else None
     file = SimpleNamespace(**dict(file_row)) if file_row else None
     if not file or target_printer(db, file_id) not in (None, printer.id):
         return False

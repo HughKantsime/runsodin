@@ -436,7 +436,7 @@ def thumbnail_for_row(row, plate):
 SWEEP_GRACE_SECONDS = 3600  # an entry written in the last hour may belong to a row not committed yet
 
 
-def sweep(db) -> int:
+def sweep(db, *, stop=None) -> int:
     """Delete cache entries no present print file refers to any more. Returns how many went.
 
     The cache is derived data keyed by file hash and shared by every row with that hash, so it is
@@ -460,6 +460,8 @@ def sweep(db) -> int:
         except OSError:
             continue
         for entry in entries:
+            if stop is not None and stop.is_set():
+                return removed
             if not _valid_hash(entry.name) or entry.name[:2] != shard.name:
                 continue  # not ours: never delete what this module did not name
             try:
@@ -468,8 +470,9 @@ def sweep(db) -> int:
             except OSError:
                 continue
             alive = db.execute(text(
-                "SELECT 1 FROM print_files WHERE file_hash = :h AND blob_state = 'present' LIMIT 1"),
-                {"h": entry.name}).first()
+                "SELECT 1 FROM print_files WHERE file_hash = :hash "
+                "AND LOWER(TRIM(file_hash)) = LOWER(TRIM(:hash)) AND blob_state = 'present' LIMIT 1"),
+                {"hash": entry.name}).first()
             if alive is None:
                 shutil.rmtree(entry, ignore_errors=True)
                 removed += 1
