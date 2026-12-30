@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Bambu Lab H3C: a job sent from O.D.I.N. no longer raises a false 'feeding from the wrong position' alert at the start of a print when the filament still mounted from the print before is not one the new job uses.
+
 ## [2.14.0] - 2026-12-28
 
 

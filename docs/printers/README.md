@@ -26,6 +26,16 @@ Once ODIN has read a slot, it keeps a material or colour you save by hand until 
 
 The printer card marks the feeding slot when the `mmu` object reports the current gate and confirms that filament is loaded.
 
+## Bambu Lab H3C feed alerts
+
+If you send a job from O.D.I.N. and the printer reports feeding from a position the job does not use, O.D.I.N. raises one critical alert. The check never pauses or stops the print.
+
+The printer can still report the previous print’s filament and layer as a new print starts. O.D.I.N. ignores the mounted filament until the printer changes or unloads it, or reports a layer of the new print. The same rule applies when recording which tray the print used. Only filament reported during the print counts.
+
+To confirm a layer, the printer must be running and report layer 1 or higher. O.D.I.N. remembers the last layer it saw before the new print first appeared as preparing, running or paused. The printer must report a different layer at least once during the new print. A reset to zero counts as a change. If both prints report layer 1 and no reset is seen, the check waits for layer 2 unless the filament changes first.
+
+If the monitor has no earlier layer to compare, it accepts the first positive layer reported while running. A monitor restart just as printing starts can therefore still cause a false alert.
+
 ## AMS drying (Experimental)
 
 You can start and stop drying in a Bambu AMS 2 Pro or AMS HT from printer details. Starting is off by default. We have not tried this on a real printer yet.
