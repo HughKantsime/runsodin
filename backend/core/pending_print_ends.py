@@ -268,8 +268,9 @@ def _save_starts(printer_id, *, force=False):
         result = None
         try:
             result = start.write()
-        except StartRefused:
-            pass  # The owner deliberately declined tracking this observation.
+        except StartRefused as refusal:
+            # The owner deliberately declined tracking this observation.
+            log.warning("Print start on printer %s is not tracked: %s", printer_id, refusal)
         except Exception as error:
             if not _transient(error):
                 start.errors += 1
