@@ -256,6 +256,56 @@ def test_first_verification_at_deadline(recording, monkeypatch, allowance, cost,
         assert db.scalar(text("SELECT count(*) FROM timelapse_retirement_moves WHERE phase='staged'")) == expected
 
 
+def test_slow_object_does_not_discard_verified_batch(recording, monkeypatch):
+    """The third object takes 35 s to read and starts just before the batch's halfway mark."""
+    from core.timelapse_staging_fs import StagingFilesystemUnavailable
+    engine, root, tid, _, nonce = recording
+    prepare(recording)
+    evidence = credential(engine)
+    verify = action.verify_action
+    now, seen, slow_object, progress = 0, 0, None, []
+
+    def slow(fs, row, **kwargs):
+        nonlocal now, seen, slow_object
+        if kwargs['action'] != 'rename':
+            return verify(fs, row, **kwargs)
+        seen += 1
+        if seen == 3:
+            slow_object = row['object_index']
+        if row['object_index'] != slow_object:
+            now += 14
+            return verify(fs, row, **kwargs)
+        admit = fs.admit
+
+        def reading():
+            nonlocal now
+            # The read notices the time limit while it goes on, as a chunked read does.
+            fs.admit = admit
+            now = min(now + 35, max(now, fs.deadline))
+            admit()
+
+        fs.admit = reading
+        try:
+            return verify(fs, row, **kwargs)
+        finally:
+            fs.admit = admit
+
+    monkeypatch.setattr(action.time, 'monotonic', lambda: now)
+    monkeypatch.setattr(action, 'verify_action', slow)
+    for _ in range(12):
+        try:
+            action.retire_sealed_lifetime(engine, root, tid, evidence, expected_nonce=nonce)
+        except (action.RetirementUnavailable, StagingFilesystemUnavailable) as error:
+            assert error.reason == 'manifest_limit'
+        with engine.connect() as db:
+            progress.append(db.scalar(text("SELECT count(*) FROM timelapse_retirement_moves WHERE phase='staged'")))
+            if db.scalar(text("SELECT count(*) FROM timelapse_retirement_unlinks WHERE phase='retired'")):
+                break
+    else:
+        pytest.fail(f'The slow object kept the delete from finishing: {progress}')
+    assert progress[0] >= 2
+
+
 @pytest.mark.parametrize('phase', ['rename_pending', 'unlink_pending'])
 def test_short_admission_commits_and_resumes(recording, monkeypatch, phase):
     engine, root, tid, _, nonce = recording

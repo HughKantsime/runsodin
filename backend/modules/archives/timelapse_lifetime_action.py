@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from core.timelapse_manifest import root_relative_facts,_root,_parts,_facts,_stable,MAX_OBJECTS
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_quarantine import quarantine_directory
-from core.timelapse_staging_fs import StageFilesystem
+from core.timelapse_staging_fs import StageFilesystem,StagingFilesystemUnavailable
 from core.timelapse_drain_fs import DrainFilesystem
 from core.timelapse_action_fs import verify_action,apply_verified_action,descriptor_bound
 from core.timelapse_retirement_schema import intent,objects
@@ -507,7 +507,6 @@ def _retry_members(plan, identity, root_fd, qfd):
 @contextmanager
 def _copy_refusal(engine, evidence, tid, nonce, identity, guard, qfd, initial):
     from core.timelapse_manifest import ManifestUnavailable
-    from core.timelapse_staging_fs import StagingFilesystemUnavailable
     try:
         yield
     except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
@@ -578,6 +577,7 @@ def _apply_batch(batch, plan, fs, indices, action, budget):
     staging = action == 'rename'
     available = _descriptor_budget()
     tokens = []
+    hard_deadline = fs.deadline
     with ExitStack() as stack:
         for index in indices:
             row = rows[index]
@@ -585,8 +585,17 @@ def _apply_batch(batch, plan, fs, indices, action, budget):
                            descriptor_bound(fs, row, action) > available or
                            (row['kind'] == 'file' and row['byte_count'] > fs.remaining)):
                 break
+            if tokens:
+                # One slow object must not carry the verified ones past the
+                # deadline. It is verified first, with more time, next batch.
+                fs.deadline = min(hard_deadline, budget.deadline - APPLY_RESERVE_SECONDS)
             try:
                 token = verify_action(fs, row, action=action, snapshot={'intent': plan['intent'], 'object': row})
+            except StagingFilesystemUnavailable as error:
+                if not tokens or error.reason != 'manifest_limit' or time.monotonic() < fs.deadline:
+                    raise
+                budget.remaining = fs.remaining
+                break
             except OSError as error:
                 if error.errno not in (errno.EMFILE, errno.ENFILE):
                     raise
@@ -600,6 +609,7 @@ def _apply_batch(batch, plan, fs, indices, action, budget):
             tokens.append(stack.enter_context(token))
             available -= token.descriptor_count
             budget.remaining = fs.remaining
+        fs.deadline = hard_deadline
         with batch(verified=True) as (db, actual):
             # _transaction has compared the entire plan. Each token only
             # needs the initial revision and its own still-unchanged row.
