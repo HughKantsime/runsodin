@@ -54,7 +54,7 @@ class MoonrakerJobTracking:
 
         return pending_print_ends.record_start(self.printer_id, filename, None, write, publish, replaced)
 
-    def _keep_pending_end(self, end_status, status, education_status, history):
+    def _observe_end(self, end_status, status, education_status, history):
         from copy import copy
         from core import pending_print_ends
         from core.db_utils import get_db
@@ -65,20 +65,46 @@ class MoonrakerJobTracking:
             if not suppressed:
                 self._try_dispatch()
 
-        def finish(identifier, observed):
+        def finish(identifier, observed, *, live=False):
+            # A queued start has published its name by the time it hands us its end.
+            tracking = identifier, self._last_filename, self._unwatched_row
+            first = True
+
             def write(ended_at):
-                nonlocal suppressed
-                self._current_job_db_id = identifier
-                try:
-                    suppressed = self._job_ended(end_status, reading, education_terminal_status=education_status,
-                                                 history=history, observed_end=ended_at)
-                    self._record_klipper_error(end_status, reading)
-                finally:
-                    self._current_job_db_id = None
+                nonlocal first, suppressed
+                initial, first = first, False
+                with self._status_lock:
+                    previous = self._current_job_db_id, self._last_filename, self._unwatched_row
+                    self._current_job_db_id, self._last_filename, self._unwatched_row = tracking
+                    try:
+                        suppressed = self._job_ended(end_status, reading, education_terminal_status=education_status,
+                                                     history=history, observed_end=ended_at)
+                        # The live poll starts dispatch before recording the Klipper error.
+                        if not (live and initial):
+                            self._record_klipper_error(end_status, reading)
+                    finally:
+                        if not initial:
+                            self._current_job_db_id, self._last_filename, self._unwatched_row = previous
+                        elif not (live and suppressed):
+                            # Keep exactly the tracking an immediate Education decision left.
+                            self._current_job_db_id = None
+                            self._last_filename = ""
 
             pending_print_ends.observe(self.printer_id, identifier, write, get_db, observed=observed)
 
-        return pending_print_ends.keep_end(self.printer_id, finish, dispatch=dispatch)
+        if pending_print_ends.keep_end(self.printer_id, finish, dispatch=dispatch):
+            return
+        if self._current_job_db_id:
+            finish(self._current_job_db_id, pending_print_ends.now(), live=True)
+        else:
+            # A refused start has no row to queue, but still yields an idle edge.
+            self._job_ended(end_status, reading, education_terminal_status=education_status, history=history)
+        if not suppressed:
+            if pending_print_ends.defer_dispatch(self.printer_id, dispatch):
+                return
+            from modules.printers.monitors.moonraker_monitor import threading
+            threading.Thread(target=self._try_dispatch, daemon=True).start()
+        self._record_klipper_error(end_status, reading)
 
     def _record_klipper_error(self, end_status, status):
         if end_status == "failed" and status.error_message:
