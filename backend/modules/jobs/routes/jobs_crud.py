@@ -48,7 +48,7 @@ from modules.jobs.queue_creation import (
 from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id
 from modules.printers.models import Printer
-from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary
+from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobListItem, JobDetailResponse, JobSummary
 
 logger = log = logging.getLogger("odin.api")
 
@@ -172,7 +172,7 @@ async def bulk_update_jobs(body: dict, current_user: dict = Depends(require_acti
     return result
 
 
-@router.get("", response_model=List[JobResponse], tags=["Jobs"])
+@router.get("", response_model=List[JobListItem], tags=["Jobs"])
 def list_jobs(
     status: Optional[List[JobStatus]] = Query(None, description="Repeat for several statuses (status=pending&status=scheduled)."),
     printer_id: Optional[int] = None,
@@ -208,8 +208,12 @@ def list_jobs(
     if response is not None:
         response.headers["X-Total-Count"] = str(total)
     from core.display_names import name_jobs
+    from core.observed_jobs import visible_name_matches
     # list_job_rows applies the controlled job predicate before paging, including on the floor.
     jobs = name_jobs(db, rows, current_user, visibility_checked=True)
+    matches = visible_name_matches(db, (job.name_matched_file_id for job in jobs), current_user)
+    for job in jobs:
+        job.name_match = matches.get(job.name_matched_file_id)
     from core.attended_hours import attendance_setting_keys
     from core.request_settings import read_settings
     settings = read_settings(db, attendance_setting_keys())

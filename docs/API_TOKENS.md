@@ -1,10 +1,10 @@
 # API tokens
 
-## Job details
+## Job list and details
 
-`GET /api/jobs/{job_id}` includes `name_match` when exactly one available library file matched a print started at the printer by name. ODIN did not see the file that printed. A match contains `file_id`, `file_name`, `model_id` and `model_name`. Both model fields can be `null`.
+`GET /api/jobs` and `GET /api/jobs/{job_id}` include `name_match` when exactly one available library file matched a print started at the printer by name. ODIN did not see the file that printed. A match contains `file_id`, `file_name`, `model_id` and `model_name`. Both model fields can be `null`.
 
-The value is `null` if there was no match, the file is no longer available or you cannot view it. A token needs `read:models` access to see the match. Job lists omit this field.
+The value is `null` if there was no match, the file is no longer available or you cannot view it. A token needs `read:models` access to see the match.
 
 ## Print records
 

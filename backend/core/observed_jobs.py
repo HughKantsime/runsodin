@@ -3,7 +3,7 @@ import json
 import logging
 import re
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.db_compat import as_utc_datetime
@@ -112,23 +112,35 @@ def _match_library_name(db, job_id, org_id, name, filename):
 
 
 def visible_name_match(db, file_id, actor):
-    """Recheck access without committing an access refusal or loading file contents."""
-    from core.controlled_parts import allowed, file_visibility
+    return visible_name_matches(db, [file_id], actor).get(file_id)
+
+
+def visible_name_matches(db, file_ids, actor):
+    """Recheck file and model access for one page without recording access refusals."""
+    from core.controlled_parts import file_visibility, model_visibility
     from core.rbac import check_org_access, is_scoped_token, token_scope_granted
 
-    if file_id is None or (is_scoped_token(actor) and not token_scope_granted(actor.get('_token_scopes') or [], 'read:models')):
-        return None
+    ids = set(file_ids) - {None}
+    if not ids or (is_scoped_token(actor) and not token_scope_granted(actor.get('_token_scopes') or [], 'read:models')):
+        return {}
+
     visible, params = file_visibility(actor, 'f.id')
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed file predicate and trusted file_visibility SQL
-    row = db.execute(text('SELECT f.filename,f.original_filename,f.org_id,m.id,m.name,m.org_id AS model_org '
-                          + _LIBRARY_FILE + ' AND f.id=:file AND (' + visible + ')'),
-                     {**params, 'file': file_id}).first()
-    if not row or not (row.original_filename or row.filename) or not check_org_access(actor, row.org_id):
-        return None
-    if row.id is not None and (not check_org_access(actor, row.model_org) or not allowed(db, 'model', row.id, actor)):
-        return None
-    return {'file_id': file_id, 'file_name': row.original_filename or row.filename,
-            'model_id': row.id, 'model_name': row.name}
+    files = text('SELECT f.id AS file_id,f.filename,f.original_filename,f.org_id,m.id AS model_id,m.name,m.org_id AS model_org '
+                 + _LIBRARY_FILE + ' AND f.id IN :ids AND (' + visible + ')').bindparams(bindparam('ids', expanding=True))
+    rows = [row for row in db.execute(files, {**params, 'ids': list(ids)})
+            if (row.original_filename or row.filename) and check_org_access(actor, row.org_id)
+            and (row.model_id is None or check_org_access(actor, row.model_org))]
+
+    # SQL equivalent of allowed(db, 'model', ...): check every variant and the primary file.
+    model_ids = {row.model_id for row in rows if row.model_id is not None}
+    visible, params = model_visibility(actor)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted model_visibility SQL and bound IDs
+    models = text('SELECT id FROM models WHERE id IN :ids AND (' + visible + ')').bindparams(bindparam('ids', expanding=True))
+    allowed_models = set(db.execute(models, {**params, 'ids': list(model_ids)}).scalars())
+    return {row.file_id: {'file_id': row.file_id, 'file_name': row.original_filename or row.filename,
+                          'model_id': row.model_id, 'model_name': row.name}
+            for row in rows if row.model_id is None or row.model_id in allowed_models}
 
 
 def link_ended_print(executor, print_job_id, *, duration_hours=None):

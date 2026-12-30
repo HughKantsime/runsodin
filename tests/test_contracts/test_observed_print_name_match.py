@@ -229,7 +229,8 @@ def test_detail_access_list_and_repeat(review_db, pro_license):
     listing = client.get('/jobs').json()
     rows = listing['items'] if isinstance(listing, dict) else listing
     listed = next(row for row in rows if row['id'] == job)
-    assert 'name_match' not in listed and 'name_matched_file_id' not in listed
+    assert listed['name_match'] == detail()
+    assert 'name_matched_file_id' not in listed
     assert completed_file_jobs(db, actor, 21) == []
     filters = LibraryFilters(None, None, None, None, None, printed_on_printer=9)
     clause, params = file_clause(db, actor, filters)

@@ -336,9 +336,12 @@ class LibraryNameMatch(BaseModel):
     model_name: Optional[str]
 
 
-class JobDetailResponse(JobResponse):
+class JobListItem(JobResponse):
     name_match: Optional[LibraryNameMatch] = Field(
         default=None, description="A library file matched by name only. ODIN did not see the file that printed.")
+
+
+class JobDetailResponse(JobListItem):
     file_print_record: Optional[FilePrintRecord] = None
     manual_print_id: Optional[int] = None
     manual_print_name: Optional[str] = None
