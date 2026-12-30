@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 import sqlite3
-from threading import Lock, Thread
+from threading import Condition, Lock, Thread
 from time import monotonic
 from typing import Callable
 
@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 _DELAYS = (5, 10, 20, 30)
 _pending = {}
 _lock = Lock()
+_attempt_finished = Condition(_lock)
 
 
 @dataclass
@@ -50,13 +51,13 @@ def defer_dispatch(printer_id, dispatch):
         end = _pending.get(printer_id)
         if end is None:
             return False
-        if not end.starting:
-            end.dispatch = dispatch
+        end.starting = False
+        end.dispatch = dispatch
         return True
 
 
 def _transient(error):
-    if isinstance(error, (sqlite3.OperationalError, ConnectionError, TimeoutError,
+    if isinstance(error, (ProductionLinkageChanged, sqlite3.OperationalError, ConnectionError, TimeoutError,
                           sa.OperationalError, sa.InterfaceError, sa.DisconnectionError, sa.TimeoutError)):
         return True
     if isinstance(error, sa.DBAPIError):
@@ -84,12 +85,19 @@ def observe(printer_id, print_id, write, database):
     retry(printer_id)
 
 
-def retry(printer_id, *, starting=False, force=False, stopping=False):
+def retry(printer_id, *, starting=False, force=False, stop_deadline=None):
     """Return whether the printer is clear. Never hold the registry lock during I/O."""
     with _lock:
         end = _pending.get(printer_id)
         if end is None:
             return True
+        if stop_deadline is not None:
+            if not _attempt_finished.wait_for(lambda: not end.busy, stop_deadline - monotonic()):
+                return False
+            if _pending.get(printer_id) is not end:
+                return True
+            if monotonic() >= stop_deadline:
+                return False
         # Force the first new start, then pace its repeated status packets.
         if starting and not end.starting:
             force = True
@@ -107,8 +115,6 @@ def retry(printer_id, *, starting=False, force=False, stopping=False):
         if end.attempts == 1 or _running(end):
             end.write(end.observed)
         saved = True
-    except ProductionLinkageChanged:
-        raise
     except Exception as error:
         try:
             saved = not _running(end)
@@ -127,11 +133,13 @@ def retry(printer_id, *, starting=False, force=False, stopping=False):
     finally:
         with _lock:
             end.busy = False
+            _attempt_finished.notify_all()
             if saved or end.errors >= 5:
                 del _pending[printer_id]
-    if saved and end.attempts > 1:
-        log.info("Print end on printer %s saved", printer_id)
-        if end.dispatch and not stopping:
+    if saved:
+        if end.attempts > 1:
+            log.info("Print end on printer %s saved", printer_id)
+        if end.dispatch and stop_deadline is None:
             Thread(target=end.dispatch, daemon=True).start()
     return saved
 
@@ -140,7 +148,7 @@ def flush(seconds=4):
     """A stuck connection must not extend the monitor's shutdown deadline."""
     deadline = monotonic() + seconds
     with _lock:
-        workers = [Thread(target=retry, args=(pid,), kwargs=dict(force=True, stopping=True),
+        workers = [Thread(target=retry, args=(pid,), kwargs=dict(force=True, stop_deadline=deadline),
                           daemon=True) for pid in _pending]
     for worker in workers:
         worker.start()

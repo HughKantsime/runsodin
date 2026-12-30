@@ -1,13 +1,15 @@
 """Terminal observations under real write contention, with no printer or provider I/O."""
+import asyncio
 import logging
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event, get_ident
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import event, text
@@ -389,3 +391,240 @@ def test_pending_print_cannot_be_updated_or_reclassified(case, monkeypatch):
     poll(case)
     assert status(case) == 'failed'
     assert 'Filament jam' in case.alerts.call_args.kwargs['message']
+
+
+def hourly_cleanup(case, monkeypatch):
+    from core import app_maintenance, db
+    from sqlalchemy.orm import sessionmaker
+    monkeypatch.setattr(db, 'SessionLocal', sessionmaker(bind=case.db))
+    monkeypatch.setattr('modules.models_library.plate_cache.sweep', Mock())
+    monkeypatch.setattr(asyncio, 'sleep', AsyncMock(side_effect=[None, asyncio.CancelledError]))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app_maintenance._periodic_cleanup())
+
+
+@both
+def test_hourly_archive_recovery_waits_for_monitor(case, monkeypatch):
+    with monkeypatch.context() as failure:
+        failure.setattr(archive, 'create_print_archive', Mock(side_effect=ConnectionError()))
+        finish(case, 'completed')
+    assert status(case) == 'completed' and not pending_print_ends.pending(1)
+    assert not rows(case.db, 'SELECT id FROM print_archives')
+    deliver = Mock()
+    monkeypatch.setattr(archive, '_deliver_outbox_in_background', deliver)
+    hourly_cleanup(case, monkeypatch)
+    deliver.assert_not_called()
+    assert not rows(case.db, 'SELECT id FROM print_archives')
+    with case.db.begin() as conn:
+        conn.execute(text('UPDATE print_jobs SET ended_at=:at WHERE id=129'),
+                     {'at': case.clock.observed - timedelta(minutes=11)})
+    hourly_cleanup(case, monkeypatch)
+    deliver.assert_called_once_with()
+    assert rows(case.db, 'SELECT print_job_id FROM print_archives') == [(129,)]
+    assert rows(case.db, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(11, 10)]
+
+
+@both
+@pytest.mark.parametrize('pages', [2, 21])
+def test_hourly_recovery_pages_off_loop(case, monkeypatch, pages):
+    calls = []
+
+    def recover(*, after_attempt_id, min_age_minutes):
+        calls.append((after_attempt_id, get_ident(), min_age_minutes))
+        if len(calls) > pages:
+            return dict(attempted=0, recovered=0, next_after_id=None)
+        return dict(attempted=1, recovered=int(len(calls) == 2), next_after_id=after_attempt_id + 7)
+
+    monkeypatch.setattr(archive, 'recover_missing_archives', recover)
+    deliver = Mock()
+    monkeypatch.setattr(archive, '_deliver_outbox_in_background', deliver)
+    hourly_cleanup(case, monkeypatch)
+    assert [cursor for cursor, _, _ in calls] == [7 * i for i in range(min(pages + 1, 20))]
+    assert all(worker != get_ident() and age == 10 for _, worker, age in calls)
+    deliver.assert_called_once_with()
+
+
+@both
+def test_monitor_and_recovery_archive_once(attempt, monkeypatch):
+    start(attempt, weights=(10,), mapping=(0,))
+    with attempt.begin() as conn:
+        conn.exec_driver_sql("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP,"
+                             "filament_used_g=10 WHERE id=129")
+    create = archive.create_print_archive
+    ready = Barrier(2, timeout=5)
+
+    def concurrent_create(*args, **kwargs):
+        ready.wait()
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(archive, 'create_print_archive', concurrent_create)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        recovery = pool.submit(archive.recover_missing_archives)
+        monitor = pool.submit(archive.create_print_archive, 129, 1, True)
+        assert monitor.result() is not None
+        assert recovery.result()['recovered'] == 1
+    assert rows(attempt, 'SELECT print_job_id FROM print_archives') == [(129,)]
+    assert rows(attempt, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(11, 10)]
+    assert rows(attempt, 'SELECT remaining_weight_g FROM spools WHERE id=11') == [(990,)]
+
+
+@both
+def test_idle_after_blocked_start_is_kept(case):
+    with stalled(case):
+        finish(case, 'completed')
+        assert not pending_print_ends.retry(1, starting=True)
+    sent = Event()
+    assert pending_print_ends.defer_dispatch(1, sent.set)
+    case.clock.seconds = 10
+    assert pending_print_ends.retry(1)
+    assert sent.wait(1)
+
+
+@both
+def test_dispatch_deferred_during_first_write(case, monkeypatch):
+    sent = Event()
+    prepare = job_events.prepare_print_job_write
+
+    def defer(*args):
+        assert pending_print_ends.defer_dispatch(1, sent.set)
+        return prepare(*args)
+
+    monkeypatch.setattr(job_events, 'prepare_print_job_write', defer)
+    finish(case, 'completed')
+    assert status(case) == 'completed'
+    assert sent.wait(1)
+
+
+@both
+@pytest.mark.parametrize('path', ['shared', 'bambu'])
+def test_exhausted_linkage_race_retries_as_transient(case, monkeypatch, path):
+    from core.order_production import ProductionLinkageChanged
+    from modules.printers.monitors import mqtt_job_lifecycle
+    target = job_events if path == 'shared' else mqtt_job_lifecycle
+    race = Mock(side_effect=ProductionLinkageChanged)
+    with monkeypatch.context() as changes:
+        changes.setattr(target, 'prepare_print_job_write', race)
+        if path == 'shared':
+            # A caller without an observed end still gets the legacy result.
+            assert job_events.job_completed(1, 129) is None
+            assert race.call_count == 3
+            race.reset_mock()
+            finish(case, 'completed')
+        else:
+            case.monitor._job_ended('completed')
+        assert race.call_count == 3 and pending_print_ends.pending(1)
+        for attempt_number, second in enumerate((5, 15, 35, 65, 95), 1):
+            case.clock.seconds = second - 1
+            assert not pending_print_ends.retry(1)
+            assert race.call_count == 3 * attempt_number
+            case.clock.seconds = second
+            assert not pending_print_ends.retry(1)
+        assert race.call_count == 18 and status(case) == 'running'
+    case.clock.seconds = 125
+    assert pending_print_ends.retry(1)
+    assert status(case) == 'completed'
+
+
+@both
+def test_bambu_releases_tracking_before_observe(case, monkeypatch):
+    monkeypatch.setattr(pending_print_ends, 'observe', Mock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        case.monitor._job_ended('completed')
+    assert case.monitor._current_job_id is case.monitor._linked_job_id is None
+
+
+def polling_monitor(case, protocol):
+    from modules.printers.monitors import elegoo_monitor, raise3d_monitor, ultimaker_monitor
+    if protocol == 'prusalink':
+        return case.prusa
+    make = {'ultimaker': ultimaker_monitor.UltimakerMonitorThread,
+            'elegoo': elegoo_monitor.ElegooMonitorThread,
+            'raise3d': raise3d_monitor.Raise3DMonitorThread}[protocol]
+    monitor = make(1, 'Test', '127.0.0.1')
+    monitor._issue_clear_pending = False
+    monitor._last_heartbeat = time.time()
+    return monitor
+
+
+@both
+@pytest.mark.parametrize('protocol,pause', [('prusalink', 'PAUSED'), ('prusalink', 'ATTENTION'),
+                                             ('ultimaker', 'PAUSED'), ('elegoo', 'PAUSED')])
+def test_waiting_start_survives_pause(case, protocol, pause):
+    monitor = polling_monitor(case, protocol)
+    monitor._last_state = 'IDLE'
+    with stalled(case):
+        finish(case, 'completed')
+        for state in ('PRINTING', pause):
+            monitor._process_status(generic_status(protocol, state, 'Next'))
+    case.clock.seconds = 10
+    monitor._process_status(generic_status(protocol, 'PRINTING', 'Next'))
+    assert status(case) == 'completed'
+    assert rows(case.db, "SELECT job_name FROM print_jobs WHERE status='running'") == [('Next',)]
+
+
+@both
+@pytest.mark.parametrize('protocol', ['ultimaker', 'raise3d'])
+def test_replaced_print_tries_cancel_once_per_poll(case, protocol, monkeypatch):
+    from modules.printers.parsing.raise3d import Raise3DState, Raise3DStatus
+    monitor = polling_monitor(case, protocol)
+    monitor._last_state = 'PRINTING'
+    if protocol == 'ultimaker':
+        monitor._job_uuid = 'old'
+        reading = generic_status(protocol, 'PRINTING', 'Next')
+    else:
+        monitor._job_id = 'raise3d_old'
+        reading = Raise3DStatus(state=Raise3DState.PRINTING, internal_state='PRINTING',
+                                filename='Next', job_id='next')
+    cancel = Mock(wraps=job_events.job_cancelled)
+    monkeypatch.setattr(job_events, 'job_cancelled', cancel)
+    with stalled(case):
+        monitor._process_status(reading)
+    assert cancel.call_count == 1 and pending_print_ends.pending(1)
+    monitor._process_status(reading)
+    assert status(case) == 'cancelled'
+    assert rows(case.db, "SELECT job_name FROM print_jobs WHERE status='running'") == [('Next',)]
+
+
+@both
+def test_flush_waits_for_busy_attempt_then_retries(case, monkeypatch):
+    entered, release = Event(), Event()
+    prepare = job_events.prepare_print_job_write
+
+    def busy(*args):
+        if not entered.is_set():
+            entered.set()
+            release.wait(3)
+            raise ConnectionError()
+        return prepare(*args)
+
+    monkeypatch.setattr(job_events, 'prepare_print_job_write', busy)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(finish, case, 'completed')
+        assert entered.wait(2)
+        try:
+            # A short deadline must expire even if the writer never answers.
+            pool.submit(pending_print_ends.flush, 0.05).result(timeout=1)
+            assert pending_print_ends.pending(1)
+            flushing = pool.submit(pending_print_ends.flush, 2)
+            with pytest.raises(TimeoutError):
+                flushing.result(timeout=0.1)
+        finally:
+            release.set()
+        writing.result()
+        flushing.result()
+    assert status(case) == 'completed'
+
+
+@both
+def test_repeated_job_started_respects_backoff(case, monkeypatch):
+    write = Mock(wraps=job_events.job_completed)
+    monkeypatch.setattr(job_events, 'job_completed', write)
+    with stalled(case):
+        finish(case, 'completed')
+        assert job_events.job_started(1, 'Next') is None
+        assert write.call_count == 2
+        assert job_events.job_started(1, 'Next') is None
+        assert write.call_count == 2
+    case.clock.seconds = 10
+    assert job_events.job_started(1, 'Next') is not None
+    assert status(case) == 'completed'

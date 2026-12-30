@@ -754,7 +754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 125,
+      "line": 126,
       "path": "backend/core/order_production.py",
       "pattern": "qmark-parameter",
       "reason": "ORM named parameters and raw qmark operations use the shared DBAPI adapter; owned PostgreSQL production tests cover both boundaries",
@@ -770,7 +770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 73,
+      "line": 74,
       "path": "backend/core/pending_print_ends.py",
       "pattern": "qmark-parameter",
       "reason": "The status check binds qmark parameters through the monitor DBAPI adapter. sqlite3 only identifies operational errors.",
@@ -2202,7 +2202,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 456,
+      "line": 475,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",

@@ -101,11 +101,12 @@ def retry_production_linkage(function):
     import logging
     @wraps(function)
     def wrapped(*args, **kwargs):
-        for _ in range(3):
+        for attempt in range(3):
             try:
                 return function(*args, **kwargs)
             except ProductionLinkageChanged:
-                continue
+                if attempt == 2 and kwargs.get('observed_end') is not None:
+                    raise
         logging.getLogger('odin.production').warning(
             'Print linkage kept changing; terminal observation requires reconciliation')
         return None

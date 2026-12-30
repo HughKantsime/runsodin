@@ -73,7 +73,7 @@ def job_started(
     running row continuing through a restart. Without them, or with no real name or
     job id to compare, the start neither resumes nor closes anything.
     """
-    if not pending_print_ends.retry(printer_id, starting=True, force=True):
+    if not pending_print_ends.retry(printer_id, starting=True):
         return None
     try:
         from core.attempt_start_observation import observe_start

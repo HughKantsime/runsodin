@@ -184,6 +184,12 @@ async def _periodic_cleanup():
         except Exception:
             log.warning("Periodic cleanup failed", exc_info=True)
 
+        try:
+            from modules.archives.archive import recover_stale_archives
+            await asyncio.to_thread(recover_stale_archives)
+        except Exception as exc:
+            log.warning("Periodic archive recovery failed (%s)", type(exc).__name__)
+
 
 # ---------------------------------------------------------------------------
 # Schema drift check (unchanged from original main.py)

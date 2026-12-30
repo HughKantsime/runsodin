@@ -169,7 +169,7 @@ class PrusaLinkMonitorThread(threading.Thread):
     def _process_status_locked(self, status):
         """Process polled status — update DB, detect transitions, push events."""
         import modules.notifications.event_dispatcher as printer_events
-        starting = status.internal_state == 'PRINTING'
+        starting = status.internal_state in ('PRINTING', 'PAUSED', 'ATTENTION')
         if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
             return
 

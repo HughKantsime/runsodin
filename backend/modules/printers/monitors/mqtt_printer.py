@@ -968,9 +968,9 @@ class PrinterMonitor:
                 observed_end=observed_end)
             rack_feed_job_ended(printer_id, final_linked_id)
 
-        pending_print_ends.observe(printer_id, print_id, write, lambda: get_db())
         self._current_job_id = None
         self._linked_job_id = None
+        pending_print_ends.observe(printer_id, print_id, write, lambda: get_db())
 
     def _try_dispatch(self):
         """Background thread: attempt to dispatch the next queued job after printer goes idle."""

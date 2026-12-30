@@ -168,7 +168,7 @@ class Raise3DMonitorThread(threading.Thread):
         same_job = bool(self._job_id and uid == self._job_id)
         if state in _ACTIVE and previous in _ACTIVE and uid and self._job_id and not same_job:
             printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
-            if not pending_print_ends.retry(self.printer_id, starting=True):
+            if pending_print_ends.pending(self.printer_id):
                 self._last_state = None
                 return
             previous = None

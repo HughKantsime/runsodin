@@ -189,7 +189,8 @@ class ElegooMonitorThread(threading.Thread):
         """Process status update — detect transitions, update DB, push events."""
         import modules.notifications.event_dispatcher as printer_events
         from core import pending_print_ends
-        starting = status.internal_state in ('PRINTING', 'HEATING', 'HOMING', 'LEVELING')
+        active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
+        starting = status.internal_state in active
         if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
             return
 
@@ -231,7 +232,6 @@ class ElegooMonitorThread(threading.Thread):
 
         # A paused print is still the same print: resume is not a new start, and a
         # finish, stop or drop to idle from pause still ends it.
-        active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
         # Only fire events on transitions
         if not deferred and current_state != 'UNKNOWN' and current_state != self._last_state:
             if odin_state != "PAUSE":
