@@ -18,6 +18,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError
 
 # Use the contract import setup and override tests/conftest's live restart.
 from tests.test_contracts.conftest import _clear_rate_limits
@@ -43,7 +44,7 @@ from modules.archives.timelapse_media_provider import TimelapseMediaService
 
 @pytest.fixture
 def pg_engine():
-    yield from owned_postgres_engine(size='1g')
+    yield from owned_postgres_engine(size='2g')
 
 
 @pytest.fixture(scope='module')
@@ -319,3 +320,188 @@ def test_scale(case, frames, history, frame_writer, review_db, monkeypatch, repo
                                           "GROUP BY state")).all())
             row.update(staged=counts.get('staged', 0), retired=counts.get('retired', 0))
         report.append(row)
+
+
+def bulk_history(db, writer, count, *, include_facts=False):
+    """Populate unrelated history from a separate real publication, without O(n²) capture."""
+    from sqlalchemy import BigInteger, String, cast, literal, true
+
+    ticket = recording(writer, db, 445, 1, {'built': 0})
+    seed = db.scalar(select(publications.c.operation_id).where(publications.c.source_lifetime == ticket.nonce))
+    numbers = select(literal(2).label('n')).cte('numbers', recursive=True)
+    numbers = numbers.union_all(select(numbers.c.n + 1).where(numbers.c.n < count))
+    n = numbers.c.n
+    identifier = 'history_' + cast(n, String)
+    changes = dict(operation_id=identifier, private_directory='publish_' + identifier,
+                   destination_path='frames_history/' + identifier + '.jpg', frame_number=n)
+    rows = select(*(changes.get(c.name, c) for c in publications.c)).select_from(
+        publications.join(numbers, true())).where(publications.c.operation_id == seed)
+    db.execute(publications.insert().from_select(publications.c.keys(), rows))
+    if include_facts:
+        # Six receipts per frame, plus half a frame's worth of encode sources on average.
+        # Use distinct synthetic inode numbers outside the test directory's range.
+        changes = dict(operation_id=identifier, inode=literal(2**60, BigInteger) + n)
+        rows = select(*(changes.get(c.name, c) for c in facts.c)).select_from(
+            facts.join(numbers, true())).where(facts.c.operation_id == seed)
+        db.execute(facts.insert().from_select(facts.c.keys(), rows))
+        sources = select(*(literal('source') if c.name == 'role' else c for c in facts.c)).where(
+            facts.c.role == 'output', facts.c.operation_id.in_(
+                select(publications.c.operation_id).where(publications.c.source_lifetime == ticket.nonce,
+                                                          publications.c.frame_number <= count // 2)))
+        db.execute(facts.insert().from_select(facts.c.keys(), sources))
+        assert db.scalar(select(func.count()).select_from(facts.join(publications)).where(
+            publications.c.source_lifetime == ticket.nonce)) == 650000
+    assert db.scalar(select(func.count()).select_from(publications).where(
+        publications.c.source_lifetime == ticket.nonce)) == count
+    db.commit()
+    return ticket
+
+
+def bulk_frames(db, writer, root, tid, nonce, count, *, extend_encode=False):
+    """Real JPEGs, private directories and stat evidence matching a real first frame."""
+    from uuid import uuid4
+    from core.timelapse_publication_schema import bindings
+    from modules.archives.timelapse_frame_publication import _directory, _file, EMPTY
+
+    if not extend_encode:
+        assert writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+    seed = dict(db.execute(select(publications).where(
+        publications.c.source_nonce == nonce, publications.c.frame_number == 1)).mappings().one())
+    base = [dict(row) for row in db.execute(select(facts).where(
+        facts.c.operation_id == seed['operation_id'], facts.c.role.in_(('root', 'source_parent', 'output_parent'))
+    )).mappings()]
+    payload = (root / seed['destination_path']).read_bytes()
+    ops, evidence, sources = [], [], []
+    if extend_encode:
+        encode_id = db.execute(select(publications.c.operation_id).where(
+            publications.c.source_nonce == nonce, publications.c.kind == 'encode')).scalar_one()
+    for number in range(3 if extend_encode else 2, count + 1):
+        identifier = uuid4().hex
+        folder = root / ('publish_' + identifier)
+        folder.mkdir(mode=0o700)
+        path = folder / 'output.jpg'
+        path.touch(mode=0o600)
+        creation = _file(path.stat(), EMPTY)
+        path.write_bytes(payload)
+        output = _file(path.stat(), seed['payload_digest_sha256'])
+        final = (root / seed['destination_path']).with_name(f'frame_{number:06d}.jpg')
+        path.rename(final)
+        ops.append(dict(seed, operation_id=identifier, frame_number=number, private_directory=folder.name,
+                        destination_path=str(final.relative_to(root)), published_ctime_ns=final.stat().st_ctime_ns))
+        if extend_encode:
+            sources.append(dict(output, role='source', relative_path=str(final.relative_to(root)),
+                                operation_id=encode_id, ctime_ns=final.stat().st_ctime_ns))
+        evidence.extend(dict(row, operation_id=identifier) for row in base)
+        for role, name, value in (('private_root', folder.name, _directory(folder.stat())),
+                                  ('private_creation', path.name, creation), ('output', path.name, output)):
+            evidence.append(dict(value, operation_id=identifier, role=role, relative_path=name))
+    db.execute(bindings.update().where(bindings.c.lifetime_nonce == nonce).values(next_number=count + 1))
+    db.execute(publications.insert(), ops)
+    db.execute(facts.insert(), evidence)
+    if extend_encode:
+        db.execute(facts.insert(), sources)
+        db.execute(text('UPDATE timelapses SET duration_seconds=:duration WHERE id=:id'),
+                   {'duration': count / 30, 'id': tid})
+    db.execute(text('UPDATE timelapses SET frame_count=:count WHERE id=:id'), {'count': count, 'id': tid})
+    db.commit()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)],
+                         indirect=True)
+@pytest.mark.parametrize('frames', [100, 3500, 0])
+def test_long_history(frames, frame_writer, review_db, monkeypatch):
+    from statistics import median
+
+    writer, tid, root, nonce = frame_writer
+    db = review_db
+    engine = db.get_bind()
+    monkeypatch.setattr(timelapse_posters, 'DIRECTORY', root.parent / 'posters')
+    monkeypatch.setattr(encode, 'OwnedSenderGroup', SyntheticGroup)
+    monkeypatch.setattr(encode, 'complete_media_transport', video_codec(b'synthetic MP4'))
+    if frames:
+        # Build the real encode once, then bulk-fill its remaining source
+        # receipts. The encoder's own per-frame SQL and deadline are outside
+        # this delete probe. The delete validates every source and file.
+        bulk_frames(db, writer, root, tid, nonce, 2)
+    else:
+        for i in range(20000):
+            (root / f'publish_{i}').touch()
+    db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
+    db.commit()
+    if not frames:
+        bulk_history(db, writer, 100000, include_facts=True)
+    assert bool(writer.encode_timelapse(tid, printer_id=77, nonce=nonce, job_id=444)) == bool(frames)
+    if frames:
+        bulk_frames(db, writer, root, tid, nonce, frames, extend_encode=True)
+    status, count, nonce = db.execute(text('SELECT status,frame_count,ownership_operation_id '
+                                          'FROM timelapses WHERE id=:id'), {'id': tid}).one()
+    assert (status, count) == ('ready' if frames else 'failed', frames)
+    db.rollback()
+    if frames:
+        bulk_history(db, writer, 100000, include_facts=True)
+
+    if engine.dialect.name == 'postgresql':
+        # Finish maintenance on the bulk-loaded relations before timing.
+        # Autoanalyze can otherwise conflict with a NOWAIT retirement fence.
+        with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
+            connection.exec_driver_sql('VACUUM ANALYZE timelapse_publications, timelapse_publication_facts')
+            connection.exec_driver_sql('CHECKPOINT')
+    sharing, times = action._sharing, []
+
+    def observe(*args, **kwargs):
+        start = perf_counter()
+        try:
+            return sharing(*args, **kwargs)
+        finally:
+            times.append(perf_counter() - start)
+
+    monkeypatch.setattr(action, '_sharing', observe)
+    previous = None
+    stalled = 0
+    for attempt in range(1, 51):
+        calls = len(times)
+        start = perf_counter()
+        try:
+            delete(engine, root, tid, nonce, credential(engine))
+            done = True
+        except (RetirementUnavailable, StagingFilesystemUnavailable, OperationalError) as error:
+            # Count a concurrent maintenance lock refusal as a whole request.
+            cause = error.__context__ if isinstance(error, RetirementUnavailable) else error
+            busy = getattr(getattr(cause, 'orig', None), 'sqlstate', None) == '55P03'
+            reason = getattr(error, 'reason', type(error).__name__)
+            if frames != 3500 or (not busy and reason != 'manifest_limit'):
+                print('Refusal after', perf_counter() - start, 'seconds:', reason, location(error), flush=True)
+                cause = error.__context__
+                while cause is not None:
+                    print(type(cause).__name__, location(cause), flush=True)
+                    cause = cause.__context__
+                raise
+            if busy:
+                print('NOWAIT refused request', attempt, flush=True)
+            done = False
+        elapsed = perf_counter() - start
+        progress = db.execute(text('SELECT revision,state FROM timelapse_retirements '
+                                   'WHERE operation_id=:op'), {'op': nonce}).one_or_none()
+        revision, state_now = progress or (0, 'not sealed')
+        db.rollback()
+        print(engine.dialect.name, frames, attempt, round(elapsed, 3), 'seconds, revision', revision,
+              'sharing calls', len(times) - calls, 'total', len(times), 'median seconds', round(median(times), 4),
+              flush=True)
+        if done:
+            assert state_now == 'complete'
+            assert not db.scalar(text('SELECT id FROM timelapses WHERE id=:id'), {'id': tid})
+            if not frames:
+                assert len(list(root.glob('publish_*'))) >= 20000
+            return
+        assert previous is None or revision >= previous
+        if revision == previous:
+            stalled += 1
+            assert stalled < 3, 'Three successive requests without progress'
+        else:
+            stalled = 0
+        previous = revision
+        # The disposable PostgreSQL volume also holds WAL for every row lock.
+        if engine.dialect.name == 'postgresql' and attempt % 5 == 0:
+            with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
+                connection.exec_driver_sql('CHECKPOINT')
+    pytest.fail('Delete did not complete in 50 requests')

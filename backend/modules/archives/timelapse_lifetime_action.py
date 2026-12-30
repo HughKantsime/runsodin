@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import groupby
 from .timelapse_removal import confirmation, pins, release_refused, restore_pins
 from .timelapse_recovery_evidence import validate_evidence
+from .timelapse_history import evidence_limit, check_paths, overlaps_any, foreign_evidence
 from datetime import datetime,timezone
 import time,os,copy,errno
 import resource
@@ -44,10 +45,11 @@ def _indexed(plan, key):
 
 
 def _rows(db,table,condition,*,lock=False):
-    query=select(table).where(condition).order_by(*table.primary_key.columns).limit(MAX_OBJECTS+1)
+    limit=evidence_limit(table)
+    query=select(table).where(condition).order_by(*table.primary_key.columns).limit(limit+1)
     if lock:query=query.with_for_update(nowait=True)
     result=[dict(row) for row in db.execute(query).mappings()]
-    if len(result)>MAX_OBJECTS:_refuse('manifest_limit')
+    if len(result)>limit:_refuse('manifest_limit')
     return result
 
 
@@ -166,17 +168,12 @@ def _foreign_collisions(db, identities, lifetime, operations, rows, scope):
 
 
 def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
-    """Conservative global-history bound: each relation overMAX_OBJECTS refuses.
-
-    This can refuse a small retirement in a large installation. No truncated
-    scan grants safety; a relevant-overlap query is a later optimization.
-    """
+    """Recheck all possible aliases inside this transaction's fence."""
     lifetime=plan['binding']['lifetime_nonce'];paths={r['relative_path'] for r in plan['objects']}
     opids={r['operation_id'] for r in plan['publications']}
     from modules.archives.timelapse_speed_dependencies import physical_partition
     owned,outgoing=partition if partition is not None else physical_partition(db,lifetime,plan['publications'])
-    def overlaps(path):
-        return path is not None and any(path==value or path.startswith(value+'/') or value.startswith(path+'/') for value in paths)
+    overlaps=overlaps_any(paths)
     # Related rows are not omitted from global sharing checks. Outgoing speed
     # has exactly one proven readonly source edge; all physical paths still
     # fence both lifetimes. Incoming source must be outside owned membership.
@@ -184,22 +181,18 @@ def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
         if any(overlaps(row[key]) for key in ('private_directory','destination_path')):_refuse('shared_workspace')
     for row in owned:
         if row['kind']=='speed' and any(overlaps(row[key]) for key in ('source_filename',)):_refuse('shared_workspace')
-    for table,condition in (
-      (publications,~publications.c.operation_id.in_(opids)),
-      (retained,retained.c.lifetime_nonce!=lifetime),
-      (namespaces,namespaces.c.lifetime_nonce!=lifetime)):
-        for row in _rows(db,table,condition):
-            candidates=[row.get(k) for k in ('private_directory','destination_path','source_filename','filename','relative_path')]
-            if any(path is not None and any(path==owned or path.startswith(owned+'/') or owned.startswith(path+'/') for owned in paths) for path in candidates):_refuse('shared_workspace')
+    p=publications.c
+    check_paths(db,select(p.private_directory,p.destination_path,p.source_filename).where(
+        ~p.operation_id.in_(opids)),overlaps)
+    check_paths(db,select(retained.c.filename).where(retained.c.lifetime_nonce!=lifetime),overlaps)
+    check_paths(db,select(namespaces.c.relative_path).where(namespaces.c.lifetime_nonce!=lifetime),overlaps)
     # Path checks cannot bless physical aliases under different names. Exclude
     # already retired/absent members so legitimate inode reuse after deletion
     # is not reinterpreted as ownership of a new lifetime's bytes.
     identities={(row.get('device'),row.get('inode')) for row in plan['objects']
                 if row.get('state') not in ('retired','originally_absent') and row.get('inode') is not None}
-    foreign=_rows(db,publications,(publications.c.result_lifetime!=lifetime)&(publications.c.state!='abandoned'))
-    foreign_ids=[row['operation_id'] for row in foreign]
-    if foreign_ids:
-        foreign_facts=_rows(db,facts,facts.c.operation_id.in_(foreign_ids)&facts.c.role.in_(('output','private_creation','private_root')))
+    foreign,foreign_facts=foreign_evidence(db,lifetime,identities)
+    if foreign_facts:
         collisions=_foreign_collisions(db, identities, lifetime, foreign, foreign_facts, graph_scope)
         if collisions:
             from modules.archives.timelapse_retired_fact_proof import retired_fact_exemptions
@@ -207,9 +200,8 @@ def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
             if any((row['operation_id'],row['role'],row['relative_path']) not in proved for row in collisions):_refuse('shared_workspace')
     selected_spaces={r['namespace_id'] for r in plan['namespaces']}
     if _rows(db,frame_bindings,(frame_bindings.c.lifetime_nonce!=lifetime)&frame_bindings.c.namespace_id.in_(selected_spaces)):_refuse('shared_workspace')
-    duplicates=db.execute(text('SELECT filename FROM timelapses WHERE id<>:id LIMIT :limit'),{'id':plan['intent']['timelapse_id'],'limit':MAX_OBJECTS+1}).scalars().all()
-    if len(duplicates)>MAX_OBJECTS:_refuse('manifest_limit')
-    if any(path in paths for path in duplicates):_refuse('shared_workspace')
+    from .models import Timelapse
+    check_paths(db,select(Timelapse.filename).where(Timelapse.id!=plan['intent']['timelapse_id']),overlaps)
 
 
 @contextmanager

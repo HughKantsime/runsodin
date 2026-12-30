@@ -245,18 +245,27 @@ def fresh_action_principal(db,evidence):
 
 def lock_media_sources(db,groups):
     """Exact selected019 rows, sorted table/primary key, after predicate fences."""
-    from sqlalchemy import select,and_
+    from sqlalchemy import select,and_,tuple_
     from core.timelapse_publication_schema import lifetimes,versions,publications,facts
+    from .timelapse_history import evidence_limit
     supported=(lifetimes,versions,publications,facts)
     for table,rows in sorted(groups,key=lambda pair:pair[0].name):
         if not any(table is candidate for candidate in supported):_refuse('unknown_authority')
         keys=tuple(table.primary_key.columns)
-        if len(rows)>16384:_refuse('manifest_limit')
-        seen=set()
-        for expected in sorted(rows,key=lambda row:tuple(row[key.name] for key in keys)):
-            identity=tuple(expected[key.name] for key in keys)
-            if identity in seen:_refuse('phase_uncertain')
-            seen.add(identity)
+        if len(rows)>evidence_limit(table):_refuse('manifest_limit')
+        def identity(row):return tuple(row[key.name] for key in keys)
+        ordered=sorted(rows,key=identity)
+        if len({identity(row) for row in ordered})!=len(ordered):_refuse('phase_uncertain')
+        if len(ordered)>128 and db.get_bind().dialect.name=='postgresql':
+            # Avoid one round trip per fact. All keys are text. C collation
+            # keeps the Python primary-key order across and within batches.
+            for start in range(0,len(ordered),128):
+                batch=ordered[start:start+128]
+                query=(select(table).where(tuple_(*keys).in_([identity(r) for r in batch]))
+                       .order_by(*(key.collate('C') for key in keys)).with_for_update(read=True,nowait=True))
+                if [dict(r) for r in db.execute(query).mappings()]!=batch:_refuse('ownership_changed')
+            continue
+        for expected in ordered:
             query=select(table).where(and_(*(key==expected[key.name] for key in keys))).with_for_update(read=True,nowait=True)
             actual=db.execute(query).mappings().one_or_none()
             if actual is None or dict(actual)!=expected:_refuse('ownership_changed')
