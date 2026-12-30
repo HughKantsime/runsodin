@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
 - Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.
 - Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.
 - Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page, and the printer's card says that planning skips it and after how many hours offline.
