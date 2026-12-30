@@ -10,8 +10,9 @@ vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ tier: api.licensed
 vi.mock('../../api', async importOriginal => ({ ...await importOriginal(), pricingConfig: { get: async () => ({}) }, users: { list: async () => [] },
   config: { get: async () => api.config, update: api.update, getRemoteAccess: vi.fn().mockResolvedValue({configured:false,url:null,check_url:null}), getNetwork: async () => ({}), testSpoolman: vi.fn() } }))
 afterEach(() => { cleanup(); api.licensed = true; vi.clearAllMocks() })
-function mount() {
+function mount(fleet?: unknown[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (fleet) client.setQueryData(['sidebar-printers', null], fleet)
   client.setQueryData(['stats'], { printers: { total: 1 } })
   return render(<QueryClientProvider client={client}><GeneralTab /></QueryClientProvider>)
 }
@@ -267,4 +268,64 @@ it('starts with drop folders off and saves the switch alone', async () => {
   fireEvent.click(toggle)
   await waitFor(() => expect(toggle).toBeChecked())
   expect(api.update).toHaveBeenCalledWith({ drop_folders: true })
+})
+
+
+it('confirms only when enabling sending and keeps unsaved scheduling edits on cancel', async () => {
+  api.config = { auto_dispatch_enabled: false }
+  mount([{ is_active: true, wait_for_plate_clear: false }, { is_active: false, wait_for_plate_clear: false },
+    { is_active: true, wait_for_plate_clear: true }])
+  const toggle = screen.getByRole('switch', { name: 'Send planned jobs automatically' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).not.toBeChecked()
+  const idle = screen.getByRole('switch', { name: /already idle/ })
+  const gap = screen.getByRole('spinbutton', { name: /Wait between automatic starts/ })
+  expect(idle).toBeDisabled()
+  expect(gap).toBeDisabled()
+  fireEvent.click(toggle)
+  expect(idle).toBeEnabled()
+  expect(gap).toBeEnabled()
+  fireEvent.click(idle)
+  fireEvent.change(gap, { target: { value: '90' } })
+  const save = screen.getByRole('button', { name: /Save Scheduling Settings/ })
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  fireEvent.click(save)
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('Send planned jobs automatically?')
+  expect(screen.getByText(/Nothing starts right now/)).toBeVisible()
+  expect(screen.getByText(/even if the finished part is still on the plate/)).toBeVisible()
+  expect(screen.getByText('1 active printer does not wait for a cleared plate.')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(api.update).not.toHaveBeenCalled()
+  expect(idle).toBeChecked()
+  expect(gap).toHaveValue(90)
+  fireEvent.click(save)
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({
+    auto_dispatch_enabled: true, idle_start: true, auto_start_gap_seconds: 90,
+  })))
+  expect(api.update).toHaveBeenCalledTimes(1)
+})
+
+it('shows effective sending and turns it off without confirmation', async () => {
+  api.config = { auto_dispatch_enabled: true }
+  mount()
+  const toggle = screen.getByRole('switch', { name: 'Send planned jobs automatically' })
+  await waitFor(() => expect(toggle).toBeChecked())
+  fireEvent.click(toggle)
+  expect(screen.getByRole('spinbutton', { name: /Wait between automatic starts/ })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ auto_dispatch_enabled: false })))
+})
+
+it.each([undefined, 0, 2])('shows the affected fleet count only when available and positive (%s)', async count => {
+  api.config = { auto_dispatch_enabled: false }
+  mount(count === undefined ? undefined : Array(count).fill({ is_active: true, wait_for_plate_clear: false }))
+  const toggle = screen.getByRole('switch', { name: 'Send planned jobs automatically' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  const dialog = screen.getByRole('alertdialog')
+  if (count) expect(dialog).toHaveTextContent('2 active printers do not wait for a cleared plate.')
+  else expect(dialog).not.toHaveTextContent(/active printer/)
 })

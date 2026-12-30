@@ -11,7 +11,7 @@ File format constraint:
   Moonraker/PrusaLink printers require pre-sliced .gcode or .bgcode.
   Dispatching a .3mf to a non-Bambu printer returns a clear error.
 
-AUTO_DISPATCH env var controls automatic triggering on IDLE transitions
+The saved automatic sending setting overrides AUTO_DISPATCH on idle transitions
 (default: false). Manual dispatch via POST /api/jobs/{id}/dispatch always works.
 
 WebSocket events pushed for UI progress feedback:
@@ -37,6 +37,20 @@ H3C_REPLY_DISCONNECTED = (
     "Print start outcome is unknown: the printer connection dropped while waiting for its reply. "
     "Explicit reconciliation is required before retrying."
 )
+
+
+# A read failure inside a nested adapter gate must survive its normal refusal
+# handling so the caller retains the transition instead of trying another job.
+_sending_error = ContextVar("automatic_sending_error", default=None)
+
+
+def sending_allowed(conn):
+    from core.scheduler_settings import auto_dispatch_enabled
+    try:
+        return auto_dispatch_enabled(conn)
+    except Exception as exc:
+        _sending_error.set(type(exc).__name__)
+        return False
 
 
 class StaggeredStart(str):
@@ -784,7 +798,7 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
 
     # Route to the adapter only after the Education reservation is durable.
     uncertain = False
-    from modules.printers.maintenance_gate import MaintenanceHold
+    from modules.printers.maintenance_gate import AutomaticSendingOff, MaintenanceHold
     try:
         if api_type == "bambu":
             success, message = _dispatch_bambu(job_id, stored_path, remote_filename, creds, before_start=before_start, **print_options)
@@ -812,6 +826,8 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
             success, message = False, f"Dispatch not supported for printer type '{api_type}'; no command was sent"
     except ProjectRejected as exc:
         success, message = False, TransferOrStartFailure(str(exc))
+    except AutomaticSendingOff as exc:
+        success, message = False, NoStartMessage(str(exc))
     except MaintenanceHold as exc:
         success, message = False, str(exc)
     except Exception as exc:
@@ -938,10 +954,22 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
-    No-ops unless AUTO_DISPATCH=true. Returns False while the idle transition is deferred for replay.
+    Returns False while the idle transition is deferred for replay.
     """
     from core.scheduler_settings import auto_dispatch_enabled
-    if not auto_dispatch_enabled():
+
+    def defer_unreadable(error):
+        log.warning("Could not read automatic sending setting (%s)", error)
+        if not replay and not idle_start:
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id, after_plate_clear=after_plate_clear, only_if_absent=True)
+        return False
+
+    try:
+        enabled = auto_dispatch_enabled()
+    except Exception as exc:
+        return defer_unreadable(type(exc).__name__)
+    if not enabled:
         log.debug(f"[dispatch] AUTO_DISPATCH disabled — skipping printer {printer_id}")
         return
 
@@ -987,9 +1015,13 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
         from modules.printers.idle_start import IdleAttempt
         attempt = IdleAttempt() if idle_start else None
         token = _automatic.set(attempt or ("plate_clear" if after_plate_clear else "idle"))
+        error_token = _sending_error.set(None)
         try:
             success, msg = dispatch_job(printer_id, job["id"])
+            if error := _sending_error.get():
+                return defer_unreadable(error)
         finally:
+            _sending_error.reset(error_token)
             _automatic.reset(token)
         if isinstance(msg, Waking):
             from modules.printers.quiet_dispatch import save_marker

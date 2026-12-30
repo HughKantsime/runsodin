@@ -564,6 +564,10 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         set_skip_offline_hours(db, config.scheduler_skip_offline_hours)
     if "scheduler_job_order" in config.model_fields_set:
         set_job_order(db, config.scheduler_job_order)
+    if "auto_dispatch_enabled" in config.model_fields_set:
+        from core.scheduler_settings import auto_dispatch_enabled
+        mode_change["auto_dispatch_enabled"] = {"from": auto_dispatch_enabled(db), "to": config.auto_dispatch_enabled}
+        auto_start_gap.set_auto_dispatch(db, config.auto_dispatch_enabled)
     if "idle_start" in config.model_fields_set:
         auto_start_gap.set_idle_start(db, config.idle_start)
     if "auto_start_gap_seconds" in config.model_fields_set:

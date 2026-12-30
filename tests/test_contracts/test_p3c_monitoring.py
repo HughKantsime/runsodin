@@ -155,7 +155,7 @@ def test_synthetic_queue_and_scheduler(synthetic_target, review_db, monkeypatch)
     from modules.jobs.scheduler import Scheduler
     dispatch = synthetic_target
     assert dispatch.dispatch_job(59, 53) == (False, MESSAGE)
-    monkeypatch.setattr(scheduler_settings, 'auto_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(scheduler_settings, 'auto_dispatch_enabled', lambda db_or_conn=None, *, settings=None: True)
     monkeypatch.setattr(dispatch, '_scheduled_candidates', lambda *a: pytest.fail('Selected a job'))
     dispatch.attempt_dispatch(59)
     review_db.execute(text('UPDATE printers SET is_active=FALSE WHERE id<>59'))

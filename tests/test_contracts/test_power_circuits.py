@@ -180,7 +180,8 @@ def test_tied_waiting_only_and_license(farm, tier_license):
 
 @both
 @pytest.mark.parametrize("automatic,limit,allowed", [(True, 600, False), (True, 1000, True), (False, 600, True)])
-def test_admission(farm, automatic, limit, allowed):
+def test_admission(farm, automatic, limit, allowed, monkeypatch):
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
     db = farm
     create(db, limit=limit)
     db.execute(text("UPDATE printers SET api_host='printer.example.test' WHERE id=201"))
@@ -349,6 +350,7 @@ def admit(db, pid, jid, *, automatic=True):
 @both
 @pytest.mark.parametrize("overdue", [False, True])
 def test_automatic_starts_count_claims_but_not_other_bookings(farm, overdue, monkeypatch):
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
     from modules.printers.dispatch_loading import _get_next_scheduled_job
     db = farm
     pair(db)

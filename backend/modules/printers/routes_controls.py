@@ -538,7 +538,10 @@ async def plate_cleared(
     from modules.printers.plate_clear import plate_clear_states, record_plate_clear, select_plate_clear
     selection = select_plate_clear(db, [printer_id])
     waiting = selection[0].get(printer_id)
-    state = plate_clear_states(db, [printer], current_user, selection=selection)[printer_id] if printer.wait_for_plate_clear else None
+    from core.scheduler_settings import auto_dispatch_enabled
+    sending = printer.wait_for_plate_clear and auto_dispatch_enabled(db)
+    state = plate_clear_states(db, [printer], current_user, selection=selection,
+                               sending=sending)[printer_id] if printer.wait_for_plate_clear else None
     release_id = waiting
     has_waiting = waiting is not None
     if state is not None:
@@ -559,8 +562,7 @@ async def plate_cleared(
     def retry_after_response(confirmed):
         # FastAPI runs this only after the committed success response, outside
         # the event loop. A rolled-back confirmation cannot start the printer.
-        from core.scheduler_settings import auto_dispatch_enabled
-        if confirmed is not None and state and state['needed'] and printer.is_active and auto_dispatch_enabled():
+        if confirmed is not None and state and state['needed'] and printer.is_active and sending:
             from core.auto_start_gap import mark_deferred
             from modules.printers.quiet_dispatch import dispatch_after_idle
             # Persist the existing idle retry with the confirmation so a restart

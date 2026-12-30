@@ -9,6 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.test_contracts.test_education_review_workflow import review_db
+
+
+@pytest.fixture(autouse=True)
+def settings_database(review_db, monkeypatch):
+    monkeypatch.setattr("core.db.engine", review_db.get_bind())
+
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 

@@ -731,7 +731,8 @@ def test_s1_mapping_api_and_suggestions_skip_flagged(inventory):
         assert p['suggested_mapping'][0]['target_slot']!=1
 
 
-def test_unknown_identity_plain_start_and_automatic_dispatch_refuse(monkeypatch):
+def test_unknown_identity_plain_start_and_automatic_dispatch_refuse(monkeypatch, review_db):
+    monkeypatch.setattr('core.db.engine', review_db.get_bind())
     from modules.printers import dispatch
     body = json.loads((FIXTURES / 'filament_hub.json').read_text())
     # No stored model: Rinkhals' ACE object or an unreadable probe refuses a plain start.
