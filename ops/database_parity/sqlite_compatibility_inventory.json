@@ -3954,7 +3954,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 226,
+      "line": 231,
       "path": "backend/modules/system/routes_admin.py",
       "pattern": "sqlite3",
       "reason": "SQLite integrity-check branch; PostgreSQL uses provider-specific health checks",
@@ -3962,7 +3962,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 304,
+      "line": 309,
       "path": "backend/modules/system/routes_admin.py",
       "pattern": "PRAGMA",
       "reason": "SQLite integrity-check branch; PostgreSQL uses provider-specific health checks",

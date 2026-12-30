@@ -6032,6 +6032,7 @@
   "logViewer.warning": "Warnung",
   "logViewer.error": "Fehler",
   "logViewer.backend": "Backend",
+  "logViewer.database_guardian": "Datenbankwächter",
   "logViewer.timelapse": "Zeitraffer",
   "logViewer.reports": "Berichte",
   "logViewer.failed_to_load_logs_error": "Protokolle konnten nicht geladen werden: {error}",

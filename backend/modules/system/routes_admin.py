@@ -34,9 +34,14 @@ router = APIRouter()
 
 _LOG_FILES = {
     "backend": "/data/backend.log",
+    "db_guardian": "/data/db_guardian.log",
     "mqtt": "/data/mqtt_monitor.log",
     "moonraker": "/data/moonraker_monitor.log",
     "prusalink": "/data/prusalink_monitor.log",
+    "octoprint": "/data/octoprint_monitor.log",
+    "ultimaker": "/data/ultimaker_monitor.log",
+    "raise3d": "/data/raise3d_monitor.log",
+    "elegoo_cc2": "/data/elegoo_cc2_monitor.log",
     "elegoo": "/data/elegoo_monitor.log",
     "anycubic_lan": "/data/anycubic_lan_monitor.log",
     "vision": "/data/vision_monitor.log",

@@ -39,9 +39,14 @@ export default function LogViewer() {
   const { t } = useTranslation()
   const LOG_SOURCES = [
     { id: 'backend', label: t('logViewer.backend') },
+    { id: 'db_guardian', label: t('logViewer.database_guardian') },
     { id: 'mqtt', label: 'MQTT' },
     { id: 'moonraker', label: 'Moonraker' },
     { id: 'prusalink', label: 'PrusaLink' },
+    { id: 'octoprint', label: 'OctoPrint' },
+    { id: 'ultimaker', label: 'Ultimaker' },
+    { id: 'raise3d', label: 'Raise3D' },
+    { id: 'elegoo_cc2', label: t('setupPrinter.label_experimental', { label: 'Elegoo Centauri Carbon 2' }) },
     { id: 'elegoo', label: 'Elegoo' },
     { id: 'anycubic_lan', label: 'Anycubic LAN' },
     { id: 'vision', label: 'Vision AI' },

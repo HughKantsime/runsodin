@@ -22,6 +22,7 @@ All notable changes to O.D.I.N. are documented here.
 - Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
 - The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
 - A scheduled report is no longer emailed again and again when the database cannot be written at that moment.
+- Settings > Logs now also offers the OctoPrint, Ultimaker, Raise3D, Elegoo Centauri Carbon 2 (Experimental) and database guardian logs.
 
 ## [2.14.0] - 2026-12-28
 
