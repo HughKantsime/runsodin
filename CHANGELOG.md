@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Square: when a prepared stock addition waits because the product's starting count was set or changed, an administrator can answer on the Products page whether those pieces were already in the count: withdraw the addition, or keep it to send. Assemblies that were already waiting can be released the same way.
 - Square: an administrator can set or change a mapped product's starting count from the Square inventory panel on the Products page. ODIN reads the live count from Square and uses it.
 
 ### Changed
@@ -27,6 +28,7 @@ All notable changes to O.D.I.N. are documented here.
 - The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
 - A scheduled report is no longer emailed again and again when the database cannot be written at that moment.
 - Settings > Logs now also offers the OctoPrint, Ultimaker, Raise3D, Elegoo Centauri Carbon 2 (Experimental) and database guardian logs.
+- Square: stock from an assembly finished after its product's starting count was set could not be sent. ODIN asked for a review that no screen offered. Such assemblies are now ready to send.
 
 ## [2.14.0] - 2026-12-28
 

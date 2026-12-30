@@ -18,7 +18,7 @@ def batch(shop, monkeypatch):
     from modules.organizations.services import EducationPolicyService
     monkeypatch.setitem(registry._providers,"EducationPolicyProvider",EducationPolicyService())
     # Existing fixture bootstraps through migration035.
-    db.execute(text("INSERT INTO printers(id,name,model,org_id,is_active) VALUES(301,'Test X1','X1',1,1)"))
+    db.execute(text("INSERT INTO printers(id,name,model,org_id,is_active) VALUES(301,'Test X1','X1',1,TRUE)"))
     db.execute(text("UPDATE printers SET api_type='bambu' WHERE id=301"))
     db.execute(text("INSERT INTO models(id,name,org_id) VALUES(301,'Part',1)"))
     from core.economic_identity import _add_created
@@ -26,6 +26,8 @@ def batch(shop, monkeypatch):
     from modules.jobs.models import Job
     from datetime import datetime, timezone
     db.execute(text("INSERT INTO jobs(id,item_name,status) VALUES(300,'legacy fixture','pending')"))
+    if db.get_bind().dialect.name == 'postgresql':
+        db.execute(text("SELECT setval(pg_get_serial_sequence('jobs', 'id'), 300)"))
     for jid in (301,302):
         created=_add_created(db,Job(item_name='Batch',status='completed',quantity=1,model_id=301,printer_id=301,
             print_file_id=301,payload_sha256='a'*64,plate_index=0,charged_to_org_id=1),'job',owner_org_id=1)

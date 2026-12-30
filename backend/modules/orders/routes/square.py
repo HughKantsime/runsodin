@@ -280,7 +280,14 @@ class BaselineInput(BaseModel):
 class BaselineReview(BaseModel):
     model_config = ConfigDict(extra='forbid')
     revision: str
-    answers: dict[str, Literal['counted', 'not_counted']]
+    answer: Literal['counted', 'not_counted'] | None = None
+    answers: dict[str, Literal['counted', 'not_counted']] | None = None
+
+    @model_validator(mode='after')
+    def one_answer_form(self):
+        if len(self.model_fields_set & {'answer', 'answers'}) != 1 or (self.answer is None and self.answers is None):
+            raise ValueError('Give either one answer or an answer for each product.')
+        return self
 
 
 @router.put('/{product_id}/square/baseline', dependencies=[Depends(audit_setup_attempt)])

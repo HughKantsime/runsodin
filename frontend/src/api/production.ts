@@ -19,6 +19,7 @@ export const production = {
   inspect:(data:CountDetails & {supplement_of?:string;not_already_added_confirmed?:boolean;recipe_id:string;job_id?:number;print_job_id?:number;square_revision:string|null;inspection_confirmed:boolean;outputs:{product_id:number;kind:'main'|'flush';accepted:number;rejected:number;baseline_disposition?:'in_baseline'|'send'}[]})=>fetchAPI<Inspection>('/products/production/inspections',{method:'POST',body:JSON.stringify(data)}),
 }
 
+export type ReviewAnswer = 'counted'|'not_counted'
 export type SettlementOutcome = 'applied'|'not_applied'
 export type SettledState = 'settled_applied'|'settled_not_applied'
 export interface SettlementItem {product:string;quantity:number;location:string;location_id:string}
@@ -27,9 +28,10 @@ interface SettlementAttribution {settled_by?:string;settled_at?:string}
 export interface StockAddition extends SettlementAttribution {id:string;receipt_id:string;state:'prepared'|'unknown'|'confirmed'|'withdrawn_baseline'|SettledState;attempts:number}
 type ComponentHistory = Inspection & Pick<ComponentLot, 'unit_description'|'accepted'|'rejected'>
 export interface InspectionHistory {receipts:(Inspection|ComponentHistory)[];additions:StockAddition[];next_offset:number|null;square_writes_enabled?:boolean}
-export interface RecoveryCheck extends SettlementAttribution {id:string;state:StockAddition['state'];attempts:number;readiness:'blocked'|'checks_passed'|'manual_review'|'confirmed'|'withdrawn_baseline'|SettledState;items?:SettlementItem[];settlement_available?:boolean;message:string;square_writes_enabled:boolean;preview?:{product:string;quantity:string;location:string;location_id:string;current_count:string|null}[];retry_allowed:false}
+export interface RecoveryCheck extends SettlementAttribution {id:string;state:StockAddition['state'];attempts:number;readiness:'blocked'|'reviewed'|'checks_passed'|'manual_review'|'confirmed'|'withdrawn_baseline'|SettledState;items?:SettlementItem[];settlement_available?:boolean;message:string;square_writes_enabled:boolean;preview?:{product:string;quantity:string;location:string;location_id:string;current_count:string|null}[];retry_allowed:false}
 export const productionHistory = {
   read:(offset=0,query='',state='')=>fetchAPI<InspectionHistory>(`/products/production/history?${new URLSearchParams({offset:String(offset),query,...(state?{state}:{})})}`),
+  review:(id:string,revision:string,answer:ReviewAnswer)=>fetchAPI<RecoveryCheck>(`/products/batches/additions/${encodeURIComponent(id)}/baseline-review`,{method:'POST',body:JSON.stringify({revision,answer})}),
   settle:(id:string,statement:SettlementStatement)=>fetchAPI<RecoveryCheck>(`/products/batches/additions/${encodeURIComponent(id)}/settle`,{method:'POST',body:JSON.stringify(statement)}),
   send:(id:string)=>fetchAPI<RecoveryCheck>(`/products/batches/additions/${encodeURIComponent(id)}/send`,{method:'POST'}),
   check:(id:string)=>fetchAPI<RecoveryCheck>(`/products/production/additions/${encodeURIComponent(id)}/check`,{method:'POST'}),

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { production } from './production'
+import { production, productionHistory } from './production'
 import fixtures from '../../../tests/accessibility/fixtures/common.json'
 
 afterEach(()=>vi.unstubAllGlobals())
@@ -12,4 +12,12 @@ test('qualification and binding clients use declared Education journey wire fixt
  const binding={recipe_id:'a'.repeat(32),attestation:data.attestation}
  expect(await production.bindOutside(120,binding)).toEqual(fixtures['POST /api/products/production/outside-prints/120/bind'])
  expect(transport).toHaveBeenLastCalledWith('/api/products/production/outside-prints/120/bind',expect.objectContaining({credentials:'include',method:'POST',body:JSON.stringify(binding)}))
+})
+
+test.each(['counted', 'not_counted'] as const)('reviews every product with one %s answer', async answer => {
+  const transport = vi.fn().mockResolvedValue(Response.json({}))
+  vi.stubGlobal('fetch', transport)
+  await productionHistory.review('a/b', 'current', answer)
+  expect(transport).toHaveBeenCalledExactlyOnceWith('/api/products/batches/additions/a%2Fb/baseline-review',
+    expect.objectContaining({method:'POST', body:JSON.stringify({revision:'current', answer})}))
 })

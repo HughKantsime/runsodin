@@ -266,6 +266,9 @@ def globalize(batch):
 def test_cutover_wins_against_paused_preflight(batch,monkeypatch,action,owner):
     row=prepared(batch);enable(batch);monkeypatch.setattr(wire,'LIVE_WRITES_ENABLED',True)
     if owner==0:globalize(batch)
+    if action=='withdrawal':
+        assert baseline(batch).status_code==200
+        assert review(batch,row).status_code==200  # allow preflight before changing the answer
     engine=batch[3].get_bind();batch[3].rollback()
     entered,release=Event(),Event();original=recovery.live_check
     def pause(*args,**kwargs):
@@ -388,6 +391,7 @@ def test_disable_after_reservation_does_not_cancel_inflight_send(batch,monkeypat
 def test_withdrawal_audit_failure_rolls_back_state(batch,monkeypatch):
     from modules.orders import stock_baseline
     row=prepared(batch)
+    assert baseline(batch).status_code==200
     def failure(*args,**kwargs):raise RuntimeError('simulated audit storage failure')
     monkeypatch.setattr(stock_baseline,'log_audit',failure)
     with pytest.raises(RuntimeError):review(batch,row,{'101':'counted'})

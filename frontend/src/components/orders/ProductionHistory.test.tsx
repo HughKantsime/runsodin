@@ -1,10 +1,12 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,it,expect,vi} from 'vitest'
-import {canDo} from '../../permissions'
-vi.mock('../../permissions',()=>({canDo:vi.fn(),getCurrentUser:()=>({role:'admin',group_id:1})}))
+import {canDo,getCurrentUser} from '../../permissions'
+vi.mock('../../permissions',()=>({canDo:vi.fn(),getCurrentUser:vi.fn(()=>({role:'admin',group_id:1}))}))
+import {square} from '../../api/square'
+vi.mock('../../api/square',()=>({square:{status:vi.fn()}}))
 import ProductionHistory from './ProductionHistory'
 import {production, productionHistory} from '../../api/production'
-vi.mock('../../api/production',()=>({production:{state:vi.fn(),inspect:vi.fn(),recipe:vi.fn()},productionHistory:{read:vi.fn(),check:vi.fn(),send:vi.fn(),settle:vi.fn()}}))
+vi.mock('../../api/production',()=>({production:{state:vi.fn(),inspect:vi.fn(),recipe:vi.fn()},productionHistory:{read:vi.fn(),check:vi.fn(),send:vi.fn(),review:vi.fn(),settle:vi.fn()}}))
 const receipt={id:'a'.repeat(32),recipe_id:'recipe',job_id:2,recipe_name:'Test minis',occurred_at:'2026-10-20T12:00:00Z',stock_status:'prepared',outputs:[{product_id:101,product_name:'Mini',kind:'main' as const,expected:5,accepted:4,rejected:1}]}
 const addition={id:'addition1',receipt_id:receipt.id,state:'unknown' as const,attempts:1}
 const page={receipts:[receipt],additions:[addition],next_offset:null}
@@ -55,16 +57,20 @@ it('cancel closes confirmation without sending',async()=>{
 it('blocked preflight displays the reason and opens no confirmation',async()=>{
  vi.mocked(productionHistory.read).mockResolvedValue({...page,additions:[{...addition,state:'prepared',attempts:0}],square_writes_enabled:true})
  vi.mocked(productionHistory.check).mockResolvedValue({id:addition.id,state:'prepared',attempts:0,readiness:'blocked',message:'baseline_review',square_writes_enabled:false,retry_allowed:false})
- await open();fireEvent.click(screen.getByRole('button',{name:/^Send$/}));await screen.findByText('baseline_review');expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(productionHistory.send).not.toHaveBeenCalled()
+ await open();fireEvent.click(screen.getByRole('button',{name:/^Send$/}));await screen.findByText(waiting)
+ expect(screen.queryByText(/baseline_review/)).toBeNull()
+ expect(screen.getByText('An administrator has to review it.')).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Review'})).toBeNull()
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(productionHistory.send).not.toHaveBeenCalled()
 })
 it('withdrawn and baseline-only receipts remain visible without send controls',async()=>{
  vi.mocked(productionHistory.read).mockResolvedValue({...page,additions:[{...addition,state:'withdrawn_baseline',attempts:0}],square_writes_enabled:true})
- await open();expect(screen.getByText(/Square: Withdrawn into baseline/)).toBeVisible();expect(screen.queryByRole('button',{name:/^Send$/})).not.toBeInTheDocument();expect(productionHistory.check).not.toHaveBeenCalled()
+ await open();expect(screen.getByText(/Square: Withdrawn into starting count/)).toBeVisible();expect(screen.queryByRole('button',{name:/^Send$/})).not.toBeInTheDocument();expect(productionHistory.check).not.toHaveBeenCalled()
 })
 
 it('shows each frozen mixed-output disposition',async()=>{
  vi.mocked(productionHistory.read).mockResolvedValue({...page,receipts:[{...receipt,outputs:[{...receipt.outputs[0],disposition:'in_baseline',send_quantity:0},{...receipt.outputs[0],kind:'flush',accepted:1,rejected:1,disposition:'send',send_quantity:1}]}]})
- await open();expect(screen.getByText(/Mini \(main\).*Counted in baseline/)).toBeVisible();expect(screen.getByText(/Mini \(flush\).*1 to send/)).toBeVisible()
+ await open();expect(screen.getByText(/Mini \(main\).*Counted in starting count/)).toBeVisible();expect(screen.getByText(/Mini \(flush\).*1 to send/)).toBeVisible()
 })
 it('labels an outside-print receipt with its physical ID and attested source',async()=>{
  vi.mocked(productionHistory.read).mockResolvedValue({...page,receipts:[{...receipt,job_id:undefined,print_job_id:120}]})
@@ -264,4 +270,157 @@ it('refreshes under the active filter so a settled row leaves Unknown outcome',a
  expect(productionHistory.read).toHaveBeenLastCalledWith(0,'','unknown')
  expect(screen.queryByText('Test minis · job 2')).not.toBeInTheDocument()
  expect(screen.getByText('Add 4 × Mini at Shop in Square yourself.')).toBeVisible()
+})
+
+const waiting = 'Waiting for a starting-count review. The starting count of a product in this addition was set or changed after these pieces were recorded.'
+const blocked = {id:addition.id,state:'prepared' as const,attempts:0,readiness:'blocked' as const,
+ message:'baseline_review',square_writes_enabled:true,retry_allowed:false as const}
+const preparedPage = {...page,additions:[{...addition,state:'prepared' as const,attempts:0}],square_writes_enabled:true}
+const status = {connected:true,revision:'first',mappings:[{product_id:101,location_id:'L',variation_id:'V',
+ item_name:'Mini',variation_name:'Standard',stock_baseline:{at:'2026-10-20T12:00:00Z',version:'v',quantity:35,attested_by:3}}]}
+
+async function checkBlockedAddition(admin=true) {
+ vi.mocked(canDo).mockImplementation(action=>action==='products.square_manage')
+ vi.mocked(productionHistory.read).mockResolvedValue(preparedPage)
+ vi.mocked(productionHistory.check).mockResolvedValue(blocked)
+ await open(true,admin)
+ fireEvent.click(screen.getByRole('button',{name:'Check saved destination'}))
+ expect(await screen.findByText(waiting)).toBeVisible()
+}
+
+async function openReview() {
+ vi.mocked(square.status).mockResolvedValueOnce(status).mockResolvedValue({...status,revision:'fresh'})
+ await checkBlockedAddition()
+ const review=screen.getByRole('button',{name:'Review'})
+ review.focus()
+ fireEvent.click(review)
+ const dialog=within(screen.getByRole('dialog',{name:'Were these pieces already in the starting count?'}))
+ expect(await dialog.findByText(/Starting count: 35, set .*2026/)).toBeVisible()
+ expect(dialog.getByText(/Mini.*4 accepted, 1 rejected/)).toBeVisible()
+ return dialog
+}
+
+it('requires an administrator even when the operator can manage Square',async()=>{
+ vi.mocked(getCurrentUser).mockReturnValue({role:'operator',username:'operator',group_id:1})
+ await checkBlockedAddition(false)
+ expect(screen.getByText('An administrator has to review it.')).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Review'})).toBeNull()
+})
+
+it('returns focus to Review on Cancel',async()=>{
+ const dialog=await openReview()
+ fireEvent.click(dialog.getByRole('button',{name:'Cancel'}))
+ expect(screen.getByRole('button',{name:'Review'})).toHaveFocus()
+ expect(productionHistory.review).not.toHaveBeenCalled()
+})
+
+it.each([new Error(''),'offline'])('shows a fallback when the initial status read rejects with %s',async failure=>{
+ vi.mocked(square.status).mockRejectedValueOnce(failure)
+ await checkBlockedAddition()
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ const dialog=within(screen.getByRole('dialog'))
+ expect(await dialog.findByRole('alert')).toHaveTextContent('Request failed. Please try again.')
+ expect(dialog.queryByRole('status')).toBeNull()
+})
+
+it.each([
+ ['not_counted','Not counted. Keep this addition so it can be sent to Square.','Keep to send'],
+ ['counted','Already counted. Withdraw this addition. It will never be sent, and this cannot be undone.','Withdraw'],
+] as const)('reviews a blocked addition once with %s and the latest revision',async(answer,label,button)=>{
+ const dialog=await openReview()
+ expect(dialog.getAllByRole('radio').every(input=>!input.matches(':checked'))).toBe(true)
+ expect(dialog.getByRole('button',{name:'Keep to send'})).toBeDisabled()
+ expect(square.status).toHaveBeenCalledTimes(1)
+ fireEvent.click(dialog.getByLabelText(label))
+ const state=answer==='counted'?'withdrawn_baseline':'prepared'
+ vi.mocked(productionHistory.review).mockResolvedValue({...blocked,state,readiness:answer==='counted'?'withdrawn_baseline':'reviewed'})
+ vi.mocked(productionHistory.read).mockResolvedValue({...page,additions:[{...addition,state,attempts:0}]})
+ const submit=dialog.getByRole('button',{name:button})
+ fireEvent.click(submit)
+ fireEvent.click(submit)
+ if(answer==='counted'){
+   expect(await screen.findByText(/Square: Withdrawn into starting count/)).toHaveFocus()
+   expect(productionHistory.read).toHaveBeenCalledTimes(2)
+ }else{
+   expect(await screen.findByText('Review recorded. This addition can be sent now.')).toHaveFocus()
+   expect(productionHistory.read).toHaveBeenCalledTimes(1)
+ }
+ expect(document.activeElement?.closest('article')).toBe(screen.getByRole('article'))
+ expect(productionHistory.review).toHaveBeenCalledExactlyOnceWith(addition.id,'fresh',answer)
+ expect(screen.queryByRole('dialog')).toBeNull()
+ expect(screen.queryByText(waiting)).toBeNull()
+ expect(screen.queryByRole('button',{name:'Review'})).toBeNull()
+ expect(productionHistory.send).not.toHaveBeenCalled()
+})
+
+it('focuses reload when the withdrawn addition leaves the history results',async()=>{
+ const dialog=await openReview()
+ vi.mocked(productionHistory.review).mockResolvedValue({...blocked,state:'withdrawn_baseline',readiness:'withdrawn_baseline'})
+ vi.mocked(productionHistory.read).mockResolvedValue({receipts:[],additions:[],next_offset:null})
+ fireEvent.click(dialog.getByLabelText(/^Already counted/))
+ fireEvent.click(dialog.getByRole('button',{name:'Withdraw'}))
+ await waitFor(()=>expect(screen.queryByRole('article')).toBeNull())
+ expect(screen.getByRole('button',{name:'Search or reload history'})).toHaveFocus()
+})
+
+it('keeps a refused review in the dialog',async()=>{
+ const dialog=await openReview()
+ vi.mocked(productionHistory.review).mockRejectedValue(new Error('This addition does not need a starting-count review.'))
+ fireEvent.click(dialog.getByLabelText(/^Already counted/))
+ fireEvent.click(dialog.getByRole('button',{name:'Withdraw'}))
+ expect(await dialog.findByRole('alert')).toHaveTextContent('This addition does not need a starting-count review.')
+ expect(dialog.getByRole('button',{name:'Withdraw'})).toBeEnabled()
+ expect(screen.getByText(waiting)).toBeVisible()
+})
+
+it('recognises a starting-count change between preflight and Send',async()=>{
+ vi.mocked(productionHistory.read).mockResolvedValue(preparedPage)
+ vi.mocked(productionHistory.check).mockResolvedValue({...blocked,readiness:'checks_passed',message:'Ready',
+   preview:[{product:'Mini',quantity:'4',location:'Shop',location_id:'L',current_count:'35'}]})
+ vi.mocked(productionHistory.send).mockRejectedValue(Object.assign(new Error('Conflict'),{status:409,detail:'baseline_review: changed'}))
+ vi.mocked(canDo).mockReturnValue(false)
+ await open(true,true)
+ fireEvent.click(screen.getByRole('button',{name:'Send'}))
+ fireEvent.click(await screen.findByRole('button',{name:'Confirm send'}))
+ await screen.findByText(waiting)
+ expect(screen.queryByRole('alert')).toBeNull()
+ expect(screen.getByText('An administrator has to review it.')).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Review'})).toBeNull()
+})
+
+it('asks again when the starting count changed while deciding',async()=>{
+ const dialog=await openReview()
+ const mapping=status.mappings[0]
+ vi.mocked(square.status).mockResolvedValue({...status,revision:'new',mappings:[
+   {...mapping,stock_baseline:{...mapping.stock_baseline,version:'new-count',quantity:42}},
+ ]})
+ fireEvent.click(dialog.getByLabelText(/^Already counted/))
+ fireEvent.click(dialog.getByRole('button',{name:'Withdraw'}))
+ expect(await dialog.findByRole('alert')).toHaveTextContent('The starting count changed.')
+ expect(dialog.getByText(/Starting count: 42/)).toBeVisible()
+ expect(dialog.getByLabelText(/^Already counted/)).not.toBeChecked()
+ expect(productionHistory.review).not.toHaveBeenCalled()
+})
+
+it('shows the count for each posted product and omits pieces already included at inspection',async()=>{
+ vi.mocked(canDo).mockReturnValue(true)
+ const piece=receipt.outputs[0]
+ vi.mocked(productionHistory.read).mockResolvedValue({...preparedPage,receipts:[{...receipt,outputs:[
+   piece,{...piece,product_id:102,product_name:'Stand'},{...piece,product_id:103,product_name:'Clip',send_quantity:0},
+ ]}]})
+ vi.mocked(productionHistory.check).mockResolvedValue(blocked)
+ vi.mocked(square.status).mockResolvedValue(status)
+ await open(true,true)
+ fireEvent.click(screen.getByRole('button',{name:'Check saved destination'}))
+ const review=await screen.findByRole('button',{name:'Review'})
+ review.focus()
+ fireEvent.click(review)
+ const dialog=within(screen.getByRole('dialog'))
+ expect(await dialog.findByText(/Starting count: 35/)).toBeVisible()
+ expect(dialog.getByText(/Stand.*4 accepted/)).toBeVisible()
+ expect(dialog.getByText('No starting count yet')).toBeVisible()
+ expect(dialog.queryByText(/Clip/)).toBeNull()
+ fireEvent.keyDown(document,{key:'Escape'})
+ expect(review).toHaveFocus()
+ expect(productionHistory.review).not.toHaveBeenCalled()
 })
