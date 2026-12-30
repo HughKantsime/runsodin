@@ -7,6 +7,7 @@ from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from core.timelapse_removal_facts import removal_facts
+from .timelapse_history import evidence_limit, frame_names, matching_filenames, overlaps_any
 from .timelapse_removal import confirmation, saved_root, bind_plan, pins, release_refused, restore_pins
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_media_errors import RecordingConflict
@@ -27,8 +28,9 @@ FILE=STABLE+('link_count','byte_count','mtime_ns')
 def _bounded(db,table,condition=None):
  q=select(table)
  if condition is not None:q=q.where(condition)
- rows=[dict(r) for r in db.execute(q.limit(MAX_OBJECTS+1)).mappings()]
- if len(rows)>MAX_OBJECTS:_refuse('manifest_limit')
+ limit=evidence_limit(table)
+ rows=[dict(r) for r in db.execute(q.limit(limit+1)).mappings()]
+ if len(rows)>limit:_refuse('manifest_limit')
  return sorted(rows,key=lambda r:tuple(str(r[k]) for k in table.primary_key.columns.keys()))
 def _archive_digest(receipt, fact, deadline):
  if not receipt:return fact['digest_sha256']
@@ -46,7 +48,7 @@ def _archive_digest(receipt, fact, deadline):
  return digest.hexdigest()
 
 
-def _inventory(db,media,owner,*,graph_scope=None):
+def _inventory(db,media,owner,*,root_fd,graph_scope=None):
  nonce=media.ownership_operation_id
  from .timelapse_archive import copies
  receipt=db.execute(select(copies.c.timelapse_id,copies.c.original,copies.c.digest,copies.c.byte_count).where(
@@ -69,8 +71,18 @@ def _inventory(db,media,owner,*,graph_scope=None):
   _refuse('removal_unverified')
  from modules.archives.timelapse_speed_dependencies import physical_partition
  owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope,bulk=True)
- other_live=[dict(r) for r in db.execute(text('SELECT id,filename,ownership_operation_id FROM timelapses WHERE id<>:id LIMIT :limit'),{'id':media.id,'limit':MAX_OBJECTS+1}).mappings()]
- if len(other_live)>MAX_OBJECTS:_refuse('manifest_limit')
+ # Project possible membership paths before the foreign filename reads.
+ paths={media.filename}
+ for op in owned_ops:
+  paths.update((op['private_directory'],op['destination_path']))
+ extra=select(namespaces.c.relative_path).where(namespaces.c.lifetime_nonce==lifetime).union_all(
+     select(retained.c.filename).where(retained.c.lifetime_nonce==lifetime))
+ names=db.scalars(extra.limit(2*MAX_OBJECTS+1)).all()
+ if len(names)>2*MAX_OBJECTS:_refuse('manifest_limit')
+ paths.update(names)
+ overlaps=overlaps_any(paths)
+ other_live=matching_filenames(db,text('SELECT id,filename,ownership_operation_id FROM timelapses WHERE id<>:id ORDER BY id')
+                               .bindparams(id=media.id),overlaps)
  zero=media.status=='failed' and type(media.frame_count) is int and media.frame_count==0 and not ops
  if life is None and not zero:_refuse('phase_uncertain')
  if life and (life['original_timelapse_id'],life['original_printer_id'])!=(owner['timelapse_id'],owner['printer_id']):_refuse('ownership_changed')
@@ -81,11 +93,20 @@ def _inventory(db,media,owner,*,graph_scope=None):
   audited=db.execute(text("SELECT details FROM audit_logs WHERE action='timelapse_encode_failed' AND entity_type='timelapse' AND entity_id=:id LIMIT :limit"),{'id':media.id,'limit':MAX_OBJECTS+1}).scalars().all()
   if len(audited)>MAX_OBJECTS:_refuse('manifest_limit')
   if sum(matches_system_receipt(x, expected) for x in audited)!=1:_refuse('phase_uncertain')
- return dict(archive=receipt,lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
-  abandoned_frames=abandoned,spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
-  orphans=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),
-      leftovers.c.relative_path.startswith('frames_'))).scalars()) if zero else set(),
-  all_spaces=_bounded(db,namespaces) if zero else [],all_lifetimes=_bounded(db,lifetimes) if zero else [],all_bindings=_bounded(db,frame_bindings) if zero else [],other_retained=_bounded(db,retained,retained.c.lifetime_nonce!=lifetime))
+ inv=dict(archive=receipt,lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
+  abandoned_frames=abandoned,spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live)
+ if zero:
+  names=frame_names(root_fd,MAX_OBJECTS,lambda:_refuse('phase_uncertain'))
+  inv['frame_names']=names
+  inv['orphans']=set(db.scalars(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),
+      leftovers.c.relative_path.in_(names))))
+  spaces=_bounded(db,namespaces,namespaces.c.relative_path.in_(names))
+  inv['all_spaces']=spaces
+  inv['all_lifetimes']=_bounded(db,lifetimes,lifetimes.c.lifetime_nonce.in_({s['lifetime_nonce'] for s in spaces}))
+  inv['all_bindings']=_bounded(db,frame_bindings,frame_bindings.c.namespace_id.in_({s['namespace_id'] for s in spaces}))
+ inv['other_retained']=matching_filenames(db,select(retained).where(retained.c.lifetime_nonce!=lifetime)
+                                          .order_by(retained.c.version_nonce),overlaps)
+ return inv
 
 def _links(inv):
  links={};expected={}
@@ -152,18 +173,21 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
   if inv['life'] and not confirmed:check_root(inv['life'])
   if inv['zero']:
    recorded={s['relative_path']:s for s in inv['all_spaces']}
-   for name in _names(fd,MAX_OBJECTS):
-    if name.startswith('frames_'):
-     s=recorded.get(name)
-     if (s is None or s['phase']=='retired') and name in inv['orphans']:continue
-     if s is None or s['inode'] is None or s['phase'] not in ('bound','retiring'):_refuse('phase_uncertain')
-     life=next((l for l in inv['all_lifetimes'] if l['lifetime_nonce']==s['lifetime_nonce']),None)
-     binding=next((b for b in inv['all_bindings'] if b['namespace_id']==s['namespace_id']),None)
-     if life is None or binding is None or binding['lifetime_nonce']!=s['lifetime_nonce']:_refuse('object_changed')
-     check_root(life)
-     s=root_relative_facts(s,life['root_device'],identity.device)
-     st=_facts(name,os.stat(name,dir_fd=fd,follow_symlinks=False))
-     if st.kind!='directory' or any(getattr(st,k)!=s[k] for k in STABLE):_refuse('object_changed')
+   names=frame_names(fd,MAX_OBJECTS,lambda:_refuse('phase_uncertain'))
+   if names!=inv['frame_names']:_refuse('phase_uncertain')
+   lives={l['lifetime_nonce']:l for l in inv['all_lifetimes']}
+   bindings_by_id={b['namespace_id']:b for b in inv['all_bindings']}
+   for name in names:
+    s=recorded.get(name)
+    if (s is None or s['phase']=='retired') and name in inv['orphans']:continue
+    if s is None or s['inode'] is None or s['phase'] not in ('bound','retiring'):_refuse('phase_uncertain')
+    life=lives.get(s['lifetime_nonce'])
+    binding=bindings_by_id.get(s['namespace_id'])
+    if life is None or binding is None or binding['lifetime_nonce']!=s['lifetime_nonce']:_refuse('object_changed')
+    check_root(life)
+    s=root_relative_facts(s,life['root_device'],identity.device)
+    st=_facts(name,os.stat(name,dir_fd=fd,follow_symlinks=False))
+    if st.kind!='directory' or any(getattr(st,k)!=s[k] for k in STABLE):_refuse('object_changed')
   try:os.stat(str(inv['snapshot'][0]),dir_fd=fd,follow_symlinks=False)
   except FileNotFoundError:pass
   else:_refuse('phase_uncertain')
@@ -268,7 +292,8 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None,*,confirmed=N
     else:
      if now!=v:_refuse('object_changed')
   if set(results)!=set(links):_refuse('phase_uncertain')
-  if any(r['filename'] in links for r in inv['other_live']+inv['other_retained']):_refuse('object_changed')
+  overlaps=overlaps_any(links)
+  if any(overlaps(r['filename']) for r in inv['other_live']+inv['other_retained']):_refuse('object_changed')
   from .timelapse_recovery_evidence import _required
   required=_required(results)
   manifest=MediaManifest(identity,tuple(parent_facts[k] for k in sorted(parent_facts) if k in required),tuple(results[k] for k in sorted(results)))
@@ -321,7 +346,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
  pending=(leftovers.c.version_nonce==expected_nonce)&(leftovers.c.state=='attention')
  sealed=None
  try:
-  with acquire_media_guard(root,tid) as guard,_root(root) as (_,identity):
+  with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
    with Session(engine) as db:
     from modules.archives.timelapse_snapshot_graph import fence_graph_scope
     graph_scope=fence_graph_scope(db,guard,identity,preparation=True,retirement_proofs=True)
@@ -343,7 +368,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
          or any(m['phase']!='planned' for m in sealed['moves'])
          or any(r['state'] not in ('planned','originally_absent') for r in rows)):
       return PreparedRetirement(expected_nonce,'pending',False)
-    inv=_inventory(db,media,owner,graph_scope=graph_scope)
+    inv=_inventory(db,media,owner,graph_scope=graph_scope,root_fd=root_fd)
     confirmed=sealed['confirmation'] if sealed else confirmation(db,inv['life'],graph_scope)
     if confirmed and (inv['archive'] or (not sealed and media.status!='ready')
                       or any(s['phase'] not in ('bound','retired') for s in inv['spaces'])):
@@ -382,7 +407,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     if _evidence is not None:
      principal=fresh_action_principal(db,_evidence)
     _actor(db,principal,lock=True);media,owner=_owned(db,tid,principal,lock=True)
-    if media.ownership_operation_id!=expected_nonce or _inventory(db,media,owner,graph_scope=graph_scope)!=inv:_refuse('ownership_changed')
+    if media.ownership_operation_id!=expected_nonce or _inventory(db,media,owner,graph_scope=graph_scope,root_fd=root_fd)!=inv:_refuse('ownership_changed')
     if not sealed and confirmation(db,inv['life'],graph_scope)!=confirmed:_refuse('ownership_changed')
     if sealed and _load(db,tid,principal,expected_nonce,identity,lock=True,graph_scope=graph_scope,budget=_budget)!=sealed:
      _refuse('phase_uncertain')

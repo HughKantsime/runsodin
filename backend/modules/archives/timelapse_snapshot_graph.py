@@ -39,6 +39,11 @@ def fence_graph_scope(db,guard,identity,*,preparation=False,retirement_proofs=Fa
 
 MAX_ROWS=65536
 MAX_BYTES=32*1024*1024
+# A full recording has six receipts per JPEG, an encode source per
+# JPEG, and two publication lookups per frame. Keep historical exemption
+# proofs on their original explicit allowances.
+RECORDING_ROWS=10*MAX_OBJECTS
+RECORDING_BYTES=192*1024*1024
 CHUNK=128
 
 TRUSTED=(anchors,versions,lifetimes,facts,bindings,namespaces,retained,publications)
@@ -68,6 +73,9 @@ def _templates():
             domains={KEYS[table]:table.c[KEYS[table]].in_(bindparam('keys',expanding=True))}
             if table is publications:
                 domains.update(nonframe_result_nonce=publications.c.result_nonce.in_(bindparam('keys',expanding=True)) & (publications.c.kind!='frame'),frame_pair=(publications.c.kind=='frame') & tuple_(publications.c.frame_namespace_id,publications.c.frame_number).in_(bindparam('keys',expanding=True)))
+                domains['namespace_frames']=((publications.c.kind=='frame') &
+                    (publications.c.frame_namespace_id==bindparam('space')) &
+                    publications.c.frame_number.in_(bindparam('keys',expanding=True)))
             for domain,condition in domains.items():
                 bounded=select(func.count(),func.coalesce(func.sum(size),0)).select_from(table).where(condition)
                 rows=select(table).where(condition).order_by(*table.primary_key.columns).with_for_update(read=True,nowait=True).execution_options(stream_results=True,max_row_buffer=CHUNK)
@@ -89,9 +97,12 @@ class _Result:
 class SnapshotGraphReadView:
     def __init__(self,db,ops,*,scope,lifetime,row_limit=None,byte_limit=None):
         if type(scope) is not GraphFenceScope:_refuse('unknown_authority')
-        row_limit=MAX_ROWS if row_limit is None else row_limit
-        byte_limit=MAX_BYTES if byte_limit is None else byte_limit
-        if type(row_limit) is not int or not 0<=row_limit<=MAX_ROWS or type(byte_limit) is not int or not 0<=byte_limit<=MAX_BYTES:_refuse('manifest_limit')
+        max_rows,max_bytes=MAX_ROWS,MAX_BYTES
+        if scope.retirement_proofs and row_limit is None and byte_limit is None:
+            max_rows,max_bytes=RECORDING_ROWS,RECORDING_BYTES
+        row_limit=max_rows if row_limit is None else row_limit
+        byte_limit=max_bytes if byte_limit is None else byte_limit
+        if type(row_limit) is not int or not 0<=row_limit<=max_rows or type(byte_limit) is not int or not 0<=byte_limit<=max_bytes:_refuse('manifest_limit')
         self.row_limit=row_limit;self.byte_limit=byte_limit
         scope.check(db)
         self.scope=scope;self.lifetime=lifetime
@@ -107,9 +118,15 @@ class SnapshotGraphReadView:
         self.scope.check(self.db)
     def _batch(self,table,domain,values):
         self._check();values=set(values)
-        template=TEMPLATES.get((table,self.connection.dialect.name,domain))
-        if template is None:_refuse('phase_uncertain')
+        lookup=domain
         parameters={'keys':sorted(values)}
+        # A single capture namespace needs only one bind per frame. Pair
+        # expansion can exhaust SQLite's variable limit at 16,384 frames.
+        if domain=='frame_pair' and len({space for space,_ in values})==1:
+            lookup='namespace_frames'
+            parameters={'space':parameters['keys'][0][0], 'keys':[n for _,n in parameters['keys']]}
+        template=TEMPLATES.get((table,self.connection.dialect.name,lookup))
+        if template is None:_refuse('phase_uncertain')
         n,total=self.db.execute(template[0],parameters).one()
         if n>self.row_limit-self.used_rows or total>self.byte_limit-self.used_bytes:_refuse('manifest_limit')
         cursor=self.db.execute(template[1],parameters)

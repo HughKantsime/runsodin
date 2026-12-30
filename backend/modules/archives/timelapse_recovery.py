@@ -370,7 +370,7 @@ def fail_damaged_capture(journal, root):
         scope = fence_graph_scope(db, journal.guard, journal.root_identity, preparation=True)
         _, owner = journal._authority(db)
         media = db.get(Timelapse, journal.tid)
-        inv = _inventory(db, media, dict(owner), graph_scope=scope)
+        inv = _inventory(db, media, dict(owner), root_fd=journal.root_fd, graph_scope=scope)
     links, expected = _links(inv)
     issues = {}
     _capture(root, journal.root_identity, inv, links, expected, journal.deadline, issues)

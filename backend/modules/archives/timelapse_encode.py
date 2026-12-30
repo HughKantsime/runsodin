@@ -14,6 +14,7 @@ from core.timelapse_publication_schema import publications,facts,bindings,versio
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import STABLE,FILE,EMPTY
 from core.timelapse_frame_retirement import operation,bind,enabled
+from .timelapse_history import frame_names
 from .timelapse_frame_cleanup import prepare_removal,remove_frames,verify_remaining
 from core.timelapse_media_lock import MediaGuardBusy, MediaGuardTimeout, MediaGuardUnavailable, acquire_media_guard, enter_work
 from core.timelapse_manifest import _names,_root,MAX_OBJECTS,root_relative_facts
@@ -184,8 +185,13 @@ class EncodeJournal(FrameJournal):
         if type(current['frame_count']) is not int or current['frame_count']!=0:_refuse('frame_mismatch')
         if db.execute(select(bindings).where(bindings.c.lifetime_nonce==self.nonce)).first() is not None:_refuse('frame_mismatch')
         if db.execute(select(publications.c.operation_id).where(publications.c.kind=='frame',publications.c.source_nonce==self.nonce)).first() is not None:_refuse('frame_mismatch')
-        records=[dict(value) for value in db.execute(select(namespaces).limit(MAX_OBJECTS+1)).mappings()]
-        all_bindings=[dict(value) for value in db.execute(select(bindings).limit(MAX_OBJECTS+1)).mappings()]
+        names=frame_names(self.root_fd,MAX_OBJECTS,lambda:_refuse('inventory_limit'))
+        # Include our own planned namespace even when mkdir has not happened.
+        query=select(namespaces).where((namespaces.c.lifetime_nonce==self.nonce) |
+            namespaces.c.relative_path.in_(names)).order_by(namespaces.c.namespace_id)
+        records=[dict(value) for value in db.execute(query.limit(MAX_OBJECTS+1)).mappings()]
+        query=select(bindings).where(bindings.c.namespace_id.in_([r['namespace_id'] for r in records])).order_by(bindings.c.namespace_id)
+        all_bindings=[dict(value) for value in db.execute(query.limit(MAX_OBJECTS+1)).mappings()]
         if len(records)>MAX_OBJECTS or len(all_bindings)>MAX_OBJECTS:_refuse('inventory_limit')
         mapped={value['namespace_id']:value for value in all_bindings};expected={};saved=[]
         for value in records:
@@ -199,8 +205,8 @@ class EncodeJournal(FrameJournal):
             saved.append((space,binding,lifetime))
         from core.timelapse_publication_recovery import leftovers
         orphans=set(db.execute(select(leftovers.c.relative_path).where(
-            leftovers.c.state.in_(('orphan','released')),leftovers.c.relative_path.startswith('frames_'))).scalars())
-        return records,all_bindings,saved,expected,orphans
+            leftovers.c.state.in_(('orphan','released')),leftovers.c.relative_path.in_(names))).scalars())
+        return records,all_bindings,saved,expected,orphans,names
 
     def verify_zero_inventory(self,snapshot):
         """No contents/adoption: any unrecorded random namespace blocks zero."""
@@ -210,9 +216,9 @@ class EncodeJournal(FrameJournal):
         self.guard.assert_root_identity(self.root_identity)
         with os.scandir(self.root_fd) as entries:
             for entry in entries:
+                if not entry.name.startswith('frames_'):continue
                 count+=1
                 if count>MAX_OBJECTS:_refuse('inventory_limit')
-                if not entry.name.startswith('frames_'):continue
                 if entry.name not in expected and entry.name in snapshot[4]:continue
                 if entry.name not in expected:_refuse('frame_mismatch')
                 space,saved_root=expected[entry.name]

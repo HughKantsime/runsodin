@@ -200,8 +200,8 @@ def test_inventory_and_runtime_failures(frame_writer, review_db, caplog, monkeyp
     review_db.commit()
     if reason == 'inventory_limit':
         monkeypatch.setattr(module, 'MAX_OBJECTS', 1)
-        (root / 'first').touch()
-        (root / 'second').touch()
+        (root / 'frames_first').touch()
+        (root / 'frames_second').touch()
     else:
         error = {'file_io': OSError(), 'database_unavailable': OperationalError(None, None, None),
                  'encode_unconfirmed': RuntimeError()}[reason]
