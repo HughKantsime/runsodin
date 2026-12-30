@@ -29,6 +29,7 @@ All notable changes to O.D.I.N. are documented here.
 - A scheduled report is no longer emailed again and again when the database cannot be written at that moment.
 - Settings > Logs now also offers the OctoPrint, Ultimaker, Raise3D, Elegoo Centauri Carbon 2 (Experimental) and database guardian logs.
 - Square: stock from an assembly finished after its product's starting count was set could not be sent. ODIN asked for a review that no screen offered. Such assemblies are now ready to send.
+- Timelapses: the video of a very long print is no longer lost. The time ODIN allows for making the video now grows with the number of frames; before, a print of more than about 30 hours could end with no timelapse video on a small host.
 
 ## [2.14.0] - 2026-12-28
 

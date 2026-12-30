@@ -126,10 +126,10 @@ def complete_media_transport(group,manifest,*,input_writer,result_reader,namespa
     Uncertain output remains untouched; this function never retries a worker.
     """
     import json,select,time
-    from core.timelapse_media_worker import checked_manifest,read_frame,file_facts,MAX_MANIFEST_BYTES
+    from core.timelapse_media_worker import checked_manifest,read_frame,file_facts,MAX_MANIFEST_BYTES,MAX_PARENT_BUDGET_SECONDS
     manifest=checked_manifest(manifest)
     encoded=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
-    if len(encoded)>MAX_MANIFEST_BYTES or type(deadline) not in (int,float) or not 0<deadline-time.monotonic()<=300:
+    if len(encoded)>MAX_MANIFEST_BYTES or type(deadline) not in (int,float) or not 0<deadline-time.monotonic()<=MAX_PARENT_BUDGET_SECONDS:
         raise ValueError('Media transport limit')
     capability=group._media_capability
     if type(capability) is not MediaEncodeCapability:raise ValueError('Media capability required')
@@ -164,7 +164,7 @@ def complete_media_transport(group,manifest,*,input_writer,result_reader,namespa
                     if received.endswith(b'\n'):
                         result=json.loads(received)
                         if offset!=len(encoded):raise ValueError('Premature media result')
-            completion=group.wait_worker(deadline)
+            completion=group.wait_worker(deadline,max_wait_seconds=MAX_PARENT_BUDGET_SECONDS)
             if completion is None or not completion.worker_exited_normally:raise ValueError('Media completion unconfirmed')
     finally:
         retirement=group.retire()

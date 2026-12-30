@@ -123,7 +123,8 @@ def test_output_gate_refuses_incomplete_or_changed_evidence(media,monkeypatch,fa
             if fault=='result':result['operation_id']='b'*32
             os.write(d,(json.dumps(result)+'\n').encode())
             return GroupLaunch(True,True,'synthetic owned fixture')
-        def wait_worker(self,deadline):
+        def wait_worker(self,deadline,*,max_wait_seconds):
+            assert max_wait_seconds==14400
             if fault=='source':(root/'frames'/frames[0]['name']).write_bytes(b'changed')
             if fault=='output':os.pwrite(out,b'changed',0)
             return GroupCompletion(True,'synthetic exact exit')

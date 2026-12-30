@@ -13,7 +13,28 @@ from core.media_process_capability import identity,validate
 from core.timelapse_manifest import MAX_OBJECTS
 
 MAX_MANIFEST_BYTES=8*1024*1024
+BASE_WORKER_SECONDS=290
+WORKER_SECONDS_PER_FRAME=0.5
+PARENT_OVERHEAD_SECONDS=10
+PARENT_SECONDS_PER_FRAME=0.1
+MAX_PARENT_BUDGET_SECONDS=4*60*60
+MAX_WORKER_BUDGET_SECONDS=MAX_PARENT_BUDGET_SECONDS-600
 FILE_KEYS=('device','inode','uid','gid','mode','link_count','byte_count','mtime_ns','ctime_ns','digest_sha256')
+
+
+def _frame_seconds(frames,rate):
+    # Clamp before float conversion, even for arbitrarily large Python integers.
+    return min(frames,MAX_PARENT_BUDGET_SECONDS/rate)*rate
+
+
+def worker_budget_seconds(frames):
+    if type(frames) is not int or frames<0:raise ValueError('Media frame count')
+    return min(MAX_WORKER_BUDGET_SECONDS,BASE_WORKER_SECONDS+_frame_seconds(frames,WORKER_SECONDS_PER_FRAME))
+
+
+def parent_budget_seconds(frames):
+    return min(MAX_PARENT_BUDGET_SECONDS,worker_budget_seconds(frames)+PARENT_OVERHEAD_SECONDS
+               +_frame_seconds(frames,PARENT_SECONDS_PER_FRAME))
 
 
 def read_message(fd,deadline,limit):
@@ -127,11 +148,14 @@ def bounded_probe(command,*,pass_fds,deadline):
 
 
 def run(input_fd,result_fd,guard_fd,namespace_fd,output_fd):
+    started=time.monotonic()
     if sys.platform!='linux':raise ValueError('Unsupported media platform')
-    deadline=time.monotonic()+290
+    deadline=started+BASE_WORKER_SECONDS
     owner=validate(guard_fd,'guard',identity(guard_fd))
     validate(namespace_fd,'namespace',identity(namespace_fd));validate(output_fd,'output',identity(output_fd))
     value=checked_manifest(read_message(input_fd,deadline,MAX_MANIFEST_BYTES))
+    if time.monotonic()>=deadline:raise ValueError('Media deadline')
+    deadline=started+worker_budget_seconds(len(value['frames']))
     # Sources are read once into bounded JPEG buffers immediately before feeding.
     command=['/usr/bin/ffmpeg','-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','pipe,file',
         '-f','image2pipe','-vcodec','mjpeg','-framerate','30','-i','pipe:0',

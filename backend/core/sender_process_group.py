@@ -312,15 +312,17 @@ class OwnedSenderGroup:
                 self._launch=GroupLaunch(False,self._arm_delivered,'Owned worker startup could not be confirmed')
             return self._launch
 
-    def wait_worker(self, deadline):
+    def wait_worker(self, deadline, *, max_wait_seconds=MAX_WORKER_WAIT_SECONDS):
         """Confirm the exact worker exited zero, not full sender cleanup."""
+        from core.timelapse_media_worker import MAX_PARENT_BUDGET_SECONDS
         with self._lock:
             if self._completion is not None:
                 return self._completion
             self._completion=GroupCompletion(False,'Owned worker completion could not be confirmed')
             try:
                 if (type(deadline) not in (int,float) or not math.isfinite(deadline)
-                        or not 0<deadline-time.monotonic()<=MAX_WORKER_WAIT_SECONDS
+                        or type(max_wait_seconds) not in (int,float) or not 0<max_wait_seconds<=MAX_PARENT_BUDGET_SECONDS
+                        or not 0<deadline-time.monotonic()<=max_wait_seconds
                         or self._receipt is not None or self._uncertain_channel_fds or self._uncertain_media_fds
                         or self._launch is None or not self._launch.worker_started):
                     return self._completion
