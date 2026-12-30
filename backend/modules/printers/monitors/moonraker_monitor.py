@@ -27,6 +27,7 @@ if __name__ == "__main__":
 from modules.printers.monitors.live_state import interrupt, stage_idle
 from modules.printers.monitors import connection_issue
 from modules.printers import firmware
+from core import pending_print_ends
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
@@ -268,6 +269,8 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 self._klippy_unavailable = False
                 firmware.reset(self)
                 firmware.identity(self, getattr(self.printer, 'firmware_version', None))
+            if pending_print_ends.start_pending(self.printer_id):
+                return
             self._current_job_db_id = None
             self._last_filename = ""
             self._prev_state = None
@@ -313,7 +316,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             # One standby can precede the real result. An unmatched terminal report can
             # persist until the next print, so it settles the startup check immediately.
             idle = status.internal_state == 'IDLE' and not raw_terminal
-            if self._current_job_db_id:
+            if self._current_job_db_id or pending_print_ends.start_pending(self.printer_id):
                 self._known_state_seen = True
             elif (not retry and not self._known_state_seen
                   and (raw_terminal or status.internal_state == 'FAILED' or (idle and self._startup_idle_seen))):
@@ -323,11 +326,11 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             self._startup_idle_seen = idle
             self._process_status_locked(status, history=history)
             # A cold S1 prep report can say printing or paused without starting a job.
-            if self._current_job_db_id:
+            if self._current_job_db_id or pending_print_ends.start_pending(self.printer_id):
                 self._known_state_seen = True
             if retry:
                 self._prev_state = None
-            elif self._current_job_db_id or raw_terminal:
+            elif self._current_job_db_id or raw_terminal or pending_print_ends.start_pending(self.printer_id):
                 self._first_look_open = False
 
     def _note_first_look(self):
@@ -420,7 +423,6 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
     def _process_status_locked(self, status, *, history=None):
         """Process a status update — detect state changes, track jobs."""
-        import modules.notifications.event_dispatcher as printer_events
         now = time.time()
 
         # Update telemetry + heartbeat (throttled to every 10 seconds)
@@ -575,6 +577,19 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     log.warning(f"[{self.name}] Filament runout detected!")
             self._prev_filament_detected = status.filament_detected
 
+        active = internal_state in ('RUNNING', 'PAUSE')
+        pending_print_ends.retry(self.printer_id, starting=active)
+        pending_start = pending_print_ends.start_pending(self.printer_id)
+        if pending_start:
+            if pending_print_ends.poll_start(self.printer_id, active, status.filename,
+                                             resumed=internal_state == 'RUNNING' and self._prev_state == 'PAUSE'):
+                pending_start = False
+                self._current_job_db_id = None
+                if self._prev_state in ('RUNNING', 'PAUSE'):
+                    self._prev_state = None
+            elif internal_state == 'UNKNOWN':
+                return
+
         # Detect state change
         if internal_state != self._prev_state:
             if internal_state != "PAUSE":
@@ -588,7 +603,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
             # Job paused
             elif internal_state == "PAUSE":
-                if not self._current_job_db_id:
+                if not self._current_job_db_id and not pending_start:
                     self._job_started(status)
                 from core.job_timeline import for_printer
                 for_printer(self.printer_id, "paused", context={"filename": status.filename,
@@ -618,6 +633,9 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                         and getattr(getattr(self, 'printer', None), 'is_kobra_s1', False)
                         and not status.print_duration):
                     end_status = "cancelled"
+                if self._keep_pending_end(end_status, status, education_terminal_status, history):
+                    self._prev_state = internal_state
+                    return
                 education_suppressed = self._job_ended(
                     end_status,
                     status,
@@ -630,17 +648,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 if not education_suppressed:
                     threading.Thread(target=self._try_dispatch, daemon=True).start()
 
-                # Capture Klipper error message on failure
-                if end_status == "failed" and status.error_message:
-                    printer_events.record_error(
-                        printer_id=self.printer_id,
-                        error_code="KLIPPER_ERROR",
-                        error_message=status.error_message,
-                        source="klipper",
-                        severity="error",
-                        create_alert=False,  # _job_ended already dispatches alert
-                        history=True,
-                    )
+                self._record_klipper_error(end_status, status)
 
             self._prev_state = internal_state
 

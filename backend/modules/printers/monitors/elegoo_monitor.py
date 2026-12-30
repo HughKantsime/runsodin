@@ -191,8 +191,7 @@ class ElegooMonitorThread(threading.Thread):
         from core import pending_print_ends
         active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
         starting = status.internal_state in active
-        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.printer_id, starting=starting)
 
         # ----------------------------------------------------------
         # 1. Detect state transitions via printer_events.py
@@ -202,6 +201,14 @@ class ElegooMonitorThread(threading.Thread):
         current_state = status.internal_state
         if self.api_type == 'elegoo' and getattr(status, 'raw_data', None) and not elegoo_has_state(report):
             current_state = 'UNKNOWN'
+        replacement = False
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = 0
+            replacement = pending_print_ends.poll_start(
+                self.printer_id, current_state in active, status.filename,
+                resumed=current_state != 'PAUSED' and self._last_state == 'PAUSED')
+            if replacement:
+                self._last_state = None
         # A frame naming no state says nothing about the print, so the first look lasts until a known one.
         witnessed = getattr(self, '_start_witnessed', False)
         if current_state != 'UNKNOWN':
@@ -237,9 +244,8 @@ class ElegooMonitorThread(threading.Thread):
             if odin_state != "PAUSE":
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
-            from core.job_timeline import for_printer
-            if self._last_state == 'PAUSED' and odin_state == 'RUNNING':for_printer(self.printer_id, 'resumed')
-            if odin_state == "RUNNING" and self._last_state not in active:
+            if self._last_state == 'PAUSED' and odin_state == 'RUNNING':printer_events.on_print_resumed(self.printer_id)
+            if replacement or (odin_state == "RUNNING" and self._last_state not in active):
                 # Print started
                 remaining_min = status.time_remaining // 60 if status.time_remaining else None
                 from core.physical_print import continuing_print_limit
@@ -272,7 +278,7 @@ class ElegooMonitorThread(threading.Thread):
                     status.filename or self._last_filename or "Unknown",
                     "Print stopped unexpectedly",
                 )
-            elif current_state == "PAUSED" and self._last_state != "PAUSED":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, status.filename)
 
             self._last_state = current_state

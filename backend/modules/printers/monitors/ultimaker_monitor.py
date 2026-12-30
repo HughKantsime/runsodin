@@ -178,8 +178,16 @@ class UltimakerMonitorThread(threading.Thread):
         import modules.notifications.event_dispatcher as printer_events
         from core import pending_print_ends
         starting = status.internal_state in _ACTIVE
-        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.printer_id, starting=starting)
+        replacement = False
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = self._last_progress_write = 0
+            replacement = pending_print_ends.poll_start(
+                self.printer_id, starting, status.filename,
+                f'ultimaker_{status.job_uuid}' if status.job_uuid else None, cancel_replaced=True,
+                resumed=status.internal_state == 'PRINTING' and self._last_state == 'PAUSED')
+            if replacement:
+                self._last_state = None
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -228,9 +236,7 @@ class UltimakerMonitorThread(threading.Thread):
         if (current_state in _ACTIVE and self._last_state in _ACTIVE and self._job_uuid
                 and status.job_uuid and status.job_uuid != self._job_uuid):
             printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
-            if pending_print_ends.pending(self.printer_id):
-                self._last_state = None
-                return
+            replacement = pending_print_ends.pending(self.printer_id)
             self._last_state = None
             first_look = False
 
@@ -240,9 +246,8 @@ class UltimakerMonitorThread(threading.Thread):
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
             if odin_state == "RUNNING" and previous == "PAUSED":
-                from core.job_timeline import for_printer
-                for_printer(self.printer_id, 'resumed')
-            elif odin_state == "RUNNING":
+                printer_events.on_print_resumed(self.printer_id)
+            elif replacement or odin_state == "RUNNING":
                 from core.physical_print import continuing_print_limit
                 printer_events.on_print_start(
                     self.printer_id,
@@ -250,7 +255,7 @@ class UltimakerMonitorThread(threading.Thread):
                     0,
                     None,
                     remaining_min,
-                    witnessed=witnessed,
+                    witnessed=witnessed, end_attempted=True,
                     observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
                     physical_job_id=f"ultimaker_{status.job_uuid}" if status.job_uuid else None,
                 )
@@ -290,7 +295,7 @@ class UltimakerMonitorThread(threading.Thread):
                     )
                 except Exception as e:
                     log.debug(f"Failed to record Ultimaker error: {e}")
-            elif odin_state == "PAUSE":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 
             if self._known_state_seen:

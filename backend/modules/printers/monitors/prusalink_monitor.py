@@ -170,8 +170,19 @@ class PrusaLinkMonitorThread(threading.Thread):
         """Process polled status — update DB, detect transitions, push events."""
         import modules.notifications.event_dispatcher as printer_events
         starting = status.internal_state in ('PRINTING', 'PAUSED', 'ATTENTION')
-        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.printer_id, starting=starting)
+        replacement = False
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = 0
+            replacement = pending_print_ends.poll_start(
+                self.printer_id, starting, status.filename,
+                f'prusalink_{status.job_id}' if status.job_id is not None else None,
+                resumed=status.internal_state == 'PRINTING' and self._last_state in ('PAUSED', 'ATTENTION'))
+            if replacement:
+                self._last_state = None
+            elif starting and self._last_state not in ('PRINTING', 'PAUSED', 'ATTENTION'):
+                # BUSY, UNKNOWN or a single idle poll did not end this print.
+                self._last_state = 'PRINTING'
 
         # ----------------------------------------------------------
         # 1. Detect state transitions via printer_events.py
@@ -228,9 +239,8 @@ class PrusaLinkMonitorThread(threading.Thread):
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
             if odin_state == "RUNNING" and self._last_state in ('PAUSED','ATTENTION'):
-                from core.job_timeline import for_printer
-                for_printer(self.printer_id, 'resumed')
-            elif odin_state == "RUNNING" and self._last_state != "PRINTING":
+                printer_events.on_print_resumed(self.printer_id)
+            elif replacement or (odin_state == "RUNNING" and self._last_state != "PRINTING"):
                 # Print started
                 from core.physical_print import continuing_print_limit
                 printer_events.on_print_start(
@@ -297,7 +307,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                         )
                     except Exception as e:
                         log.debug(f"Failed to record PrusaLink error: {e}")
-            elif odin_state == "PAUSE":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 
             if odin_state in ("FINISH", "CANCELLED", "FAILED"):

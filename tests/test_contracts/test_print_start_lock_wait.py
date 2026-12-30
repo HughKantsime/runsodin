@@ -210,7 +210,7 @@ def test_persistent_writer_gives_up_and_monitor_continues(case, path, caplog):
             assert case.start(path) is None
         assert monotonic() - before < 10
     assert len(case.attempts) == 5 and not case.rows()
-    assert sum('Failed to record job start' in r.getMessage() for r in caplog.records if r.levelname == 'ERROR') == 1
+    assert caplog.messages.count('Print start on printer 59 could not be saved yet; will retry') == 1
     case.bus.publish.assert_not_called()
     assert case.start(path)
 
@@ -347,7 +347,8 @@ def test_deadline_before_and_after_sleep(case, monkeypatch, elapsed, caplog):
     assert case.start() is None
     observe.assert_called_once()
     assert pause.call_count == (0 if elapsed else 1)
-    assert not any(r.levelname == 'WARNING' for r in caplog.records)
+    assert [r.getMessage() for r in caplog.records if r.levelname == 'WARNING'] == [
+        'Print start on printer 59 could not be saved yet; will retry']
 
 
 @postgres

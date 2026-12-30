@@ -91,14 +91,15 @@ def stage(db, item):
                                  'fault': {'print_attempt_uid': item.get('attempt'), 'kind': kind, 'code': item.get('code')}})
 
 
-def notify(printer_id, kind, code=None, *, occurred=None, context=None):
+def notify(printer_id, kind, code=None, *, occurred=None, context=None, print_job_id=None):
     """Separate attention lane: timeline backpressure cannot discard a fault.
 
     Telemetry callers submit without SQL or network I/O. Durable tuple claiming
     happens on the attention worker's private connection before delivery.
     """
     try:
-        _worker.submit(_notify, printer_id, kind, code, occurred=occurred, context=context)
+        identity = {'print_job_id': print_job_id} if print_job_id is not None else {}
+        _worker.submit(_notify, printer_id, kind, code, occurred=occurred, context=context, **identity)
     except RuntimeError:
         # Shutdown cannot escape into a telemetry producer.
         return False
@@ -143,7 +144,7 @@ def _log_observation(printer_id, kind, occurred):
         logging.getLogger('odin.job_faults').warning('Pause observation failed (%s)', type(exc).__name__)
 
 
-def _notify(printer_id, kind, code, *, occurred=None, context=None):
+def _notify(printer_id, kind, code, *, occurred=None, context=None, print_job_id=None):
     # The pause log is written once per observation, on every path out of here, but never
     # ahead of the alert claim: a held database lock must not make a pause alert wait twice.
     pending = [True]
@@ -163,6 +164,9 @@ def _notify(printer_id, kind, code, *, occurred=None, context=None):
             if len(rows) > 1:
                 return
             row = rows[0] if rows else None
+            # A deferred fault must never claim a later print on this printer.
+            if print_job_id is not None and (not row or row[3] != print_job_id):
+                return
             if row and is_education_reserved_filename(row[2]):
                 return
             if not db.execute(text('SELECT 1 FROM printers WHERE id=:id'), {'id': printer_id}).first():

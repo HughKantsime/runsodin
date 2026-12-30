@@ -136,8 +136,13 @@ class Raise3DMonitorThread(threading.Thread):
         printer_events = monitor_events()
         from core import pending_print_ends
         starting = status.internal_state in _ACTIVE
-        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.printer_id, starting=starting)
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = self._last_progress_write = 0
+            if pending_print_ends.poll_start(self.printer_id, starting,
+                                             status.filename, f'raise3d_{status.job_id}' if status.job_id else None, cancel_replaced=True,
+                                             resumed=status.internal_state == 'PRINTING' and self._last_state == 'PAUSED'):
+                self._last_state = None
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -156,7 +161,7 @@ class Raise3DMonitorThread(threading.Thread):
         self._gap_state = None
 
         # Reuse the shared physical-print identity across pauses, lost polls and restarts.
-        from core.job_timeline import close_pause_episode, for_printer
+        from core.job_timeline import close_pause_episode
         from core.physical_print import continuing_print_limit
 
         state = status.internal_state
@@ -168,9 +173,6 @@ class Raise3DMonitorThread(threading.Thread):
         same_job = bool(self._job_id and uid == self._job_id)
         if state in _ACTIVE and previous in _ACTIVE and uid and self._job_id and not same_job:
             printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
-            if pending_print_ends.pending(self.printer_id):
-                self._last_state = None
-                return
             previous = None
 
         if state != previous:
@@ -184,12 +186,12 @@ class Raise3DMonitorThread(threading.Thread):
                     self.printer_id, status.filename or "Unknown", 0, None, status.remaining_minutes,
                     witnessed=witnessed and state == "PRINTING",
                     observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
-                    physical_job_id=uid,
+                    physical_job_id=uid, end_attempted=True,
                 )
             if state == "PAUSED":
                 printer_events.on_print_paused(self.printer_id, status.filename)
             elif state == "PRINTING" and previous == "PAUSED":
-                for_printer(self.printer_id, "resumed")
+                printer_events.on_print_resumed(self.printer_id)
             elif state == "IDLE" and (previous in _ACTIVE or first_look):
                 # Never apply another job's terminal result to our running row.
                 name = self._last_filename or status.filename or "Unknown"

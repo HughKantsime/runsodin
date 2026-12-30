@@ -12,7 +12,11 @@ from core.dispatch_observations import _matches_prepared_dispatch,_bind
 _SEAL=object()
 
 
-class ReservedResumeRefused(SourceCreationError):
+class StartRefused(SourceCreationError):
+    """The owner declined a start. Retrying cannot grant authority."""
+
+
+class ReservedResumeRefused(StartRefused):
     """Same physical attempt remains fenced; no fresh observation is allowed."""
 
 
@@ -193,10 +197,10 @@ def finalize_start(executor,scope,plan):
             if not _proof(view,record,row):raise SourceCreationError('Prepared start authority changed')
             if record.get('education') is not None:
                 result=record['education_provider'].finalize_start_authority(executor,scope=scope,plan=plan,print_job_id=created.id,context=record['education'])
-                if not result.get('authorized') or result.get('dispatch_receipt_binding')!='matched':raise SourceCreationError('Prepared Education start binding refused')
+                if not result.get('authorized') or result.get('dispatch_receipt_binding')!='matched':raise StartRefused('Prepared Education start binding refused')
             else:
                 result=_bind(view,printer_id=record['printer'],print_job_id=created.id,key=record['key'],link=True,expected=(plan.job_id,record['claim']['token']))
-                if result!='matched':raise SourceCreationError('Prepared start binding refused')
+                if result!='matched':raise StartRefused('Prepared start binding refused')
             reconcile_job_write(executor,record['graph'][0])
         else:
             current=_claim(view,record['printer']);receipt=_receipt(view,current['token']) if current else None

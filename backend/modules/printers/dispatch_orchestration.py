@@ -3,7 +3,7 @@ import hmac
 import os
 import time
 import zipfile
-from core import auto_start_gap, deploy_freeze, dispatch_claims
+from core import auto_start_gap, deploy_freeze, dispatch_claims, pending_print_ends
 from core.printer_presence import is_online
 from modules.printers.plug_wake import WAKING, Waking, record_failure
 from core.dispatch_identity import build_identity,ownership_refusal
@@ -115,6 +115,10 @@ def dispatch_prepared(job,creds,source_path,remote_filename,payload_sha256,educa
 def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,education_decision,target_handle):
     if deploy_window_refusal(job):
         return False, 'deploy_window: ' + deploy_freeze.MESSAGE
+    from modules.printers import dispatch, smart_plug
+    source = dispatch._automatic.get()
+    if source and pending_print_ends.start_pending(job['printer_id']):
+        return False, 'The printer is already printing.'
     plug = creds.get("plug_configuration") or {}
     auto_on = bool(plug.get("plug_type") and plug.get("plug_auto_on"))
     asleep = auto_on and not is_online(creds.get("gcode_state"), creds.get("last_seen"), auto_start_gap.now_utc())
@@ -132,7 +136,6 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
             return False, S1_BED_CLEAR_REQUIRED
     from core.auth import SECRET_KEY
     from core.db import engine
-    from modules.printers import dispatch,smart_plug
     key=SECRET_KEY.encode() if isinstance(SECRET_KEY,str) else None
     identity=build_identity(creds,key)
     if identity is None:
@@ -163,7 +166,6 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
     from modules.jobs.services import power_circuits
     from modules.printers.dispatch_background import attempt_token
     from modules.printers.idle_start import IdleAttempt
-    source = dispatch._automatic.get()
     idle_start = isinstance(source, IdleAttempt)
     if source:
         with engine.connect() as conn:
