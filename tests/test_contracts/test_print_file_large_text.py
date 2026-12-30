@@ -168,6 +168,30 @@ def test_hash_matches_are_exact(review_db, old_entry, tmp_path):
 
 
 @both
+def test_sweep_sees_a_file_uploaded_during_the_pass(review_db, native_engine, old_entry):
+    later = 'ff' * 32
+    entry = plate_cache.entry_dir(later)
+    entry.mkdir(parents=True)
+    os.utime(entry, (1, 1))
+    looked_up = []
+
+    def upload(conn, cursor, sql, params, context, many):
+        if 'SELECT 1 FROM print_files' in sql and not looked_up:
+            looked_up.append(sql)
+            with native_engine.begin() as other:
+                other.execute(text("INSERT INTO print_files(id,filename,file_hash,blob_state) "
+                                   "VALUES(41,'back.3mf',:hash,'present')"), dict(hash=later))
+
+    review_db.commit()
+    event.listen(native_engine, 'after_cursor_execute', upload)
+    try:
+        assert plate_cache.sweep(review_db) == 1
+    finally:
+        event.remove(native_engine, 'after_cursor_execute', upload)
+    assert looked_up and entry.is_dir() and not old_entry.exists()
+
+
+@both
 def test_cleanup_releases_writer_and_loop(app, native_engine, old_entry, monkeypatch, caplog):
     with native_engine.begin() as db:
         db.exec_driver_sql("INSERT INTO login_attempts(ip,username,attempted_at) VALUES('local','old',0)")
@@ -290,7 +314,7 @@ def test_file_locks(review_db, native_engine):
 
 
 @both
-def test_name_candidates(review_db):
+def test_name_candidates(review_db, caplog):
     db = review_db
 
     def match(expected):
@@ -308,7 +332,9 @@ def test_name_candidates(review_db):
     match(23)
     for i in range(100, 600):
         add_file(db, i, f'Gear {i}.3mf')
+    caplog.clear()
     match(None)
+    assert 'Skipped library name match for job 13: 501 candidates' in caplog.text
 
 
 @both
