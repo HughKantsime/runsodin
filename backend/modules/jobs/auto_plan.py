@@ -64,7 +64,7 @@ _INPUTS = (
     text("SELECT id, name, limit_watts FROM power_circuits ORDER BY id LIMIT 4096"),
     text("SELECT printer_id, circuit_id, print_watts FROM power_circuit_printers ORDER BY printer_id LIMIT 4096"),
     text("""SELECT id, org_id, shared, model, machine_type, api_type, gcode_state, tags,
-                   bed_clear_minutes, slot_count, ams_reported_units, installed_nozzles, plug_type, plug_auto_on
+                   bed_clear_minutes, slot_count, ams_reported_units, installed_nozzles, plug_type, plug_auto_on, plug_wake_failed_at
             FROM printers WHERE is_active IS TRUE ORDER BY id LIMIT 4096"""),
     text("""SELECT id, status, printer_id, scheduled_start, scheduled_end, quantity, duration_hours,
                    colors_required FROM jobs WHERE status IN ('scheduled','printing','paused')

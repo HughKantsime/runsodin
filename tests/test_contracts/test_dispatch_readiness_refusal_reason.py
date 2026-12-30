@@ -100,3 +100,58 @@ def test_long_exception_type_names_are_not_echoed(monkeypatch):
     with acquisition.capture_refusal_reason() as reasons:
         assert acquisition.bounded_status_is_idle({"api_type": "bambu", "ip": "h"}, time.monotonic() + 5) is False
     assert reasons == ["printer_not_ready"]
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("busy", "not_ready_or_unreachable"), ("denied", "not_ready_or_unreachable"),
+    ("timeout", "unreachable"), ("refused", "unreachable"),
+])
+def test_http_worker_distinguishes_silence_from_an_answer(monkeypatch, mode, expected):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    import requests
+    from modules.printers.dispatch_readiness import fresh_http_status_is_idle
+
+    monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
+    monkeypatch.setattr("core.webhook_utils.pinned_device_destination", lambda url: nullcontext())
+    response = Mock(status_code=401 if mode == "denied" else 200)
+    response.iter_content.return_value = [b'{"printer":{"state":"PRINTING"},"job":{"id":1}}']
+    get = Mock(return_value=nullcontext(response))
+    if mode == "timeout":
+        get.side_effect = requests.Timeout
+    if mode == "refused":
+        get.side_effect = requests.ConnectionError
+    monkeypatch.setattr(requests.Session, "get", get)
+    creds = {"api_type": "prusalink", "ip": "printer.test"}
+    assert acquisition._read_idle(fresh_http_status_is_idle, creds, time.monotonic() + 30) == expected
+    assert get.call_count == 1
+
+
+@pytest.mark.parametrize("protocol,expected", [
+    ("bambu", "unreachable"), ("elegoo", "unreachable"), ("local_error", "not_ready_or_unreachable"),
+])
+def test_socket_readers_identify_transport_errors(monkeypatch, protocol, expected):
+    import errno
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import websocket
+    from modules.printers.dispatch_bambu_readiness import fresh_bambu_status_is_idle
+    from modules.printers.dispatch_readiness import fresh_sdcp_status_is_idle
+
+    monkeypatch.setattr("core.webhook_utils.device_connect_ip", lambda host, port: "127.0.0.1")
+    if protocol == "elegoo":
+        reader = fresh_sdcp_status_is_idle
+        connect = Mock(side_effect=websocket.WebSocketTimeoutException())
+        monkeypatch.setattr(websocket, "create_connection", connect)
+        creds = {"ip": "printer.test", "api_key": "board"}
+    else:
+        reader = fresh_bambu_status_is_idle
+        error = errno.EHOSTUNREACH if protocol == "bambu" else errno.EMFILE
+        connect = Mock(side_effect=OSError(error, "fixture"))
+        monkeypatch.setattr("paho.mqtt.client.Client", Mock(return_value=Mock(connect=connect)))
+        monkeypatch.setattr("core.itar.enforce_host_destination", Mock())
+        monkeypatch.setattr("modules.printers.telemetry.bambu.broker_policy.resolve_bambu_broker_config",
+                            lambda host: SimpleNamespace(host=host, port=1, use_tls=False))
+        creds = {"ip": "printer.test", "serial": "synthetic", "access_code": ""}
+    assert acquisition._read_idle(reader, creds, time.monotonic() + 30) == expected
+    assert connect.call_count == 1

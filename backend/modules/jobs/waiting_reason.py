@@ -7,6 +7,7 @@ One reason per job, the first that applies:
     scheduled_later         earliest start has not arrived (until: the start time)
     dispatch_refused        a missing print file still blocks this job, even if a later job is running
     needs_filament_mapping  the last dispatch was refused for a missing AMS mapping and none is saved yet
+    plug_wake_failed        scheduled and offline after a failed plug wake
     printer_offline         scheduled; the assigned printer is not reporting
     printer_busy            scheduled; the assigned printer is printing or paused
                             (until: the running print's estimated end; ahead: earlier scheduled jobs on this printer)
@@ -191,6 +192,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
     def visible(printer):
         return may_read(actor, "printers") and (check_org_access(actor, printer.org_id) or bool(printer.shared))
 
+    from modules.jobs.scheduler_planning import plug_wake_failed
     from modules.printers.services import latest_gate_refusals, missing_print_files, printer_wait_states
     refusals = latest_gate_refusals(db, [job.id for job in undecided], actor)
     assigned = {job.printer.id: job.printer for job in undecided
@@ -292,6 +294,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
             job.waiting_reason = {"code": "needs_filament_mapping"}
         elif state:
             reason = {"code": "printer_offline" if state[0] == "offline" else "printer_busy"}
+            if state[0] == "offline" and plug_wake_failed(assigned[job.printer_id]):
+                reason["code"] = "plug_wake_failed"
             if visible(assigned[job.printer_id]):
                 reason["printer_id"] = job.printer_id
                 if state[1] is not None:

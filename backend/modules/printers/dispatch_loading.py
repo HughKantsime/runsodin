@@ -21,7 +21,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
                 text(
                     "SELECT api_type, api_host, api_key, bed_x_mm, bed_y_mm, "
                     "nozzle_diameter, machine_type, model, name, org_id, is_active, shared, slot_count, installed_nozzles, wait_for_plate_clear, "
-                    "plug_type,plug_host,plug_entity_id,plug_auth_token,plug_auto_on "
+                    "gcode_state,last_seen,plug_type,plug_host,plug_entity_id,plug_auth_token,plug_auto_on "
                     "FROM printers WHERE id = :id"
                 ),
                 {"id": printer_id},
@@ -80,6 +80,8 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
 
     info = {
         "api_type": api_type,
+        "gcode_state": r["gcode_state"],
+        "last_seen": r["last_seen"],
         "ip": host,
         "port": port,
         "bed_x_mm": r["bed_x_mm"],

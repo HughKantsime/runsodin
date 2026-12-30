@@ -7,6 +7,7 @@ refuses readiness and gets a separate two-second termination allowance.
 """
 import contextlib
 import contextvars
+import errno
 import math
 import multiprocessing
 import re
@@ -17,7 +18,7 @@ _refusal_reasons = contextvars.ContextVar("dispatch_readiness_reasons", default=
 
 
 REASON_CODES = frozenset({
-    'not_ready_or_unreachable', 'printer_not_ready', 'no_reply_before_deadline',
+    'unreachable', 'not_ready_or_unreachable', 'printer_not_ready', 'no_reply_before_deadline',
     'reply_after_deadline', 'reader_exit_unconfirmed', 'reader_cleanup_unconfirmed',
     'deadline_elapsed', 'invalid_deadline', 'unsupported_printer', 'cc2_busy', 'cc2_no_tray'})
 _TYPED_REASON = re.compile(r'(?:read_error|exception):[A-Za-z_][A-Za-z0-9_]{0,40}')
@@ -41,15 +42,30 @@ def capture_refusal_reason():
         _refusal_reasons.reset(token)
 
 
+def no_answer(error=None):
+    """Distinguish transport silence from a non-idle answer without changing the boolean API."""
+    if (error is not None and not isinstance(error, (TimeoutError, ConnectionError))
+            and error.errno not in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN)):
+        return False
+    reasons = _refusal_reasons.get()
+    if reasons is not None:
+        reasons.append('unreachable')
+    return False
+
+
+def _read_idle(reader, creds, deadline):
+    with capture_refusal_reason() as reasons:
+        if reader(creds, deadline) is True:
+            return True
+    return reasons[0] if reasons else "not_ready_or_unreachable"
+
+
 def _http_worker(sender, creds, deadline):
     try:
         from core.log_redaction import install_log_redaction
         install_log_redaction()
         from modules.printers.dispatch_readiness import fresh_http_status_is_idle
-        result = fresh_http_status_is_idle(creds, deadline)
-        # The reader returns False both for "not idle" and for read failures it caught,
-        # so the reason says both. A reason string is never accepted as readiness.
-        sender.send(True if result is True else "not_ready_or_unreachable")
+        sender.send(_read_idle(fresh_http_status_is_idle, creds, deadline))
     except Exception as exc:
         try:
             sender.send("read_error:" + type(exc).__name__)
@@ -64,7 +80,7 @@ def _bambu_worker(sender, creds, deadline):
         from core.log_redaction import install_log_redaction
         install_log_redaction()
         from modules.printers.dispatch_bambu_readiness import fresh_bambu_status_is_idle
-        sender.send(True if fresh_bambu_status_is_idle(creds,deadline) is True else "not_ready_or_unreachable")
+        sender.send(_read_idle(fresh_bambu_status_is_idle, creds, deadline))
     except Exception as exc:
         try:sender.send("read_error:" + type(exc).__name__)
         except Exception:pass

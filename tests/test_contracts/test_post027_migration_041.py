@@ -6,7 +6,7 @@ from core.schema import bootstrap_database
 from core.schema.migrator import MigrationError
 M = importlib.import_module('core.schema.migrations.041_inventory_color')
 PRINTER_COLUMN_TAIL = ['total_filament_g', 'bed_clear_minutes', 'wait_for_plate_clear', 'ams_reported_units',
-                       'plug_energy_source', 'connection_issue', 'connection_issue_at']
+                       'plug_energy_source', 'connection_issue', 'connection_issue_at', 'plug_wake_failed_at']
 
 
 def test_fresh_and_repeat_boot(tmp_path):

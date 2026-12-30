@@ -52,6 +52,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.
+- Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.
 - Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page, and the printer's card says that planning skips it and after how many hours offline.
 - With "Skip printers that have been offline for long" on, a printer that is switched off behind a smart plug set to "Switch on before a print" is no longer left out of planning.
 - Settings > Vigil AI: a detection model that has been verified now stays "ready" during a print. Before, its reported readiness dropped back to "loaded; inference not yet verified" after every once-a-minute recheck until the next frame was analysed.

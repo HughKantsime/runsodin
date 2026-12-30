@@ -180,6 +180,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.117_restricted_print_names",
         "core.schema.migrations.118_power_circuits",
         "core.schema.migrations.119_printer_connection_issue",
+        "core.schema.migrations.120_plug_wake_failed",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

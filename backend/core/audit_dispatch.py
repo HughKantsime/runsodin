@@ -9,10 +9,11 @@ _caller_records = ContextVar('dispatch_caller_records_acceptance', default=None)
 
 
 @contextmanager
-def caller_records_acceptance():
+def caller_records_acceptance(db=None):
     """Legacy synchronous callers already write their acceptance in their session."""
     details = {}
-    marker = _caller_records.set(details)
+    from core.audit_actor_handoff import capture_request_actor
+    marker = _caller_records.set((details, capture_request_actor(db) if db is not None else None))
     try:
         yield details
     finally:
@@ -23,10 +24,16 @@ def caller_owns_acceptance():
     return _caller_records.get() is not None
 
 
+def caller_actor():
+    """Carry a synchronous request actor into a separate outcome transaction."""
+    caller = _caller_records.get()
+    return caller[1] if caller else None
+
+
 def add_acceptance_details(details):
     caller = _caller_records.get()
     if caller is not None:
-        caller.update(details)
+        caller[0].update(details)
 
 
 def dispatch_details(db, job_id, details):

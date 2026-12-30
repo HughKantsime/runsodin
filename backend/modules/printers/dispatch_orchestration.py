@@ -3,7 +3,9 @@ import hmac
 import os
 import time
 import zipfile
-from core import deploy_freeze, dispatch_claims
+from core import auto_start_gap, deploy_freeze, dispatch_claims
+from core.printer_presence import is_online
+from modules.printers.plug_wake import WAKING, record_failure
 from core.dispatch_identity import build_identity,ownership_refusal
 from core.dispatch_target_lock import acquire_target_lock
 from core.dispatch_target_guard import target_blocker
@@ -111,6 +113,9 @@ def dispatch_prepared(job,creds,source_path,remote_filename,payload_sha256,educa
 
 
 def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,education_decision,target_handle):
+    plug = creds.get("plug_configuration") or {}
+    auto_on = bool(plug.get("plug_type") and plug.get("plug_auto_on"))
+    asleep = auto_on and not is_online(creds.get("gcode_state"), creds.get("last_seen"), auto_start_gap.now_utc())
     if deploy_window_refusal(job):
         return False, 'deploy_window: ' + deploy_freeze.MESSAGE
     delayed = not_before_refusal(job)
@@ -184,6 +189,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
         before_claim=before_claim)
     if claim.status!='acquired':
         return False,claim.reason or 'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying'
+    power_failed = False
     provider=reservation=None
     adapter_called=False
     ownership_lost=False
@@ -248,6 +254,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                     _require_target(target_handle)
                     power=smart_plug.prepare_bounded_dispatch_power(job['printer_id'],deadline)
                     if power.accepted is not True:
+                        power_failed = auto_on and power.required
                         result=(False,power.error or 'Power preparation was not confirmed; no print command was sent')
                     elif not target_handle.held():
                         raise TargetOwnershipLost()
@@ -256,7 +263,14 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                         if creds['api_type'] == 'elegoo_cc2':
                             from modules.printers.adapters.elegoo_cc2 import BUSY, NO_LIVE, NO_TRAY
                             raise CapabilityRefused({'cc2_busy': BUSY, 'cc2_no_tray': NO_TRAY}.get(reason, NO_LIVE))
-                        result=(False,f'Fresh printer readiness was not confirmed ({reason}); no print command was sent')
+                        if (asleep and power.required and
+                                reason in ('unreachable', 'no_reply_before_deadline', 'read_error:TimeoutError',
+                                           'read_error:ConnectionError', 'read_error:ConnectionRefusedError')):
+                            result = (False, WAKING)
+                        else:
+                            if reason == 'unreachable':
+                                reason = 'not_ready_or_unreachable'
+                            result=(False,f'Fresh printer readiness was not confirmed ({reason}); no print command was sent')
                     elif time.monotonic()>=deadline:
                         result=(False,'Dispatch preparation deadline elapsed; no print command was sent')
                     elif not hmac.compare_digest(hash_regular_payload(source_path),staged.sha256):
@@ -418,6 +432,11 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                 cleanup.append('Education reservation requires explicit reconciliation')
             if ownership_lost or not dispatch_claims.release_preparing(engine,claim.token):
                 cleanup.append('Dispatch claim requires explicit reconciliation')
+            elif power_failed:
+                from core.audit_dispatch import caller_actor
+                from modules.printers.dispatch_background import audit_actor
+                record_failure(job['printer_id'], job['id'], 'plug_unconfirmed',
+                               actor=None if source else audit_actor() or caller_actor(), plug=plug)
     if cleanup:
         return False,result[1]+'; '+'; '.join(cleanup)
     return result

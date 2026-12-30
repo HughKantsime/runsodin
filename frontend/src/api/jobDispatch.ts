@@ -12,8 +12,11 @@ function slotReason(detail: string, t: Translate) {
   if (detail === english('jobAction.slot_no_type', values)) return t('jobAction.slot_no_type', values)
 }
 
+export const WAKING = 'The plug was switched on and the printer is starting up; no print command was sent'
+
 /** Translate only exact refusals so that added reconciliation warnings always survive. */
 export function dispatchFailure(message: string, t: Translate): string {
+  if (message === WAKING) return t('dispatch.printer_waking')
   const detail = message.replace(/^s1_slot_unusable: /, '')
   if (detail.startsWith('Slot ')) {
     const translated = detail.split(/ (?=Slot \d+ )/).map(reason => slotReason(reason, t))

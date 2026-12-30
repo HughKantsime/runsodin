@@ -21,13 +21,14 @@ def printer_list_settings(db, printers):
     from core.printer_live_values import cache_key as live_key
     from core.printer_maintenance import maintenance_key
     from core.request_settings import read_settings
+    from core.scheduler_settings import SKIP_OFFLINE_KEY
     from modules.jobs.services import JOB_ORDER_KEY, real_print_times
     from modules.printers.moonraker_controls import control_keys
     from modules.printers.support_levels import CONFIG_KEY
 
     if not printers:
         return {}
-    keys = [CONFIG_KEY, JOB_ORDER_KEY, real_print_times.KEY, *attendance_setting_keys()]
+    keys = [CONFIG_KEY, SKIP_OFFLINE_KEY, JOB_ORDER_KEY, real_print_times.KEY, *attendance_setting_keys()]
     for p in printers:
         keys.extend((live_key(p.id), cache_key(p.id), maintenance_key(p.id), plate_clear_key(p.id)))
     keys.extend(control_keys(printers))

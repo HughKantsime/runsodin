@@ -194,6 +194,7 @@ POST027_RAW_TABLES = {
     "python:114-ams-evidence-v2": {},  # Widens the existing tray check.
     "python:115-drop-folders": {},  # Two columns on api_tokens.
     "python:116-job-name-match": {},  # One column on jobs.
+    "python:120-plug-wake-failed": {},  # One column on printers.
     "python:119-printer-connection-issue": {},  # Two columns on printers.
     "python:118-power-circuits": {
         "power_circuits": frozenset("id name limit_watts created_at updated_at updated_by".split()),
