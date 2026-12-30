@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from fastapi import FastAPI
@@ -144,6 +144,37 @@ def test_concurrent_creation_and_deletion(archived, native_engine, monkeypatch):
     finally:
         event.remove(native_engine, "begin", before_write)
     assert state(native_engine) in ((1, False), (0, True))
+
+
+@both
+def test_completion_during_an_open_deletion(archived, native_engine, monkeypatch):
+    """The completion begins after the mark is written and before the delete commits: it must create nothing."""
+    client, identifier, _ = archived
+    before = usage(native_engine)
+    entered = Event()
+    started = []
+
+    @contextmanager
+    def creator_connection():
+        with db_utils.get_db() as conn:
+            entered.set()
+            yield conn
+
+    monkeypatch.setattr(archive, "get_db", creator_connection)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def during_delete(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("DELETE FROM print_archives") and not started:
+                started.append(pool.submit(archive.create_print_archive, 7099, 9, True))
+                assert entered.wait(10)
+
+        event.listen(native_engine, "before_cursor_execute", during_delete)
+        try:
+            delete(client, identifier)
+            assert started[0].result(timeout=15) is None
+        finally:
+            event.remove(native_engine, "before_cursor_execute", during_delete)
+    assert state(native_engine) == (0, True)
+    assert usage(native_engine) == before
 
 
 @both
