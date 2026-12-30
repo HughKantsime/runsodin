@@ -92,6 +92,9 @@ def register_error_handlers(app: FastAPI):
     # Global exception handler — capture unhandled exceptions into ring buffer
     @app.exception_handler(Exception)
     async def _unhandled_exception_handler(request: Request, exc: Exception):
+        # Starlette wraps an error with its own handler once the response has started: record the real one.
+        if isinstance(exc, RuntimeError) and isinstance(exc.__cause__, DBAPIError):
+            exc = exc.__cause__
         error_buffer.capture(exc, request)
         log.error("Unhandled exception on %s %s: %s", request.method, request.url.path, exc, exc_info=True)
         # Dual-shape envelope (see HTTPException handler above). Keep

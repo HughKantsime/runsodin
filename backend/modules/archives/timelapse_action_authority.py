@@ -149,8 +149,11 @@ def fence_authorization(db,*,preparation=False,retirement_proofs=False):
             "FROM pg_catalog.pg_settings WHERE name='deadlock_timeout'"
         )).one()
         if schema!='public':_refuse('unknown_authority')
-        # One shared budget under deadlock_timeout: a lock cycle ends here, never in an ordinary writer.
+        # One wait budget for all locks. No wait runs past 80% of deadlock_timeout, slow catalog reads
+        # included, so a writer queued behind an earlier table outlasts the fence. Only a writer that was
+        # already waiting on another writer can still reach its deadlock check first.
         remaining_ns = min(FENCE_TOTAL_WAIT_MS, deadlock_ms // 2) * 1_000_000
+        latest_ns = time.monotonic_ns() + deadlock_ms * 800_000
         applied = None
         before=_retirement_catalog(c) if retirement_proofs else None
         extra=set(RETIREMENT_PROOF_RELATIONS) if retirement_proofs else set()
@@ -158,7 +161,7 @@ def fence_authorization(db,*,preparation=False,retirement_proofs=False):
             if relation not in extra:
                 oid,qualified=c.execute(text('SELECT to_regclass(:r)::oid,to_regclass(:q)::oid'),{'r':relation,'q':'public.'+relation}).one()
                 if oid is None or oid!=qualified:_refuse('unknown_authority')
-            wait_ms = max(1, remaining_ns // 1_000_000)
+            wait_ms = max(1, min(remaining_ns, latest_ns - time.monotonic_ns()) // 1_000_000)
             bound = f'{wait_ms}ms'
             if relation not in extra:
                 row = c.execute(text(

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
@@ -155,28 +156,36 @@ def test_fence_breaks_writer_cycle_before_deadlock_check(review_db):
 
 
 @postgres
-@pytest.mark.parametrize('deadlock_ms', [200, 1000])
-def test_locks_share_one_budget_under_the_deadlock_check(review_db, monkeypatch, deadlock_ms):
-    settings = []
-    # Charge two earlier lock calls a fixed time each, without making the
-    # test sensitive to the machine's speed or delaying PostgreSQL.
-    elapsed = 200 if deadlock_ms == 1000 else 30
-    ticks = iter([0, elapsed, elapsed, 2 * elapsed] + [2 * elapsed] * 64)
-    monkeypatch.setattr(authority, 'time', SimpleNamespace(monotonic_ns=lambda: next(ticks) * 1_000_000))
+@pytest.mark.parametrize('deadlock_ms,lock_ms,catalog_ms', [(200, 30, 0), (1000, 200, 0), (1000, 0, 50)])
+def test_locks_share_one_budget_under_the_deadlock_check(review_db, monkeypatch, deadlock_ms, lock_ms, catalog_ms):
+    # A stand-in clock: the first two lock calls and every catalog read take a fixed time.
+    now, settings = 0, []
+    monkeypatch.setattr(authority, 'time', SimpleNamespace(monotonic_ns=lambda: now * 1_000_000))
 
-    def observe(connection, cursor, statement, *_):
+    def before(connection, cursor, statement, *_):
+        nonlocal now
         if statement.startswith('LOCK TABLE public.'):
             with connection.connection.driver_connection.cursor() as check:
                 check.execute("SELECT setting::int FROM pg_settings WHERE name='lock_timeout'")
                 settings.append((statement, check.fetchone()[0]))
+            now += lock_ms if len(settings) <= 2 else 0
+        elif statement.startswith('SELECT to_regclass('):
+            now += catalog_ms
 
     with Session(review_db.get_bind()) as db:
         db.execute(text("SELECT set_config('deadlock_timeout', :timeout, true)"), {'timeout': f'{deadlock_ms}ms'})
-        event.listen(db.connection(), 'before_cursor_execute', observe)
+        event.listen(db.connection(), 'before_cursor_execute', before)
         fence_authorization(db, preparation=True, retirement_proofs=True)
     relations = sorted((*authority.RELATIONS, *authority.RETIREMENT_PROOF_RELATIONS, 'audit_logs'))
     assert [sql for sql, _ in settings] == [f'LOCK TABLE public.{r} IN SHARE MODE' for r in relations]
-    expected = [100, 70] + [40] * 32 if deadlock_ms == 200 else [500, 300] + [100] * 32
+    if catalog_ms:
+        expected, reads = [], 0
+        for relation in relations:
+            reads += relation not in authority.RETIREMENT_PROOF_RELATIONS
+            expected.append(max(1, min(500, 800 - 50 * reads)))
+        assert expected[-1] == 1
+    else:
+        expected = [100, 70] + [40] * 32 if deadlock_ms == 200 else [500, 300] + [100] * 32
     assert [value for _, value in settings] == expected
 
 
@@ -221,3 +230,21 @@ def test_database_error_envelope(failure, monkeypatch, caplog):
     else:
         assert response.status_code == 500 and response.json()['error']['code'] == 'internal_error'
         assert len(buffer.entries()) == 1
+
+
+def test_database_error_after_the_response_started_is_recorded_as_itself(monkeypatch):
+    app = FastAPI()
+    app_errors.register_error_handlers(app)
+    buffer = ErrorRingBuffer()
+    monkeypatch.setattr(app_errors, 'error_buffer', buffer)
+
+    @app.get('/stream')
+    def stream():
+        def body():
+            yield b'part'
+            raise OperationalError('statement', {}, sqlite3.OperationalError('database is locked'))
+        return StreamingResponse(body())
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.get('/stream')
+    assert [entry['exc_type'] for entry in buffer.entries()] == ['OperationalError']
