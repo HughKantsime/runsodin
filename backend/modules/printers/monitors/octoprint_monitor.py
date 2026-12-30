@@ -478,8 +478,6 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    # License fleet lock enabled: restart retirement (B2c, core.license_monitor).
-    # Otherwise the monitors start once (retried every 60 s while none exist), as before.
     from core.license_monitor import run_monitor_process
-    run_monitor_process(engine, _inventory, _session, start_octoprint_monitors, 'OctoPrint', shutdown, log)
+    run_monitor_process(engine, _inventory, _session, 'OctoPrint', shutdown, log)
     log.info("OctoPrint monitor daemon stopped.")

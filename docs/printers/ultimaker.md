@@ -14,7 +14,7 @@ Not covered: Cura Connect and Digital Factory (cloud), the material station, fir
 4. Enter the address. There is no password or key field: reading needs no credentials.
 5. Use **Test connection**. It reads `GET /api/v1/system` and shows the printer's own variant (for example "Ultimaker S5") and firmware.
 
-The Ultimaker monitor reads its printer list when it starts. Restart the O.D.I.N. container after you add an Ultimaker printer, change its address, or deactivate it. (When the license fleet lock is on, the monitor starts new printers by itself and restarts to pick up changed or removed ones.)
+ODIN picks up a new Ultimaker printer within about 10 seconds. If you change an Ultimaker printer’s address or deactivate it, the Ultimaker monitor reconnects all its active printers.
 
 ## What O.D.I.N. does
 

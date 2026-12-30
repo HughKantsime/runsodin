@@ -695,7 +695,7 @@ def _inventory():
 
 
 class _MoonrakerSession(threading.Thread):
-    """License fleet lock enabled (B2c): one printer's session. Connects on its own
+    """One printer's session. Connects on its own
     thread and retries a failed connect every RECONNECT_INTERVAL; once connected,
     the monitor's poll loop handles reconnection. Never stopped in-process for a
     license or configuration change: the daemon exits and restarts instead."""
@@ -781,7 +781,7 @@ def start_control_deadlines(stop_event=None):
 
 
 def start_moonraker_monitors():
-    """Load Moonraker printers from DB and start monitors (license fleet lock off; see __main__)."""
+    """Load Moonraker printers from DB and start monitors for direct callers."""
     from core.monitor_bootstrap import bootstrap_monitor_authority
     bootstrap_monitor_authority()
     start_control_deadlines()
@@ -826,11 +826,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    # License fleet lock enabled: restart retirement (B2c, core.license_monitor).
-    # Otherwise the monitors start once (retried every 60 s while none exist), as before.
     from core.license_monitor import run_monitor_process
     from core.monitor_bootstrap import bootstrap_monitor_authority
     bootstrap_monitor_authority()
     start_control_deadlines(shutdown)
-    run_monitor_process(engine, _inventory, _MoonrakerSession, start_moonraker_monitors, 'Moonraker', shutdown, log)
+    run_monitor_process(engine, _inventory, _MoonrakerSession, 'Moonraker', shutdown, log, authority_ready=True)
     log.info("Moonraker monitor daemon stopped.")

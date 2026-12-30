@@ -28,18 +28,22 @@ ELEGOO = _monitor("elegoo_monitor", "Elegoo", "elegoo", "id, name, api_host, api
 ANYCUBIC_LAN = _monitor("anycubic_lan_monitor", "Anycubic LAN", "anycubic_lan", "id,name,api_host")
 
 
-def printer_inventories(read, shutdown, log):
-    """Yield the last successful list each cycle so monitors can still check thread health."""
+def printer_inventories(read, shutdown, log, *, initial=None):
+    """Yield the last successful list each cycle so monitors can still check thread health.
+
+    Supply an empty initial inventory to retry even a failed first read.
+    """
     import sqlite3
     from sqlalchemy.exc import DBAPIError
 
-    inventory = read()
-    yield inventory
+    inventory = initial
     failed = False
-    while not shutdown.wait(10):
+    while True:
         try:
             inventory = read()
         except (DBAPIError, sqlite3.OperationalError) as exc:
+            if inventory is None:
+                raise
             if not failed:
                 log.warning("Could not read the printer list from the database (%s). "
                             "Keeping current connections.", type(exc).__name__)
@@ -49,3 +53,5 @@ def printer_inventories(read, shutdown, log):
                 log.info("The printer list is available again.")
                 failed = False
         yield inventory
+        if shutdown.wait(10):
+            return

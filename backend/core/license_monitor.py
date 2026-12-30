@@ -10,8 +10,7 @@ startsecs=0) starts it again and it starts only the allowed printers. Exiting
 closes every socket and ends every thread, whatever locks or transports they
 hold, so the bound does not depend on any monitor's cooperation.
 
-Rollout off: the legacy daemon behaviour (start the monitors once, then wait),
-with no policy query.
+Rollout off: follow the printer list without querying license policy.
 """
 import hashlib
 import os
@@ -23,6 +22,7 @@ from core import license_lock
 RETIRE_EXIT_CODE = 75
 LICENSE_PASS_SECONDS = 2
 INVENTORY_SECONDS = 10
+DEAD_SESSION_RESTART_SECONDS = 60
 UNREADABLE_EXIT_SECONDS = 5
 POLICY_READ_SECONDS = 1.5  # a read still running after this counts as unreadable
 POLICY_BUSY_TIMEOUT_MS = 1000
@@ -287,7 +287,7 @@ class Retirement:
 
 
 def _stop_all(threads, seconds=5):
-    """Shutdown (SIGTERM) only: ask every session to stop without waiting on a hung one."""
+    """Ask every session to stop without waiting on a hung one."""
     threads = list(threads)
 
     def stop():
@@ -344,31 +344,59 @@ def monitor_loop(engine, load_inventory, factory, label, stop_event, log=None, e
     return threads
 
 
-def run_legacy(start_all, stop_event, label, log=None):
-    """The pre-B2c daemon behaviour, kept while the rollout is off: start the
-    monitors once (retry every 60 s only while none started), then wait."""
-    started = []
-    while not stop_event.is_set():
-        started = start_all()
-        if started:
-            if log is not None:
-                log.info('Monitoring %d %s printer(s)', len(started), label)
-            stop_event.wait()
-            break
-        if log is not None:
-            log.info('No %s printers found in database; sleeping 60s', label)
-        stop_event.wait(60)
-    for monitor in started:
-        try:
-            monitor.stop()
-        except Exception:
-            pass
+def run_legacy(load_inventory, factory, label, stop_event, log=None):
+    """Follow the printer list without checking license policy."""
+    import logging
+    from core.monitor_printers import printer_inventories
+
+    if stop_event.is_set():
+        return
+    if log is None:
+        log = logging.getLogger(__name__)
+    sessions = {}
+    # A repeatedly failing session must not reconnect healthy printers every poll.
+    restart_after = time.monotonic() + DEAD_SESSION_RESTART_SECONDS
+    ended = set()
+    try:
+        # After a failed read the last good list is already fully started.
+        # Check thread health even then, before starting any new sessions.
+        for inventory in printer_inventories(load_inventory, stop_event, log, initial={}):
+            if stop_event.is_set():
+                return
+            changed = False
+            for pid, (fingerprint, thread) in sessions.items():
+                # Name every ended session before any return, so the log says which printer it was.
+                if pid not in ended and not thread.is_alive():
+                    ended.add(pid)
+                    log.warning('%s monitor: session for printer %s ended unexpectedly.', label, pid)
+                if pid not in inventory or inventory[pid][0] != fingerprint:
+                    changed = True
+            # A transport may still be open. Returning lets supervisord restart
+            # this whole printer type, briefly reconnecting all its printers and
+            # resetting in-memory tracking. A rename alone keeps the fingerprint.
+            if changed:
+                log.info('%s monitor: printer list changed. Reconnecting printers.', label)
+                return
+            if ended and time.monotonic() >= restart_after:
+                log.info('%s monitor: reconnecting printers after an ended session.', label)
+                return
+            for pid, (fingerprint, args) in inventory.items():
+                if stop_event.is_set():
+                    return
+                if pid not in sessions:
+                    thread = factory(pid, *args)
+                    sessions[pid] = (fingerprint, thread)
+                    thread.start()
+    finally:
+        _stop_all(thread for _, thread in sessions.values())
 
 
-def run_monitor_process(engine, load_inventory, factory, start_all, label, stop_event, log=None):
-    """Restart retirement when the license fleet lock is enabled; otherwise unchanged behaviour."""
+def run_monitor_process(engine, load_inventory, factory, label, stop_event, log=None, *, authority_ready=False):
+    """Run the supervised monitor with or without license retirement."""
+    from core.monitor_bootstrap import bootstrap_monitor_authority
     if license_lock.enabled():
-        from core.monitor_bootstrap import bootstrap_monitor_authority
-        bootstrap_monitor_authority()  # start_all does this itself on the legacy path
+        bootstrap_monitor_authority()
         return monitor_loop(engine, load_inventory, factory, label, stop_event, log)
-    return run_legacy(start_all, stop_event, label, log)
+    if not authority_ready:  # Moonraker already bootstrapped before starting its deadline worker.
+        bootstrap_monitor_authority()
+    return run_legacy(load_inventory, factory, label, stop_event, log)

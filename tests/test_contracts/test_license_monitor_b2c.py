@@ -291,22 +291,26 @@ def test_inventory_never_judges_a_session_registered_after_its_read(policy_db):
     assert exits == [75]
 
 
-def test_rollout_off_keeps_the_legacy_daemon_behaviour(monkeypatch):
+def test_rollout_off_starts_and_stops_without_retirement(monkeypatch):
     monkeypatch.delenv('ODIN_LICENSE_FLEET_LOCK_ENABLED', raising=False)
     stop = threading.Event()
     started = []
 
     class M:
+        def __init__(self, pid):
+            assert pid == 1
+
+        def start(self):
+            started.append('start')
+            stop.set()
+
         def stop(self):
             started.append('stopped')
 
-    def start_all():
-        started.append('start')
-        stop.set()
-        return [M()]
+    monkeypatch.setattr('core.monitor_bootstrap.bootstrap_monitor_authority', lambda: None)
     monkeypatch.setattr(license_monitor, 'monitor_loop', lambda *a, **k: pytest.fail('new loop used with rollout off'))
     monkeypatch.setattr(license_monitor, 'Retirement', lambda *a, **k: pytest.fail('retirement with rollout off'))
-    license_monitor.run_monitor_process(None, None, None, start_all, 'X', stop)
+    license_monitor.run_monitor_process(None, lambda: {1: ('fp', ())}, M, 'X', stop)
     assert started == ['start', 'stopped']
 
 
@@ -315,8 +319,8 @@ def test_rollout_on_uses_the_retirement_loop(policy_db, monkeypatch):
     monkeypatch.setattr(bootstrap, 'bootstrap_monitor_authority', lambda: None)
     seen = []
     monkeypatch.setattr(license_monitor, 'monitor_loop', lambda *a, **k: seen.append(a[3]))
-    license_monitor.run_monitor_process(policy_db.get_bind(), dict, None,
-                                        lambda: pytest.fail('legacy start used'), 'X', threading.Event())
+    monkeypatch.setattr(license_monitor, 'run_legacy', lambda *a: pytest.fail('legacy start used'))
+    license_monitor.run_monitor_process(policy_db.get_bind(), dict, None, 'X', threading.Event())
     assert seen == ['X']
 
 
@@ -498,14 +502,16 @@ def test_shared_loop_unreadable_policy(policy_db, child, tmp_path):
     assert code == 75 and license_monitor.UNREADABLE_EXIT_SECONDS < elapsed <= 10, (elapsed, busy.output())
 
 
-def test_shared_loop_rollout_off_never_queries_or_exits(policy_db, child):
+def test_shared_loop_rollout_off_restarts_for_connection_change_without_queries(policy_db, child):
     _protocol(policy_db, 'prusalink', NINE, TEN)
     c = child('prusalink_monitor', rollout=False)
     assert c.wait_for('start 9', 30) and c.wait_for('start 10', 5), c.output()  # legacy: no license filter
     pick(policy_db, users=[3], printers=[TEN])
     policy_db.execute(text("UPDATE printers SET api_host='127.0.0.99' WHERE id=9"))
     policy_db.commit()
-    assert _alive(c, 6), c.output()
+    # Up to one 10 s poll, then up to 5 s for the sessions to stop, then the process exit.
+    assert c.wait_exit(21)[0] == 0, c.output()
+    assert c.peer.all_closed()
     assert 'QUERY' not in c.events()
 
 
