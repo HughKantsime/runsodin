@@ -177,6 +177,7 @@ test.each(['wait', 'request'])('Stop during a %s keeps the confirmed version for
   }
   await advance(30000)
   expect(api.remove).toHaveBeenCalledTimes(calls)
+  expect(document.activeElement).toContainElement(screen.getByRole('alert'))
   expect(screen.getByRole('alert').textContent).toBe('Stopped. Part of this recording is already deleted. Press Retry deletion to continue where it stopped.')
   await act(async () => { fireEvent.click(screen.getByText('Retry deletion')) })
   expect(api.remove).toHaveBeenCalledTimes(calls + 1)
@@ -237,6 +238,44 @@ test('closing during a repeat lets the request finish and prevents another delet
   expect(api.remove).toHaveBeenCalledTimes(2)
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByText('Delete recording 18')).toBeEnabled()
+})
+
+test.each(['Stop', 'Escape'])('%s during a request that finishes the delete', async action => {
+  let finish!: () => void
+  api.remove.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  await beginDelete()
+  await advance(10000)
+  if (action === 'Stop') fireEvent.click(screen.getByText('Stop'))
+  else fireEvent.keyDown(document, { key: 'Escape' })
+  await act(async () => finish())
+  await advance(30000)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.remove).toHaveBeenCalledTimes(2)
+  expect(api.list).toHaveBeenCalledTimes(3)
+})
+
+test('closing during a request that then fails refreshes the list', async () => {
+  let fail!: (reason: unknown) => void
+  api.remove.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  await beginDelete()
+  await advance(10000)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  await act(async () => fail({ status: 412 }))
+  expect(api.list).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Delete recording 18')).toBeEnabled()
+})
+
+test('losing the administrator role ends a waiting repeat at once', async () => {
+  api.remove.mockRejectedValueOnce(more)
+  const { client } = await beginDelete()
+  const admin = client.getQueryData<any>(['auth', 'me'])
+  await act(async () => { client.setQueryData(['auth', 'me'], { ...admin, role: 'operator' }) })
+  await advance(1)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await act(async () => { client.setQueryData(['auth', 'me'], admin) })
+  await advance(30000)
+  expect(api.remove).toHaveBeenCalledTimes(1)
 })
 
 test('switching to phone width closes a repeating release without aborting its current request', async () => {

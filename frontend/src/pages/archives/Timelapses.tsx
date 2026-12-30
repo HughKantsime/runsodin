@@ -80,6 +80,7 @@ export default function Timelapses() {
   const generation = useRef(0), pendingRef = useRef(false), controller = useRef<AbortController | null>(null)
   const deleteRun = useRef<DeleteRun | null>(null)
   const [progress, setProgress] = useState<{ step: number; stopping?: boolean } | null>(null)
+  const stoppedNote = useRef<HTMLDivElement>(null)
   const playbackController = useRef<AbortController | null>(null)
   const limit = 24
   const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
@@ -155,7 +156,8 @@ export default function Timelapses() {
           await request(id, etag, abort.signal)
           break
         } catch (err: any) {
-          if (!current() || epoch !== generation.current || run.closed) return
+          if (!current() || epoch !== generation.current) return
+          if (run.closed) { void client.invalidateQueries({ queryKey: ['timelapses', owner] }); return }
           if (err?.status !== 503 || err.code !== 'timelapse_delete_continues') throw err
           // The recording is partly deleted now: the list must stop offering it for playback.
           if (step === 1) void client.invalidateQueries({ queryKey: ['timelapses', owner] })
@@ -172,6 +174,8 @@ export default function Timelapses() {
         if (!current() || epoch !== generation.current || run.closed) return
         if (run.stopped) {
           setError(t('tl.delete_stopped', { retry: retryLabel }))
+          // The Stop button that had the focus goes away.
+          setTimeout(() => stoppedNote.current?.focus())
           return
         }
         if (!canDo('printers.edit')) { retire(); return }
@@ -304,15 +308,18 @@ export default function Timelapses() {
       message={releasing ? t('tl.release_warning') : t('tl.delete_warning')}
       confirmText={error ? retryLabel : releasing ? t('tl.confirm_release') : t('tl.confirm_delete')}
       onConfirm={remove} onCancel={() => { if (progress) stopDelete(true); else { retire(); setError('') } }}>
-      {progress && <div className="mb-4 space-y-2 text-sm [overflow-wrap:anywhere]">
-        <div role="status">
+      {/* Present before its text, so that screen readers announce the first step; each later step is read alone. */}
+      <div role="status" aria-atomic="false" className={progress ? 'mb-2 text-sm [overflow-wrap:anywhere]' : undefined}>
+        {progress && <>
           <p>{t('tl.delete_progress')}</p>
           <p className="mt-2 font-medium">{t('tl.delete_step', { step: displayNumber(progress.step, t) })}</p>
-        </div>
+        </>}
+      </div>
+      {progress && <div className="mb-4 text-sm">
         <button className="min-h-11 rounded-md border px-4 py-2" data-foundry-ui={foundry ? 'button' : undefined}
           disabled={progress.stopping} onClick={() => stopDelete(false)}>{t('tl.stop_delete')}</button>
       </div>}
-      {alert}
+      <div ref={stoppedNote} tabIndex={-1} className="outline-none">{alert}</div>
       {releasing && <ul className="mb-4 max-h-48 overflow-auto text-sm [overflow-wrap:anywhere]">
         {active?.row.leftovers?.map(file => <li key={file.relative_path}>{file.relative_path}{file.reason === 'missing' ? t('tl.missing') : ''}</li>)}
       </ul>}
