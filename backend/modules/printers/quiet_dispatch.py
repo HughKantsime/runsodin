@@ -129,23 +129,24 @@ def retry_quiet_dispatches():
     from core.db import engine
     from core.scheduler_settings import is_in_quiet_hours
 
-    with engine.begin() as conn:
-        if not scheduler_settings.auto_dispatch_enabled(conn):
-            # Also handle an environment-only change across a restart.
-            conn.execute(config.delete().where(config.c.key.startswith(MARKER_PREFIX)))
-            return
+    with engine.connect() as conn:
         rows = conn.execute(text(
             "SELECT c.key, p.id, c.updated_at, CAST(c.value AS TEXT) FROM system_config c LEFT JOIN printers p "
             "ON c.key = :prefix || CAST(p.id AS TEXT) WHERE c.key LIKE :pattern"
         ), {"prefix": MARKER_PREFIX, "pattern": MARKER_PREFIX + "%"}).all()
-        gap = gap_seconds(conn) if rows else 0
+        # Read after the markers, so one saved once sending is on again is never dropped.
+        # A pass with sending off writes nothing unless a marker is left.
+        enabled = scheduler_settings.auto_dispatch_enabled(conn)
+        gap = gap_seconds(conn) if enabled and rows else 0
     if gap:
         rows.sort(key=lambda row: (row.updated_at is not None, row.updated_at, row.key))
     pending = []
     for key, printer_id, _, observed in rows:
-        if printer_id is not None:
+        if enabled and printer_id is not None:
             pending.append((printer_id, observed))
         else:
+            if not enabled:
+                log.info("Dispatch retry cancelled for printer %s (automatic_sending_off)", printer_id)
             _delete_marker(key, observed)
     if not pending:
         return

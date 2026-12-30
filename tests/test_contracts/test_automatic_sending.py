@@ -1,5 +1,6 @@
 """The automatic sending switch on real database connections with simulated printers."""
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, select, text
@@ -230,3 +231,68 @@ def test_setting_failure_during_dispatch_defers_retry(review_db, device, monkeyp
     quiet_dispatch.retry_quiet_dispatches()
     assert device[-2:] == ["upload", "start"]
     assert marker(review_db) is None
+
+
+def test_pass_with_sending_off_only_reads(review_db, device):
+    db = review_db
+    save(db, False)
+    writes = []
+
+    def record(conn, cursor, statement, params, *args):
+        if not statement.lstrip().upper().startswith("SELECT"):
+            writes.append(statement)
+
+    event.listen(db.get_bind(), "before_cursor_execute", record)
+    try:
+        quiet_dispatch.retry_quiet_dispatches()
+        assert writes == []
+        quiet_dispatch.save_marker(59)
+        writes.clear()
+        quiet_dispatch.retry_quiet_dispatches()
+        assert len(writes) == 1 and marker(db) is None
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record)
+    assert not device
+
+
+@pytest.mark.parametrize("v2", [True, False])
+@pytest.mark.parametrize("source", ["idle", None])
+def test_bambu_disable_during_upload(review_db, tmp_path, monkeypatch, source, v2):
+    from modules.printers.adapters import bambu
+    from modules.printers.telemetry import feature_flag
+    from modules.printers.telemetry.bambu import ftp_upload, session
+    db = review_db
+    configure_dispatch(db, tmp_path, monkeypatch, protocol="bambu")
+    save(db, True)
+    commands = []
+
+    def upload(*args, **kwargs):
+        save(db, False)
+        return True
+
+    def run_command(*args, before_command=None, **kwargs):
+        if before_command() is not True:
+            return False
+        commands.append(args[1])
+        return True
+
+    monkeypatch.setattr(ftp_upload, "upload_file", upload)
+    monkeypatch.setattr(session, "run_command", run_command)
+    monkeypatch.setattr(feature_flag, "is_v2_enabled", lambda: v2)
+    monkeypatch.setattr(bambu, "BambuPrinter", lambda **kwargs: SimpleNamespace(
+        upload_file=upload, connect=lambda: True, disconnect=lambda: None,
+        start_print=lambda *args, **kwargs: commands.append("start_print") or True))
+    token = dispatch._automatic.set(source)
+    try:
+        success, message = dispatch.dispatch_job(59, 53)
+    finally:
+        dispatch._automatic.reset(token)
+        join_background_threads()
+    claims = db.scalar(text("SELECT count(*) FROM printer_dispatch_claims"))
+    if source:
+        assert (success, message) == (False, "Automatic sending is off. No print was started.")
+        assert commands == [] and claims == 0
+        assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
+    else:
+        assert success, message
+        assert commands == ["start_print"]
