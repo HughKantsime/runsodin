@@ -66,15 +66,19 @@ def lane(case, request, monkeypatch):
     monitor._try_dispatch = Mock()
     monkeypatch.setattr(module, 'time', SimpleNamespace(time=time.time, sleep=lambda _: setattr(monitor, '_running', False)))
 
-    def poll(second, state='printing', name='A.gcode', loop=False, uid=1):
+    def poll(second, state='printing', name='A.gcode', loop=False, uid=1, error=None, progress=23):
         clock.seconds = second
         if moon:
             reading = moonraker_status(state, name, second + 1)
+            if state == 'unknown':
+                reading.internal_state = 'UNKNOWN'
+            if error:
+                reading.error_message = error
         else:
             raw = {'complete': 'FINISHED', 'cancelled': 'STOPPED'}.get(state, state.upper())
             reading = generic_status('prusalink', raw, name, second + 1)
             reading.job_id = uid
-        reading.progress_percent = 23
+        reading.progress_percent = progress
         if not loop:
             monitor._process_status(reading)
             return
@@ -104,7 +108,7 @@ def lane(case, request, monkeypatch):
 
     monkeypatch.setattr(attempt_start_observation, 'observe_start', attempt)
     return SimpleNamespace(poll=poll, rows=rows, starts=starts, alerts=alerts, outage=outage,
-                           calls=calls, clock=clock, origin=clock.origin, moon=moon, engine=case.engine)
+                           monitor=monitor, calls=calls, clock=clock, origin=clock.origin, moon=moon, engine=case.engine)
 
 
 @both_databases
@@ -306,10 +310,10 @@ def test_connection_failure_keeps_retrying(lane):
     assert len(lane.calls) == 8 and len(lane.rows()) == 1
 
 
-@both_databases
-@pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
-@pytest.mark.parametrize('protocol', ['octoprint', 'elegoo', 'anycubic_lan', 'ultimaker', 'raise3d', 'elegoo_cc2'])
-def test_other_shared_monitors(lane, protocol):
+SHARED = ['octoprint', 'elegoo', 'anycubic_lan', 'ultimaker', 'raise3d', 'elegoo_cc2']
+
+
+def shared_monitor(lane, protocol):
     from modules.printers.monitors import (
         anycubic_lan_monitor, elegoo_cc2_monitor, elegoo_monitor, octoprint_monitor, raise3d_monitor, ultimaker_monitor,
     )
@@ -320,8 +324,9 @@ def test_other_shared_monitors(lane, protocol):
     if protocol == 'elegoo_cc2':
         monitor = elegoo_cc2_monitor.Monitor(59, '127.0.0.1', '')
         monitor.session = SimpleNamespace(client_id='owned')
-        def poll():
-            monitor.lifecycle('PRINTING', {'uuid': 'part', 'filename': 'A.gcode'},
+
+        def poll(state='PRINTING', name='A.gcode'):
+            monitor.lifecycle(state, {'uuid': 'part' if name == 'A.gcode' else name, 'filename': name},
                               {'total_layers': 123, 'elapsed_seconds': 2}, [])
     else:
         make = {'octoprint': octoprint_monitor.OctoPrintMonitorThread,
@@ -332,12 +337,30 @@ def test_other_shared_monitors(lane, protocol):
         monitor = make(59, 'Fixture', '127.0.0.1')
         monitor._issue_clear_pending = False
         monitor._last_heartbeat = time.time()
-        if protocol == 'raise3d':
-            status = Raise3DStatus(state=Raise3DState.PRINTING, internal_state='PRINTING', filename='A.gcode')
-        else:
-            status = generic_status(protocol, 'PRINTING', 'A.gcode', 2)
-        def poll():
+        monitor._try_dispatch = Mock()
+
+        def poll(state='PRINTING', name=None):
+            uid = name or ''
+            name = 'A.gcode' if name is None else name
+            if protocol == 'raise3d':
+                status = Raise3DStatus(state=Raise3DState[state], internal_state=state, filename=name,
+                                       job_id=uid, job_state='completed' if state == 'IDLE' else '')
+            else:
+                status = generic_status(protocol, state, name, 2)
+                if protocol == 'ultimaker' and uid:
+                    status.job_uuid = name
+                    status.finished = state == 'IDLE'
+                if state == 'IDLE':
+                    status.progress_percent = 100
             monitor._process_status(status)
+    return poll
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('protocol', SHARED)
+def test_other_shared_monitors(lane, protocol):
+    poll = shared_monitor(lane, protocol)
     poll()
     assert not lane.rows()
     lane.clock.seconds = 5
@@ -347,3 +370,246 @@ def test_other_shared_monitors(lane, protocol):
     assert row.id == job_events._active_print_jobs[59]
     assert as_utc_datetime(row.started_at) == lane.origin
     assert len(lane.starts) == 1 and lane.alerts.call_count == 0
+
+
+@both_databases
+@pytest.mark.parametrize('protocol', SHARED)
+@pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
+def test_shared_sequence(lane, protocol, monkeypatch):
+    poll = shared_monitor(lane, protocol)
+    terminal = 'IDLE' if protocol in ('raise3d', 'ultimaker', 'octoprint') else 'FINISHED'
+    poll('IDLE', '')
+    lane.outage.error = None
+    poll('PRINTING', 'A.gcode')
+    with monkeypatch.context() as patch:
+        patch.setattr(job_events, 'job_completed', Mock(side_effect=ConnectionError))
+        lane.clock.seconds = 1
+        poll(terminal, 'A.gcode')
+        lane.clock.seconds = 2
+        poll('PRINTING', 'B.gcode')
+        lane.clock.seconds = 3
+        poll('PAUSED', 'B.gcode')
+        lane.clock.seconds = 4
+        poll(terminal, 'B.gcode')
+        lane.clock.seconds = 5
+        poll('PRINTING', 'C.gcode')
+        assert pending_print_ends.pending(59)
+        assert pending_print_ends.start_pending(59)
+        assert len(lane.rows()) == 1
+    lane.clock.seconds = 20
+    poll('PRINTING', 'C.gcode')
+    assert_sequence(lane, [0, 1, 2, 4, 5])
+
+
+def assert_sequence(lane, seconds):
+    rows = lane.rows()
+    assert [(r.filename, r.status) for r in rows] == [
+        ('A.gcode', 'completed'), ('B.gcode', 'completed'), ('C.gcode', 'running')]
+    assert [as_utc_datetime(t) for r in rows for t in (r.started_at, r.ended_at) if t is not None] == [
+        lane.origin + timedelta(seconds=i) for i in seconds]
+    assert [e.data['print_job_id'] for e in lane.starts] == [r.id for r in rows]
+    assert [call.kwargs['metadata']['print_job_id'] for call in lane.alerts.call_args_list] == [r.id for r in rows]
+
+
+@both_databases
+def test_live_loop_sequence(lane, monkeypatch):
+    if not lane.moon:
+        lane.outage.error = None
+    lane.poll(0, loop=True)
+    lane.outage.error = None
+    with monkeypatch.context() as patch:
+        failed = Mock(side_effect=ConnectionError)
+        if lane.moon:
+            patch.setattr(lane.monitor, '_job_ended', failed)
+        else:
+            patch.setattr(job_events, 'job_completed', failed)
+        lane.poll(5, 'complete', loop=True)
+        assert pending_print_ends.pending(59)
+        first, = lane.rows()
+        dispatch_idle = Mock()
+        assert pending_print_ends.defer_dispatch(59, dispatch_idle)
+        lane.poll(6, name='B.gcode', uid=2, loop=True, progress=48)
+        lane.poll(7, 'paused', name='B.gcode', uid=2, loop=True)
+        lane.poll(8, 'complete', name='B.gcode', uid=2, loop=True)
+        lane.poll(9, name='C.gcode', uid=3, loop=True, progress=9)
+        assert lane.rows() == [first]
+        assert failed.call_count == 2
+        assert pending_print_ends.start_pending(59)
+        job_timeline.for_printer.assert_not_called()
+    lane.poll(20, name='C.gcode', uid=3, loop=True)
+    assert_sequence(lane, [0, 5, 6, 8, 9])
+    dispatch_idle.assert_not_called()
+    if not lane.moon:
+        with lane.engine.connect() as conn:
+            assert conn.exec_driver_sql('SELECT job_id FROM print_jobs WHERE printer_id=59 ORDER BY id').scalars().all() == [
+                'prusalink_1', 'prusalink_2', 'prusalink_3']
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['moonraker'], indirect=True)
+def test_deferred_education_end_suppresses_dispatch(lane, monkeypatch):
+    monkeypatch.setattr(pending_print_ends, 'Thread', lambda target, daemon: SimpleNamespace(start=target))
+    lane.poll(0)
+    lane.poll(1, 'complete')
+    lane.outage.error = None
+    with monkeypatch.context() as patch:
+        patch.setattr(lane.monitor, '_job_ended', Mock(side_effect=ConnectionError))
+        lane.poll(5, 'complete')
+    suppressed = Mock(return_value=True)
+    monkeypatch.setattr(lane.monitor, '_job_ended', suppressed)
+    lane.poll(10, 'complete')
+    suppressed.assert_called_once()
+    lane.monitor._try_dispatch.assert_not_called()
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['moonraker'], indirect=True)
+def test_deferred_klipper_error_once(lane, monkeypatch):
+    lane.poll(0)
+    lane.poll(1, 'error', error='A heater fault')
+    lane.outage.error = None
+    with monkeypatch.context() as patch:
+        patch.setattr(lane.monitor, '_job_ended', Mock(side_effect=ConnectionError))
+        lane.poll(5, 'error', error='later')
+    lane.poll(10, name='B.gcode')
+    lane.poll(11, name='B.gcode')
+    assert [(row.filename, row.status) for row in lane.rows()] == [('A.gcode', 'failed'), ('B.gcode', 'running')]
+    errors = [c.kwargs for c in event_dispatcher.record_error.call_args_list if c.kwargs['error_code'] == 'KLIPPER_ERROR']
+    assert errors == [dict(printer_id=59, error_code='KLIPPER_ERROR', error_message='A heater fault',
+                           source='klipper', severity='error', create_alert=False, history=True)]
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['moonraker', 'prusalink'], indirect=True, ids=['moonraker', 'elegoo_cc2'])
+def test_unknown_saves_only_confirmed_end(lane):
+    if lane.moon:
+        def poll(state):
+            lane.poll(lane.clock.seconds, state.lower())
+    else:
+        poll = shared_monitor(lane, 'elegoo_cc2')
+    poll('PRINTING')
+    lane.clock.seconds = 1
+    poll('UNKNOWN')
+    lane.clock.seconds = 2
+    poll('complete' if lane.moon else 'FINISHED')
+    lane.clock.seconds = 5
+    lane.outage.error = None
+    poll('UNKNOWN')
+    row, = lane.rows()
+    assert row.status == 'completed'
+    assert as_utc_datetime(row.ended_at) == lane.origin + timedelta(seconds=2)
+
+
+@both_databases
+def test_auto_off_rechecks_start_after_reads(lane, monkeypatch):
+    check = Mock(side_effect=[False, True])
+    monkeypatch.setattr(pending_print_ends, 'start_pending', check)
+    assert not smart_plug._auto_off_safe(59)
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['moonraker'], indirect=True)
+@pytest.mark.parametrize('refused', [True, False])
+def test_dispatch_after_untracked_start(lane, refused, monkeypatch):
+    from core.attempt_start_plan import StartRefused
+    from core.economic_source_creation import SourceCreationError
+    monkeypatch.setattr(pending_print_ends, 'Thread', lambda target, daemon: SimpleNamespace(start=target))
+    lane.outage.error = SourceCreationError()
+    lane.poll(0)
+    lane.poll(1, 'complete')
+    if refused:
+        lane.outage.error = StartRefused()
+    for second in (5, 15, 35, 65, 95):
+        lane.poll(second, 'complete')
+    assert len(lane.calls) == (2 if refused else 5)
+    assert not pending_print_ends.start_pending(59) and not lane.rows()
+    lane.monitor._try_dispatch.assert_called_once()
+
+
+@both_databases
+def test_reserved_resume_refused_by_held_claim(lane, monkeypatch, caplog):
+    from core.registry import registry
+    from modules.orders.production import OrderFulfillmentService
+    monkeypatch.setitem(registry._providers, 'OrderFulfillmentProvider', OrderFulfillmentService())
+    accept = Mock(return_value=(True, 'Accepted'))
+    monkeypatch.setattr(dispatch, '_dispatch_moonraker' if lane.moon else '_dispatch_prusalink', accept)
+    assert dispatch.dispatch_job(59, 53)[0]
+    name = accept.call_args.args[2]
+    lane.outage.error = None
+    lane.poll(0, name=name)
+    first, = lane.rows()
+    with lane.engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE jobs SET status='completed' WHERE id=53")
+        assert conn.exec_driver_sql('SELECT COUNT(*) FROM printer_dispatch_claims WHERE printer_id=59').scalar_one() == 1
+    if lane.moon:
+        lane.monitor._current_job_db_id = None
+        assert lane.monitor._job_started(moonraker_status('printing', name)) is None
+    else:
+        assert job_events.on_print_start(59, name, witnessed=True) is None
+    assert 'receipt_bound_resume_refused' in caplog.text
+    assert not pending_print_ends.start_pending(59)
+    assert lane.rows() == [first] and len(lane.calls) == 2
+
+
+def test_end_attached_at_removal(monkeypatch):
+    monkeypatch.setattr(pending_print_ends, '_starts', {})
+    finish = Mock()
+    lock = pending_print_ends._lock
+
+    class AttachBeforeLock:
+        def __enter__(self):
+            monkeypatch.setattr(pending_print_ends, '_lock', lock)
+            assert pending_print_ends.keep_end(59, finish)
+            lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def publish(result):
+        monkeypatch.setattr(pending_print_ends, '_lock', AttachBeforeLock())
+
+    pending_print_ends.record_start(59, 'A', None, lambda: SimpleNamespace(id=1), publish, Mock())
+    finish.assert_called_once()
+    assert finish.call_args.args[0] == 1
+    assert not pending_print_ends.start_pending(59)
+
+
+def test_end_callback_failure_unblocks_queue(monkeypatch):
+    monkeypatch.setattr(pending_print_ends, '_starts', {})
+    second = Mock()
+
+    def write():
+        def broken(identifier, observed):
+            raise RuntimeError()
+        assert pending_print_ends.keep_end(59, broken)
+        pending_print_ends.record_start(59, 'B', None, lambda: SimpleNamespace(id=2), second, Mock())
+        return SimpleNamespace(id=1)
+
+    pending_print_ends.record_start(59, 'A', None, write, Mock(), Mock())
+    second.assert_called_once()
+    assert not pending_print_ends.start_pending(59)
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('protocol', ['raise3d', 'ultimaker'])
+def test_inline_replacement_keeps_first_observation(lane, protocol, monkeypatch):
+    poll = shared_monitor(lane, protocol)
+    lane.outage.error = None
+    poll('PRINTING', 'A.gcode')
+    with monkeypatch.context() as patch:
+        cancel = Mock(side_effect=ConnectionError)
+        patch.setattr(job_events, 'job_cancelled', cancel)
+        lane.clock.seconds = 1
+        poll('PRINTING', 'B.gcode')
+        cancel.assert_called_once()
+        assert pending_print_ends.start_pending(59)
+        lane.clock.seconds = 2
+        poll('IDLE', 'B.gcode')
+    lane.clock.seconds = 10
+    poll('IDLE', 'B.gcode')
+    first, second = lane.rows()
+    assert (first.filename, first.status) == ('A.gcode', 'cancelled')
+    assert (second.filename, second.status) == ('B.gcode', 'completed')
+    assert as_utc_datetime(first.ended_at) == as_utc_datetime(second.started_at) == lane.origin + timedelta(seconds=1)
+    assert as_utc_datetime(second.ended_at) == lane.origin + timedelta(seconds=2)

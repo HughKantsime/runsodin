@@ -91,19 +91,19 @@ class Monitor(threading.Thread):
         from core.physical_print import continuing_print_limit
         from core import pending_print_ends
         starting = state in ACTIVE
-        if not pending_print_ends.retry(self.pid, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.pid, starting=starting)
         events = monitor_events()
         raw_name = job.get('filename')
         name = raw_name.strip() or None if isinstance(raw_name, str) else None
         raw_uid = job.get('uuid')
         uid = raw_uid.strip() or None if isinstance(raw_uid, str) else None
-        if state == 'UNKNOWN':
-            return
+        witnessed = self.previous == 'IDLE' or self.previous in TERMINAL
         previous_print_name = None
         if pending_print_ends.poll_start(self.pid, starting, name, f'cc2_{uid}' if uid else None):
             previous_print_name = self.filename
             self.previous = self.filename = self.job = None
+        if state == 'UNKNOWN':
+            return
         first_look = self.observed_session != self.session.client_id
         if state in ACTIVE or state in TERMINAL or state == 'IDLE':
             self.observed_session = self.session.client_id
@@ -118,7 +118,7 @@ class Monitor(threading.Thread):
                 close_pause_episode(self.pid)
             if state in ACTIVE and self.previous not in ACTIVE:
                 events.on_print_start(self.pid, name or 'Unknown', data['total_layers'],
-                                      witnessed=not first_look and (self.previous == 'IDLE' or self.previous in TERMINAL),
+                                      witnessed=not first_look and witnessed,
                                       observed_elapsed=continuing_print_limit(data['elapsed_seconds'], first_look=self.previous is None),
                                       physical_job_id=f'cc2_{uid}' if uid else None)
                 # A UUID delta can retain the previous print's cached filename.

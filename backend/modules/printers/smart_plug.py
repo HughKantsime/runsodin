@@ -519,7 +519,8 @@ def _auto_off_safe(printer_id):
         active = conn.execute(text("SELECT 1 FROM print_jobs WHERE printer_id=:pid AND status='running' LIMIT 1"), {"pid": printer_id}).first()
         queued = conn.execute(text("SELECT 1 FROM jobs WHERE printer_id=:pid AND status IN ('printing','paused') LIMIT 1"), {"pid": printer_id}).first()
         claimed = conn.execute(text("SELECT 1 FROM printer_dispatch_claims WHERE printer_id=:pid LIMIT 1"), {"pid": printer_id}).first()
-        return active is None and queued is None and claimed is None
+        return (active is None and queued is None and claimed is None
+                and not pending_print_ends.start_pending(printer_id))
 
 
 # HA/MQTT cannot prove remote completion. These callbacks deliberately retain

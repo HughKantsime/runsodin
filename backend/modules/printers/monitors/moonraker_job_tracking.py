@@ -59,19 +59,34 @@ class MoonrakerJobTracking:
         from core import pending_print_ends
         from core.db_utils import get_db
         reading = copy(status)
+        suppressed = False
+
+        def dispatch():
+            if not suppressed:
+                self._try_dispatch()
 
         def finish(identifier, observed):
             def write(ended_at):
+                nonlocal suppressed
                 self._current_job_db_id = identifier
                 try:
-                    self._job_ended(end_status, reading, education_terminal_status=education_status,
-                                    history=history, observed_end=ended_at)
+                    suppressed = self._job_ended(end_status, reading, education_terminal_status=education_status,
+                                                 history=history, observed_end=ended_at)
+                    self._record_klipper_error(end_status, reading)
                 finally:
                     self._current_job_db_id = None
 
             pending_print_ends.observe(self.printer_id, identifier, write, get_db, observed=observed)
 
-        return pending_print_ends.keep_end(self.printer_id, finish, dispatch=self._try_dispatch)
+        return pending_print_ends.keep_end(self.printer_id, finish, dispatch=dispatch)
+
+    def _record_klipper_error(self, end_status, status):
+        if end_status == "failed" and status.error_message:
+            import modules.notifications.event_dispatcher as printer_events
+            printer_events.record_error(
+                printer_id=self.printer_id, error_code="KLIPPER_ERROR", error_message=status.error_message,
+                source="klipper", severity="error", create_alert=False, history=True,
+            )
 
     @retry_production_linkage
     def _job_ended(

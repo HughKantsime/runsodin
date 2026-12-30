@@ -191,8 +191,7 @@ class ElegooMonitorThread(threading.Thread):
         from core import pending_print_ends
         active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
         starting = status.internal_state in active
-        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
-            return
+        pending_print_ends.retry(self.printer_id, starting=starting)
 
         # ----------------------------------------------------------
         # 1. Detect state transitions via printer_events.py

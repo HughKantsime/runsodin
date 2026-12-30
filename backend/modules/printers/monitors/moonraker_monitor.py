@@ -423,7 +423,6 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
     def _process_status_locked(self, status, *, history=None):
         """Process a status update — detect state changes, track jobs."""
-        import modules.notifications.event_dispatcher as printer_events
         now = time.time()
 
         # Update telemetry + heartbeat (throttled to every 10 seconds)
@@ -579,15 +578,14 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             self._prev_filament_detected = status.filament_detected
 
         active = internal_state in ('RUNNING', 'PAUSE')
-        if not pending_print_ends.retry(self.printer_id, starting=active) and active:
-            return
+        pending_print_ends.retry(self.printer_id, starting=active)
         if pending_print_ends.start_pending(self.printer_id):
-            if internal_state == 'UNKNOWN':
-                return
             if pending_print_ends.poll_start(self.printer_id, active, status.filename):
                 self._current_job_db_id = None
                 if self._prev_state in ('RUNNING', 'PAUSE'):
                     self._prev_state = None
+            elif internal_state == 'UNKNOWN':
+                return
             elif active and pending_print_ends.start_pending(self.printer_id):
                 self._prev_state = internal_state
                 return
@@ -650,17 +648,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                 if not education_suppressed:
                     threading.Thread(target=self._try_dispatch, daemon=True).start()
 
-                # Capture Klipper error message on failure
-                if end_status == "failed" and status.error_message:
-                    printer_events.record_error(
-                        printer_id=self.printer_id,
-                        error_code="KLIPPER_ERROR",
-                        error_message=status.error_message,
-                        source="klipper",
-                        severity="error",
-                        create_alert=False,  # _job_ended already dispatches alert
-                        history=True,
-                    )
+                self._record_klipper_error(end_status, status)
 
             self._prev_state = internal_state
 

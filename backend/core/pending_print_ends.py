@@ -290,13 +290,25 @@ def _save_starts(printer_id, *, force=False):
                 start.publish(result)
             except Exception as error:
                 log.error("Committed print start delivery failed on printer %s (%s)", printer_id, type(error).__name__)
-            if start.end:
-                start.end(identifier)
-        with _lock:
-            queue.pop(0)
-            if not queue:
-                del _starts[printer_id]
-        if not queue:
-            if identifier and start.dispatch and not defer_dispatch(printer_id, start.dispatch):
+        # Keep the busy head in place during handoff so a later start cannot
+        # write before observe() has registered this end. Check and pop together.
+        handed_off = False
+        while True:
+            with _lock:
+                finish = start.end
+                if handed_off or not identifier or not finish:
+                    start.busy = False
+                    queue.pop(0)
+                    last = not queue
+                    if last:
+                        del _starts[printer_id]
+                    break
+            try:
+                finish(identifier)
+            except Exception as error:
+                log.error("Print end handoff failed on printer %s (%s)", printer_id, type(error).__name__)
+            handed_off = True
+        if last:
+            if start.dispatch and not defer_dispatch(printer_id, start.dispatch):
                 Thread(target=start.dispatch, daemon=True).start()
             return identifier

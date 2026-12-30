@@ -64,6 +64,7 @@ def job_started(
     physical_job_id: str = None,
     witnessed: bool = False,
     _track: bool = False,
+    _end_attempted: bool = False,
 ):
     """
     Called when a print job starts on any printer.
@@ -73,13 +74,16 @@ def job_started(
     running row continuing through a restart. Without them, or with no real name or
     job id to compare, the start neither resumes nor closes anything.
     """
-    if not pending_print_ends.retry(printer_id, starting=True):
-        return None
     from core.attempt_start_observation import start_writer
     from core.datetime_wire import to_storage_utc
 
     # Shared ends use whole seconds. A same-second finish must never predate its start.
     observed = pending_print_ends.now().replace(microsecond=0)
+    # A monitor that just cancelled a replaced job already tried its end this poll.
+    if not (_track and _end_attempted):
+        clear = pending_print_ends.retry(printer_id, starting=True)
+        if not clear and not _track:
+            return None
     write = start_writer(_start_transaction, log, printer_id=printer_id, filename=job_name, job_name=job_name,
         physical_values={'started_at': to_storage_utc(observed), 'total_layers': total_layers,
                          **({'job_id': physical_job_id} if physical_job_id else {})},
@@ -550,7 +554,8 @@ def update_job_progress(
 
 def on_print_start(printer_id: int, filename: str, total_layers: int = None,
                    layer_count: int = None, remaining_min: int = None,
-                   *, observed_elapsed: float = None, physical_job_id: str = None, witnessed: bool = False):
+                   *, observed_elapsed: float = None, physical_job_id: str = None, witnessed: bool = False,
+                   end_attempted: bool = False):
     """Called by PrusaLink/Elegoo monitors when a print starts."""
     return job_started(
         printer_id=printer_id,
@@ -560,6 +565,7 @@ def on_print_start(printer_id: int, filename: str, total_layers: int = None,
         physical_job_id=physical_job_id,
         witnessed=witnessed,
         _track=True,
+        _end_attempted=end_attempted,
     )
 
 
