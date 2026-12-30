@@ -157,6 +157,8 @@ export default function Timelapses() {
         } catch (err: any) {
           if (!current() || epoch !== generation.current || run.closed) return
           if (err?.status !== 503 || err.code !== 'timelapse_delete_continues') throw err
+          // The recording is partly deleted now: the list must stop offering it for playback.
+          if (step === 1) void client.invalidateQueries({ queryKey: ['timelapses', owner] })
         }
         if (!run.stopped) {
           setProgress({ step: step + 1 })

@@ -71,7 +71,7 @@ it.each([false, true])('continues every ten seconds with the same recording vers
   }
   expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(requests).toEqual([request, request, request])
-  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/timelapses?'))).toHaveLength(2)
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/timelapses?'))).toHaveLength(3) // first load, partly deleted, done
 })
 
 it.each(['de', 'es', 'it', 'ja'] as const)('names the %s retry button in Foundry after Stop', async locale => {

@@ -198,7 +198,8 @@ test.each([
   expect(api.remove).toHaveBeenCalledTimes(2)
   expect(screen.getByRole('alert')).toHaveTextContent(message)
   expect(!screen.queryByRole('alertdialog')).toBe(closed)
-  expect(api.list).toHaveBeenCalledTimes(closed ? 2 : 1)
+  // One refresh when the recording is partly deleted, one more when the dialog closes on the answer.
+  expect(api.list).toHaveBeenCalledTimes(closed ? 3 : 2)
   if (!closed) expect(screen.getByText('Retry deletion')).toBeEnabled()
 })
 
