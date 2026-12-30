@@ -100,9 +100,10 @@ def retry(printer_id, *, starting=False, force=False, stop_deadline=None):
                 return False
         # Force the first new start, then pace its repeated status packets.
         if starting and not end.starting:
-            force = True
-            end.starting = True
             end.dispatch = None
+            # A start seen during another attempt keeps its one forced try.
+            if not end.busy:
+                force = end.starting = True
         if end.busy or (not force and monotonic() < end.due):
             return False
         end.busy = True
@@ -139,7 +140,8 @@ def retry(printer_id, *, starting=False, force=False, stop_deadline=None):
     if saved:
         if end.attempts > 1:
             log.info("Print end on printer %s saved", printer_id)
-        if end.dispatch and stop_deadline is None:
+        # The caller is about to record a new print. Its own end brings the next idle edge.
+        if end.dispatch and not starting and stop_deadline is None:
             Thread(target=end.dispatch, daemon=True).start()
     return saved
 

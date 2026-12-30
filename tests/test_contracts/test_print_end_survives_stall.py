@@ -496,6 +496,44 @@ def test_dispatch_deferred_during_first_write(case, monkeypatch):
 
 
 @both
+def test_late_idle_worker_cannot_send_during_a_start(case, monkeypatch):
+    with stalled(case):
+        finish(case, 'completed')
+    late = Mock()
+    prepare = job_events.prepare_print_job_write
+
+    def defer(*args):
+        assert pending_print_ends.defer_dispatch(1, late)
+        return prepare(*args)
+
+    monkeypatch.setattr(job_events, 'prepare_print_job_write', defer)
+    threads = Mock()
+    monkeypatch.setattr(pending_print_ends, 'Thread', threads)
+    assert pending_print_ends.retry(1, starting=True)
+    assert status(case) == 'completed'
+    threads.assert_not_called()
+
+
+@both
+def test_start_during_an_attempt_keeps_its_forced_try(case, monkeypatch):
+    prepare = job_events.prepare_print_job_write
+    failed = []
+
+    def fail_once(*args):
+        if not failed:
+            failed.append(True)
+            assert not pending_print_ends.retry(1, starting=True)
+            raise ConnectionError()
+        return prepare(*args)
+
+    monkeypatch.setattr(job_events, 'prepare_print_job_write', fail_once)
+    finish(case, 'completed')
+    assert failed and pending_print_ends.pending(1)
+    assert pending_print_ends.retry(1, starting=True)
+    assert status(case) == 'completed'
+
+
+@both
 @pytest.mark.parametrize('path', ['shared', 'bambu'])
 def test_exhausted_linkage_race_retries_as_transient(case, monkeypatch, path):
     from core.order_production import ProductionLinkageChanged
