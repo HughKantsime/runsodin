@@ -120,6 +120,9 @@ def test_nonempty_uses_real(real, memory, sql):
 def test_second_bootstrap_uses_real(real, memory):
     assert bootstrap_database(memory)['applied']
     assert bootstrap_database(memory)['applied'] == []
+    # Reflection warnings during the real restart must not disable later copies.
+    memory.dispose()
+    assert bootstrap_database(memory) == template.result
     real.assert_called_once_with(memory, None)
 
 

@@ -32,6 +32,14 @@ def _schema_modules():
             if name in helpers or name.startswith('core.schema.migrations.')}
 
 
+def _schema_namespace(module):
+    # On a second boot, SQLite reflection of 121's expression index emits
+    # warnings in older migrations. Python's warning cache is not a schema input.
+    namespace = vars(module).copy()
+    namespace.pop('__warningregistry__', None)
+    return namespace
+
+
 def _freeze(value):
     # Freeze every level so in-place edits cannot also change the saved snapshot.
     # Members are counted, so two unequal members that print alike stay two.
@@ -212,7 +220,7 @@ class BootstrapTemplate:
         self.inputs = _inputs()
         self.pg_inputs = _inputs(postgresql.dialect())
         # Keep strong references. No user-defined __eq__ or reusable object IDs.
-        self.modules = {name: (module, vars(module).copy(), _mutable_constants(module))
+        self.modules = {name: (module, _schema_namespace(module), _mutable_constants(module))
                         for name, module in _schema_modules().items()}
         self.path = path
 
@@ -221,7 +229,7 @@ class BootstrapTemplate:
         if current.keys() != self.modules.keys():
             return False
         for name, (module, saved, constants) in self.modules.items():
-            namespace = vars(module)
+            namespace = _schema_namespace(module)
             if current[name] is not module or constants != _mutable_constants(module):
                 return False
             if namespace.keys() != saved.keys() or any(namespace[key] is not value for key, value in saved.items()):
