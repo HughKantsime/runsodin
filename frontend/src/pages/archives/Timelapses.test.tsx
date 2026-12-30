@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, afterEach, expect, test, vi } from 'vitest'
 import Timelapses from './Timelapses'
+import toast from 'react-hot-toast'
 const api = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), detail: vi.fn(), remove: vi.fn(), release: vi.fn(), check: vi.fn(), edit: vi.fn(), receipt: vi.fn(), recheck: vi.fn(), allowed: true }))
 vi.mock('../../api', async () => ({ auth: { me: vi.fn() }, printers: { list: vi.fn().mockResolvedValue([{ id: 9, name: 'Owned printer' }]) }, timelapses: { ...(await import('../../api/cameras')).timelapses, list: api.list, restore: api.restore, recheckFacts: api.recheck, detail: api.detail, delete: api.remove, release: api.release, checkMedia: api.check, edit: api.edit, editReceipt: api.receipt } }))
 vi.mock('../../permissions', () => ({ canDo: (action: string) => api.allowed && action === 'printers.edit' }))
@@ -14,7 +15,7 @@ function mount(principal: any = user) {
   return { client, ...view }
 }
 beforeEach(() => { api.allowed = true; api.list.mockResolvedValue({ timelapses: [row], total: 49 }); api.detail.mockResolvedValue({ row, etag: '"exact-authorized-nonce"' }); api.remove.mockResolvedValue(undefined); api.check.mockResolvedValue(undefined) })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 test('only cards with a picture load a lazy, versioned image above the text', async () => {
   api.list.mockResolvedValue({ timelapses: [
     { ...row, has_poster: true, poster_version: 'current' },
@@ -454,4 +455,44 @@ test.each([200, 409])('confirming a moved folder requires explicit permission an
     if (status === 409) expect(confirm).toBeDisabled()
     else expect(confirm).not.toBeInTheDocument()
   } finally { vi.unstubAllGlobals() }
+})
+
+test.each(['admin', 'operator'])('only an eligible failed recording offers Retry video for %s and refreshes after admission', async role => {
+  const failed = { ...row, status: 'failed', can_retry_video: true }
+  api.list.mockResolvedValue({ timelapses: [failed, { ...failed, id: 18, can_retry_video: false },
+    { ...failed, id: 19, status: 'ready' }], total: 3 })
+  let finish!: (response: Response) => void
+  const fetch = vi.fn(() => new Promise<Response>(resolve => { finish = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  mount({ ...user, role })
+  const retry = await screen.findByRole('button', { name: 'Retry video' })
+  expect(retry.closest('article')).toHaveTextContent('Recording 17')
+  fireEvent.click(retry)
+  expect(retry).toBeDisabled()
+  expect(fetch).toHaveBeenCalledWith('/api/timelapses/17/retry-video', expect.objectContaining({ method: 'POST', credentials: 'include' }))
+  const queued = { ...failed, status: 'capturing', can_retry_video: false }
+  api.list.mockResolvedValue({ timelapses: [queued], total: 1 })
+  finish(Response.json(queued, { status: 202 }))
+  expect(await screen.findByText(/Recording 17: capturing/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Retry video' })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test.each([
+  ['busy', 'This recording is busy. Try again in a few minutes.'],
+  ['not_retryable', 'This video cannot be retried.'],
+])('explains a %s video retry refusal and hides the action without permission', async (detail, message) => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, status: 'failed', can_retry_video: true }], total: 1 })
+  const error = vi.spyOn(toast, 'error').mockReturnValue('toast')
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail }, { status: 409 })))
+  const { client } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry video' }))
+  await waitFor(() => expect(error).toHaveBeenCalledWith(message))
+  act(() => { client.setQueryData(['auth', 'me'], { ...user, role: 'viewer' }) })
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry video' })).toBeNull())
+  expect(await screen.findByRole('article')).toHaveTextContent('Recording 17')
+  api.allowed = false
+  act(() => { client.setQueryData(['auth', 'me'], user) })
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete recording 17' })).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Retry video' })).toBeNull()
 })

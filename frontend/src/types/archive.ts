@@ -185,6 +185,7 @@ export interface TimelapseList {
 }
 
 export interface Timelapse {
+  can_retry_video?: boolean;
   has_poster?: boolean;
   poster_version?: string;
   archived_at?: string;

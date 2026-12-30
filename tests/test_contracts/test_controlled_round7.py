@@ -67,6 +67,20 @@ for route in ('jobs','printers','timelapses'):
  OUT[route]=sum(tid in request_threads | handler_threads for tid, statement in queries)
  if route=='jobs':
   OUT['job_slot_reads']=sum('FROM filament_slots' in statement and 'filament_slots.id' in statement for tid, statement in queries if tid in request_threads | handler_threads)
+# Hold the page and ownership reads constant. Retry eligibility costs one
+# extra statement for all 50 failed recordings together.
+sql("""INSERT INTO timelapse_ownership_anchors
+ (operation_id,timelapse_id,printer_id,scheduled_job_id,filename,owner_state,ownership_source,capture_printer_shared)
+ SELECT filename,id,printer_id,print_job_id,filename,'unresolved','capture_unresolved',FALSE FROM timelapses""")
+sql("UPDATE timelapses SET ownership_operation_id=filename,completed_at=CURRENT_TIMESTAMP")
+for state in ('ready','failed'):
+ sql("UPDATE timelapses SET status=:state",state=state)
+ queries.clear()
+ response=reader.get('/api/timelapses')
+ assert response.status_code==200, response.text
+ rows=response.json()['timelapses']
+ assert len(rows)==50 and all(row['can_retry_video'] is False for row in rows)
+ OUT['owned_'+state]=sum(tid in request_threads | handler_threads for tid, statement in queries)
 # Prior request-thread measurement on v2.0.44, before per-route warm-up:
 # jobs=57, printers=57, timelapses=54 (background SQL excluded).
 # Retain that baseline plus three controlled existence queries as the budgets.
@@ -79,6 +93,7 @@ OUT['budgets']={'jobs':60,'printers':60,'timelapses':57}
 
 def test_unmarked_list_statement_budgets(tmp_path):
     result = run_probe('controlled-list-counts', LIST_PROBE, tmp_path)
+    assert result['owned_failed'] == result['owned_ready'] + 1, result
     assert result['job_slot_reads'] == 1, result  # batch nested printer slots for all 50 jobs
     for route, budget in result['budgets'].items():
         assert result[route] <= budget, result

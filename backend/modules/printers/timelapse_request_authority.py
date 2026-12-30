@@ -61,3 +61,30 @@ def restore_recording(request, db, principal, root, tid):
         return restore_timelapse(engine, root, tid, evidence, values[0][1:-1])
     except RetirementUnavailable:
         raise HTTPException(503, 'Could not confirm access to this recording.') from None
+
+
+def _edit_contention(error):
+    from sqlalchemy.exc import DBAPIError
+    if not isinstance(error,DBAPIError):return False
+    code=getattr(error.orig,'sqlstate',None)
+    sqlite=getattr(error.orig,'sqlite_errorcode',None)
+    return code in ('55P03','40P01','57014') or (type(sqlite) is int and sqlite & 255 in (5,6))
+
+
+def retry_recording_video(request, db, principal, root, tid, public_fields):
+    from core.interfaces.timelapse_media import require_timelapse_media_provider
+    from core.timelapse_media_errors import EditUnavailable, RetirementUnavailable
+    from core.timelapse_media_lock import MediaGuardUnavailable
+    from modules.archives.services import retry_video
+    try:
+        evidence = selected_evidence(request, db, principal, provider=require_timelapse_media_provider(), purpose='edit')
+        db.rollback()
+        return retry_video(db, root, tid, evidence, public_fields)
+    except MediaGuardUnavailable:
+        raise HTTPException(409, 'busy') from None
+    except (EditUnavailable, RetirementUnavailable):
+        raise HTTPException(503, 'Could not confirm access to this recording.') from None
+    except Exception as error:
+        if _edit_contention(error):
+            raise HTTPException(409, 'busy') from None
+        raise

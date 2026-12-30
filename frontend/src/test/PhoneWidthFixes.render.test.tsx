@@ -1275,7 +1275,9 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
             remove_original: false, eligible: 2, eligible_bytes: 4000, archive_only: 1, removed: 1, freed_bytes: 2024,
             delete_pending: 0, failed: 0, reasons: [], last_run: null,
           } })
-          case '/api/timelapses': return route.fulfill({ json: { total: 2, timelapses: [{ id: 7, printer_id: 1,
+          case '/api/timelapses': return route.fulfill({ json: { total: 3, timelapses: [
+            { id: 9, printer_id: 1, status: 'failed', frame_count: 3000, can_retry_video: true },
+            { id: 7, printer_id: 1,
             status: 'failed', frame_count: 2, needs_attention: true, attention_reason: 'A frame is missing.' },
             { id: 8, printer_id: 1, status: 'ready', frame_count: 100, original: 'removed',
               archived_at: '2026-12-17T00:00:00Z', archive_version: 'archived' }] } })
@@ -1299,6 +1301,9 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await release.count()).toBe(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       await page.setViewportSize({ width: 360, height: 800 })
+      const retry = page.getByRole('button', { name: t('tl.retry_video'), exact: true })
+      expect(await retry.isVisible()).toBe(true)
+      expect(await retry.evaluate(button => button.closest('article')!.scrollWidth <= button.closest('article')!.clientWidth)).toBe(true)
       await page.locator('article').getByText(t('tl.only')).waitFor()
       expect(await page.getByRole('button', { name: t('tl.edit', { id: 8 }) }).isDisabled()).toBe(true)
       await page.getByRole('button', { name: t('tl.restore') }).waitFor()

@@ -600,6 +600,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/projects/import"): "operator role; projects have no matrix key",
     ("PUT", "/api/projects/{project_id}"): "operator role; projects have no matrix key",
     ("POST", "/api/projects/{project_id}/archives"): "operator role; projects have no matrix key",
+    ("POST", "/api/timelapses/{timelapse_id}/retry-video"): "operator role; timelapses have no matrix key",
     ("POST", "/api/timelapses/{timelapse_id}/restore"): "operator role; timelapses have no matrix key",
     ("POST", "/api/timelapses/{timelapse_id}/speed"): "operator role; timelapses have no matrix key",
     ("POST", "/api/timelapses/{timelapse_id}/trim"): "operator role; timelapses have no matrix key",

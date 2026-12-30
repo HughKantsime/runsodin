@@ -39,9 +39,9 @@ from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURC
 from modules.printers.go2rtc_access import go2rtc_target
 from modules.printers.controlled_camera import frame_guard as _controlled_frame_guard
 
-from modules.archives.services import timelapse_poster_fields
+from modules.archives.services import retryable_videos, timelapse_poster_fields
 from . import routes_camera_health, timelapse_leftovers, timelapse_poster_routes
-from .timelapse_request_authority import selected_evidence, recording_version
+from .timelapse_request_authority import selected_evidence, recording_version, _edit_contention, retry_recording_video
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -92,6 +92,7 @@ def list_timelapses(
     from modules.archives.services import timelapse_archive_badges
     archived = timelapse_archive_badges(db, items)
     posters = timelapse_poster_fields(items)
+    retryable = retryable_videos(db, items)
     return {
         "total": total,
         "offset": offset,
@@ -108,6 +109,7 @@ def list_timelapses(
                 "duration_seconds": t.duration_seconds,
                 "file_size_mb": t.file_size_mb,
                 "status": t.status,
+                "can_retry_video": t.id in retryable,
                 **attention.get(t.ownership_operation_id, {}),
                 **posters[t.id],
                 **archived.get(t.ownership_operation_id, {}),
@@ -167,7 +169,12 @@ def get_timelapse(
         raise HTTPException(status_code=404, detail="Timelapse not found")
     assert_timelapse_access(db,t,current_user)
     if t.ownership_operation_id:response.headers["ETag"]='"'+t.ownership_operation_id+'"'
+    return _recording_fields(db, t, current_user)
+
+
+def _recording_fields(db, t, current_user):
     return {
+        "can_retry_video": t.id in retryable_videos(db, [t]),
         "id": t.id,
         "printer_id": t.printer_id,
         "printer_name": visible_printer_name(db,t,current_user),
@@ -274,14 +281,6 @@ def download_timelapse(timelapse_id:int,request:Request,db:Session=Depends(get_d
     return _read_lifetime(request,db,current_user,timelapse_id,attachment=True)
 
 
-def _edit_contention(error):
-    from sqlalchemy.exc import DBAPIError
-    if not isinstance(error,DBAPIError):return False
-    code=getattr(error.orig,'sqlstate',None)
-    sqlite=getattr(error.orig,'sqlite_errorcode',None)
-    return code in ('55P03','40P01','57014') or (type(sqlite) is int and sqlite & 255 in (5,6))
-
-
 def _edit_request(tid,request,body,db,principal,kind):
     import re
     from core.timelapse_recipes import make_recipe
@@ -308,6 +307,11 @@ def _edit_request(tid,request,body,db,principal,kind):
 @router.post('/timelapses/{timelapse_id}/trim',tags=['Timelapses'])
 def trim_timelapse(timelapse_id:int,request:Request,body:dict=Body(...),db:Session=Depends(get_db),current_user:dict=Depends(require_role('operator',scope='write:printers'))):
     return _edit_request(timelapse_id,request,body,db,current_user,'trim')
+
+@router.post('/timelapses/{timelapse_id}/retry-video', status_code=202, tags=['Timelapses'])
+def retry_timelapse_video(timelapse_id: int, request: Request, db: Session = Depends(get_db), current_user: dict = Depends(require_role('operator', scope='write:printers'))):
+    return retry_recording_video(request, db, current_user, TIMELAPSE_ROOT, timelapse_id, _recording_fields)
+
 
 @router.post('/timelapses/{timelapse_id}/restore', status_code=202, tags=['Timelapses'])
 def restore_timelapse(timelapse_id: int, request: Request, db: Session = Depends(get_db), current_user: dict = Depends(require_role('operator', scope='write:printers'))):
