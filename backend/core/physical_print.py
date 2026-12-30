@@ -15,14 +15,14 @@ def continuing_print_limit(print_timer, *, first_look):
     return timer + PAUSE_ALLOWANCE_SECONDS if first_look else timer
 
 
-def continues_print(row, filename, elapsed, job_id=None):
+def continues_print(row, filename, elapsed, job_id=None, *, now=None):
     """The printer's own job id decides when both sides have one; a name alone cannot be Unknown."""
     if job_id is not None:
         if row['job_id'] is not None:
             return row['job_id'] == job_id
         if filename == 'Unknown':
             return False
-    return same_physical_print(row, filename, elapsed)
+    return same_physical_print(row, filename, elapsed, now)
 
 
 def same_physical_print(row, filename, elapsed, now=None):

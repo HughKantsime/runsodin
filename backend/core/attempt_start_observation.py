@@ -43,7 +43,7 @@ def _record_witnessed_start(view, printer_id, print_job_id, started_at):
 
 
 def observe_start(executor,*,printer_id,filename,job_name,physical_values,source,witnessed=False,
-                  protocol=None,prepare_operational=False,allow_physical_resume=False,observed_elapsed=None,observed_job_id=None):
+                  protocol=None,prepare_operational=False,allow_physical_resume=False,observed_elapsed=None,observed_job_id=None,observed_at=None):
     """Prepare/create/capture/finalize in caller's existing outer transaction.
 
     Operational matching parents can be preheld before printer/attempt locks.
@@ -75,7 +75,7 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
             from modules.printers.dispatch_admission import _lock
             rows=view.execute(text("SELECT id,scheduled_job_id,job_id,filename,job_name,started_at FROM print_jobs WHERE printer_id=:id AND status='running' ORDER BY id DESC"),{'id':printer_id}).mappings().all()
             plausible=[row for row in rows if not reserved and not education_sensitive and not _reserved_row(row)
-                and continues_print(row,filename,observed_elapsed,observed_job_id)
+                and continues_print(row,filename,observed_elapsed,observed_job_id,now=observed_at)
                 and not view.execute(text('SELECT 1 FROM education_submissions WHERE job_id=:id'),{'id':row['scheduled_job_id']}).first()]
             resume_id=plausible[0]['id'] if len(plausible)==1 else None
             # An attempt under a held claim cannot be closed from an unrelated task: its receipt and
@@ -117,3 +117,38 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
                           (type(observed_elapsed) in (int, float) and 0 <= observed_elapsed <= 120)):
             _record_witnessed_start(view, printer_id, identifier, physical_values['started_at'])
         return ObservedStart(identifier,linked_job_id,True,education_sensitive,reserved,candidates,parents)
+
+
+def start_writer(begin, logger, **observation):
+    """Keep the exact result across an ambiguous commit, before any start effects run."""
+    from core import attempt_start_transaction
+    from core.datetime_wire import to_storage_utc
+    from core.order_production import ProductionLinkageChanged
+
+    printer_id = observation['printer_id']
+    values = observation['physical_values']
+    candidate = None
+
+    def record(conn):
+        nonlocal candidate
+        if candidate and candidate.fresh:
+            # Only this INSERT's identity can prove that the commit succeeded.
+            # Elapsed time from the first reading cannot identify a late retry.
+            row = TransactionView(conn).execute(text(
+                'SELECT started_at,job_id,filename FROM print_jobs WHERE printer_id=:pid AND id=:id'
+            ), {'pid': printer_id, 'id': candidate.id}).first()
+            if (row and to_storage_utc(row[0]) == values['started_at']
+                    and row[1] == values.get('job_id') and row[2] == observation['filename']):
+                return candidate
+        candidate = observe_start(conn, **observation)
+        return candidate
+
+    def write():
+        for attempt in range(3):
+            try:
+                return attempt_start_transaction.retry_start_transaction(printer_id, logger, begin, record)
+            except ProductionLinkageChanged:
+                if attempt == 2:
+                    raise
+
+    return write

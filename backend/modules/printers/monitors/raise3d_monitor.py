@@ -138,6 +138,11 @@ class Raise3DMonitorThread(threading.Thread):
         starting = status.internal_state in _ACTIVE
         if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
             return
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = self._last_progress_write = 0
+            if pending_print_ends.poll_start(self.printer_id, starting,
+                                             status.filename, f'raise3d_{status.job_id}' if status.job_id else None, cancel_replaced=True):
+                self._last_state = None
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -156,7 +161,7 @@ class Raise3DMonitorThread(threading.Thread):
         self._gap_state = None
 
         # Reuse the shared physical-print identity across pauses, lost polls and restarts.
-        from core.job_timeline import close_pause_episode, for_printer
+        from core.job_timeline import close_pause_episode
         from core.physical_print import continuing_print_limit
 
         state = status.internal_state
@@ -189,7 +194,7 @@ class Raise3DMonitorThread(threading.Thread):
             if state == "PAUSED":
                 printer_events.on_print_paused(self.printer_id, status.filename)
             elif state == "PRINTING" and previous == "PAUSED":
-                for_printer(self.printer_id, "resumed")
+                printer_events.on_print_resumed(self.printer_id)
             elif state == "IDLE" and (previous in _ACTIVE or first_look):
                 # Never apply another job's terminal result to our running row.
                 name = self._last_filename or status.filename or "Unknown"

@@ -87,7 +87,7 @@ class Monitor(threading.Thread):
         self.shutdown.set()
 
     def lifecycle(self, state, job, data, faults):
-        from core.job_timeline import close_pause_episode, for_printer
+        from core.job_timeline import close_pause_episode
         from core.physical_print import continuing_print_limit
         from core import pending_print_ends
         starting = state in ACTIVE
@@ -100,11 +100,14 @@ class Monitor(threading.Thread):
         uid = raw_uid.strip() or None if isinstance(raw_uid, str) else None
         if state == 'UNKNOWN':
             return
+        previous_print_name = None
+        if pending_print_ends.poll_start(self.pid, starting, name, f'cc2_{uid}' if uid else None):
+            previous_print_name = self.filename
+            self.previous = self.filename = self.job = None
         first_look = self.observed_session != self.session.client_id
         if state in ACTIVE or state in TERMINAL or state == 'IDLE':
             self.observed_session = self.session.client_id
         recover_idle = state == 'IDLE' and (first_look or self.previous in ACTIVE or self.job is not None)
-        previous_print_name = None
         if state in ACTIVE and self.job and uid and uid != self.job:
             events.reconcile_unconfirmed_end(self.pid, f'cc2_{self.job}', unknown=True)
             previous_print_name = self.filename
@@ -130,7 +133,7 @@ class Monitor(threading.Thread):
             if state == 'PAUSED':
                 events.on_print_paused(self.pid, name)
             elif state in ('PRINTING', 'RESUMING') and self.previous == 'PAUSED':
-                for_printer(self.pid, 'resumed')
+                events.on_print_resumed(self.pid)
             elif state == 'FINISHED':
                 events.on_print_complete(self.pid, self.filename or name, data['elapsed_seconds'])
             elif state == 'CANCELLED':
@@ -139,6 +142,9 @@ class Monitor(threading.Thread):
                 events.on_print_failed(self.pid, self.filename or name, ', '.join(f['message'] for f in faults) or 'Printer error')
             self.previous = state
         if state in ACTIVE:
+            if not started_now and pending_print_ends.start_pending(self.pid):
+                # Keep late name and UUID changes eligible for the first successful poll.
+                return
             if uid and not self.job:
                 events.remember_physical_job_id(self.pid, f'cc2_{uid}')
             if (not started_now and name and name != self.filename

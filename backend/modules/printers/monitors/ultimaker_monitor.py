@@ -180,6 +180,14 @@ class UltimakerMonitorThread(threading.Thread):
         starting = status.internal_state in _ACTIVE
         if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
             return
+        replacement = False
+        if pending_print_ends.start_pending(self.printer_id):
+            self._last_progress = self._last_progress_write = 0
+            replacement = pending_print_ends.poll_start(
+                self.printer_id, starting, status.filename,
+                f'ultimaker_{status.job_uuid}' if status.job_uuid else None, cancel_replaced=True)
+            if replacement:
+                self._last_state = None
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -240,9 +248,8 @@ class UltimakerMonitorThread(threading.Thread):
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
             if odin_state == "RUNNING" and previous == "PAUSED":
-                from core.job_timeline import for_printer
-                for_printer(self.printer_id, 'resumed')
-            elif odin_state == "RUNNING":
+                printer_events.on_print_resumed(self.printer_id)
+            elif replacement or odin_state == "RUNNING":
                 from core.physical_print import continuing_print_limit
                 printer_events.on_print_start(
                     self.printer_id,

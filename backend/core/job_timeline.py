@@ -256,6 +256,9 @@ def enqueue(item):
 
 def for_printer(printer_id, kind, *, code=None, detail=None, context=None):
     """Resolve the physical identity in the writer, never on a telemetry caller."""
+    from core import pending_print_ends
+    if kind in ('paused', 'resumed', 'runout') and pending_print_ends.start_pending(printer_id):
+        return
     # Producers with known job identity use event() directly. Printer-only
     # resolution is queued for the dedicated writer too.
     item=event(1,kind,printer_id=printer_id,code=code,detail=detail)
@@ -270,6 +273,9 @@ def for_printer(printer_id, kind, *, code=None, detail=None, context=None):
 
 def close_pause_episode(printer_id):
     """Observed non-paused telemetry closes attention state even without history."""
+    from core import pending_print_ends
+    if pending_print_ends.start_pending(printer_id):
+        return
     from modules.notifications.job_faults import notify
     notify(printer_id, 'resumed', occurred=now())
 

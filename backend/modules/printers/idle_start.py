@@ -80,6 +80,9 @@ def _reason(db, printer_id, attempt, admitting, before_upload):
     from modules.printers.models import Printer
     from modules.printers.plate_clear import current_plate_confirmations, select_plate_clear
 
+    from core import pending_print_ends
+    if pending_print_ends.start_pending(printer_id):
+        return "busy_or_waiting_for_plate"
     if not auto_dispatch_enabled():
         return "automatic_sending_off"
     if not idle_start_enabled(db):

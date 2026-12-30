@@ -502,6 +502,9 @@ def prepare_bounded_dispatch_power(printer_id, deadline):
 
 def _auto_off_safe(printer_id):
     """Refuse unknown/stale telemetry or an active persisted print."""
+    from core import pending_print_ends
+    if pending_print_ends.start_pending(printer_id):
+        return False
     with engine.connect() as conn:
         row = conn.execute(text("SELECT gcode_state,last_seen FROM printers WHERE id=:pid"), {"pid": printer_id}).fetchone()
         if not row or row[0] not in ("IDLE", "FINISH") or not row[1]:

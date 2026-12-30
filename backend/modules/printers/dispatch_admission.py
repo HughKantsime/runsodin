@@ -236,7 +236,9 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
             active=conn.execute(text("SELECT 1 FROM jobs WHERE printer_id=:id AND status IN ('printing','paused') LIMIT 1"),{'id':job['printer_id']}).first()
             physical=conn.execute(text("SELECT 1 FROM print_jobs WHERE printer_id=:id AND status IN ('running','printing','paused') LIMIT 1"),{'id':job['printer_id']}).first()
             state=conn.execute(text('SELECT gcode_state FROM printers WHERE id=:id'),{'id':job['printer_id']}).scalar_one()
-            if active or physical or str(state or '').upper() in ('RUNNING','PRINTING','PAUSE','PAUSED','BUSY'):
+            from core import pending_print_ends
+            if (active or physical or (automatic_source and pending_print_ends.start_pending(job['printer_id']))
+                    or str(state or '').upper() in ('RUNNING','PRINTING','PAUSE','PAUSED','BUSY')):
                 raise _Refused('Printer has an active physical or queued print')
             policy=education_provider or registry.get_provider('EducationPolicyProvider')
             if policy is None:

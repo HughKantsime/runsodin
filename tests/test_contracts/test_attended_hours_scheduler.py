@@ -906,7 +906,9 @@ def test_fresh_idle_transition_consumes_existing_marker_after_dispatch(review_db
     monkeypatch.setattr(dispatch, "_get_printer_info", lambda pid: {"api_type": "bambu"})
     monkeypatch.setattr(dispatch, "_scheduled_candidates", lambda pid: [{"id": 999, "item_name": "Part"}])
     monkeypatch.setattr(dispatch, "dispatch_job", run_job)
-    mqtt_printer.PrinterMonitor._try_dispatch(SimpleNamespace(printer_id=9, name="test"))
+    monitor = SimpleNamespace(printer_id=9, name="test")
+    monitor._try_dispatch = mqtt_printer.PrinterMonitor._try_dispatch.__get__(monitor)
+    monitor._try_dispatch()
     quiet_dispatch.retry_quiet_dispatches()
     assert dispatched == [999]
 

@@ -6,70 +6,76 @@ from core.order_production import retry_production_linkage
 class MoonrakerJobTracking:
     # ==================== Job Tracking ====================
 
-    @retry_production_linkage
     def _job_started(self, status):
         """Record a new print job starting."""
-        from modules.printers.monitors.moonraker_monitor import (ProductionLinkageChanged, datetime, engine, log, time, timezone)
-        # Guard: already tracking a job
+        from core import pending_print_ends
+        from core.attempt_start_observation import start_writer
+        from modules.printers.monitors.moonraker_monitor import engine, log, time
         if self._current_job_db_id:
-            log.debug(f"[{self.name}] _job_started called but already tracking job {self._current_job_db_id}")
             return
 
         filename = status.filename or "Unknown"
         total_layers = status.total_layers
-        bed_target = status.bed_target
-        nozzle_target = status.nozzle_target
+        witnessed = (not getattr(self, '_first_look_open', True)
+                     and self._prev_state in ('IDLE', 'FAILED'))
+        observed_at = pending_print_ends.now()
+        physical_values = {
+            'job_id': f'mk_{int(time.time())}',
+            'started_at': to_storage_utc(observed_at),
+            'total_layers': total_layers, 'bed_temp_target': status.bed_target,
+            'nozzle_temp_target': status.nozzle_target,
+        }
+        write = start_writer(engine.begin, log, printer_id=self.printer_id, protocol='moonraker',
+            filename=filename, job_name=filename, physical_values=physical_values,
+            source='moonraker-first-start', witnessed=witnessed, allow_physical_resume=True,
+            observed_elapsed=getattr(status, 'total_duration', None), observed_at=observed_at)
 
-        try:
-            from core.attempt_start_observation import observe_start
-            from core.attempt_start_transaction import retry_start_transaction
-
-            witnessed = (not getattr(self, '_first_look_open', True)
-                         and self._prev_state in ('IDLE', 'FAILED'))
-            physical_values = {
-                'job_id': f'mk_{int(time.time())}',
-                'started_at': to_storage_utc(datetime.now(timezone.utc)),
-                'total_layers': total_layers, 'bed_temp_target': bed_target,
-                'nozzle_temp_target': nozzle_target,
-            }
-
-            def record(conn):
-                observed = observe_start(conn, printer_id=self.printer_id, protocol='moonraker',
-                    filename=filename, job_name=filename, physical_values=physical_values,
-                    source='moonraker-first-start', witnessed=witnessed, allow_physical_resume=True,
-                    observed_elapsed=getattr(status, 'total_duration', None))
-                self._current_job_db_id = observed.id
-                self._last_filename = filename
-                return observed
-
-            observed = retry_start_transaction(self.printer_id, log, engine.begin, record)
-            education_sensitive = observed.education_sensitive
-            generic_reserved = observed.reserved
+        def publish(observed):
             from modules.notifications.services import cancel_bed_cooled_monitor, notify_start
             cancel_bed_cooled_monitor(self.printer_id)
+            self._current_job_db_id = observed.id
+            self._last_filename = filename
+            if observed.education_sensitive:
+                return
             if not observed.fresh:
-                if witnessed and not education_sensitive:
+                if witnessed:
                     notify_start(self.printer_id, observed.id)
                 return
-            log.info("[%s] Job started (DB id: %s)", self.name, self._current_job_db_id)
-
-            # Attempt auto-link to scheduled job (same logic as Bambu monitor)
-            if not education_sensitive and not generic_reserved:
+            if not observed.reserved:
                 self._try_auto_link(filename, total_layers)
-            if not education_sensitive:
-                from core.dispatch_observations import publish_observed_start
-                publish_observed_start(self.printer_id, self._current_job_db_id, filename, witnessed)
+            from core.dispatch_observations import publish_observed_start
+            publish_observed_start(self.printer_id, observed.id, filename, witnessed)
 
-        except ProductionLinkageChanged:
+        def replaced(identifier, observed_end, cancelled):
+            from modules.notifications.services import monitor_events
             self._current_job_db_id = None
-            raise
-        except Exception as e:
-            self._current_job_db_id = None
-            log.error(f"[{self.name}] Failed to record job start: {e}")
+            self._last_filename = ""
+            monitor_events().finish_replaced_print(self.printer_id, identifier, observed_end, cancelled)
+
+        return pending_print_ends.record_start(self.printer_id, filename, None, write, publish, replaced)
+
+    def _keep_pending_end(self, end_status, status, education_status, history):
+        from copy import copy
+        from core import pending_print_ends
+        from core.db_utils import get_db
+        reading = copy(status)
+
+        def finish(identifier, observed):
+            def write(ended_at):
+                self._current_job_db_id = identifier
+                try:
+                    self._job_ended(end_status, reading, education_terminal_status=education_status,
+                                    history=history, observed_end=ended_at)
+                finally:
+                    self._current_job_db_id = None
+
+            pending_print_ends.observe(self.printer_id, identifier, write, get_db, observed=observed)
+
+        return pending_print_ends.keep_end(self.printer_id, finish, dispatch=self._try_dispatch)
 
     @retry_production_linkage
     def _job_ended(
-        self, end_status: str, status, *, education_terminal_status: str | None = None, history=None
+        self, end_status: str, status, *, education_terminal_status: str | None = None, history=None, observed_end=None
     ) -> bool:
         """Record a print job ending."""
         from modules.printers.monitors.moonraker_monitor import (AlertSeverity, AlertType, ProductionLinkageChanged, as_utc_datetime, datetime, engine, log, prepare_print_job_write, reconcile_job_write, text, timedelta, timezone)
@@ -88,7 +94,7 @@ class MoonrakerJobTracking:
             with notify_after_spool_commit(), engine.begin() as conn:
                 # Naive UTC "YYYY-MM-DD HH:MM:SS", like every other writer.
                 now_utc = (to_storage_utc(history['ended_at']) if history
-                           else to_storage_utc(datetime.now(timezone.utc)))
+                           else to_storage_utc(observed_end or datetime.now(timezone.utc)))
 
                 # Calculate duration
                 duration_seconds = None
@@ -321,6 +327,8 @@ class MoonrakerJobTracking:
         except ProductionLinkageChanged:
             raise
         except Exception as failure:
+            if observed_end is not None:
+                raise
             log.error("[%s] Failed to record job end (%s); reconciliation required",
                       self.name, type(failure).__name__)
             return False

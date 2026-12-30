@@ -1,4 +1,4 @@
-"""Keep one print end per printer until its monitor can save it."""
+"""Keep observed print boundaries in order until their monitor can save them."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
@@ -14,6 +14,8 @@ from core.order_production import ProductionLinkageChanged
 log = logging.getLogger(__name__)
 _DELAYS = (5, 10, 20, 30)
 _pending = {}
+_starts = {}
+START_PENDING = object()
 _lock = Lock()
 _attempt_finished = Condition(_lock)
 
@@ -48,6 +50,11 @@ def retry_delay(printer_id):
 def defer_dispatch(printer_id, dispatch):
     """Keep the idle edge until the end is saved, unless another print starts."""
     with _lock:
+        starts = _starts.get(printer_id)
+        if starts:
+            if starts[-1].end:
+                starts[-1].dispatch = dispatch
+            return True
         end = _pending.get(printer_id)
         if end is None:
             return False
@@ -69,15 +76,23 @@ def _transient(error):
     return False
 
 
+def now():
+    return datetime.now(timezone.utc)
+
+
+def _delay(attempts):
+    return _DELAYS[min(attempts, len(_DELAYS)) - 1]
+
+
 def _running(end):
     with end.database() as conn:
         return conn.execute("SELECT 1 FROM print_jobs WHERE id=? AND printer_id=? AND status='running'",
                             (end.print_id, end.printer_id)).fetchone() is not None
 
 
-def observe(printer_id, print_id, write, database):
+def observe(printer_id, print_id, write, database, *, observed=None):
     """The closure captures only the values for this attempt, never live telemetry."""
-    end = _End(printer_id, print_id, write, database, datetime.now(timezone.utc))
+    end = _End(printer_id, print_id, write, database, observed or now())
     with _lock:
         if printer_id in _pending:
             return
@@ -129,7 +144,7 @@ def retry(printer_id, *, starting=False, force=False, stop_deadline=None):
             else:
                 if end.attempts == 1:
                     log.warning("Print end on printer %s could not be saved yet; will retry", printer_id)
-                end.due = monotonic() + _DELAYS[min(end.attempts, len(_DELAYS)) - 1]
+                end.due = monotonic() + _delay(end.attempts)
                 return False
     finally:
         with _lock:
@@ -156,3 +171,131 @@ def flush(seconds=4):
         worker.start()
     for worker in workers:
         worker.join(max(0, deadline - monotonic()))
+
+
+@dataclass
+class _Start:
+    name: str
+    uid: str | None
+    write: Callable
+    publish: Callable
+    replaced: Callable
+    busy: bool = False
+    attempts: int = 0
+    errors: int = 0
+    due: float = 0
+    end: Callable | None = None
+    dispatch: Callable | None = None
+
+    def different(self, name, uid):
+        if self.uid and uid:
+            return self.uid != uid
+        return bool(name and name != 'Unknown' and self.name and self.name != 'Unknown' and name != self.name)
+
+
+def start_pending(printer_id):
+    with _lock:
+        return bool(_starts.get(printer_id))
+
+
+def keep_end(printer_id, finish, *, dispatch=None):
+    """Save the first terminal reading even if the next poll has already changed."""
+    with _lock:
+        queue = _starts.get(printer_id)
+        if not queue:
+            return False
+        if not queue[-1].end:
+            observed = now()
+            queue[-1].end = lambda identifier: finish(identifier, observed)
+            queue[-1].dispatch = dispatch
+    _save_starts(printer_id)
+    return True
+
+
+def record_start(printer_id, name, uid, write, publish, replaced):
+    """Return a committed id, START_PENDING, or None for a final refusal."""
+    with _lock:
+        queue = _starts.setdefault(printer_id, [])
+        if not queue or queue[-1].end:
+            queue.append(_Start(name, uid, write, publish, replaced))
+        elif queue[-1].different(name, uid):
+            return START_PENDING
+        force = len(queue) == 1
+    identifier = _save_starts(printer_id, force=force)
+    return START_PENDING if start_pending(printer_id) else identifier
+
+
+def poll_start(printer_id, active, name, uid=None, *, cancel_replaced=False):
+    """Return True if this active reading must enter the monitor's new-print branch."""
+    with _lock:
+        queue = _starts.get(printer_id)
+        if not queue:
+            return False
+        current = queue[-1]
+        if active:
+            current.dispatch = None
+            if current.end:
+                return True
+            if current.different(name, uid):
+                # Capture the next start before doing any more (potentially slow) I/O.
+                observed = now()
+                current.end = lambda identifier: current.replaced(identifier, observed, cancel_replaced)
+                return True
+            # Later packets can supply missing identity. Keep the original write unchanged.
+            current.uid = current.uid or uid
+            if current.name == 'Unknown' and name:
+                current.name = name
+        elif not current.end:
+            return False  # The monitor decides which readings actually prove an end.
+    _save_starts(printer_id)
+    return False
+
+
+def _save_starts(printer_id, *, force=False):
+    """Only the head can write. Hand its end to the existing end retry before advancing."""
+    from core.attempt_start_plan import StartRefused
+    while True:
+        with _lock:
+            queue = _starts.get(printer_id)
+            if not queue or printer_id in _pending:
+                return None
+            start = queue[0]
+            if start.busy or (not force and monotonic() < start.due):
+                return None
+            start.busy = True
+            start.attempts += 1
+        force = False
+        result = None
+        try:
+            result = start.write()
+        except StartRefused:
+            pass  # The owner deliberately declined tracking this observation.
+        except Exception as error:
+            if not _transient(error):
+                start.errors += 1
+            if start.errors < 5:
+                if start.attempts == 1:
+                    log.warning("Print start on printer %s could not be saved yet; will retry", printer_id)
+                with _lock:
+                    start.due = monotonic() + _delay(start.attempts)
+                    start.busy = False
+                return None
+            log.error("Print start on printer %s could not be saved after five errors", printer_id)
+        identifier = result.id if result else None
+        if identifier:
+            if start.attempts > 1:
+                log.info("Print start on printer %s saved", printer_id)
+            try:
+                start.publish(result)
+            except Exception as error:
+                log.error("Committed print start delivery failed on printer %s (%s)", printer_id, type(error).__name__)
+            if start.end:
+                start.end(identifier)
+        with _lock:
+            queue.pop(0)
+            if not queue:
+                del _starts[printer_id]
+        if not queue:
+            if identifier and start.dispatch and not defer_dispatch(printer_id, start.dispatch):
+                Thread(target=start.dispatch, daemon=True).start()
+            return identifier

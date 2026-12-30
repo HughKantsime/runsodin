@@ -940,6 +940,9 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
     Called automatically when the printer transitions to idle after a print.
     No-ops unless AUTO_DISPATCH=true. Returns False while the idle transition is deferred for replay.
     """
+    from core import pending_print_ends
+    if pending_print_ends.start_pending(printer_id):
+        return False
     from core.scheduler_settings import auto_dispatch_enabled
     if not auto_dispatch_enabled():
         log.debug(f"[dispatch] AUTO_DISPATCH disabled — skipping printer {printer_id}")

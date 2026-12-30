@@ -40,7 +40,10 @@ def test_try_dispatch_calls_attempt_dispatch(monkeypatch, module_name, cls_name)
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     warnings = []
     monkeypatch.setattr(module.log, "warning", lambda *a, **k: warnings.append(a))
-    getattr(module, cls_name)._try_dispatch(SimpleNamespace(printer_id=42, name="test-printer"))
+    monitor = SimpleNamespace(printer_id=42, name="test-printer")
+    # The monitor passes its bound method to the pending print registry for replay.
+    monitor._try_dispatch = getattr(module, cls_name)._try_dispatch.__get__(monitor)
+    monitor._try_dispatch()
     assert calls == [42]
     assert not warnings
 
