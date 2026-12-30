@@ -34,6 +34,13 @@ _RETRYABLE = text("""
     last_attempt=DateTime(timezone=True), worker_failure=DateTime(timezone=True))
 
 
+_TERMINAL_JOB = text('''
+    EXISTS (SELECT 1 FROM jobs j
+            WHERE j.id=timelapses.print_job_id AND j.printer_id=timelapses.printer_id
+              AND j.status IN :terminal)
+''').bindparams(bindparam('terminal', expanding=True))
+
+
 def _utc(stamp):
     # SQLite drops the UTC offset on typed publication inserts.
     return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
@@ -53,21 +60,31 @@ def retryable_videos(db, items):
             and worker == last and _utc(last) == _utc(candidates[tid].completed_at)}
 
 
-def retry_video(db, root, tid, evidence, public_fields):
-    principal = fence(db, evidence)
-    media = db.scalar(select(Timelapse).where(Timelapse.id == tid).with_for_update(nowait=True))
+def _visible_recording(db, principal, statement):
+    media = db.scalar(statement)
     if media is None:
         raise HTTPException(404, 'Timelapse not found')
     # A legacy row without an owner can be visible to an administrator,
     # but can never pass retry eligibility. Hide it from other callers.
     assert_timelapse_access(db, media, principal, mutation=media.ownership_operation_id is not None)
-    if tid not in retryable_videos(db, [media]):
-        raise HTTPException(409, 'not_retryable')
+    return media
+
+
+def retry_video(db, root, tid, evidence, public_fields):
+    principal = fence(db, evidence)
+    query = select(Timelapse).where(Timelapse.id == tid)
+    # Do not disclose a hidden recording through a NOWAIT conflict.
+    _visible_recording(db, principal, query)
+    locked = query.with_for_update(nowait=True).execution_options(populate_existing=True)
+    media = _visible_recording(db, principal, locked)
     with acquire_work_guard(root, tid) as work:
+        if tid not in retryable_videos(db, [media]):
+            raise HTTPException(409, 'not_retryable')
         changed = db.execute(update(Timelapse).where(
             Timelapse.id == tid, Timelapse.ownership_operation_id == media.ownership_operation_id,
-            Timelapse.status == 'failed', Timelapse.retirement_operation_id.is_(None)
-        ).values(status='capturing', completed_at=None))
+            Timelapse.status == 'failed', Timelapse.retirement_operation_id.is_(None),
+            _TERMINAL_JOB,
+        ).values(status='capturing', completed_at=None), dict(terminal=tuple(TERMINAL_JOB_STATES)))
         if changed.rowcount != 1:
             raise HTTPException(409, 'not_retryable')
         log_audit(db, 'timelapse.video_retry', 'timelapse', tid)

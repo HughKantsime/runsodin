@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Timelapses: a recording whose video failed because it ran out of time can be tried again with Retry video, as long as its frames are still there.
+- Timelapses: a recording whose video failed because the video step ran out of time or was cut off by a restart can be tried again with Retry video, as long as its frames are still there.
 - Printers: when a print start on a printer is unresolved, administrators now see a note on the printer card with a link to its Dispatch recovery panel. Before, the note was only on the job in Jobs.
 - Archives: when a roll ran out and another roll finished the print, 'Another roll took over' moves the missing filament to that roll, so both balances are right. O.D.I.N. suggests rolls whose AMS reading fell during the print.
 - Archives: a print in 'Spool balance needs review' can now be closed with Keep as recorded. Before, nothing could clear such a print from the review list.

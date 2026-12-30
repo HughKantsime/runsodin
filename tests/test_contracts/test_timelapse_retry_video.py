@@ -1,5 +1,6 @@
 """Manual retry through the authenticated router, real recovery, locks and synthetic codec."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import os
 import secrets
 from threading import Barrier
@@ -11,6 +12,7 @@ from core.auth import hash_password
 from core.timelapse_media_lock import acquire_work_guard
 from core.timelapse_publication_recovery import publications
 from core.timelapse_publication_schema import facts
+from modules.archives import timelapse_retry
 from modules.archives.timelapse_recovery import recover_publications
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 from tests.test_contracts.test_timelapse_encoder_publication import encode
@@ -152,6 +154,66 @@ def test_nonblocking_work_lock(failed, frame_writer):
     _, tid, root, _ = frame_writer
     with acquire_work_guard(root, tid):
         assert_refused(failed, busy=True)
+
+
+def test_hidden_recording_does_not_disclose_lock(failed, frame_writer):
+    client, path, engine = failed
+    _, tid, root, _ = frame_writer
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO groups(id,name,is_org) VALUES(2,'Other group',TRUE)"))
+        db.execute(text("UPDATE users SET role='operator',group_id=2 WHERE id=3"))
+    with ExitStack() as locks:
+        if engine.dialect.name == 'postgresql':
+            holder = locks.enter_context(engine.begin())
+            assert holder.scalar(text('SELECT id FROM timelapses WHERE id=:id FOR UPDATE'), {'id': tid}) == tid
+        else:
+            locks.enter_context(acquire_work_guard(root, tid))
+        hidden = client.post(path + '/retry-video')
+        missing = client.post('/timelapses/999999/retry-video')
+        assert hidden.status_code == missing.status_code == 404 and hidden.json() == missing.json()
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET group_id=1 WHERE id=3"))
+        assert_refused(failed, busy=True)
+
+
+def test_pending_encode_at_work_lock_prevents_retry(failed, monkeypatch):
+    client, path, engine = failed
+    before = snapshot(engine)
+    fence = timelapse_retry.fence
+
+    def fenced(db, evidence):
+        # Use the request transaction so SQLite needs no second writer.
+        def acquire(root, tid):
+            old = db.execute(select(publications).where(publications.c.kind == 'encode')).mappings().one()
+            db.execute(publications.insert(), dict(old, operation_id='pending', private_directory='pending',
+                       destination_path='pending.mp4', state='active', phase='admitted',
+                       abandoned_reason=None, abandoned_at=None))
+            return acquire_work_guard(root, tid)
+
+        monkeypatch.setattr(timelapse_retry, 'acquire_work_guard', acquire)
+        return fence(db, evidence)
+
+    monkeypatch.setattr(timelapse_retry, 'fence', fenced)
+    response = client.post(path + '/retry-video')
+    assert response.status_code == 409 and response.json()['detail'] == 'not_retryable'
+    assert snapshot(engine) == before
+
+
+def test_job_resumes_after_eligibility_read(failed, monkeypatch):
+    client, path, engine = failed
+    before = snapshot(engine)
+    eligible = timelapse_retry.retryable_videos
+
+    def resume_job(db, items):
+        result = eligible(db, items)
+        if result:
+            db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
+        return result
+
+    monkeypatch.setattr(timelapse_retry, 'retryable_videos', resume_job)
+    response = client.post(path + '/retry-video')
+    assert response.status_code == 409 and response.json()['detail'] == 'not_retryable'
+    assert snapshot(engine) == before
 
 
 def test_pending_encode_prevents_retry(failed, encoder, monkeypatch):
