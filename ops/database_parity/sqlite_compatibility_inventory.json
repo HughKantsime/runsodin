@@ -2586,7 +2586,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 226,
+      "line": 227,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -2594,7 +2594,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 262,
+      "line": 263,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -2602,7 +2602,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 264,
+      "line": 265,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -3170,7 +3170,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 185,
+      "line": 186,
       "path": "backend/modules/printers/bambu_slots.py",
       "pattern": "delete-json-extraction",
       "reason": "Slot deletion reads audit_logs.details (JSON) with ->> on both providers and compares the extracted values as text.",
@@ -3674,7 +3674,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 36,
+      "line": 37,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3682,7 +3682,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 561,
+      "line": 562,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3690,7 +3690,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 585,
+      "line": 586,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3698,7 +3698,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 598,
+      "line": 599,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3706,7 +3706,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 705,
+      "line": 706,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3714,7 +3714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 730,
+      "line": 731,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3722,7 +3722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 805,
+      "line": 806,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3730,7 +3730,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 808,
+      "line": 809,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3738,7 +3738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 813,
+      "line": 814,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3746,7 +3746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 920,
+      "line": 921,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3754,7 +3754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 936,
+      "line": 937,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3762,7 +3762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 942,
+      "line": 943,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3770,7 +3770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 964,
+      "line": 965,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3778,7 +3778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 965,
+      "line": 966,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

@@ -3,6 +3,7 @@
 import logging
 from time import monotonic
 
+from core.audit_writer import system_details
 from core.printer_presence import bed_reading, record_online_heartbeat
 from modules.printers import firmware
 from core.hms_state import is_notice
@@ -964,5 +965,5 @@ def observe_bambu_bed(conn, printer_id, model, dims):
         conn.execute('UPDATE printers SET bed_x_mm=?,bed_y_mm=? WHERE id=?', (*dims, printer_id))
         conn.execute("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
                      "VALUES('printer.observed_config_changed','printer',?,?)",
-                     (printer_id, json.dumps({'field': 'bed_size', 'old': before, 'new': dims})))
+                     (printer_id, json.dumps(system_details({'field': 'bed_size', 'old': before, 'new': dims}))))
     conn.execute('RELEASE SAVEPOINT observed_bed')

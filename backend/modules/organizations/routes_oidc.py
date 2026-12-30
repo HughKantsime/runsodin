@@ -505,7 +505,7 @@ async def _oidc_exchange_code(body: dict, request: Request, db: Session = Depend
 
     from modules.organizations.sso_audit import prepare_success
     prepare_success(db, user.id)
-    log_audit(db, "auth.login", "user", user.id, {"method": audit_method, "username": username})
+    log_audit(db, "auth.login", "user", user.id, {"method": audit_method, "username": username}, writer="none")
     db.commit()
 
     from fastapi.responses import JSONResponse

@@ -448,6 +448,7 @@ def create_app() -> FastAPI:
     # Lifespan (DB init, event bus, background tasks)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        from core.audit_writer import background_section
         from core.schema.bootstrap import configure_orm
         configure_orm()
         if os.environ.get("SUPERVISOR_PROCESS_NAME") != "backend":
@@ -483,7 +484,8 @@ def create_app() -> FastAPI:
             log.warning("One-time biometric token revocation did not complete: %s", e)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- static message; exception comes from SQL whose only bound values are the marker key, never token data
 
         try:
-            _check_signing_secret(engine)
+            with background_section():
+                _check_signing_secret(engine)
         except Exception:
             log.warning("Could not check saved phone sign-ins. ODIN will try again at the next start.")
 
@@ -554,7 +556,7 @@ def create_app() -> FastAPI:
         try:
             from core.db import SessionLocal
             from core.api_token_policy import revoke_legacy_camera_tokens
-            with SessionLocal() as session:
+            with background_section(), SessionLocal() as session:
                 revoked = await asyncio.to_thread(revoke_legacy_camera_tokens, session)
             if revoked:
                 log.warning("Revoked %d legacy combined read:cameras API token(s)", revoked)
@@ -563,11 +565,17 @@ def create_app() -> FastAPI:
 
         try:
             from core.api_token_policy import revoke_invalid_displays
-            with SessionLocal() as session:
+            with background_section(), SessionLocal() as session:
                 await asyncio.to_thread(revoke_invalid_displays, session)
         except Exception:
             # Invalid combinations are also refused on every use.
             log.warning("Could not remove invalid TV display links at startup")
+
+        def background_task(coro, *, name):
+            # Tasks copy this context into their loops and to_thread calls.
+            # Leave it before the lifespan yields to the server.
+            with background_section():
+                return asyncio.create_task(coro, name=name)
 
         from core.ws_hub import current_event_id
         last_event_id = await asyncio.to_thread(current_event_id)
@@ -576,36 +584,36 @@ def create_app() -> FastAPI:
         # Replays job alerts a crash or a failed dispatch left in the outbox (migration 034).
         from modules.notifications.alert_outbox import run_sweeper
         from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
-        outbox_task = asyncio.create_task(run_sweeper(), name="outbox")
+        outbox_task = background_task(run_sweeper(), name="outbox")
         hook_stop = Event()
         from modules.archives.services import start_filament_sweeper
         stop_filament_sweeper = start_filament_sweeper()
-        hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop), name="hook")
+        hook_task = background_task(run_hook_sweeper(stop_event=hook_stop), name="hook")
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance(), name="audit")
         from modules.system.retention_job import run as nightly_retention
         retention_task = asyncio.create_task(nightly_retention(), name="retention")
         # Raises maintenance due-soon / overdue alerts once per stage change (hourly).
         from modules.system.maintenance_alerts import run as maintenance_alerts
-        maintenance_alert_task = asyncio.create_task(maintenance_alerts(), name="maintenance alert")
+        maintenance_alert_task = background_task(maintenance_alerts(), name="maintenance alert")
         from modules.inventory.demand_alerts import run as demand_alerts
-        demand_alert_task = asyncio.create_task(demand_alerts(), name="demand alert")
+        demand_alert_task = background_task(demand_alerts(), name="demand alert")
         from modules.orders.shopify_import import run as poll_shopify
-        shopify_task = asyncio.create_task(poll_shopify(), name="shopify")
+        shopify_task = background_task(poll_shopify(), name="shopify")
         from modules.notifications.offline_alerts import run as offline_alerts
-        offline_task = asyncio.create_task(offline_alerts(), name="offline")
+        offline_task = background_task(offline_alerts(), name="offline")
         from modules.notifications.temperature_alerts import run as temperature_alerts
-        temperature_task = asyncio.create_task(temperature_alerts(), name="temperature")
+        temperature_task = background_task(temperature_alerts(), name="temperature")
         from modules.models_library.services import poll_drop_folders
-        drop_task = asyncio.create_task(poll_drop_folders(), name="drop folders")
+        drop_task = background_task(poll_drop_folders(), name="drop folders")
         from modules.notifications.pause_reminders import run as pause_reminders
-        pause_reminder_task = asyncio.create_task(pause_reminders(), name="pause reminder")
+        pause_reminder_task = background_task(pause_reminders(), name="pause reminder")
         from modules.printers.dispatch_background import startup, drain
         startup()
         from modules.printers.quiet_dispatch import run as retry_quiet_dispatch
-        quiet_dispatch_task = asyncio.create_task(retry_quiet_dispatch(), name="quiet dispatch")
+        quiet_dispatch_task = background_task(retry_quiet_dispatch(), name="quiet dispatch")
         from modules.jobs.services import auto_plan
-        planning_task = asyncio.create_task(auto_plan.run(), name="planning")
+        planning_task = background_task(auto_plan.run(), name="planning")
         from modules.printers.services import start_plug_energy
         stop_plug_energy = start_plug_energy()
         try:

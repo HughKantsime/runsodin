@@ -43,6 +43,7 @@ import sys
 
 from sqlalchemy import text
 
+from core.audit_writer import server_tool
 from core.ports import CONTAINER_API_PORT
 
 
@@ -144,6 +145,7 @@ def change_address(db, printer_id: int, address, out) -> int:
     return 0
 
 
+@server_tool()
 def main(argv=None, *, session_factory=None, out=None, running=None) -> int:
     out = out or sys.stdout
     parser = argparse.ArgumentParser(prog="python3 -m scripts.itar_printer_addresses",

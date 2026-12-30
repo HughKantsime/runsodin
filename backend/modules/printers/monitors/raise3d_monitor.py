@@ -355,6 +355,8 @@ def start_raise3d_monitors():
 
 
 if __name__ == "__main__":
+    from core.audit_writer import declare_background_process
+    declare_background_process()
     from core.schema.bootstrap import configure_orm
     configure_orm()
     from core.job_timeline import start

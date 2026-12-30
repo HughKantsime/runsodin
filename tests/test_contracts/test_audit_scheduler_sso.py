@@ -65,7 +65,7 @@ def test_inactive_sso_callback_retains_resolved_username(client, review_db, call
     response = client.get('/auth/oidc/callback', params=callback, follow_redirects=False)
     assert response.status_code == 302
     row = rows(review_db, 'auth.login_failed')[0]
-    assert json.loads(row.details) == {'method': 'oidc', 'reason': 'user_inactive', 'username': 'student'}
+    assert json.loads(row.details) == {'method': 'oidc', 'reason': 'user_inactive', 'username': 'student', '_writer': 'anonymous'}
 
 
 def test_wait_dispatch_keeps_one_interactive_acceptance(client, review_db, monkeypatch):

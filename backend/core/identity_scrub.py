@@ -14,12 +14,14 @@ renamed. Plain-text columns get the same bounded scan.
 import json
 import re
 
+from core.audit_writer import WRITER_KEY
+
 REPLACEMENT = "[deleted-user]"
 
 # Keys whose value must never be rewritten even if it equals an identifier.
 PROTECTED_KEYS = frozenset({
     "role", "new_role", "old_role", "roles", "status", "action", "entity_type",
-    "state", "auth_kind", "actor_auth_kind", "severity", "alert_type",
+    WRITER_KEY, "state", "auth_kind", "actor_auth_kind", "severity", "alert_type",
 })
 # Structural field names: these keys are never renamed even when an erased
 # username happens to equal one, so a user named "username" does not corrupt

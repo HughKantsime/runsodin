@@ -23,7 +23,7 @@ def accept_baseline(db, principal, reason):
         details = {'actor_user_id': principal['id'], 'reason': reason,
                    'head': result['head'], 'rows': result['rows'], 'breaks': result['breaks'],
                    'restore_record_id': marker['record_id'], 'restore_row_hash': marker['row_hash']}
-        record = log_audit(db, 'audit.restore_baseline_accepted', 'audit_log', details=details)
+        record = log_audit(db, 'audit.restore_baseline_accepted', 'audit_log', details=details, writer='none')
         db.flush()
         # Include the acceptance record in the new anchor. Commit before external
         # persistence: a crash can leave acceptance pending, never falsely clean.

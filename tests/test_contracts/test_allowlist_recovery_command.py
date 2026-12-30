@@ -106,7 +106,7 @@ def test_disable_then_retry(factory, capsys):
     after = audits(factory)
     assert after[:-1] == before
     identifier, details = after[-1]
-    assert details == {"previous_enabled": True, "network_count": 2, "source": "from the host command"}
+    assert details == {"previous_enabled": True, "network_count": 2, "source": "from the host command", "_writer": "server_tool"}
     with factory() as db:
         assert db.execute(text("SELECT actor_user_id, actor_username, ip_address FROM audit_logs "
                                "WHERE id = :id"), {"id": identifier}).one() == (None, None, None)
@@ -136,7 +136,7 @@ def test_unreadable_is_replaced_and_audited(factory, capsys, value):
     assert saved(factory) == EMPTY
     after = audits(factory)
     assert after[:-1] == before
-    assert after[-1].details == {"stored_value_unreadable": True, "source": "from the host command"}
+    assert after[-1].details == {"stored_value_unreadable": True, "source": "from the host command", "_writer": "server_tool"}
 
 
 def test_legacy_mode_and_zero_ttl(factory, monkeypatch, capsys):
@@ -213,7 +213,7 @@ def test_invalid_json_with_real_entry_point(tmp_path, malformed):
     factory = sessionmaker(bind=engine)
     assert saved(factory) == EMPTY
     [entry] = audits(factory)
-    assert entry.details == {"stored_value_unreadable": True, "source": "from the host command"}
+    assert entry.details == {"stored_value_unreadable": True, "source": "from the host command", "_writer": "server_tool"}
     engine.dispose()
 
 

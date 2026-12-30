@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import event
 from core.audit_actor import stage_actor, stamp_actor
 from core.audit_integrity import capture_insert_seal, finish_insert_seal
+from core.audit_writer import writer_details
 from core.models import AuditLog
 
 
@@ -26,6 +27,8 @@ def log_audit(
     entity_id: int = None,
     details: dict = None,
     ip: str = None,
+    *,
+    writer=None,
 ):
     """Stage an audit log entry on the session. Caller MUST commit.
 
@@ -57,10 +60,14 @@ def log_audit(
         action=action,
         entity_type=entity_type,
         entity_id=entity_id,
-        details=details,  # never persist a credential-bearing URL or token
         ip_address=ip,
     )
     stage_actor(db, entry, ip)
+    # Use the exact snapshot stamp_actor will consume, including service keys.
+    staged = getattr(entry, '_odin_staged_actor', None)
+    if not isinstance(staged, tuple) or len(staged) != 2:
+        raise RuntimeError('Invalid staged audit actor')
+    entry.details = writer_details(db, staged[1], details, writer)
     db.add(entry)
     return entry
 

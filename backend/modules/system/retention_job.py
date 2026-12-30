@@ -82,7 +82,7 @@ def _claim(db, now, zone):
     """), {"running": json.dumps(running), "previous": previous, "enabled": enabled}).scalar()
     if not claimed:
         return None
-    log_audit(db, "retention_auto_cleanup_started", details={"date": day})
+    log_audit(db, "retention_auto_cleanup_started", details={"date": day}, writer="none")
     db.commit()
     return running, claimed, enabled
 
@@ -126,7 +126,7 @@ def check_daily(engine, *, clock=_now, zone=None):
         """), {"result": json.dumps(outcome), "running": claimed})
         if updated.rowcount == 0:
             log.warning("Nightly retention outcome did not match the current claim")
-        log_audit(db, "retention_auto_cleanup", details=outcome)
+        log_audit(db, "retention_auto_cleanup", details=outcome, writer="none")
         db.commit()
         return outcome
 

@@ -2,6 +2,7 @@
 import json
 
 from sqlalchemy import text
+from core.audit_writer import system_details
 from core.dispatch_observation_executor import TransactionView
 
 
@@ -46,7 +47,7 @@ def observe_printer_identity(connection, printer_id, field, value, *, only_unset
             db.execute(text(update_sql), {'value': value, 'id': printer_id})
             db.execute(text('''INSERT INTO audit_logs(action,entity_type,entity_id,details)
                 VALUES ('printer.observed_config_changed','printer',:id,:details)'''),
-                {'id': printer_id, 'details': json.dumps({'field': field, 'old': row[0], 'new': value})})
+                {'id': printer_id, 'details': json.dumps(system_details({'field': field, 'old': row[0], 'new': value}))})
     except Exception:
         db.execute(text('ROLLBACK TO SAVEPOINT printer_identity_observation'))
         db.execute(text('RELEASE SAVEPOINT printer_identity_observation'))
